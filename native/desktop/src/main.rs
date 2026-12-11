@@ -454,8 +454,9 @@ fn composer(s: &Window) -> El {
         format!("Message {name}")
     };
     let enabled = !s.chat.running && s.chat.link == Link::Live && !s.draft.text.trim().is_empty();
+    let rem = s.rem();
     let mut send = chrome::button("send", "Send", &chrome::SEND)
-        .size(44., 44.)
+        .size(2.75 * rem, 2.75 * rem)
         .radius(12.)
         .fill(if enabled { blue() } else { panel() });
     if enabled {
@@ -463,16 +464,16 @@ fn composer(s: &Window) -> El {
     } else {
         send = send.disabled(true).opacity(0.8);
     }
-    let editor = text_input(&s.draft, TextStyle::new(16., 400.))
+    let editor = text_input(&s.draft, TextStyle::new(rem, 400.))
         .key("composer")
         .label("Message")
         .placeholder(placeholder, dim())
         .color(foreground())
         .grow(1.0)
         .min_w(0.0)
-        .min_h(44.0)
-        .py(12.0)
-        .px(13.0)
+        .min_h(2.75 * rem)
+        .py(0.70 * rem)
+        .px(0.80 * rem)
         .radius(12.)
         .fill(panel())
         .border(1.0, edge())
@@ -484,7 +485,13 @@ fn composer(s: &Window) -> El {
         })
         .on_submit(Window::submit);
     let editor = rune::auto_grow(editor, 1, 7).grow(1.).min_w(0.);
-    let mut footer = s.composer_tools().w_full().gap(8.0).px(14.).py(9.);
+    let mut footer = s
+        .composer_tools()
+        .w_full()
+        .gap(rem * 0.5)
+        .px(layout::GUTTER * rem)
+        .pt(0.5 * rem)
+        .pb(0.6 * rem);
     for p in &s.chat.pending {
         let status = match p.status.as_str() {
             "failed" => p.error.as_deref().unwrap_or("Send unconfirmed"),
@@ -540,7 +547,7 @@ fn composer(s: &Window) -> El {
             .key("compose-row")
             .w_full()
             .center_y()
-            .gap(8.)
+            .gap(rem * 0.5)
             .child(editor)
             .child(send),
     )
@@ -573,7 +580,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .h_full()
         .min_w(0.0)
         .grow(1.0)
-        .child(chrome::header(s, can_dock, wide))
+        .child(chrome::header(s, can_dock, wide).key("header"))
         .child(el().w_full().h(1.0).fill(edge()));
     if s.chat.channel().is_some() {
         main = main

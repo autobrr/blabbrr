@@ -2,8 +2,11 @@
 
 build: web backend
 
-web:
-	cd web && pnpm install --frozen-lockfile && pnpm build
+web-deps:
+	cd web && pnpm install --frozen-lockfile
+
+web: web-deps
+	cd web && pnpm build
 
 backend:
 	go build -o blabbrr ./cmd/blabbrr
@@ -48,17 +51,25 @@ presets:
 themes:
 	cd web && pnpm themes
 
-precommit: lint test
+precommit: lint-go test-go test-web parity
 
-.PHONY: rune-demo rune-check desktop
+.PHONY: rune-demo rune-check desktop parity web-deps
 
-desktop:
+desktop: web-deps
 	cargo run --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 
-rune-demo: backend
+rune-demo: backend web-deps
 	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 	bash native/demo.sh cargo run --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop -- $(RUNE_ARGS)
 
-rune-check: backend
+rune-check: web
+	$(MAKE) backend
 	cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-core
-	bash native/demo.sh cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::chat_with_the_demo -- --exact --ignored
+	bash native/demo.sh bash native/check.sh
+
+parity: web-deps
+	$(MAKE) lint-web
+	cd web && pnpm exec vitest run src/core/presentation src/ui/setup/TrackerPicker.test.tsx src/ui/timeline/styled.test.tsx
+	cargo fmt --manifest-path native/Cargo.toml --all --check
+	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+	$(MAKE) rune-check

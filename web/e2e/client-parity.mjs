@@ -1,0 +1,55 @@
+import assert from "node:assert/strict"
+
+import { textSizes } from "../src/core/presentation/layout.ts"
+import { baseUrl, openPage, openSettings } from "./browser.mjs"
+
+const origin = new URL(baseUrl).origin
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
+const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" }, {
+  prepare: async (context) => {
+    await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    await context.addInitScript(() => {
+      localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
+    })
+  },
+})
+try {
+  await page.click(".room:has-text('#lounge')")
+  await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge" && document.documentElement.dataset.theme === "meridian")
+  const layouts = []
+  const measure = async (width, size) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.waitForSelector(".stage .row[data-lead] .body")
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    })
+    layouts.push(await page.evaluate((size) => {
+      const rect = (selector) => {
+        const box = document.querySelector(selector)?.getBoundingClientRect()
+        return box ? [box.x, box.y, box.width, box.height] : null
+      }
+      return {
+        width: innerWidth, height: innerHeight, size,
+        boxes: {
+          sidebar: rect(".app > .sidebar"), conversation: rect(".stage"), "people-panel": rect(".app > .people-dock"),
+          header: rect(".stage-head"), composer: rect(".composer textarea"), send: rect(".composer .send"),
+        },
+        messageStart: rect(".stage .row[data-lead]:not([data-quote]) .body")[0],
+      }
+    }, textSizes.indexOf(size)))
+  }
+  for (const width of [1280, 1088, 1087, 1040, 832, 831, 720]) await measure(width, "default")
+  await page.setViewportSize({ width: 1280, height: 800 })
+  for (const size of textSizes.filter((value) => value !== "default")) {
+    const panel = await openSettings(page, "interface")
+    await panel.locator(`button[data-size="${size}"]`).click()
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "hidden" })
+    await page.waitForSelector(`html[data-text="${size}"]`)
+    await measure(1280, size)
+  }
+  console.log(JSON.stringify(layouts))
+} finally {
+  await browser.close()
+}

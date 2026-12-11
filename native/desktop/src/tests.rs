@@ -174,24 +174,57 @@ fn settled(rt: &mut Runtime<Window>) {
     assert!(rt.state.form.error.is_empty(), "{}", rt.state.form.error);
 }
 
+fn compare_layout(rt: &mut Runtime<Window>) {
+    let measured =
+        env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
+    let layouts: Vec<Value> = serde_json::from_str(&measured).unwrap();
+    assert!(!layouts.is_empty());
+    for web in layouts {
+        let width = web["width"].as_f64().unwrap() as f32;
+        let height = web["height"].as_f64().unwrap() as f32;
+        rt.state.settings["size"] = web["size"].clone();
+        rt.state.version += 1;
+        rt.set_viewport((width, height), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        for (key, expected) in web["boxes"].as_object().unwrap() {
+            let rect = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(key))
+                .map(|e| e.rect);
+            if expected.is_null() {
+                assert!(rect.is_none(), "{width}px: web hides {key}, Rune shows it");
+                continue;
+            }
+            let native = rect.unwrap_or_else(|| panic!("{width}px: Rune is missing {key}"));
+            let browser: [f32; 4] = serde_json::from_value(expected.clone()).unwrap();
+            assert!(
+                native
+                    .iter()
+                    .zip(browser)
+                    .all(|(a, b)| (a - b).abs() <= 1.1),
+                "{width}px: {key} is {native:?} in Rune and {browser:?} on web. Use the shared layout in web/src/core/presentation/layout.ts"
+            );
+        }
+        let x = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("body-")))
+            .expect("mounted message")
+            .rect[0];
+        let start = web["messageStart"].as_f64().unwrap() as f32;
+        assert!(
+            (x - start).abs() <= 1.1,
+            "{width}px: message starts at {x} in Rune and {start} on web. Check the timeline container breakpoint and columns"
+        );
+    }
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
-    rt.set_viewport((1280., 800.), 1.);
-    rt.frame(0.016);
-    let (sidebar, _) = rt.find("sidebar").expect("docked channels");
-    let (people, _) = rt.find("people-panel").expect("docked members");
-    let (_, header) = rt.find("channels").unwrap();
-    assert!(
-        (sidebar * 2. + 1. - layout::SIDEBAR * 16.).abs() < 1.1,
-        "sidebar center {sidebar}"
-    );
-    assert!(
-        ((1280. - people) * 2. + 1. - layout::PEOPLE * 16.).abs() < 1.1,
-        "people center {people}"
-    );
-    assert!(
-        (header * 2. + 1. - layout::HEADER * 16.).abs() < 1.1,
-        "header center {header}"
-    );
+    compare_layout(rt);
+    rt.state.settings["size"] = Value::Null;
+    rt.state.version += 1;
     rt.set_viewport((720., 760.), 1.);
     rt.frame(0.016);
     assert!(rt.find("sidebar").is_none());
