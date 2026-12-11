@@ -41,7 +41,8 @@ struct Window {
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<u64>, String)>,
     away: bool,
-    anchors: HashMap<u64, (String, f32)>,
+    anchors: HashMap<u64, (u64, f32)>,
+    timeline_top: f32,
     timeline_height: f32,
 
     focused: bool,
@@ -154,13 +155,6 @@ impl Window {
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
         if let Some(previous) = previous {
-            if self.away {
-                tx.read_anchor("messages", move |s: &mut Window, anchor, _| {
-                    if let Some(anchor) = anchor {
-                        s.anchors.insert(previous, anchor);
-                    }
-                });
-            }
             self.drafts.insert(
                 previous,
                 (
@@ -192,9 +186,9 @@ impl Window {
         let anchor = self.chat.active.and_then(|id| self.anchors.remove(&id));
         if self.chat.target.is_none() {
             if !self.chat.following
-                && let Some((key, offset)) = anchor
+                && let Some((id, offset)) = anchor
             {
-                tx.scroll_key_to(key, offset);
+                tx.scroll_key_to(format!("msg-{id}"), offset);
                 self.away = true;
             } else {
                 tx.scroll_to_bottom_instant("timeline");
@@ -422,7 +416,11 @@ fn timeline(s: &Window, compact: bool) -> El {
         });
     col()
         .key("timeline")
-        .on_layout(|s: &mut Window, rect| s.timeline_height = rect[3])
+        .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
+            s.timeline_top = top;
+            s.timeline_height = height;
+            tx.live_only();
+        })
         .grow(1.0)
         .min_h(0.0)
         .w_full()

@@ -9,7 +9,16 @@ impl Window {
         let date = |m: &Message| {
             DateTime::from_timestamp_millis(m.ts).map(|v| v.with_timezone(&Local).date_naive())
         };
-        let mut r = col().w_full();
+        let room = m.buffer;
+        let mut r = col()
+            .w_full()
+            .on_layout_tx(move |s: &mut Window, [_, y, _, height], tx| {
+                let offset = y - s.timeline_top;
+                if offset <= 1. && offset + height > 1. {
+                    s.anchors.insert(room, (id, offset));
+                }
+                tx.live_only();
+            });
         if item.day
             && let Some(d) = date(m)
         {
