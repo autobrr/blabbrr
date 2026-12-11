@@ -1,0 +1,6 @@
+{
+  "events": [
+    { "t": 0.6, "type": "scroll", "key": "timeline", "dy": 7900, "dur": 2.2 },
+    { "t": 3.05, "type": "scroll", "key": "timeline", "dy": -1200, "dur": 0.55 }
+  ]
+}

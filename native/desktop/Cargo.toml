@@ -1,0 +1,10 @@
+[package]
+name = "blabbrr-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+blabbrr-core = { path = "../core" }
+chrono = "0.4"
+rune = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d" }

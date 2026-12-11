@@ -49,3 +49,13 @@ themes:
 	cd web && pnpm themes
 
 precommit: lint test
+
+.PHONY: rune-demo rune-check
+
+rune-demo: backend
+	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+	bash native/demo.sh cargo run --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop -- $(RUNE_ARGS)
+
+rune-check: backend
+	cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-core
+	bash native/demo.sh cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::chat_with_the_demo -- --exact --ignored

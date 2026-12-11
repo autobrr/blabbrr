@@ -20,6 +20,10 @@ Open <http://127.0.0.1:7478>. The demo runs a simulated IRC network on your mach
 
 To run a second demo next to the first, give it its own `--listen`, `--sim-listen` and `--data-dir`.
 
+## Try the Rune desktop prototype
+
+With Rust, Go, Bash, curl and OpenSSL installed, run `make rune-demo` to chat on a simulated network with 250,000 messages. Run `make rune-check` to test the same screen without opening a window.
+
 ## Run it
 
 ```bash
