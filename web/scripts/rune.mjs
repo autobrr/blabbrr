@@ -1,6 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { build } from "vite"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, Users, X } from "lucide-react"
 
 const [bundle] = await build({
   configFile: false,
@@ -59,3 +62,16 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const SECTIONS:&[(Section,&str)]=&[" + sectionNames.map((s) => '(Section::' + s + ',"' + s + '")').join(",") + "];",
 ].join("\n"))
 await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(catalog.themes))
+
+const icons = {
+  FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
+  CLOSE: X, PLUS: Plus, DOWN: ChevronDown, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
+  SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
+}
+const glyphs = Object.entries(icons).map(([name, Icon]) => {
+  const svg = renderToStaticMarkup(createElement(Icon))
+  const body = svg.replace(/^<svg [^>]*?fill=/, "<g fill=").replace(/<\/svg>$/, "</g>")
+  if (!body.startsWith("<g ")) throw new Error("Update the Lucide icon conversion in web/scripts/rune.mjs for " + name)
+  return '$glyph!(' + name + ',r#"' + body + '"#);'
+})
+await writeFile(resolve(process.argv[2], "../icons.rs"), "#[macro_export] macro_rules! each_glyph { ($glyph:ident) => {" + glyphs.join("\n") + "} }")

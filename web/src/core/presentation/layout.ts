@@ -8,6 +8,7 @@ export const layout = {
   nick: 8.5,
   gap: 0.7,
   message: 0.9375,
+  followSlackPx: 48,
 } as const
 
 export const columns = {

@@ -59,10 +59,8 @@ struct Window {
 
 impl Window {
     fn read(&mut self) {
-        self.chat.read(
-            !self.away && !self.chat.has_newer,
-            self.focused && self.screen == Screen::None,
-        );
+        self.chat
+            .read(!self.away && !self.chat.has_newer, self.focused);
     }
     fn receive(&mut self, event: Event, tx: &mut Tx) {
         let input = match event {
@@ -284,83 +282,101 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let when = DateTime::from_timestamp_millis(m.ts)
         .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
         .unwrap_or_default();
-    let same = !item.lead;
+    let rem = s.rem();
+    let size = if compact { rem } else { s.text_size() };
     let mut entry = row()
+        .key(format!("line-{id}-{compact}"))
         .w_full()
-        .px(if compact {
-            12.
-        } else {
-            layout::GUTTER * s.rem()
-        })
+        .px(layout::GUTTER * rem)
         .hover_group()
-        .py(if same { 2. } else { 4. })
-        .gap(layout::GAP * s.rem())
+        .pt(if !item.lead {
+            1.
+        } else if compact {
+            10.
+        } else {
+            4.
+        })
+        .pb(1.)
+        .gap(if compact { 0.5 } else { layout::GAP } * rem)
+        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
         .hover(hover());
     if m.highlight || s.highlight == Some(id) {
         entry = entry.fill(tint());
     }
-    if !compact {
-        entry = entry.child(
-            label(if same { String::new() } else { when }, 12.0, 450.0, dim())
-                .pt(2.0)
-                .w(layout::TIME * s.rem()),
+    let time = label(when, 0.75 * rem, 400., dim()).pt(2.);
+    let mut author = row().min_w(0.);
+    if item.lead && m.kind != "action" {
+        author = author.child(
+            label(
+                &item.author,
+                size,
+                700.,
+                if m.mine {
+                    foreground()
+                } else {
+                    nick_color(&m.nick)
+                },
+            )
+            .key(format!("author-{id}"))
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx))
+            .truncate()
+            .help_when_truncated(&m.nick)
+            .selectable(true),
         );
+        if let Some(via) = &m.via {
+            author = author.child(
+                label(format!(" via {via}"), 0.75 * rem, 500., dim())
+                    .pt(3.)
+                    .truncate(),
+            );
+        }
     }
-    entry
-        .child(
-            row()
-                .w(if compact { 86. } else { layout::NICK * s.rem() })
-                .justify_end()
-                .child(
-                    label(
-                        if same { String::new() } else { s.nick_label(m) },
-                        s.text_size(),
-                        650.0,
-                        if m.mine {
-                            foreground()
-                        } else {
-                            nick_color(&m.nick)
-                        },
-                    )
+    let body = s
+        .message_text(m, item, size)
+        .key(format!("body-{id}"))
+        .min_w(0.);
+    entry = if compact {
+        let mut block = col().grow(1.).min_w(0.);
+        if item.lead {
+            block = block.child(row().gap(0.5 * rem).child(author).child(time));
+        }
+        entry.child(block.child(body.w_full()))
+    } else {
+        let time = if item.lead {
+            time
+        } else {
+            time.group_opacity(0., 1.)
+        };
+        entry
+            .child(time.w(layout::TIME * rem))
+            .child(author.w(layout::NICK * rem).justify_end())
+            .child(body.grow(1.))
+    };
+    let original = m.text.clone();
+    entry.child(
+        row()
+            .group_opacity(0., 1.)
+            .child(
+                chrome::button(&format!("fast-reply-{id}"), "Reply", &chrome::REPLY)
+                    .size(24., 20.)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, "auto", tx)),
+            )
+            .child(
+                chrome::button(&format!("copy-{id}"), "Copy message text", &chrome::COPY)
+                    .size(24., 20.)
+                    .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(&original)),
+            )
+            .child(
+                label("•••", 11., 600., dim())
+                    .key(format!("actions-{id}"))
+                    .role("button")
+                    .label("Message actions")
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx))
-                    .truncate()
-                    .help_when_truncated(&m.nick)
-                    .selectable(true),
-                )
-                .child(
-                    if let Some(via) = &m.via
-                        && !same
-                    {
-                        label(format!(" via {via}"), 11., 400., dim())
-                            .pt(3.)
-                            .truncate()
-                    } else {
-                        el().size(0., 0.)
-                    },
-                ),
-        )
-        .child(s.message_text(m, item).min_w(0.).grow(1.))
-        .child(
-            row()
-                .group_opacity(0., 1.)
-                .child(
-                    chrome::button(&format!("fast-reply-{id}"), "Reply", &chrome::REPLY)
-                        .size(24., 20.)
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, "auto", tx)),
-                )
-                .child(
-                    label("•••", 11., 600., dim())
-                        .key(format!("actions-{id}"))
-                        .role("button")
-                        .label("Message actions")
-                        .cursor(Cursor::Pointer)
-                        .px(3.)
-                        .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            s.show(Screen::Message(id), tx)
-                        }),
-                ),
-        )
+                    .px(3.)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Message(id), tx)),
+            ),
+    )
 }
 
 fn timeline(s: &Window, compact: bool) -> El {
@@ -376,7 +392,7 @@ fn timeline(s: &Window, compact: bool) -> El {
             |s: &Window, i| format!("msg-{}", s.chat.lines[s.chat.rows[i].first].id).into(),
             move |s: &Window, i| s.render_row(i, compact),
         )
-        .virtual_rows_version(s.version + s.chat.row_version())
+        .virtual_rows_version((s.version + s.chat.row_version()) * 2 + u64::from(compact))
         .virtual_rows_append_only()
         .on_visible_rows(|s: &mut Window, range| {
             s.media.visible = range.clone();
@@ -394,8 +410,7 @@ fn timeline(s: &Window, compact: bool) -> El {
         .w_full()
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_anchor()
-        .on_at_bottom_if(|s: &mut Window, at| {
-            let away = !at;
+        .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), |s: &mut Window, away| {
             let changed = s.away != away;
             s.away = away;
             if changed {

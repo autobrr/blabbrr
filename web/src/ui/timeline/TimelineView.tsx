@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
+import { layout } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
 import type { Pending, Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
@@ -22,7 +23,7 @@ type Props = {
   readonly onEdit: (pending: Pending) => void
 }
 
-const followSlackPx = 48
+const { followSlackPx } = layout
 const flashMs = 1800
 const targetOffsetRatio = 0.3
 

@@ -2,48 +2,15 @@ use super::*;
 use rune::{Icon, icon};
 
 macro_rules! glyph {
-    ($id:ident,$body:literal) => {
-        pub static $id:Icon=Icon{name:stringify!($id),view:24.,body:concat!(r#"<g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">"#,$body,"</g>")};
+    ($id:ident,$body:expr) => {
+        pub static $id: Icon = Icon {
+            name: stringify!($id),
+            view: 24.,
+            body: $body,
+        };
     };
 }
-glyph!(
-    FIND,
-    r#"<circle cx="10.5" cy="10.5" r="7.8"/><path d="m16.2 16.2 5 5"/>"#
-);
-glyph!(
-    AT,
-    r#"<circle cx="12" cy="12" r="4"/><path d="M16 8v5.5c0 4 6 3.4 6-1.5A10 10 0 1 0 16 21"/>"#
-);
-glyph!(ARROW, r#"<path d="M4 4v8q0 3 3 3h14m-6-6 6 6-6 6"/>"#);
-glyph!(
-    PANEL,
-    r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m7-12-3 3 3 3"/>"#
-);
-glyph!(CLOSE, r#"<path d="M6 6l12 12M18 6 6 18"/>"#);
-glyph!(PLUS, r#"<path d="M4 12h16M12 4v16"/>"#);
-glyph!(DOWN, r#"<path d="m6 9 6 6 6-6"/>"#);
-glyph!(RIGHT, r#"<path d="m9 6 6 6-6 6"/>"#);
-glyph!(
-    PEOPLE,
-    r#"<circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-4 4-4h6q4 0 4 4v2M16 3q6 4 0 8m3 4q3 1 3 6"/>"#
-);
-glyph!(
-    MUTE,
-    r#"<path d="M3 3l18 18M6 6c-2 4 0 8-3 11h14M10 4c4-2 8 2 8 6v3m-8 7q2 2 4 0"/>"#
-);
-glyph!(
-    SEND,
-    r#"<path d="M4 3q-2-1-1 2l3 7-3 7q-1 3 1 2l17-8q2-1 0-2zM6 12h7"/>"#
-);
-glyph!(
-    GEAR,
-    r#"<circle cx="12" cy="12" r="3"/><path d="M10 2h4l.6 2.6 2.2 1.3 2.5-.8 2 3.5-1.9 1.9v3l1.9 1.9-2 3.5-2.5-.8-2.2 1.3L14 22h-4l-.6-2.6-2.2-1.3-2.5.8-2-3.5 1.9-1.9v-3L2.7 8.6l2-3.5 2.5.8 2.2-1.3z"/>"#
-);
-glyph!(
-    PALETTE,
-    r#"<path d="M12 22a10 10 0 1 1 10-10q0 5-6 4h-2q-2 0-1 3 1 3-1 3Z"/><circle cx="7" cy="11" r=".8"/><circle cx="11" cy="7" r=".8"/><circle cx="16" cy="9" r=".8"/>"#
-);
-glyph!(REPLY, r#"<path d="m10 5-7 7 7 7M4 12h10q7 0 7 7"/>"#);
+blabbrr_core::each_glyph!(glyph);
 pub fn button(key: &str, title: &str, glyph: &'static Icon) -> El {
     row()
         .key(key.to_owned())
@@ -156,15 +123,26 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
         .h(layout::HEADER * s.rem() - 1.)
         .px(8.)
         .gap(4.)
-        .child(button("channels", "Toggle channel list", &PANEL).on_press(
-            move |s: &mut Window, tx: &mut Tx| {
+        .child(
+            button(
+                "channels",
+                "Toggle channel list",
+                if !wide {
+                    &MENU
+                } else if s.settings["hideChannels"] == true {
+                    &OPEN
+                } else {
+                    &PANEL
+                },
+            )
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
                 if !wide {
                     return s.show(Screen::Channels, tx);
                 }
                 s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
                 s.persist()
-            },
-        ));
+            }),
+        );
     let Some(c) = s.chat.channel() else {
         return head.child(heading("blabbrr"));
     };

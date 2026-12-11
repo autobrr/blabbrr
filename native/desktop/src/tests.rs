@@ -196,6 +196,33 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     assert!(rt.find("sidebar").is_none());
     assert!(rt.find("people-panel").is_none());
+    let (id, author_y, body_y) = rt
+        .state
+        .chat
+        .lines
+        .iter()
+        .find_map(|m| {
+            let (_, author) = rt.find(&format!("author-{}", m.id))?;
+            let (_, body) = rt.find(&format!("body-{}", m.id))?;
+            (author > 135. && body < 570.).then_some((m.id, author, body))
+        })
+        .expect("a visible message with a sender");
+    assert!(
+        author_y + 10. < body_y,
+        "the compact transcript stacks the sender above the message"
+    );
+    click(rt, &format!("copy-{id}"));
+    let copy = rt.take_copy_request().expect("copy a single message");
+    assert_eq!(
+        copy.content().text(),
+        rt.state
+            .chat
+            .lines
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .text
+    );
     click(rt, "channels");
     assert!(rt.find("channels-panel").is_some());
     rt.key(Key::Escape.into());

@@ -75,21 +75,23 @@ impl Window {
         }
         r
     }
-    pub fn nick_label(&self, m: &Message) -> String {
-        let role = match m.role.as_deref() {
-            Some("op") => "@",
-            Some("owner") => "~",
-            Some("admin") => "&",
-            Some("halfop") => "%",
-            Some("voice") => "+",
-            _ => "",
-        };
-        format!("{role}{}", m.nick)
-    }
-    pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row) -> El {
+    pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> El {
         let mut content = col().gap(3.);
         let room = m.buffer;
-        let body: String = item.pieces.iter().map(|p| p.text.as_str()).collect();
+        let action = m.kind == "action";
+        let mut body = if action {
+            format!("{} ", item.author)
+        } else {
+            String::new()
+        };
+        let mut pos = body.len();
+        let mut spans = Vec::new();
+        if action {
+            let mut name = rune::Span::new(0, pos);
+            name.weight = Some(700.);
+            spans.push(name);
+        }
+        body.extend(item.pieces.iter().map(|p| p.text.as_str()));
         if let Some(reply) = &m.reply
             && item.show_reply
         {
@@ -108,15 +110,17 @@ impl Window {
         }
         let mut text = label(
             &body,
-            self.text_size(),
-            if m.kind == "action" { 550. } else { 400. },
-            if item.quote { dim() } else { foreground() },
+            size,
+            400.,
+            if item.quote || action || m.kind == "notice" {
+                dim()
+            } else {
+                foreground()
+            },
         )
         .w_full()
         .wrap()
         .selectable(true);
-        let mut pos = 0;
-        let mut spans = Vec::new();
         for piece in &item.pieces {
             let part = &piece.look;
             let end = pos + piece.text.len();
@@ -126,7 +130,11 @@ impl Window {
             let mut span = rune::Span::new(pos, end);
             span.color = theme::parse(string(&part["fg"]));
             if let Some(nick) = piece.nick["name"].as_str() {
-                span.color = Some(nick_color(nick));
+                span.color = Some(if piece.nick["self"] == true {
+                    foreground()
+                } else {
+                    nick_color(nick)
+                });
                 span.weight = Some(600.);
             }
             span.bg = theme::parse(string(&part["bg"]));
@@ -136,7 +144,7 @@ impl Window {
                     Some(span.color.unwrap_or_else(foreground)),
                 )
             }
-            span.italic = part["italic"] == true;
+            span.italic = action || part["italic"] == true;
             span.mono = part["mono"] == true;
             if part["bold"] == true {
                 span.weight = Some(700.)

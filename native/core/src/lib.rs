@@ -1,3 +1,4 @@
+include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 pub mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
     pub const THEMES: &str = include_str!(concat!(env!("OUT_DIR"), "/themes.json"));
@@ -167,6 +168,7 @@ pub struct Row {
     pub day: bool,
     pub unread: bool,
     pub lead: bool,
+    pub author: String,
     pub show_reply: bool,
     pub summary: Option<String>,
     pub status: Vec<String>,

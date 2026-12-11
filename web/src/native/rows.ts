@@ -1,5 +1,5 @@
 import { buildRows, quoteCut, shownOf, shownText, statusLine, statusSummary, type Piece } from "@/core/presentation"
-import { nickFinder } from "@/core/roster"
+import { nickFinder, roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
 import { isConversational, type Message, type Member, type StatusMode } from "@/protocol"
 
@@ -8,6 +8,7 @@ type NativeRow = {
   day: boolean
   unread: boolean
   lead?: boolean
+  author?: string
   showReply?: boolean
   summary?: string
   status?: string[]
@@ -39,6 +40,7 @@ export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly 
         item.status = [statusLine(m)]
       } else {
         item.lead = row.lead
+        item.author = (roleMark(m.role)?.symbol ?? "") + m.nick
         item.showReply = row.showReply
         const said = shownOf(m, row.showReply)
         const cut = quoteCut(said)
