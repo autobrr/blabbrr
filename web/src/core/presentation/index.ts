@@ -15,3 +15,5 @@ export { hiddenSite, previewException, choiceFor, previewsShown, quietByName, us
 export { behind, waiting } from "./sidebar"
 export { layout, columns, sections, textSizes, textLabels, type TextSize } from "./layout"
 export { controlsFor } from "./controls"
+export { filters, searchPlan, type SearchScope } from "./search"
+export { highlight } from "./highlight"

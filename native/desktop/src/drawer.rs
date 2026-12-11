@@ -203,7 +203,12 @@ impl Window {
                 tx.focus("composer", false);
                 self.read()
             }
-            Screen::Search | Screen::Jump => tx.focus("filter", false),
+            Screen::Search => {
+                self.form
+                    .set("place", string(&self.settings["searchPlace"]));
+                tx.focus("filter", false);
+            }
+            Screen::Jump => tx.focus("filter", false),
             Screen::Members(_) => {
                 self.roster();
                 tx.focus("filter", false)
@@ -335,13 +340,11 @@ impl Window {
             self.form.busy = None;
             self.form.selected = 0;
         }
-        let input = self.form.get("filter").trim();
-        let q = if self.form.on("mentions") {
-            format!("is:mention {input}")
-        } else {
-            input.to_owned()
-        };
-        let scope = self.chat.active.filter(|_| self.form.on("scope"));
+        let plan = self
+            .chat
+            .search_plan(self.form.get("filter"), self.form.get("place"), 0);
+        let q = plan.asked;
+        let scope = plan.inside;
         let before = if more {
             self.form.data["next"].as_u64()
         } else {
@@ -363,12 +366,14 @@ impl Window {
     }
     pub fn mentions(&mut self, tx: &mut Tx) {
         self.show(Screen::Search, tx);
-        self.form.set("mentions", "yes");
-        self.search(false)
+        self.set_scope("mentions", tx)
     }
-    fn set_scope(&mut self, i: usize, tx: &mut Tx) {
-        self.form.set("scope", if i == 0 { "yes" } else { "" });
-        self.form.set("mentions", if i == 2 { "yes" } else { "" });
+    fn set_scope(&mut self, place: &str, tx: &mut Tx) {
+        if place != "mentions" {
+            self.settings["searchPlace"] = json!(place);
+            self.persist();
+        }
+        self.form.set("place", place);
         self.search(false);
         tx.focus("filter", false);
     }
@@ -386,7 +391,9 @@ impl Window {
         let session = self.session;
         if let Some(handle) = self.handle.clone() {
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                std::thread::sleep(std::time::Duration::from_millis(
+                    layout::SEARCHDELAYMS as u64,
+                ));
                 handle.update(move |s, _| {
                     if session == s.session && s.form.deferred == Some(id) {
                         s.search(false)
@@ -402,19 +409,26 @@ impl Window {
             .collect::<Vec<_>>();
         match ev.key {
             Key::Tab if self.screen == Screen::Search => {
-                let active = if self.form.on("scope") {
-                    0
-                } else if self.form.on("mentions") {
-                    2
-                } else {
-                    1
-                };
-                self.set_scope((active + if ev.mods.shift { 2 } else { 1 }) % 3, tx);
+                let plan = self.chat.search_plan(
+                    "",
+                    self.form.get("place"),
+                    if ev.mods.shift { -1 } else { 1 },
+                );
+                self.set_scope(&plan.place, tx);
             }
             Key::Up | Key::Down if !results.is_empty() => {
-                let n = results.len();
-                self.form.selected =
-                    (self.form.selected + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
+                if ev.key == Key::Down
+                    && self.form.selected + 1 == results.len()
+                    && self.form.data["next"].is_number()
+                    && self.form.busy.is_none()
+                {
+                    self.search(true);
+                }
+                self.form.selected = if ev.key == Key::Up {
+                    self.form.selected.saturating_sub(1)
+                } else {
+                    (self.form.selected + 1).min(results.len() - 1)
+                };
                 tx.scroll_into_view(format!("hit-{}", results[self.form.selected].1));
             }
             Key::Enter => {
@@ -468,38 +482,30 @@ impl Window {
             .child(el().w_full().h(2.).fill(blue()));
         if self.screen == Screen::Search {
             let mut tabs = group().px(12.).h(50.);
-            let active = if f.on("scope") {
-                0
-            } else if f.on("mentions") {
-                2
-            } else {
-                1
-            };
-            for (i, (key, name)) in [
-                ("scope", self.chat.channel().map_or("Here", |c| &c.name)),
-                ("everywhere", "Everywhere"),
-                ("mention-scope", "@  Mentions"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            let plan = self.chat.search_plan("", f.get("place"), 0);
+            for place in plan.places {
+                let (key, name) = match place.as_str() {
+                    "here" => ("scope", self.chat.channel().map_or("Here", |c| &c.name)),
+                    "mentions" => ("mention-scope", "@  Mentions"),
+                    _ => ("everywhere", "Everywhere"),
+                };
                 tabs = tabs.child(
                     action(key, name)
-                        .fill(if active == i { tint() } else { bg() })
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.set_scope(i, tx)),
+                        .fill(if plan.place == place { tint() } else { bg() })
+                        .on_press(move |s: &mut Window, tx: &mut Tx| s.set_scope(&place, tx)),
                 );
             }
             bar = bar.child(tabs.child(spacer()).child(hint("Tab   switches")));
-            let filters: Vec<_> = f
-                .get("filter")
-                .split_whitespace()
-                .filter(|v| v.contains(':'))
+            let filters: Vec<_> = items(&f.data["chips"])
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|chip| plan.place != "mentions" || *chip != "mentions you")
                 .collect();
             if !filters.is_empty() {
                 let mut chips = group().px(12.).pb(8.);
                 for v in filters {
                     chips = chips.child(
-                        label(v.replace(':', " "), 13., 450., blue())
+                        label(v, 13., 450., blue())
                             .px(9.)
                             .py(3.)
                             .radius(10.)
@@ -561,6 +567,18 @@ impl Window {
             .map(|v| v.with_timezone(&Local).format("%H:%M").to_string())
             .unwrap_or_default();
         let nick = string(&hit["nick"]);
+        let mut pos = 0;
+        let mut spans = Vec::new();
+        for segment in items(&hit["segments"]) {
+            let end = pos + string(&segment["text"]).len();
+            if segment["hit"] == true {
+                let mut part = rune::Span::new(pos, end);
+                part.bg = Some(tint());
+                part.weight = Some(700.);
+                spans.push(part);
+            }
+            pos = end;
+        }
         stack()
             .gap(4.)
             .key(format!("hit-{id}"))
@@ -577,7 +595,11 @@ impl Window {
                     .child(spacer())
                     .child(hint(date)),
             )
-            .child(label(string(&hit["text"]), 15., 400., foreground()).wrap())
+            .child(
+                label(string(&hit["text"]), 15., 400., foreground())
+                    .spans(spans)
+                    .wrap(),
+            )
             .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx))
     }
 }

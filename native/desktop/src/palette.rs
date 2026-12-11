@@ -24,6 +24,7 @@ impl Window {
                 let query = self.form.get("filter").trim().to_owned();
                 self.show(Screen::Search, tx);
                 if choice.target == SearchFor {
+                    self.form.set("place", "everywhere");
                     self.form.set("filter", query);
                     self.search(false);
                 }

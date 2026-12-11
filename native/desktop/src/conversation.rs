@@ -315,12 +315,23 @@ impl Window {
             }
         }
         match ev.key {
-            Key::Command('f') => {
-                self.show(Screen::Search, tx);
-                self.form.set("scope", "yes")
-            }
-            Key::Command('k') => self.show(Screen::Jump, tx),
-            Key::Command(',') => self.show(Screen::Settings, tx),
+            Key::Command('f') if self.screen != Screen::Search => self.show(Screen::Search, tx),
+            Key::Command('k') => self.show(
+                if self.screen == Screen::Jump {
+                    Screen::None
+                } else {
+                    Screen::Jump
+                },
+                tx,
+            ),
+            Key::Command(',') => self.show(
+                if self.screen == Screen::Settings {
+                    Screen::None
+                } else {
+                    Screen::Settings
+                },
+                tx,
+            ),
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             Key::Escape if self.reply.is_some() => self.clear_reply(),
             _ if self.screen != Screen::None => return false,

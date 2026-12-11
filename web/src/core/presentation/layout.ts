@@ -10,6 +10,7 @@ export const layout = {
   gap: 0.7,
   message: 0.9375,
   followSlackPx: 48,
+  searchDelayMs: 90,
 } as const
 
 export const columns = {

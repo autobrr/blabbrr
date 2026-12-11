@@ -279,11 +279,21 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Command('f').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Search);
-    assert!(rt.state.form.on("scope"));
+    assert_eq!(
+        rt.state
+            .chat
+            .search_plan("", rt.state.form.get("place"), 0)
+            .place,
+        "everywhere"
+    );
     rt.key(Key::Tab.into());
     rt.frame(0.016);
-    assert!(!rt.state.form.on("scope"));
+    assert_eq!(rt.state.form.get("place"), "mentions");
     click(rt, "scope");
+    click(rt, "close");
+    rt.key(Key::Command('f').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.form.get("place"), "here");
     click(rt, "filter");
     rt.key(Key::Text("docker".into()).into());
     rt.frame(0.016);

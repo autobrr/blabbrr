@@ -197,12 +197,10 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
                 }),
         );
     }
-    head.child(button("find", "Search this conversation", &FIND).on_press(
-        |s: &mut Window, tx: &mut Tx| {
-            s.show(Screen::Search, tx);
-            s.form.set("scope", "yes")
-        },
-    ))
+    head.child(
+        button("find", "Search history", &FIND)
+            .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
+    )
     .child(button("pings", "Mentions", &AT).on_press(Window::mentions))
 }
 

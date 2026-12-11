@@ -185,3 +185,18 @@ impl Chat {
         Call::Previews(room, self.query(json!({"kind":"hidePreviews","id":room})))
     }
 }
+
+#[derive(Default, Deserialize)]
+pub struct Search {
+    pub places: Vec<String>,
+    #[serde(rename = "where")]
+    pub place: String,
+    pub asked: String,
+    pub inside: Option<u64>,
+}
+
+impl Chat {
+    pub fn search_plan(&self, text: &str, place: &str, step: i8) -> Search {
+        self.query(json!({"kind":"search","text":text,"place":place,"move":step}))
+    }
+}

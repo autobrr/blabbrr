@@ -7,7 +7,10 @@ import {
   completionNames,
   controlsFor,
   type Docking,
+  filters,
   hiddenSite,
+  highlight,
+  searchPlan,
   insertMention,
   inviteCommand,
   inviteParts,
@@ -139,6 +142,15 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
+      search: async (text, scope, before) => {
+        const result = await api.search(text, scope, before)
+        const { terms, words } = result.query
+        return {
+          ...result,
+          chips: filters(result.query, "everywhere"),
+          hits: result.hits.map((hit) => ({ ...hit, segments: highlight(hit.text, terms, words) })),
+        }
+      },
       linkPreview: async (id, url) => {
         const preview = await api.linkPreview(id, url)
         const { preferences, buffers } = session.getState()
@@ -295,6 +307,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "hidePreviews"; id: number }
   | { kind: "people"; filter: string }
@@ -314,6 +327,7 @@ function answer(request: QueryInput) {
     return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""
   }
   const { active, timelines, buffers, networks, preferences } = session.getState()
+  if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
   if (request.kind === "site") {
     const change = request.hide ? withSite : withoutSite
     return { neverPreview: change(preferences.neverPreview, request.site) }

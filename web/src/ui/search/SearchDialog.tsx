@@ -2,13 +2,11 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import type { Buffer, BufferId, Message, MessageId, SearchQuery } from "@/protocol"
+import { filters, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
 import { Button, DialogClose, Kbd, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { highlight } from "./highlight"
-
-export type SearchScope = "here" | "everywhere" | "mentions"
 
 export type SearchRequest = { readonly text: string; readonly scope?: SearchScope }
 
@@ -18,8 +16,6 @@ type Props = {
   readonly onClose: () => void
   readonly onJump: (buffer: BufferId, message: MessageId) => void
 }
-
-const typingPauseMs = 90
 
 const lastPlace = stored<"here" | "everywhere">("snug.search.place", (value) => (value === "here" ? "here" : "everywhere"), "everywhere")
 
@@ -38,18 +34,6 @@ export function SearchDialog({ request, scope, onClose, onJump }: Props) {
       {request !== null && <SearchBody request={request} scope={scope} onJump={onJump} />}
     </Panel>
   )
-}
-
-function filters(query: SearchQuery): string[] {
-  return [
-    ...query.from.map((nick) => `from ${nick}`),
-    ...query.in.map((name) => `in ${name}`),
-    ...query.excluded.map((term) => `without "${term}"`),
-    ...(query.hasLink ? ["with a link"] : []),
-    ...(query.mentions ? ["mentions you"] : []),
-    ...(query.after === undefined ? [] : [`after ${new Date(query.after).toLocaleDateString()}`]),
-    ...(query.before === undefined ? [] : [`before ${new Date(query.before).toLocaleDateString()}`]),
-  ]
 }
 
 type Day = { readonly label: string; readonly hits: ReadonlyArray<{ readonly hit: Message; readonly index: number }> }
@@ -74,20 +58,16 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const networks = useSessionState((state) => state.networks)
   const waiting = useSessionState((state) => state.buffers.reduce((total, entry) => total + (entry.muted ? 0 : entry.mentions), 0))
   const fine = useMediaQuery("(hover: hover) and (pointer: fine)")
-  const places: readonly SearchScope[] = scope === null ? ["everywhere", "mentions"] : ["here", "everywhere", "mentions"]
-  const [where, setWhere] = useState<SearchScope>(() => {
-    const wanted = request.scope ?? lastPlace.read()
-    return places.includes(wanted) ? wanted : "everywhere"
-  })
+  const room = scope?.id ?? null
+  const [where, setWhere] = useState<SearchScope>(() => searchPlan("", room, request.scope ?? lastPlace.read()).where)
   const [text, setText] = useState(request.text)
   const [cursor, setCursor] = useState(0)
   const [now] = useState(() => Date.now())
   const listId = useId()
   const hintId = useId()
   const results = useRef<HTMLDivElement>(null)
-  const settled = useDebounced(text.trim(), typingPauseMs)
-  const asked = where === "mentions" ? `is:mention ${settled}`.trim() : settled
-  const inside = where === "here" && scope !== null ? scope.id : null
+  const settled = useDebounced(text.trim(), layout.searchDelayMs)
+  const { places, asked, inside } = searchPlan(settled, room, where)
   const here = scope === null ? "" : placeName(scope, networks)
 
   const search = useInfiniteQuery({
@@ -106,7 +86,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const first = pages[0]
   const terms = first?.query.terms ?? []
   const words = first?.query.words ?? []
-  const chips = first === undefined ? [] : filters(first.query).filter((chip) => where !== "mentions" || chip !== "mentions you")
+  const chips = first === undefined ? [] : filters(first.query, where)
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
   const active = Math.min(cursor, Math.max(hits.length - 1, 0))
   const busy = asked !== "" && (search.isFetching || text.trim() !== settled)
@@ -133,7 +113,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
       event.preventDefault()
       event.stopPropagation()
       const step = event.shiftKey ? -1 : 1
-      choose(places[(places.indexOf(where) + step + places.length) % places.length] ?? "everywhere")
+      choose(searchPlan("", room, where, step).where)
     } else if (event.key === "ArrowDown") {
       event.preventDefault()
       if (active >= hits.length - 1 && search.hasNextPage && !search.isFetchingNextPage) {

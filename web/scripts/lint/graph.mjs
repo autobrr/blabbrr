@@ -33,7 +33,7 @@ export const modules = {
   "ui/sidebar": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives", "ui/networks", "ui/sortable", "ui/previews"], packages: screen },
   "ui/topic": { imports: ["protocol", "ui/kit", "ui/primitives", "ui/timeline"], packages: screen },
   "ui/channel": { imports: ["protocol", "core/timeline", "ui/kit", "ui/primitives", "ui/topic"], packages: screen },
-  "ui/search": { imports: ["protocol", "ui/kit", "ui/primitives"], packages: screen },
+  "ui/search": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/setup": { imports: ["core/presentation", "protocol", "core/transport", "ui/kit", "ui/primitives"], packages: screen },
   "ui/palette": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/alerts": { imports: ["core/alerts", "ui/kit", "ui/primitives"], packages: screen },
