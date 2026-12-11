@@ -295,10 +295,16 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .unwrap_or_default();
     let rem = s.rem();
     let size = if compact { rem } else { s.text_size() };
+    let gap = if compact {
+        layout::COMPACTGAP
+    } else {
+        layout::GAP
+    } * rem;
     let mut entry = row()
         .key(format!("line-{id}-{compact}"))
         .w_full()
-        .px(layout::GUTTER * rem)
+        .pl(layout::GUTTER * rem)
+        .pr(layout::GUTTER * rem + gap)
         .hover_group()
         .pt(if !item.lead {
             1.
@@ -308,7 +314,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             4.
         })
         .pb(1.)
-        .gap(if compact { 0.5 } else { layout::GAP } * rem)
+        .gap(gap)
         .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
         .hover(hover());
     if m.highlight || s.chat.flash == Some(id) {
@@ -350,7 +356,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     entry = if compact {
         let mut block = col().grow(1.).min_w(0.);
         if item.lead {
-            block = block.child(row().gap(0.5 * rem).child(author).child(time));
+            block = block.child(row().gap(gap).child(author).child(time));
         }
         entry.child(block.child(body.w_full()))
     } else {
@@ -367,25 +373,22 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let original = m.text.clone();
     entry.child(
         row()
+            .pin(None, Some(-0.7 * rem), Some(layout::GUTTER * rem), None)
             .group_opacity(0., 1.)
+            .padding(2.)
+            .gap(1.)
+            .border(1., edge())
+            .radius(8.)
+            .fill(panel())
             .child(
                 chrome::button(&format!("fast-reply-{id}"), "Reply", &chrome::REPLY)
-                    .size(24., 20.)
+                    .size(1.9 * rem, 1.9 * rem)
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, "auto", tx)),
             )
             .child(
                 chrome::button(&format!("copy-{id}"), "Copy message text", &chrome::COPY)
-                    .size(24., 20.)
+                    .size(1.9 * rem, 1.9 * rem)
                     .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(&original)),
-            )
-            .child(
-                label("•••", 11., 600., dim())
-                    .key(format!("actions-{id}"))
-                    .role("button")
-                    .label("Message actions")
-                    .cursor(Cursor::Pointer)
-                    .px(3.)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Message(id), tx)),
             ),
     )
 }

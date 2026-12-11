@@ -1185,7 +1185,7 @@
   }
 
   .content :where(.row, .reply-context, .pending-note, .day-break, .unread-break, .edge, .timeline-empty) {
-    line-height: round(1.45em, 1px);
+    line-height: round(var(--chat-leading, 1.45em), 1px);
   }
 
   .row {
@@ -1195,7 +1195,7 @@
     grid-template-areas:
       "nick time actions"
       "body body actions";
-    column-gap: 0.5rem;
+    column-gap: var(--compact-gap, 0.5rem);
     align-items: baseline;
     padding: 1px var(--gutter);
     overflow-wrap: anywhere;

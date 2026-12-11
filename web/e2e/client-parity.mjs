@@ -29,13 +29,16 @@ try {
         const box = document.querySelector(selector)?.getBoundingClientRect()
         return box ? [box.x, box.y, box.width, box.height] : null
       }
+      const body = document.querySelector(".stage .row[data-lead]:not([data-quote]) .body")
+      const message = body.getBoundingClientRect()
       return {
         width: innerWidth, height: innerHeight, size,
         boxes: {
           sidebar: rect(".app > .sidebar"), conversation: rect(".stage"), "people-panel": rect(".app > .people-dock"),
           header: rect(".stage-head"), composer: rect(".composer textarea"), send: rect(".composer .send"),
         },
-        messageStart: rect(".stage .row[data-lead]:not([data-quote]) .body")[0],
+        messageStart: message.x, messageWidth: message.width,
+        lineHeight: Number.parseFloat(getComputedStyle(body.querySelector(".text")).lineHeight),
       }
     }, textSizes.indexOf(size)))
   }

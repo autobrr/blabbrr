@@ -127,6 +127,8 @@ impl Window {
                 foreground()
             },
         )
+        .key(format!("text-{}", m.id))
+        .font(TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()))
         .w_full()
         .wrap()
         .selectable(true);

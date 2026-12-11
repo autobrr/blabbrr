@@ -219,11 +219,27 @@ fn compare_layout(rt: &mut Runtime<Window>) -> Value {
                 "{width}px: {key} is {native:?} in Rune and {browser:?} on web. Use the shared layout in web/src/core/presentation/layout.ts"
             );
         }
-        let x = elements
+        let [x, _, message_width, _] = elements
             .iter()
             .find(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("body-")))
             .expect("mounted message")
-            .rect[0];
+            .rect;
+        let expected_width = web["messageWidth"].as_f64().unwrap() as f32;
+        assert!(
+            (message_width - expected_width).abs() <= 1.1,
+            "{width}px: message width is {message_width} in Rune and {expected_width} on web. Keep hover actions out of the text column"
+        );
+        let line = elements
+            .iter()
+            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("text-")))
+            .map(|e| e.rect[3])
+            .min_by(f32::total_cmp)
+            .expect("mounted text");
+        let expected_line = web["lineHeight"].as_f64().unwrap() as f32;
+        assert!(
+            (line - expected_line).abs() < 0.6,
+            "{width}px: a line of text is {line} high in Rune and {expected_line} on web. Use the shared line height"
+        );
         let start = web["messageStart"].as_f64().unwrap() as f32;
         assert!(
             (x - start).abs() <= 1.1,
@@ -377,7 +393,10 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         .find(&format!("msg-{id}"))
         .expect("search lands on a mounted row");
     assert!((65.0..680.0).contains(&y), "result off screen {y}");
-    click(rt, &format!("actions-{id}"));
+    let (x, y) = rt.find(&format!("body-{id}")).unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
     click(rt, "reply");
     wait_for(rt, |s| s.plan_id.is_none());
     assert_eq!(rt.state.reply, Some(id));
@@ -435,6 +454,13 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "words");
     settled(rt);
     click(rt, "words");
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
     rt.key(Key::Text("docker".into()).into());
     rt.frame(0.016);
     click(rt, "preview-words");

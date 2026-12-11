@@ -8,6 +8,8 @@ export const layout = {
   time: 3.1,
   nick: 8.5,
   gap: 0.7,
+  compactGap: 0.5,
+  lineHeight: 1.45,
   message: 0.9375,
   followSlackPx: 48,
   searchDelayMs: 90,
@@ -22,6 +24,8 @@ export const columns = {
   "--time-width": String(layout.time) + "rem",
   "--nick-width": String(layout.nick) + "rem",
   "--chat-gap": String(layout.gap) + "rem",
+  "--compact-gap": String(layout.compactGap) + "rem",
+  "--chat-leading": String(layout.lineHeight) + "em",
   "--message-size": String(layout.message) + "rem",
 }
 
