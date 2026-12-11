@@ -1,0 +1,307 @@
+package history
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const (
+	unreadCountCap   = 1000
+	maxPageSize      = 400
+	newestPossibleID = domain.MessageID(1 << 62)
+)
+
+const messageSelect = `SELECT m.id, m.buffer_id, m.ts, m.kind, m.nick, m.text, m.flags,
+	coalesce(m.client_tag, ''), coalesce(m.reply_to, 0), coalesce(m.reply_kind, ''), m.reply_lead,
+	coalesce(r.speaker, r.nick, ''), coalesce(substr(r.text, r.cut + 1, 160), ''), coalesce(m.style, ''), coalesce(m.role, ''),
+	coalesce(m.speaker, ''), m.cut`
+
+const messageFrom = ` FROM messages m LEFT JOIN messages r ON r.id = m.reply_to`
+
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+type cursorKind int
+
+const (
+	cursorLatest cursorKind = iota
+	cursorBefore
+	cursorAfter
+	cursorAround
+)
+
+type Cursor struct {
+	kind cursorKind
+	id   domain.MessageID
+}
+
+func Latest() Cursor                    { return Cursor{kind: cursorLatest} }
+func Before(id domain.MessageID) Cursor { return Cursor{kind: cursorBefore, id: id} }
+func After(id domain.MessageID) Cursor  { return Cursor{kind: cursorAfter, id: id} }
+func Around(id domain.MessageID) Cursor { return Cursor{kind: cursorAround, id: id} }
+
+type Page struct {
+	Messages  []domain.Message `json:"messages"`
+	HasOlder  bool             `json:"hasOlder"`
+	HasNewer  bool             `json:"hasNewer"`
+	OlderTime domain.UnixMilli `json:"olderTs,omitzero"`
+	Head      domain.MessageID `json:"head"`
+}
+
+func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM buffers ORDER BY network_id, kind = 'server' DESC, folded`)
+	if err != nil {
+		return nil, fmt.Errorf("list buffers: %w", err)
+	}
+	ids, err := collect(rows, func(rows *sql.Rows) (domain.BufferID, error) {
+		var id domain.BufferID
+		return id, rows.Scan(&id)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list buffers: %w", err)
+	}
+	buffers := make([]domain.Buffer, 0, len(ids))
+	for _, id := range ids {
+		buffer, err := loadBuffer(ctx, r.db, id)
+		if err != nil {
+			return nil, err
+		}
+		buffers = append(buffers, buffer)
+	}
+	return buffers, nil
+}
+
+func (r *Reader) Buffer(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+	return loadBuffer(ctx, r.db, id)
+}
+
+func (r *Reader) Head(ctx context.Context) (domain.MessageID, error) {
+	var head domain.MessageID
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM messages`).Scan(&head); err != nil {
+		return 0, fmt.Errorf("read head: %w", err)
+	}
+	return head, nil
+}
+
+func (r *Reader) Message(ctx context.Context, id domain.MessageID) (domain.Message, error) {
+	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.id = ?`, id)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if len(messages) == 0 {
+		return domain.Message{}, ErrNotFound
+	}
+	return messages[0], nil
+}
+
+func (r *Reader) ByClientTag(ctx context.Context, tag string) ([]domain.Message, error) {
+	if tag == "" {
+		return nil, nil
+	}
+	return queryMessages(ctx, r.db,
+		messageSelect+messageFrom+` WHERE m.client_tag = ? OR m.client_tag GLOB ? ORDER BY m.id`, tag, tag+"#[0-9]*")
+}
+
+func (r *Reader) Distance(ctx context.Context, target domain.Message, limit int) (int, error) {
+	var count int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = ? AND id > ? AND flags & ? != 0 LIMIT ?)`,
+		target.Buffer, target.ID, flagConversational, limit).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("measure reply distance: %w", err)
+	}
+	return count, nil
+}
+
+func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor, limit int) (Page, error) {
+	limit = min(max(limit, 1), maxPageSize)
+	head, err := r.Head(ctx)
+	if err != nil {
+		return Page{}, err
+	}
+	var messages []domain.Message
+	switch cursor.kind {
+	case cursorLatest:
+		messages, err = r.older(ctx, buffer, newestPossibleID, limit)
+	case cursorBefore:
+		messages, err = r.older(ctx, buffer, cursor.id, limit)
+	case cursorAfter:
+		messages, err = r.newer(ctx, buffer, cursor.id, limit)
+	case cursorAround:
+		messages, err = r.around(ctx, buffer, cursor.id, limit)
+	}
+	if err != nil {
+		return Page{}, err
+	}
+	if len(messages) == 0 {
+		return Page{Messages: []domain.Message{}, Head: head}, nil
+	}
+	page := Page{Messages: messages, Head: head}
+	precedes, err := r.older(ctx, buffer, messages[0].ID, 1)
+	if err != nil {
+		return Page{}, err
+	}
+	if len(precedes) > 0 {
+		page.HasOlder = true
+		page.OlderTime = precedes[0].Time
+	}
+	err = r.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM messages WHERE buffer_id = ? AND id > ?)`, buffer, messages[len(messages)-1].ID).Scan(&page.HasNewer)
+	if err != nil {
+		return Page{}, fmt.Errorf("probe newer messages: %w", err)
+	}
+	return page, nil
+}
+
+func (r *Reader) older(ctx context.Context, buffer domain.BufferID, before domain.MessageID, limit int) ([]domain.Message, error) {
+	messages, err := queryMessages(ctx, r.db,
+		messageSelect+messageFrom+` WHERE m.buffer_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`, buffer, before, limit)
+	slices.Reverse(messages)
+	return messages, err
+}
+
+func (r *Reader) newer(ctx context.Context, buffer domain.BufferID, after domain.MessageID, limit int) ([]domain.Message, error) {
+	return queryMessages(ctx, r.db,
+		messageSelect+messageFrom+` WHERE m.buffer_id = ? AND m.id > ? ORDER BY m.id LIMIT ?`, buffer, after, limit)
+}
+
+func (r *Reader) around(ctx context.Context, buffer domain.BufferID, target domain.MessageID, limit int) ([]domain.Message, error) {
+	half := max(limit/2, 1)
+	before, err := r.older(ctx, buffer, target+1, half)
+	if err != nil {
+		return nil, err
+	}
+	after, err := r.newer(ctx, buffer, target, half)
+	if err != nil {
+		return nil, err
+	}
+	return append(before, after...), nil
+}
+
+func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) ([]domain.Message, bool, error) {
+	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.id > ? ORDER BY m.id LIMIT ?`, after, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(messages) > limit {
+		return nil, false, nil
+	}
+	return messages, true, nil
+}
+
+func (r *Reader) Mentions(ctx context.Context, before domain.MessageID, limit int) ([]domain.Message, error) {
+	if before <= 0 {
+		before = newestPossibleID
+	}
+	limit = min(max(limit, 1), maxPageSize)
+	return queryMessages(ctx, r.db,
+		messageSelect+messageFrom+` WHERE m.flags & ? != 0 AND m.id < ? ORDER BY m.id DESC LIMIT ?`, flagHighlight, before, limit)
+}
+
+func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buffer, error) {
+	buffer := domain.Buffer{ID: id}
+	var kind, topicStyle, previews string
+	err := db.QueryRowContext(ctx,
+		`SELECT b.network_id, b.name, b.kind, b.muted OR n.muted, b.closed, b.read_upto,
+		        coalesce((SELECT max(id) FROM messages WHERE buffer_id = b.id), 0),
+		        (SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? = ? LIMIT ?)),
+		        (SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? != 0 LIMIT ?)),
+		        b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews
+		 FROM buffers b JOIN networks n ON n.id = b.network_id WHERE b.id = ?`,
+		flagConversational|flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap, id).
+		Scan(&buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.Closed, &buffer.ReadUpTo, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
+			&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Buffer{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("load buffer %d: %w", id, err)
+	}
+	buffer.Kind = domain.BufferKind(kind)
+	buffer.Previews = domain.PreviewChoice(previews)
+	if topicStyle != "" && json.Unmarshal([]byte(topicStyle), &buffer.Topic.Style) != nil {
+		buffer.Topic.Style = nil
+	}
+	return buffer, nil
+}
+
+func queryMessages(ctx context.Context, db queryer, query string, args ...any) ([]domain.Message, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query messages: %w", err)
+	}
+	messages, err := collect(rows, scanMessage)
+	if err != nil {
+		return nil, fmt.Errorf("query messages: %w", err)
+	}
+	return messages, nil
+}
+
+func scanMessage(rows *sql.Rows) (domain.Message, error) {
+	var (
+		message      domain.Message
+		kind         string
+		flags        int
+		replyTo      domain.MessageID
+		replyKind    string
+		replyLead    int
+		replyNick    string
+		replySnippet string
+		style        string
+		role         string
+		speaker      string
+		cut          int
+	)
+	err := rows.Scan(&message.ID, &message.Buffer, &message.Time, &kind, &message.Nick, &message.Text, &flags,
+		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if style != "" && json.Unmarshal([]byte(style), &message.Style) != nil {
+		message.Style = nil
+	}
+	message.Kind = domain.MessageKind(kind)
+	message.Role = domain.Role(role)
+	message.Self = flags&flagSelf != 0
+	message.Highlight = flags&flagHighlight != 0
+	if replyTo != 0 {
+		message.Reply = &domain.Reply{
+			To: replyTo, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),
+			Body: replyBody(message.Text, replyLead),
+		}
+	}
+	return message.Relayed(speaker, cut), nil
+}
+
+func collect[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error) {
+	defer rows.Close()
+	var items []T
+	for rows.Next() {
+		item, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (r *Reader) MsgID(ctx context.Context, id domain.MessageID) (string, error) {
+	var msgid string
+	err := r.db.QueryRowContext(ctx, `SELECT coalesce(msgid, '') FROM messages WHERE id = ?`, id).Scan(&msgid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read msgid: %w", err)
+	}
+	return msgid, nil
+}

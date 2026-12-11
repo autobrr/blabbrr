@@ -1,0 +1,354 @@
+import { z } from "zod"
+
+export const messageKinds = ["message", "action", "notice", "join", "part", "quit", "kick", "nick", "topic", "mode", "error"] as const
+export const networkPhases = ["connecting", "authenticating", "joining", "ready", "waiting", "stopped"] as const
+export const replyCertainties = ["explicit", "tagged", "quoted", "addressed"] as const
+export const roles = ["owner", "admin", "op", "halfop", "voice"] as const
+export const statusModes = ["grouped", "each", "hidden"] as const
+
+const id = z.number().int().nonnegative()
+
+const reply = z.object({
+  to: id,
+  nick: z.string(),
+  snippet: z.string(),
+  certainty: z.enum(replyCertainties),
+  body: z.string().optional(),
+})
+
+const role = z.enum(roles)
+
+const colour = z.string().regex(/^#[0-9a-f]{6}$/i)
+
+export const span = z.object({
+  text: z.string(),
+  fg: colour.optional(),
+  bg: colour.optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  strike: z.boolean().optional(),
+  mono: z.boolean().optional(),
+  reverse: z.boolean().optional(),
+})
+
+export const message = z.object({
+  id,
+  buffer: id,
+  ts: z.number(),
+  kind: z.enum(messageKinds),
+  nick: z.string(),
+  text: z.string(),
+  self: z.boolean().default(false),
+  highlight: z.boolean().default(false),
+  clientTag: z.string().optional(),
+  reply: reply.optional(),
+  style: z.array(span).optional().catch(undefined),
+  role: role.optional().catch(undefined),
+  via: z.string().optional(),
+})
+
+export const topic = z.object({
+  text: z.string(),
+  style: z.array(span).optional().catch(undefined),
+  by: z.string().optional(),
+  at: z.number().optional(),
+})
+
+export const buffer = z.object({
+  id,
+  network: id,
+  name: z.string(),
+  kind: z.enum(["server", "channel", "query"]),
+  muted: z.boolean().default(false),
+  closed: z.boolean().default(false),
+  readUpTo: id,
+  newest: id,
+  unread: z.number().int(),
+  mentions: z.number().int(),
+  topic: topic.optional().catch(undefined),
+  previews: z.enum(["on", "off"]).optional().catch(undefined),
+})
+
+export const networkStatus = z.object({
+  id,
+  name: z.string(),
+  phase: z.enum(networkPhases),
+  nick: z.string(),
+  detail: z.string().optional(),
+  muted: z.boolean().default(false),
+  icon: z.string().optional(),
+  iconTone: z.enum(["dark", "light"]).optional().catch(undefined),
+  revision: z.number().int(),
+})
+
+export const networkMute = z.object({ network: networkStatus, buffers: z.array(buffer) })
+
+export const networkSettings = z.object({
+  id,
+  name: z.string(),
+  address: z.string(),
+  tls: z.boolean(),
+  nick: z.string(),
+  account: z.string(),
+  hasAccountPassword: z.boolean(),
+  hasServerPassword: z.boolean(),
+  inviteCommands: z
+    .array(z.string())
+    .nullish()
+    .transform((commands) => commands ?? []),
+  connected: z.boolean(),
+  website: z.string().catch(""),
+  guessedWebsite: z.string().catch(""),
+})
+
+export const networkRemoved = z.object({ id })
+
+export const networkOrder = z.object({ networks: z.array(id) })
+
+export const sojuNetwork = z.object({ name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
+export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
+export const sojuImport = z.object({ networks: z.array(networkStatus) })
+
+export const readState = z.object({ buffer: id, readUpTo: id, unread: z.number().int(), mentions: z.number().int() })
+
+export const networkClicks = ["messages", "fold"] as const
+
+export const defaultPreferences = {
+  revision: 0,
+  statusMessages: "grouped",
+  networkClick: "messages",
+  networkIcons: true,
+  gatherMuted: true,
+  linkPreviews: false,
+  neverPreview: [],
+} as const
+
+export const preferences = z.object({
+  revision: z.number().int().nonnegative().catch(0),
+  statusMessages: z.enum(statusModes).catch(defaultPreferences.statusMessages),
+  networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),
+  networkIcons: z.boolean().catch(defaultPreferences.networkIcons),
+  gatherMuted: z.boolean().catch(defaultPreferences.gatherMuted),
+  linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
+  neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
+})
+
+export const linkPreview = z.object({
+  link: z.string(),
+  site: z.string(),
+  kind: z.enum(["page", "image"]),
+  name: z.string().optional(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  picture: z
+    .object({ token: z.string().min(1), width: z.number().int().positive(), height: z.number().int().positive() })
+    .optional()
+    .catch(undefined),
+})
+
+export const snapshot = z.object({
+  networks: z.array(networkStatus),
+  buffers: z.array(buffer),
+  head: id,
+  preferences: preferences.catch(defaultPreferences),
+})
+
+export const page = z.object({
+  messages: z.array(message),
+  hasOlder: z.boolean(),
+  hasNewer: z.boolean(),
+  olderTs: z.number().optional(),
+  head: id,
+})
+
+export const searchQuery = z.object({
+  terms: z.array(z.string()),
+  words: z.array(z.string()).default([]),
+  excluded: z.array(z.string()).default([]),
+  from: z.array(z.string()).default([]),
+  in: z.array(z.string()).default([]),
+  after: z.number().optional(),
+  before: z.number().optional(),
+  hasLink: z.boolean().default(false),
+  mentions: z.boolean().default(false),
+})
+
+export const searchResult = z.object({
+  query: searchQuery,
+  hits: z.array(message),
+  next: z.number().int().positive().optional(),
+  empty: z.boolean(),
+})
+
+export const sendResult = z.object({ messages: z.array(message), partial: z.boolean(), opened: id.optional(), note: z.string().optional().catch(undefined) })
+export const replyPlan = z.object({ prefix: z.string(), quoted: z.boolean() })
+export const member = z.object({
+  nick: z.string().min(1),
+  role: role.optional().catch(undefined),
+  host: z.string().optional().catch(undefined),
+  account: z.string().optional().catch(undefined),
+})
+export const moderationKinds = [
+  "kick",
+  "ban",
+  "unban",
+  "quiet",
+  "unquiet",
+  "op",
+  "deop",
+  "voice",
+  "devoice",
+  "topic",
+  "invite",
+  "moderated",
+  "inviteOnly",
+  "topicLock",
+  "key",
+  "limit",
+  "unexempt",
+  "uninvex",
+] as const
+export type ModerationKind = (typeof moderationKinds)[number]
+const isModerationKind = (kind: string): kind is ModerationKind => (moderationKinds as readonly string[]).includes(kind)
+const may = z
+  .array(z.string())
+  .catch([])
+  .default([])
+  .transform((kinds) => kinds.filter(isModerationKind))
+export type AccountMasks = { readonly ban: string | undefined; readonly quiet: string | undefined }
+const byAccount = z
+  .record(z.string(), z.string())
+  .nullish()
+  .catch(undefined)
+  .transform((masks): AccountMasks => ({ ban: masks?.ban, quiet: masks?.quiet }))
+export const members = z.object({ members: z.array(member), may, byAccount })
+export const listNames = ["bans", "quiets", "exemptions", "invexes"] as const
+export type ListName = (typeof listNames)[number]
+const isListName = (name: string): name is ListName => (listNames as readonly string[]).includes(name)
+const listEntry = z.object({ mask: z.string(), by: z.string().optional().catch(undefined), at: z.string().optional().catch(undefined) })
+const channelList = z.object({ name: z.string(), entries: z.array(listEntry).catch([]), note: z.string().optional().catch(undefined) })
+export const channelSettings = z.object({
+  settings: z.object({
+    moderated: z.boolean().catch(false),
+    inviteOnly: z.boolean().catch(false),
+    topicLock: z.boolean().catch(false),
+    key: z.string().optional().catch(undefined),
+    limit: z.number().int().positive().optional().catch(undefined),
+    lists: z
+      .array(channelList)
+      .catch([])
+      .transform((lists) => lists.flatMap((list) => (isListName(list.name) ? [{ ...list, name: list.name }] : []))),
+    note: z.string().optional().catch(undefined),
+  }),
+  may,
+})
+export const moderated = z.object({ confirmed: z.boolean(), note: z.string().optional().catch(undefined) })
+export const membersChanged = z.object({ buffer: id })
+export const messagesRevised = z.object({ buffer: id, messages: z.array(message) })
+export const mentionWords = z.object({ words: z.array(z.string()) })
+export const mentionPreview = z.object({
+  scanned: z.number().int().nonnegative(),
+  count: z.number().int().nonnegative(),
+  hits: z.array(z.object({ message, before: z.string(), match: z.string(), after: z.string() })),
+})
+export const account = z.object({ username: z.string().min(1) })
+export const setupState = z.object({ setupRequired: z.boolean() })
+export const resetNotice = z.object({ head: id })
+
+const presetField = z.object({
+  name: z.string(),
+  label: z.string(),
+  help: z.string().optional(),
+  default: z.string().optional(),
+  secret: z.boolean().default(false),
+  required: z.boolean().default(false),
+  fill: z.array(z.string()).default([]),
+})
+
+export const preset = z.object({
+  id: z.string(),
+  name: z.string(),
+  network: z.string(),
+  address: z.string(),
+  tls: z.boolean(),
+  fields: z
+    .array(presetField)
+    .nullish()
+    .transform((fields) => fields ?? []),
+  announce: z
+    .array(z.string())
+    .nullish()
+    .transform((names) => names ?? []),
+  bots: z
+    .array(z.string())
+    .nullish()
+    .transform((names) => names ?? []),
+  chat: z
+    .array(z.string())
+    .nullish()
+    .transform((names) => names ?? []),
+  checked: z.string().optional(),
+  keyPage: z.string().optional(),
+})
+
+export const presetCatalog = z.object({ source: z.string(), presets: z.array(preset), custom: preset })
+export const pushKey = z.object({ publicKey: z.string().min(1) })
+export const openRequest = z.object({ type: z.literal("snug-open"), buffer: id.positive(), message: id.positive() })
+
+export type MessageId = number
+export type BufferId = number
+export type Message = z.infer<typeof message>
+export type MessageKind = Message["kind"]
+export type Reply = z.infer<typeof reply>
+export type Span = z.infer<typeof span>
+export type Role = z.infer<typeof role>
+export type Member = z.infer<typeof member>
+export type MemberList = z.infer<typeof members>
+export type Moderated = z.infer<typeof moderated>
+export type ChannelSettings = z.infer<typeof channelSettings>
+export type ChannelList = ChannelSettings["settings"]["lists"][number]
+export type ListEntry = ChannelList["entries"][number]
+export type Moderation = {
+  readonly kind: ModerationKind
+  readonly nick?: string
+  readonly mask?: string
+  readonly reach?: "nick" | "host" | "account"
+  readonly kick?: boolean
+  readonly on?: boolean
+  readonly reason?: string
+  readonly text?: string
+}
+export type MentionPreview = z.infer<typeof mentionPreview>
+export type MentionHit = MentionPreview["hits"][number]
+export type Buffer = z.infer<typeof buffer>
+export type Topic = z.infer<typeof topic>
+export type NetworkStatus = z.infer<typeof networkStatus>
+export type NetworkMute = z.infer<typeof networkMute>
+export type NetworkPhase = NetworkStatus["phase"]
+export type NetworkId = number
+export type NetworkSettings = z.infer<typeof networkSettings>
+export type SojuNetwork = z.infer<typeof sojuNetwork>
+export type ReadState = z.infer<typeof readState>
+export type Snapshot = z.infer<typeof snapshot>
+export type Preferences = z.infer<typeof preferences>
+export type StatusMode = Preferences["statusMessages"]
+export type NetworkClick = Preferences["networkClick"]
+export type LinkPreview = z.infer<typeof linkPreview>
+export type PreviewChoice = Buffer["previews"]
+export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision">]?: Preferences[Key] }
+export type Page = z.infer<typeof page>
+export type SearchQuery = z.infer<typeof searchQuery>
+export type SearchResult = z.infer<typeof searchResult>
+export type SendResult = z.infer<typeof sendResult>
+export type ReplyPlan = z.infer<typeof replyPlan>
+export type Preset = z.infer<typeof preset>
+export type PresetField = z.infer<typeof presetField>
+export type PresetCatalog = z.infer<typeof presetCatalog>
+export type Account = z.infer<typeof account>
+export type SetupState = z.infer<typeof setupState>
+export type QuoteMode = "auto" | "always" | "never"
+
+export function isConversational(kind: MessageKind): boolean {
+  return kind === "message" || kind === "action" || kind === "notice"
+}

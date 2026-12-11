@@ -1,0 +1,187 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/s0up4200/blabbrr/internal/api"
+	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/hub"
+	"github.com/s0up4200/blabbrr/internal/icons"
+	"github.com/s0up4200/blabbrr/internal/presets"
+	"github.com/s0up4200/blabbrr/internal/previews"
+	"github.com/s0up4200/blabbrr/internal/publicweb"
+	"github.com/s0up4200/blabbrr/internal/push"
+	"github.com/s0up4200/blabbrr/web"
+)
+
+const (
+	shutdownGrace = 5 * time.Second
+	iconAgent     = "Mozilla/5.0 (compatible; blabbrr)"
+)
+
+type settings struct {
+	Listen        string
+	DataDir       string
+	BaseURL       string
+	SecureCookies bool
+	PushContact   string
+}
+
+func main() {
+	os.Exit(execute())
+}
+
+func execute() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := rootCommand().ExecuteContext(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "blabbrr:", err)
+		return 1
+	}
+	return 0
+}
+
+func rootCommand() *cobra.Command {
+	config := viper.New()
+	config.SetEnvPrefix("BLABBRR")
+	config.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "__"))
+	config.AutomaticEnv()
+	for _, key := range []string{"listen", "data-dir", "base-url", "secure-cookies", "push-contact"} {
+		_ = config.BindEnv(key, "SNUG_"+strings.ToUpper(strings.ReplaceAll(key, "-", "_")))
+	}
+
+	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", SilenceUsage: true}
+	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
+	root.PersistentFlags().String("data-dir", "data", "folder for the history database")
+	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/ (BLABBRR_BASE_URL)")
+	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
+	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
+	_ = config.BindPFlags(root.PersistentFlags())
+	load := func() settings {
+		return settings{
+			Listen:        config.GetString("listen"),
+			DataDir:       config.GetString("data-dir"),
+			BaseURL:       config.GetString("base-url"),
+			SecureCookies: config.GetBool("secure-cookies"),
+			PushContact:   config.GetString("push-contact"),
+		}
+	}
+
+	serve := &cobra.Command{
+		Use:   "serve",
+		Short: "Run the bouncer and the web client",
+		RunE: func(command *cobra.Command, _ []string) error {
+			return run(command.Context(), load(), hooks{icons: icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent))})
+		},
+	}
+	root.AddCommand(serve, demoCommand(load), createUserCommand(load), changePasswordCommand(load))
+	return root
+}
+
+type hooks struct {
+	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
+	alongside   func(ctx context.Context)
+	icons       bouncer.IconSource
+	previews    bouncer.PreviewSource
+}
+
+func run(ctx context.Context, config settings, extra hooks) error {
+	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.TimeOnly}).With().Timestamp().Logger()
+	base, err := api.ParseBase(config.BaseURL)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
+		return fmt.Errorf("create data folder: %w", err)
+	}
+	store, err := history.Open(ctx, filepath.Join(config.DataDir, "snug.db"))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+		defer cancel()
+		if err := store.Close(closeCtx); err != nil {
+			log.Error().Err(err).Msg("closing the history database failed")
+		}
+	}()
+	dist, err := web.Dist()
+	if err != nil {
+		return err
+	}
+	if extra.beforeStart != nil {
+		if err := extra.beforeStart(ctx, store, log); err != nil {
+			return err
+		}
+	}
+	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
+	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{Contact: config.PushContact})
+	if err != nil {
+		return err
+	}
+	accounts := auth.New(store, auth.Options{})
+	address := "http://" + config.Listen + base.Path()
+	if ready, err := accounts.Ready(ctx); err != nil {
+		return err
+	} else if !ready {
+		log.Warn().Str("address", address).Msg("no account yet: open the web client and create one, or run blabbrr create-user")
+	}
+	parts := api.Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Web: dist, Log: log}
+	server := &http.Server{
+		Addr:              config.Listen,
+		Handler:           api.New(parts, api.Config{Base: base, SecureCookies: config.SecureCookies}),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       3 * time.Minute,
+	}
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() error { return chat.Run(groupCtx) })
+	group.Go(func() error {
+		return notifier.Run(groupCtx, func(ctx context.Context) (push.Feed, error) {
+			_, feed, err := chat.Watch(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return feed, nil
+		})
+	})
+	group.Go(func() error {
+		if extra.alongside != nil {
+			extra.alongside(groupCtx)
+		}
+		return nil
+	})
+	group.Go(func() error {
+		log.Info().Str("address", address).Msg("web client ready")
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	})
+	group.Go(func() error {
+		<-groupCtx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(groupCtx), shutdownGrace)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			return server.Close()
+		}
+		return nil
+	})
+	return group.Wait()
+}

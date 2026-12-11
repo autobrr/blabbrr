@@ -1,0 +1,1 @@
+ALTER TABLE buffers ADD COLUMN previews TEXT NOT NULL DEFAULT '';

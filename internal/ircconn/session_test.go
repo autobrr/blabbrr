@@ -1,0 +1,533 @@
+package ircconn_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+const waitLimit = 5 * time.Second
+
+type recorder struct {
+	mu       guard.Mutex
+	lines    []ircconn.Line
+	statuses []ircconn.Status
+	rosters  []string
+	topics   []heardTopic
+	changed  chan struct{}
+}
+
+type heardTopic struct {
+	target string
+	topic  domain.Topic
+}
+
+func newRecorder() *recorder {
+	return &recorder{changed: make(chan struct{}, 1)}
+}
+
+func (r *recorder) Line(line ircconn.Line) {
+	r.mu.Lock()
+	r.lines = append(r.lines, line)
+	r.mu.Unlock()
+	r.signal()
+}
+
+func (r *recorder) Status(status ircconn.Status) {
+	r.mu.Lock()
+	r.statuses = append(r.statuses, status)
+	r.mu.Unlock()
+	r.signal()
+}
+
+func (r *recorder) Members(channel string) {
+	r.mu.Lock()
+	r.rosters = append(r.rosters, channel)
+	r.mu.Unlock()
+	r.signal()
+}
+
+func (r *recorder) Topic(target string, topic domain.Topic) {
+	r.mu.Lock()
+	r.topics = append(r.topics, heardTopic{target: target, topic: topic})
+	r.mu.Unlock()
+	r.signal()
+}
+
+func (r *recorder) lastTopic(target string) (domain.Topic, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count := 0
+	var last domain.Topic
+	for _, heard := range r.topics {
+		if heard.target == target {
+			last = heard.topic
+			count++
+		}
+	}
+	return last, count
+}
+
+func (r *recorder) rosterChanges(channel string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count := 0
+	for _, changed := range r.rosters {
+		if changed == channel {
+			count++
+		}
+	}
+	return count
+}
+
+func (r *recorder) signal() {
+	select {
+	case r.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (r *recorder) waitFor(t *testing.T, what string, satisfied func(lines []ircconn.Line, statuses []ircconn.Status) bool) {
+	t.Helper()
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	for {
+		r.mu.Lock()
+		ok := satisfied(slices.Clone(r.lines), slices.Clone(r.statuses))
+		r.mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-r.changed:
+		case <-deadline.C:
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			t.Fatalf("timed out waiting for %s\nlines: %+v\nstatuses: %+v", what, r.lines, r.statuses)
+		}
+	}
+}
+
+func hasLine(match func(ircconn.Line) bool) func([]ircconn.Line, []ircconn.Status) bool {
+	return func(lines []ircconn.Line, _ []ircconn.Status) bool { return slices.ContainsFunc(lines, match) }
+}
+
+func lastNick(nick string) func([]ircconn.Line, []ircconn.Status) bool {
+	return func(_ []ircconn.Line, statuses []ircconn.Status) bool {
+		return len(statuses) > 0 && statuses[len(statuses)-1].Nick == nick && statuses[len(statuses)-1].Phase == domain.PhaseReady
+	}
+}
+
+var fastTiming = ircconn.Timing{
+	Timeout:        2 * time.Second,
+	KeepAlive:      4 * time.Second,
+	ReconnectDelay: 50 * time.Millisecond,
+	InitialBackoff: 20 * time.Millisecond,
+	MaxBackoff:     100 * time.Millisecond,
+	AuthWait:       300 * time.Millisecond,
+	SendInterval:   time.Millisecond,
+	StopWait:       time.Second,
+	AnswerWait:     300 * time.Millisecond,
+}
+
+func startNetwork(t *testing.T, options simnet.Options) *simnet.Server {
+	t.Helper()
+	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server
+}
+
+func startSession(t *testing.T, server *simnet.Server, config ircconn.Config) (*ircconn.Session, *recorder) {
+	t.Helper()
+	config.Address = server.Addr()
+	config.Timing = fastTiming
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), config, sink)
+	t.Cleanup(session.Stop)
+	return session, sink
+}
+
+func TestSessionLogsInRunsTheInviteAndJoinsAnInviteOnlyChannel(t *testing.T) {
+	server := startNetwork(t, simnet.Options{
+		Accounts:  map[string]string{"silt": "hunter2"},
+		InviteBot: "Drone",
+		InviteKey: "irckey123",
+		Channels:  []simnet.ChannelOptions{{Name: "#private", InviteOnly: true, Topic: "members only"}},
+	})
+	server.Join("zeph", "#private")
+	session, sink := startSession(t, server, ircconn.Config{
+		Nick:            "silt",
+		Account:         "silt",
+		AccountPassword: "hunter2",
+		InviteCommands:  []string{"Drone enter #private silt irckey123"},
+		Channels:        []ircconn.Channel{{Name: "#private"}},
+	})
+	sink.waitFor(t, "own join of #private", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindJoin && line.Self && line.Target == "#private"
+	}))
+	sink.waitFor(t, "member list", func([]ircconn.Line, []ircconn.Status) bool {
+		return slices.Equal(session.Members("#private"), []domain.Member{{Nick: "silt", Host: "silt.sim", Account: "silt"}, {Nick: "zeph", Host: "zeph.sim"}})
+	})
+}
+
+func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	server.Join("zeph", "#chat")
+	server.Join("bitowl", "#chat")
+	server.Mode("ChanServ", "#chat", "+o", "zeph")
+	server.Mode("ChanServ", "#chat", "+v", "zeph")
+	server.Mode("ChanServ", "#chat", "+v", "bitowl")
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	members := func(want ...domain.Member) func([]ircconn.Line, []ircconn.Status) bool {
+		for index := range want {
+			want[index].Host = strings.ToLower(want[index].Nick) + ".sim"
+		}
+		return func([]ircconn.Line, []ircconn.Status) bool { return slices.Equal(session.Members("#chat"), want) }
+	}
+	sink.waitFor(t, "the roles from the names list", members(
+		domain.Member{Nick: "zeph", Role: domain.RoleOp}, domain.Member{Nick: "bitowl", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
+	before := sink.rosterChanges("#chat")
+	server.Mode("ChanServ", "#chat", "-o", "zeph")
+	sink.waitFor(t, "zeph keeping voice after losing op", members(
+		domain.Member{Nick: "bitowl", Role: domain.RoleVoice}, domain.Member{Nick: "zeph", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
+	if sink.rosterChanges("#chat") <= before {
+		t.Error("a role change should tell the sink that the members of #chat changed")
+	}
+	sink.waitFor(t, "the role change shown in the channel", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindMode && line.Target == "#chat" && line.Nick == "ChanServ" && line.Text == "-o zeph" && !line.Self
+	}))
+	server.Say("bitowl", "#chat", "hello")
+	sink.waitFor(t, "a line that carries the role of its sender", hasLine(func(line ircconn.Line) bool {
+		return line.Nick == "bitowl" && line.Text == "hello" && line.Role == domain.RoleVoice
+	}))
+	server.Part("bitowl", "#chat", "bye")
+	sink.waitFor(t, "bitowl gone", members(domain.Member{Nick: "zeph", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
+}
+
+func TestSessionFallsBackToNickServWhenTheAccountDiffersFromTheNick(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Accounts: map[string]string{"silt": "hunter2"}})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt-phone", Account: "silt", AccountPassword: "hunter2"})
+	sink.waitFor(t, "ready", lastNick("silt-phone"))
+}
+
+func TestSessionTakesItsNickBackWhenTheHolderQuits(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	server.Join("silt", "#chat")
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	sink.waitFor(t, "join under a fallback nick", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindJoin && line.Self && line.Nick != "silt"
+	}))
+	server.Quit("silt", "ping timeout")
+	sink.waitFor(t, "the configured nick", lastNick("silt"))
+}
+
+func TestSessionRejoinsAfterTheConnectionDrops(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	joins := func(lines []ircconn.Line) int {
+		count := 0
+		for _, line := range lines {
+			if line.Kind == domain.KindJoin && line.Self {
+				count++
+			}
+		}
+		return count
+	}
+	sink.waitFor(t, "first join", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 1 })
+	server.DropConnections()
+	sink.waitFor(t, "second join after reconnect", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 2 })
+}
+
+func TestSessionRoutesChannelTalkQueriesAndActions(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	server.Join("zeph", "#chat")
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	sink.waitFor(t, "join", hasLine(func(line ircconn.Line) bool { return line.Kind == domain.KindJoin && line.Self }))
+
+	server.Say("zeph", "#chat", "silt: \x02bold\x02 hello")
+	server.Say("zeph", "silt", "private hello")
+	server.Say("zeph", "#chat", "\x01ACTION \x0304waves\x01")
+	server.Notice("zeph", "#chat", "\x0307heads up")
+	bold := []domain.Span{{Text: "silt: "}, {Text: "bold", Bold: true}, {Text: " hello"}}
+	sink.waitFor(t, "channel message as plain text, with its bold kept aside", hasLine(func(line ircconn.Line) bool {
+		return line.Target == "#chat" && line.Kind == domain.KindMessage && line.Text == "silt: bold hello" && line.MsgID != "" && slices.Equal(line.Style, bold)
+	}))
+	sink.waitFor(t, "query routed to the sender, with no style", hasLine(func(line ircconn.Line) bool {
+		return line.Target == "zeph" && line.Text == "private hello" && line.Style == nil
+	}))
+	sink.waitFor(t, "action in red", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindAction && line.Text == "waves" && slices.Equal(line.Style, []domain.Span{{Text: "waves", Fg: "#ff0000"}})
+	}))
+	sink.waitFor(t, "notice in orange", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindNotice && line.Target == "#chat" && line.Text == "heads up" && slices.Equal(line.Style, []domain.Span{{Text: "heads up", Fg: "#fc7f00"}})
+	}))
+
+	sent, err := session.Say(t.Context(), "#chat", "first line\nsecond line", ircconn.SayOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || !sent[0].Self || sent[0].Text != "first line" || sent[1].Text != "second line" {
+		t.Fatalf("unexpected sent lines: %+v", sent)
+	}
+}
+
+func TestSayReportsOfflineBeforeTheFirstConnect(t *testing.T) {
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: "127.0.0.1:1", Nick: "silt", Timing: fastTiming}, sink)
+	t.Cleanup(session.Stop)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := session.Say(ctx, "#chat", "hello", ircconn.SayOptions{}); err == nil {
+		t.Fatal("Say on a network that never connected must fail")
+	}
+	sink.waitFor(t, "a waiting status with the dial error", func(_ []ircconn.Line, statuses []ircconn.Status) bool {
+		return slices.ContainsFunc(statuses, func(s ircconn.Status) bool { return s.Phase == domain.PhaseWaiting && s.Detail != "" })
+	})
+}
+
+func FuzzSplitKeepsEveryWordWithinTheLimit(f *testing.F) {
+	f.Add("hello world", 8)
+	f.Add("a\r\nb\n\nc", 4)
+	f.Add(strings.Repeat("é", 40)+" tail", 7)
+	f.Add("", 10)
+	f.Fuzz(func(t *testing.T, text string, limit int) {
+		if !utf8.ValidString(text) || limit < utf8.UTFMax || limit > 600 {
+			t.Skip()
+		}
+		pieces := ircconn.Split(text, limit)
+		for _, piece := range pieces {
+			if piece == "" || len(piece) > limit || !utf8.ValidString(piece) || strings.ContainsAny(piece, "\r\n") {
+				t.Fatalf("bad piece %q for limit %d", piece, limit)
+			}
+		}
+		squash := func(value string) string {
+			return strings.Join(strings.FieldsFunc(value, unicode.IsSpace), "")
+		}
+		if got, want := squash(strings.Join(pieces, " ")), squash(text); got != want {
+			t.Fatalf("pieces %q lost or invented text from %q", pieces, text)
+		}
+	})
+}
+
+func TestSessionJoinsAChannelWhileRunningAndKeepsItAfterAReconnect(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	session.Join(ircconn.Channel{Name: "#later"})
+	joins := func(lines []ircconn.Line) int {
+		return len(slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool {
+			return line.Kind != domain.KindJoin || !line.Self || line.Target != "#later"
+		}))
+	}
+	sink.waitFor(t, "join of #later", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 1 })
+	server.DropConnections()
+	sink.waitFor(t, "join of #later again after the reconnect", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 2 })
+}
+
+func TestSessionLeavesAChannelAndDoesNotRejoinItAfterAReconnect(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}, {Name: "#stay"}}})
+	selfLines := func(kind domain.MessageKind, target string) func([]ircconn.Line) int {
+		return func(lines []ircconn.Line) int {
+			return len(slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool { return line.Kind != kind || !line.Self || line.Target != target }))
+		}
+	}
+	chatJoins, stayJoins, chatParts := selfLines(domain.KindJoin, "#chat"), selfLines(domain.KindJoin, "#stay"), selfLines(domain.KindPart, "#chat")
+	sink.waitFor(t, "both joins", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		return chatJoins(lines) == 1 && stayJoins(lines) == 1
+	})
+	session.Part("#chat", "bye")
+	sink.waitFor(t, "own part of #chat", func(lines []ircconn.Line, _ []ircconn.Status) bool { return chatParts(lines) == 1 })
+	server.DropConnections()
+	sink.waitFor(t, "rejoin of #stay", func(lines []ircconn.Line, _ []ircconn.Status) bool { return stayJoins(lines) == 2 })
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if chatJoins(sink.lines) != 1 {
+		t.Fatalf("joined #chat %d times, want once: the part must stick through a reconnect", chatJoins(sink.lines))
+	}
+}
+
+func TestSessionSendsARawLineAsTyped(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	if err := session.Quote(t.Context(), "JOIN #raw"); err != nil {
+		t.Fatal(err)
+	}
+	sink.waitFor(t, "join from the raw line", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindJoin && line.Self && line.Target == "#raw"
+	}))
+	for _, bad := range []string{"", "   ", "PRIVMSG #raw :one\r\nQUIT"} {
+		if err := session.Quote(t.Context(), bad); err == nil {
+			t.Errorf("the raw line %q was sent, want a refusal", bad)
+		}
+	}
+}
+
+func noticesFrom(nick string) func([]ircconn.Line) int {
+	return func(lines []ircconn.Line) int {
+		return len(slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool { return line.Kind != domain.KindNotice || line.Nick != nick }))
+	}
+}
+
+func settleWithNickServ(t *testing.T, session *ircconn.Session, sink *recorder, already int) {
+	t.Helper()
+	if err := session.Quote(t.Context(), "PRIVMSG NickServ :hello"); err != nil {
+		t.Fatal(err)
+	}
+	fromNickServ := noticesFrom("NickServ")
+	sink.waitFor(t, "NickServ's answer, after everything sent before it", func(lines []ircconn.Line, _ []ircconn.Status) bool { return fromNickServ(lines) > already })
+}
+
+func TestSessionSendsTheOneTimeCommandOnceAfterNickServConfirmsTheLogin(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Accounts: map[string]string{"silt": "hunter2"}, InviteBot: "CableGuy", InviteKey: "irckey123"})
+	var told atomic.Int32
+	session, sink := startSession(t, server, ircconn.Config{
+		Nick:            "silt",
+		Account:         "silt",
+		AccountPassword: "hunter2",
+		OnceCommands:    []string{"CableGuy IDENTIFY silt irckey123"},
+		OnceSent:        func() { told.Add(1) },
+	})
+	fromBot := noticesFrom("CableGuy")
+	sink.waitFor(t, "the bot's answer to the one-time command", func(lines []ircconn.Line, _ []ircconn.Status) bool { return fromBot(lines) == 1 })
+	readies := func(statuses []ircconn.Status) int {
+		return len(slices.DeleteFunc(slices.Clone(statuses), func(status ircconn.Status) bool { return status.Phase != domain.PhaseReady }))
+	}
+	sink.waitFor(t, "ready", func(_ []ircconn.Line, statuses []ircconn.Status) bool { return readies(statuses) == 1 })
+	server.DropConnections()
+	sink.waitFor(t, "ready again after the reconnect", func(_ []ircconn.Line, statuses []ircconn.Status) bool { return readies(statuses) == 2 })
+	sink.mu.Lock()
+	nickServ := noticesFrom("NickServ")(sink.lines)
+	sink.mu.Unlock()
+	settleWithNickServ(t, session, sink, nickServ)
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if sent := fromBot(sink.lines); sent != 1 || told.Load() != 1 {
+		t.Fatalf("the bot answered %d times and the caller heard %d times, want the one-time command sent once and reported once", sent, told.Load())
+	}
+}
+
+func TestSessionHoldsTheOneTimeCommandUntilNickServConfirmsALogin(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Accounts: map[string]string{"silt": "hunter2"}, InviteBot: "CableGuy", InviteKey: "irckey123"})
+	var told atomic.Int32
+	session, sink := startSession(t, server, ircconn.Config{
+		Nick:            "silt",
+		Account:         "silt",
+		AccountPassword: "wrong",
+		OnceCommands:    []string{"CableGuy IDENTIFY silt irckey123"},
+		OnceSent:        func() { told.Add(1) },
+	})
+	sink.waitFor(t, "joining without a login", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindError && strings.Contains(line.Text, "did not confirm")
+	}))
+	sink.mu.Lock()
+	nickServ := noticesFrom("NickServ")(sink.lines)
+	sink.mu.Unlock()
+	settleWithNickServ(t, session, sink, nickServ)
+	sink.mu.Lock()
+	if sent := noticesFrom("CableGuy")(sink.lines); sent != 0 || told.Load() != 0 {
+		sink.mu.Unlock()
+		t.Fatalf("the bot answered %d times and the caller heard %d times, want the one-time command held until a confirmed login", sent, told.Load())
+	}
+	sink.mu.Unlock()
+
+	if err := session.Quote(t.Context(), "PRIVMSG NickServ :IDENTIFY silt hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	fromBot := noticesFrom("CableGuy")
+	sink.waitFor(t, "the one-time command right after a later login", func(lines []ircconn.Line, _ []ircconn.Status) bool { return fromBot(lines) == 1 })
+	if told.Load() != 1 {
+		t.Fatalf("the caller heard %d times, want once", told.Load())
+	}
+}
+
+func waitTopic(t *testing.T, sink *recorder, target, what string, want func(domain.Topic) bool) domain.Topic {
+	t.Helper()
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	for {
+		topic, count := sink.lastTopic(target)
+		if count > 0 && want(topic) {
+			return topic
+		}
+		select {
+		case <-sink.changed:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s; the last topic of %q was %+v after %d", what, target, topic, count)
+		}
+	}
+}
+
+func selfJoins(lines []ircconn.Line, channel string) int {
+	count := 0
+	for _, line := range lines {
+		if line.Kind == domain.KindJoin && line.Self && line.Target == channel {
+			count++
+		}
+	}
+	return count
+}
+
+func TestSessionAsksABouncerForTheMessageOfTheDayAndJoinsOnlyOnce(t *testing.T) {
+	server := startNetwork(t, simnet.Options{
+		Motd:      []string{"\x02Welcome\x02 to Simnet", "Rules: be kind"},
+		MotdOnAsk: true,
+		Channels:  []simnet.ChannelOptions{{Name: "#chat", Topic: "Ask here", TopicBy: "ops"}},
+	})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	motd := waitTopic(t, sink, "", "the message of the day", func(topic domain.Topic) bool { return topic.Text != "" })
+	if motd.Text != "Welcome to Simnet\nRules: be kind" || len(motd.Style) == 0 || !motd.Style[0].Bold || motd.At == 0 {
+		t.Fatalf("the message of the day came as %+v, want both lines with the first word bold and a time", motd)
+	}
+	topic := waitTopic(t, sink, "#chat", "the channel topic", func(topic domain.Topic) bool { return topic.By != "" })
+	if topic.Text != "Ask here" || topic.By != "ops" || topic.At == 0 {
+		t.Fatalf("the topic came as %+v, want who set it and when", topic)
+	}
+	server.Say("ops", "#chat", "settled")
+	sink.waitFor(t, "a line after the message of the day", hasLine(func(line ircconn.Line) bool { return line.Text == "settled" }))
+	sink.mu.Lock()
+	joins := selfJoins(sink.lines, "#chat")
+	sink.mu.Unlock()
+	if joins != 1 {
+		t.Fatalf("joined #chat %d times, want once: the extra message of the day must not count as a new connection", joins)
+	}
+	server.SetTopic("ops", "#chat", "\x0304New\x03 rules")
+	changed := waitTopic(t, sink, "#chat", "the new topic", func(topic domain.Topic) bool { return topic.Text == "New rules" })
+	if changed.By != "ops" || len(changed.Style) == 0 || changed.Style[0].Fg == "" {
+		t.Fatalf("the changed topic came as %+v, want it set by ops with its colour", changed)
+	}
+	server.SetTopic("ops", "#chat", "")
+	waitTopic(t, sink, "#chat", "the cleared topic", func(topic domain.Topic) bool { return topic.Text == "" })
+}
+
+func TestSessionReadsAMessageOfTheDaySentRightAway(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Motd: []string{"hello there"}})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	motd := waitTopic(t, sink, "", "the message of the day", func(topic domain.Topic) bool { return topic.Text != "" })
+	if motd.Text != "hello there" || motd.Style != nil {
+		t.Fatalf("the message of the day came as %+v, want the plain line", motd)
+	}
+}
+
+func TestSessionClearsATopicThatWasRemovedWhileAway(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "old news"}}})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	waitTopic(t, sink, "#chat", "the first topic", func(topic domain.Topic) bool { return topic.Text == "old news" })
+	server.DropConnections()
+	server.SetTopic("ops", "#chat", "")
+	sink.waitFor(t, "the rejoin", func(lines []ircconn.Line, _ []ircconn.Status) bool { return selfJoins(lines, "#chat") == 2 })
+	waitTopic(t, sink, "#chat", "the topic cleared on the rejoin", func(topic domain.Topic) bool { return topic.Text == "" })
+}

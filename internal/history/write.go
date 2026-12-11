@@ -1,0 +1,559 @@
+package history
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const (
+	flagSelf = 1 << iota
+	flagHighlight
+	flagLink
+	flagConversational
+)
+
+const (
+	replySnippetRunes   = 160
+	quotedReplyLookback = 200
+)
+
+type ReplyTarget struct {
+	ID          domain.MessageID
+	MsgID       string
+	Nick        string
+	QuotePrefix string
+	Within      time.Duration
+	Lead        int
+}
+
+type Draft struct {
+	Buffer    domain.BufferID
+	Time      domain.UnixMilli
+	Kind      domain.MessageKind
+	Nick      string
+	Text      string
+	Style     []domain.Span
+	Role      domain.Role
+	Self      bool
+	Highlight bool
+	MsgID     string
+	ClientTag string
+	Reply     ReplyTarget
+	Speaker   string
+	Cut       int
+}
+
+func (d Draft) author() string {
+	if speaker, _ := relayedBy(d); speaker != "" {
+		return speaker
+	}
+	return d.Nick
+}
+
+type storedNetwork struct {
+	Config  domain.NetworkConfig  `json:"config"`
+	Secrets domain.NetworkSecrets `json:"secrets"`
+}
+
+func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (domain.Network, error) {
+	blob, err := json.Marshal(storedNetwork{Config: config, Secrets: config.Secrets})
+	if err != nil {
+		return domain.Network{}, fmt.Errorf("encode network %q: %w", config.Name, err)
+	}
+	saved := domain.Network{Config: config}
+	err = s.writer.QueryRowContext(ctx,
+		`INSERT INTO networks (name, config, position) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM networks))
+		 ON CONFLICT (name) DO UPDATE SET config = excluded.config
+		 RETURNING id, muted, position`, config.Name, string(blob)).Scan(&saved.ID, &saved.Muted, &saved.Position)
+	if err != nil {
+		return domain.Network{}, fmt.Errorf("save network %q: %w", config.Name, err)
+	}
+	return saved, nil
+}
+
+func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network) error {
+	blob, err := json.Marshal(storedNetwork{Config: network.Config, Secrets: network.Config.Secrets})
+	if err != nil {
+		return fmt.Errorf("encode network %q: %w", network.Config.Name, err)
+	}
+	result, err := s.writer.ExecContext(ctx, `UPDATE networks SET name = ?, config = ? WHERE id = ?`, network.Config.Name, string(blob), network.ID)
+	if err != nil {
+		return fmt.Errorf("update network %q: %w", network.Config.Name, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return errors.Join(ErrNotFound, err)
+	}
+	return nil
+}
+
+func (s *Store) OrderNetworks(ctx context.Context, order []domain.NetworkID) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin network order: %w", err)
+	}
+	defer rollback(tx)
+	for index, id := range order {
+		result, err := tx.ExecContext(ctx, `UPDATE networks SET position = ? WHERE id = ?`, index+1, id)
+		if err != nil {
+			return fmt.Errorf("place network %d: %w", id, err)
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+			return errors.Join(ErrNotFound, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit network order: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) DeleteNetwork(ctx context.Context, id domain.NetworkID) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin network delete: %w", err)
+	}
+	defer rollback(tx)
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO messages_fts (messages_fts, rowid, text)
+		 SELECT 'delete', m.id, m.text FROM messages m JOIN buffers b ON b.id = m.buffer_id
+		 WHERE b.network_id = ? AND m.flags & ? != 0`, id, flagConversational); err != nil {
+		return fmt.Errorf("drop the text index of network %d: %w", id, err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete network %d: %w", id, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return errors.Join(ErrNotFound, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit network delete: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.Topic) (domain.Buffer, bool, error) {
+	style, err := encodeStyle(topic.Style)
+	if err != nil {
+		return domain.Buffer{}, false, err
+	}
+	if style == nil {
+		style = ""
+	}
+	result, err := s.writer.ExecContext(ctx,
+		`UPDATE buffers SET topic = ?1, topic_style = ?2, topic_by = ?3, topic_at = ?4
+		 WHERE id = ?5 AND (topic, topic_style, topic_by, topic_at) IS NOT (?1, ?2, ?3, ?4)`,
+		topic.Text, style, topic.By, topic.At, id)
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("set the topic of buffer %d: %w", id, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("set the topic of buffer %d: %w", id, err)
+	}
+	buffer, err := loadBuffer(ctx, s.writer, id)
+	return buffer, changed > 0, err
+}
+
+func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ? WHERE id = ?`, closed, id); err != nil {
+		return domain.Buffer{}, fmt.Errorf("mark buffer %d closed=%v: %w", id, closed, err)
+	}
+	return loadBuffer(ctx, s.writer, id)
+}
+
+func (s *Store) Networks(ctx context.Context) ([]domain.Network, error) {
+	rows, err := s.writer.QueryContext(ctx, `SELECT id, config, muted, position FROM networks ORDER BY position, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list networks: %w", err)
+	}
+	defer rows.Close()
+	var networks []domain.Network
+	for rows.Next() {
+		var (
+			id       domain.NetworkID
+			blob     string
+			muted    bool
+			position int
+		)
+		if err := rows.Scan(&id, &blob, &muted, &position); err != nil {
+			return nil, fmt.Errorf("scan network: %w", err)
+		}
+		var stored storedNetwork
+		if err := json.Unmarshal([]byte(blob), &stored); err != nil {
+			return nil, fmt.Errorf("decode network %d: %w", id, err)
+		}
+		stored.Config.Secrets = stored.Secrets
+		networks = append(networks, domain.Network{ID: id, Config: stored.Config, Muted: muted, Position: position})
+	}
+	return networks, rows.Err()
+}
+
+func (s *Store) EnsureBuffer(ctx context.Context, network domain.NetworkID, name string, kind domain.BufferKind, muted bool) (domain.Buffer, bool, error) {
+	folded := domain.Fold(name)
+	result, err := s.writer.ExecContext(ctx,
+		`INSERT INTO buffers (network_id, name, folded, kind, muted) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (network_id, folded) DO NOTHING`, network, name, folded, string(kind), muted)
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("ensure buffer %q: %w", name, err)
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("ensure buffer %q: %w", name, err)
+	}
+	var id domain.BufferID
+	if err := s.writer.QueryRowContext(ctx,
+		`SELECT id FROM buffers WHERE network_id = ? AND folded = ?`, network, folded).Scan(&id); err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("load buffer %q: %w", name, err)
+	}
+	buffer, err := loadBuffer(ctx, s.writer, id)
+	return buffer, inserted > 0, err
+}
+
+func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, error) {
+	if len(drafts) == 0 {
+		return nil, nil
+	}
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin append: %w", err)
+	}
+	defer rollback(tx)
+	insertMessage, err := tx.PrepareContext(ctx,
+		`INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare append: %w", err)
+	}
+	defer insertMessage.Close()
+	insertText, err := tx.PrepareContext(ctx, `INSERT INTO messages_fts (rowid, text) VALUES (?, ?)`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare text index: %w", err)
+	}
+	defer insertText.Close()
+
+	messages := make([]domain.Message, 0, len(drafts))
+	for _, draft := range drafts {
+		reply, err := resolveReply(ctx, tx, draft)
+		if err != nil {
+			return nil, err
+		}
+		var replyTo, replyKind any
+		lead := 0
+		if reply != nil {
+			replyTo, replyKind = reply.To, string(reply.Certainty)
+			if reply.Certainty != domain.ReplyAddressed {
+				lead = draft.Reply.Lead
+			}
+			reply.Body = replyBody(draft.Text, lead)
+		}
+		style, err := encodeStyle(draft.Style)
+		if err != nil {
+			return nil, err
+		}
+		speaker, cut := relayedBy(draft)
+		result, err := insertMessage.ExecContext(ctx, draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
+			domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), nullable(draft.ClientTag), replyTo, replyKind, lead, style, nullable(string(draft.Role)),
+			nullable(speaker), cut)
+		if err != nil {
+			return nil, fmt.Errorf("append message: %w", err)
+		}
+		id, err := result.LastInsertId()
+		if err != nil {
+			return nil, fmt.Errorf("append message id: %w", err)
+		}
+		if draft.Kind.Conversational() {
+			if _, err := insertText.ExecContext(ctx, id, draft.Text); err != nil {
+				return nil, fmt.Errorf("index message text: %w", err)
+			}
+		}
+		messages = append(messages, domain.Message{
+			ID:        domain.MessageID(id),
+			Buffer:    draft.Buffer,
+			Time:      draft.Time,
+			Kind:      draft.Kind,
+			Nick:      draft.Nick,
+			Text:      draft.Text,
+			Self:      draft.Self,
+			Highlight: draft.Highlight,
+			ClientTag: draft.ClientTag,
+			Reply:     reply,
+			Style:     draft.Style,
+			Role:      draft.Role,
+		}.Relayed(speaker, cut))
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit append: %w", err)
+	}
+	return messages, nil
+}
+
+func (s *Store) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool) (domain.Buffer, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("begin mute buffer: %w", err)
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx, `UPDATE buffers SET muted = ? WHERE id = ?`, muted, buffer)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("mute buffer %d: %w", buffer, err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return domain.Buffer{}, errors.Join(ErrNotFound, err)
+	}
+	loaded, err := loadBuffer(ctx, tx, buffer)
+	if err != nil {
+		return domain.Buffer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Buffer{}, fmt.Errorf("commit mute buffer: %w", err)
+	}
+	return loaded, nil
+}
+
+func (s *Store) ChoosePreviews(ctx context.Context, buffer domain.BufferID, choice domain.PreviewChoice) (domain.Buffer, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("begin choose previews: %w", err)
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx, `UPDATE buffers SET previews = ? WHERE id = ?`, string(choice), buffer)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("choose previews for buffer %d: %w", buffer, err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return domain.Buffer{}, errors.Join(ErrNotFound, err)
+	}
+	loaded, err := loadBuffer(ctx, tx, buffer)
+	if err != nil {
+		return domain.Buffer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Buffer{}, fmt.Errorf("commit choose previews: %w", err)
+	}
+	return loaded, nil
+}
+
+func (s *Store) MuteNetwork(ctx context.Context, network domain.NetworkID, muted bool) ([]domain.Buffer, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin mute network: %w", err)
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx, `UPDATE networks SET muted = ? WHERE id = ?`, muted, network)
+	if err != nil {
+		return nil, fmt.Errorf("mute network %d: %w", network, err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return nil, errors.Join(ErrNotFound, err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM buffers WHERE network_id = ? ORDER BY id`, network)
+	if err != nil {
+		return nil, fmt.Errorf("list buffers of network %d: %w", network, err)
+	}
+	ids, err := collect(rows, func(rows *sql.Rows) (domain.BufferID, error) {
+		var id domain.BufferID
+		return id, rows.Scan(&id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	buffers := make([]domain.Buffer, 0, len(ids))
+	for _, id := range ids {
+		loaded, err := loadBuffer(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		buffers = append(buffers, loaded)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit mute network: %w", err)
+	}
+	return buffers, nil
+}
+
+func (s *Store) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domain.MessageID) (domain.ReadState, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ReadState{}, fmt.Errorf("begin mark read: %w", err)
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx,
+		`UPDATE buffers
+		 SET read_upto = max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)))
+		 WHERE id = ?`, upTo, buffer)
+	if err != nil {
+		return domain.ReadState{}, fmt.Errorf("mark read: %w", err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return domain.ReadState{}, errors.Join(ErrNotFound, err)
+	}
+	loaded, err := loadBuffer(ctx, tx, buffer)
+	if err != nil {
+		return domain.ReadState{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.ReadState{}, fmt.Errorf("commit mark read: %w", err)
+	}
+	return domain.ReadState{Buffer: buffer, ReadUpTo: loaded.ReadUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+}
+
+func draftFlags(draft Draft) int {
+	flags := 0
+	if draft.Self {
+		flags |= flagSelf
+	}
+	if draft.Highlight {
+		flags |= flagHighlight
+	}
+	if draft.Kind.Conversational() {
+		flags |= flagConversational
+		if strings.Contains(draft.Text, "https://") || strings.Contains(draft.Text, "http://") {
+			flags |= flagLink
+		}
+	}
+	return flags
+}
+
+func relayedBy(draft Draft) (string, int) {
+	if draft.Speaker == "" || draft.Cut <= 0 || draft.Cut >= len(draft.Text) {
+		return "", 0
+	}
+	return draft.Speaker, draft.Cut
+}
+
+func nullable(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+const candidateColumns = `id, coalesce(speaker, nick), substr(text, cut + 1), ts`
+
+type replyCandidate struct {
+	id   domain.MessageID
+	nick string
+	text string
+	ts   domain.UnixMilli
+}
+
+func (c replyCandidate) reply(certainty domain.ReplyCertainty) *domain.Reply {
+	return &domain.Reply{To: c.id, Nick: c.nick, Snippet: truncateRunes(c.text, replySnippetRunes), Certainty: certainty}
+}
+
+func resolveReply(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Reply, error) {
+	target := draft.Reply
+	switch {
+	case target.ID != 0:
+		return oneCandidate(ctx, tx, domain.ReplyExplicit,
+			`SELECT `+candidateColumns+` FROM messages WHERE id = ? AND buffer_id = ?`, target.ID, draft.Buffer)
+	case target.MsgID != "":
+		return oneCandidate(ctx, tx, domain.ReplyTagged,
+			`SELECT `+candidateColumns+` FROM messages WHERE buffer_id = ? AND msgid = ? ORDER BY id DESC LIMIT 1`, draft.Buffer, target.MsgID)
+	case target.Nick == "" || domain.Fold(target.Nick) == domain.Fold(draft.author()):
+		return nil, nil
+	case target.QuotePrefix != "":
+		return quotedCandidate(ctx, tx, draft)
+	default:
+		return addressedCandidate(ctx, tx, draft)
+	}
+}
+
+func oneCandidate(ctx context.Context, tx *sql.Tx, certainty domain.ReplyCertainty, query string, args ...any) (*domain.Reply, error) {
+	var candidate replyCandidate
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&candidate.id, &candidate.nick, &candidate.text, &candidate.ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve reply: %w", err)
+	}
+	return candidate.reply(certainty), nil
+}
+
+func addressedCandidate(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Reply, error) {
+	var candidate replyCandidate
+	err := tx.QueryRowContext(ctx,
+		`SELECT `+candidateColumns+` FROM messages
+		 WHERE buffer_id = ? AND nick_folded = ? AND flags & ? != 0
+		 ORDER BY id DESC LIMIT 1`, draft.Buffer, domain.Fold(draft.Reply.Nick), flagConversational).
+		Scan(&candidate.id, &candidate.nick, &candidate.text, &candidate.ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve addressed reply: %w", err)
+	}
+	if draft.Reply.Within > 0 && int64(draft.Time-candidate.ts) > draft.Reply.Within.Milliseconds() {
+		return nil, nil
+	}
+	return candidate.reply(domain.ReplyAddressed), nil
+}
+
+func quotedCandidate(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Reply, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT `+candidateColumns+` FROM messages
+		 WHERE buffer_id = ? AND nick_folded = ? AND flags & ? != 0
+		 ORDER BY id DESC LIMIT ?`, draft.Buffer, domain.Fold(draft.Reply.Nick), flagConversational, quotedReplyLookback)
+	if err != nil {
+		return nil, fmt.Errorf("resolve quoted reply: %w", err)
+	}
+	defer rows.Close()
+	var newest *replyCandidate
+	for rows.Next() {
+		var candidate replyCandidate
+		if err := rows.Scan(&candidate.id, &candidate.nick, &candidate.text, &candidate.ts); err != nil {
+			return nil, fmt.Errorf("scan quoted reply: %w", err)
+		}
+		if newest == nil {
+			newest = &candidate
+		}
+		if strings.HasPrefix(candidate.text, draft.Reply.QuotePrefix) {
+			return candidate.reply(domain.ReplyQuoted), rows.Err()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("resolve quoted reply: %w", err)
+	}
+	if newest == nil {
+		return nil, nil
+	}
+	return newest.reply(domain.ReplyAddressed), nil
+}
+
+func encodeStyle(spans []domain.Span) (any, error) {
+	if len(spans) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(spans)
+	if err != nil {
+		return nil, fmt.Errorf("encode message style: %w", err)
+	}
+	return string(encoded), nil
+}
+
+func replyBody(text string, lead int) string {
+	if lead <= 0 || lead >= len(text) {
+		return ""
+	}
+	return text[lead:]
+}
+
+func truncateRunes(text string, limit int) string {
+	count := 0
+	for index := range text {
+		if count == limit {
+			return text[:index]
+		}
+		count++
+	}
+	return text
+}

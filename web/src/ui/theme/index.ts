@@ -1,0 +1,5 @@
+export { paintKey, paintStored } from "./boot"
+export { catalog } from "./catalog.gen"
+export { ThemeProvider, useThemeController, useThemeState } from "./context"
+export { createThemeController, type ThemeController } from "./controller"
+export { ThemePicker } from "./ThemePicker"

@@ -1,0 +1,11 @@
+/blabbrr
+/data/
+/demo-data-PROTOTYPE-wipe-me/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/dev-dist/
+/web/tsconfig.tsbuildinfo
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,1103 @@
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/rs/zerolog"
+	"github.com/tmaxmax/go-sse"
+
+	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/hub"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/push"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+const waitLimit = 10 * time.Second
+
+var fastTiming = ircconn.Timing{
+	Timeout:        2 * time.Second,
+	KeepAlive:      4 * time.Second,
+	ReconnectDelay: 50 * time.Millisecond,
+	InitialBackoff: 20 * time.Millisecond,
+	MaxBackoff:     100 * time.Millisecond,
+	AuthWait:       300 * time.Millisecond,
+	SendInterval:   time.Millisecond,
+	StopWait:       time.Second,
+	AnswerWait:     300 * time.Millisecond,
+}
+
+type rig struct {
+	handler http.Handler
+	raw     http.Handler
+	chat    *bouncer.Bouncer
+	reader  *history.Reader
+	irc     *simnet.Server
+}
+
+var owner = `{"username":"silt","password":"correct horse"}`
+
+type signedIn struct {
+	next   http.Handler
+	cookie *http.Cookie
+}
+
+func (s signedIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = r.Clone(r.Context())
+	r.AddCookie(s.cookie)
+	r.Header.Set("X-Requested-With", "blabbrr-test")
+	s.next.ServeHTTP(w, r)
+}
+
+func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs.FS) Parts {
+	t.Helper()
+	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Parts{Chat: chat, History: store.Reader(), Accounts: auth.New(store, auth.Options{}), Logins: store.Logins(), Notifier: notifier, Web: site, Log: zerolog.Nop()}
+}
+
+func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {
+	t.Helper()
+	response := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"api/auth/setup", strings.NewReader(owner))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Requested-With", "blabbrr-test")
+	handler.ServeHTTP(response, request)
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == SessionCookie {
+			return cookie
+		}
+	}
+	t.Fatalf("setting up the account answered %d %s with no session cookie", response.Code, response.Body.String())
+	return nil
+}
+
+func startRig(t *testing.T, config Config) rig {
+	t.Helper()
+	ctx := t.Context()
+	irc, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := history.Open(ctx, filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	runCtx, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if err := chat.Run(runCtx); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-stopped
+	})
+	site := fstest.MapFS{
+		"index.html":      {Data: []byte("<title>blabbrr</title>")},
+		"assets/app.js":   {Data: []byte("1")},
+		"themes/nord.css": {Data: []byte(`[data-theme="nord"] {}`)},
+	}
+	raw := New(newParts(t, store, chat, site), config)
+	return rig{handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
+}
+
+func (r rig) joinLounge(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	_, watching, err := r.chat.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watching.Close()
+	if _, err := r.chat.AddNetwork(ctx, domain.NetworkConfig{Name: "simnet", Address: r.irc.Addr(), Nick: "reader", Channels: []domain.ChannelConfig{{Name: "#lounge"}}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	for {
+		select {
+		case event := <-watching.Events():
+			if changed, ok := event.(domain.NetworkChanged); ok && changed.Status.Phase == domain.PhaseReady {
+				r.irc.Join("zeph", "#lounge")
+				return
+			}
+		case <-deadline.C:
+			t.Fatal("the network never became ready")
+		}
+	}
+}
+
+func TestEveryPrivateRouteTurnsAwayAVisitorWhoHasNotSignedIn(t *testing.T) {
+	started := startRig(t, Config{})
+	routes, ok := started.raw.(chi.Routes)
+	if !ok {
+		t.Fatal("the handler does not list its routes, so this test cannot see a new one")
+	}
+	public := map[string]bool{"GET /api/auth/check-setup": true, "POST /api/auth/setup": true, "POST /api/auth/login": true, "POST /api/auth/logout": true}
+	checked := 0
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		route = strings.TrimSuffix(route, "/")
+		if public[method+" "+route] {
+			return nil
+		}
+		path := strings.NewReplacer("{buffer}", "1", "{message}", "1", "{network}", "1").Replace(route)
+		response := httptest.NewRecorder()
+		answerBy, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		request := httptest.NewRequestWithContext(answerBy, method, path, strings.NewReader("{}"))
+		request.Header.Set("X-Requested-With", "blabbrr-test")
+		request.Header.Set("Content-Type", "application/json")
+		started.raw.ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s answered %d without a session, want 401", method, route, response.Code)
+		}
+		checked++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked < 25 {
+		t.Fatalf("only %d private routes were checked, so the walk missed some", checked)
+	}
+}
+
+type browser struct {
+	t      *testing.T
+	client *http.Client
+	server *httptest.Server
+	base   string
+}
+
+func newBrowser(t *testing.T, server *httptest.Server, base string) browser {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return browser{t: t, client: &http.Client{Jar: jar, Timeout: waitLimit, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, server: server, base: base}
+}
+
+type answer struct {
+	status  int
+	cookies []*http.Cookie
+	body    string
+}
+
+func (b browser) call(method, path, body string, headers ...string) answer {
+	b.t.Helper()
+	request, err := http.NewRequestWithContext(b.t.Context(), method, b.server.URL+b.base+path, strings.NewReader(body))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	request.Header.Set("X-Requested-With", "blabbrr-test")
+	for pair := range slices.Chunk(headers, 2) {
+		if pair[1] == "" {
+			request.Header.Del(pair[0])
+		} else {
+			request.Header.Set(pair[0], pair[1])
+		}
+	}
+	response, err := b.client.Do(request)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	read, _ := io.ReadAll(response.Body)
+	return answer{status: response.StatusCode, cookies: response.Cookies(), body: string(read)}
+}
+
+func (b browser) expect(name, method, path, body string, want int, headers ...string) string {
+	b.t.Helper()
+	got := b.call(method, path, body, headers...)
+	if got.status != want {
+		b.t.Fatalf("%s answered %d %s, want %d", name, got.status, got.body, want)
+	}
+	return got.body
+}
+
+func TestTheFirstVisitorCreatesTheAccountAndSignsIn(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(t.Context())) })
+	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	server := httptest.NewServer(New(newParts(t, store, chat, fstest.MapFS{}), Config{}))
+	t.Cleanup(server.Close)
+	visitor := newBrowser(t, server, "/")
+	const search = "api/search?q=hello"
+
+	if answer := visitor.expect("asking whether to set up", http.MethodGet, "api/auth/check-setup", "", http.StatusOK); !strings.Contains(answer, `"setupRequired":true`) {
+		t.Fatalf("a new server said %s, want setupRequired", answer)
+	}
+	visitor.expect("a search before any account exists", http.MethodGet, search, "", http.StatusUnauthorized)
+	visitor.expect("signing in before any account exists", http.MethodPost, "api/auth/login", owner, http.StatusPreconditionRequired)
+	visitor.expect("an account with a short password", http.MethodPost, "api/auth/setup", `{"username":"silt","password":"short"}`, http.StatusBadRequest)
+	visitor.expect("an account sent as a form", http.MethodPost, "api/auth/setup", "username=silt", http.StatusUnsupportedMediaType, "Content-Type", "application/x-www-form-urlencoded")
+	visitor.expect("an account without X-Requested-With", http.MethodPost, "api/auth/setup", owner, http.StatusForbidden, "X-Requested-With", "")
+	visitor.expect("an account from another site", http.MethodPost, "api/auth/setup", owner, http.StatusForbidden, "Sec-Fetch-Site", "cross-site")
+	if answer := visitor.expect("creating the account", http.MethodPost, "api/auth/setup", owner, http.StatusCreated); !strings.Contains(answer, `"username":"silt"`) {
+		t.Fatalf("creating the account said %s", answer)
+	}
+	visitor.expect("a search right after creating the account", http.MethodGet, search, "", http.StatusOK)
+	if answer := visitor.expect("asking who is signed in", http.MethodGet, "api/auth/me", "", http.StatusOK); !strings.Contains(answer, `"username":"silt"`) {
+		t.Fatalf("me said %s", answer)
+	}
+
+	stranger := newBrowser(t, server, "/")
+	if answer := stranger.expect("asking whether to set up after it was", http.MethodGet, "api/auth/check-setup", "", http.StatusOK); !strings.Contains(answer, `"setupRequired":false`) {
+		t.Fatalf("a set-up server said %s", answer)
+	}
+	stranger.expect("a second account", http.MethodPost, "api/auth/setup", `{"username":"intruder","password":"correct horse"}`, http.StatusConflict)
+	stranger.expect("a search by a stranger", http.MethodGet, search, "", http.StatusUnauthorized)
+	stranger.expect("a wrong password", http.MethodPost, "api/auth/login", `{"username":"silt","password":"wrong horse"}`, http.StatusUnauthorized)
+	stranger.expect("a search after a wrong password", http.MethodGet, search, "", http.StatusUnauthorized)
+
+	visitor.expect("signing out", http.MethodPost, "api/auth/logout", "", http.StatusNoContent)
+	visitor.expect("a search after signing out", http.MethodGet, search, "", http.StatusUnauthorized)
+	visitor.expect("signing in again", http.MethodPost, "api/auth/login", owner, http.StatusOK)
+	visitor.expect("a search after signing in again", http.MethodGet, search, "", http.StatusOK)
+}
+
+func TestTheSessionCookieIsLockedDownAndKeptOnlyWhenAsked(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(t.Context())) })
+	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	base, err := ParseBase("/irc/blabbrr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(New(newParts(t, store, chat, fstest.MapFS{}), Config{Base: base, SecureCookies: true}))
+	t.Cleanup(server.Close)
+	visitor := newBrowser(t, server, "/irc/blabbrr/")
+	cookieOf := func(got answer) *http.Cookie {
+		t.Helper()
+		for _, cookie := range got.cookies {
+			if cookie.Name == SessionCookie {
+				return cookie
+			}
+		}
+		t.Fatalf("no %s cookie in the answer %d %s", SessionCookie, got.status, got.body)
+		return nil
+	}
+	cookie := cookieOf(visitor.call(http.MethodPost, "api/auth/setup", owner))
+	if cookie.Path != "/irc/blabbrr/" || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge <= 0 {
+		t.Fatalf("the cookie after setting up is %+v, want path /irc/blabbrr/, HttpOnly, Secure, SameSite=Lax and kept", cookie)
+	}
+	for remember, kept := range map[string]bool{"true": true, "false": false} {
+		signedIn := visitor.call(http.MethodPost, "api/auth/login", `{"username":"silt","password":"correct horse","rememberMe":`+remember+`}`)
+		if signedIn.status != http.StatusOK {
+			t.Fatalf("signing in answered %d %s", signedIn.status, signedIn.body)
+		}
+		if cookie := cookieOf(signedIn); (cookie.MaxAge > 0) != kept || cookie.Value == "" {
+			t.Errorf("rememberMe %s gave the cookie %+v, want kept=%v", remember, cookie, kept)
+		}
+	}
+}
+
+func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *testing.T) {
+	database := filepath.Join(t.TempDir(), "api.db")
+	var server *httptest.Server
+	var store *history.Store
+	start := func() {
+		t.Helper()
+		var err error
+		store, err = history.Open(t.Context(), database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+		handler := New(newParts(t, store, chat, fstest.MapFS{}), Config{})
+		if server == nil {
+			server = httptest.NewServer(handler)
+		} else {
+			server.Config.Handler = handler
+		}
+	}
+	stop := func() {
+		t.Helper()
+		if err := store.Close(context.WithoutCancel(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	t.Cleanup(func() { server.Close(); stop() })
+	phone, laptop := newBrowser(t, server, "/"), newBrowser(t, server, "/")
+	const search = "api/search?q=hello"
+	phone.expect("creating the account on the phone", http.MethodPost, "api/auth/setup", owner, http.StatusCreated)
+	laptop.expect("signing in on the laptop", http.MethodPost, "api/auth/login", owner, http.StatusOK)
+	stop()
+	start()
+	phone.expect("the phone after a restart", http.MethodGet, search, "", http.StatusOK)
+	laptop.expect("the laptop after a restart", http.MethodGet, search, "", http.StatusOK)
+	phone.expect("a change with the wrong current password", http.MethodPut, "api/auth/password", `{"currentPassword":"wrong horse","newPassword":"another password"}`, http.StatusForbidden)
+	phone.expect("the phone after a refused change", http.MethodGet, search, "", http.StatusOK)
+	phone.expect("changing the password on the phone", http.MethodPut, "api/auth/password", `{"currentPassword":"correct horse","newPassword":"another password"}`, http.StatusOK)
+	phone.expect("the phone after its change", http.MethodGet, search, "", http.StatusOK)
+	laptop.expect("the laptop after the change", http.MethodGet, search, "", http.StatusUnauthorized)
+	laptop.expect("the old password", http.MethodPost, "api/auth/login", owner, http.StatusUnauthorized)
+	stop()
+	start()
+	phone.expect("the phone after another restart", http.MethodGet, search, "", http.StatusOK)
+	laptop.expect("the new password on the laptop", http.MethodPost, "api/auth/login", `{"username":"silt","password":"another password"}`, http.StatusOK)
+}
+
+func TestAnOpenStreamEndsSoonAfterThePasswordChanges(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(t.Context())) })
+	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	runCtx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = chat.Run(runCtx)
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+	parts := newParts(t, store, chat, fstest.MapFS{})
+	server := httptest.NewServer(New(parts, Config{heartbeat: 20 * time.Millisecond}))
+	t.Cleanup(server.Close)
+	phone, laptop := newBrowser(t, server, "/"), newBrowser(t, server, "/")
+	phone.expect("creating the account", http.MethodPost, "api/auth/setup", owner, http.StatusCreated)
+	laptop.expect("signing in on the laptop", http.MethodPost, "api/auth/login", owner, http.StatusOK)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamed, err := laptop.client.Do(request) //nolint:bodyclose // the goroutine below reads the body to its end and closes it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if streamed.StatusCode != http.StatusOK {
+		t.Fatalf("the laptop's stream answered %d", streamed.StatusCode)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		defer streamed.Body.Close()
+		_, _ = io.Copy(io.Discard, streamed.Body)
+	}()
+	select {
+	case <-ended:
+		t.Fatal("the laptop's stream ended before the password changed")
+	case <-time.After(200 * time.Millisecond):
+	}
+	phone.expect("changing the password on the phone", http.MethodPut, "api/auth/password", `{"currentPassword":"correct horse","newPassword":"another password"}`, http.StatusOK)
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("the laptop's stream kept going for a second after the password changed, past 50 heartbeats")
+	}
+}
+
+func TestADeviceSignsUpForNotificationsAndLeavesAgain(t *testing.T) {
+	started := startRig(t, Config{})
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		started.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body)))
+		return response.Code, response.Body.String()
+	}
+	status, body := call(http.MethodGet, "/api/push", "")
+	var answer struct {
+		PublicKey string `json:"publicKey"`
+	}
+	if err := json.Unmarshal([]byte(body), &answer); err != nil || status != http.StatusOK || len(answer.PublicKey) < 80 {
+		t.Fatalf("the notification key came back as %d %q", status, body)
+	}
+	again, _ := call(http.MethodGet, "/api/push", "")
+	if _, second := call(http.MethodGet, "/api/push", ""); again != http.StatusOK || second != body {
+		t.Fatalf("the notification key changed between two calls: %q then %q", body, second)
+	}
+	const device = `{"endpoint":"https://push.example.invalid/device","keys":{"p256dh":"BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM","auth":"AAAAAAAAAAAAAAAAAAAAAA"}}`
+	steps := []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"a device with a plain http address", http.MethodPut, "/api/push/devices", strings.Replace(device, "https://", "http://", 1), http.StatusBadRequest},
+		{"a device", http.MethodPut, "/api/push/devices", device, http.StatusNoContent},
+		{"the same device again", http.MethodPut, "/api/push/devices", device, http.StatusNoContent},
+		{"leaving", http.MethodDelete, "/api/push/devices?endpoint=https%3A%2F%2Fpush.example.invalid%2Fdevice", "", http.StatusNoContent},
+	}
+	for _, step := range steps {
+		if got, answered := call(step.method, step.path, step.body); got != step.want {
+			t.Fatalf("%s answered %d %s, want %d", step.name, got, answered, step.want)
+		}
+	}
+}
+
+func TestTheSiteIsServedAndUnknownAPIPathsAreNot(t *testing.T) {
+	const keptForever, askedAgain = "public, max-age=31536000, immutable", "no-cache"
+	for _, base := range []string{"/", "/irc/blabbrr/"} {
+		parsed, err := ParseBase(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := startRig(t, Config{Base: parsed})
+		cases := []struct {
+			path     string
+			code     int
+			body     string
+			cache    string
+			location string
+		}{
+			{base, http.StatusOK, "<title>blabbrr</title>", askedAgain, ""},
+			{base + "assets/app.js", http.StatusOK, "1", keptForever, ""},
+			{base + "themes/nord.css", http.StatusOK, `[data-theme="nord"]`, askedAgain, ""},
+			{base + "a/page/that/is/not/there", http.StatusFound, "", "", base},
+			{base + "themes/gone.css", http.StatusNotFound, "no such file", "", ""},
+			{base + "assets/gone.js", http.StatusNotFound, "no such file", "", ""},
+			{base + "../../etc/passwd", http.StatusBadRequest, "invalid URL path", "", ""},
+			{base + "api/nothing-here", http.StatusNotFound, "", "", ""},
+			{base + "api/auth/check-setup", http.StatusOK, `"setupRequired":false`, "", ""},
+		}
+		if base != "/" {
+			cases = append(cases, []struct {
+				path     string
+				code     int
+				body     string
+				cache    string
+				location string
+			}{
+				{"/irc/blabbrr", http.StatusMovedPermanently, "", "", "/irc/blabbrr/"},
+				{"/", http.StatusNotFound, "blabbrr is served at /irc/blabbrr/", "", ""},
+				{"/api/auth/check-setup", http.StatusNotFound, "blabbrr is served at /irc/blabbrr/", "", ""},
+				{"/assets/app.js", http.StatusNotFound, "", "", ""},
+				{"/irc/blabbrrger/", http.StatusNotFound, "", "", ""},
+			}...)
+		}
+		for _, check := range cases {
+			response := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			request.URL.Path = check.path
+			started.raw.ServeHTTP(response, request)
+			if response.Code != check.code || (check.body != "" && !strings.Contains(response.Body.String(), check.body)) {
+				t.Errorf("GET %s answered %d %q, want %d with %q", check.path, response.Code, response.Body.String(), check.code, check.body)
+			}
+			if cache := response.Header().Get("Cache-Control"); check.code == http.StatusOK && check.cache != "" && cache != check.cache {
+				t.Errorf("GET %s has Cache-Control %q, want %q", check.path, cache, check.cache)
+			}
+			if location := response.Header().Get("Location"); location != check.location {
+				t.Errorf("GET %s sent Location %q, want %q", check.path, location, check.location)
+			}
+		}
+	}
+}
+
+func TestABaseURLIsAPathAndNothingElse(t *testing.T) {
+	for raw, want := range map[string]string{"": "/", "/": "/", "  ": "/", "blabbrr": "/blabbrr/", "/blabbrr": "/blabbrr/", "/blabbrr/": "/blabbrr/", "//blabbrr//": "/blabbrr/", "/irc/blabbrr-1.2_~x/": "/irc/blabbrr-1.2_~x/"} {
+		base, err := ParseBase(raw)
+		if err != nil || base.Path() != want {
+			t.Errorf("ParseBase(%q) gave %q %v, want %q", raw, base.Path(), err, want)
+		}
+	}
+	for _, raw := range []string{"https://example.invalid/blabbrr", "/blabbrr?x=1", "/blabbrr#top", "/a//b", "/a/../b", "/./blabbrr", "/sn ug", "/snüg", "/blabbrr%2F", `/sn\ug`, "/<script>"} {
+		if base, err := ParseBase(raw); !errors.Is(err, ErrBadBase) {
+			t.Errorf("ParseBase(%q) gave %q %v, want ErrBadBase", raw, base.Path(), err)
+		}
+	}
+}
+
+func waitForLine(t *testing.T, watching *hub.Subscription, text string) {
+	t.Helper()
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	for {
+		select {
+		case event := <-watching.Events():
+			if appended, ok := event.(domain.MessageAppended); ok && appended.Message.Text == text {
+				return
+			}
+		case <-deadline.C:
+			t.Fatalf("the line %q never reached the store", text)
+		}
+	}
+}
+
+type streamEvent struct {
+	kind string
+	id   string
+	data string
+}
+
+type stream struct {
+	events chan streamEvent
+	close  func()
+}
+
+func openStream(t *testing.T, server *httptest.Server, query string) stream {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/events"+query, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := server.Client().Do(request) //nolint:bodyclose // the stream stays open after this function; its close func closes the body
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := stream{events: make(chan streamEvent, 256)}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		lines := bufio.NewScanner(response.Body)
+		lines.Buffer(make([]byte, 0, 64<<10), 4<<20)
+		var event streamEvent
+		for lines.Scan() {
+			line := lines.Text()
+			switch {
+			case line == "":
+				if event.kind != "" {
+					select {
+					case opened.events <- event:
+					case <-ctx.Done():
+						return
+					}
+				}
+				event = streamEvent{}
+			case strings.HasPrefix(line, "event: "):
+				event.kind = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "id: "):
+				event.id = strings.TrimPrefix(line, "id: ")
+			case strings.HasPrefix(line, "data: "):
+				event.data += strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}()
+	opened.close = func() {
+		cancel()
+		<-finished
+		_ = response.Body.Close()
+	}
+	t.Cleanup(opened.close)
+	return opened
+}
+
+func (s stream) next(t *testing.T, kind string) streamEvent {
+	t.Helper()
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	for {
+		select {
+		case event := <-s.events:
+			if event.kind == kind {
+				return event
+			}
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for a %q event", kind)
+		}
+	}
+}
+
+func (s stream) lineIDs(t *testing.T, until string) []domain.MessageID {
+	t.Helper()
+	var ids []domain.MessageID
+	for {
+		event := s.next(t, "message")
+		var message domain.Message
+		if err := json.Unmarshal([]byte(event.data), &message); err != nil {
+			t.Fatal(err)
+		}
+		if strconv.FormatInt(int64(message.ID), 10) != event.id {
+			t.Fatalf("the event id %q does not name its message %d, so a reconnect would resume from the wrong place", event.id, message.ID)
+		}
+		ids = append(ids, message.ID)
+		if message.Text == until {
+			return ids
+		}
+	}
+}
+
+func TestAReconnectedStreamReplaysWhatWasMissedOnceAndInOrder(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+
+	first := openStream(t, server, "")
+	first.next(t, "snapshot")
+	for index := range 5 {
+		started.irc.Say("zeph", "#lounge", "early "+strconv.Itoa(index))
+	}
+	seen := first.lineIDs(t, "early 4")
+	first.close()
+	lastSeen := seen[len(seen)-1]
+
+	_, stored, err := started.chat.Watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stored.Close()
+	for index := range 30 {
+		started.irc.Say("zeph", "#lounge", "while away "+strconv.Itoa(index))
+	}
+	waitForLine(t, stored, "while away 29")
+	second := openStream(t, server, "?after="+strconv.FormatInt(int64(lastSeen), 10))
+	second.next(t, "snapshot")
+	for index := range 5 {
+		started.irc.Say("zeph", "#lounge", "after return "+strconv.Itoa(index))
+	}
+	got := second.lineIDs(t, "after return 4")
+
+	kept, complete, err := started.reader.Since(t.Context(), lastSeen, 10_000)
+	if err != nil || !complete {
+		t.Fatalf("reading the store back failed: complete=%v err=%v", complete, err)
+	}
+	var want []domain.MessageID
+	for _, message := range kept {
+		if message.ID <= got[len(got)-1] {
+			want = append(want, message.ID)
+		}
+	}
+	if len(want) < 35 {
+		t.Fatalf("the store holds only %d lines after the reconnect point, so the replay proves little", len(want))
+	}
+	if len(got) != len(want) {
+		t.Fatalf("the stream delivered %d lines after %d, the store holds %d: %v vs %v", len(got), lastSeen, len(want), got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("line %d on the stream is %d, the store has %d there", index, got[index], want[index])
+		}
+	}
+}
+
+func TestALineThatWasAlreadySentIsNotSentAgain(t *testing.T) {
+	response := httptest.NewRecorder()
+	session, err := sse.Upgrade(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/events", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := &eventWriter{session: session, controller: http.NewResponseController(response), lastSent: 10}
+	for _, id := range []domain.MessageID{9, 10, 11, 11, 12} {
+		if err := writer.event(domain.MessageAppended{Message: domain.Message{ID: id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = session.Flush()
+	var sent []string
+	for line := range strings.Lines(response.Body.String()) {
+		if id, isID := strings.CutPrefix(strings.TrimSpace(line), "id: "); isID {
+			sent = append(sent, id)
+		}
+	}
+	if strings.Join(sent, " ") != "11 12" {
+		t.Fatalf("after line 10 was sent, the stream carried %q, want only 11 and 12, once each", sent)
+	}
+}
+
+func TestTextThatIsNotUTF8StillReachesTheDevice(t *testing.T) {
+	response := httptest.NewRecorder()
+	session, err := sse.Upgrade(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/events", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := &eventWriter{session: session, controller: http.NewResponseController(response)}
+	snapshot := bouncer.Snapshot{Buffers: []domain.Buffer{{ID: 1, Name: "*", Kind: domain.BufferServer, Topic: domain.Topic{Text: "//\xa0irc.p2p"}}}}
+	if err := writer.write("snapshot", "1", snapshot); err != nil {
+		t.Fatalf("the start-up data was not sent: %v", err)
+	}
+	_ = session.Flush()
+	if !strings.Contains(response.Body.String(), "\"text\":\"//\ufffdirc.p2p\"") {
+		t.Fatalf("the stream carried %q, want the stray byte as a replacement mark", response.Body.String())
+	}
+	page := httptest.NewRecorder()
+	respond(page, http.StatusOK, domain.Message{ID: 2, Text: "caf\xe9"})
+	if !strings.Contains(page.Body.String(), "\"text\":\"caf\ufffd\"") {
+		t.Fatalf("the answer carried %q, want the stray byte as a replacement mark", page.Body.String())
+	}
+}
+
+func TestAStreamThatAsksForTheFutureIsToldToStartOver(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	opened := openStream(t, server, "?after=999999")
+	opened.next(t, "snapshot")
+	opened.next(t, "reset")
+}
+
+func TestANetworkThatIsNotInTheTrackerListCanBeAdded(t *testing.T) {
+	started := startRig(t, Config{})
+	post := func(body string) (int, string) {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/networks", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		started.handler.ServeHTTP(response, request)
+		return response.Code, response.Body.String()
+	}
+	if code, body := post(`{"preset":"custom","values":{"nick":"reader"},"channels":["#lounge"]}`); code != http.StatusBadRequest {
+		t.Errorf("a network with no server answered %d %s, want 400", code, body)
+	}
+	added := `{"preset":"custom","values":{"nick":"reader"},"channels":["#lounge"],"address":"` + started.irc.Addr() + `","tls":false}`
+	code, body := post(added)
+	if code != http.StatusCreated || !strings.Contains(body, `"name":"127.0.0.1"`) {
+		t.Fatalf("adding the network answered %d %s, want 201 with the host as its name", code, body)
+	}
+	if code, body := post(added); code != http.StatusBadRequest {
+		t.Errorf("adding the same network twice answered %d %s, want 400", code, body)
+	}
+}
+
+func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
+	started := startRig(t, Config{})
+	call := func(method, path, body string) (int, string) {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		started.handler.ServeHTTP(response, request)
+		return response.Code, response.Body.String()
+	}
+	code, body := call(http.MethodPost, "/api/networks", `{"preset":"custom","values":{"nick":"reader","auth.password":"hunter2"},"channels":["#lounge"],"address":"`+started.irc.Addr()+`","tls":false}`)
+	if code != http.StatusCreated {
+		t.Fatalf("adding the network answered %d %s", code, body)
+	}
+	var added struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &added); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/networks/" + strconv.FormatInt(added.ID, 10)
+
+	code, body = call(http.MethodGet, path, "")
+	if code != http.StatusOK || !strings.Contains(body, `"hasAccountPassword":true`) || strings.Contains(body, "hunter2") {
+		t.Fatalf("the settings answered %d %s, want them without the password itself", code, body)
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"renamed","inviteCommands":[]}`); code != http.StatusOK || !strings.Contains(body, `"nick":"renamed"`) {
+		t.Fatalf("the edit answered %d %s, want the new nick", code, body)
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"","nick":"renamed"}`); code != http.StatusBadRequest {
+		t.Errorf("an edit without a server answered %d %s, want 400", code, body)
+	}
+	if code, body = call(http.MethodPut, path+"/connected", `{"connected":false}`); code != http.StatusOK || !strings.Contains(body, `"phase":"stopped"`) {
+		t.Fatalf("the disconnect answered %d %s, want it stopped", code, body)
+	}
+	if code, body = call(http.MethodDelete, path, ""); code != http.StatusNoContent {
+		t.Fatalf("the removal answered %d %s, want 204", code, body)
+	}
+	if code, body = call(http.MethodGet, path, ""); code != http.StatusBadRequest {
+		t.Errorf("the settings of a removed network answered %d %s, want 400", code, body)
+	}
+}
+
+func TestTheServerBufferTakesCommandsAndSaysPlainlyWhatItCannotDo(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	buffers, err := started.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := buffers[slices.IndexFunc(buffers, func(buffer domain.Buffer) bool { return buffer.Kind == domain.BufferServer })]
+	sends := 0
+	send := func(text string) (int, string) {
+		sends++
+		body, err := json.Marshal(map[string]string{"text": text, "clientTag": "line-" + strconv.Itoa(sends)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/buffers/"+strconv.FormatInt(int64(server.ID), 10)+"/messages", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		started.handler.ServeHTTP(response, request)
+		return response.Code, response.Body.String()
+	}
+
+	code, body := send("hello")
+	if code != http.StatusBadRequest || !strings.Contains(body, `"the server buffer takes commands, such as /msg NickServ help or /join #channel"`) {
+		t.Errorf("plain text in the server buffer answered %d %s, want only the hint", code, body)
+	}
+	code, body = send("/quote JOIN #a\nJOIN #b")
+	if code != http.StatusBadRequest || !strings.Contains(body, `"a raw line is one line of text"`) {
+		t.Errorf("a raw line with a line break answered %d %s, want it refused as one line", code, body)
+	}
+	code, body = send("/whois zeph")
+	if code != http.StatusBadRequest || !strings.Contains(body, `"blabbrr does not know /whois. To send it to the server as it is, type /quote WHOIS zeph"`) {
+		t.Errorf("an unknown command answered %d %s, want the way to send it anyway", code, body)
+	}
+	code, body = send("/join #help")
+	var joined struct {
+		Opened domain.BufferID `json:"opened"`
+	}
+	if err := json.Unmarshal([]byte(body), &joined); err != nil || code != http.StatusOK || joined.Opened == 0 {
+		t.Fatalf("/join answered %d %s, want the buffer of #help to open", code, body)
+	}
+}
+
+func TestAChannelIsModeratedFromTheMenuAndFromSlashCommands(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	buffers, err := started.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idOf := func(kind domain.BufferKind) string {
+		return strconv.FormatInt(int64(buffers[slices.IndexFunc(buffers, func(buffer domain.Buffer) bool { return buffer.Kind == kind })].ID), 10)
+	}
+	lounge, server := idOf(domain.BufferChannel), idOf(domain.BufferServer)
+	call := func(method, path, body string) (int, string) {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		if body != "" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		started.handler.ServeHTTP(response, request)
+		return response.Code, response.Body.String()
+	}
+	if _, body := call(http.MethodGet, "/api/buffers/"+lounge+"/members", ""); !strings.Contains(body, `"may":["topic","invite"]`) {
+		t.Fatalf("without a rank the member list says %s, want only the topic and invites", body)
+	}
+	started.irc.Mode("ChanServ", "#lounge", "+o", "reader")
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		if _, body := call(http.MethodGet, "/api/buffers/"+lounge+"/members", ""); strings.Contains(body, `"may":["kick",`) {
+			if !strings.Contains(body, `"byAccount":{"ban":"~a:"}`) {
+				t.Fatalf("the member list should say how this server bans an account, got %s", body)
+			}
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-deadline.C:
+			t.Fatal("the member list never offered kicks after reader got op")
+		}
+	}
+
+	moderate := func(buffer, action string) (int, string) {
+		return call(http.MethodPost, "/api/buffers/"+buffer+"/moderate", action)
+	}
+	if code, body := moderate(lounge, `{"kind":"kick","nick":"zeph","reason":"bye"}`); code != http.StatusOK || body != `{"confirmed":true}` {
+		t.Fatalf("the kick answered %d %s, want it confirmed", code, body)
+	}
+	if code, body := moderate(lounge, `{"kind":"kick","nick":"zeph"}`); code != http.StatusConflict || body != `{"error":"zeph is not in #lounge."}` {
+		t.Fatalf("a second kick answered %d %s, want the plain reason", code, body)
+	}
+	if code, body := moderate(lounge, `{"kind":"ban","nick":"zeph"}`); code != http.StatusOK || body != `{"confirmed":true}` {
+		t.Fatalf("the ban answered %d %s, want it confirmed", code, body)
+	}
+	if code, body := moderate(lounge, `{"kind":"ban","nick":"zeph"}`); code != http.StatusOK || body != `{"confirmed":false,"note":"The server did not confirm it. It may be set already."}` {
+		t.Fatalf("the same ban again answered %d %s, want a note that the server stayed quiet", code, body)
+	}
+	if code, body := moderate(server, `{"kind":"kick","nick":"zeph"}`); code != http.StatusBadRequest || body != `{"error":"kicks, bans and modes work in a channel"}` {
+		t.Fatalf("a kick in the server buffer answered %d %s", code, body)
+	}
+
+	sends := 0
+	send := func(buffer, text string) (int, string) {
+		sends++
+		encoded, err := json.Marshal(map[string]string{"text": text, "clientTag": "mod-" + strconv.Itoa(sends)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return call(http.MethodPost, "/api/buffers/"+buffer+"/messages", string(encoded))
+	}
+	if code, body := send(lounge, "/topic Be kind"); code != http.StatusOK {
+		t.Fatalf("/topic answered %d %s", code, body)
+	}
+	if code, body := send(lounge, "/unban zeph!*@*"); code != http.StatusOK || strings.Contains(body, "note") {
+		t.Fatalf("/unban with a mask answered %d %s, want it confirmed", code, body)
+	}
+	if code, body := send(lounge, "/op"); code != http.StatusConflict || !strings.Contains(body, `"Say who should get op."`) {
+		t.Fatalf("/op with no nick answered %d %s", code, body)
+	}
+	if code, body := send(server, "/kick zeph"); code != http.StatusBadRequest || !strings.Contains(body, `"/kick works in a channel"`) {
+		t.Fatalf("/kick in the server buffer answered %d %s", code, body)
+	}
+
+	if code, body := send(lounge, "/mode +m"); code != http.StatusOK || strings.Contains(body, "note") {
+		t.Fatalf("/mode +m answered %d %s, want it confirmed", code, body)
+	}
+	code, body := call(http.MethodGet, "/api/buffers/"+lounge+"/settings", "")
+	if code != http.StatusOK || !strings.HasPrefix(body, `{"settings":{"moderated":true,`) || !strings.Contains(body, `{"name":"bans","entries":[]}`) || !strings.Contains(body, `"may":["kick",`) {
+		t.Fatalf("the settings of #lounge answered %d %s", code, body)
+	}
+	if code, body := call(http.MethodGet, "/api/buffers/"+server+"/settings", ""); code != http.StatusBadRequest || body != `{"error":"only a channel has settings"}` {
+		t.Fatalf("the settings of the server buffer answered %d %s", code, body)
+	}
+}
+
+func TestSojuNetworksAreListedAndImportedWithoutTheirPasswordComingBack(t *testing.T) {
+	started := startRig(t, Config{})
+	soju, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{
+		Accounts:  map[string]string{"silt": "hunter2"},
+		Upstreams: []simnet.Upstream{{Name: "Libera", Host: "irc.libera.test", Port: 6697, TLS: true, Nick: "lib", State: "connected"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path string, body map[string]any) (int, string) {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(encoded))
+		request.Header.Set("Content-Type", "application/json")
+		started.handler.ServeHTTP(response, request)
+		return response.Code, response.Body.String()
+	}
+	login := map[string]any{"address": soju.Addr(), "tls": false, "username": "silt", "password": "hunter2"}
+
+	code, body := post("/api/soju/networks", login)
+	if code != http.StatusOK || !strings.Contains(body, `"name":"Libera"`) || !strings.Contains(body, `"host":"irc.libera.test:6697"`) || strings.Contains(body, "hunter2") {
+		t.Fatalf("listing answered %d %s, want Libera and its host, and no password", code, body)
+	}
+	code, body = post("/api/soju/networks", map[string]any{"address": soju.Addr(), "username": "silt", "password": "nope"})
+	if code != http.StatusBadRequest || !strings.Contains(body, `"soju did not accept that username and password"`) {
+		t.Fatalf("a wrong password answered %d %s, want it said plainly", code, body)
+	}
+	imported := maps.Clone(login)
+	imported["names"] = []string{"Libera"}
+	code, body = post("/api/soju/imports", imported)
+	if code != http.StatusCreated || !strings.Contains(body, `"name":"Libera"`) || strings.Contains(body, "hunter2") {
+		t.Fatalf("importing answered %d %s, want Libera added and no password", code, body)
+	}
+}
+
+func TestMentionWordsAreSavedReadAndPreviewed(t *testing.T) {
+	started := startRig(t, Config{})
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		started.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body)))
+		return response.Code, strings.TrimSpace(response.Body.String())
+	}
+	const kept = `{"words":["qui","release day"]}`
+	if status, body := call(http.MethodPut, "/api/mention-words", `{"words":["  qui ","QUI","release day"]}`); status != http.StatusOK || body != kept {
+		t.Fatalf("saving answered %d %s, want the cleaned words %s", status, body, kept)
+	}
+	if status, body := call(http.MethodGet, "/api/mention-words", ""); status != http.StatusOK || body != kept {
+		t.Fatalf("reading answered %d %s, want %s", status, body, kept)
+	}
+	status, body := call(http.MethodPut, "/api/mention-words", `{"words":["x"]}`)
+	if status != http.StatusBadRequest || !strings.Contains(body, "too short") || strings.Contains(body, "bouncer") {
+		t.Fatalf("a word too short answered %d %s, want 400 with a reason a person can read", status, body)
+	}
+	status, body = call(http.MethodGet, "/api/mention-words/preview?word=qui&word=nowhere", "")
+	var preview struct {
+		Scanned int              `json:"scanned"`
+		Count   int              `json:"count"`
+		Hits    []map[string]any `json:"hits"`
+	}
+	if err := json.Unmarshal([]byte(body), &preview); err != nil || status != http.StatusOK || preview.Hits == nil || !strings.Contains(body, `"hits":[]`) {
+		t.Fatalf("a preview with no hits answered %d %s, want an empty list", status, body)
+	}
+}
+
+func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
+	started := startRig(t, Config{})
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	watching := openStream(t, server, "")
+	if snapshot := watching.next(t, "snapshot"); !strings.Contains(snapshot.data, `"preferences":{"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}`) {
+		t.Fatalf("the snapshot carries the preferences, got %s", snapshot.data)
+	}
+	call := func(method, body string) (int, string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		started.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), method, "/api/preferences", strings.NewReader(body)))
+		return response.Code, strings.TrimSpace(response.Body.String())
+	}
+	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != `{"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}` {
+		t.Fatalf("reading answered %d %s, want the defaults", status, body)
+	}
+	const hidden = `{"revision":1,"statusMessages":"hidden","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}`
+	if status, body := call(http.MethodPatch, `{"statusMessages":"hidden"}`); status != http.StatusOK || body != hidden {
+		t.Fatalf("changing answered %d %s, want %s", status, body, hidden)
+	}
+	if shared := watching.next(t, "preferences"); shared.data != hidden {
+		t.Errorf("open streams hear about the change, got %s", shared.data)
+	}
+	status, body := call(http.MethodPatch, `{"statusMessages":"sometimes"}`)
+	if status != http.StatusBadRequest || !strings.Contains(body, "grouped") || strings.Contains(body, "bouncer") {
+		t.Errorf("an unknown mode answered %d %s, want 400 that names the modes", status, body)
+	}
+	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != hidden {
+		t.Errorf("reading after a refused change answered %d %s, want %s", status, body, hidden)
+	}
+}
+
+func TestNetworksAreReorderedAndEveryDeviceHearsTheNewOrder(t *testing.T) {
+	started := startRig(t, Config{})
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		started.handler.ServeHTTP(response, request)
+		return response.Code, strings.TrimSpace(response.Body.String())
+	}
+	ids := make([]string, 0, 2)
+	for _, port := range []string{"1", "2"} {
+		code, body := call(http.MethodPost, "/api/networks", `{"preset":"custom","values":{"nick":"reader"},"address":"127.0.0.`+port+`:6667","tls":false}`)
+		if code != http.StatusCreated {
+			t.Fatalf("adding a network answered %d %s", code, body)
+		}
+		var added struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(body), &added); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, strconv.FormatInt(added.ID, 10))
+	}
+	watching := openStream(t, server, "")
+	watching.next(t, "snapshot")
+	want := `{"networks":[` + ids[1] + `,` + ids[0] + `]}`
+	if code, body := call(http.MethodPut, "/api/networks/order", want); code != http.StatusOK || body != want {
+		t.Fatalf("the reorder answered %d %s, want 200 %s", code, body, want)
+	}
+	if heard := watching.next(t, "networks-ordered"); heard.data != want {
+		t.Errorf("open streams heard %s, want %s", heard.data, want)
+	}
+	if code, body := call(http.MethodPut, "/api/networks/order", `{"networks":"first"}`); code != http.StatusBadRequest {
+		t.Errorf("an order that is not a list answered %d %s, want 400", code, body)
+	}
+}

@@ -1,0 +1,173 @@
+package api
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/tmaxmax/go-sse"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+var wire = jsontext.AllowInvalidUTF8(true)
+
+const (
+	heartbeatInterval = 15 * time.Second
+	eventWriteTimeout = 10 * time.Second
+	replayLimit       = 2000
+)
+
+type eventWriter struct {
+	session    *sse.Session
+	controller *http.ResponseController
+	lastSent   domain.MessageID
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	session, err := sse.Upgrade(w, r)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "this connection cannot stream events")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	writer := &eventWriter{session: session, controller: http.NewResponseController(w)}
+
+	resumeFrom, resuming := resumePoint(session, r)
+	snapshot, subscription, err := s.chat.Watch(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	defer subscription.Close()
+
+	if writer.write("snapshot", eventID(snapshot.Head), snapshot) != nil {
+		return
+	}
+	if resuming && resumeFrom != snapshot.Head {
+		missed, complete, err := s.history.Since(r.Context(), resumeFrom, replayLimit)
+		switch {
+		case err != nil:
+			s.log.Error().Err(err).Msg("event replay failed")
+			return
+		case !complete || resumeFrom > snapshot.Head:
+			if writer.write("reset", eventID(snapshot.Head), map[string]domain.MessageID{"head": snapshot.Head}) != nil {
+				return
+			}
+		default:
+			for _, message := range missed {
+				if writer.message(message) != nil {
+					return
+				}
+			}
+		}
+	}
+	writer.lastSent = max(writer.lastSent, snapshot.Head)
+	if writer.flush() != nil {
+		return
+	}
+
+	pass := s.pass(r.Context())
+	heartbeat := time.NewTicker(s.heartbeat)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-subscription.Lagged():
+			return
+		case <-heartbeat.C:
+			if _, err := s.accounts.Check(r.Context(), pass); err != nil || writer.heartbeat() != nil {
+				return
+			}
+		case event := <-subscription.Events():
+			if writer.event(event) != nil || writer.flush() != nil {
+				return
+			}
+		}
+	}
+}
+
+func resumePoint(session *sse.Session, r *http.Request) (domain.MessageID, bool) {
+	if header := session.LastEventID.String(); header != "" {
+		return queryID[domain.MessageID](header), true
+	}
+	if r.URL.Query().Has("after") {
+		return queryID[domain.MessageID](r.URL.Query().Get("after")), true
+	}
+	return 0, false
+}
+
+func eventID(id domain.MessageID) string {
+	return strconv.FormatInt(int64(id), 10)
+}
+
+func (w *eventWriter) event(event domain.Event) error {
+	switch event := event.(type) {
+	case domain.MessageAppended:
+		if event.Message.ID <= w.lastSent {
+			return nil
+		}
+		return w.message(event.Message)
+	case domain.BufferChanged:
+		return w.write("buffer", "", event.Buffer)
+	case domain.ReadChanged:
+		return w.write("read", "", event.State)
+	case domain.NetworkChanged:
+		return w.write("network", "", event.Status)
+	case domain.MembersChanged:
+		return w.write("members", "", struct {
+			Buffer domain.BufferID `json:"buffer"`
+		}{event.Buffer})
+	case domain.MessagesRevised:
+		return w.write("revised", "", struct {
+			Buffer   domain.BufferID  `json:"buffer"`
+			Messages []domain.Message `json:"messages"`
+		}{event.Buffer, event.Messages})
+	case domain.PreferencesChanged:
+		return w.write("preferences", "", event.Preferences)
+	case domain.NetworksOrdered:
+		return w.write("networks-ordered", "", struct {
+			Networks []domain.NetworkID `json:"networks"`
+		}{event.Networks})
+	case domain.NetworkRemoved:
+		return w.write("network-removed", "", struct {
+			ID domain.NetworkID `json:"id"`
+		}{event.ID})
+	}
+	return nil
+}
+
+func (w *eventWriter) message(message domain.Message) error {
+	w.lastSent = message.ID
+	return w.write("message", eventID(message.ID), message)
+}
+
+func (w *eventWriter) write(kind, id string, payload any) error {
+	body, err := json.Marshal(payload, wire)
+	if err != nil {
+		return err
+	}
+	message := &sse.Message{Type: sse.Type(kind)}
+	if id != "" {
+		message.ID = sse.ID(id)
+	}
+	message.AppendData(string(body))
+	_ = w.controller.SetWriteDeadline(time.Now().Add(eventWriteTimeout))
+	return w.session.Send(message)
+}
+
+func (w *eventWriter) heartbeat() error {
+	if err := w.write("ping", "", map[string]int64{"at": time.Now().UnixMilli()}); err != nil {
+		return err
+	}
+	return w.flush()
+}
+
+func (w *eventWriter) flush() error {
+	_ = w.controller.SetWriteDeadline(time.Now().Add(eventWriteTimeout))
+	return w.session.Flush()
+}

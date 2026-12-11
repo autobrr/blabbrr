@@ -1,0 +1,274 @@
+import {
+  account,
+  buffer as bufferSchema,
+  members,
+  channelSettings,
+  linkPreview,
+  mentionPreview,
+  moderated,
+  mentionWords,
+  networkMute,
+  networkOrder,
+  networkSettings,
+  networkStatus,
+  page,
+  preferences,
+  presetCatalog,
+  pushKey,
+  readState,
+  replyPlan,
+  searchResult,
+  sendResult,
+  setupState,
+  sojuImport,
+  sojuNetworks,
+  type Account,
+  type Buffer,
+  type BufferId,
+  type MemberList,
+  type ChannelSettings,
+  type LinkPreview,
+  type MentionPreview,
+  type Moderated,
+  type Moderation,
+  type MessageId,
+  type NetworkId,
+  type NetworkMute,
+  type NetworkSettings,
+  type NetworkStatus,
+  type Page,
+  type Preferences,
+  type PreferencesChange,
+  type PreviewChoice,
+  type PresetCatalog,
+  type QuoteMode,
+  type ReadState,
+  type ReplyPlan,
+  type SearchResult,
+  type SendResult,
+  type SetupState,
+  type SojuNetwork,
+} from "@/protocol"
+
+const defaultTimeoutMs = 15_000
+const sendTimeoutMs = 25_000
+
+export type ApiFailure = "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
+
+export class ApiError extends Error {
+  readonly failure: ApiFailure
+  readonly status: number
+
+  constructor(failure: ApiFailure, message: string, status = 0) {
+    super(message)
+    this.name = "ApiError"
+    this.failure = failure
+    this.status = status
+  }
+
+  get retryable(): boolean {
+    return this.failure === "offline" || this.failure === "timeout" || this.failure === "unavailable"
+  }
+}
+
+export type PageCursor = { before: MessageId } | { after: MessageId } | { around: MessageId } | { latest: true }
+
+export type SendBody = { text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
+
+export type NetworkSetup = {
+  preset: string
+  values: Record<string, string>
+  channels: string[]
+  joinAnnounce: boolean
+  address?: string
+  tls?: boolean
+}
+
+export type NetworkEdit = {
+  address: string
+  tls: boolean
+  nick: string
+  account: string
+  accountPassword?: string
+  serverPassword?: string
+  inviteCommands: string[]
+  website: string
+}
+
+export type SojuLogin = {
+  address: string
+  tls: boolean
+  username: string
+  password: string
+}
+
+export type Credentials = { readonly username: string; readonly password: string }
+
+export type SignIn = Credentials & { readonly rememberMe: boolean }
+
+export type Api = {
+  readonly me: () => Promise<Account>
+  readonly setupState: () => Promise<SetupState>
+  readonly setUp: (credentials: Credentials) => Promise<Account>
+  readonly signIn: (signIn: SignIn) => Promise<Account>
+  readonly signOut: () => Promise<undefined>
+  readonly changePassword: (currentPassword: string, newPassword: string) => Promise<Account>
+  readonly page: (buffer: BufferId, cursor: PageCursor, limit: number, signal?: AbortSignal) => Promise<Page>
+  readonly send: (buffer: BufferId, body: SendBody) => Promise<SendResult>
+  readonly markRead: (buffer: BufferId, upTo: MessageId) => Promise<ReadState>
+  readonly muteBuffer: (buffer: BufferId, muted: boolean) => Promise<Buffer>
+  readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => Promise<Buffer>
+  readonly linkPreview: (buffer: BufferId, link: string, signal?: AbortSignal) => Promise<LinkPreview>
+  readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<undefined>
+  readonly muteNetwork: (network: NetworkId, muted: boolean) => Promise<NetworkMute>
+  readonly orderNetworks: (order: readonly NetworkId[]) => Promise<NetworkId[]>
+  readonly members: (buffer: BufferId, signal?: AbortSignal) => Promise<MemberList>
+  readonly channelSettings: (buffer: BufferId, signal?: AbortSignal) => Promise<ChannelSettings>
+  readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
+  readonly replyPlan: (message: MessageId, quote: QuoteMode, signal?: AbortSignal) => Promise<ReplyPlan>
+  readonly search: (text: string, scope: BufferId | null, before: MessageId | null, signal?: AbortSignal) => Promise<SearchResult>
+  readonly presets: (signal?: AbortSignal) => Promise<PresetCatalog>
+  readonly addNetwork: (setup: NetworkSetup) => Promise<NetworkStatus>
+  readonly networkSettings: (network: NetworkId, signal?: AbortSignal) => Promise<NetworkSettings>
+  readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<NetworkStatus>
+  readonly setConnected: (network: NetworkId, connected: boolean) => Promise<NetworkStatus>
+  readonly removeNetwork: (network: NetworkId) => Promise<undefined>
+  readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
+  readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<NetworkStatus[]>
+  readonly pushKey: () => Promise<string>
+  readonly savePushDevice: (device: PushDevice) => Promise<undefined>
+  readonly dropPushDevice: (endpoint: string) => Promise<undefined>
+  readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
+  readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
+  readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
+  readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
+}
+
+export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
+
+export type Lookups = Pick<Api, "members" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
+
+type Parser<T> = { parse(input: unknown): T }
+
+const nothing: Parser<undefined> = { parse: () => undefined }
+
+const requestedWith = { "X-Requested-With": "blabbrr" }
+
+type RequestOptions = { body?: unknown; signal?: AbortSignal; timeoutMs?: number }
+
+export type ApiOptions = { readonly root?: string; readonly fetch?: typeof fetch }
+
+async function send<T>(platform: Required<ApiOptions>, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? defaultTimeoutMs)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  let response: Response
+  try {
+    response = await platform.fetch(`${platform.root}${path}`, {
+      method,
+      signal,
+      credentials: "same-origin",
+      headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+  } catch (cause) {
+    if (options.signal?.aborted) {
+      throw cause
+    }
+    if (timeout.aborted) {
+      throw new ApiError("timeout", "The server took too long to answer.")
+    }
+    throw new ApiError("offline", "The server cannot be reached.")
+  }
+  const payload: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new ApiError(failureFor(response.status), errorText(payload) ?? `The server answered ${response.status}.`, response.status)
+  }
+  try {
+    return parser.parse(payload)
+  } catch {
+    throw new ApiError("malformed", "The server sent an answer this client cannot read.", response.status)
+  }
+}
+
+function failureFor(status: number): ApiFailure {
+  if (status === 401) {
+    return "unauthorized"
+  }
+  if (status === 504) {
+    return "timeout"
+  }
+  if (status >= 500) {
+    return "unavailable"
+  }
+  return "rejected"
+}
+
+function errorText(payload: unknown): string | null {
+  if (typeof payload === "object" && payload !== null && "error" in payload && typeof payload.error === "string") {
+    return payload.error
+  }
+  return null
+}
+
+function cursorQuery(cursor: PageCursor, limit: number): string {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if ("before" in cursor) {
+    query.set("before", String(cursor.before))
+  } else if ("after" in cursor) {
+    query.set("after", String(cursor.after))
+  } else if ("around" in cursor) {
+    query.set("around", String(cursor.around))
+  }
+  return query.toString()
+}
+
+export function createApi(options: ApiOptions = {}): Api {
+  const platform: Required<ApiOptions> = { root: options.root ?? "", fetch: options.fetch ?? ((input, init) => fetch(input, init)) }
+  const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(platform, method, path, parser, extra)
+  return {
+    me: () => request("GET", "/api/auth/me", account),
+    setupState: () => request("GET", "/api/auth/check-setup", setupState),
+    setUp: (credentials) => request("POST", "/api/auth/setup", account, { body: credentials }),
+    signIn: (signIn) => request("POST", "/api/auth/login", account, { body: signIn }),
+    signOut: () => request("POST", "/api/auth/logout", nothing),
+    changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { body: { currentPassword, newPassword } }),
+    page: (buffer, cursor, limit, signal) => request("GET", `/api/buffers/${buffer}/messages?${cursorQuery(cursor, limit)}`, page, { signal }),
+    send: (buffer, body) => request("POST", `/api/buffers/${buffer}/messages`, sendResult, { body, timeoutMs: sendTimeoutMs }),
+    markRead: (buffer, upTo) => request("PUT", `/api/buffers/${buffer}/read`, readState, { body: { upTo } }),
+    members: (buffer, signal) => request("GET", `/api/buffers/${buffer}/members`, members, { signal }),
+    channelSettings: (buffer, signal) => request("GET", `/api/buffers/${buffer}/settings`, channelSettings, { signal }),
+    moderate: (buffer, action) => request("POST", `/api/buffers/${buffer}/moderate`, moderated, { body: action }),
+    replyPlan: (message, quote, signal) => request("GET", `/api/messages/${message}/reply-plan?quote=${quote}`, replyPlan, { signal }),
+    search: (text, scope, before, signal) => {
+      const query = new URLSearchParams({ q: text, limit: "40" })
+      if (scope !== null) {
+        query.set("buffer", String(scope))
+      }
+      if (before !== null) {
+        query.set("before", String(before))
+      }
+      return request("GET", `/api/search?${query.toString()}`, searchResult, { signal, timeoutMs: 5_000 })
+    },
+    presets: (signal) => request("GET", "/api/presets", presetCatalog, { signal }),
+    addNetwork: (setup) => request("POST", "/api/networks", networkStatus, { body: setup }),
+    networkSettings: (network, signal) => request("GET", `/api/networks/${network}`, networkSettings, { signal }),
+    editNetwork: (network, edit) => request("PUT", `/api/networks/${network}`, networkStatus, { body: edit }),
+    setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
+    muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted } }),
+    choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, bufferSchema, { body: { previews: choice ?? "" } }),
+    linkPreview: (buffer, link, signal) => request("GET", `/api/buffers/${buffer}/preview?${new URLSearchParams([["link", link]]).toString()}`, linkPreview, { signal, timeoutMs: 20_000 }),
+    setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),
+    muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
+    orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
+    removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
+    sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: login, signal, timeoutMs: 20_000 })).networks,
+    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...login, names }, timeoutMs: 60_000 })).networks,
+    pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
+    savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
+    dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),
+    mentionWords: async (signal) => (await request("GET", "/api/mention-words", mentionWords, { signal })).words,
+    saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
+    changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
+    previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
+  }
+}

@@ -1,0 +1,729 @@
+package ircconn
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/rand/v2"
+	"net"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ergochat/irc-go/ircevent"
+	"github.com/ergochat/irc-go/ircmsg"
+	"golang.org/x/time/rate"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
+	"github.com/s0up4200/blabbrr/internal/roster"
+)
+
+var (
+	ErrOffline = errors.New("ircconn: network is not connected")
+	ErrEmpty   = errors.New("ircconn: nothing to send")
+	ErrTooLong = errors.New("ircconn: message needs too many lines")
+)
+
+const (
+	maxLinesPerSay = 8
+	ctcpDelimiter  = "\x01"
+	actionPrefix   = ctcpDelimiter + "ACTION "
+	actionOverhead = len(actionPrefix) + len(ctcpDelimiter)
+)
+
+type Channel struct {
+	Name string
+	Key  string
+}
+
+type Timing struct {
+	Timeout        time.Duration
+	KeepAlive      time.Duration
+	ReconnectDelay time.Duration
+	InitialBackoff time.Duration
+	MaxBackoff     time.Duration
+	AuthWait       time.Duration
+	SendInterval   time.Duration
+	StopWait       time.Duration
+	AnswerWait     time.Duration
+}
+
+func (t Timing) withDefaults() Timing {
+	return Timing{
+		Timeout:        cmpDuration(t.Timeout, 60*time.Second),
+		KeepAlive:      cmpDuration(t.KeepAlive, 2*time.Minute),
+		ReconnectDelay: cmpDuration(t.ReconnectDelay, 10*time.Second),
+		InitialBackoff: cmpDuration(t.InitialBackoff, 5*time.Second),
+		MaxBackoff:     cmpDuration(t.MaxBackoff, 5*time.Minute),
+		AuthWait:       cmpDuration(t.AuthWait, 10*time.Second),
+		SendInterval:   cmpDuration(t.SendInterval, 700*time.Millisecond),
+		StopWait:       cmpDuration(t.StopWait, 3*time.Second),
+		AnswerWait:     cmpDuration(t.AnswerWait, 8*time.Second),
+	}
+}
+
+func cmpDuration(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+type Config struct {
+	Address         string
+	TLS             bool
+	Nick            string
+	Account         string
+	AccountPassword string
+	ServerPassword  string
+	InviteCommands  []string
+	OnceCommands    []string
+	OnceSent        func()
+	Channels        []Channel
+	Timing          Timing
+	Debug           io.Writer
+}
+
+type Line struct {
+	Target  string
+	Kind    domain.MessageKind
+	Nick    string
+	Text    string
+	Style   []domain.Span
+	Role    domain.Role
+	Time    time.Time
+	Self    bool
+	MsgID   string
+	ReplyTo string
+}
+
+type Status struct {
+	Phase  domain.NetworkPhase
+	Nick   string
+	Detail string
+}
+
+type Sink interface {
+	Status(Status)
+	Line(Line)
+	Members(channel string)
+	Topic(target string, topic domain.Topic)
+}
+
+type Session struct {
+	config  Config
+	timing  Timing
+	sink    Sink
+	conn    *ircevent.Connection
+	limiter *rate.Limiter
+	cancel  context.CancelFunc
+	done    chan struct{}
+
+	mu            guard.Mutex
+	channels      []Channel
+	registered    bool
+	roster        *roster.Roster
+	authenticated bool
+	onceSent      bool
+	authTimer     *time.Timer
+	generation    uint64
+	topics        topics
+	waiters       []*waiter
+	readers       []*reader
+}
+
+func Start(ctx context.Context, config Config, sink Sink) *Session {
+	ctx, cancel := context.WithCancel(ctx)
+	timing := config.Timing.withDefaults()
+	session := &Session{
+		config:   config,
+		timing:   timing,
+		sink:     sink,
+		limiter:  rate.NewLimiter(rate.Every(timing.SendInterval), 4),
+		cancel:   cancel,
+		done:     make(chan struct{}),
+		channels: slices.Clone(config.Channels),
+		roster:   roster.New(),
+	}
+	session.conn = session.newConnection(ctx)
+	go session.run(ctx)
+	return session
+}
+
+func (s *Session) Stop() {
+	s.cancel()
+	timer := time.NewTimer(s.timing.StopWait)
+	defer timer.Stop()
+	select {
+	case <-s.done:
+	case <-timer.C:
+	}
+}
+
+type SayOptions struct {
+	Action     bool
+	ReplyMsgID string
+}
+
+func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
+	if !s.conn.Connected() {
+		return nil, ErrOffline
+	}
+	action := options.Action
+	limit := s.conn.MaxMessageLength(target)
+	if action {
+		limit -= actionOverhead
+	}
+	var tags map[string]string
+	if _, tagged := s.conn.AcknowledgedCaps()["message-tags"]; tagged && options.ReplyMsgID != "" {
+		tags = map[string]string{"+draft/reply": options.ReplyMsgID}
+	}
+	pieces := Split(text, limit)
+	if len(pieces) == 0 {
+		return nil, ErrEmpty
+	}
+	if len(pieces) > maxLinesPerSay {
+		return nil, ErrTooLong
+	}
+	kind := domain.KindMessage
+	if action {
+		kind = domain.KindAction
+	}
+	lines := make([]Line, 0, len(pieces))
+	for _, piece := range pieces {
+		if err := s.limiter.Wait(ctx); err != nil {
+			return lines, fmt.Errorf("wait for send slot: %w", err)
+		}
+		payload := piece
+		if action {
+			payload = actionPrefix + piece + ctcpDelimiter
+		}
+		if err := s.conn.SendWithTags(tags, "PRIVMSG", target, payload); err != nil {
+			return lines, fmt.Errorf("%w: %w", ErrOffline, err)
+		}
+		lines = append(lines, Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Text: piece, Time: time.Now(), Self: true})
+	}
+	return lines, nil
+}
+
+func (s *Session) Members(channel string) []domain.Member {
+	return s.roster.Members(channel)
+}
+
+func (s *Session) track(message ircmsg.Message) []string {
+	_, host, _ := strings.Cut(message.Source, "@")
+	return s.roster.Apply(roster.Event{Command: message.Command, Nick: message.Nick(), Host: host, Me: s.conn.CurrentNick(), Params: message.Params})
+}
+
+func (s *Session) membersChanged(channels []string) {
+	for _, channel := range channels {
+		s.sink.Members(channel)
+	}
+}
+
+func (s *Session) onRoster(message ircmsg.Message) {
+	s.membersChanged(s.track(message))
+}
+
+func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
+	dialer := &net.Dialer{Timeout: s.timing.Timeout}
+	debug := s.config.Debug
+	if debug == nil {
+		debug = io.Discard
+	}
+	conn := &ircevent.Connection{
+		Server:        s.config.Address,
+		Nick:          s.config.Nick,
+		User:          s.config.Nick,
+		RealName:      s.config.Nick,
+		Password:      s.config.ServerPassword,
+		UseTLS:        s.config.TLS,
+		TLSConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		RequestCaps:   []string{"server-time", "message-tags", "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify"},
+		Timeout:       s.timing.Timeout,
+		KeepAlive:     s.timing.KeepAlive,
+		ReconnectFreq: s.timing.ReconnectDelay,
+		QuitMessage:   "blabbrr",
+		Version:       "blabbrr",
+		Debug:         s.config.Debug != nil,
+		Log:           log.New(debug, "", log.LstdFlags),
+		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, address)
+		},
+	}
+	if s.config.Account != "" && s.config.AccountPassword != "" {
+		conn.UseSASL = true
+		conn.SASLOptional = true
+		conn.SASLLogin = s.config.Account
+		conn.SASLPassword = s.config.AccountPassword
+	}
+	conn.AddConnectCallback(func(ircmsg.Message) { s.onRegistered() })
+	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
+	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
+	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
+	conn.AddCallback("PRIVMSG", s.onPrivmsg)
+	conn.AddCallback("NOTICE", s.onNotice)
+	conn.AddCallback("JOIN", s.onJoin)
+	conn.AddCallback("PART", s.onPart)
+	conn.AddCallback("QUIT", s.onQuit)
+	conn.AddCallback("KICK", s.onKick)
+	conn.AddCallback("NICK", s.onNick)
+	conn.AddCallback("TOPIC", s.onTopic)
+	conn.AddCallback("INVITE", s.onInvite)
+	conn.AddCallback("MODE", s.onMode)
+	conn.AddCallback(ircevent.RPL_NAMREPLY, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onRoster)
+	conn.AddCallback("CHGHOST", s.onRoster)
+	conn.AddCallback("ACCOUNT", s.onRoster)
+	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
+	conn.AddRawCallback(s.onAnswer)
+	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onNamesEnd)
+	conn.AddCallback(ircevent.RPL_TOPIC, s.onTopicReply)
+	conn.AddCallback(ircevent.RPL_TOPICTIME, s.onTopicTime)
+	conn.AddCallback(ircevent.RPL_NOTOPIC, s.onNoTopic)
+	conn.AddCallback(ircevent.RPL_MOTDSTART, s.onMotdStart)
+	conn.AddCallback(ircevent.RPL_MOTD, s.onMotdLine)
+	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
+	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
+	for _, numeric := range []string{
+		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
+		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
+		ircevent.ERR_BADCHANNELKEY, ircevent.ERR_NEEDREGGEDNICK,
+	} {
+		conn.AddCallback(numeric, s.onTargetError)
+	}
+	return conn
+}
+
+func (s *Session) run(ctx context.Context) {
+	defer close(s.done)
+	backoff := s.timing.InitialBackoff
+	for {
+		s.report(domain.PhaseConnecting, "")
+		err := s.conn.Connect()
+		if err == nil {
+			break
+		}
+		s.report(domain.PhaseWaiting, err.Error())
+		timer := time.NewTimer(backoff + rand.N(backoff/2+1)) //nolint:gosec // G404: reconnect jitter is not a secret
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			s.report(domain.PhaseStopped, "")
+			return
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, s.timing.MaxBackoff)
+	}
+	<-ctx.Done()
+	s.conn.Quit()
+	s.report(domain.PhaseStopped, "")
+}
+
+func (s *Session) report(phase domain.NetworkPhase, detail string) {
+	s.sink.Status(Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail})
+}
+
+func (s *Session) onRegistered() {
+	s.mu.Lock()
+	if s.registered {
+		s.mu.Unlock()
+		return
+	}
+	s.registered = true
+	s.generation++
+	generation := s.generation
+	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
+	if needsIdentify {
+		s.authTimer = time.AfterFunc(s.timing.AuthWait, func() { s.finishAuthentication(generation) })
+	}
+	s.mu.Unlock()
+	s.membersChanged(s.roster.Reset())
+
+	if !needsIdentify {
+		s.joinChannels()
+		return
+	}
+	s.report(domain.PhaseAuthenticating, "")
+	command := "IDENTIFY " + s.config.AccountPassword
+	if s.config.Account != "" && !strings.EqualFold(s.config.Account, s.conn.CurrentNick()) {
+		command = "IDENTIFY " + s.config.Account + " " + s.config.AccountPassword
+	}
+	_ = s.conn.Privmsg("NickServ", command)
+}
+
+func (s *Session) onDisconnected() {
+	s.mu.Lock()
+	s.registered = false
+	s.topics = topics{}
+	s.generation++
+	s.authenticated = false
+	if s.authTimer != nil {
+		s.authTimer.Stop()
+		s.authTimer = nil
+	}
+	s.dropWaitersLocked()
+	s.mu.Unlock()
+	s.membersChanged(s.roster.Reset())
+	s.report(domain.PhaseWaiting, "connection lost, reconnecting")
+}
+
+func (s *Session) markAuthenticated() {
+	s.mu.Lock()
+	pending := s.authTimer != nil
+	if pending {
+		s.authTimer.Stop()
+		s.authTimer = nil
+	}
+	s.authenticated = true
+	late := !pending && s.registered && !s.onceSent && len(s.config.OnceCommands) > 0
+	s.onceSent = s.onceSent || late
+	s.mu.Unlock()
+	switch {
+	case pending:
+		s.joinChannels()
+	case late:
+		s.sendOnce()
+	}
+}
+
+func (s *Session) finishAuthentication(generation uint64) {
+	s.mu.Lock()
+	current := s.generation == generation && s.authTimer != nil
+	if current {
+		s.authTimer = nil
+	}
+	s.mu.Unlock()
+	if current {
+		s.sink.Line(Line{Kind: domain.KindError, Text: "NickServ did not confirm the login in time. Joining anyway.", Time: time.Now()})
+		s.joinChannels()
+	}
+}
+
+func (s *Session) joinChannels() {
+	s.report(domain.PhaseJoining, "")
+	for _, command := range s.config.InviteCommands {
+		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
+		if found && bot != "" {
+			_ = s.conn.Privmsg(bot, message)
+		}
+	}
+	s.mu.Lock()
+	once := s.authenticated && !s.onceSent && len(s.config.OnceCommands) > 0
+	s.onceSent = s.onceSent || once
+	channels := slices.Clone(s.channels)
+	s.mu.Unlock()
+	if once {
+		s.sendOnce()
+	}
+	for _, channel := range channels {
+		s.join(channel)
+	}
+	if len(channels) == 0 {
+		s.report(domain.PhaseReady, "")
+	}
+}
+
+func (s *Session) sendOnce() {
+	for _, command := range s.config.OnceCommands {
+		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
+		if !found || bot == "" {
+			continue
+		}
+		if err := s.conn.Privmsg(bot, message); err != nil {
+			s.mu.Lock()
+			s.onceSent = false
+			s.mu.Unlock()
+			return
+		}
+	}
+	if s.config.OnceSent != nil {
+		s.config.OnceSent()
+	}
+}
+
+func (s *Session) Join(channel Channel) {
+	s.mu.Lock()
+	if index := slices.IndexFunc(s.channels, named(channel.Name)); index >= 0 {
+		s.channels[index] = channel
+	} else {
+		s.channels = append(s.channels, channel)
+	}
+	registered := s.registered
+	s.mu.Unlock()
+	if registered {
+		s.join(channel)
+	}
+}
+
+func (s *Session) Part(name, reason string) {
+	s.mu.Lock()
+	s.channels = slices.DeleteFunc(s.channels, named(name))
+	registered := s.registered
+	s.mu.Unlock()
+	if !registered {
+		return
+	}
+	if reason == "" {
+		_ = s.conn.Part(name)
+		return
+	}
+	_ = s.conn.Send("PART", name, reason)
+}
+
+func (s *Session) Quote(ctx context.Context, line string) error {
+	line = strings.TrimSpace(line)
+	if line == "" || strings.ContainsAny(line, "\r\n") {
+		return ErrEmpty
+	}
+	s.mu.Lock()
+	registered := s.registered
+	s.mu.Unlock()
+	if !registered {
+		return ErrOffline
+	}
+	if err := s.limiter.Wait(ctx); err != nil {
+		return fmt.Errorf("wait for send slot: %w", err)
+	}
+	if err := s.conn.SendRaw(line); err != nil {
+		return fmt.Errorf("%w: %w", ErrOffline, err)
+	}
+	return nil
+}
+
+func named(name string) func(Channel) bool {
+	folded := domain.Fold(name)
+	return func(channel Channel) bool { return domain.Fold(channel.Name) == folded }
+}
+
+func (s *Session) join(channel Channel) {
+	if channel.Key != "" {
+		_ = s.conn.Send("JOIN", channel.Name, channel.Key)
+		return
+	}
+	_ = s.conn.Join(channel.Name)
+}
+
+func (s *Session) configured(channel string) (Channel, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index := slices.IndexFunc(s.channels, named(channel))
+	if index < 0 {
+		return Channel{}, false
+	}
+	return s.channels[index], true
+}
+
+func (s *Session) isSelf(nick string) bool {
+	return domain.Fold(nick) == domain.Fold(s.conn.CurrentNick())
+}
+
+func (s *Session) onPrivmsg(message ircmsg.Message) {
+	if len(message.Params) < 2 {
+		return
+	}
+	line := s.lineFrom(message, domain.KindMessage, message.Params[1])
+	if body, isCTCP := strings.CutPrefix(line.Text, ctcpDelimiter); isCTCP {
+		action, isAction := strings.CutPrefix(strings.TrimSuffix(body, ctcpDelimiter), "ACTION ")
+		if !isAction {
+			return
+		}
+		line.Kind, line.Text = domain.KindAction, action
+	}
+	line.Text, line.Style = styled(line.Text)
+	line.Target = message.Params[0]
+	if !domain.IsChannelName(line.Target) && !line.Self {
+		line.Target = line.Nick
+	}
+	line.Role = s.roster.Role(line.Target, line.Nick)
+	s.sink.Line(line)
+}
+
+func (s *Session) onNotice(message ircmsg.Message) {
+	if len(message.Params) < 2 {
+		return
+	}
+	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
+	line.Text, line.Style = styled(line.Text)
+	if domain.IsChannelName(message.Params[0]) {
+		line.Target = message.Params[0]
+		line.Role = s.roster.Role(line.Target, line.Nick)
+	}
+	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
+		s.markAuthenticated()
+	}
+	s.sink.Line(line)
+}
+
+func identifiedNotice(text string) bool {
+	lowered := strings.ToLower(text)
+	return strings.Contains(lowered, "you are now identified") ||
+		strings.Contains(lowered, "you are now logged in") ||
+		strings.Contains(lowered, "password accepted") ||
+		strings.Contains(lowered, "you are now recognized")
+}
+
+func (s *Session) onJoin(message ircmsg.Message) {
+	if len(message.Params) < 1 {
+		return
+	}
+	line := s.lineFrom(message, domain.KindJoin, "")
+	line.Target = message.Params[0]
+	changed := s.track(message)
+	if line.Self {
+		s.awaitTopic(line.Target)
+		s.report(domain.PhaseReady, "")
+		if _, whox := s.conn.ISupport()["WHOX"]; whox {
+			_ = s.conn.Send("WHO", roster.WhoAsk(line.Target)...)
+		}
+	}
+	s.sink.Line(line)
+	s.membersChanged(changed)
+}
+
+func (s *Session) onPart(message ircmsg.Message) {
+	if len(message.Params) < 1 {
+		return
+	}
+	reason := ""
+	if len(message.Params) > 1 {
+		reason = plain(message.Params[1])
+	}
+	line := s.lineFrom(message, domain.KindPart, reason)
+	line.Target = message.Params[0]
+	changed := s.track(message)
+	s.sink.Line(line)
+	s.membersChanged(changed)
+}
+
+func (s *Session) onKick(message ircmsg.Message) {
+	if len(message.Params) < 2 {
+		return
+	}
+	victim := message.Params[1]
+	text := victim
+	if len(message.Params) > 2 {
+		text += " " + plain(message.Params[2])
+	}
+	line := s.lineFrom(message, domain.KindKick, text)
+	line.Target = message.Params[0]
+	changed := s.track(message)
+	s.sink.Line(line)
+	s.membersChanged(changed)
+}
+
+func (s *Session) onQuit(message ircmsg.Message) {
+	reason := ""
+	if len(message.Params) > 0 {
+		reason = plain(message.Params[0])
+	}
+	line := s.lineFrom(message, domain.KindQuit, reason)
+	changed := s.track(message)
+	for _, channel := range changed {
+		line.Target = channel
+		s.sink.Line(line)
+	}
+	s.membersChanged(changed)
+	s.regainNickFrom(line.Nick)
+}
+
+func (s *Session) onNick(message ircmsg.Message) {
+	if len(message.Params) < 1 {
+		return
+	}
+	line := s.lineFrom(message, domain.KindNick, message.Params[0])
+	renamedSelf := s.isSelf(line.Nick) || s.isSelf(line.Text)
+	changed := s.track(message)
+	for _, channel := range changed {
+		line.Target = channel
+		s.sink.Line(line)
+	}
+	s.membersChanged(changed)
+	if renamedSelf {
+		s.report(domain.PhaseReady, "")
+		return
+	}
+	s.regainNickFrom(line.Nick)
+}
+
+func (s *Session) regainNickFrom(released string) {
+	preferred := s.conn.PreferredNick()
+	if domain.Fold(released) == domain.Fold(preferred) && !s.isSelf(preferred) {
+		_ = s.conn.Send("NICK", preferred)
+	}
+}
+
+func (s *Session) onTopic(message ircmsg.Message) {
+	if len(message.Params) < 2 {
+		return
+	}
+	line := s.lineFrom(message, domain.KindTopic, message.Params[1])
+	line.Text, line.Style = styled(line.Text)
+	line.Target = message.Params[0]
+	s.sink.Line(line)
+	s.setTopic(line.Target, domain.Topic{Text: line.Text, Style: line.Style, By: line.Nick, At: domain.UnixMilli(line.Time.UnixMilli())})
+}
+
+func (s *Session) onInvite(message ircmsg.Message) {
+	if len(message.Params) < 2 {
+		return
+	}
+	if channel, ok := s.configured(message.Params[1]); ok {
+		s.join(channel)
+	}
+}
+
+func (s *Session) onMode(message ircmsg.Message) {
+	s.membersChanged(s.track(message))
+	if len(message.Params) < 2 {
+		return
+	}
+	if target := message.Params[0]; domain.IsChannelName(target) {
+		line := s.lineFrom(message, domain.KindMode, strings.Join(message.Params[1:], " "))
+		line.Target = target
+		s.sink.Line(line)
+		return
+	}
+	if !s.isSelf(message.Params[0]) {
+		return
+	}
+	if strings.HasPrefix(message.Params[1], "+") && strings.ContainsRune(message.Params[1], 'r') {
+		s.markAuthenticated()
+	}
+}
+
+func (s *Session) onTargetError(message ircmsg.Message) {
+	if len(message.Params) < 3 {
+		return
+	}
+	line := Line{Kind: domain.KindError, Text: message.Params[len(message.Params)-1], Time: time.Now()}
+	if target := message.Params[1]; domain.IsChannelName(target) {
+		line.Target = target
+	} else {
+		line.Text = target + ": " + line.Text
+	}
+	s.sink.Line(line)
+}
+
+func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text string) Line {
+	nick := message.Nick()
+	line := Line{Kind: kind, Nick: nick, Text: text, Time: time.Now(), Self: nick != "" && s.isSelf(nick)}
+	if present, value := message.GetTag("time"); present {
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			line.Time = parsed
+		}
+	}
+	if present, value := message.GetTag("msgid"); present {
+		line.MsgID = value
+	}
+	if present, value := message.GetTag("+draft/reply"); present {
+		line.ReplyTo = value
+	}
+	return line
+}

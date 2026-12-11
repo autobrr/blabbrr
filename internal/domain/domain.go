@@ -1,0 +1,361 @@
+package domain
+
+import "strings"
+
+type (
+	NetworkID int64
+	BufferID  int64
+	MessageID int64
+	UnixMilli int64
+)
+
+type BufferKind string
+
+const (
+	BufferServer  BufferKind = "server"
+	BufferChannel BufferKind = "channel"
+	BufferQuery   BufferKind = "query"
+)
+
+type MessageKind string
+
+const (
+	KindMessage MessageKind = "message"
+	KindAction  MessageKind = "action"
+	KindNotice  MessageKind = "notice"
+	KindJoin    MessageKind = "join"
+	KindPart    MessageKind = "part"
+	KindQuit    MessageKind = "quit"
+	KindKick    MessageKind = "kick"
+	KindNick    MessageKind = "nick"
+	KindTopic   MessageKind = "topic"
+	KindMode    MessageKind = "mode"
+	KindError   MessageKind = "error"
+)
+
+func (k MessageKind) Conversational() bool {
+	switch k {
+	case KindMessage, KindAction, KindNotice:
+		return true
+	case KindJoin, KindPart, KindQuit, KindKick, KindNick, KindTopic, KindMode, KindError:
+		return false
+	}
+	return false
+}
+
+type ReplyCertainty string
+
+const (
+	ReplyExplicit  ReplyCertainty = "explicit"
+	ReplyTagged    ReplyCertainty = "tagged"
+	ReplyQuoted    ReplyCertainty = "quoted"
+	ReplyAddressed ReplyCertainty = "addressed"
+)
+
+type Reply struct {
+	To        MessageID      `json:"to"`
+	Nick      string         `json:"nick"`
+	Snippet   string         `json:"snippet"`
+	Certainty ReplyCertainty `json:"certainty"`
+	Body      string         `json:"body,omitempty"`
+}
+
+type Message struct {
+	ID        MessageID   `json:"id"`
+	Buffer    BufferID    `json:"buffer"`
+	Time      UnixMilli   `json:"ts"`
+	Kind      MessageKind `json:"kind"`
+	Nick      string      `json:"nick"`
+	Text      string      `json:"text"`
+	Self      bool        `json:"self,omitzero"`
+	Highlight bool        `json:"highlight,omitzero"`
+	ClientTag string      `json:"clientTag,omitempty"`
+	Reply     *Reply      `json:"reply,omitempty"`
+	Style     []Span      `json:"style,omitempty"`
+	Role      Role        `json:"role,omitempty"`
+	Via       string      `json:"via,omitempty"`
+}
+
+func (m Message) Relayed(speaker string, cut int) Message {
+	if speaker == "" || cut <= 0 || cut >= len(m.Text) {
+		return m
+	}
+	m.Via, m.Nick, m.Text = m.Nick, speaker, m.Text[cut:]
+	m.Style = trimSpans(m.Style, cut)
+	m.Role = ""
+	return m
+}
+
+func trimSpans(spans []Span, cut int) []Span {
+	if len(spans) == 0 {
+		return spans
+	}
+	kept := make([]Span, 0, len(spans))
+	for _, span := range spans {
+		switch {
+		case cut >= len(span.Text):
+			cut -= len(span.Text)
+		case cut > 0:
+			span.Text = span.Text[cut:]
+			cut = 0
+			kept = append(kept, span)
+		default:
+			kept = append(kept, span)
+		}
+	}
+	return kept
+}
+
+type Role string
+
+const (
+	RoleOwner  Role = "owner"
+	RoleAdmin  Role = "admin"
+	RoleOp     Role = "op"
+	RoleHalfop Role = "halfop"
+	RoleVoice  Role = "voice"
+)
+
+type Member struct {
+	Nick    string `json:"nick"`
+	Role    Role   `json:"role,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Account string `json:"account,omitempty"`
+}
+
+type Span struct {
+	Text      string `json:"text"`
+	Fg        string `json:"fg,omitempty"`
+	Bg        string `json:"bg,omitempty"`
+	Bold      bool   `json:"bold,omitzero"`
+	Italic    bool   `json:"italic,omitzero"`
+	Underline bool   `json:"underline,omitzero"`
+	Strike    bool   `json:"strike,omitzero"`
+	Mono      bool   `json:"mono,omitzero"`
+	Reverse   bool   `json:"reverse,omitzero"`
+}
+
+type Buffer struct {
+	ID       BufferID      `json:"id"`
+	Network  NetworkID     `json:"network"`
+	Name     string        `json:"name"`
+	Kind     BufferKind    `json:"kind"`
+	Muted    bool          `json:"muted,omitzero"`
+	Closed   bool          `json:"closed,omitzero"`
+	ReadUpTo MessageID     `json:"readUpTo"`
+	Newest   MessageID     `json:"newest"`
+	Unread   int           `json:"unread"`
+	Mentions int           `json:"mentions"`
+	Topic    Topic         `json:"topic,omitzero"`
+	Previews PreviewChoice `json:"previews,omitzero"`
+}
+
+type Topic struct {
+	Text  string    `json:"text"`
+	Style []Span    `json:"style,omitempty"`
+	By    string    `json:"by,omitempty"`
+	At    UnixMilli `json:"at,omitzero"`
+}
+
+type NetworkPhase string
+
+const (
+	PhaseConnecting     NetworkPhase = "connecting"
+	PhaseAuthenticating NetworkPhase = "authenticating"
+	PhaseJoining        NetworkPhase = "joining"
+	PhaseReady          NetworkPhase = "ready"
+	PhaseWaiting        NetworkPhase = "waiting"
+	PhaseStopped        NetworkPhase = "stopped"
+)
+
+func (p NetworkPhase) CanSend() bool {
+	switch p {
+	case PhaseReady, PhaseJoining:
+		return true
+	case PhaseConnecting, PhaseAuthenticating, PhaseWaiting, PhaseStopped:
+		return false
+	}
+	return false
+}
+
+type NetworkStatus struct {
+	ID       NetworkID    `json:"id"`
+	Name     string       `json:"name"`
+	Phase    NetworkPhase `json:"phase"`
+	Nick     string       `json:"nick"`
+	Detail   string       `json:"detail,omitempty"`
+	Muted    bool         `json:"muted,omitzero"`
+	Icon     string       `json:"icon,omitempty"`
+	IconTone string       `json:"iconTone,omitempty"`
+	Revision uint64       `json:"revision"`
+}
+
+type ReadState struct {
+	Buffer   BufferID  `json:"buffer"`
+	ReadUpTo MessageID `json:"readUpTo"`
+	Unread   int       `json:"unread"`
+	Mentions int       `json:"mentions"`
+}
+
+type Event interface{ event() }
+
+type MessageAppended struct{ Message Message }
+
+type BufferChanged struct{ Buffer Buffer }
+
+type ReadChanged struct{ State ReadState }
+
+type NetworkChanged struct{ Status NetworkStatus }
+
+type NetworkRemoved struct{ ID NetworkID }
+
+type NetworksOrdered struct{ Networks []NetworkID }
+
+type MembersChanged struct{ Buffer BufferID }
+
+type MessagesRevised struct {
+	Buffer   BufferID
+	Messages []Message
+}
+
+type PreferencesChanged struct{ Preferences Preferences }
+
+type StatusMode string
+
+const (
+	StatusGrouped StatusMode = "grouped"
+	StatusEach    StatusMode = "each"
+	StatusHidden  StatusMode = "hidden"
+)
+
+type NetworkClick string
+
+const (
+	NetworkClickMessages NetworkClick = "messages"
+	NetworkClickFold     NetworkClick = "fold"
+)
+
+type Preferences struct {
+	Revision       int64        `json:"revision"`
+	StatusMessages StatusMode   `json:"statusMessages"`
+	NetworkClick   NetworkClick `json:"networkClick"`
+	NetworkIcons   bool         `json:"networkIcons"`
+	GatherMuted    bool         `json:"gatherMuted"`
+	LinkPreviews   bool         `json:"linkPreviews"`
+	NeverPreview   []string     `json:"neverPreview"`
+}
+
+type PreferencesChange struct {
+	StatusMessages *StatusMode   `json:"statusMessages,omitzero"`
+	NetworkClick   *NetworkClick `json:"networkClick,omitzero"`
+	NetworkIcons   *bool         `json:"networkIcons,omitzero"`
+	GatherMuted    *bool         `json:"gatherMuted,omitzero"`
+	LinkPreviews   *bool         `json:"linkPreviews,omitzero"`
+	NeverPreview   *[]string     `json:"neverPreview,omitzero"`
+}
+
+type PreviewChoice string
+
+const (
+	PreviewsUsual PreviewChoice = ""
+	PreviewsOn    PreviewChoice = "on"
+	PreviewsOff   PreviewChoice = "off"
+)
+
+func (c PreviewChoice) Valid() bool {
+	return c == PreviewsUsual || c == PreviewsOn || c == PreviewsOff
+}
+
+func QuietByName(name string) bool {
+	return strings.Contains(Fold(name), "announce")
+}
+
+func PreviewsShown(preferences Preferences, buffer Buffer) bool {
+	switch buffer.Previews {
+	case PreviewsOn:
+		return buffer.Kind != BufferServer
+	case PreviewsOff:
+		return false
+	case PreviewsUsual:
+	}
+	return preferences.LinkPreviews && buffer.Kind != BufferServer && !QuietByName(buffer.Name)
+}
+
+func (MessageAppended) event()    {}
+func (BufferChanged) event()      {}
+func (ReadChanged) event()        {}
+func (NetworkChanged) event()     {}
+func (NetworkRemoved) event()     {}
+func (NetworksOrdered) event()    {}
+func (MembersChanged) event()     {}
+func (MessagesRevised) event()    {}
+func (PreferencesChanged) event() {}
+
+var rfc1459Fold = strings.NewReplacer("[", "{", "]", "}", `\`, "|", "~", "^")
+
+func Fold(name string) string {
+	return rfc1459Fold.Replace(strings.ToLower(name))
+}
+
+func IsChannelName(target string) bool {
+	return target != "" && strings.ContainsRune("#&!+", rune(target[0]))
+}
+
+type ChannelConfig struct {
+	Name  string `json:"name"`
+	Muted bool   `json:"muted,omitzero"`
+}
+
+type NetworkConfig struct {
+	Name     string          `json:"name"`
+	Address  string          `json:"address"`
+	TLS      bool            `json:"tls"`
+	Nick     string          `json:"nick"`
+	Account  string          `json:"account,omitempty"`
+	Upstream string          `json:"upstream,omitempty"`
+	Website  string          `json:"website,omitempty"`
+	Channels []ChannelConfig `json:"channels"`
+	Disabled bool            `json:"disabled,omitzero"`
+	Secrets  NetworkSecrets  `json:"-"`
+}
+
+type NetworkSecrets struct {
+	ServerPassword  string
+	AccountPassword string
+	InviteCommands  []string
+	OnceCommands    []string
+	ChannelKeys     map[string]string
+}
+
+type SiteIcon struct {
+	Site      string
+	Hash      string
+	Tone      string
+	FetchedAt UnixMilli
+	Failures  int
+	RetryAt   UnixMilli
+}
+
+type Network struct {
+	ID       NetworkID
+	Config   NetworkConfig
+	Muted    bool
+	Position int
+}
+
+type Account struct {
+	Username     string
+	PasswordHash string
+	Stamp        string
+}
+
+type PushKeys struct {
+	Private string
+	Public  string
+}
+
+type PushDevice struct {
+	Endpoint string
+	P256dh   string
+	Auth     string
+}

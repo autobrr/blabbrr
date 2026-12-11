@@ -1,0 +1,869 @@
+import {
+  defaultPreferences,
+  isConversational,
+  type Buffer,
+  type BufferId,
+  type Message,
+  type MessageId,
+  type Moderated,
+  type Moderation,
+  type NetworkId,
+  type NetworkStatus,
+  type Preferences,
+  type PreferencesChange,
+  type PreviewChoice,
+  type QuoteMode,
+  type ReadState,
+} from "@/protocol"
+
+import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
+import { createTimeline, due, limits, reduce, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import {
+  ApiError,
+  type Api,
+  type Credentials,
+  type NetworkEdit,
+  type NetworkSetup,
+  type SignIn,
+  type SojuLogin,
+  type Stream,
+  type StreamEvent,
+  type StreamHandlers,
+  type StreamStatus,
+} from "../transport"
+
+const keptTimelines = 6
+const unreadCap = 1000
+const readDelayMs = 400
+const streamBatchMs = 16
+const sendAttempts = 6
+const firstResendMs = 1_500
+const maxResendMs = 15_000
+
+export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable"
+export type Link = "idle" | StreamStatus
+
+export type SessionState = {
+  readonly auth: Auth
+  readonly username: string | null
+  readonly link: Link
+  readonly synced: boolean
+  readonly networks: readonly NetworkStatus[]
+  readonly buffers: readonly Buffer[]
+  readonly active: BufferId | null
+  readonly timelines: ReadonlyMap<BufferId, Timeline>
+  readonly rosters: Rosters
+  readonly preferences: Preferences
+  readonly preferencesProblem: string | null
+  readonly notice: string | null
+}
+
+export type Rosters = { readonly epoch: number; readonly changes: ReadonlyMap<BufferId, number> }
+
+export function rosterVersion(rosters: Rosters, buffer: BufferId): string {
+  return `${rosters.epoch}.${rosters.changes.get(buffer) ?? 0}`
+}
+
+export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: Message }
+
+export type Cancel = () => void
+
+export type SessionOptions = {
+  readonly api: Pick<
+    Api,
+    | "me"
+    | "setupState"
+    | "setUp"
+    | "signIn"
+    | "signOut"
+    | "changePassword"
+    | "page"
+    | "send"
+    | "markRead"
+    | "muteBuffer"
+    | "choosePreviews"
+    | "setRelay"
+    | "moderate"
+    | "muteNetwork"
+    | "orderNetworks"
+    | "addNetwork"
+    | "editNetwork"
+    | "setConnected"
+    | "removeNetwork"
+    | "importSoju"
+    | "saveMentionWords"
+    | "changePreferences"
+  >
+  readonly openStream: (handlers: StreamHandlers) => Stream
+  readonly preferred?: BufferId | null
+  readonly newTag?: () => string
+  readonly now?: () => number
+  readonly later?: (run: () => void, delayMs: number) => Cancel
+}
+
+export type MuteTarget = { readonly buffer: BufferId } | { readonly network: NetworkId }
+
+export type Session = {
+  readonly subscribe: (listener: () => void) => Cancel
+  readonly getState: () => SessionState
+  readonly start: () => void
+  readonly stop: () => void
+  readonly setUp: (credentials: Credentials) => Promise<void>
+  readonly signIn: (signIn: SignIn) => Promise<void>
+  readonly signOut: () => Promise<void>
+  readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
+  readonly open: (buffer: BufferId) => void
+  readonly warm: (buffer: BufferId) => void
+  readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
+  readonly follow: (buffer: BufferId, following: boolean) => void
+  readonly jump: (buffer: BufferId, id: MessageId) => void
+  readonly latest: (buffer: BufferId) => void
+  readonly retry: (buffer: BufferId) => void
+  readonly send: (buffer: BufferId, draft: Draft) => void
+  readonly command: (buffer: BufferId, text: string) => Promise<void>
+  readonly resend: (buffer: BufferId, tag: string) => void
+  readonly discard: (buffer: BufferId, tag: string) => void
+  readonly attend: (attending: boolean) => void
+  readonly markRead: (buffer: BufferId) => void
+  readonly mute: (target: MuteTarget, muted: boolean) => void
+  readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
+  readonly orderNetworks: (order: readonly NetworkId[]) => void
+  readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
+  readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
+  readonly addNetwork: (setup: NetworkSetup) => Promise<void>
+  readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<void>
+  readonly setConnected: (network: NetworkId, connected: boolean) => Promise<void>
+  readonly removeNetwork: (network: NetworkId) => Promise<void>
+  readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
+  readonly saveMentionWords: (words: readonly string[]) => Promise<readonly string[]>
+  readonly changePreferences: (change: PreferencesChange) => void
+  readonly dismissNotice: () => void
+}
+
+const initial: SessionState = {
+  auth: "checking",
+  username: null,
+  link: "idle",
+  synced: false,
+  networks: [],
+  buffers: [],
+  active: null,
+  timelines: new Map(),
+  rosters: { epoch: 0, changes: new Map() },
+  preferences: defaultPreferences,
+  preferencesProblem: null,
+  notice: null,
+}
+
+const kindOrder = { server: 0, channel: 1, query: 2 } as const
+
+function inSidebarOrder(left: Buffer, right: Buffer): number {
+  return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] || left.name.toLowerCase().localeCompare(right.name.toLowerCase())
+}
+
+function arranged<T extends { id: number }>(items: readonly T[], order: readonly number[]): T[] {
+  const rank = new Map(order.map((id, index) => [id, index]))
+  return [...items].sort((left, right) => (rank.get(left.id) ?? order.length) - (rank.get(right.id) ?? order.length))
+}
+
+function sameOrder(left: readonly { id: number }[], right: readonly { id: number }[]): boolean {
+  return left.length === right.length && left.every((item, index) => item.id === right[index]?.id)
+}
+
+function upserted<T extends { id: number }>(items: readonly T[], item: T): T[] {
+  return items.some((existing) => existing.id === item.id) ? items.map((existing) => (existing.id === item.id ? item : existing)) : [...items, item]
+}
+
+export function createSession(options: SessionOptions): Session {
+  const { api } = options
+  const newTag = options.newTag ?? (() => crypto.randomUUID())
+  const now = options.now ?? (() => Date.now())
+  const later =
+    options.later ??
+    ((run, delayMs) => {
+      const timer = setTimeout(run, delayMs)
+      return () => clearTimeout(timer)
+    })
+
+  const listeners = new Set<() => void>()
+  let state = initial
+  let stream: Stream | null = null
+  let floor: MessageId | null = null
+  let countedUpTo: MessageId = 0
+  let attending = true
+  let recency: BufferId[] = []
+  const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
+
+  let streaming = false
+  let owed: Cancel | null = null
+  let opening: BufferId | null = null
+  let book: Book = emptyBook
+
+  const tell = () => {
+    owed?.()
+    owed = null
+    for (const listener of [...listeners]) {
+      listener()
+    }
+  }
+  const set = (next: SessionState) => {
+    if (next === state) {
+      return
+    }
+    state = next
+    if (!streaming) {
+      tell()
+    } else if (owed === null) {
+      owed = later(tell, streamBatchMs)
+    }
+  }
+
+  const patch = (change: Partial<SessionState>) => set({ ...state, ...change })
+
+  const bufferOf = (id: BufferId) => state.buffers.find((buffer) => buffer.id === id)
+  const muteTurns = new Map<string, number>()
+  let muteTurn = 0
+  const previewTurns = new Map<BufferId, number>()
+  let previewTurn = 0
+  let orderTurn = 0
+  let ordering = 0
+  let confirmedOrder: readonly NetworkId[] = []
+
+  const refused = (error: unknown) => {
+    if (error instanceof ApiError && error.failure === "unauthorized") {
+      lock()
+      return true
+    }
+    if (error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout") && state.link === "live") {
+      stream?.probe()
+    }
+    return false
+  }
+
+  const settle = (step: Step) => {
+    book = step.book
+    patch({ preferences: shown(book), preferencesProblem: book.problem })
+    const change = step.send
+    if (change === null) {
+      return
+    }
+    api.changePreferences(change).then(
+      (saved) => settle(answered(book, { saved })),
+      (error: unknown) => settle(answered(book, { problem: preferencesProblem(error, refused(error)) })),
+    )
+  }
+
+  const lock = () => {
+    stream?.close()
+    stream = null
+    patch({ auth: "locked", link: "idle" })
+  }
+
+  const dispatch = (buffer: BufferId, event: TimelineEvent) => {
+    const current = state.timelines.get(buffer)
+    if (current === undefined) {
+      return
+    }
+    const next = reduce(current, event)
+    if (next !== current) {
+      const timelines = new Map(state.timelines)
+      timelines.set(buffer, next)
+      patch({ timelines })
+    }
+    pump(buffer)
+  }
+
+  const pump = (buffer: BufferId) => {
+    const timeline = state.timelines.get(buffer)
+    if (timeline === undefined) {
+      return
+    }
+    for (const fetch of due(timeline)) {
+      dispatch(buffer, { type: "requested", slot: fetch.slot })
+      load(buffer, fetch)
+    }
+  }
+
+  const load = (buffer: BufferId, fetch: Fetch) => {
+    api.page(buffer, fetch.cursor, limits.page).then(
+      (page) => dispatch(buffer, { type: "page", fetch, page }),
+      (error: unknown) => {
+        refused(error)
+        dispatch(buffer, { type: "pageFailed", fetch })
+      },
+    )
+  }
+
+  const ensure = (buffer: BufferId) => {
+    recency = [buffer, ...recency.filter((id) => id !== buffer)]
+    if (state.timelines.has(buffer)) {
+      return
+    }
+    const known = bufferOf(buffer)
+    const divider = known !== undefined && known.unread > 0 ? known.readUpTo : null
+    const timelines = new Map(state.timelines)
+    timelines.set(buffer, createTimeline(floor, divider))
+    const droppable = recency.filter((id) => id !== buffer && id !== state.active && timelines.get(id)?.pending.length === 0).reverse()
+    for (const stale of droppable.slice(0, Math.max(timelines.size - keptTimelines, 0))) {
+      timelines.delete(stale)
+    }
+    recency = recency.filter((id) => timelines.has(id))
+    patch({ timelines })
+    pump(buffer)
+  }
+
+  const reading = (buffer: BufferId) => {
+    const timeline = state.timelines.get(buffer)
+    return attending && state.active === buffer && timeline !== undefined && timeline.following && timeline.edge.kind === "attached"
+  }
+
+  const considerRead = (buffer: BufferId) => {
+    const known = bufferOf(buffer)
+    if (known === undefined || !reading(buffer) || known.newest <= known.readUpTo) {
+      return
+    }
+    patch({ buffers: state.buffers.map((entry) => (entry.id === buffer ? { ...entry, readUpTo: entry.newest, unread: 0, mentions: 0 } : entry)) })
+    scheduleRead(buffer)
+  }
+
+  const scheduleRead = (buffer: BufferId) => {
+    const flight = reads.get(buffer) ?? { cancel: null, inflight: false, sent: 0 }
+    reads.set(buffer, flight)
+    if (flight.inflight || flight.cancel !== null) {
+      return
+    }
+    flight.cancel = later(() => {
+      flight.cancel = null
+      const upTo = bufferOf(buffer)?.readUpTo ?? 0
+      if (upTo <= flight.sent) {
+        return
+      }
+      flight.inflight = true
+      api.markRead(buffer, upTo).then(
+        () => {
+          flight.inflight = false
+          flight.sent = upTo
+          if ((bufferOf(buffer)?.readUpTo ?? 0) > upTo) {
+            scheduleRead(buffer)
+          }
+        },
+        (error: unknown) => {
+          flight.inflight = false
+          refused(error)
+        },
+      )
+    }, readDelayMs)
+  }
+
+  const applyRead = (read: ReadState) => {
+    patch({
+      buffers: state.buffers.map((entry) =>
+        entry.id === read.buffer && read.readUpTo >= entry.readUpTo ? { ...entry, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions } : entry,
+      ),
+    })
+  }
+
+  const applyMessage = (message: Message) => {
+    if (message.id > countedUpTo) {
+      countedUpTo = message.id
+      const seen = reading(message.buffer)
+      const counts = isConversational(message.kind) && !message.self && !seen
+      patch({
+        buffers: state.buffers.map((entry) =>
+          entry.id === message.buffer
+            ? {
+                ...entry,
+                newest: Math.max(entry.newest, message.id),
+                unread: counts ? Math.min(entry.unread + 1, unreadCap) : entry.unread,
+                mentions: counts && message.highlight ? Math.min(entry.mentions + 1, unreadCap) : entry.mentions,
+              }
+            : entry,
+        ),
+      })
+    }
+    dispatch(message.buffer, { type: "live", message })
+    considerRead(message.buffer)
+  }
+
+  const applyNetwork = (status: NetworkStatus) => {
+    const known = state.networks.find((network) => network.id === status.id)
+    if (known === undefined || status.revision >= known.revision) {
+      patch({ networks: upserted(state.networks, status) })
+    }
+  }
+
+  const applyBuffer = (buffer: Buffer) => {
+    const was = bufferOf(buffer.id)
+    patch({ buffers: upserted(state.buffers, buffer).sort(inSidebarOrder) })
+    if (opening === buffer.id && !buffer.closed) {
+      opening = null
+      open(buffer.id)
+    } else if (buffer.closed && was?.closed === false && state.active === buffer.id) {
+      const home = state.buffers.find((entry) => entry.network === buffer.network && entry.kind === "server")
+      if (home !== undefined) {
+        open(home.id)
+      }
+    }
+  }
+
+  const openWhenKnown = (buffer: BufferId) => {
+    const known = bufferOf(buffer)
+    if (known !== undefined && !known.closed) {
+      opening = null
+      open(buffer)
+    } else {
+      opening = buffer
+    }
+  }
+
+  const forget = (network: NetworkId) => {
+    const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
+    const timelines = new Map(state.timelines)
+    for (const buffer of gone) {
+      timelines.delete(buffer)
+      reads.get(buffer)?.cancel?.()
+      reads.delete(buffer)
+    }
+    recency = recency.filter((buffer) => !gone.has(buffer))
+    const buffers = state.buffers.filter((buffer) => !gone.has(buffer.id))
+    const orphaned = state.active !== null && gone.has(state.active)
+    patch({ networks: state.networks.filter((entry) => entry.id !== network), buffers, timelines, active: orphaned ? null : state.active })
+    const next = orphaned ? (buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? buffers.find((buffer) => !buffer.closed)) : undefined
+    if (next !== undefined) {
+      open(next.id)
+    }
+  }
+
+  const applyGap = (head: MessageId) => {
+    floor = head
+    for (const [buffer, timeline] of state.timelines) {
+      dispatch(buffer, { type: "gap", head })
+      if (timeline.following) {
+        dispatch(buffer, { type: "latest" })
+      }
+    }
+  }
+
+  const onEvent = (event: StreamEvent) => {
+    streaming = true
+    try {
+      applyEvent(event)
+    } finally {
+      streaming = false
+    }
+  }
+
+  const applyEvent = (event: StreamEvent) => {
+    switch (event.type) {
+      case "snapshot": {
+        const first = !state.synced
+        countedUpTo = event.snapshot.head
+        book = replaced(book, event.snapshot.preferences)
+        confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
+        patch({
+          synced: true,
+          networks: event.snapshot.networks,
+          buffers: [...event.snapshot.buffers].sort(inSidebarOrder),
+          rosters: { epoch: state.rosters.epoch + 1, changes: new Map() },
+          preferences: shown(book),
+        })
+        if (!event.resumed) {
+          applyGap(event.snapshot.head)
+        }
+        if (first && state.active === null) {
+          const start =
+            state.buffers.find((buffer) => buffer.id === options.preferred) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers[0]
+          if (start !== undefined) {
+            open(start.id)
+          }
+        }
+        return
+      }
+      case "message":
+        applyMessage(event.message)
+        return
+      case "buffer":
+        applyBuffer(event.buffer)
+        return
+      case "read":
+        applyRead(event.state)
+        return
+      case "network":
+        applyNetwork(event.status)
+        return
+      case "reset":
+        countedUpTo = Math.max(countedUpTo, event.head)
+        applyGap(event.head)
+        patch({ rosters: { epoch: state.rosters.epoch + 1, changes: new Map() } })
+        return
+      case "members": {
+        const changes = new Map(state.rosters.changes)
+        changes.set(event.buffer, (changes.get(event.buffer) ?? 0) + 1)
+        patch({ rosters: { epoch: state.rosters.epoch, changes } })
+        return
+      }
+      case "revised":
+        dispatch(event.buffer, { type: "revised", messages: event.messages })
+        return
+      case "preferences":
+        settle({ book: heard(book, event.preferences), send: null })
+        return
+      case "networkRemoved":
+        forget(event.network)
+        return
+      case "networksOrdered":
+        confirmedOrder = event.networks
+        if (ordering === 0) {
+          patch({ networks: arranged(state.networks, event.networks) })
+        }
+        return
+      default:
+        event satisfies never
+    }
+  }
+
+  const onStatus = (status: StreamStatus) => {
+    const was = state.link
+    patch({ link: status })
+    if (status === "live" && was !== "live") {
+      for (const buffer of state.timelines.keys()) {
+        dispatch(buffer, { type: "retry" })
+      }
+      for (const [tag, resend] of [...resends]) {
+        resend.cancel()
+        resends.delete(tag)
+        transmit(resend.buffer, tag, resend.attempt)
+      }
+    }
+    if (status === "reconnecting" && was === "live") {
+      api.me().then(
+        () => undefined,
+        (error: unknown) => {
+          if (error instanceof ApiError && error.failure === "unauthorized") {
+            lock()
+          }
+        },
+      )
+    }
+  }
+
+  const connect = (username: string) => {
+    patch({ auth: "open", username })
+    stream ??= options.openStream({ onEvent, onStatus })
+  }
+
+  const transmit = (buffer: BufferId, tag: string, attempt: number) => {
+    const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
+    if (pending === undefined) {
+      return
+    }
+    dispatch(buffer, { type: "resend", tag })
+    api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote }).then(
+      (result) => {
+        dispatch(buffer, { type: "sendSettled", tag, status: "sent" })
+        if (result.partial) {
+          patch({ notice: "Only the first lines of that message were sent." })
+        }
+      },
+      (error: unknown) => {
+        if (refused(error)) {
+          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: "Sign in again to send this." })
+          return
+        }
+        const retryable = error instanceof ApiError && error.retryable
+        const reason = error instanceof Error ? error.message : "The message could not be sent."
+        if (!retryable || attempt >= sendAttempts) {
+          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
+          return
+        }
+        dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
+        const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
+        const cancel = later(() => {
+          resends.delete(tag)
+          transmit(buffer, tag, attempt + 1)
+        }, delay)
+        resends.set(tag, { buffer, attempt: attempt + 1, cancel })
+      },
+    )
+  }
+
+  const open = (buffer: BufferId) => {
+    if (state.active !== buffer) {
+      patch({ active: buffer })
+    }
+    const existed = state.timelines.has(buffer)
+    ensure(buffer)
+    if (existed) {
+      const known = bufferOf(buffer)
+      dispatch(buffer, { type: "divider", at: known !== undefined && known.unread > 0 ? known.readUpTo : null })
+    }
+    considerRead(buffer)
+  }
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    getState: () => state,
+    start() {
+      patch({ auth: "checking" })
+      api.me().then(
+        (account) => connect(account.username),
+        (error: unknown) => {
+          if (!(error instanceof ApiError && error.failure === "unauthorized")) {
+            patch({ auth: "unreachable" })
+            return
+          }
+          api.setupState().then(
+            (setup) => patch({ auth: setup.setupRequired ? "setup" : "locked" }),
+            () => patch({ auth: "unreachable" }),
+          )
+        },
+      )
+    },
+    stop() {
+      stream?.close()
+      stream = null
+      for (const resend of resends.values()) {
+        resend.cancel()
+      }
+      resends.clear()
+      for (const read of reads.values()) {
+        read.cancel?.()
+      }
+      reads.clear()
+      patch({ link: "idle" })
+    },
+    async setUp(credentials) {
+      connect((await api.setUp(credentials)).username)
+    },
+    async signIn(signIn) {
+      connect((await api.signIn(signIn)).username)
+    },
+    async signOut() {
+      await api.signOut()
+      lock()
+    },
+    async changePassword(currentPassword, newPassword) {
+      await api.changePassword(currentPassword, newPassword)
+    },
+    open,
+    warm: ensure,
+    near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
+    follow(buffer, following) {
+      dispatch(buffer, { type: "follow", following })
+      considerRead(buffer)
+    },
+    jump(buffer, id) {
+      open(buffer)
+      dispatch(buffer, { type: "jump", id })
+    },
+    latest(buffer) {
+      dispatch(buffer, { type: "latest" })
+      considerRead(buffer)
+    },
+    retry: (buffer) => dispatch(buffer, { type: "retry" }),
+    send(buffer, draft) {
+      const text = draft.text.trim()
+      if (text === "") {
+        return
+      }
+      ensure(buffer)
+      dispatch(buffer, { type: "latest" })
+      const reply = draft.replyTo
+      const pending: Pending = {
+        tag: newTag(),
+        text,
+        ts: now(),
+        status: "sending",
+        quote: draft.quote,
+        reply: reply === undefined ? undefined : { to: reply.id, nick: reply.nick, snippet: reply.reply?.body ?? reply.text },
+      }
+      dispatch(buffer, { type: "queued", pending })
+      transmit(buffer, pending.tag, 1)
+    },
+    async command(buffer, text) {
+      const line = text.trim()
+      if (line === "") {
+        return
+      }
+      let result
+      try {
+        result = await api.send(buffer, { text: line, clientTag: newTag() })
+      } catch (error) {
+        if (refused(error)) {
+          throw new Error("Sign in again to send this.", { cause: error })
+        }
+        throw error
+      }
+      if (result.partial) {
+        patch({ notice: "Only the first lines of that message were sent." })
+      }
+      if (result.note !== undefined) {
+        patch({ notice: result.note })
+      }
+      if (result.opened !== undefined) {
+        openWhenKnown(result.opened)
+      }
+    },
+    resend(buffer, tag) {
+      resends.get(tag)?.cancel()
+      resends.delete(tag)
+      transmit(buffer, tag, 1)
+    },
+    discard(buffer, tag) {
+      resends.get(tag)?.cancel()
+      resends.delete(tag)
+      dispatch(buffer, { type: "discard", tag })
+    },
+    attend(next) {
+      attending = next
+      if (next && state.active !== null) {
+        considerRead(state.active)
+      }
+    },
+    markRead(buffer) {
+      const known = bufferOf(buffer)
+      if (known === undefined || known.readUpTo >= known.newest) {
+        return
+      }
+      patch({ buffers: state.buffers.map((entry) => (entry.id === buffer ? { ...entry, readUpTo: entry.newest, unread: 0, mentions: 0 } : entry)) })
+      scheduleRead(buffer)
+    },
+    mute(target, muted) {
+      const key = "buffer" in target ? `buffer ${target.buffer}` : `network ${target.network}`
+      const turn = ++muteTurn
+      muteTurns.set(key, turn)
+      const network = "network" in target ? state.networks.find((entry) => entry.id === target.network) : undefined
+      const touched = (buffer: Buffer) => ("buffer" in target ? buffer.id === target.buffer : buffer.network === target.network && muted)
+      const before = new Map(state.buffers.filter(touched).map((buffer) => [buffer.id, buffer.muted]))
+      patch({
+        networks: network === undefined ? state.networks : upserted(state.networks, { ...network, muted }),
+        buffers: state.buffers.map((buffer) => (touched(buffer) ? { ...buffer, muted } : buffer)),
+      })
+      const name = network?.name ?? bufferOf("buffer" in target ? target.buffer : -1)?.name ?? "That"
+      const request = "buffer" in target ? api.muteBuffer(target.buffer, muted) : api.muteNetwork(target.network, muted)
+      request.then(
+        () => {
+          if (muteTurns.get(key) === turn) {
+            muteTurns.delete(key)
+          }
+        },
+        (error: unknown) => {
+          const signedOut = refused(error)
+          if (muteTurns.get(key) !== turn) {
+            return
+          }
+          muteTurns.delete(key)
+          patch({
+            networks: network === undefined ? state.networks : state.networks.map((entry) => (entry.id === network.id ? { ...entry, muted: network.muted } : entry)),
+            buffers: state.buffers.map((buffer) => ({ ...buffer, muted: before.get(buffer.id) ?? buffer.muted })),
+            notice: signedOut ? "Sign in again to change what is muted." : `${name} was not ${muted ? "muted" : "unmuted"}. Check the connection and try again.`,
+          })
+        },
+      )
+    },
+    choosePreviews(buffer, choice) {
+      const known = bufferOf(buffer)
+      if (known === undefined || known.previews === choice) {
+        return
+      }
+      const turn = ++previewTurn
+      previewTurns.set(buffer, turn)
+      const chosen = (previews: PreviewChoice) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
+      patch({ buffers: chosen(choice) })
+      api.choosePreviews(buffer, choice).then(
+        () => {
+          if (previewTurns.get(buffer) === turn) {
+            previewTurns.delete(buffer)
+          }
+        },
+        (error: unknown) => {
+          const signedOut = refused(error)
+          if (previewTurns.get(buffer) !== turn) {
+            return
+          }
+          previewTurns.delete(buffer)
+          patch({
+            buffers: chosen(known.previews),
+            notice: signedOut ? "Sign in again to change link previews." : `Link previews in ${known.name} did not change. Check the connection and try again.`,
+          })
+        },
+      )
+    },
+    orderNetworks(order) {
+      const next = arranged(state.networks, order)
+      if (sameOrder(next, state.networks)) {
+        return
+      }
+      const turn = ++orderTurn
+      ordering++
+      patch({ networks: next })
+      api.orderNetworks(next.map((entry) => entry.id)).then(
+        (saved) => {
+          ordering--
+          confirmedOrder = saved
+          if (turn === orderTurn) {
+            patch({ networks: arranged(state.networks, saved) })
+          }
+        },
+        (error: unknown) => {
+          ordering--
+          const signedOut = refused(error)
+          if (turn === orderTurn) {
+            patch({
+              networks: arranged(state.networks, confirmedOrder),
+              notice: signedOut ? "Sign in again to change the order of your networks." : "The new order of your networks was not saved. Check the connection and try again.",
+            })
+          }
+        },
+      )
+    },
+    async addNetwork(setup) {
+      applyNetwork(await api.addNetwork(setup))
+    },
+    async editNetwork(network, edit) {
+      applyNetwork(await api.editNetwork(network, edit))
+    },
+    async setRelay(buffer, nick, relay) {
+      await api.setRelay(buffer, nick, relay)
+    },
+    async moderate(buffer, action) {
+      try {
+        return await api.moderate(buffer, action)
+      } catch (error) {
+        if (refused(error)) {
+          throw new Error("Sign in again to do this.", { cause: error })
+        }
+        throw error
+      }
+    },
+    async setConnected(network, connected) {
+      applyNetwork(await api.setConnected(network, connected))
+    },
+    async removeNetwork(network) {
+      await api.removeNetwork(network)
+      forget(network)
+    },
+    saveMentionWords: (words) => api.saveMentionWords(words),
+    changePreferences: (change) => settle(asked(book, change)),
+    async importSoju(login, names) {
+      const imported = await api.importSoju(login, names)
+      imported.forEach(applyNetwork)
+      return imported.length
+    },
+    dismissNotice: () => patch({ notice: null }),
+  }
+}
+
+function preferencesProblem(error: unknown, signedOut: boolean): string {
+  if (signedOut) {
+    return "Sign in again to change settings."
+  }
+  if (error instanceof ApiError && error.failure === "rejected") {
+    return error.message
+  }
+  return "That setting was not saved. Check the connection and try again."
+}

@@ -1,0 +1,877 @@
+package simnet
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/ergochat/irc-go/ircmsg"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
+)
+
+const (
+	upstreamsCap    = "soju.im/bouncer-networks"
+	serverName      = "sim.blabbrr.test"
+	clientQueue     = 16384
+	clientIdleLimit = 10 * time.Minute
+	writeTimeout    = 10 * time.Second
+	roleModes       = "qaohv"
+	roleSymbols     = "~&@%+"
+)
+
+type ChannelOptions struct {
+	Name        string
+	Topic       string
+	TopicBy     string
+	InviteOnly  bool
+	TopicLocked bool
+	Access      map[string]string
+}
+
+type Options struct {
+	Accounts  map[string]string
+	InviteBot string
+	InviteKey string
+	Channels  []ChannelOptions
+	Upstreams []Upstream
+	Motd      []string
+	MotdOnAsk bool
+}
+
+type Upstream struct {
+	Name  string
+	Host  string
+	Port  int
+	TLS   bool
+	Nick  string
+	State string
+}
+
+type Heard struct {
+	From   string
+	Target string
+	Text   string
+}
+
+type Server struct {
+	listener net.Listener
+	options  Options
+	msgids   atomic.Uint64
+
+	mu       guard.Mutex
+	clients  map[*client]struct{}
+	channels map[string]*channel
+	ghosts   map[string]string
+	accounts map[string]string
+	heard    func(Heard)
+}
+
+type channel struct {
+	name        string
+	topic       string
+	topicBy     string
+	topicAt     time.Time
+	inviteOnly  bool
+	topicLocked bool
+	otherFlags  string
+	key         string
+	limit       int
+	members     map[string]string
+	roles       map[string]string
+	invited     map[string]bool
+	access      map[string]string
+	lists       map[byte][]string
+}
+
+type client struct {
+	conn       net.Conn
+	out        chan string
+	nick       string
+	user       bool
+	registered bool
+	negotiate  bool
+	caps       map[string]bool
+	account    string
+}
+
+func Listen(ctx context.Context, address string, options Options) (*Server, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("simnet listen: %w", err)
+	}
+	server := &Server{
+		listener: listener,
+		options:  options,
+		clients:  make(map[*client]struct{}),
+		channels: make(map[string]*channel),
+		ghosts:   make(map[string]string),
+		accounts: make(map[string]string),
+	}
+	for _, opts := range options.Channels {
+		ch := newChannel(opts.Name)
+		ch.topic, ch.topicBy, ch.topicAt, ch.inviteOnly, ch.topicLocked = opts.Topic, opts.TopicBy, time.Now(), opts.InviteOnly, opts.TopicLocked
+		for nick, modes := range opts.Access {
+			ch.access[domain.Fold(nick)] = modes
+		}
+		server.channels[domain.Fold(opts.Name)] = ch
+	}
+	if options.InviteBot != "" {
+		server.ghosts[domain.Fold(options.InviteBot)] = options.InviteBot
+	}
+	context.AfterFunc(ctx, server.Close)
+	go server.accept()
+	return server, nil
+}
+
+func (s *Server) Addr() string { return s.listener.Addr().String() }
+
+func (s *Server) Close() {
+	_ = s.listener.Close()
+	s.DropConnections()
+}
+
+func (s *Server) DropConnections() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		_ = c.conn.Close()
+	}
+}
+
+func (s *Server) OnHeard(handler func(Heard)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.heard = handler
+}
+
+func (s *Server) Join(nick, channelName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ghosts[domain.Fold(nick)] = nick
+	ch := s.channelLocked(channelName)
+	if _, present := ch.members[domain.Fold(nick)]; present || ch.banned(nick, s.accountOfLocked(nick)) || ch.key != "" || ch.limit > 0 && len(ch.members) >= ch.limit {
+		return
+	}
+	ch.members[domain.Fold(nick)] = nick
+	s.joinedLocked(ch, nick)
+}
+
+func (s *Server) SignIn(nick, account string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accounts[domain.Fold(nick)] = account
+}
+
+func (s *Server) accountOfLocked(nick string) string {
+	if c := s.clientLocked(nick); c != nil {
+		return c.account
+	}
+	return s.accounts[domain.Fold(nick)]
+}
+
+func (s *Server) joinedLocked(ch *channel, nick string) {
+	account := cmp.Or(s.accountOfLocked(nick), "*")
+	for c := range s.clients {
+		if _, member := ch.members[domain.Fold(c.nick)]; !member || !c.registered {
+			continue
+		}
+		if c.caps["extended-join"] {
+			s.sendLocked(c, nick, "JOIN", ch.name, account, nick)
+		} else {
+			s.sendLocked(c, nick, "JOIN", ch.name)
+		}
+	}
+}
+
+func (s *Server) signedInLocked(c *client) {
+	notified := map[*client]bool{c: true}
+	for _, ch := range s.channels {
+		if _, present := ch.members[domain.Fold(c.nick)]; !present {
+			continue
+		}
+		for other := range s.clients {
+			if _, shares := ch.members[domain.Fold(other.nick)]; shares && other.registered && other.caps["account-notify"] && !notified[other] {
+				notified[other] = true
+				s.sendLocked(other, c.nick, "ACCOUNT", c.account)
+			}
+		}
+	}
+}
+
+func (s *Server) whoLocked(c *client, params []string) {
+	target, query := params[0], ""
+	if len(params) > 1 {
+		query = params[1]
+	}
+	fields, token, _ := strings.Cut(strings.TrimPrefix(query, "%"), ",")
+	ch, known := s.channels[domain.Fold(target)]
+	if !known || !strings.HasPrefix(query, "%") {
+		s.numericLocked(c, "315", target, "End of WHO list")
+		return
+	}
+	for _, nick := range ch.members {
+		var reply []string
+		for _, field := range "tcna" {
+			if !strings.ContainsRune(fields, field) {
+				continue
+			}
+			switch field {
+			case 't':
+				reply = append(reply, token)
+			case 'c':
+				reply = append(reply, ch.name)
+			case 'n':
+				reply = append(reply, nick)
+			case 'a':
+				reply = append(reply, cmp.Or(s.accountOfLocked(nick), "0"))
+			}
+		}
+		s.numericLocked(c, "354", reply...)
+	}
+	s.numericLocked(c, "315", ch.name, "End of WHO list")
+}
+
+func (s *Server) Part(nick, channelName, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channelLocked(channelName)
+	if _, present := ch.members[domain.Fold(nick)]; !present {
+		return
+	}
+	s.broadcastLocked(ch, nil, nick, "PART", ch.name, reason)
+	delete(ch.members, domain.Fold(nick))
+	delete(ch.roles, domain.Fold(nick))
+}
+
+func (s *Server) Quit(nick, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quitLocked(nick, reason)
+	delete(s.ghosts, domain.Fold(nick))
+}
+
+func (s *Server) Mode(by, channelName, change, nick string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channelLocked(channelName)
+	folded := domain.Fold(nick)
+	if _, present := ch.members[folded]; !present || len(change) != 2 || strings.IndexByte(roleModes, change[1]) < 0 {
+		return
+	}
+	ch.setRole(folded, change[1], change[0] == '+')
+	s.broadcastLocked(ch, nil, by, "MODE", ch.name, change, ch.members[folded])
+}
+
+func (s *Server) Hold(nick string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ghosts[domain.Fold(nick)] = nick
+}
+
+func (s *Server) Say(nick, target, text string) {
+	s.deliver(nick, "PRIVMSG", target, text)
+}
+
+func (s *Server) Notice(nick, target, text string) {
+	s.deliver(nick, "NOTICE", target, text)
+}
+
+func (s *Server) deliver(nick, command, target, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if domain.IsChannelName(target) {
+		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
+			s.broadcastLocked(ch, nil, nick, command, target, text)
+		}
+		return
+	}
+	if recipient := s.clientLocked(target); recipient != nil {
+		s.sendLocked(recipient, nick, command, target, text)
+	}
+}
+
+func (s *Server) Members(channelName string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.channelLocked(channelName).members))
+	for _, name := range s.channelLocked(channelName).members {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func (s *Server) accept() {
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			return
+		}
+		c := &client{conn: conn, out: make(chan string, clientQueue), caps: make(map[string]bool)}
+		s.mu.Lock()
+		s.clients[c] = struct{}{}
+		s.mu.Unlock()
+		go s.write(c)
+		go s.read(c)
+	}
+}
+
+func (s *Server) write(c *client) {
+	for line := range c.out {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+		if _, err := c.conn.Write([]byte(line + "\r\n")); err != nil {
+			_ = c.conn.Close()
+			return
+		}
+	}
+}
+
+func (s *Server) read(c *client) {
+	defer s.disconnect(c)
+	scanner := bufio.NewScanner(c.conn)
+	for {
+		_ = c.conn.SetReadDeadline(time.Now().Add(clientIdleLimit))
+		if !scanner.Scan() {
+			return
+		}
+		message, err := ircmsg.ParseLine(scanner.Text())
+		if err != nil {
+			continue
+		}
+		if heard, notify := s.handle(c, message); notify != nil {
+			notify(heard)
+		}
+		if message.Command == "QUIT" {
+			return
+		}
+	}
+}
+
+func (s *Server) disconnect(c *client) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, present := s.clients[c]; !present {
+		return
+	}
+	delete(s.clients, c)
+	if c.registered {
+		s.quitLocked(c.nick, "Connection closed")
+	}
+	close(c.out)
+	_ = c.conn.Close()
+}
+
+func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	params := message.Params
+	switch message.Command {
+	case "CAP":
+		s.capLocked(c, params)
+	case "AUTHENTICATE":
+		s.authenticateLocked(c, params)
+	case "NICK":
+		if len(params) > 0 {
+			s.nickLocked(c, params[0])
+		}
+	case "USER":
+		c.user = true
+		s.registerLocked(c)
+	case "PING":
+		s.sendLocked(c, "", "PONG", serverName, lastParam(params))
+	case "JOIN":
+		if c.registered && len(params) > 0 {
+			var keys []string
+			if len(params) > 1 {
+				keys = strings.Split(params[1], ",")
+			}
+			for index, name := range strings.Split(params[0], ",") {
+				key := ""
+				if index < len(keys) {
+					key = keys[index]
+				}
+				s.joinLocked(c, name, key)
+			}
+		}
+	case "PART":
+		if c.registered && len(params) > 0 {
+			ch := s.channelLocked(params[0])
+			if _, present := ch.members[domain.Fold(c.nick)]; present {
+				s.broadcastLocked(ch, nil, c.nick, "PART", ch.name)
+				delete(ch.members, domain.Fold(c.nick))
+				delete(ch.roles, domain.Fold(c.nick))
+			}
+		}
+	case "PRIVMSG":
+		if c.registered && len(params) > 1 {
+			return s.privmsgLocked(c, message)
+		}
+	case "WHO":
+		if len(params) > 0 {
+			s.whoLocked(c, params)
+		}
+	case "MOTD":
+		if c.registered {
+			s.motdLocked(c)
+		}
+	case "TOPIC":
+		if c.registered && len(params) > 0 {
+			s.topicLocked(c, params)
+		}
+	case "MODE":
+		if c.registered && len(params) > 0 {
+			s.modeLocked(c, params)
+		}
+	case "KICK":
+		if c.registered {
+			s.kickLocked(c, params)
+		}
+	case "INVITE":
+		if c.registered {
+			s.inviteLocked(c, params)
+		}
+	case "BOUNCER":
+		s.bouncerLocked(c, params)
+	}
+	return Heard{}, nil
+}
+
+func (s *Server) capLocked(c *client, params []string) {
+	if len(params) == 0 {
+		return
+	}
+	switch params[0] {
+	case "LS":
+		c.negotiate = true
+		s.sendLocked(c, "", "CAP", "*", "LS", strings.Join(s.offeredLocked(), " "))
+	case "REQ":
+		c.negotiate = true
+		requested := strings.Fields(lastParam(params))
+		if !slices.ContainsFunc(requested, func(name string) bool { return !s.offersLocked(name) }) {
+			for _, name := range requested {
+				c.caps[name] = true
+			}
+			s.sendLocked(c, "", "CAP", "*", "ACK", lastParam(params))
+			return
+		}
+		s.sendLocked(c, "", "CAP", "*", "NAK", lastParam(params))
+	case "END":
+		c.negotiate = false
+		s.registerLocked(c)
+	}
+}
+
+func (s *Server) offeredLocked() []string {
+	offered := []string{"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify"}
+	if len(s.options.Upstreams) > 0 {
+		offered = append(offered, "batch", upstreamsCap)
+	}
+	return offered
+}
+
+func (s *Server) offersLocked(name string) bool {
+	return slices.Contains(s.offeredLocked(), name)
+}
+
+func (s *Server) authenticateLocked(c *client, params []string) {
+	if len(params) == 0 {
+		return
+	}
+	if params[0] == "PLAIN" {
+		s.rawLocked(c, "AUTHENTICATE +")
+		return
+	}
+	decoded, err := base64.StdEncoding.DecodeString(params[0])
+	fields := strings.Split(string(decoded), "\x00")
+	if err != nil || len(fields) != 3 || !s.validLogin(fields[1], fields[2]) {
+		s.numericLocked(c, "904", "SASL authentication failed")
+		return
+	}
+	c.account = fields[1]
+	s.numericLocked(c, "900", cmpNick(c.nick)+"!sim@sim", c.account, "You are now logged in as "+c.account)
+	s.numericLocked(c, "903", "SASL authentication successful")
+}
+
+func (s *Server) validLogin(account, password string) bool {
+	if len(s.options.Upstreams) > 0 {
+		account, _, _ = strings.Cut(account, "/")
+		account, _, _ = strings.Cut(account, "@")
+	}
+	expected, known := s.options.Accounts[account]
+	return known && expected == password
+}
+
+func (s *Server) nickLocked(c *client, nick string) {
+	if s.nickTakenLocked(nick, c) {
+		s.sendLocked(c, "", "433", cmpNick(c.nick), nick, "Nickname is already in use")
+		return
+	}
+	if !c.registered {
+		c.nick = nick
+		s.registerLocked(c)
+		return
+	}
+	previous := c.nick
+	var seated []*channel
+	for _, ch := range s.channels {
+		if _, present := ch.members[domain.Fold(previous)]; present {
+			roles := ch.roles[domain.Fold(previous)]
+			delete(ch.members, domain.Fold(previous))
+			delete(ch.roles, domain.Fold(previous))
+			ch.members[domain.Fold(nick)] = nick
+			if roles != "" {
+				ch.roles[domain.Fold(nick)] = roles
+			}
+			seated = append(seated, ch)
+		}
+	}
+	c.nick = nick
+	for other := range s.clients {
+		if other.registered {
+			s.sendLocked(other, previous, "NICK", nick)
+		}
+	}
+	for _, ch := range seated {
+		s.grantAccessLocked(ch, nick)
+	}
+}
+
+func (s *Server) nickTakenLocked(nick string, asking *client) bool {
+	if _, ghost := s.ghosts[domain.Fold(nick)]; ghost {
+		return true
+	}
+	other := s.clientLocked(nick)
+	return other != nil && other != asking
+}
+
+func (s *Server) bouncerLocked(c *client, params []string) {
+	if len(s.options.Upstreams) == 0 {
+		s.numericLocked(c, "421", "BOUNCER", "Unknown command")
+		return
+	}
+	if len(params) == 0 || !strings.EqualFold(params[0], "LISTNETWORKS") {
+		return
+	}
+	if !c.caps[upstreamsCap] {
+		s.sendLocked(c, "", "FAIL", "BOUNCER", "INVALID_CAP", "LISTNETWORKS", "the soju.im/bouncer-networks capability is not enabled")
+		return
+	}
+	batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+	s.taggedLocked(c, nil, "BATCH", "+"+batch, upstreamsCap)
+	for index, upstream := range s.options.Upstreams {
+		s.taggedLocked(c, map[string]string{"batch": batch}, "BOUNCER", "NETWORK", strconv.Itoa(index+1), upstream.attributes())
+	}
+	s.taggedLocked(c, nil, "BATCH", "-"+batch)
+}
+
+func (u Upstream) attributes() string {
+	pairs := []string{
+		"name=" + ircmsg.EscapeTagValue(u.Name),
+		"host=" + ircmsg.EscapeTagValue(u.Host),
+		"port=" + strconv.Itoa(u.Port),
+		"tls=" + map[bool]string{true: "1", false: "0"}[u.TLS],
+		"nickname=" + ircmsg.EscapeTagValue(u.Nick),
+		"state=" + ircmsg.EscapeTagValue(u.State),
+	}
+	return strings.Join(pairs, ";")
+}
+
+func (s *Server) taggedLocked(c *client, tags map[string]string, command string, params ...string) {
+	message := ircmsg.MakeMessage(tags, serverName, command, params...)
+	line, err := message.Line()
+	if err == nil {
+		s.rawLocked(c, strings.TrimRight(line, "\r\n"))
+	}
+}
+
+func (s *Server) registerLocked(c *client) {
+	if c.registered || c.negotiate || c.nick == "" || !c.user {
+		return
+	}
+	c.registered = true
+	s.numericLocked(c, "001", "Welcome to Simnet "+c.nick)
+	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING=rfc1459", "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	if s.options.MotdOnAsk {
+		s.numericLocked(c, "422", "Use /motd to read the message of the day")
+		return
+	}
+	s.motdLocked(c)
+}
+
+func (s *Server) motdLocked(c *client) {
+	if len(s.options.Motd) == 0 {
+		s.numericLocked(c, "422", "MOTD File is missing")
+		return
+	}
+	s.numericLocked(c, "375", "- "+serverName+" Message of the Day -")
+	for _, line := range s.options.Motd {
+		s.numericLocked(c, "372", "- "+line)
+	}
+	s.numericLocked(c, "376", "End of /MOTD command.")
+}
+
+func (s *Server) SetTopic(nick, channelName, topic string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setTopicLocked(s.channelLocked(channelName), nick, topic)
+}
+
+func (s *Server) setTopicLocked(ch *channel, nick, topic string) {
+	ch.topic, ch.topicBy, ch.topicAt = topic, nick, time.Now()
+	s.broadcastLocked(ch, nil, nick, "TOPIC", ch.name, topic)
+}
+
+func (s *Server) topicLocked(c *client, params []string) {
+	ch := s.channelLocked(params[0])
+	if _, present := ch.members[domain.Fold(c.nick)]; !present {
+		s.numericLocked(c, "442", ch.name, "You're not on that channel")
+		return
+	}
+	if len(params) > 1 {
+		if ch.topicLocked && ch.standing(c.nick) < standings['h'] {
+			s.numericLocked(c, "482", ch.name, "You're not channel operator")
+			return
+		}
+		s.setTopicLocked(ch, c.nick, params[1])
+		return
+	}
+	s.topicReplyLocked(c, ch)
+}
+
+func (s *Server) topicReplyLocked(c *client, ch *channel) {
+	if ch.topic == "" {
+		s.numericLocked(c, "331", ch.name, "No topic is set")
+		return
+	}
+	s.numericLocked(c, "332", ch.name, ch.topic)
+	if ch.topicBy != "" {
+		s.numericLocked(c, "333", ch.name, ch.topicBy, strconv.FormatInt(ch.topicAt.Unix(), 10))
+	}
+}
+
+func (s *Server) joinLocked(c *client, name, key string) {
+	ch := s.channelLocked(name)
+	folded := domain.Fold(c.nick)
+	if _, present := ch.members[folded]; present {
+		return
+	}
+	if ch.inviteOnly && !ch.invited[folded] {
+		s.numericLocked(c, "473", ch.name, "Cannot join channel (+i)")
+		return
+	}
+	if ch.banned(c.nick, c.account) {
+		s.numericLocked(c, "474", ch.name, "Cannot join channel (+b)")
+		return
+	}
+	if ch.key != "" && key != ch.key {
+		s.numericLocked(c, "475", ch.name, "Cannot join channel (+k)")
+		return
+	}
+	if ch.limit > 0 && len(ch.members) >= ch.limit {
+		s.numericLocked(c, "471", ch.name, "Cannot join channel (+l)")
+		return
+	}
+	ch.members[folded] = c.nick
+	s.joinedLocked(ch, c.nick)
+	s.grantAccessLocked(ch, c.nick)
+	if ch.topic != "" {
+		s.topicReplyLocked(c, ch)
+	}
+	names := make([]string, 0, len(ch.members))
+	for folded, member := range ch.members {
+		prefix := ch.roles[folded]
+		if !c.caps["multi-prefix"] && prefix != "" {
+			prefix = prefix[:1]
+		}
+		if c.caps["userhost-in-names"] {
+			member = sourceOf(member)
+		}
+		names = append(names, prefix+member)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return strings.Compare(strings.TrimLeft(a, roleSymbols), strings.TrimLeft(b, roleSymbols))
+	})
+	for chunk := range slices.Chunk(names, 20) {
+		s.numericLocked(c, "353", "=", ch.name, strings.Join(chunk, " "))
+	}
+	s.numericLocked(c, "366", ch.name, "End of /NAMES list")
+}
+
+func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(Heard)) {
+	target, text := message.Params[0], message.Params[1]
+	heard := Heard{From: c.nick, Target: target, Text: text}
+	switch {
+	case domain.IsChannelName(target):
+		ch := s.channelLocked(target)
+		if _, present := ch.members[domain.Fold(c.nick)]; !present || ch.silenced(c.nick, c.account) {
+			s.numericLocked(c, "404", target, "Cannot send to channel")
+			return Heard{}, nil
+		}
+		s.broadcastLocked(ch, c, c.nick, "PRIVMSG", target, text)
+	case strings.EqualFold(target, "NickServ"):
+		s.nickServLocked(c, text)
+		return Heard{}, nil
+	case s.options.InviteBot != "" && strings.EqualFold(target, s.options.InviteBot):
+		s.inviteBotLocked(c, text)
+		return Heard{}, nil
+	default:
+		if recipient := s.clientLocked(target); recipient != nil {
+			s.sendLocked(recipient, c.nick, "PRIVMSG", target, text)
+		} else if _, ghost := s.ghosts[domain.Fold(target)]; !ghost {
+			s.numericLocked(c, "401", target, "No such nick/channel")
+			return Heard{}, nil
+		}
+	}
+	return heard, s.heard
+}
+
+func (s *Server) nickServLocked(c *client, text string) {
+	fields := strings.Fields(text)
+	if len(fields) < 2 || !strings.EqualFold(fields[0], "IDENTIFY") {
+		s.sendLocked(c, "NickServ", "NOTICE", c.nick, "Unknown command.")
+		return
+	}
+	account, password := c.nick, fields[1]
+	if len(fields) > 2 {
+		account, password = fields[1], fields[2]
+	}
+	if !s.validLogin(account, password) {
+		s.sendLocked(c, "NickServ", "NOTICE", c.nick, "Invalid password for "+account+".")
+		return
+	}
+	c.account = account
+	s.signedInLocked(c)
+	s.sendLocked(c, "NickServ", "NOTICE", c.nick, "You are now identified for "+account+".")
+	s.sendLocked(c, "", "MODE", c.nick, "+r")
+}
+
+func (s *Server) inviteBotLocked(c *client, text string) {
+	fields := strings.Fields(text)
+	bot := s.options.InviteBot
+	if len(fields) != 4 || !strings.EqualFold(fields[0], "enter") || fields[3] != s.options.InviteKey {
+		s.sendLocked(c, bot, "NOTICE", c.nick, "Invalid IRC key or command. Use: enter #channel username irckey")
+		return
+	}
+	ch := s.channelLocked(fields[1])
+	ch.invited[domain.Fold(c.nick)] = true
+	s.sendLocked(c, bot, "INVITE", c.nick, ch.name)
+}
+
+func (s *Server) quitLocked(nick, reason string) {
+	folded := domain.Fold(nick)
+	notified := make(map[*client]bool)
+	for _, ch := range s.channels {
+		if _, present := ch.members[folded]; !present {
+			continue
+		}
+		delete(ch.members, folded)
+		delete(ch.roles, folded)
+		for other := range s.clients {
+			if _, shares := ch.members[domain.Fold(other.nick)]; shares && other.registered && !notified[other] {
+				notified[other] = true
+				s.sendLocked(other, nick, "QUIT", reason)
+			}
+		}
+	}
+	for other := range s.clients {
+		if other.registered && !notified[other] && domain.Fold(other.nick) != folded {
+			s.sendLocked(other, nick, "QUIT", reason)
+		}
+	}
+}
+
+func (s *Server) channelLocked(name string) *channel {
+	folded := domain.Fold(name)
+	if ch, known := s.channels[folded]; known {
+		return ch
+	}
+	ch := newChannel(name)
+	s.channels[folded] = ch
+	return ch
+}
+
+func newChannel(name string) *channel {
+	return &channel{
+		name: name, members: make(map[string]string), roles: make(map[string]string), invited: make(map[string]bool),
+		access: make(map[string]string), lists: make(map[byte][]string),
+	}
+}
+
+func (s *Server) clientLocked(nick string) *client {
+	for c := range s.clients {
+		if c.registered && domain.Fold(c.nick) == domain.Fold(nick) {
+			return c
+		}
+	}
+	return nil
+}
+
+func (s *Server) broadcastLocked(ch *channel, except *client, source, command string, params ...string) {
+	for c := range s.clients {
+		if c == except || !c.registered {
+			continue
+		}
+		if _, member := ch.members[domain.Fold(c.nick)]; member {
+			s.sendLocked(c, source, command, params...)
+		}
+	}
+}
+
+func (s *Server) numericLocked(c *client, code string, params ...string) {
+	s.sendLocked(c, "", code, append([]string{cmpNick(c.nick)}, params...)...)
+}
+
+func (s *Server) sendLocked(c *client, source, command string, params ...string) {
+	prefix := serverName
+	if source != "" {
+		prefix = sourceOf(source)
+	}
+	var tags map[string]string
+	if command == "PRIVMSG" || command == "NOTICE" {
+		tags = make(map[string]string)
+		if c.caps["server-time"] {
+			tags["time"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		if c.caps["message-tags"] {
+			tags["msgid"] = "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+		}
+	}
+	message := ircmsg.MakeMessage(tags, prefix, command, params...)
+	line, err := message.Line()
+	if err != nil {
+		return
+	}
+	s.rawLocked(c, strings.TrimRight(line, "\r\n"))
+}
+
+func (s *Server) rawLocked(c *client, line string) {
+	select {
+	case c.out <- line:
+	default:
+		_ = c.conn.Close()
+	}
+}
+
+func lastParam(params []string) string {
+	if len(params) == 0 {
+		return ""
+	}
+	return params[len(params)-1]
+}
+
+func cmpNick(nick string) string {
+	if nick == "" {
+		return "*"
+	}
+	return nick
+}

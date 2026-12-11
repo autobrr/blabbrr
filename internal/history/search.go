@@ -1,0 +1,238 @@
+package history
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const (
+	indexedFragmentRunes = 3
+	searchRefillRounds   = 4
+	maxSearchLimit       = 200
+	candidateWindow      = 512
+)
+
+const textIndexFirst = ` FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid LEFT JOIN messages r ON r.id = m.reply_to`
+
+type SearchRequest struct {
+	Text   string
+	Scope  domain.BufferID
+	Before domain.MessageID
+	Limit  int
+}
+
+type SearchResult struct {
+	Query Query            `json:"query"`
+	Hits  []domain.Message `json:"hits"`
+	Next  domain.MessageID `json:"next,omitzero"`
+	Empty bool             `json:"empty"`
+}
+
+var likeWildcards = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+type searchPlan int
+
+const (
+	planScan searchPlan = iota
+	planTextIndex
+)
+
+type search struct {
+	query Query
+	scope domain.BufferID
+	limit int
+}
+
+func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResult, error) {
+	query := ParseQuery(request.Text, time.Now())
+	result := SearchResult{Query: query, Hits: []domain.Message{}}
+	if !query.Selective() {
+		result.Empty = true
+		return result, nil
+	}
+	wanted := search{query: query, scope: request.Scope, limit: min(max(request.Limit, 1), maxSearchLimit)}
+	before := request.Before
+	if before <= 0 {
+		before = newestPossibleID
+	}
+	plan, err := r.choosePlan(ctx, wanted, before)
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("search: %w", err)
+	}
+	for range searchRefillRounds {
+		statement, args := wanted.statement(plan, before)
+		batch, err := queryMessages(ctx, r.db, statement, args...)
+		if err != nil {
+			return SearchResult{}, fmt.Errorf("search: %w", err)
+		}
+		for _, message := range batch {
+			if len(result.Hits) == wanted.limit {
+				result.Next = result.Hits[wanted.limit-1].ID
+				return result, nil
+			}
+			if matchesLiterally(message.Text, query.Terms) {
+				result.Hits = append(result.Hits, message)
+			}
+		}
+		if len(batch) <= wanted.limit {
+			return result, nil
+		}
+		before = batch[len(batch)-1].ID
+	}
+	result.Next = before
+	return result, nil
+}
+
+func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.MessageID) (searchPlan, error) {
+	indexed, indexedArgs := indexedConditions(wanted.query.needles())
+	if len(indexed) == 0 {
+		return planScan, nil
+	}
+	if wanted.scope == 0 {
+		return planTextIndex, nil
+	}
+	var candidates int
+	var lowest domain.MessageID
+	err := r.db.QueryRowContext(ctx,
+		`SELECT count(*), coalesce(min(rowid), 0) FROM (
+			SELECT f.rowid FROM messages_fts f WHERE `+strings.Join(indexed, ` AND `)+` AND f.rowid < ? ORDER BY f.rowid DESC LIMIT ?)`,
+		append(indexedArgs, before, r.window)...).Scan(&candidates, &lowest)
+	if err != nil {
+		return 0, fmt.Errorf("probe the text index: %w", err)
+	}
+	if candidates < r.window {
+		return planTextIndex, nil
+	}
+	var channelLines int
+	err = r.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = ? AND id >= ? AND id < ? LIMIT ?)`,
+		wanted.scope, lowest, before, r.window).Scan(&channelLines)
+	if err != nil {
+		return 0, fmt.Errorf("probe the channel: %w", err)
+	}
+	if channelLines < r.window {
+		return planScan, nil
+	}
+	return planTextIndex, nil
+}
+
+func (s search) statement(plan searchPlan, before domain.MessageID) (string, []any) {
+	filters, filterArgs := s.filterConditions()
+	needles := s.query.needles()
+	switch plan {
+	case planScan:
+		where, args := plainConditions(needles)
+		where, args = append(where, filters...), append(args, filterArgs...)
+		where, args = append(where, `m.id < ?`), append(args, before, s.limit+1)
+		return messageSelect + messageFrom + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY m.id DESC LIMIT ?`, args
+	case planTextIndex:
+		where, args := indexedConditions(needles)
+		var unindexed []string
+		for _, term := range needles {
+			if len(indexedFragments(term)) == 0 {
+				unindexed = append(unindexed, term)
+			}
+		}
+		plain, plainArgs := plainConditions(unindexed)
+		where, args = append(where, plain...), append(args, plainArgs...)
+		where, args = append(where, filters...), append(args, filterArgs...)
+		where, args = append(where, `f.rowid < ?`), append(args, before, s.limit+1)
+		return messageSelect + textIndexFirst + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY f.rowid DESC LIMIT ?`, args
+	}
+	return "", nil
+}
+
+func indexedConditions(terms []string) (where []string, args []any) {
+	for _, term := range terms {
+		for _, fragment := range indexedFragments(term) {
+			where = append(where, `f.text LIKE ?`)
+			args = append(args, "%"+fragment+"%")
+		}
+	}
+	return where, args
+}
+
+func plainConditions(terms []string) (where []string, args []any) {
+	for _, term := range terms {
+		where = append(where, `m.text LIKE ? ESCAPE '\'`)
+		args = append(args, containsLiterally(term))
+	}
+	return where, args
+}
+
+func containsLiterally(term string) string {
+	return "%" + likeWildcards.Replace(term) + "%"
+}
+
+func (s search) filterConditions() (where []string, args []any) {
+	query := s.query
+	for _, words := range query.Words {
+		where = append(where, wordsFunction+`(m.text, ?)`)
+		args = append(args, words)
+	}
+	for _, term := range query.Excluded {
+		where = append(where, `m.text NOT LIKE ? ESCAPE '\'`)
+		args = append(args, containsLiterally(term))
+	}
+	if s.scope != 0 {
+		where = append(where, `m.buffer_id = ?`)
+		args = append(args, s.scope)
+	}
+	if len(query.In) > 0 {
+		where = append(where, `m.buffer_id IN (SELECT id FROM buffers WHERE folded IN (`+placeholders(len(query.In))+`))`)
+		for _, name := range query.In {
+			args = append(args, name)
+		}
+	}
+	if len(query.From) > 0 {
+		where = append(where, `m.nick_folded IN (`+placeholders(len(query.From))+`)`)
+		for _, nick := range query.From {
+			args = append(args, nick)
+		}
+	}
+	if query.After != 0 {
+		where = append(where, `m.ts >= ?`)
+		args = append(args, query.After)
+	}
+	if query.Before != 0 {
+		where = append(where, `m.ts < ?`)
+		args = append(args, query.Before)
+	}
+	requiredFlags := flagConversational
+	if query.HasLink {
+		requiredFlags |= flagLink
+	}
+	if query.Mentions {
+		requiredFlags |= flagHighlight
+	}
+	return append(where, `m.flags & ? = ?`), append(args, requiredFlags, requiredFlags)
+}
+
+func indexedFragments(term string) []string {
+	var fragments []string
+	for fragment := range strings.FieldsFuncSeq(term, func(char rune) bool { return char == '%' || char == '_' }) {
+		if utf8.RuneCountInString(fragment) >= indexedFragmentRunes {
+			fragments = append(fragments, fragment)
+		}
+	}
+	return fragments
+}
+
+func matchesLiterally(text string, terms []string) bool {
+	lowered := strings.ToLower(text)
+	for _, term := range terms {
+		if strings.ContainsAny(term, "%_") && !strings.Contains(lowered, strings.ToLower(term)) {
+			return false
+		}
+	}
+	return true
+}
+
+func placeholders(count int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", count), ", ")
+}

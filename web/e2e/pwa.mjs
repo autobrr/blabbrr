@@ -1,0 +1,158 @@
+import { baseUrl, openPage, openSettings } from "./browser.mjs"
+import { makePhone, workerOf } from "./push.mjs"
+
+const failures = []
+const check = (ok, name, detail = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail === "" ? "" : ` (${detail})`}`)
+  if (!ok) {
+    failures.push(name)
+  }
+}
+
+const origin = new URL(baseUrl).origin
+const phone = makePhone("https://push.example.invalid/e2e-device")
+const { browser, context, page, problems } = await openPage(undefined, { serviceWorkers: "allow", permissions: ["notifications"] }, { prepare: phone.install })
+
+try {
+  const manifest = await page.evaluate(async () => {
+    const link = document.querySelector('link[rel="manifest"]')
+    if (link === null) {
+      return null
+    }
+    const answer = await fetch(link.href)
+    return { type: answer.headers.get("content-type"), body: await answer.json() }
+  })
+  check(manifest !== null && manifest.body.name === "blabbrr" && manifest.body.short_name === "blabbrr" && manifest.body.display === "standalone" && manifest.body.start_url !== undefined, "the page names an app manifest that opens blabbrr in its own window", JSON.stringify(manifest?.body.display))
+  check((await page.title()) === "blabbrr" && (await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute("content")) === "blabbrr", "the browser tab and the iPhone home screen use blabbrr")
+  const icons = await page.evaluate(async (list) => {
+    const sizes = []
+    for (const icon of list) {
+      const answer = await fetch(new URL(icon.src, document.baseURI))
+      const type = answer.headers.get("content-type") ?? ""
+      if (!answer.ok || !type.startsWith("image/png")) {
+        sizes.push({ src: icon.src, sizes: icon.sizes, purpose: icon.purpose, loaded: answer.ok && type.startsWith("image/svg") ? "svg" : null })
+        continue
+      }
+      const bitmap = await createImageBitmap(await answer.blob())
+      sizes.push({ src: icon.src, sizes: icon.sizes, purpose: icon.purpose, loaded: `${bitmap.width}x${bitmap.height}` })
+    }
+    return sizes
+  }, manifest?.body.icons ?? [])
+  const honest = icons.filter((icon) => icon.loaded === icon.sizes)
+  check(
+    honest.some((icon) => icon.sizes === "192x192") && honest.some((icon) => icon.sizes === "512x512" && icon.purpose === "any") && honest.some((icon) => icon.sizes === "512x512" && icon.purpose === "maskable"),
+    "the manifest has PNG icons of 192 and 512 pixels and a maskable one, each of the size it claims",
+    icons.map((icon) => `${icon.src} ${icon.loaded}`).join(", "),
+  )
+  const touchIcon = await page.evaluate(async () => {
+    const link = document.querySelector('link[rel="apple-touch-icon"]')
+    if (link === null) {
+      return null
+    }
+    const answer = await fetch(link.href)
+    if (!answer.ok || !(answer.headers.get("content-type") ?? "").startsWith("image/png")) {
+      return "not a PNG"
+    }
+    const bitmap = await createImageBitmap(await answer.blob())
+    return `${bitmap.width}x${bitmap.height}`
+  })
+  const statusBar = await page.evaluate(() => document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.content ?? null)
+  check(statusBar !== "black-translucent", "the installed iPhone app starts below the status bar, so iOS does not blur the top of the app", String(statusBar))
+  check(touchIcon === "180x180", "the iPhone home screen icon is a 180 pixel PNG", String(touchIcon))
+
+  const controlled = await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+    return true
+  })
+  await page.reload()
+  await page.waitForSelector(".row[data-row]")
+  check(controlled && (await page.evaluate(() => navigator.serviceWorker.controller !== null)), "the service worker installs and takes over the page")
+
+  const appPage = (url) => url.pathname === "/"
+  await context.route(appPage, async (route) => {
+    const answer = await route.fetch()
+    const body = (await answer.text()).replace("<title>blabbrr</title>", '<meta name="blabbrr-deploy" content="newer" /><title>blabbrr</title>')
+    await route.fulfill({ response: answer, body })
+  })
+  await page.reload()
+  await page.waitForSelector(".row[data-row]")
+  const fresh = await page.evaluate(() => document.querySelector('meta[name="blabbrr-deploy"]')?.content ?? null)
+  await context.unroute(appPage)
+  check(fresh === "newer", "a reload of the installed app shows the newest page from the server, so a new version and its head tags reach the phone at once", String(fresh))
+
+  const cdp = await context.newCDPSession(page)
+  const verdict = await cdp.send("Page.getInstallabilityErrors")
+  const blocking = verdict.installabilityErrors.map((entry) => entry.errorId).filter((id) => id !== "in-incognito")
+  check(blocking.length === 0, "Chrome finds nothing that stops an install", blocking.join(", "))
+
+  await context.setOffline(true)
+  await page.reload()
+  const offlineShell = await page
+    .waitForSelector(".gate-card", { timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false)
+  check(offlineShell && (await page.title()) === "blabbrr", "with no connection the app still opens and says that the server did not answer")
+  await context.setOffline(false)
+  await page.getByRole("button", { name: "Try again" }).click()
+  await page.waitForSelector(".row[data-row]", { timeout: 15_000 })
+  check(true, "Try again brings the chat back once the connection is there")
+
+  await openSettings(page, "notifications")
+  await page.waitForSelector("[data-panel='settings'] .alerts[data-standing='off']")
+  check(true, "the notifications panel starts with this device off")
+  await page.getByRole("button", { name: "Notify me on this device" }).click()
+  await page.waitForSelector("[data-panel='settings'] .alerts[data-standing='on']", { timeout: 10_000 })
+  check(await page.getByRole("button", { name: "Stop notifying this device" }).isVisible(), "turning it on subscribes the device and the server takes it")
+  await page.keyboard.press("Escape")
+  await page.reload()
+  await page.waitForSelector(".row[data-row]")
+  await openSettings(page, "notifications")
+  await page.waitForSelector("[data-panel='settings'] .alerts[data-standing='on']", { timeout: 10_000 })
+  check(true, "the device is still on after a reload")
+
+  const target = await page.evaluate(async () => {
+    const title = document.querySelector(".stage-title h1")?.textContent ?? ""
+    const answer = await (await fetch("/api/search?q=the&limit=40")).json()
+    const shown = new Set([...document.querySelectorAll(".row[data-row]")].map((row) => row.dataset.row))
+    const hit = answer.hits.find((entry) => !shown.has(`m${entry.id}`))
+    return hit === undefined ? null : { buffer: hit.buffer, message: hit.id, from: title }
+  })
+  check(target !== null, "an old message that is not on screen was found to notify about")
+  if (target !== null) {
+    await page.keyboard.press("Escape")
+    const worker = await workerOf(context, page, origin)
+    const note = { title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
+    await worker.push(JSON.stringify(note))
+    const shown = await worker.shown()
+    check(
+      shown !== null && shown.title === note.title && shown.body === note.body && shown.tag === `buffer-${target.buffer}` && shown.data.message === target.message,
+      "a push shows a notification with the nick, the channel and the line",
+      JSON.stringify(shown),
+    )
+    await worker.tap()
+    const landed = await page
+      .waitForSelector(`.row[data-row="m${target.message}"]`, { timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false)
+    const left = await worker.left()
+    check(landed && left === 0, "tapping the notification closes it and opens that line", `message ${target.message}, ${left} notifications left`)
+    await worker.push("not json")
+    const fallback = await worker.shown()
+    await worker.dismiss()
+    check(fallback !== null && fallback.title === "blabbrr", "a push that cannot be read still shows a plain notification", JSON.stringify(fallback))
+  }
+
+  await openSettings(page, "notifications")
+  await page.getByRole("button", { name: "Stop notifying this device" }).click()
+  await page.waitForSelector("[data-panel='settings'] .alerts[data-standing='off']", { timeout: 10_000 })
+  check(true, "turning it off works")
+
+  const real = problems.filter((problem) => !problem.includes("net::ERR") && !problem.includes("status of 5"))
+  check(real.length === 0, "no console errors", real.slice(0, 4).join(" | "))
+} catch (cause) {
+  check(false, "the run finished", cause instanceof Error ? cause.message.split("\n")[0] : String(cause))
+} finally {
+  await browser.close()
+}
+console.log(failures.length === 0 ? "pwa check passed" : `pwa check failed: ${failures.length}`)
+process.exit(failures.length === 0 ? 0 : 1)

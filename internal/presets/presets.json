@@ -1,0 +1,4321 @@
+{
+  "source": "github.com/autobrr/autobrr@v1.92.0",
+  "presets": [
+    {
+      "id": "0dayfiles",
+      "name": "0DayFiles",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "0dayfiles.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "channels.password",
+          "label": "Channel Password",
+          "help": "Channel password for #0dayfiles-announce. Find it on the site IRC page",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#0dayfiles-announce"
+      ],
+      "bots": [
+        "ODF-Announce"
+      ]
+    },
+    {
+      "id": "abnormal",
+      "name": "ABNormal",
+      "network": "ABNormal",
+      "address": "irc.abn.lol:33333",
+      "tls": true,
+      "website": "abn.lol",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "pass",
+          "label": "Network password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "ABN_BOT"
+      ]
+    },
+    {
+      "id": "acidlounge",
+      "name": "Acid-Lounge",
+      "network": "Acid-Lounge",
+      "address": "irc.acid-lounge.org.uk:6697",
+      "tls": true,
+      "website": "acid-lounge.org.uk",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#acid-uploads"
+      ],
+      "bots": [
+        "ACiD-BaBy"
+      ]
+    },
+    {
+      "id": "aither",
+      "name": "Aither",
+      "network": "Aither.cc",
+      "address": "irc.aither.cc:6697",
+      "tls": true,
+      "website": "aither.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "My Settings > External Chat > Device Token's Username",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "My Settings > External Chat > Device Token's Token",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#Feed"
+      ],
+      "bots": [
+        "BOT"
+      ]
+    },
+    {
+      "id": "alpharatio",
+      "name": "AlphaRatio",
+      "network": "AlphaRatio",
+      "address": "irc.alpharatio.cc:7000",
+      "tls": true,
+      "website": "alpharatio.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Voyager after it signs in, so you get into the channels.",
+          "default": "Voyager autobot USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#Announce"
+      ],
+      "bots": [
+        "Voyager"
+      ]
+    },
+    {
+      "id": "animebytes",
+      "name": "AnimeBytes",
+      "network": "AnimeBytes",
+      "address": "irc.animefriends.moe:7000",
+      "tls": true,
+      "website": "animebytes.tv",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Satsuki after it signs in, so you get into the channels.",
+          "default": "Satsuki enter #announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Satsuki"
+      ]
+    },
+    {
+      "id": "animeworld",
+      "name": "AnimeWorld",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "website": "animeworld.cx",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "channels.password",
+          "label": "Channel Password",
+          "help": "Channel password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#animeworld"
+      ],
+      "bots": [
+        "ryuko"
+      ]
+    },
+    {
+      "id": "ant",
+      "name": "Anthelion",
+      "network": "Anthelion",
+      "address": "irc.anthelion.me:6697",
+      "tls": true,
+      "website": "anthelion.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Sauron after it signs in, so you get into the channels.",
+          "default": "Sauron bot #ant-announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#ant-announce"
+      ],
+      "bots": [
+        "Sauron"
+      ]
+    },
+    {
+      "id": "bemaniso",
+      "name": "Bemaniso",
+      "network": "Bemaniso",
+      "address": "irc.bemaniso.ws:6667",
+      "tls": false,
+      "website": "bemaniso.ws",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        }
+      ],
+      "announce": [
+        "#bemaniso"
+      ],
+      "bots": [
+        "cindy"
+      ]
+    },
+    {
+      "id": "beyondhd",
+      "name": "BeyondHD",
+      "network": "BeyondHD-IRC",
+      "address": "irc.beyond-hd.me:6697",
+      "tls": true,
+      "website": "beyond-hd.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Millie after it signs in, so you get into the channels.",
+          "default": "Millie announce IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#bhd_announce"
+      ],
+      "bots": [
+        "Willie",
+        "Millie"
+      ]
+    },
+    {
+      "id": "binarybay",
+      "name": "BinaryBay",
+      "network": "BinaryBay",
+      "address": "irc.binarybay.cc:6697",
+      "tls": true,
+      "website": "binarybay.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "BinaryBay"
+      ]
+    },
+    {
+      "id": "bit-hdtv",
+      "name": "BIT-HDTV",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "bit-hdtv.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "channels.password",
+          "label": "Channel Password",
+          "help": "Channel password for #bit-hdtv",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#bit-hdtv"
+      ],
+      "bots": [
+        "BHD-bot"
+      ]
+    },
+    {
+      "id": "bithumen",
+      "name": "BitHUmen",
+      "network": "ATW-Internet",
+      "address": "irc.atw-inter.net:6697",
+      "tls": true,
+      "website": "bithumen.be",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to bithumen after it signs in, so you get into the channels.",
+          "default": "bithumen !invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#bithumen"
+      ],
+      "bots": [
+        "bitHUmen"
+      ]
+    },
+    {
+      "id": "bitsexy",
+      "name": "BitSexy",
+      "network": "BitSexy",
+      "address": "irc.bitsexy.org:6697",
+      "tls": true,
+      "website": "bitsexy.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Mmmmm"
+      ]
+    },
+    {
+      "id": "btfiles",
+      "name": "BitTorrentFiles",
+      "network": "BitTorrentFiles",
+      "address": "btf-irc.us.to:7001",
+      "tls": true,
+      "website": "bittorrentfiles.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "channels.password",
+          "label": "Channel Password",
+          "help": "Channel password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#~Tracer~"
+      ],
+      "bots": [
+        "Tracer"
+      ]
+    },
+    {
+      "id": "bjshare",
+      "name": "BJ-Share",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "bj-share.info",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to BJAnnounce after it signs in, so you get into the channels.",
+          "default": "BJAnnounce invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#BJ.Announce"
+      ],
+      "bots": [
+        "BJAnnounce"
+      ]
+    },
+    {
+      "id": "btn",
+      "name": "BroadcasTheNet",
+      "network": "BroadcasTheNet",
+      "address": "irc.broadcasthe.net:6697",
+      "tls": true,
+      "website": "broadcasthe.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#BTN-Announce"
+      ],
+      "bots": [
+        "Barney"
+      ]
+    },
+    {
+      "id": "brokenstones",
+      "name": "BrokenStones",
+      "network": "BrokenStones",
+      "address": "irc.brokenstones.is:6697",
+      "tls": true,
+      "website": "brokenstones.is",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to stonekeeper after it signs in, so you get into the channels.",
+          "default": "stonekeeper enter USERNAME IRCKEY #announce",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "stonekeeper"
+      ]
+    },
+    {
+      "id": "capybarabr",
+      "name": "CapybaraBR",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "capybarabr.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#cbr.announce"
+      ],
+      "bots": [
+        "CBRAnnounce"
+      ]
+    },
+    {
+      "id": "cathode-ray-tube",
+      "name": "Cathode-Ray Tube",
+      "network": "DejaToons.net",
+      "address": "irc.dejatoons.net:6697",
+      "tls": true,
+      "website": "cathode-ray.tube",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#CRT"
+      ],
+      "bots": [
+        "Johnny5"
+      ]
+    },
+    {
+      "id": "concertos",
+      "name": "Concertos",
+      "network": "Concertos",
+      "address": "concertos.live:6697",
+      "tls": true,
+      "website": "concertos.live",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#general"
+      ],
+      "bots": [
+        "COCANNOUNCE"
+      ]
+    },
+    {
+      "id": "curupira",
+      "name": "Curupira",
+      "network": "Curupira",
+      "address": "irc.synirc.net:6697",
+      "tls": true,
+      "website": "curupira.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to curupirabot after it signs in, so you get into the channels.",
+          "default": "curupirabot !invite USERNAME IRCKEY #curupira-anuncios",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#curupira-anuncios"
+      ],
+      "bots": [
+        "curupirabot"
+      ]
+    },
+    {
+      "id": "czteam",
+      "name": "CZTeam",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "czteam.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#czteam"
+      ],
+      "bots": [
+        "Tabacila"
+      ]
+    },
+    {
+      "id": "danishbits",
+      "name": "DanishBits",
+      "network": "DanishBits",
+      "address": "irc.danishbits.me:6697",
+      "tls": true,
+      "website": "danishbits.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "pass",
+          "label": "Network password (API key)",
+          "help": "Your site API key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "DanishBits"
+      ]
+    },
+    {
+      "id": "danishbytes",
+      "name": "DanishBytes",
+      "network": "DanishBytes",
+      "address": "irc.danishbytes.club:6697",
+      "tls": true,
+      "website": "danishbytes.club",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#Announce"
+      ],
+      "bots": [
+        "DBBot"
+      ]
+    },
+    {
+      "id": "darkpeers",
+      "name": "DarkPeers",
+      "network": "DarkPeers",
+      "address": "irc.darkpeers.org:6697",
+      "tls": true,
+      "website": "darkpeers.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "DP"
+      ]
+    },
+    {
+      "id": "dasunerwartete",
+      "name": "DasUnerwartete",
+      "network": "DasUnerwartete",
+      "address": "irc.dasunerwartete.biz:6697",
+      "tls": true,
+      "website": "dasunerwartete.biz",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "DU-Announce"
+      ]
+    },
+    {
+      "id": "digitalcore",
+      "name": "DigitalCore",
+      "network": "DigitalCore",
+      "address": "irc.digitalcore.club:7000",
+      "tls": true,
+      "website": "digitalcore.club",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to ENDOR after it signs in, so you get into the channels.",
+          "default": "ENDOR !invite USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "ENDOR"
+      ]
+    },
+    {
+      "id": "dirtybytes",
+      "name": "DirtyBytes",
+      "network": "DigitalCore",
+      "address": "irc.digitalcore.club:7000",
+      "tls": true,
+      "website": "dirtybytes.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to DirtyBytes after it signs in, so you get into the channels.",
+          "default": "DirtyBytes !invite USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#dirtybytes-announce"
+      ],
+      "bots": [
+        "DirtyBytes"
+      ]
+    },
+    {
+      "id": "docspedia",
+      "name": "DocsPedia",
+      "network": "DocsPedia IRC",
+      "address": "irc.docspedia.world:6697",
+      "tls": true,
+      "website": "docspedia.world",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Albert"
+      ]
+    },
+    {
+      "id": "dreadvault",
+      "name": "DreadVault",
+      "network": "DreadVault",
+      "address": "irc.dreadvault.org:6697",
+      "tls": true,
+      "website": "dreadvault.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "DreadAnnounce"
+      ]
+    },
+    {
+      "id": "emp",
+      "name": "Empornium",
+      "network": "DigitalIRC",
+      "address": "irc.digitalirc.org:6697",
+      "tls": true,
+      "website": "emparadise.rs",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#empornium-announce"
+      ],
+      "bots": [
+        "^Wizard^"
+      ]
+    },
+    {
+      "id": "enthralled",
+      "name": "Enthralled",
+      "network": "DigitalIRC",
+      "address": "irc.digitalirc.org:6697",
+      "tls": true,
+      "website": "enthralled.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#enthralled-announce"
+      ],
+      "bots": [
+        "TheGimp"
+      ]
+    },
+    {
+      "id": "f1carreras",
+      "name": "F1Carreras",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "f1carreras.xyz",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#f1carreras_announce"
+      ],
+      "bots": [
+        "F1C-Announce"
+      ]
+    },
+    {
+      "id": "fappaizuri",
+      "name": "Fappaizuri",
+      "network": "Fappaizuri",
+      "address": "irc.fappaizuri.me:6697",
+      "tls": true,
+      "website": "fappaizuri.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Fapster after it signs in, so you get into the channels.",
+          "default": "Fapster !auth IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#fappaizuri-announce"
+      ],
+      "bots": [
+        "Fapster"
+      ]
+    },
+    {
+      "id": "filelist",
+      "name": "FileList",
+      "network": "FileList",
+      "address": "irc.filelist.io:6697",
+      "tls": true,
+      "website": "filelist.io",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Announce"
+      ]
+    },
+    {
+      "id": "finelite",
+      "name": "FinElite",
+      "network": "PreNET",
+      "address": "irc.predataba.se:6697",
+      "tls": true,
+      "website": "finelite.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "FinElite"
+      ]
+    },
+    {
+      "id": "funfile",
+      "name": "FunFile",
+      "network": "FunFile",
+      "address": "irc.funfile.org:6697",
+      "tls": true,
+      "website": "funfile.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#FunFile.org"
+      ],
+      "bots": [
+        "H3r4ut"
+      ]
+    },
+    {
+      "id": "fuzer",
+      "name": "Fuzer",
+      "network": "Fuzer",
+      "address": "irc.fuzer.xyz:6697",
+      "tls": true,
+      "website": "fuzer.xyz",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#AutoDL"
+      ],
+      "bots": [
+        "Fuzer"
+      ]
+    },
+    {
+      "id": "gazellegames",
+      "name": "GazelleGames",
+      "network": "GGn",
+      "address": "irc.gazellegames.net:7000",
+      "tls": true,
+      "website": "gazellegames.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Vertigo after it signs in, so you get into the channels.",
+          "default": "Vertigo ENTER #GGn-Announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#GGn-Announce"
+      ],
+      "bots": [
+        "Vertigo"
+      ]
+    },
+    {
+      "id": "happyfappy",
+      "name": "HappyFappy",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "website": "happyfappy.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#HF-Announce"
+      ],
+      "bots": [
+        "WizBoy"
+      ]
+    },
+    {
+      "id": "huno",
+      "name": "Hawke-UNO",
+      "network": "Hawke-UNO",
+      "address": "irc.hawke.uno:6697",
+      "tls": true,
+      "website": "hawke.uno",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "Must be your site username.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "Go to your profile, My Security / IRC Key (IID) and copy your Current IRC Key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#huno_announce"
+      ],
+      "bots": [
+        "Luwin"
+      ]
+    },
+    {
+      "id": "hdonly",
+      "name": "HD-Only",
+      "network": "HD-Only",
+      "address": "irc.hd-only.org:6697",
+      "tls": true,
+      "website": "hd-only.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to HD-Bot after it signs in, so you get into the channels.",
+          "default": "HD-Bot enter #announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "HD-Bot"
+      ]
+    },
+    {
+      "id": "hd-space",
+      "name": "HD-Space",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "hd-space.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#HD-Space"
+      ],
+      "bots": [
+        "hdspace"
+      ]
+    },
+    {
+      "id": "hd-torrents",
+      "name": "HD-Torrents",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "hd-torrents.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#HD-Torrents.Announce"
+      ],
+      "bots": [
+        "HoboLarry"
+      ]
+    },
+    {
+      "id": "hdb",
+      "name": "HDBits",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "hdbits.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to midgards after it signs in, so you get into the channels.",
+          "default": "midgards announce IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#hdbits.announce"
+      ],
+      "bots": [
+        "midgards"
+      ]
+    },
+    {
+      "id": "hebits",
+      "name": "Hebits",
+      "network": "Hebits",
+      "address": "irc.hebits.net:6697",
+      "tls": true,
+      "website": "hebits.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to HeBoT after it signs in, so you get into the channels.",
+          "default": "HeBoT !invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#Announce"
+      ],
+      "bots": [
+        "HeBoT"
+      ]
+    },
+    {
+      "id": "homiehelpdesk",
+      "name": "HomieHelpDesk",
+      "network": "HomieHelpDesk",
+      "address": "irc.homiehelpdesk.net:6697",
+      "tls": true,
+      "website": "homiehelpdesk.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "BBot",
+        "HHDBot"
+      ]
+    },
+    {
+      "id": "immortalseed",
+      "name": "ImmortalSeed",
+      "network": "ImmortalSeed",
+      "address": "irc.immortalseed.me:7000",
+      "tls": true,
+      "website": "immortalseed.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to immortal after it signs in, so you get into the channels.",
+          "default": "immortal invite USERNAME PASSKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "PASSKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#immortal"
+      ],
+      "bots": [
+        "thoth"
+      ]
+    },
+    {
+      "id": "infinityhd",
+      "name": "InfinityHD",
+      "network": "InfinityHD",
+      "address": "irc.infinityhd.net:6697",
+      "tls": true,
+      "website": "infinityhd.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "cosmo"
+      ]
+    },
+    {
+      "id": "insane",
+      "name": "iNSANE",
+      "network": "IRC2 iNSANE",
+      "address": "irc2.hu:6697",
+      "tls": true,
+      "website": "newinsane.info",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#insane"
+      ],
+      "bots": [
+        "Insane"
+      ]
+    },
+    {
+      "id": "iptorrents",
+      "name": "IPTorrents",
+      "network": "IPTorrents",
+      "address": "irc.iptorrents.com:6697",
+      "tls": true,
+      "website": "iptorrents.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#ipt.announce"
+      ],
+      "bots": [
+        "IPT",
+        "IPT_Announce",
+        "FunTimes"
+      ]
+    },
+    {
+      "id": "itatorrents",
+      "name": "ItaTorrents",
+      "network": "ItaTorrents",
+      "address": "irc.itatorrents.xyz:6697",
+      "tls": true,
+      "website": "itatorrents.xyz",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "NickServ password. New accounts must be validated by an administrator.",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#Announce"
+      ],
+      "bots": [
+        "ITTBot"
+      ]
+    },
+    {
+      "id": "keepfrds",
+      "name": "KeepFRDS",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "pt.keepfrds.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to mmt after it signs in, so you get into the channels.",
+          "default": "mmt !invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#frds.announce"
+      ],
+      "bots": [
+        "mmt"
+      ]
+    },
+    {
+      "id": "locadora",
+      "name": "Locadora",
+      "network": "locadora.cc",
+      "address": "irc.locadora.cc:6667",
+      "tls": false,
+      "website": "locadora.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "LCD"
+      ]
+    },
+    {
+      "id": "lst",
+      "name": "LST",
+      "network": "LST",
+      "address": "irc.lst.gg:6697",
+      "tls": true,
+      "website": "lst.gg",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "pass",
+          "label": "IRC key",
+          "help": "Generated IRC key can be found on your profile.",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "LSTANNOUNCE"
+      ]
+    },
+    {
+      "id": "luminarr",
+      "name": "Luminarr",
+      "network": "Luminarr",
+      "address": "irc.luminarr.me:6697",
+      "tls": true,
+      "website": "luminarr.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Announce"
+      ]
+    },
+    {
+      "id": "materialize",
+      "name": "Materialize",
+      "network": "Materialize",
+      "address": "irc.materialize.is:6697",
+      "tls": true,
+      "website": "materialize.is",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#materialize-announces"
+      ],
+      "bots": [
+        "MaterializeBridge"
+      ]
+    },
+    {
+      "id": "midnightscene",
+      "name": "MidnightScene",
+      "network": "MidnightScene",
+      "address": "irc.midnightscene.cc:6697",
+      "tls": true,
+      "website": "midnightscene.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "midnight-announce"
+      ]
+    },
+    {
+      "id": "milkie",
+      "name": "Milkie",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "milkie.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#milkie-announce"
+      ],
+      "bots": [
+        "the_cow",
+        "the_cow1",
+        "the_cow2"
+      ]
+    },
+    {
+      "id": "myanonamouse",
+      "name": "MyAnonamouse",
+      "network": "MyAnonamouse",
+      "address": "irc.myanonamouse.net:6697",
+      "tls": true,
+      "website": "myanonamouse.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "MouseBot"
+      ]
+    },
+    {
+      "id": "ncore",
+      "name": "nCore",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "ncore.pro",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#ncore-bot"
+      ],
+      "bots": [
+        "nCore"
+      ]
+    },
+    {
+      "id": "nebulance",
+      "name": "Nebulance",
+      "network": "Nebulance",
+      "address": "irc.anthelion.me:6697",
+      "tls": true,
+      "website": "nebulance.io",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Muffit after it signs in, so you get into the channels.",
+          "default": "Muffit bot #nbl-announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#nbl-announce"
+      ],
+      "bots": [
+        "Muffit"
+      ]
+    },
+    {
+      "id": "norbits",
+      "name": "Norbits",
+      "network": "Norbits",
+      "address": "irc.norbits.net:6697",
+      "tls": true,
+      "website": "norbits.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#Norbits"
+      ],
+      "bots": [
+        "NB"
+      ]
+    },
+    {
+      "id": "nordicbytes",
+      "name": "NordicBytes",
+      "network": "NordicBytes",
+      "address": "irc.nordicbytes.org:6697",
+      "tls": true,
+      "website": "nordicbytes.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "NordicBytes"
+      ]
+    },
+    {
+      "id": "nordicquality",
+      "name": "NordicQuality",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "nordicq.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#nordicquality"
+      ],
+      "bots": [
+        "NordicQuality"
+      ]
+    },
+    {
+      "id": "nyaa",
+      "name": "Nyaa",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "website": "nyaa.si",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#nyaannounce"
+      ],
+      "bots": [
+        "NekoNeko"
+      ]
+    },
+    {
+      "id": "oldtoonsworld",
+      "name": "OldToons World",
+      "network": "OldToons",
+      "address": "irc.oldtoons.world:6697",
+      "tls": true,
+      "website": "oldtoons.world",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The nick you registered with /msg NickServ REGISTER on irc.oldtoons.world.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "The IRC password you registered with (not your site password).",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#oldtoons-announce"
+      ],
+      "bots": [
+        "OTW-Announce"
+      ]
+    },
+    {
+      "id": "onlyencodes",
+      "name": "OnlyEncodes",
+      "network": "OnlyEncodes",
+      "address": "irc.onlyencodes.cc:6697",
+      "tls": true,
+      "website": "onlyencodes.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "OEBot"
+      ]
+    },
+    {
+      "id": "orpheus",
+      "name": "Orpheus",
+      "network": "Orpheus",
+      "address": "irc.orpheus.network:7000",
+      "tls": true,
+      "website": "orpheus.network",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to hermes after it signs in, so you get into the channels.",
+          "default": "hermes enter #announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "hermes"
+      ]
+    },
+    {
+      "id": "ptp",
+      "name": "PassThePopcorn",
+      "network": "PassThePopcorn",
+      "address": "irc.passthepopcorn.me:7000",
+      "tls": true,
+      "website": "passthepopcorn.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Hummingbird after it signs in, so you get into the channels.",
+          "default": "Hummingbird ENTER USERNAME IRCKEY #ptp-announce",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#ptp-announce"
+      ],
+      "bots": [
+        "Hummingbird"
+      ]
+    },
+    {
+      "id": "peergarden",
+      "name": "PeerGarden",
+      "network": "PeerGarden",
+      "address": "irc.peergarden.org:6697",
+      "tls": true,
+      "website": "peergarden.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "PeerGarden"
+      ]
+    },
+    {
+      "id": "phoenixproject",
+      "name": "Phoenix Project",
+      "network": "PhoenixProject",
+      "address": "irc.phoenixproject.app:6697",
+      "tls": true,
+      "website": "phoenixproject.app",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to vulcan after it signs in, so you get into the channels.",
+          "default": "vulcan enter #announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "vulcan"
+      ]
+    },
+    {
+      "id": "pixelhd",
+      "name": "PixelHD",
+      "network": "PixelHD",
+      "address": "irc.pixelhd.me:6697",
+      "tls": true,
+      "website": "pixelhd.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to LiMEY_ after it signs in, so you get into the channels.",
+          "default": "LiMEY_ !invite IRCKEY SITEUSERNAME",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY",
+            "SITEUSERNAME"
+          ]
+        }
+      ],
+      "announce": [
+        "#pixelhd-announce"
+      ],
+      "bots": [
+        "LiMEY_"
+      ]
+    },
+    {
+      "id": "polishtracker",
+      "name": "PolishTracker",
+      "network": "PolishTracker",
+      "address": "irc.pte.nu:6775",
+      "tls": true,
+      "website": "pte.nu",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to PT-BOT after it signs in, so you get into the channels.",
+          "default": "PT-BOT invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#pt-announce"
+      ],
+      "bots": [
+        "PT-BOT"
+      ]
+    },
+    {
+      "id": "pbay",
+      "name": "Pornbay",
+      "network": "DigitalIRC",
+      "address": "irc.digitalirc.org:6697",
+      "tls": true,
+      "website": "pornbay.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#pornbay-announce"
+      ],
+      "bots": [
+        "PB-Announcer",
+        "Llamab1t",
+        "Llamab3t"
+      ]
+    },
+    {
+      "id": "ptm",
+      "name": "PreToMe",
+      "network": "PreToMe",
+      "address": "irc.pretome.info:6697",
+      "tls": true,
+      "website": "pretome.info",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "PTMbot"
+      ]
+    },
+    {
+      "id": "privatesilverscreen",
+      "name": "PrivateSilverScreen",
+      "network": "PrivateSilverScreen",
+      "address": "irc.privatesilverscreen.cc:6697",
+      "tls": true,
+      "website": "privatesilverscreen.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "pssBot"
+      ]
+    },
+    {
+      "id": "ptfiles",
+      "name": "PTFiles",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "ptfiles.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#PTF-Announce"
+      ],
+      "bots": [
+        "PTFBot"
+      ]
+    },
+    {
+      "id": "pussytorrents",
+      "name": "PussyTorrents",
+      "network": "PussyTorrents",
+      "address": "irc.pussytorrents.org:6021",
+      "tls": true,
+      "website": "pussytorrents.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#pussytorrents"
+      ],
+      "bots": [
+        "_PussyBot_"
+      ]
+    },
+    {
+      "id": "rastastugan",
+      "name": "Rastastugan",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "website": "rastastugan.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#rastastugan"
+      ],
+      "bots": [
+        "BotAnna"
+      ]
+    },
+    {
+      "id": "red",
+      "name": "Redacted",
+      "network": "Scratch-Network",
+      "address": "irc.scratch-network.net:6697",
+      "tls": true,
+      "website": "redacted.sh",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Drone after it signs in, so you get into the channels.",
+          "default": "Drone enter #red-announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#red-announce"
+      ],
+      "bots": [
+        "Drone"
+      ]
+    },
+    {
+      "id": "reelflix",
+      "name": "ReelFliX",
+      "network": "ReelFliX",
+      "address": "irc.reelflix.cc:6697",
+      "tls": true,
+      "website": "reelflix.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "Your username on the indexer.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "Paste your IRC Password into this field. In case you don't have an IRC password, go to your profile > Settings > Security > IRC Password and generate one.",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "WALL-E"
+      ]
+    },
+    {
+      "id": "retromoviesclub",
+      "name": "Retro Movies Club",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "retro-movies.club",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#rmcannounce"
+      ],
+      "bots": [
+        "RMCAnn"
+      ]
+    },
+    {
+      "id": "retroflix",
+      "name": "RetroFlix",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "retroflix.club",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#retroflix"
+      ],
+      "bots": [
+        "retroflix-announcer",
+        "retroflix-announcer1",
+        "retroflix-announcer2",
+        "retroflix-announcer3"
+      ]
+    },
+    {
+      "id": "retrotoonworld",
+      "name": "RetroToon World",
+      "network": "RetroToon World",
+      "address": "irc.retrotoon.world:6697",
+      "tls": true,
+      "website": "retrotoon.world",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "RetroToon"
+      ]
+    },
+    {
+      "id": "revolutiontt",
+      "name": "RevolutionTT",
+      "network": "RevolutionTT",
+      "address": "irc.revott.me:7000",
+      "tls": true,
+      "website": "revott.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to RevoTT after it signs in, so you get into the channels.",
+          "default": "RevoTT !invite USERNAME PASSKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "PASSKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "RevoTT"
+      ]
+    },
+    {
+      "id": "rocket-hd",
+      "name": "RocketHD",
+      "network": "RocketNET",
+      "address": "irc.rocket-hd.cc:6697",
+      "tls": true,
+      "website": "rocket-hd.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "pass",
+          "label": "Network password",
+          "help": "Your profile > Settings > IRC Key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "GLaDOS"
+      ]
+    },
+    {
+      "id": "iplay",
+      "name": "Romanian Metal Torrents",
+      "network": "iPLAY",
+      "address": "irc.iplay.ro:6668",
+      "tls": false,
+      "website": "metal.iplay.ro",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#metal"
+      ],
+      "bots": [
+        "Metal"
+      ]
+    },
+    {
+      "id": "sagmire",
+      "name": "sagmire",
+      "network": "sagmire",
+      "address": "irc.sagmire.org:6697",
+      "tls": true,
+      "website": "sagmire.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "sagmire"
+      ]
+    },
+    {
+      "id": "samaritano",
+      "name": "Samaritano",
+      "network": "SamaritanoNet",
+      "address": "irc.samaritano.cc:6697",
+      "tls": true,
+      "website": "samaritano.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        }
+      ],
+      "announce": [
+        "#samaritano"
+      ],
+      "bots": [
+        "Overlord"
+      ]
+    },
+    {
+      "id": "satclubbing",
+      "name": "SATClubbing",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "satclubbing.club",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#scmt-announce"
+      ],
+      "bots": [
+        "scmt-announcer"
+      ]
+    },
+    {
+      "id": "scenehd",
+      "name": "SceneHD",
+      "network": "SceneHD",
+      "address": "irc.scenehd.org:6697",
+      "tls": true,
+      "website": "scenehd.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to SceneHD after it signs in, so you get into the channels.",
+          "default": "SceneHD .invite IRCKEY #announce",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "SceneHD"
+      ]
+    },
+    {
+      "id": "seedcore",
+      "name": "SeedCore",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "seedcore.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#SeedCore.net"
+      ],
+      "bots": [
+        "SeedCore"
+      ]
+    },
+    {
+      "id": "seedpool",
+      "name": "SeedPool",
+      "network": "SeedPool",
+      "address": "irc.seedpool.org:6697",
+      "tls": true,
+      "website": "seedpool.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "pass",
+          "label": "Network password (passkey)",
+          "help": "Your profile > Settings > Passkey",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "SeedServ"
+      ]
+    },
+    {
+      "id": "seedpool_music",
+      "name": "SeedPool (Music)",
+      "network": "SeedPool",
+      "address": "irc.seedpool.org:6697",
+      "tls": true,
+      "website": "seedpool.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "pass",
+          "label": "Network password (passkey)",
+          "help": "Your profile > Settings > Passkey",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#music"
+      ],
+      "bots": [
+        "SeedServ"
+      ]
+    },
+    {
+      "id": "shareisland",
+      "name": "ShareIsland",
+      "network": "ShareIsland",
+      "address": "irc.shareisland.org:6697",
+      "tls": true,
+      "website": "shareisland.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "Site username",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "Go to your profile tab, Settings > IRC Key, copy IRC Key",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "ShareBot"
+      ]
+    },
+    {
+      "id": "simurg",
+      "name": "Simurg",
+      "network": "Simurg",
+      "address": "irc.simurg.world:6697",
+      "tls": true,
+      "website": "simurg.world",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Qaf after it signs in, so you get into the channels.",
+          "default": "Qaf .invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Soroush"
+      ]
+    },
+    {
+      "id": "skipthecommercials",
+      "name": "SkipTheCommercials",
+      "network": "SkipTheCommercials",
+      "address": "irc.skipthecommercials.xyz:6697",
+      "tls": true,
+      "website": "skipthecommercials.xyz",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "STC"
+      ]
+    },
+    {
+      "id": "speedapp",
+      "name": "SpeedApp",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "speedapp.io",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#speedapp"
+      ],
+      "bots": [
+        "speedapp-announcer"
+      ]
+    },
+    {
+      "id": "subsplease",
+      "name": "SubsPlease",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "website": "nyaa.si",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#subsplease"
+      ],
+      "bots": [
+        "NekoNeko",
+        "Katou"
+      ]
+    },
+    {
+      "id": "sugoimusic",
+      "name": "SugoiMusic",
+      "network": "SugoiMusic",
+      "address": "irc.sugoimusic.me:6697",
+      "tls": true,
+      "website": "sugoimusic.me",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Yuki after it signs in, so you get into the channels.",
+          "default": "Yuki enter #sugoi-announce USERNAME IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#sugoi-announce"
+      ],
+      "bots": [
+        "Yuki"
+      ]
+    },
+    {
+      "id": "superbits",
+      "name": "SuperBits",
+      "network": "SuperBits",
+      "address": "irc.superbits.org:6697",
+      "tls": true,
+      "website": "superbits.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#autodl"
+      ],
+      "bots": [
+        "SuperBits"
+      ]
+    },
+    {
+      "id": "t66y",
+      "name": "T66y",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "website": "t66y.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#t66y"
+      ],
+      "bots": [
+        "ty"
+      ]
+    },
+    {
+      "id": "thedarkcommunity",
+      "name": "TheDarkCommunity",
+      "network": "TheDarkCommunity",
+      "address": "irc.thedarkcommunity.cc:6697",
+      "tls": true,
+      "website": "thedarkcommunity.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#Announce"
+      ],
+      "bots": [
+        "TDCBOT"
+      ]
+    },
+    {
+      "id": "theoldschool",
+      "name": "TheOldSchool",
+      "network": "TheOldSchool",
+      "address": "irc.theoldschool.cc:1337",
+      "tls": true,
+      "website": "theoldschool.cc",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to OldSchool after it signs in, so you get into the channels.",
+          "default": "OldSchool invite USERNAME PID",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "USERNAME",
+            "PID"
+          ]
+        }
+      ],
+      "announce": [
+        "#Announce"
+      ],
+      "bots": [
+        "_TOS_"
+      ]
+    },
+    {
+      "id": "tokyotoshokan",
+      "name": "Tokyo Toshokan",
+      "network": "Rizon",
+      "address": "irc.rizon.net:6697",
+      "tls": true,
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#tokyotosho"
+      ],
+      "bots": [
+        "TokyoTosho"
+      ]
+    },
+    {
+      "id": "torrentbytes",
+      "name": "TorrentBytes",
+      "network": "TorrentBytes",
+      "address": "irc.torrentbytes.ninja:7000",
+      "tls": true,
+      "website": "torrentbytes.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#torrentbytes-announce"
+      ],
+      "bots": [
+        "ByteMe"
+      ]
+    },
+    {
+      "id": "torrentday",
+      "name": "TorrentDay",
+      "network": "TorrentDay",
+      "address": "irc.torrentday.com:6697",
+      "tls": true,
+      "website": "torrentday.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#td.announce"
+      ],
+      "bots": [
+        "TD_Announce"
+      ]
+    },
+    {
+      "id": "torrenthr",
+      "name": "TorrentHR",
+      "network": "THR",
+      "address": "irc.torrenthr.org:6697",
+      "tls": true,
+      "website": "torrenthr.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to THR after it signs in, so you get into the channels.",
+          "default": "THR key IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "THR"
+      ]
+    },
+    {
+      "id": "torrentleech",
+      "name": "TorrentLeech",
+      "network": "TorrentLeech.org",
+      "address": "irc.torrentleech.org:7021",
+      "tls": true,
+      "website": "torrentleech.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#tlannounces"
+      ],
+      "bots": [
+        "_AnnounceBot_"
+      ]
+    },
+    {
+      "id": "torrentnetwork",
+      "name": "TorrentNetwork",
+      "network": "TorrentNetwork",
+      "address": "irc.tntracker.org:19436",
+      "tls": true,
+      "website": "tntracker.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "|TN|"
+      ]
+    },
+    {
+      "id": "torrentsyndikat",
+      "name": "TorrentSyndikat",
+      "network": "TorrentSyndikat",
+      "address": "irc.torrent-syndikat.org:6697",
+      "tls": true,
+      "website": "torrent-syndikat.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        },
+        {
+          "name": "invite_command",
+          "label": "Invite command",
+          "help": "blabbrr sends this to Synd1c4t3 after it signs in, so you get into the channels.",
+          "default": "Synd1c4t3 invite IRCKEY",
+          "secret": true,
+          "required": true,
+          "fill": [
+            "IRCKEY"
+          ]
+        }
+      ],
+      "announce": [
+        "#ts-announce"
+      ],
+      "bots": [
+        "Synd1c4t3"
+      ]
+    },
+    {
+      "id": "trancetraffic",
+      "name": "TranceTraffic",
+      "network": "P2P-Network",
+      "address": "irc.p2p-network.net:6697",
+      "tls": true,
+      "website": "trancetraffic.com",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#trancetraffic"
+      ],
+      "bots": [
+        "TranceTraffic"
+      ]
+    },
+    {
+      "id": "ultrabits",
+      "name": "UltraBits",
+      "network": "UltraBits",
+      "address": "irc.ultrabits.org:6697",
+      "tls": true,
+      "website": "ultrabits.org",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "ub-announce"
+      ]
+    },
+    {
+      "id": "uploadcx",
+      "name": "Upload.cx",
+      "network": "ULCX",
+      "address": "irc.upload.cx:6697",
+      "tls": true,
+      "website": "upload.cx",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "ULCX"
+      ]
+    },
+    {
+      "id": "vietmediaf",
+      "name": "VietMediaF",
+      "network": "Libera.Chat",
+      "address": "irc.libera.chat:6697",
+      "tls": true,
+      "website": "tracker.vietmediaf.store",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "Your NickServ username on Libera.Chat",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "Your NickServ password on Libera.Chat",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#vietmediaf"
+      ],
+      "bots": [
+        "VietMediaF"
+      ]
+    },
+    {
+      "id": "xspeeds",
+      "name": "XSpeeds",
+      "network": "XSpeeds",
+      "address": "85.17.118.208:6697",
+      "tls": true,
+      "website": "xspeeds.eu",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Announce"
+      ]
+    },
+    {
+      "id": "xwt",
+      "name": "XtremeWrestlingTorrents",
+      "network": "XWT",
+      "address": "irc.xwt.info:6697",
+      "tls": true,
+      "website": "xtremewrestlingtorrents.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "XWT-BOT"
+      ]
+    },
+    {
+      "id": "yu-scene",
+      "name": "Yu-Scene",
+      "network": "YU-Scene",
+      "address": "irc.yu-scene.net:6697",
+      "tls": true,
+      "website": "yu-scene.net",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "Site username",
+          "required": true
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "help": "Grab from your profile tab, Settings > IRC Keys, copy IRC Key.",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "YUSceneAnnounce"
+      ]
+    },
+    {
+      "id": "zenith",
+      "name": "Zenith",
+      "network": "Zenith",
+      "address": "irc.znth.cx:6697",
+      "tls": true,
+      "website": "znth.cx",
+      "fields": [
+        {
+          "name": "nick",
+          "label": "Nick",
+          "help": "Your nick in chat, usually your username on the site.",
+          "required": true
+        },
+        {
+          "name": "auth.account",
+          "label": "NickServ account",
+          "help": "The account you registered with NickServ, usually your username on the site."
+        },
+        {
+          "name": "auth.password",
+          "label": "NickServ password",
+          "secret": true
+        }
+      ],
+      "announce": [
+        "#announce"
+      ],
+      "bots": [
+        "Zenith"
+      ]
+    }
+  ],
+  "custom": {
+    "id": "",
+    "name": "",
+    "network": "",
+    "address": "",
+    "tls": false,
+    "fields": [],
+    "announce": []
+  }
+}

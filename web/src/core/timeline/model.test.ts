@@ -1,0 +1,368 @@
+import { describe, expect, it } from "vitest"
+
+import type { Message, Page } from "@/protocol"
+
+import { createTimeline, due, limits, messagesOf, newestId, reduce, type Cursor, type Fetch, type Timeline, type TimelineEvent } from "./model"
+
+function message(id: number, extra: Partial<Message> = {}): Message {
+  return { id, buffer: 1, ts: id * 1000, kind: "message", nick: "zeph", text: `line ${id}`, self: false, highlight: false, ...extra }
+}
+
+function pageFor(log: readonly Message[], cursor: Cursor, head: number): Page {
+  const take = (messages: Message[]): Page => {
+    const first = messages[0]
+    const last = messages.at(-1)
+    if (first === undefined || last === undefined) {
+      return { messages: [], hasOlder: false, hasNewer: false, head }
+    }
+    return {
+      messages,
+      hasOlder: log.some((entry) => entry.id < first.id),
+      hasNewer: log.some((entry) => entry.id > last.id),
+      head,
+    }
+  }
+  const older = (before: number, limit: number) => log.filter((entry) => entry.id < before).slice(-limit)
+  const newer = (after: number, limit: number) => log.filter((entry) => entry.id > after).slice(0, limit)
+  if ("latest" in cursor) {
+    return take(older(Number.MAX_SAFE_INTEGER, limits.page))
+  }
+  if ("before" in cursor) {
+    return take(older(cursor.before, limits.page))
+  }
+  if ("after" in cursor) {
+    return take(newer(cursor.after, limits.page))
+  }
+  const half = limits.page / 2
+  return take([...older(cursor.around + 1, half), ...newer(cursor.around, half)])
+}
+
+function run(timeline: Timeline, ...events: TimelineEvent[]): Timeline {
+  return events.reduce(reduce, timeline)
+}
+
+function settle(timeline: Timeline, log: readonly Message[], head: number): Timeline {
+  let current = timeline
+  for (let round = 0; round < 200; round++) {
+    const fetches = due(current)
+    if (fetches.length === 0) {
+      return current
+    }
+    for (const fetch of fetches) {
+      current = run(current, { type: "requested", slot: fetch.slot }, { type: "page", fetch, page: pageFor(log, fetch.cursor, head) })
+    }
+  }
+  throw new Error("the timeline kept asking for pages")
+}
+
+function history(count: number, step = 1): Message[] {
+  return Array.from({ length: count }, (_, index) => message((index + 1) * step))
+}
+
+function ids(timeline: Timeline): number[] {
+  return messagesOf(timeline).map((entry) => entry.id)
+}
+
+function opened(log: readonly Message[], head: number): Timeline {
+  return settle(createTimeline(head, null), log, head)
+}
+
+describe("timeline window", () => {
+  it("opens on the newest page and follows live messages", () => {
+    const log = history(300)
+    let timeline = opened(log, 300)
+    expect(timeline.edge.kind).toBe("attached")
+    expect(ids(timeline)).toEqual(log.slice(-limits.page).map((entry) => entry.id))
+    timeline = run(timeline, { type: "live", message: message(301) })
+    expect(newestId(timeline)).toBe(301)
+    expect(timeline.target).toEqual({ row: "latest", serial: 1 })
+  })
+
+  it("opens an empty buffer as an attached empty window and takes its first message", () => {
+    let timeline = opened([], 40)
+    expect(timeline.status).toBe("ready")
+    expect(timeline.edge.kind).toBe("attached")
+    expect(ids(timeline)).toEqual([])
+    expect(due(timeline)).toEqual([])
+    timeline = run(timeline, { type: "live", message: message(41) })
+    expect(ids(timeline)).toEqual([41])
+  })
+
+  it("keeps a live message that arrives while the first page is in flight", () => {
+    const log = history(120)
+    let timeline = createTimeline(120, null)
+    const [fetch] = due(timeline)
+    timeline = run(timeline, { type: "requested", slot: "window" }, { type: "live", message: message(121) })
+    timeline = run(timeline, { type: "page", fetch: fetch!, page: pageFor(log, fetch!.cursor, 120) })
+    expect(timeline.edge.kind).toBe("attached")
+    expect(newestId(timeline)).toBe(121)
+  })
+
+  it("does not show a live message twice when the page already holds it", () => {
+    const log = [...history(120), message(121)]
+    let timeline = createTimeline(120, null)
+    const [fetch] = due(timeline)
+    timeline = run(timeline, { type: "requested", slot: "window" }, { type: "live", message: message(121) })
+    timeline = run(timeline, { type: "page", fetch: fetch!, page: pageFor(log, fetch!.cursor, 121) })
+    expect(ids(timeline).filter((id) => id === 121)).toEqual([121])
+    timeline = run(timeline, { type: "live", message: message(121) })
+    expect(ids(timeline).filter((id) => id === 121)).toEqual([121])
+  })
+
+  it("stays detached when the stream restarted after the page was read", () => {
+    const log = history(120)
+    let timeline = createTimeline(100, null)
+    const [fetch] = due(timeline)
+    timeline = run(timeline, { type: "requested", slot: "window" }, { type: "gap", head: 130 })
+    timeline = run(timeline, { type: "page", fetch: fetch!, page: pageFor(log, fetch!.cursor, 120) })
+    expect(timeline.edge.kind).toBe("detached")
+    const caughtUp = settle(timeline, [...log, message(125), message(130)], 130)
+    expect(caughtUp.edge.kind).toBe("attached")
+    expect(newestId(caughtUp)).toBe(130)
+  })
+
+  it("drops a page that answers an older question", () => {
+    const log = history(400)
+    let timeline = opened(log, 400)
+    timeline = run(timeline, { type: "near", edge: "older", near: true })
+    const [stale] = due(timeline)
+    timeline = run(timeline, { type: "requested", slot: "older" }, { type: "jump", id: 20 })
+    const before = timeline
+    timeline = run(timeline, { type: "page", fetch: stale!, page: pageFor(log, stale!.cursor, 400) })
+    expect(timeline).toBe(before)
+    timeline = settle(timeline, log, 400)
+    expect(ids(timeline)).toContain(20)
+    expect(timeline.target?.row).toBe(20)
+    expect(timeline.following).toBe(false)
+  })
+
+  it("drops an older page whose edge moved while it was in flight", () => {
+    const size = limits.chunk * limits.chunks
+    const log = history(size + 200)
+    let timeline = run(createTimeline(log.length, null), { type: "requested", slot: "window" }, {
+      type: "page",
+      fetch: { slot: "window", epoch: 1, cursor: { latest: true } },
+      page: { messages: log.slice(-size), hasOlder: true, hasNewer: false, head: log.length },
+    })
+    timeline = run(timeline, { type: "follow", following: false }, { type: "near", edge: "older", near: true })
+    const [older] = due(timeline)
+    expect(older?.cursor).toEqual({ before: 201 })
+    timeline = run(timeline, { type: "requested", slot: "older" }, { type: "follow", following: true }, { type: "live", message: message(log.length + 1) })
+    const shown = ids(timeline)
+    expect(shown[0]).toBe(201 + limits.chunk)
+    timeline = run(timeline, { type: "page", fetch: older!, page: pageFor(log, older!.cursor, log.length) })
+    expect(ids(timeline)).toEqual(shown)
+    expect(timeline.inflight.older).toBe(false)
+  })
+
+  it("settles when a full window is wanted at both ends", () => {
+    const log = history(limits.chunk * limits.chunks * 3)
+    let timeline = run(opened(log, log.length), { type: "near", edge: "older", near: true })
+    timeline = settle(timeline, log, log.length)
+    expect(timeline.edge.kind).toBe("attached")
+    expect(newestId(timeline)).toBe(log.length)
+    timeline = run(timeline, { type: "follow", following: false }, { type: "near", edge: "newer", near: true })
+    timeline = settle(timeline, log, log.length)
+    expect(timeline.chunks.length).toBeLessThanOrEqual(limits.chunks)
+    expect(newestId(timeline)).toBe(log.length)
+  })
+
+  it("bounds the window while paging back and keeps a live tail for the way home", () => {
+    const log = history(5000)
+    let timeline = opened(log, 5000)
+    timeline = run(timeline, { type: "follow", following: false })
+    for (let pageIndex = 0; pageIndex < 30; pageIndex++) {
+      timeline = settle(run(timeline, { type: "near", edge: "older", near: true }), log, 5000)
+      expect(timeline.chunks.length).toBeLessThanOrEqual(limits.chunks)
+    }
+    expect(timeline.edge.kind).toBe("detached")
+    timeline = run(timeline, { type: "near", edge: "older", near: false }, { type: "live", message: message(5001, { highlight: true }) })
+    expect(timeline.unseen).toEqual({ count: 1, mentions: 1 })
+    expect(ids(timeline)).not.toContain(5001)
+    const epoch = timeline.epoch
+    timeline = run(timeline, { type: "latest" })
+    expect(timeline.epoch).toBe(epoch + 1)
+    expect(timeline.status).toBe("ready")
+    expect(newestId(timeline)).toBe(5001)
+    expect(timeline.unseen).toEqual({ count: 0, mentions: 0 })
+    expect(due(timeline)).toEqual([])
+  })
+
+  it("stops growing when the reader is scrolled up and the room is busy", () => {
+    const log = history(limits.chunk * limits.chunks)
+    let timeline = createTimeline(log.length, null)
+    timeline = run(timeline, { type: "requested", slot: "window" }, {
+      type: "page",
+      fetch: { slot: "window", epoch: 1, cursor: { latest: true } },
+      page: { messages: log, hasOlder: false, hasNewer: false, head: log.length },
+    })
+    timeline = run(timeline, { type: "follow", following: false })
+    const shown = ids(timeline)
+    for (let id = log.length + 1; id <= log.length + 500; id++) {
+      timeline = run(timeline, { type: "live", message: message(id) })
+    }
+    expect(ids(timeline)).toEqual(shown)
+    expect(timeline.unseen.count).toBe(500)
+    if (timeline.edge.kind !== "detached") {
+      throw new Error("expected a detached window")
+    }
+    expect(timeline.edge.tail.length).toBe(limits.tail)
+    expect(timeline.edge.floor).toBe(log.length + 500 - limits.tail)
+  })
+
+  it("does not poll for newer pages without a live stream to attach to", () => {
+    const log = history(150)
+    const timeline = settle(createTimeline(null, null), log, 150)
+    expect(timeline.status).toBe("ready")
+    expect(timeline.edge.kind).toBe("detached")
+    expect(due(run(timeline, { type: "near", edge: "newer", near: true }))).toEqual([])
+    const live = settle(run(timeline, { type: "gap", head: 150 }), log, 150)
+    expect(live.edge.kind).toBe("attached")
+  })
+
+  it("stops asking after a failed page until someone retries", () => {
+    const log = history(400)
+    let timeline = run(opened(log, 400), { type: "near", edge: "older", near: true })
+    const [fetch] = due(timeline)
+    timeline = run(timeline, { type: "requested", slot: "older" }, { type: "pageFailed", fetch: fetch! })
+    expect(timeline.failed.older).toBe(true)
+    expect(due(timeline)).toEqual([])
+    expect(due(run(timeline, { type: "retry" })).map((entry) => entry.slot)).toEqual(["older"])
+  })
+
+  it("replaces an optimistic line with its echo and forgets confirmed lines after a gap", () => {
+    let timeline = opened(history(10), 10)
+    const pending = { tag: "tag-a", text: "hello", ts: 1, status: "sending", quote: "auto" } as const
+    timeline = run(timeline, { type: "queued", pending }, { type: "queued", pending: { ...pending, tag: "tag-b" } })
+    timeline = run(timeline, { type: "live", message: message(11, { self: true, clientTag: "tag-a#2" }) })
+    expect(timeline.pending.map((entry) => entry.tag)).toEqual(["tag-b"])
+    timeline = run(timeline, { type: "sendSettled", tag: "tag-b", status: "sent" }, { type: "gap", head: 12 })
+    expect(timeline.pending).toEqual([])
+  })
+})
+
+function generator(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+type Flight = { fetch: Fetch; log: Message[]; head: number }
+
+describe("timeline window under random interleaving", () => {
+  it.each(Array.from({ length: 40 }, (_, index) => index + 1))("never shows a gap, a duplicate or an unbounded window (seed %i)", (seed) => {
+    const random = generator(seed)
+    const pick = (bound: number) => Math.floor(random() * bound)
+    const log: Message[] = []
+    let head = 0
+    let covered: number | null = null
+    let lastLive = 0
+    const commit = (count: number) => {
+      for (let index = 0; index < count; index++) {
+        head += 1 + pick(3)
+        log.push(message(head, { self: pick(9) === 0, highlight: pick(11) === 0 }))
+      }
+    }
+    commit(200 + pick(1500))
+    let delivered = log.length
+
+    let timeline = createTimeline(covered, null)
+    let flights: Flight[] = []
+
+    const check = () => {
+      const shown = ids(timeline)
+      const first = shown[0]
+      if (first !== undefined) {
+        const start = log.findIndex((entry) => entry.id === first)
+        expect(start).toBeGreaterThanOrEqual(0)
+        expect(shown).toEqual(log.slice(start, start + shown.length).map((entry) => entry.id))
+      }
+      expect(timeline.chunks.length).toBeLessThanOrEqual(limits.chunks)
+      expect(new Set(timeline.chunks.map((chunk) => chunk.key)).size).toBe(timeline.chunks.length)
+      expect(timeline.chunks.every((chunk) => chunk.messages.length > 0 && chunk.messages.length <= limits.chunk)).toBe(true)
+      const newest = newestId(timeline) ?? 0
+      if (timeline.edge.kind === "attached") {
+        expect(newest).toBeGreaterThanOrEqual(lastLive)
+        return
+      }
+      const { floor, tail } = timeline.edge
+      if (floor === null) {
+        expect(tail).toEqual([])
+        return
+      }
+      const lastTail = tail.at(-1)?.id ?? floor
+      expect(tail.map((entry) => entry.id)).toEqual(log.filter((entry) => entry.id > floor && entry.id <= lastTail).map((entry) => entry.id))
+      expect(tail.length).toBeLessThanOrEqual(limits.tail)
+      if (lastLive > floor) {
+        expect(lastTail).toBeGreaterThanOrEqual(lastLive)
+      }
+    }
+
+    const issue = () => {
+      for (const fetch of due(timeline)) {
+        timeline = reduce(timeline, { type: "requested", slot: fetch.slot })
+        flights.push({ fetch, log: [...log], head })
+      }
+    }
+
+    for (let step = 0; step < 600; step++) {
+      const roll = pick(100)
+      if (roll < 22) {
+        commit(1 + pick(4))
+      } else if (roll < 50) {
+        if (covered !== null && delivered < log.length) {
+          const next = log[delivered]
+          delivered++
+          if (next !== undefined && next.id > covered) {
+            lastLive = next.id
+            timeline = reduce(timeline, { type: "live", message: next })
+          }
+        }
+      } else if (roll < 72) {
+        const index = pick(flights.length)
+        const flight = flights[index]
+        if (flight !== undefined) {
+          flights = flights.filter((_, position) => position !== index)
+          const event: TimelineEvent = pick(12) === 0
+            ? { type: "pageFailed", fetch: flight.fetch }
+            : { type: "page", fetch: flight.fetch, page: pageFor(flight.log, flight.fetch.cursor, flight.head) }
+          timeline = reduce(timeline, event)
+        }
+      } else if (roll < 76) {
+        covered = head
+        delivered = log.length
+        timeline = reduce(timeline, { type: "gap", head })
+      } else if (roll < 82) {
+        timeline = reduce(timeline, { type: "follow", following: pick(2) === 0 })
+      } else if (roll < 90) {
+        timeline = reduce(timeline, { type: "near", edge: pick(2) === 0 ? "older" : "newer", near: pick(3) !== 0 })
+      } else if (roll < 94) {
+        const target = log[pick(log.length)]
+        if (target !== undefined) {
+          timeline = reduce(timeline, { type: "jump", id: target.id })
+        }
+      } else if (roll < 97) {
+        timeline = reduce(timeline, { type: "latest" })
+      } else {
+        timeline = reduce(timeline, { type: "retry" })
+      }
+      issue()
+      check()
+    }
+
+    for (const flight of flights) {
+      timeline = reduce(timeline, { type: "page", fetch: flight.fetch, page: pageFor(flight.log, flight.fetch.cursor, flight.head) })
+      check()
+    }
+    timeline = run(timeline, { type: "gap", head }, { type: "retry" }, { type: "near", edge: "older", near: false }, { type: "latest" })
+    timeline = settle(timeline, log, head)
+    expect(timeline.status).toBe("ready")
+    expect(timeline.edge.kind).toBe("attached")
+    expect(newestId(timeline)).toBe(log.at(-1)?.id)
+    check()
+  })
+})

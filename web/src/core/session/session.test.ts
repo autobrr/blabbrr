@@ -1,0 +1,720 @@
+import { describe, expect, it } from "vitest"
+
+import { defaultPreferences, type Buffer, type Message, type NetworkStatus, type Page, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot } from "@/protocol"
+
+import { messagesOf } from "../timeline"
+import { ApiError, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
+import { createSession, type Session, type SessionOptions } from "./session"
+
+function message(id: number, extra: Partial<Message> = {}): Message {
+  return { id, buffer: 1, ts: id * 1000, kind: "message", nick: "zeph", text: `line ${id}`, self: false, highlight: false, ...extra }
+}
+
+function buffer(id: number, extra: Partial<Buffer> = {}): Buffer {
+  return { id, network: 1, name: `#room${id}`, kind: "channel", muted: false, closed: false, readUpTo: 0, newest: 0, unread: 0, mentions: 0, ...extra }
+}
+
+const network: NetworkStatus = { id: 1, name: "Simnet", phase: "ready", nick: "silt", muted: false, revision: 5 }
+
+type Deferred<T> = { resolve(value: T): void; reject(error: unknown): void }
+
+type Rig = {
+  session: Session
+  emit(event: StreamEvent): void
+  link(status: "connecting" | "live" | "reconnecting"): void
+  sends: Array<{ buffer: number; body: SendBody } & Deferred<SendResult>>
+  reads: Array<{ buffer: number; upTo: number }>
+  adds: Array<Deferred<NetworkStatus>>
+  mutes: Array<{ target: string; muted: boolean } & Deferred<unknown>>
+  choices: Array<{ buffer: number; choice: PreviewChoice } & Deferred<unknown>>
+  orders: Array<{ order: readonly number[] } & Deferred<number[]>>
+  settings: Array<{ change: PreferencesChange } & Deferred<Preferences>>
+  timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
+  probes: { count: number }
+  log: Message[]
+  flush(): Promise<void>
+  runTimers(): void
+}
+
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}): Rig {
+  let handlers: StreamHandlers | null = null
+  const sends: Rig["sends"] = []
+  const reads: Rig["reads"] = []
+  const adds: Rig["adds"] = []
+  const mutes: Rig["mutes"] = []
+  const choices: Rig["choices"] = []
+  const orders: Rig["orders"] = []
+  const settings: Rig["settings"] = []
+  const timers: Rig["timers"] = []
+  const probes = { count: 0 }
+  const page = (cursorBuffer: number): Page => ({
+    messages: log.filter((entry) => entry.buffer === cursorBuffer).slice(-100),
+    hasOlder: false,
+    hasNewer: false,
+    head: log.at(-1)?.id ?? 0,
+  })
+  const api: SessionOptions["api"] = {
+    me: () => Promise.resolve({ username: "silt" }),
+    setupState: () => Promise.resolve({ setupRequired: false }),
+    setUp: (credentials) => Promise.resolve({ username: credentials.username }),
+    signIn: (signIn) => Promise.resolve({ username: signIn.username }),
+    signOut: () => Promise.resolve(undefined),
+    changePassword: () => Promise.resolve({ username: "silt" }),
+    page: (target) => Promise.resolve(page(target)),
+    send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
+    markRead: (target, upTo) => {
+      reads.push({ buffer: target, upTo })
+      return Promise.resolve({ buffer: target, readUpTo: upTo, unread: 0, mentions: 0 })
+    },
+    addNetwork: () => new Promise<NetworkStatus>((resolve, reject) => adds.push({ resolve, reject })),
+    muteBuffer: (target, muted) => new Promise((resolve, reject) => mutes.push({ target: `buffer ${target}`, muted, resolve: () => resolve(buffer(target, { muted })), reject })),
+    choosePreviews: (target, choice) => new Promise((resolve, reject) => choices.push({ buffer: target, choice, resolve: () => resolve(buffer(target, { previews: choice })), reject })),
+    muteNetwork: (target, muted) =>
+      new Promise((resolve, reject) => mutes.push({ target: `network ${target}`, muted, resolve: () => resolve({ network: { ...network, muted }, buffers: [] }), reject })),
+    editNetwork: (target, edit) => Promise.resolve({ ...network, id: target, nick: edit.nick, phase: "connecting", revision: network.revision + 1 }),
+    setConnected: (target, connected) => Promise.resolve({ ...network, id: target, phase: connected ? "connecting" : "stopped", revision: network.revision + 1 }),
+    orderNetworks: (order) => new Promise<number[]>((resolve, reject) => orders.push({ order, resolve, reject })),
+    removeNetwork: () => Promise.resolve(undefined),
+    setRelay: () => Promise.resolve(undefined),
+    moderate: () => Promise.resolve({ confirmed: true }),
+    importSoju: (_login, names) => Promise.resolve(names.map((name, index) => ({ ...network, id: 100 + index, name, phase: "connecting" as const }))),
+    saveMentionWords: (words) => Promise.resolve([...words]),
+    changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
+    ...accounts,
+  }
+  let tags = 0
+  const session = createSession({
+    api,
+    openStream: (given) => {
+      handlers = given
+      return {
+        close: () => {
+          handlers = null
+        },
+        probe: () => {
+          probes.count++
+        },
+      }
+    },
+    newTag: () => `tag-${++tags}`,
+    now: () => 42,
+    later: (run, delayMs) => {
+      const timer = { run, delayMs, cancelled: false }
+      timers.push(timer)
+      return () => {
+        timer.cancelled = true
+      }
+    },
+  })
+  const flush = async () => {
+    for (let turn = 0; turn < 10; turn++) {
+      await Promise.resolve()
+    }
+  }
+  return {
+    session,
+    emit: (event) => handlers?.onEvent(event),
+    link: (status) => handlers?.onStatus(status),
+    sends,
+    reads,
+    adds,
+    mutes,
+    choices,
+    orders,
+    settings,
+    timers,
+    probes,
+    log,
+    flush,
+    runTimers: () => {
+      for (const timer of timers.splice(0)) {
+        if (!timer.cancelled) {
+          timer.run()
+        }
+      }
+    },
+  }
+}
+
+async function started(log: Message[], snapshot: Partial<Snapshot> = {}): Promise<Rig> {
+  const built = rig(log)
+  built.session.start()
+  await built.flush()
+  built.link("live")
+  built.emit({
+    type: "snapshot",
+    resumed: false,
+    snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: log.at(-1)?.id ?? 0, preferences: defaultPreferences, ...snapshot },
+  })
+  await built.flush()
+  return built
+}
+
+function shown(built: Rig, target = 1): number[] {
+  const timeline = built.session.getState().timelines.get(target)
+  return timeline === undefined ? [] : messagesOf(timeline).map((entry) => entry.id)
+}
+
+describe("session", () => {
+  it("tells the page once about a burst of lines from the stream, and has them all in its state at once", async () => {
+    const built = await started([message(1)])
+    built.runTimers()
+    await built.flush()
+    let told = 0
+    built.session.subscribe(() => {
+      told++
+    })
+    for (let id = 2; id <= 501; id++) {
+      built.emit({ type: "message", message: message(id) })
+    }
+    expect(shown(built).at(-1)).toBe(501)
+    expect(told).toBe(0)
+    const notices = built.timers.filter((timer) => timer.delayMs < 50)
+    expect(notices.map((timer) => timer.cancelled)).toEqual([false])
+    notices[0]?.run()
+    expect(told).toBe(1)
+  })
+
+  it("tells the page at once about what the user does, also in the middle of a burst", async () => {
+    const built = await started([message(1)])
+    built.runTimers()
+    await built.flush()
+    let told = 0
+    built.session.subscribe(() => {
+      told++
+    })
+    built.emit({ type: "message", message: message(2) })
+    expect(told).toBe(0)
+    built.session.follow(1, false)
+    expect(told).toBe(1)
+    built.runTimers()
+    expect(told).toBe(1)
+    built.emit({ type: "message", message: message(3) })
+    built.runTimers()
+    expect(told).toBe(2)
+  })
+
+  it("relabels the lines it shows when the server finds that their nick relays others, and leaves the rest alone", async () => {
+    const built = await started([message(1, { nick: "Bridge", text: "[ivy] hi" }), message(2), message(3, { nick: "Bridge", text: "[oak] yo" })])
+    const before = built.session.getState().timelines.get(1)
+    built.emit({
+      type: "revised",
+      buffer: 1,
+      messages: [message(1, { nick: "ivy", via: "Bridge", text: "hi" }), message(3, { nick: "oak", via: "Bridge", text: "yo" }), message(99, { nick: "elm", via: "Bridge" })],
+    })
+    built.runTimers()
+    const after = built.session.getState().timelines.get(1)
+    const lines = after === undefined ? [] : messagesOf(after).map((entry) => `${entry.id} ${entry.nick}/${entry.via ?? ""}: ${entry.text}`)
+    expect(lines).toEqual(["1 ivy/Bridge: hi", "2 zeph/: line 2", "3 oak/Bridge: yo"])
+    expect(after?.epoch).toBe(before?.epoch)
+    built.emit({ type: "revised", buffer: 1, messages: [message(99, { nick: "elm", via: "Bridge" })] })
+    built.runTimers()
+    expect(built.session.getState().timelines.get(1)).toBe(after)
+  })
+
+  it("opens the first channel and shows its newest page after the first snapshot", async () => {
+    const built = await started([message(1), message(2), message(3, { buffer: 2 })])
+    expect(built.session.getState().active).toBe(1)
+    expect(shown(built)).toEqual([1, 2])
+    expect(built.session.getState().timelines.get(1)?.edge.kind).toBe("attached")
+  })
+
+  it("shows a sent line at once and swaps it for the echo from the stream", async () => {
+    const built = await started([message(1)])
+    built.session.send(1, { text: "  hello there  ", quote: "auto", replyTo: message(1) })
+    const pending = built.session.getState().timelines.get(1)?.pending
+    expect(pending).toEqual([{ tag: "tag-1", text: "hello there", ts: 42, status: "sending", quote: "auto", reply: { to: 1, nick: "zeph", snippet: "line 1" }, error: undefined }])
+    expect(built.sends[0]?.body).toEqual({ text: "hello there", clientTag: "tag-1", replyTo: 1, quote: "auto" })
+    const echo = message(2, { self: true, clientTag: "tag-1", nick: "silt" })
+    built.emit({ type: "message", message: echo })
+    built.sends[0]?.resolve({ messages: [echo], partial: false })
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+    expect(shown(built)).toEqual([1, 2])
+    expect(built.session.getState().buffers.find((entry) => entry.id === 1)?.unread).toBe(0)
+  })
+
+  it("sends nothing for a blank draft", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "   ", quote: "auto" })
+    expect(built.sends).toEqual([])
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+  })
+
+  it("holds a line while the server is unreachable and sends it again with the same tag when the link returns", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "hold on", quote: "never" })
+    built.sends[0]?.reject(new ApiError("offline", "The server cannot be reached."))
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "waiting", error: "The server cannot be reached." })
+    expect(built.probes.count).toBe(1)
+    built.link("reconnecting")
+    built.link("live")
+    expect(built.sends).toHaveLength(2)
+    expect(built.sends[1]?.body.clientTag).toBe("tag-1")
+    expect(built.timers.filter((timer) => timer.delayMs === 1500 && !timer.cancelled)).toEqual([])
+    expect(built.session.getState().timelines.get(1)?.pending[0]?.status).toBe("sending")
+  })
+
+  it("gives up after a bounded number of attempts", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "anyone", quote: "never" })
+    for (let attempt = 0; attempt < 6; attempt++) {
+      built.sends[attempt]?.reject(new ApiError("timeout", "The server took too long to answer."))
+      await built.flush()
+      built.runTimers()
+    }
+    expect(built.sends).toHaveLength(6)
+    expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "failed", error: "The server took too long to answer." })
+  })
+
+  it("marks a rejected line as failed with the server's reason and keeps it until discarded", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "/whois zeph", quote: "auto" })
+    built.sends[0]?.reject(new ApiError("rejected", "that command is not supported yet", 400))
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "failed", error: "that command is not supported yet" })
+    expect(built.timers.filter((timer) => timer.delayMs >= 1500)).toEqual([])
+    built.session.discard(1, "tag-1")
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+  })
+
+  it("counts unread lines in other rooms and not in the room being read", async () => {
+    const built = await started([])
+    built.emit({ type: "message", message: message(5, { buffer: 2, highlight: true }) })
+    built.emit({ type: "message", message: message(6, { buffer: 2, kind: "join" }) })
+    built.emit({ type: "message", message: message(7, { buffer: 2, self: true }) })
+    built.emit({ type: "message", message: message(8) })
+    const [reading, other] = built.session.getState().buffers
+    expect(other).toMatchObject({ id: 2, unread: 1, mentions: 1, newest: 7 })
+    expect(reading).toMatchObject({ id: 1, unread: 0, readUpTo: 8, newest: 8 })
+    built.runTimers()
+    await built.flush()
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 8 }])
+  })
+
+  it("does not count replayed lines twice after a resumed connection", async () => {
+    const built = await started([])
+    built.emit({ type: "message", message: message(5, { buffer: 2 }) })
+    built.link("reconnecting")
+    built.link("live")
+    built.emit({
+      type: "snapshot",
+      resumed: true,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2, { unread: 3, newest: 7 })], head: 7, preferences: defaultPreferences },
+    })
+    built.emit({ type: "message", message: message(6, { buffer: 2 }) })
+    built.emit({ type: "message", message: message(7, { buffer: 2 }) })
+    built.emit({ type: "message", message: message(8, { buffer: 2 }) })
+    expect(built.session.getState().buffers.find((entry) => entry.id === 2)).toMatchObject({ unread: 4, newest: 8 })
+  })
+
+  it("stops marking lines as read when nobody is looking", async () => {
+    const built = await started([])
+    built.session.attend(false)
+    built.emit({ type: "message", message: message(5) })
+    expect(built.session.getState().buffers[0]).toMatchObject({ unread: 1, readUpTo: 0 })
+    built.session.attend(true)
+    expect(built.session.getState().buffers[0]).toMatchObject({ unread: 0, readUpTo: 5 })
+  })
+
+  it("never moves the read marker back for a late answer", async () => {
+    const built = await started([])
+    built.emit({ type: "message", message: message(5) })
+    built.emit({ type: "read", state: { buffer: 1, readUpTo: 3, unread: 2, mentions: 1 } })
+    expect(built.session.getState().buffers[0]).toMatchObject({ readUpTo: 5, unread: 0, mentions: 0 })
+    built.emit({ type: "read", state: { buffer: 1, readUpTo: 9, unread: 1, mentions: 0 } })
+    expect(built.session.getState().buffers[0]).toMatchObject({ readUpTo: 9, unread: 1 })
+  })
+
+  it("ignores a network status that is older than the one it has", async () => {
+    const built = await started([])
+    built.emit({ type: "network", status: { ...network, phase: "waiting", revision: 4 } })
+    expect(built.session.getState().networks[0]?.phase).toBe("ready")
+    built.emit({ type: "network", status: { ...network, phase: "waiting", revision: 6 } })
+    expect(built.session.getState().networks[0]?.phase).toBe("waiting")
+  })
+
+  it("does not let the slow answer to adding a network put its state back", async () => {
+    const built = await started([])
+    const fresh: NetworkStatus = { id: 2, name: "irc.example.invalid", phase: "connecting", nick: "silt", muted: false, revision: 0 }
+    const setup = { preset: "custom", values: { nick: "silt" }, channels: [], joinAnnounce: false, address: "irc.example.invalid:6697", tls: true }
+    const adding = built.session.addNetwork(setup)
+    built.emit({ type: "network", status: { ...fresh, phase: "ready", revision: 3 } })
+    built.adds[0]?.resolve(fresh)
+    await adding
+    expect(built.session.getState().networks.find((entry) => entry.id === 2)?.phase).toBe("ready")
+  })
+
+  it("shows a network as soon as the server has taken it, before the stream says anything", async () => {
+    const built = await started([])
+    const fresh: NetworkStatus = { id: 2, name: "irc.example.invalid", phase: "connecting", nick: "silt", muted: false, revision: 0 }
+    const adding = built.session.addNetwork({ preset: "custom", values: { nick: "silt" }, channels: [], joinAnnounce: false, address: "irc.example.invalid:6697", tls: true })
+    built.adds[0]?.resolve(fresh)
+    await adding
+    expect(built.session.getState().networks.map((entry) => `${entry.name} ${entry.phase}`)).toEqual(["Simnet ready", "irc.example.invalid connecting"])
+  })
+
+  it("reloads the room being followed after the stream lost its place", async () => {
+    const built = await started([message(1)])
+    built.log.push(message(2), message(3))
+    built.emit({ type: "reset", head: 3 })
+    await built.flush()
+    expect(shown(built)).toEqual([1, 2, 3])
+    expect(built.session.getState().timelines.get(1)?.edge.kind).toBe("attached")
+  })
+
+  it("keeps at most six rooms loaded and never drops the open one", async () => {
+    const rooms = Array.from({ length: 9 }, (_, index) => buffer(index + 1))
+    const built = await started([], { buffers: rooms })
+    for (const room of rooms) {
+      built.session.warm(room.id)
+    }
+    await built.flush()
+    const loaded = [...built.session.getState().timelines.keys()]
+    expect(loaded).toHaveLength(6)
+    expect(loaded).toContain(1)
+    expect(loaded).toContain(9)
+  })
+
+  it("switches to a channel joined from the server buffer, whether the answer or the stream comes first", async () => {
+    const home = buffer(5, { kind: "server", name: "Simnet" })
+    const answerFirst = await started([], { buffers: [buffer(1), home] })
+    answerFirst.session.open(5)
+    const joining = answerFirst.session.command(5, " /join #help ")
+    expect(answerFirst.sends[0]?.body).toEqual({ text: "/join #help", clientTag: "tag-1" })
+    answerFirst.sends[0]?.resolve({ messages: [], partial: false, opened: 9 })
+    await joining
+    expect(answerFirst.session.getState().active).toBe(5)
+    answerFirst.emit({ type: "buffer", buffer: buffer(9, { name: "#help" }) })
+    expect(answerFirst.session.getState().active).toBe(9)
+    answerFirst.emit({ type: "buffer", buffer: buffer(9, { name: "#help", unread: 1 }) })
+    answerFirst.session.open(5)
+    answerFirst.emit({ type: "buffer", buffer: buffer(9, { name: "#help", unread: 2 }) })
+    expect(answerFirst.session.getState().active).toBe(5)
+
+    const streamFirst = await started([], { buffers: [buffer(1), home] })
+    streamFirst.session.open(5)
+    const again = streamFirst.session.command(5, "/join #help")
+    streamFirst.emit({ type: "buffer", buffer: buffer(9, { name: "#help" }) })
+    expect(streamFirst.session.getState().active).toBe(5)
+    streamFirst.sends[0]?.resolve({ messages: [], partial: false, opened: 9 })
+    await again
+    expect(streamFirst.session.getState().active).toBe(9)
+  })
+
+  it("hands back the server's reason when a command is refused, and shows nothing as pending", async () => {
+    const built = await started([], { buffers: [buffer(1), buffer(5, { kind: "server", name: "Simnet" })] })
+    const refusedCommand = built.session.command(5, "hello")
+    built.sends[0]?.reject(new ApiError("rejected", "the server buffer takes commands, such as /msg NickServ help or /join #channel", 400))
+    await expect(refusedCommand).rejects.toThrow("the server buffer takes commands")
+    expect(built.session.getState().timelines.get(5)?.pending ?? []).toEqual([])
+    await built.session.command(5, "   ")
+    expect(built.sends).toHaveLength(1)
+  })
+
+  it("leaves a parted channel for the server buffer, but keeps a closed channel open when the user went there", async () => {
+    const built = await started([], { buffers: [buffer(1), buffer(5, { kind: "server", name: "Simnet" })] })
+    expect(built.session.getState().active).toBe(1)
+    built.emit({ type: "buffer", buffer: buffer(1, { closed: true }) })
+    expect(built.session.getState().active).toBe(5)
+    built.session.open(1)
+    built.emit({ type: "buffer", buffer: buffer(1, { closed: true, unread: 1 }) })
+    expect(built.session.getState().active).toBe(1)
+  })
+
+  it("does not start in a channel the user left", async () => {
+    const built = await started([], { buffers: [buffer(1, { closed: true }), buffer(2)] })
+    expect(built.session.getState().active).toBe(2)
+  })
+
+  it("forgets a removed network and its rooms, and opens a room on another network", async () => {
+    const other: NetworkStatus = { ...network, id: 2, name: "Other" }
+    const built = await started([message(1)], { networks: [network, other], buffers: [buffer(1), buffer(2), buffer(3, { network: 2 })] })
+    built.session.send(1, { text: "never sent", quote: "auto" })
+    built.sends[0]?.reject(new ApiError("offline", "The server cannot be reached."))
+    await built.flush()
+    await built.session.removeNetwork(1)
+    const state = built.session.getState()
+    expect(state.networks.map((entry) => entry.id)).toEqual([2])
+    expect(state.buffers.map((entry) => entry.id)).toEqual([3])
+    expect([...state.timelines.keys()]).toEqual([3])
+    expect(state.active).toBe(3)
+    built.runTimers()
+    await built.flush()
+    expect(built.sends).toHaveLength(1)
+    built.emit({ type: "networkRemoved", network: 1 })
+    expect(built.session.getState().active).toBe(3)
+  })
+
+  it("shows the network the stream says was removed as gone, with nothing open when it was the last", async () => {
+    const built = await started([])
+    built.emit({ type: "networkRemoved", network: 1 })
+    expect(built.session.getState()).toMatchObject({ networks: [], buffers: [], active: null })
+  })
+
+  it("shows a disconnected network as stopped and an edited one under its new nick", async () => {
+    const built = await started([])
+    await built.session.setConnected(1, false)
+    expect(built.session.getState().networks[0]?.phase).toBe("stopped")
+    await built.session.editNetwork(1, { address: "irc.example.invalid:6697", tls: true, nick: "renamed", account: "", inviteCommands: [], website: "" })
+    expect(built.session.getState().networks[0]?.nick).toBe("renamed")
+  })
+
+  it("shows the networks imported from soju at once, and says how many came in", async () => {
+    const built = await started([])
+    const count = await built.session.importSoju({ address: "soju.example.invalid:6697", tls: true, username: "silt", password: "x" }, ["Libera", "BTN"])
+    expect(count).toBe(2)
+    expect(built.session.getState().networks.map((entry) => entry.name)).toEqual(expect.arrayContaining(["Libera", "BTN"]))
+  })
+
+  it("shows a settings change at once, sends one at a time, and ends on what the server saved", async () => {
+    const built = await started([], { preferences: { revision: 3, statusMessages: "each", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] } })
+    expect(built.session.getState().preferences).toEqual({
+      revision: 3,
+      statusMessages: "each",
+      networkClick: "messages",
+      networkIcons: true,
+      gatherMuted: true,
+      linkPreviews: false,
+      neverPreview: [],
+    })
+
+    built.session.changePreferences({ statusMessages: "hidden" })
+    built.session.changePreferences({ statusMessages: "grouped" })
+    expect(built.session.getState().preferences.statusMessages).toBe("grouped")
+    expect(built.settings.map((sent) => sent.change)).toEqual([{ statusMessages: "hidden" }])
+
+    built.settings[0]?.resolve({ revision: 4, statusMessages: "hidden", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] })
+    await built.flush()
+    expect(built.settings.map((sent) => sent.change)).toEqual([{ statusMessages: "hidden" }, { statusMessages: "grouped" }])
+    built.emit({ type: "preferences", preferences: { revision: 5, statusMessages: "grouped", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] } })
+    built.settings[1]?.resolve({ revision: 5, statusMessages: "grouped", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({
+      preferences: { revision: 5, statusMessages: "grouped", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] },
+      preferencesProblem: null,
+    })
+  })
+
+  it("mutes a channel at once and takes it back with a reason when the server did not save it", async () => {
+    const built = await started([], { buffers: [buffer(1, { unread: 3 }), buffer(2)] })
+    const muted = () => built.session.getState().buffers.map((entry) => `${entry.name} ${entry.muted}`)
+    built.session.mute({ buffer: 1 }, true)
+    expect(muted()).toEqual(["#room1 true", "#room2 false"])
+    built.emit({ type: "read", state: { buffer: 1, readUpTo: 0, unread: 4, mentions: 0 } })
+    built.mutes[0]?.reject(new ApiError("offline", "no route"))
+    await built.flush()
+    expect(muted()).toEqual(["#room1 false", "#room2 false"])
+    expect(built.session.getState().buffers[0]?.unread).toBe(4)
+    expect(built.session.getState().notice).toBe("#room1 was not muted. Check the connection and try again.")
+  })
+
+  it("shows a chat's link preview choice at once and takes it back with a reason when the server did not save it", async () => {
+    const built = await started([], { buffers: [buffer(1), buffer(2, { previews: "on" })] })
+    const choices = () => built.session.getState().buffers.map((entry) => `${entry.name} ${entry.previews ?? "usual"}`)
+    built.session.choosePreviews(1, "off")
+    built.session.choosePreviews(2, "on")
+    expect(choices()).toEqual(["#room1 off", "#room2 on"])
+    expect(built.choices.map((entry) => entry.buffer)).toEqual([1])
+    built.session.choosePreviews(2, undefined)
+    built.choices[0]?.reject(new ApiError("offline", "no route"))
+    built.choices[1]?.resolve(undefined)
+    await built.flush()
+    expect(choices()).toEqual(["#room1 usual", "#room2 usual"])
+    expect(built.session.getState().notice).toBe("Link previews in #room1 did not change. Check the connection and try again.")
+  })
+
+  it("keeps the newer preview choice when an older one fails after it", async () => {
+    const built = await started([], { buffers: [buffer(1)] })
+    built.session.choosePreviews(1, "on")
+    built.session.choosePreviews(1, "off")
+    built.choices[0]?.reject(new ApiError("timeout", "slow"))
+    built.choices[1]?.resolve(undefined)
+    await built.flush()
+    expect(built.session.getState().buffers[0]?.previews).toBe("off")
+    expect(built.session.getState().notice).toBeNull()
+  })
+
+  it("keeps the newer choice when an older mute fails after it", async () => {
+    const built = await started([])
+    built.session.mute({ buffer: 2 }, true)
+    built.session.mute({ buffer: 2 }, false)
+    built.mutes[0]?.reject(new ApiError("timeout", "slow"))
+    built.mutes[1]?.resolve(undefined)
+    await built.flush()
+    expect(built.session.getState().buffers.find((entry) => entry.id === 2)?.muted).toBe(false)
+    expect(built.session.getState().notice).toBeNull()
+  })
+
+  it("mutes every room of a muted network at once, and leaves unmuting them to the server", async () => {
+    const built = await started([], { buffers: [buffer(1, { muted: true }), buffer(2), buffer(3, { network: 2 })] })
+    const muted = () => built.session.getState().buffers.map((entry) => `${entry.name} ${entry.muted}`)
+    built.session.mute({ network: 1 }, true)
+    expect(built.session.getState().networks[0]?.muted).toBe(true)
+    expect(muted()).toEqual(["#room1 true", "#room2 true", "#room3 false"])
+    built.mutes[0]?.reject(new ApiError("offline", "no route"))
+    await built.flush()
+    expect(built.session.getState().networks[0]?.muted).toBe(false)
+    expect(muted()).toEqual(["#room1 true", "#room2 false", "#room3 false"])
+    expect(built.session.getState().notice).toBe("Simnet was not muted. Check the connection and try again.")
+
+    built.emit({ type: "network", status: { ...network, muted: true, revision: 6 } })
+    built.session.mute({ network: 1 }, false)
+    expect(built.session.getState().networks[0]?.muted).toBe(false)
+    expect(muted()).toEqual(["#room1 true", "#room2 false", "#room3 false"])
+  })
+
+  it("marks a room as read from its menu without opening it", async () => {
+    const built = await started([], { buffers: [buffer(1), buffer(2, { newest: 9, unread: 4, mentions: 1 })] })
+    built.session.markRead(2)
+    expect(built.session.getState().buffers[1]).toMatchObject({ readUpTo: 9, unread: 0, mentions: 0 })
+    built.runTimers()
+    await built.flush()
+    expect(built.reads).toEqual([{ buffer: 2, upTo: 9 }])
+  })
+
+  it("takes back a settings change the server did not save, and follows changes made elsewhere", async () => {
+    const built = await started([])
+    built.session.changePreferences({ statusMessages: "hidden" })
+    built.settings[0]?.reject(new ApiError("offline", "no route"))
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ preferences: defaultPreferences, preferencesProblem: "That setting was not saved. Check the connection and try again." })
+
+    built.session.changePreferences({ statusMessages: "each" })
+    built.settings[1]?.reject(new ApiError("rejected", "statusMessages must be grouped, each or hidden", 400))
+    await built.flush()
+    expect(built.session.getState().preferencesProblem).toBe("statusMessages must be grouped, each or hidden")
+
+    built.emit({ type: "preferences", preferences: { revision: 9, statusMessages: "hidden", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] } })
+    expect(built.session.getState().preferences).toEqual({
+      revision: 9,
+      statusMessages: "hidden",
+      networkClick: "messages",
+      networkIcons: true,
+      gatherMuted: true,
+      linkPreviews: false,
+      neverPreview: [],
+    })
+  })
+})
+
+describe("signing in", () => {
+  const signedOut = () => Promise.reject(new ApiError("unauthorized", "sign in first", 401))
+
+  it("asks for the account on a new server, and opens the chat as soon as it is made", async () => {
+    const built = rig([], { me: signedOut, setupState: () => Promise.resolve({ setupRequired: true }) })
+    built.session.start()
+    await built.flush()
+    expect(built.session.getState().auth).toBe("setup")
+    await built.session.setUp({ username: "silt", password: "correct horse" })
+    expect(built.session.getState()).toMatchObject({ auth: "open", username: "silt" })
+    built.link("live")
+    expect(built.session.getState().link).toBe("live")
+  })
+
+  it("asks to sign in once the account exists, and opens with the name the server knows", async () => {
+    const built = rig([], { me: signedOut, signIn: () => Promise.resolve({ username: "Silt" }) })
+    built.session.start()
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+    await built.session.signIn({ username: "silt", password: "correct horse", rememberMe: true })
+    expect(built.session.getState()).toMatchObject({ auth: "open", username: "Silt" })
+  })
+
+  it("keeps the sign-in form when the password is wrong", async () => {
+    const built = rig([], { me: signedOut, signIn: () => Promise.reject(new ApiError("unauthorized", "wrong username or password", 401)) })
+    built.session.start()
+    await built.flush()
+    await expect(built.session.signIn({ username: "silt", password: "wrong", rememberMe: false })).rejects.toThrow("wrong username or password")
+    expect(built.session.getState().auth).toBe("locked")
+  })
+
+  it("says the server is unreachable when it cannot ask who is signed in", async () => {
+    for (const accounts of [
+      { me: () => Promise.reject(new ApiError("offline", "The server cannot be reached.")) },
+      { me: signedOut, setupState: () => Promise.reject(new ApiError("timeout", "slow")) },
+    ]) {
+      const built = rig([], accounts)
+      built.session.start()
+      await built.flush()
+      expect(built.session.getState().auth).toBe("unreachable")
+    }
+  })
+
+  it("goes back to the sign-in form when the stream returns after the sign-in ended elsewhere", async () => {
+    let signedIn = true
+    const built = rig([], { me: () => (signedIn ? Promise.resolve({ username: "silt" }) : signedOut()) })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    signedIn = false
+    built.link("reconnecting")
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle" })
+  })
+
+  it("closes the stream and shows the sign-in form after signing out", async () => {
+    const built = await started([message(1)])
+    await built.session.signOut()
+    expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle" })
+    built.link("live")
+    expect(built.session.getState().link).toBe("idle")
+  })
+
+  describe("network order", () => {
+    const three = [network, { ...network, id: 2, name: "Second" }, { ...network, id: 3, name: "Third" }]
+    const order = (built: Rig) => built.session.getState().networks.map((entry) => entry.id)
+
+    it("moves the networks at once, keeps what the server saved, and puts them back with a notice when the save fails", async () => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([3])
+      expect(order(built)).toEqual([3, 1, 2])
+      expect(built.orders.map((sent) => sent.order)).toEqual([[3, 1, 2]])
+      built.orders[0]?.resolve([3, 1, 2])
+      await built.flush()
+      expect(order(built)).toEqual([3, 1, 2])
+      built.session.orderNetworks([2, 3])
+      expect(order(built)).toEqual([2, 3, 1])
+      built.orders[1]?.reject(new ApiError("offline", "The server cannot be reached."))
+      await built.flush()
+      expect(order(built)).toEqual([3, 1, 2])
+      expect(built.session.getState().notice).toContain("was not saved")
+    })
+
+    it("sends nothing when the order stays the same", async () => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([1, 2])
+      built.session.orderNetworks([])
+      expect(built.orders).toHaveLength(0)
+      expect(order(built)).toEqual([1, 2, 3])
+    })
+
+    it("lets a late answer to an older move leave a newer move alone", async () => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([2])
+      built.session.orderNetworks([3])
+      expect(order(built)).toEqual([3, 2, 1])
+      built.orders[0]?.resolve([2, 1, 3])
+      await built.flush()
+      expect(order(built)).toEqual([3, 2, 1])
+      built.orders[1]?.reject(new ApiError("timeout", "The server took too long to answer."))
+      await built.flush()
+      expect(order(built)).toEqual([2, 1, 3])
+    })
+
+    it("takes an order from another device at once, but not while a move from this device is on its way", async () => {
+      const built = await started([], { networks: three })
+      built.emit({ type: "networksOrdered", networks: [2, 1, 3] })
+      await built.flush()
+      expect(order(built)).toEqual([2, 1, 3])
+      built.session.orderNetworks([3])
+      built.emit({ type: "networksOrdered", networks: [1, 3, 2] })
+      await built.flush()
+      expect(order(built)).toEqual([3, 2, 1])
+      built.orders[0]?.reject(new ApiError("offline", "The server cannot be reached."))
+      await built.flush()
+      expect(order(built)).toEqual([1, 3, 2])
+    })
+  })
+})

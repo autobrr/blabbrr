@@ -1,0 +1,156 @@
+package bouncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/replies"
+)
+
+type Sent struct {
+	Messages []domain.Message
+	Opened   domain.BufferID
+	Note     string
+}
+
+func (b *Bouncer) Send(ctx context.Context, request SendRequest) (Sent, error) {
+	if request.ClientTag == "" || len(request.ClientTag) > maxClientTagLength || strings.ContainsAny(request.ClientTag, "#*?[") {
+		return Sent{}, fmt.Errorf("%w: a send needs a client tag", ErrInvalid)
+	}
+	if strings.TrimSpace(request.Text) == "" || len(request.Text) > maxTextLength {
+		return Sent{}, fmt.Errorf("%w: the text is empty or too long", ErrInvalid)
+	}
+	flight := b.sends.DoChan(request.ClientTag, func() (any, error) {
+		sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+		defer cancel()
+		return b.send(sendCtx, request)
+	})
+	select {
+	case result := <-flight:
+		sent, _ := result.Val.(Sent)
+		return sent, result.Err
+	case <-ctx.Done():
+		return Sent{}, ctx.Err()
+	}
+}
+
+func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
+	if already, err := b.reader.ByClientTag(ctx, request.ClientTag); err != nil || len(already) > 0 {
+		return Sent{Messages: already}, err
+	}
+	buffer, err := b.reader.Buffer(ctx, request.Buffer)
+	if err != nil {
+		return Sent{}, err
+	}
+	parsed, err := parseCommand(request.Text, buffer)
+	if err != nil {
+		return Sent{}, err
+	}
+	switch parsed.kind {
+	case commandJoin:
+		opened, err := b.joinChannel(ctx, buffer.Network, parsed.target, parsed.key)
+		return Sent{Opened: opened}, err
+	case commandPart:
+		return Sent{}, b.partChannel(ctx, buffer.Network, parsed.target, parsed.text)
+	case commandModerate:
+		moderated, err := b.moderate(ctx, buffer.Network, parsed.target, parsed.action)
+		return Sent{Note: moderated.Note}, err
+	case commandQuote:
+		session, err := b.sessionOf(buffer.Network)
+		if err != nil {
+			return Sent{}, err
+		}
+		return Sent{}, b.offline(session.Quote(ctx, parsed.text))
+	case commandMessage:
+		messages, err := b.say(ctx, buffer.Network, parsed.target, parsed.text, ircconn.SayOptions{}, request.ClientTag, 0, withoutSecrets)
+		sent := Sent{Messages: messages}
+		if parsed.opens && len(messages) > 0 {
+			sent.Opened = messages[0].Buffer
+		}
+		return sent, err
+	case commandSay, commandAction:
+	}
+	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
+	text := parsed.text
+	if request.ReplyTo != 0 {
+		target, err := b.reader.Message(ctx, request.ReplyTo)
+		if err != nil {
+			return Sent{}, err
+		}
+		if target.Buffer != buffer.ID {
+			return Sent{}, fmt.Errorf("%w: the reply target is in another buffer", ErrInvalid)
+		}
+		plan, err := b.planReply(ctx, target, request.Quote)
+		if err != nil {
+			return Sent{}, err
+		}
+		text = replies.Compose(replies.Target{Nick: target.Nick, Text: target.Text}, plan.Quoted, text)
+		if options.ReplyMsgID, err = b.reader.MsgID(ctx, target.ID); err != nil {
+			return Sent{}, err
+		}
+	}
+	messages, err := b.say(ctx, buffer.Network, buffer.Name, text, options, request.ClientTag, request.ReplyTo, func(text string) string { return text })
+	return Sent{Messages: messages}, err
+}
+
+func (b *Bouncer) sessionOf(id domain.NetworkID) (*ircconn.Session, error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	running, known := b.networks[id]
+	if !known || running.session == nil {
+		return nil, ErrOffline
+	}
+	return running.session, nil
+}
+
+func (b *Bouncer) offline(err error) error {
+	switch {
+	case errors.Is(err, ircconn.ErrOffline):
+		return ErrOffline
+	case errors.Is(err, ircconn.ErrEmpty):
+		return fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
+	}
+	return err
+}
+
+func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text string, options ircconn.SayOptions, clientTag string, replyTo domain.MessageID, kept func(string) string) ([]domain.Message, error) {
+	session, err := b.sessionOf(id)
+	if err != nil {
+		return nil, err
+	}
+	lines, sayErr := session.Say(ctx, target, text, options)
+	if len(lines) == 0 {
+		return nil, b.offline(sayErr)
+	}
+	messages, err := perform(ctx, b, func(ctx context.Context) ([]domain.Message, error) {
+		stored := make([]domain.Message, 0, len(lines))
+		for index, line := range lines {
+			line.Text = kept(line.Text)
+			message, err := b.ingest(ctx, id, line, lineTag(clientTag, index), replyTo)
+			if err != nil {
+				return stored, err
+			}
+			stored = append(stored, message)
+		}
+		return stored, nil
+	})
+	if err != nil {
+		return messages, err
+	}
+	if sayErr != nil {
+		return messages, fmt.Errorf("%w: %w", ErrPartialSend, sayErr)
+	}
+	return messages, nil
+}
+
+func lineTag(clientTag string, index int) string {
+	if index == 0 {
+		return clientTag
+	}
+	return clientTag + "#" + strconv.Itoa(index+1)
+}

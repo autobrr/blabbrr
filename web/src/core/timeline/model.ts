@@ -1,0 +1,431 @@
+import { isConversational, type Message, type MessageId, type Page, type QuoteMode } from "@/protocol"
+
+export const limits = { chunk: 50, chunks: 16, page: 100, tail: 200, instantTail: 40 } as const
+
+export type Chunk = { readonly key: string; readonly messages: readonly Message[] }
+
+export type Edge = { readonly kind: "attached" } | { readonly kind: "detached"; readonly floor: MessageId | null; readonly tail: readonly Message[]; readonly behind: boolean }
+
+export type Load = { readonly kind: "latest" } | { readonly kind: "around"; readonly id: MessageId }
+
+export type Target = { readonly row: MessageId | "latest"; readonly serial: number }
+
+export type PendingStatus = "sending" | "waiting" | "sent" | "failed"
+
+export type PendingReply = { readonly to: MessageId; readonly nick: string; readonly snippet: string }
+
+export type Pending = {
+  readonly tag: string
+  readonly text: string
+  readonly ts: number
+  readonly status: PendingStatus
+  readonly quote: QuoteMode
+  readonly reply?: PendingReply
+  readonly error?: string
+}
+
+export type Slot = "window" | "older" | "newer"
+
+export type Cursor = { latest: true } | { around: MessageId } | { before: MessageId } | { after: MessageId }
+
+export type Fetch = { readonly slot: Slot; readonly epoch: number; readonly cursor: Cursor }
+
+type Flags = { readonly older: boolean; readonly newer: boolean }
+
+export type Timeline = {
+  readonly epoch: number
+  readonly status: "loading" | "ready" | "failed"
+  readonly load: Load
+  readonly chunks: readonly Chunk[]
+  readonly hasOlder: boolean
+  readonly edge: Edge
+  readonly following: boolean
+  readonly unseen: { readonly count: number; readonly mentions: number }
+  readonly want: Flags
+  readonly inflight: Flags & { readonly window: boolean }
+  readonly failed: Flags
+  readonly target: Target | null
+  readonly divider: MessageId | null
+  readonly pending: readonly Pending[]
+}
+
+export type TimelineEvent =
+  | { type: "near"; edge: "older" | "newer"; near: boolean }
+  | { type: "retry" }
+  | { type: "requested"; slot: Slot }
+  | { type: "page"; fetch: Fetch; page: Page }
+  | { type: "pageFailed"; fetch: Fetch }
+  | { type: "live"; message: Message }
+  | { type: "gap"; head: MessageId }
+  | { type: "revised"; messages: readonly Message[] }
+  | { type: "follow"; following: boolean }
+  | { type: "jump"; id: MessageId }
+  | { type: "latest" }
+  | { type: "divider"; at: MessageId | null }
+  | { type: "queued"; pending: Pending }
+  | { type: "sendSettled"; tag: string; status: Exclude<PendingStatus, "sending">; error?: string }
+  | { type: "resend"; tag: string }
+  | { type: "discard"; tag: string }
+
+const pageChunks = Math.ceil(limits.page / limits.chunk)
+const noFlags: Flags = { older: false, newer: false }
+const idle = { window: false, older: false, newer: false } as const
+const nothingUnseen = { count: 0, mentions: 0 } as const
+
+export function createTimeline(floor: MessageId | null, divider: MessageId | null): Timeline {
+  return {
+    epoch: 1,
+    status: "loading",
+    load: { kind: "latest" },
+    chunks: [],
+    hasOlder: false,
+    edge: { kind: "detached", floor, tail: [], behind: true },
+    following: true,
+    unseen: nothingUnseen,
+    want: noFlags,
+    inflight: idle,
+    failed: noFlags,
+    target: null,
+    divider,
+    pending: [],
+  }
+}
+
+export function oldestId(timeline: Timeline): MessageId | null {
+  return timeline.chunks[0]?.messages[0]?.id ?? null
+}
+
+export function newestId(timeline: Timeline): MessageId | null {
+  return timeline.chunks.at(-1)?.messages.at(-1)?.id ?? null
+}
+
+export function messagesOf(timeline: Timeline): Message[] {
+  return timeline.chunks.flatMap((chunk) => chunk.messages)
+}
+
+export function contains(timeline: Timeline, id: MessageId): boolean {
+  return timeline.chunks.some((chunk) => {
+    const first = chunk.messages[0]
+    const last = chunk.messages.at(-1)
+    if (first === undefined || last === undefined || id < first.id || id > last.id) {
+      return false
+    }
+    return chunk.messages.some((message) => message.id === id)
+  })
+}
+
+export function due(timeline: Timeline): Fetch[] {
+  const { epoch } = timeline
+  if (timeline.status === "loading") {
+    if (timeline.inflight.window) {
+      return []
+    }
+    const cursor: Cursor = timeline.load.kind === "latest" ? { latest: true } : { around: timeline.load.id }
+    return [{ slot: "window", epoch, cursor }]
+  }
+  if (timeline.status === "failed") {
+    return []
+  }
+  const fetches: Fetch[] = []
+  const tight = timeline.chunks.length + pageChunks > limits.chunks
+  const oldest = oldestId(timeline)
+  const { edge } = timeline
+  const olderWanted = timeline.want.older && timeline.hasOlder && oldest !== null
+  if (olderWanted && !timeline.inflight.older && !timeline.failed.older && !(tight && (timeline.want.newer || timeline.following))) {
+    fetches.push({ slot: "older", epoch, cursor: { before: oldest } })
+  }
+  if (edge.kind === "detached" && !timeline.inflight.newer && !timeline.failed.newer) {
+    const wanted = timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
+    const useful = edge.behind || edge.floor !== null
+    if (wanted && useful) {
+      fetches.push({ slot: "newer", epoch, cursor: { after: newestId(timeline) ?? 0 } })
+    }
+  }
+  return fetches
+}
+
+export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
+  switch (event.type) {
+    case "near":
+      if (timeline.want[event.edge] === event.near) {
+        return timeline
+      }
+      return { ...timeline, want: { ...timeline.want, [event.edge]: event.near } }
+    case "retry":
+      if (timeline.status === "failed") {
+        return { ...timeline, status: "loading", failed: noFlags }
+      }
+      return timeline.failed.older || timeline.failed.newer ? { ...timeline, failed: noFlags } : timeline
+    case "requested":
+      return { ...timeline, inflight: { ...timeline.inflight, [event.slot]: true } }
+    case "page":
+      return event.fetch.epoch === timeline.epoch ? applyPage(timeline, event.fetch, event.page) : timeline
+    case "pageFailed":
+      return event.fetch.epoch === timeline.epoch ? applyFailure(timeline, event.fetch.slot) : timeline
+    case "live":
+      return applyLive(timeline, event.message)
+    case "gap":
+      return {
+        ...timeline,
+        edge: { kind: "detached", floor: event.head, tail: [], behind: true },
+        failed: noFlags,
+        pending: timeline.pending.filter((pending) => pending.status !== "sent"),
+      }
+    case "revised":
+      return revised(timeline, event.messages)
+    case "follow":
+      if (timeline.following === event.following) {
+        return timeline
+      }
+      return { ...timeline, following: event.following, unseen: event.following ? nothingUnseen : timeline.unseen }
+    case "jump":
+      if (timeline.status === "ready" && contains(timeline, event.id)) {
+        return { ...timeline, target: nextTarget(timeline, event.id) }
+      }
+      return { ...replaceWindow(timeline, { kind: "around", id: event.id }), following: false }
+    case "latest":
+      return showLatest(timeline)
+    case "divider":
+      return timeline.divider === event.at ? timeline : { ...timeline, divider: event.at }
+    case "queued":
+      return { ...timeline, pending: [...timeline.pending, event.pending] }
+    case "sendSettled":
+      return mapPending(timeline, event.tag, (pending) => ({ ...pending, status: event.status, error: event.error }))
+    case "resend":
+      return mapPending(timeline, event.tag, (pending) => ({ ...pending, status: "sending", error: undefined }))
+    case "discard":
+      return { ...timeline, pending: timeline.pending.filter((pending) => pending.tag !== event.tag) }
+    default:
+      return event satisfies never
+  }
+}
+
+function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
+  const { slot, cursor } = fetch
+  const settled = { ...timeline, inflight: { ...timeline.inflight, [slot]: false } }
+  switch (slot) {
+    case "window": {
+      if (timeline.status !== "loading") {
+        return settled
+      }
+      const shown: Timeline = {
+        ...settled,
+        status: "ready",
+        chunks: chunked(page.messages),
+        hasOlder: page.hasOlder,
+        edge: { ...detachedEdge(timeline), behind: page.hasNewer },
+        following: timeline.load.kind === "latest",
+        unseen: timeline.load.kind === "latest" ? nothingUnseen : timeline.unseen,
+        target: nextTarget(timeline, timeline.load.kind === "latest" ? "latest" : timeline.load.id),
+        want: noFlags,
+        failed: noFlags,
+      }
+      return page.hasNewer ? shown : attach(shown, page.head)
+    }
+    case "older": {
+      if (!("before" in cursor) || cursor.before !== oldestId(timeline)) {
+        return settled
+      }
+      if (page.messages.length === 0) {
+        return { ...settled, hasOlder: false }
+      }
+      return trimNewest({ ...settled, chunks: [...chunked(page.messages), ...timeline.chunks], hasOlder: page.hasOlder })
+    }
+    case "newer": {
+      if (timeline.edge.kind === "attached" || !("after" in cursor) || cursor.after !== (newestId(timeline) ?? 0)) {
+        return settled
+      }
+      const grown: Timeline = {
+        ...settled,
+        chunks: appended(timeline.chunks, page.messages),
+        edge: { ...timeline.edge, behind: page.hasNewer },
+      }
+      return trimOldest(page.hasNewer ? grown : attach(grown, page.head))
+    }
+    default:
+      return slot satisfies never
+  }
+}
+
+function applyFailure(timeline: Timeline, slot: Slot): Timeline {
+  const inflight = { ...timeline.inflight, [slot]: false }
+  if (slot === "window") {
+    return { ...timeline, inflight, status: timeline.status === "loading" ? "failed" : timeline.status }
+  }
+  return { ...timeline, inflight, failed: { ...timeline.failed, [slot]: true } }
+}
+
+function applyLive(timeline: Timeline, message: Message): Timeline {
+  const echoed = message.clientTag === undefined ? timeline : withoutPending(timeline, message.clientTag)
+  const counted =
+    echoed.following || message.self || !isConversational(message.kind)
+      ? echoed
+      : { ...echoed, unseen: { count: echoed.unseen.count + 1, mentions: echoed.unseen.mentions + (message.highlight ? 1 : 0) } }
+  const { edge } = counted
+  if (edge.kind === "detached") {
+    const last = edge.tail.at(-1)?.id ?? 0
+    if (edge.floor === null || message.id <= edge.floor || message.id <= last) {
+      return counted
+    }
+    return { ...counted, edge: cappedTail({ ...edge, tail: [...edge.tail, message] }) }
+  }
+  if (message.id <= (newestId(counted) ?? 0)) {
+    return counted
+  }
+  if (!counted.following && full(counted)) {
+    const detached = detachedEdge(counted)
+    return { ...counted, edge: cappedTail({ ...detached, tail: [...detached.tail, message], behind: true }) }
+  }
+  return trimOldest({ ...counted, chunks: appended(counted.chunks, [message]) })
+}
+
+function revised(timeline: Timeline, messages: readonly Message[]): Timeline {
+  const fresh = new Map(messages.map((message) => [message.id, message]))
+  const swap = (list: readonly Message[]): readonly Message[] => (list.some((message) => fresh.has(message.id)) ? list.map((message) => fresh.get(message.id) ?? message) : list)
+  const chunks = timeline.chunks.map((chunk) => {
+    const swapped = swap(chunk.messages)
+    return swapped === chunk.messages ? chunk : { ...chunk, messages: swapped }
+  })
+  const { edge } = timeline
+  const tail = edge.kind === "detached" ? swap(edge.tail) : null
+  const tailChanged = edge.kind === "detached" && tail !== edge.tail
+  if (!tailChanged && chunks.every((chunk, index) => chunk === timeline.chunks[index])) {
+    return timeline
+  }
+  return { ...timeline, chunks, edge: edge.kind === "detached" && tail !== null ? { ...edge, tail } : edge }
+}
+
+function showLatest(timeline: Timeline): Timeline {
+  const { edge } = timeline
+  if (edge.kind === "attached") {
+    if (timeline.status !== "ready") {
+      return timeline
+    }
+    return { ...timeline, following: true, unseen: nothingUnseen, target: nextTarget(timeline, "latest") }
+  }
+  if (edge.floor !== null && edge.tail.length >= limits.instantTail) {
+    return {
+      ...timeline,
+      epoch: timeline.epoch + 1,
+      status: "ready",
+      load: { kind: "latest" },
+      chunks: chunked(edge.tail),
+      hasOlder: true,
+      edge: { kind: "attached" },
+      following: true,
+      unseen: nothingUnseen,
+      want: noFlags,
+      inflight: idle,
+      failed: noFlags,
+      target: nextTarget(timeline, "latest"),
+    }
+  }
+  if (timeline.status === "loading" && timeline.load.kind === "latest") {
+    return timeline.following ? timeline : { ...timeline, following: true }
+  }
+  return { ...replaceWindow(timeline, { kind: "latest" }), following: true }
+}
+
+function replaceWindow(timeline: Timeline, load: Load): Timeline {
+  return {
+    ...timeline,
+    epoch: timeline.epoch + 1,
+    status: "loading",
+    load,
+    edge: detachedEdge(timeline),
+    want: noFlags,
+    inflight: idle,
+    failed: noFlags,
+  }
+}
+
+function attach(timeline: Timeline, head: MessageId): Timeline {
+  const { edge } = timeline
+  if (edge.kind === "attached" || edge.floor === null || edge.floor > head) {
+    return timeline
+  }
+  const newest = newestId(timeline) ?? 0
+  const fresh = edge.tail.filter((message) => message.id > newest)
+  return trimOldest({ ...timeline, chunks: appended(timeline.chunks, fresh), edge: { kind: "attached" } })
+}
+
+function detachedEdge(timeline: Timeline): Extract<Edge, { kind: "detached" }> {
+  if (timeline.edge.kind === "detached") {
+    return timeline.edge
+  }
+  const tail = messagesOf(timeline).slice(-limits.tail)
+  const first = tail[0]
+  return { kind: "detached", floor: first === undefined ? (newestId(timeline) ?? 0) : first.id - 1, tail, behind: true }
+}
+
+function cappedTail(edge: Extract<Edge, { kind: "detached" }>): Edge {
+  const overflow = edge.tail.length - limits.tail
+  if (overflow <= 0) {
+    return edge
+  }
+  const dropped = edge.tail[overflow - 1]
+  return { ...edge, floor: dropped?.id ?? edge.floor, tail: edge.tail.slice(overflow) }
+}
+
+function full(timeline: Timeline): boolean {
+  return timeline.chunks.length >= limits.chunks && (timeline.chunks.at(-1)?.messages.length ?? 0) >= limits.chunk
+}
+
+function trimOldest(timeline: Timeline): Timeline {
+  const excess = timeline.chunks.length - limits.chunks
+  if (excess <= 0) {
+    return timeline
+  }
+  return { ...timeline, chunks: timeline.chunks.slice(excess), hasOlder: true }
+}
+
+function trimNewest(timeline: Timeline): Timeline {
+  if (timeline.chunks.length <= limits.chunks) {
+    return timeline
+  }
+  return { ...timeline, edge: { ...detachedEdge(timeline), behind: true }, chunks: timeline.chunks.slice(0, limits.chunks) }
+}
+
+function chunked(messages: readonly Message[]): Chunk[] {
+  const chunks: Chunk[] = []
+  for (let start = 0; start < messages.length; start += limits.chunk) {
+    chunks.push(chunkOf(messages.slice(start, start + limits.chunk)))
+  }
+  return chunks
+}
+
+function appended(chunks: readonly Chunk[], fresh: readonly Message[]): readonly Chunk[] {
+  if (fresh.length === 0) {
+    return chunks
+  }
+  const last = chunks.at(-1)
+  const room = last === undefined ? 0 : limits.chunk - last.messages.length
+  if (last === undefined || room <= 0) {
+    return [...chunks, ...chunked(fresh)]
+  }
+  const filled = chunkOf([...last.messages, ...fresh.slice(0, room)])
+  return [...chunks.slice(0, -1), filled, ...chunked(fresh.slice(room))]
+}
+
+function chunkOf(messages: readonly Message[]): Chunk {
+  return { key: `m${messages[0]?.id ?? 0}`, messages }
+}
+
+function nextTarget(timeline: Timeline, row: MessageId | "latest"): Target {
+  return { row, serial: (timeline.target?.serial ?? 0) + 1 }
+}
+
+function mapPending(timeline: Timeline, tag: string, change: (pending: Pending) => Pending): Timeline {
+  if (!timeline.pending.some((pending) => pending.tag === tag)) {
+    return timeline
+  }
+  return { ...timeline, pending: timeline.pending.map((pending) => (pending.tag === tag ? change(pending) : pending)) }
+}
+
+function withoutPending(timeline: Timeline, clientTag: string): Timeline {
+  const base = clientTag.split("#")[0]
+  if (!timeline.pending.some((pending) => pending.tag === base)) {
+    return timeline
+  }
+  return { ...timeline, pending: timeline.pending.filter((pending) => pending.tag !== base) }
+}

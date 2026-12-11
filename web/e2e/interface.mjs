@@ -1,0 +1,137 @@
+import { openPage, writeHeaders } from "./browser.mjs"
+
+const failures = []
+const check = (ok, label, detail = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}${detail === "" ? "" : ` (${detail})`}`)
+  if (!ok) {
+    failures.push(label)
+  }
+}
+
+const { browser, page, problems } = await openPage({ width: 1280, height: 800 })
+const until = async (test, limit = 5_000) => {
+  const end = Date.now() + limit
+  while (Date.now() < end) {
+    if (await test()) {
+      return true
+    }
+    await page.waitForTimeout(50)
+  }
+  return false
+}
+const openSettings = async (section) => {
+  await page.getByRole("button", { name: "Settings" }).click()
+  await page.locator("[data-panel='settings']").waitFor()
+  await page.locator(`.settings-nav [data-section='${section}']`).click()
+  await page.locator(`.settings-section[data-section='${section}']`).waitFor()
+}
+const closeSettings = async () => {
+  await page.keyboard.press("Escape")
+  await page.locator("[data-panel='settings']").waitFor({ state: "detached" })
+}
+
+await openSettings("interface")
+const order = await page.locator(".settings-nav [data-section]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-section")))
+check(order[0] === "chat" && order[1] === "interface", "Interface comes right after Chat in Settings", JSON.stringify(order))
+const headings = await page.locator(".settings-section h3").allTextContents()
+check(
+  JSON.stringify(headings) === JSON.stringify(["Text size", "Muted networks", "Clicking a network’s name", "Network icons"]),
+  "Interface holds the text size and the sidebar choices",
+  JSON.stringify(headings),
+)
+const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
+const before = await size()
+await page.getByRole("radio", { name: "Large", exact: true }).click()
+check(await until(async () => (await size()) > before), "choosing Large text makes everything bigger at once", `${before}px to ${await size()}px`)
+await page.locator(".settings-nav [data-section='networks']").click()
+const networkHeadings = await page.locator(".settings-section h3").allTextContents()
+check(!networkHeadings.includes("Network icons") && !networkHeadings.includes("Clicking a network’s name"), "Networks no longer repeats the sidebar choices", JSON.stringify(networkHeadings))
+await closeSettings()
+await page.reload()
+const early = await page.evaluate(() => document.documentElement.dataset.text)
+check(early === "large" && (await size()) > before, "the text size holds after a reload, set before the page draws", `${early} ${await size()}px`)
+
+await page.evaluate(async (writeHeaders) => {
+  for (let id = 1; id <= 400; id++) {
+    const answer = await fetch(`api/networks/${id}`)
+    if (answer.ok && (await answer.json()).address === "127.0.0.1:2") {
+      await fetch(`api/networks/${id}`, { method: "DELETE", headers: writeHeaders })
+    }
+  }
+}, writeHeaders)
+const added = await page.evaluate(async (writeHeaders) => {
+  const answer = await fetch("api/networks", {
+    method: "POST",
+    headers: writeHeaders,
+    body: JSON.stringify({ preset: "custom", values: { nick: "hush" }, address: "127.0.0.1:2", tls: false, channels: ["#hushed"] }),
+  })
+  return answer.ok ? (await answer.json()).id : null
+}, writeHeaders)
+const hushed = page.locator(".sidebar .room", { hasText: "#hushed" })
+await hushed.waitFor({ state: "attached" })
+await page
+  .locator(".sidebar .network", { has: page.locator(".room", { hasText: "#hushed" }) })
+  .locator(".network-row")
+  .click({ button: "right" })
+const menu = page.locator("[data-slot='context-menu-content'][data-state='open']")
+await menu.getByRole("menuitem", { name: /^Mute 127/ }).click()
+const group = page.locator(".muted-group")
+const where = () =>
+  page.evaluate(() => {
+    const room = [...document.querySelectorAll(".sidebar .room")].find((element) => element.textContent?.includes("#hushed"))
+    const row = room?.closest(".muted-networks > .tuck-row")
+    return {
+      inGroup: row !== null && row !== undefined,
+      tucked: row?.hasAttribute("data-tucked") ?? null,
+      last: document.querySelector(".sidebar-scroll")?.lastElementChild?.classList.contains("muted-group") ?? false,
+    }
+  })
+check(await until(async () => (await where()).inGroup), "a muted network moves into the Muted group at the end of the list", JSON.stringify(await where()))
+const head = group.locator(".muted-head")
+check((await where()).last && (await head.getAttribute("aria-expanded")) === "false", "the Muted group sits last and starts folded", JSON.stringify(await where()))
+check((await where()).tucked === true, "a folded group hides the muted networks it holds", JSON.stringify(await where()))
+await head.click()
+check(await until(async () => (await where()).tucked === false), "opening the group shows them", JSON.stringify(await where()))
+await head.click()
+await openSettings("interface")
+await page.getByRole("radio", { name: "Left in their place" }).click()
+await closeSettings()
+check(
+  await until(async () => (await page.locator(".muted-group").count()) === 0 && !(await where()).inGroup),
+  "with muted networks left in place there is no Muted group",
+  JSON.stringify(await where()),
+)
+await openSettings("interface")
+await page.getByRole("radio", { name: "Gathered at the end" }).click()
+await page.getByRole("radio", { name: "Default", exact: true }).click()
+check(await until(async () => (await size()) === before), "Default puts the text size back", `${await size()}px`)
+await closeSettings()
+for (const [search, entry] of [
+  ["text size", "Change the text size"],
+  ["muted networks", "Choose where muted networks go"],
+  ["network name", "Choose what clicking a network’s name does"],
+  ["network icons", "Show or hide network icons"],
+]) {
+  await page.keyboard.press("Control+k")
+  await page.keyboard.type(search)
+  await page.getByRole("option", { name: entry }).click()
+  const shown = await page
+    .locator("[data-panel='settings'] .settings-section[data-section='interface']")
+    .waitFor({ timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false)
+  check(shown, `the palette entry “${entry}” opens Interface`)
+  await closeSettings()
+}
+if (added !== null) {
+  await page.evaluate(async ({ id, writeHeaders }) => fetch(`api/networks/${id}`, { method: "DELETE", headers: writeHeaders }), { id: added, writeHeaders })
+}
+
+const real = problems.filter((problem) => !problem.includes("Service Worker registration blocked") && !problem.includes("net::ERR") && !/status of 40[04]/.test(problem))
+check(real.length === 0, "the console stays clean", real.join(" | "))
+await browser.close()
+if (failures.length > 0) {
+  console.log(`${failures.length} interface checks failed`)
+  process.exit(1)
+}
+console.log("interface check passed")

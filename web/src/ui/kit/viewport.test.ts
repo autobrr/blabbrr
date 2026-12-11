@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest"
+
+import { followVisibleHeight } from "./viewport"
+
+function phone(height: number) {
+  const viewport = Object.assign(new EventTarget(), { height, scale: 1, offsetTop: 0 })
+  const style = new Map<string, string>()
+  const scrolls: Array<[number, number]> = []
+  const reveals: Array<{ readonly element: Element; readonly options: unknown }> = []
+  const focus = (tag: string, attributes: Record<string, string> = {}) => {
+    const element = document.createElement(tag)
+    for (const [name, value] of Object.entries(attributes)) {
+      element.setAttribute(name, value)
+    }
+    element.scrollIntoView = (options) => void reveals.push({ element, options })
+    host.document.activeElement = element
+    return element
+  }
+  const host = {
+    visualViewport: viewport,
+    innerHeight: height,
+    scrollTo: (x: number, y: number) => void scrolls.push([x, y]),
+    document: {
+      activeElement: null as Element | null,
+      documentElement: {
+        clientHeight: height,
+        style: {
+          setProperty: (name: string, value: string | null) => void style.set(name, value ?? ""),
+          removeProperty: (name: string) => {
+            const old = style.get(name) ?? ""
+            style.delete(name)
+            return old
+          },
+        },
+      },
+    },
+  }
+  return { viewport, style, scrolls, reveals, focus, host }
+}
+
+describe("the app follows the part of the screen the keyboard leaves free", () => {
+  it("fits the app to the screen from the start", () => {
+    const { style, host } = phone(844)
+    followVisibleHeight(host)
+    expect(style.get("--visible-height")).toBe("844px")
+  })
+
+  it("shrinks the app to sit on top of the keyboard, so the header and the composer stay on screen", () => {
+    const { viewport, style, host } = phone(844)
+    followVisibleHeight(host)
+    viewport.height = 508
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.get("--visible-height")).toBe("508px")
+  })
+
+  it("tells how much of the page the keyboard covers, and nothing when the app is just shorter than the screen", () => {
+    const { viewport, style, host } = phone(797)
+    followVisibleHeight(host)
+    expect(style.get("--keyboard-height")).toBe("0px")
+    viewport.height = 461
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.get("--keyboard-height")).toBe("336px")
+    host.innerHeight = 461
+    host.document.documentElement.clientHeight = 461
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.get("--keyboard-height")).toBe("0px")
+  })
+
+  it("sees the keyboard on an iPhone, where the window height shrinks with it but the page does not", () => {
+    const { viewport, style, host } = phone(797)
+    followVisibleHeight(host)
+    viewport.height = 461
+    host.innerHeight = 461
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.get("--keyboard-height")).toBe("336px")
+  })
+
+  it("scrolls back up when the phone pushed the page up to show a field", () => {
+    const { viewport, scrolls, host } = phone(844)
+    followVisibleHeight(host)
+    viewport.offsetTop = 290
+    viewport.dispatchEvent(new Event("scroll"))
+    expect(scrolls).toEqual([[0, 0]])
+  })
+
+  it("leaves a pinch zoom alone: the app keeps its size and the reader keeps their place", () => {
+    const { viewport, style, scrolls, host } = phone(844)
+    followVisibleHeight(host)
+    viewport.scale = 2
+    viewport.height = 422
+    viewport.offsetTop = 200
+    viewport.dispatchEvent(new Event("scroll"))
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.get("--visible-height")).toBe("844px")
+    expect(scrolls).toEqual([])
+  })
+
+  it("stops following and hands the height back to the stylesheet", () => {
+    const { viewport, style, host } = phone(844)
+    const stop = followVisibleHeight(host)
+    stop()
+    viewport.height = 508
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.has("--visible-height")).toBe(false)
+  })
+
+  it("brings the field being typed in back into view when the keyboard takes the bottom of the screen", () => {
+    for (const [tag, attributes] of [["input", {}], ["textarea", {}], ["div", { contenteditable: "true" }]] as const) {
+      const { viewport, reveals, focus, host } = phone(844)
+      followVisibleHeight(host)
+      const field = focus(tag, attributes)
+      viewport.height = 508
+      viewport.dispatchEvent(new Event("resize"))
+      expect(reveals).toEqual([{ element: field, options: { block: "nearest" } }])
+    }
+  })
+
+  it("leaves the scroll alone when the keyboard goes away, the height stays, or no typed field has focus", () => {
+    const { viewport, reveals, focus, host } = phone(508)
+    followVisibleHeight(host)
+    focus("input")
+    viewport.height = 844
+    viewport.dispatchEvent(new Event("resize"))
+    viewport.offsetTop = 40
+    viewport.dispatchEvent(new Event("scroll"))
+    focus("button")
+    viewport.height = 508
+    viewport.dispatchEvent(new Event("resize"))
+    focus("div", { contenteditable: "false" })
+    viewport.height = 400
+    viewport.dispatchEvent(new Event("resize"))
+    expect(reveals).toEqual([])
+  })
+
+  it("does nothing in a browser that does not report the visible area", () => {
+    const { host, style } = phone(844)
+    followVisibleHeight({ ...host, visualViewport: undefined })()
+    expect(style.size).toBe(0)
+  })
+})

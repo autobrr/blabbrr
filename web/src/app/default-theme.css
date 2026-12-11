@@ -1,0 +1,101 @@
+/* @name: blabbrr
+ * @description: A bottle-green room with brass fittings. The look that blabbrr ships with.
+ * Compiled from themes/blabbrr.css. */
+:root {
+    --background: #eef3ee;
+    --foreground: #12261f;
+    --card: #f8fbf7;
+    --card-foreground: #12261f;
+    --popover: #f8fbf7;
+    --popover-foreground: #12261f;
+    --primary: #85560a;
+    --primary-foreground: #fff8e6;
+    --secondary: #dde7df;
+    --secondary-foreground: #12261f;
+    --muted: #e2eae3;
+    --muted-foreground: #53695c;
+    --accent: #d7e3d9;
+    --accent-foreground: #12261f;
+    --destructive: #ad3519;
+    --destructive-foreground: #fff5f0;
+    --success: #2a7340;
+    --warning: #85560a;
+    --info: #1c6a86;
+    --border: #c6d4c9;
+    --input: #c6d4c9;
+    --ring: #85560a;
+    --sidebar: #e2ebe4;
+    --sidebar-foreground: #12261f;
+    --sidebar-primary: #85560a;
+    --sidebar-primary-foreground: #fff8e6;
+    --sidebar-accent: #d6d8c8;
+    --sidebar-accent-foreground: #12261f;
+    --sidebar-border: #c6d4c9;
+    --sidebar-ring: #85560a
+}
+@media (prefers-color-scheme: dark) {
+    :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+        --background: #10211c;
+        --foreground: #efe8d8;
+        --card: #18302a;
+        --card-foreground: #efe8d8;
+        --popover: #18302a;
+        --popover-foreground: #efe8d8;
+        --primary: #e0a53c;
+        --primary-foreground: #1b1405;
+        --secondary: #1d3830;
+        --secondary-foreground: #efe8d8;
+        --muted: #18302a;
+        --muted-foreground: #8ba293;
+        --accent: #21413a;
+        --accent-foreground: #efe8d8;
+        --destructive: #f0866a;
+        --destructive-foreground: #1b0a05;
+        --success: #86c995;
+        --warning: #e0a53c;
+        --info: #7cc4d8;
+        --border: #27453c;
+        --input: #27453c;
+        --ring: #e0a53c;
+        --sidebar: #0b1814;
+        --sidebar-foreground: #efe8d8;
+        --sidebar-primary: #e0a53c;
+        --sidebar-primary-foreground: #1b1405;
+        --sidebar-accent: #272a19;
+        --sidebar-accent-foreground: #efe8d8;
+        --sidebar-border: #27453c;
+        --sidebar-ring: #e0a53c
+    }
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+    --background: #10211c;
+    --foreground: #efe8d8;
+    --card: #18302a;
+    --card-foreground: #efe8d8;
+    --popover: #18302a;
+    --popover-foreground: #efe8d8;
+    --primary: #e0a53c;
+    --primary-foreground: #1b1405;
+    --secondary: #1d3830;
+    --secondary-foreground: #efe8d8;
+    --muted: #18302a;
+    --muted-foreground: #8ba293;
+    --accent: #21413a;
+    --accent-foreground: #efe8d8;
+    --destructive: #f0866a;
+    --destructive-foreground: #1b0a05;
+    --success: #86c995;
+    --warning: #e0a53c;
+    --info: #7cc4d8;
+    --border: #27453c;
+    --input: #27453c;
+    --ring: #e0a53c;
+    --sidebar: #0b1814;
+    --sidebar-foreground: #efe8d8;
+    --sidebar-primary: #e0a53c;
+    --sidebar-primary-foreground: #1b1405;
+    --sidebar-accent: #272a19;
+    --sidebar-accent-foreground: #efe8d8;
+    --sidebar-border: #27453c;
+    --sidebar-ring: #e0a53c
+}

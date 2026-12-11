@@ -1,0 +1,731 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io/fs"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/alexedwards/scs/v2"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/moderation"
+	"github.com/s0up4200/blabbrr/internal/presets"
+	"github.com/s0up4200/blabbrr/internal/previews"
+	"github.com/s0up4200/blabbrr/internal/push"
+)
+
+const (
+	requestTimeout  = 15 * time.Second
+	searchTimeout   = 3 * time.Second
+	maxBodyBytes    = 64 << 10
+	sessionLifetime = 30 * 24 * time.Hour
+	SessionCookie   = "snug_user_session"
+)
+
+type Parts struct {
+	Chat     *bouncer.Bouncer
+	History  *history.Reader
+	Accounts *auth.Accounts
+	Logins   scs.Store
+	Notifier *push.Notifier
+	Web      fs.FS
+	Log      zerolog.Logger
+}
+
+type Config struct {
+	Base          Base
+	SecureCookies bool
+	heartbeat     time.Duration
+}
+
+type Server struct {
+	chat      *bouncer.Bouncer
+	history   *history.Reader
+	accounts  *auth.Accounts
+	web       fs.FS
+	log       zerolog.Logger
+	base      Base
+	heartbeat time.Duration
+	sessions  *scs.SessionManager
+	notifier  *push.Notifier
+}
+
+func New(parts Parts, config Config) http.Handler {
+	sessions := scs.New()
+	sessions.Store = parts.Logins
+	sessions.Lifetime = sessionLifetime
+	sessions.Cookie.Name = SessionCookie
+	sessions.Cookie.Path = config.Base.Path()
+	sessions.Cookie.HttpOnly = true
+	sessions.Cookie.SameSite = http.SameSiteLaxMode
+	sessions.Cookie.Secure = config.SecureCookies
+	sessions.Cookie.Persist = false
+	server := &Server{
+		chat:      parts.Chat,
+		history:   parts.History,
+		accounts:  parts.Accounts,
+		web:       parts.Web,
+		log:       parts.Log,
+		base:      config.Base,
+		heartbeat: cmp.Or(config.heartbeat, heartbeatInterval),
+		sessions:  sessions,
+		notifier:  parts.Notifier,
+	}
+
+	site := chi.NewRouter()
+	site.Use(middleware.Recoverer)
+	site.Route("/api", func(api chi.Router) {
+		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith, sessions.LoadAndSave)
+		api.Group(func(public chi.Router) {
+			public.Use(middleware.Timeout(requestTimeout))
+			public.Get("/auth/check-setup", server.checkSetup)
+			public.Post("/auth/setup", server.setup)
+			public.Post("/auth/login", server.login)
+			public.Post("/auth/logout", server.logout)
+		})
+		api.Group(func(private chi.Router) {
+			private.Use(server.requireSession)
+			private.Get("/events", server.events)
+			private.Group(func(bounded chi.Router) {
+				bounded.Use(middleware.Timeout(requestTimeout))
+				bounded.Get("/auth/me", server.me)
+				bounded.Put("/auth/password", server.changePassword)
+				bounded.Get("/buffers/{buffer}/messages", server.page)
+				bounded.Post("/buffers/{buffer}/messages", server.send)
+				bounded.Put("/buffers/{buffer}/read", server.markRead)
+				bounded.Put("/buffers/{buffer}/muted", server.muteBuffer)
+				bounded.Put("/buffers/{buffer}/relays", server.setRelay)
+				bounded.Put("/buffers/{buffer}/previews", server.choosePreviews)
+				bounded.Get("/buffers/{buffer}/preview", server.linkPreview)
+				bounded.Get("/previews/{token}", server.previewPicture)
+				bounded.Get("/buffers/{buffer}/members", server.members)
+				bounded.Post("/buffers/{buffer}/moderate", server.moderate)
+				bounded.Get("/buffers/{buffer}/settings", server.channelSettings)
+				bounded.Get("/messages/{message}/reply-plan", server.replyPlan)
+				bounded.Get("/search", server.search)
+				bounded.Get("/mentions", server.mentions)
+				bounded.Get("/mention-words", server.mentionWords)
+				bounded.Put("/mention-words", server.setMentionWords)
+				bounded.Get("/mention-words/preview", server.previewMentions)
+				bounded.Get("/preferences", server.preferences)
+				bounded.Patch("/preferences", server.changePreferences)
+				bounded.Get("/presets", server.presets)
+				bounded.Post("/networks", server.addNetwork)
+				bounded.Put("/networks/order", server.orderNetworks)
+				bounded.Get("/networks/{network}", server.networkSettings)
+				bounded.Put("/networks/{network}", server.editNetwork)
+				bounded.Put("/networks/{network}/connected", server.setConnected)
+				bounded.Put("/networks/{network}/muted", server.muteNetwork)
+				bounded.Get("/networks/{network}/icon", server.networkIcon)
+				bounded.Delete("/networks/{network}", server.removeNetwork)
+				bounded.Post("/soju/networks", server.sojuNetworks)
+				bounded.Post("/soju/imports", server.importSoju)
+				bounded.Get("/push", server.pushKey)
+				bounded.Put("/push/devices", server.pushRegister)
+				bounded.Delete("/push/devices", server.pushForget)
+			})
+		})
+	})
+	site.NotFound(server.serveWeb)
+	if config.Base.prefix() == "" {
+		return site
+	}
+	return mountAt(config.Base, site)
+}
+
+func mountAt(base Base, site http.Handler) http.Handler {
+	outer := chi.NewRouter()
+	outer.Handle(base.prefix()+"/*", http.StripPrefix(base.prefix(), site))
+	outer.Get(base.prefix(), func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, base.Path(), http.StatusMovedPermanently)
+	})
+	outer.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "blabbrr is served at "+base.Path(), http.StatusNotFound)
+	})
+	return outer
+}
+
+func (s *Server) page(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	cursor := history.Latest()
+	switch {
+	case query.Has("before"):
+		cursor = history.Before(queryID[domain.MessageID](query.Get("before")))
+	case query.Has("after"):
+		cursor = history.After(queryID[domain.MessageID](query.Get("after")))
+	case query.Has("around"):
+		cursor = history.Around(queryID[domain.MessageID](query.Get("around")))
+	}
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	page, err := s.history.Page(r.Context(), buffer, cursor, limit)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, page)
+}
+
+func (s *Server) send(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var body struct {
+		Text      string            `json:"text"`
+		ClientTag string            `json:"clientTag"`
+		ReplyTo   domain.MessageID  `json:"replyTo"`
+		Quote     bouncer.QuoteMode `json:"quote"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	sent, err := s.chat.Send(r.Context(), bouncer.SendRequest{
+		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, ReplyTo: body.ReplyTo, Quote: body.Quote,
+	})
+	partial := errors.Is(err, bouncer.ErrPartialSend)
+	if err != nil && !partial {
+		s.fail(w, err)
+		return
+	}
+	reply := map[string]any{"messages": sent.Messages, "partial": partial}
+	if sent.Opened != 0 {
+		reply["opened"] = sent.Opened
+	}
+	if sent.Note != "" {
+		reply["note"] = sent.Note
+	}
+	respond(w, http.StatusOK, reply)
+}
+
+func (s *Server) markRead(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var body struct {
+		UpTo domain.MessageID `json:"upTo"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	state, err := s.chat.MarkRead(r.Context(), buffer, body.UpTo)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, state)
+}
+
+func (s *Server) muteBuffer(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var body struct {
+		Muted bool `json:"muted"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	changed, err := s.chat.MuteBuffer(r.Context(), buffer, body.Muted)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, changed)
+}
+
+func (s *Server) setRelay(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var body struct {
+		Nick  string `json:"nick"`
+		Relay bool   `json:"relay"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.chat.SetRelay(r.Context(), buffer, body.Nick, body.Relay); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) orderNetworks(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Networks []domain.NetworkID `json:"networks"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	order, err := s.chat.OrderNetworks(r.Context(), body.Networks)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"networks": order})
+}
+
+func (s *Server) muteNetwork(w http.ResponseWriter, r *http.Request) {
+	network, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	var body struct {
+		Muted bool `json:"muted"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	changed, err := s.chat.MuteNetwork(r.Context(), network, body.Muted)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, changed)
+}
+
+func (s *Server) networkIcon(w http.ResponseWriter, r *http.Request) {
+	network, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	picture, hash, err := s.chat.NetworkIcon(r.Context(), network)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	tag := `"` + hash + `"`
+	header := w.Header()
+	header.Set("Content-Type", "image/png")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Content-Security-Policy", "default-src 'none'")
+	header.Set("ETag", tag)
+	if r.URL.Query().Get("v") == hash {
+		header.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		header.Set("Cache-Control", "private, no-cache")
+	}
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write(picture) //nolint:gosec // G705: the bytes are a PNG that icons.Picture drew, sent as image/png with nosniff and a policy that runs nothing
+}
+
+func (s *Server) members(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	members, err := s.chat.Members(r.Context(), buffer)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	powers, err := s.chat.Powers(r.Context(), buffer)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"members": members, "may": powers.May, "byAccount": powers.ByAccount})
+}
+
+func (s *Server) channelSettings(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	settings, err := s.chat.ChannelSettings(r.Context(), buffer)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, settings)
+}
+
+func (s *Server) moderate(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var action moderation.Action
+	if !decode(w, r, &action) {
+		return
+	}
+	moderated, err := s.chat.Moderate(r.Context(), buffer, action)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, moderated)
+}
+
+func (s *Server) replyPlan(w http.ResponseWriter, r *http.Request) {
+	message, ok := pathID[domain.MessageID](w, r, "message")
+	if !ok {
+		return
+	}
+	plan, err := s.chat.PlanReply(r.Context(), message, bouncer.QuoteMode(r.URL.Query().Get("quote")))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, plan)
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
+	defer cancel()
+	query := r.URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	result, err := s.history.Search(ctx, history.SearchRequest{
+		Text:   query.Get("q"),
+		Scope:  queryID[domain.BufferID](query.Get("buffer")),
+		Before: queryID[domain.MessageID](query.Get("before")),
+		Limit:  limit,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, result)
+}
+
+func (s *Server) mentions(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	messages, err := s.history.Mentions(r.Context(), queryID[domain.MessageID](query.Get("before")), limit)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if messages == nil {
+		messages = []domain.Message{}
+	}
+	respond(w, http.StatusOK, map[string][]domain.Message{"messages": messages})
+}
+
+func (s *Server) presets(w http.ResponseWriter, _ *http.Request) {
+	catalog, err := presets.All()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, catalog)
+}
+
+func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Preset       string            `json:"preset"`
+		Values       map[string]string `json:"values"`
+		Channels     []string          `json:"channels"`
+		JoinAnnounce bool              `json:"joinAnnounce"`
+		Address      string            `json:"address"`
+		TLS          *bool             `json:"tls"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	preset, err := presets.Find(body.Preset)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if body.Address != "" {
+		preset.Address = body.Address
+	}
+	if body.TLS != nil {
+		preset.TLS = *body.TLS
+	}
+	config, err := preset.Plan(presets.Setup{Values: body.Values, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	status, err := s.chat.AddNetwork(r.Context(), config)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusCreated, status)
+}
+
+func (s *Server) networkSettings(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	settings, err := s.chat.NetworkSettings(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, settings)
+}
+
+func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	var body struct {
+		Address         string   `json:"address"`
+		TLS             bool     `json:"tls"`
+		Nick            string   `json:"nick"`
+		Account         string   `json:"account"`
+		AccountPassword *string  `json:"accountPassword"`
+		ServerPassword  *string  `json:"serverPassword"`
+		InviteCommands  []string `json:"inviteCommands"`
+		Website         string   `json:"website"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
+		Address:         body.Address,
+		TLS:             body.TLS,
+		Nick:            body.Nick,
+		Account:         body.Account,
+		AccountPassword: body.AccountPassword,
+		ServerPassword:  body.ServerPassword,
+		InviteCommands:  body.InviteCommands,
+		Website:         body.Website,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, status)
+}
+
+func (s *Server) setConnected(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	var body struct {
+		Connected bool `json:"connected"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	status, err := s.chat.SetConnected(r.Context(), id, body.Connected)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, status)
+}
+
+func (s *Server) removeNetwork(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	if err := s.chat.RemoveNetwork(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type sojuLogin struct {
+	Address  string `json:"address"`
+	TLS      bool   `json:"tls"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (l sojuLogin) login() bouncer.SojuLogin {
+	return bouncer.SojuLogin{Address: l.Address, TLS: l.TLS, Username: l.Username, Password: l.Password}
+}
+
+func (s *Server) sojuNetworks(w http.ResponseWriter, r *http.Request) {
+	var body sojuLogin
+	if !decode(w, r, &body) {
+		return
+	}
+	networks, err := s.chat.SojuNetworks(r.Context(), body.login())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"networks": networks})
+}
+
+func (s *Server) importSoju(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		sojuLogin
+		Names []string `json:"names"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	imported, err := s.chat.ImportSoju(r.Context(), body.login(), body.Names)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusCreated, map[string]any{"networks": imported})
+}
+
+func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		respondError(w, http.StatusNotFound, "no such endpoint")
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if name == "" {
+		name = "index.html"
+	} else if !fs.ValidPath(name) {
+		respondError(w, http.StatusBadRequest, "invalid URL path")
+		return
+	} else if info, err := fs.Stat(s.web, name); err != nil || info.IsDir() {
+		if path.Ext(name) != "" {
+			respondError(w, http.StatusNotFound, "no such file")
+			return
+		}
+		http.Redirect(w, r, s.base.Path(), http.StatusFound)
+		return
+	}
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	http.ServeFileFS(w, r, s.web, name) //nolint:gosec // G703: fs.Stat above already refused any path that leaves the embedded folder
+}
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, bouncer.ErrInvalid), errors.Is(err, bouncer.ErrUnknownSlash),
+		errors.Is(err, bouncer.ErrNotSendable), errors.Is(err, presets.ErrInvalid), errors.Is(err, push.ErrInvalid),
+		errors.Is(err, auth.ErrInvalid):
+		status = http.StatusBadRequest
+	case errors.Is(err, auth.ErrRefused):
+		status = http.StatusUnauthorized
+	case errors.Is(err, auth.ErrWrongPassword):
+		status = http.StatusForbidden
+	case errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused):
+		status = http.StatusConflict
+	case errors.Is(err, auth.ErrNoAccount):
+		status = http.StatusPreconditionRequired
+	case errors.Is(err, auth.ErrThrottled):
+		status = http.StatusTooManyRequests
+	case errors.Is(err, history.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, bouncer.ErrOffline), errors.Is(err, bouncer.ErrStopped):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		status = http.StatusGatewayTimeout
+	}
+	if status == http.StatusInternalServerError {
+		s.log.Error().Err(err).Msg("request failed")
+		respondError(w, status, "internal error")
+		return
+	}
+	respondError(w, status, publicMessage(err))
+}
+
+var explained = []error{previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrUnknownSlash, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
+
+func publicMessage(err error) string {
+	message := err.Error()
+	for _, sentinel := range explained {
+		if detail, found := strings.CutPrefix(message, sentinel.Error()+": "); found && errors.Is(err, sentinel) {
+			return detail
+		}
+	}
+	for _, prefix := range []string{"bouncer: ", "presets: ", "history: ", "auth: "} {
+		message = strings.ReplaceAll(message, prefix, "")
+	}
+	return message
+}
+
+func (s *Server) pushKey(w http.ResponseWriter, _ *http.Request) {
+	respond(w, http.StatusOK, map[string]string{"publicKey": s.notifier.PublicKey()})
+}
+
+func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Endpoint string `json:"endpoint"`
+		Keys     struct {
+			P256dh string `json:"p256dh"`
+			Auth   string `json:"auth"`
+		} `json:"keys"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	device := domain.PushDevice{Endpoint: body.Endpoint, P256dh: body.Keys.P256dh, Auth: body.Keys.Auth}
+	if err := s.notifier.Register(r.Context(), device); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) pushForget(w http.ResponseWriter, r *http.Request) {
+	if err := s.notifier.Forget(r.Context(), r.URL.Query().Get("endpoint")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func respond(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.MarshalWrite(w, value, wire)
+}
+
+func respondError(w http.ResponseWriter, status int, message string) {
+	respond(w, status, map[string]string{"error": message})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, into any) bool {
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxBodyBytes), into); err != nil {
+		respondError(w, http.StatusBadRequest, "the request body is not valid JSON")
+		return false
+	}
+	return true
+}
+
+func pathID[T ~int64](w http.ResponseWriter, r *http.Request, name string) (T, bool) {
+	id, err := strconv.ParseInt(chi.URLParam(r, name), 10, 64)
+	if err != nil || id <= 0 {
+		respondError(w, http.StatusBadRequest, "bad "+name+" id")
+		return 0, false
+	}
+	return T(id), true
+}
+
+func queryID[T ~int64](raw string) T {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 0 {
+		return 0
+	}
+	return T(id)
+}

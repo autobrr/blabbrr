@@ -1,0 +1,130 @@
+package bouncer
+
+import (
+	"context"
+	"fmt"
+	"unicode/utf8"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/mentions"
+)
+
+const (
+	previewScan   = 2000
+	previewShown  = 5
+	previewBefore = 40
+	previewAfter  = 90
+	ellipsis      = "…"
+)
+
+type MentionPreview struct {
+	Scanned int
+	Count   int
+	Hits    []MentionHit
+}
+
+type MentionHit struct {
+	Message domain.Message
+	Before  string
+	Match   string
+	After   string
+}
+
+func (b *Bouncer) MentionWords(ctx context.Context) ([]string, error) {
+	if err := b.settled(ctx); err != nil {
+		return nil, err
+	}
+	return b.mentionRule().Words(), nil
+}
+
+func (b *Bouncer) SetMentionWords(ctx context.Context, words []string) ([]string, error) {
+	rule, err := mentions.NewRule(words)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return perform(ctx, b, func(runCtx context.Context) ([]string, error) {
+		if err := b.store.SaveMentionWords(runCtx, rule.Words()); err != nil {
+			return nil, err
+		}
+		b.rule.Store(&rule)
+		return rule.Words(), nil
+	})
+}
+
+func (b *Bouncer) PreviewMentions(ctx context.Context, words []string) (MentionPreview, error) {
+	rule, err := mentions.NewRule(words)
+	if err != nil {
+		return MentionPreview{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	recent, err := b.reader.Unflagged(ctx, previewScan)
+	if err != nil {
+		return MentionPreview{}, err
+	}
+	preview := MentionPreview{Scanned: len(recent), Hits: []MentionHit{}}
+	for _, message := range recent {
+		match, found := rule.Find(message.Text, "")
+		if !found {
+			continue
+		}
+		preview.Count++
+		if len(preview.Hits) < previewShown {
+			preview.Hits = append(preview.Hits, MentionHit{
+				Message: message,
+				Before:  lastRunes(message.Text[:match.Start], previewBefore),
+				Match:   message.Text[match.Start:match.End],
+				After:   firstRunes(message.Text[match.End:], previewAfter),
+			})
+		}
+	}
+	return preview, nil
+}
+
+func (b *Bouncer) loadMentionWords(ctx context.Context) error {
+	words, err := b.store.MentionWords(ctx)
+	if err != nil {
+		return err
+	}
+	rule, err := mentions.NewRule(words)
+	if err != nil {
+		b.log.Warn().Err(err).Msg("the saved mention words do not make a rule, so only your nick pings you")
+		rule = mentions.Rule{}
+	}
+	b.rule.Store(&rule)
+	return nil
+}
+
+func (b *Bouncer) mentionRule() mentions.Rule {
+	if rule := b.rule.Load(); rule != nil {
+		return *rule
+	}
+	return mentions.Rule{}
+}
+
+func (b *Bouncer) pings(text, nick string) bool {
+	_, found := b.mentionRule().Find(text, nick)
+	return found
+}
+
+func lastRunes(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	cut := len(text)
+	for range limit {
+		_, size := utf8.DecodeLastRuneInString(text[:cut])
+		cut -= size
+	}
+	return ellipsis + text[cut:]
+}
+
+func firstRunes(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	cut := 0
+	for range limit {
+		_, size := utf8.DecodeRuneInString(text[cut:])
+		cut += size
+	}
+	return text[:cut] + ellipsis
+}

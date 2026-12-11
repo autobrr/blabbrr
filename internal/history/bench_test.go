@@ -1,0 +1,166 @@
+package history
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const (
+	benchMessages = 300_000
+	benchBatch    = 2_000
+	rareWord      = "hardlinks"
+	commonWord    = "1080p"
+)
+
+type benchRooms struct {
+	announce domain.BufferID
+	lounge   domain.BufferID
+	help     domain.BufferID
+	head     domain.MessageID
+}
+
+var benchChat = []string{
+	"anyone else seeing slow announces today",
+	"my ratio finally crossed two, only took a year",
+	"is cross-seed worth setting up for a small library",
+	"just moved everything to docker, wish me luck",
+	"how long do you seed before you delete",
+	"the client keeps stalling at the very end of one torrent",
+	"freeleech starts tonight, clear some disk space",
+	"does the new filter take a regex in the release name field",
+}
+
+func seedBenchStore(tb testing.TB) (*Store, benchRooms) {
+	tb.Helper()
+	ctx := tb.Context()
+	store, err := Open(ctx, filepath.Join(tb.TempDir(), "bench.db"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+			tb.Error(err)
+		}
+	})
+	network, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "bench", Address: "127.0.0.1:1", Nick: "reader"})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	var rooms benchRooms
+	for name, room := range map[string]*domain.BufferID{"#announce": &rooms.announce, "#lounge": &rooms.lounge, "#help": &rooms.help} {
+		buffer, _, err := store.EnsureBuffer(ctx, network.ID, name, domain.BufferChannel, false)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		*room = buffer.ID
+	}
+
+	random := rand.New(rand.NewPCG(7, 11))
+	moment := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	drafts := make([]Draft, 0, benchBatch)
+	for index := range benchMessages {
+		moment = moment.Add(90 * time.Second)
+		draft := Draft{Time: domain.UnixMilli(moment.UnixMilli()), Kind: domain.KindMessage, Nick: "nick" + strconv.Itoa(random.IntN(40))}
+		switch roll := random.IntN(100); {
+		case roll < 60:
+			draft.Buffer = rooms.announce
+			quality := "720p"
+			if random.IntN(10) < 7 {
+				quality = commonWord
+			}
+			draft.Nick = "announcer"
+			draft.Text = fmt.Sprintf("New Torrent: Quiet.Harbor.%d.%s.WEB-DL.x%d-GRP - Size: %d GB", 1950+random.IntN(76), quality, 264+random.IntN(2), 1+random.IntN(60))
+		case roll < 85:
+			draft.Buffer = rooms.lounge
+			draft.Text = benchChat[random.IntN(len(benchChat))]
+			if random.IntN(100) == 0 {
+				draft.Text = "what do you all use for " + rareWord + " across two pools"
+			}
+			if random.IntN(5000) == 0 {
+				draft.Text = "grabbed the " + commonWord + " one in the end"
+			}
+		default:
+			draft.Buffer = rooms.help
+			draft.Text = benchChat[random.IntN(len(benchChat))] + " " + strings.Repeat("?", random.IntN(3))
+		}
+		drafts = append(drafts, draft)
+		if len(drafts) == benchBatch || index == benchMessages-1 {
+			stored, err := store.Append(ctx, drafts...)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			rooms.head = stored[len(stored)-1].ID
+			drafts = drafts[:0]
+		}
+	}
+	return store, rooms
+}
+
+func BenchmarkSearch(b *testing.B) {
+	store, rooms := seedBenchStore(b)
+	reader := store.Reader()
+	cases := []struct {
+		name  string
+		text  string
+		scope domain.BufferID
+	}{
+		{"rare word, everywhere", rareWord, 0},
+		{"rare word, in its channel", rareWord, rooms.lounge},
+		{"rare word and a nick, in its channel", rareWord + " from:nick7", rooms.lounge},
+		{"common word, everywhere", commonWord, 0},
+		{"common word, in its channel", commonWord, rooms.announce},
+		{"common word, in a channel where it is rare", commonWord, rooms.lounge},
+		{"common word, in a channel that never has it", commonWord, rooms.help},
+		{"two-letter word, in a channel", "do", rooms.lounge},
+		{"word nobody said, everywhere", "zyzzyvas", 0},
+		{"nick only, in a channel", "from:nick7", rooms.lounge},
+	}
+	for _, search := range cases {
+		b.Run(search.name, func(b *testing.B) {
+			hits := 0
+			for b.Loop() {
+				result, err := reader.Search(b.Context(), SearchRequest{Text: search.text, Scope: search.scope, Limit: 40})
+				if err != nil {
+					b.Fatal(err)
+				}
+				hits = len(result.Hits)
+			}
+			b.ReportMetric(float64(hits), "hits")
+		})
+	}
+}
+
+func BenchmarkPage(b *testing.B) {
+	store, rooms := seedBenchStore(b)
+	reader := store.Reader()
+	cases := []struct {
+		name   string
+		cursor Cursor
+	}{
+		{"newest page", Latest()},
+		{"page deep in history", Before(rooms.head / 3)},
+		{"page around an old message", Around(rooms.head / 2)},
+		{"page forward from an old message", After(rooms.head / 4)},
+	}
+	for _, page := range cases {
+		b.Run(page.name, func(b *testing.B) {
+			for b.Loop() {
+				got, err := reader.Page(b.Context(), rooms.announce, page.cursor, 100)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(got.Messages) == 0 {
+					b.Fatal("the page came back empty")
+				}
+			}
+		})
+	}
+}

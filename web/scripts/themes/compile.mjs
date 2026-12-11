@@ -1,0 +1,235 @@
+import postcss from "postcss"
+import valueParser from "postcss-value-parser"
+
+export const requiredVariables = [
+  "--background",
+  "--foreground",
+  "--card",
+  "--card-foreground",
+  "--popover",
+  "--popover-foreground",
+  "--primary",
+  "--primary-foreground",
+  "--secondary",
+  "--secondary-foreground",
+  "--muted",
+  "--muted-foreground",
+  "--accent",
+  "--accent-foreground",
+  "--destructive",
+  "--destructive-foreground",
+  "--success",
+  "--warning",
+  "--info",
+  "--border",
+  "--input",
+  "--ring",
+  "--sidebar",
+  "--sidebar-foreground",
+  "--sidebar-primary",
+  "--sidebar-primary-foreground",
+  "--sidebar-accent",
+  "--sidebar-accent-foreground",
+  "--sidebar-border",
+  "--sidebar-ring",
+]
+
+export const hostedFonts = {
+  "Inter": "Inter Variable",
+  "Montserrat": "Montserrat Variable",
+  "Outfit": "Outfit Variable",
+  "Geist": "Geist Variable",
+  "Poppins": "Poppins",
+  "JetBrains Mono": "JetBrains Mono Variable",
+  "Fira Code": "Fira Code Variable",
+  "Roboto Mono": "Roboto Mono Variable",
+  "Source Code Pro": "Source Code Pro Variable",
+}
+
+export const swatchVariables = ["--background", "--foreground", "--primary", "--sidebar"]
+
+const fontVariables = new Set(["--font-sans", "--font-mono"])
+const lightOverride = `:not(:has(> head > meta[name="color-scheme"][content="light"]))`
+const darkOverride = `:has(> head > meta[name="color-scheme"][content="dark"])`
+const maxReferenceDepth = 10
+
+export function slug(name) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+}
+
+export function compileTheme({ file, css, scope }) {
+  const fail = (message) => {
+    throw new Error(`${file}: ${message}`)
+  }
+  const root = postcss.parse(css, { from: file })
+  const header = root.first?.type === "comment" ? root.first.text : ""
+  const meta = readHeader(header)
+  if (!meta.name) {
+    fail("the header comment has no @name")
+  }
+  const id = meta.id ?? slug(meta.name)
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) {
+    fail(`"${id}" is not a usable theme id`)
+  }
+  if (meta.lightOnly && meta.darkOnly) {
+    fail("a theme cannot be both @lightOnly and @darkOnly")
+  }
+
+  const light = new Map()
+  const dark = new Map()
+  const dropped = []
+  for (const node of root.nodes) {
+    if (node.type === "comment") {
+      continue
+    }
+    const block = node.type === "rule" ? { ":root": light, ".dark": dark }[node.selector.trim()] : undefined
+    if (block === undefined) {
+      dropped.push(node.type === "atrule" ? `@${node.name} ${node.params}`.trim() : node.selector.replace(/\s+/g, " "))
+      continue
+    }
+    for (const declaration of node.nodes) {
+      if (declaration.type !== "decl" || !declaration.prop.startsWith("--")) {
+        continue
+      }
+      const value = declaration.value.trim()
+      if (value === `var(${declaration.prop})`) {
+        continue
+      }
+      block.set(declaration.prop, fontVariables.has(declaration.prop) ? hostFonts(value) : value)
+    }
+  }
+
+  const missing = requiredVariables.filter((name) => !light.has(name))
+  if (missing.length > 0) {
+    fail(`the :root block lacks ${missing.join(", ")}`)
+  }
+  if (dark.size === 0 && !meta.lightOnly) {
+    fail("there is no .dark block, and the theme is not marked @lightOnly")
+  }
+  const variations = meta.variations ?? []
+  for (const variation of variations) {
+    if (!/^[a-z0-9-]+$/.test(variation)) {
+      fail(`"${variation}" is not a usable variation name`)
+    }
+    if (!light.has(`--variation-${variation}`)) {
+      fail(`the :root block lacks --variation-${variation}`)
+    }
+  }
+
+  const scheme = meta.lightOnly ? "light" : meta.darkOnly ? "dark" : "both"
+  const selector = scope(id)
+  const merged = new Map([...light, ...dark])
+  const palettes = { light, dark: merged }
+  const swatch = (palette) =>
+    Object.fromEntries(
+      swatchVariables.map((name) => {
+        const color = resolve(palette, name)
+        if (color === undefined) {
+          fail(`${name} does not resolve to a colour`)
+        }
+        return [name.slice(2), color]
+      }),
+    )
+
+  const sheet = postcss.root()
+  sheet.append(postcss.comment({ text: `${header.trim()}\n * Compiled from ${file}.` }))
+  const rule = (selector, declarations) => {
+    const node = postcss.rule({ selector })
+    for (const [prop, value] of declarations) {
+      node.append(postcss.decl({ prop, value }))
+    }
+    return node
+  }
+  if (scheme === "dark") {
+    sheet.append(rule(selector, merged))
+  } else {
+    sheet.append(rule(selector, light))
+  }
+  if (scheme === "both") {
+    const media = postcss.atRule({ name: "media", params: "(prefers-color-scheme: dark)" })
+    media.append(rule(`${selector}${lightOverride}`, dark))
+    sheet.append(media)
+    sheet.append(rule(`${selector}${darkOverride}`, dark))
+  }
+  for (const variation of variations) {
+    sheet.append(rule(`${selector}[data-variation="${variation}"]`, [["--variation-color", `var(--variation-${variation})`]]))
+  }
+
+  return {
+    css: sheet.toString() + "\n",
+    dropped,
+    entry: {
+      id,
+      name: meta.name,
+      description: meta.description ?? "",
+      scheme,
+      variations: variations.map((name) => ({
+        id: name,
+        light: resolve(light, `--variation-${name}`),
+        dark: resolve(merged, `--variation-${name}`),
+      })),
+      swatch: {
+        ...(scheme === "dark" ? {} : { light: swatch(palettes.light) }),
+        ...(scheme === "light" ? {} : { dark: swatch(palettes.dark) }),
+      },
+    },
+  }
+}
+
+function readHeader(text) {
+  const meta = {}
+  for (const [, key, raw] of text.matchAll(/@(\w+):[ \t]*([^\n]*)/g)) {
+    const value = raw.replace(/\*+\s*$/, "").trim()
+    if (key === "variations") {
+      meta.variations = value
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    } else if (key === "lightOnly" || key === "darkOnly") {
+      meta[key] = value === "true"
+    } else {
+      meta[key] = value
+    }
+  }
+  return meta
+}
+
+function hostFonts(value) {
+  const families = []
+  let current = []
+  for (const node of valueParser(value).nodes) {
+    if (node.type === "div" && node.value === ",") {
+      families.push(current)
+      current = []
+    } else {
+      current.push(node)
+    }
+  }
+  families.push(current)
+  const names = families.map((nodes) => ({
+    name: nodes.length === 1 && nodes[0].type === "string" ? nodes[0].value : valueParser.stringify(nodes).trim(),
+    text: valueParser.stringify(nodes).trim(),
+  }))
+  const present = new Set(names.map((family) => family.name))
+  return names
+    .flatMap((family) => {
+      const hosted = hostedFonts[family.name]
+      return hosted !== undefined && !present.has(hosted) ? [`"${hosted}"`, family.text] : [family.text]
+    })
+    .join(", ")
+}
+
+function resolve(palette, name) {
+  let value = palette.get(name)
+  for (let depth = 0; depth < maxReferenceDepth && value !== undefined; depth++) {
+    const reference = /^var\((--[\w-]+)\)$/.exec(value)
+    if (reference === null) {
+      return value
+    }
+    value = palette.get(reference[1])
+  }
+  return undefined
+}

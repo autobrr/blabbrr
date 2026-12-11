@@ -1,0 +1,192 @@
+package bouncer
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/moderation"
+)
+
+type commandKind int
+
+const (
+	commandSay commandKind = iota
+	commandAction
+	commandMessage
+	commandJoin
+	commandPart
+	commandQuote
+	commandModerate
+)
+
+type command struct {
+	kind   commandKind
+	target string
+	text   string
+	key    string
+	opens  bool
+	action moderation.Action
+}
+
+var listVerbs = map[string]moderation.Kind{"ban": moderation.Ban, "unban": moderation.Unban, "quiet": moderation.Quiet, "unquiet": moderation.Unquiet}
+
+var rankVerbs = map[string]moderation.Kind{"op": moderation.Op, "deop": moderation.Deop, "voice": moderation.Voice, "devoice": moderation.Devoice}
+
+type modeLetter struct {
+	on, off moderation.Kind
+	aimed   bool
+}
+
+var modeLetters = map[byte]modeLetter{
+	'm': {moderation.Moderated, moderation.Moderated, false},
+	'i': {moderation.InviteOnly, moderation.InviteOnly, false},
+	't': {moderation.TopicLock, moderation.TopicLock, false},
+	'k': {moderation.Key, moderation.Key, false},
+	'l': {moderation.Limit, moderation.Limit, false},
+	'b': {moderation.Ban, moderation.Unban, true},
+	'e': {"", moderation.Unexempt, true},
+	'I': {"", moderation.Uninvex, true},
+	'o': {moderation.Op, moderation.Deop, true},
+	'v': {moderation.Voice, moderation.Devoice, true},
+}
+
+const masked = "••••••"
+
+var secretVerbs = []string{"identify", "register", "ghost", "recover", "release", "regain", "login", "auth"}
+
+func parseCommand(text string, buffer domain.Buffer) (command, error) {
+	if literal, escaped := strings.CutPrefix(text, "//"); escaped {
+		return say(buffer, "/"+literal)
+	}
+	if !strings.HasPrefix(text, "/") {
+		return say(buffer, text)
+	}
+	verb, rest, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(verb) {
+	case "me":
+		if rest == "" || buffer.Kind == domain.BufferServer {
+			return command{}, fmt.Errorf("%w: /me needs words, in a channel or a private chat", ErrInvalid)
+		}
+		return command{kind: commandAction, target: buffer.Name, text: rest}, nil
+	case "msg", "query":
+		target, words, _ := strings.Cut(rest, " ")
+		words = strings.TrimSpace(words)
+		if target == "" || words == "" {
+			return command{}, fmt.Errorf("%w: write /msg, a nick or a channel, then the message", ErrInvalid)
+		}
+		return command{kind: commandMessage, target: target, text: words, opens: strings.EqualFold(verb, "query")}, nil
+	case "join", "j":
+		name, key, _ := strings.Cut(rest, " ")
+		if name == "" {
+			return command{}, fmt.Errorf("%w: write /join and a channel", ErrInvalid)
+		}
+		if !domain.IsChannelName(name) {
+			name = "#" + name
+		}
+		return command{kind: commandJoin, target: name, key: strings.TrimSpace(key)}, nil
+	case "part", "leave":
+		name, reason := buffer.Name, rest
+		if first, after, _ := strings.Cut(rest, " "); domain.IsChannelName(first) {
+			name, reason = first, strings.TrimSpace(after)
+		}
+		if !domain.IsChannelName(name) {
+			return command{}, fmt.Errorf("%w: write /part and the channel to leave", ErrInvalid)
+		}
+		return command{kind: commandPart, target: name, text: reason}, nil
+	case "kick", "k", "kickban", "kb":
+		nick, reason, _ := strings.Cut(rest, " ")
+		action := moderation.Action{Kind: moderation.Kick, Nick: nick, Reason: strings.TrimSpace(reason)}
+		if banning := strings.ToLower(verb); banning == "kickban" || banning == "kb" {
+			action.Kind, action.Kick = moderation.Ban, true
+		}
+		return moderate(buffer, verb, action)
+	case "ban", "unban", "quiet", "unquiet":
+		who, _, _ := strings.Cut(rest, " ")
+		action := moderation.Action{Kind: listVerbs[strings.ToLower(verb)], Nick: who}
+		if strings.ContainsAny(who, "!@:$~*?") {
+			action.Nick, action.Mask = "", who
+		}
+		return moderate(buffer, verb, action)
+	case "op", "deop", "voice", "devoice":
+		nick, _, _ := strings.Cut(rest, " ")
+		return moderate(buffer, verb, moderation.Action{Kind: rankVerbs[strings.ToLower(verb)], Nick: nick})
+	case "topic", "t":
+		if rest == "" {
+			return command{}, fmt.Errorf("%w: write /topic and the new topic", ErrInvalid)
+		}
+		return moderate(buffer, verb, moderation.Action{Kind: moderation.Topic, Text: rest})
+	case "mode":
+		return modeCommand(buffer, rest)
+	case "invite":
+		nick, channel, _ := strings.Cut(rest, " ")
+		if channel = strings.TrimSpace(channel); domain.IsChannelName(channel) {
+			return command{kind: commandModerate, target: channel, action: moderation.Action{Kind: moderation.Invite, Nick: nick}}, nil
+		}
+		return moderate(buffer, verb, moderation.Action{Kind: moderation.Invite, Nick: nick})
+	case "quote", "raw":
+		if rest == "" {
+			return command{}, fmt.Errorf("%w: write /quote and the line to send", ErrInvalid)
+		}
+		return command{kind: commandQuote, text: rest}, nil
+	}
+	raw := strings.TrimSpace(strings.ToUpper(verb) + " " + rest)
+	return command{}, fmt.Errorf("%w: blabbrr does not know /%s. To send it to the server as it is, type /quote %s", ErrUnknownSlash, verb, raw)
+}
+
+func modeCommand(buffer domain.Buffer, rest string) (command, error) {
+	words := strings.Fields(rest)
+	channel := buffer.Name
+	if len(words) > 0 && !strings.HasPrefix(words[0], "+") && domain.IsChannelName(words[0]) {
+		channel, words = words[0], words[1:]
+	} else if buffer.Kind != domain.BufferChannel {
+		return command{}, fmt.Errorf("%w: /mode works in a channel", ErrInvalid)
+	}
+	raw := strings.TrimSpace("MODE " + channel + " " + strings.Join(words, " "))
+	if len(words) == 0 || len(words[0]) != 2 || words[0][0] != '+' && words[0][0] != '-' {
+		return command{}, fmt.Errorf("%w: write /mode and one change, such as /mode +m or /mode +l 50. To send it as it is, type /quote %s", ErrInvalid, raw)
+	}
+	on, letter := words[0][0] == '+', words[0][1]
+	argument := strings.Join(words[1:], " ")
+	known, found := modeLetters[letter]
+	kind := known.off
+	if on {
+		kind = known.on
+	}
+	if !found || kind == "" {
+		return command{}, fmt.Errorf("%w: blabbrr does not set %s itself. To send it as it is, type /quote %s", ErrInvalid, words[0], raw)
+	}
+	action := moderation.Action{Kind: kind, On: on, Text: argument}
+	if known.aimed {
+		action = moderation.Action{Kind: kind, Nick: argument}
+		if strings.ContainsAny(argument, "!@:$~*?") {
+			action.Nick, action.Mask = "", argument
+		}
+	}
+	return command{kind: commandModerate, target: channel, action: action}, nil
+}
+
+func moderate(buffer domain.Buffer, verb string, action moderation.Action) (command, error) {
+	if buffer.Kind != domain.BufferChannel {
+		return command{}, fmt.Errorf("%w: /%s works in a channel", ErrInvalid, strings.ToLower(verb))
+	}
+	return command{kind: commandModerate, target: buffer.Name, action: action}, nil
+}
+
+func say(buffer domain.Buffer, text string) (command, error) {
+	if buffer.Kind == domain.BufferServer {
+		return command{}, fmt.Errorf("%w: the server buffer takes commands, such as /msg NickServ help or /join #channel", ErrNotSendable)
+	}
+	return command{kind: commandSay, target: buffer.Name, text: text}, nil
+}
+
+func withoutSecrets(text string) string {
+	verb, rest, found := strings.Cut(strings.TrimSpace(text), " ")
+	for _, secret := range secretVerbs {
+		if found && strings.EqualFold(verb, secret) && strings.TrimSpace(rest) != "" {
+			return verb + " " + masked
+		}
+	}
+	return text
+}

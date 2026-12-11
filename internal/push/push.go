@@ -1,0 +1,345 @@
+package push
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/ecdh"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const (
+	defaultHold    = 3 * time.Second
+	defaultTimeout = 10 * time.Second
+	defaultContact = "https://github.com/s0up4200/blabbrr"
+	deviceLimit    = 16
+	queueSize      = 16
+	bodyRunes      = 180
+	ttlSeconds     = 12 * 60 * 60
+	authBytes      = 16
+	reasonBytes    = 512
+)
+
+var ErrInvalid = errors.New("push: invalid device")
+
+type Store interface {
+	KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (domain.PushKeys, error)
+	PushDevices(ctx context.Context) ([]domain.PushDevice, error)
+	SavePushDevice(ctx context.Context, device domain.PushDevice, added domain.UnixMilli, keep int) error
+	DropPushDevice(ctx context.Context, endpoint string) error
+}
+
+type Buffers interface {
+	Buffer(ctx context.Context, id domain.BufferID) (domain.Buffer, error)
+}
+
+type Feed interface {
+	Events() <-chan domain.Event
+	Lagged() <-chan struct{}
+	Close()
+}
+
+type Options struct {
+	Contact string
+	Hold    time.Duration
+	Timeout time.Duration
+	Client  *http.Client
+}
+
+type Note struct {
+	Title   string           `json:"title"`
+	Body    string           `json:"body"`
+	Buffer  domain.BufferID  `json:"buffer"`
+	Message domain.MessageID `json:"message"`
+}
+
+type Notifier struct {
+	store   Store
+	buffers Buffers
+	log     zerolog.Logger
+	keys    domain.PushKeys
+	options Options
+	queue   chan domain.Message
+}
+
+type held struct {
+	message domain.Message
+	due     time.Time
+}
+
+func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, options Options) (*Notifier, error) {
+	private, public, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		return nil, fmt.Errorf("make the push keys: %w", err)
+	}
+	keys, err := store.KeepPushKeys(ctx, domain.PushKeys{Private: private, Public: public})
+	if err != nil {
+		return nil, err
+	}
+	if options.Contact == "" {
+		options.Contact = defaultContact
+	}
+	if options.Hold <= 0 {
+		options.Hold = defaultHold
+	}
+	if options.Timeout <= 0 {
+		options.Timeout = defaultTimeout
+	}
+	if options.Client == nil {
+		options.Client = &http.Client{}
+	}
+	return &Notifier{
+		store:   store,
+		buffers: buffers,
+		log:     log,
+		keys:    keys,
+		options: options,
+		queue:   make(chan domain.Message, queueSize),
+	}, nil
+}
+
+func (n *Notifier) PublicKey() string {
+	return n.keys.Public
+}
+
+func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error {
+	if err := check(device); err != nil {
+		return err
+	}
+	return n.store.SavePushDevice(ctx, device, domain.UnixMilli(time.Now().UnixMilli()), deviceLimit)
+}
+
+func (n *Notifier) Forget(ctx context.Context, endpoint string) error {
+	return n.store.DropPushDevice(ctx, endpoint)
+}
+
+func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, error)) error {
+	delivered := make(chan struct{})
+	go func() {
+		defer close(delivered)
+		n.deliverQueued(ctx)
+	}()
+	defer func() { <-delivered }()
+	for {
+		feed, err := watch(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("watch for lines to notify about: %w", err)
+		}
+		lagged := n.follow(ctx, feed)
+		feed.Close()
+		if !lagged {
+			return nil
+		}
+		n.log.Warn().Msg("notifications fell behind the event feed and start again")
+	}
+}
+
+func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
+	waiting := make(map[domain.BufferID]held)
+	timer := time.NewTimer(n.options.Hold)
+	timer.Stop()
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-feed.Lagged():
+			return true
+		case event := <-feed.Events():
+			switch event := event.(type) {
+			case domain.MessageAppended:
+				if !event.Message.Highlight {
+					continue
+				}
+				due := time.Now().Add(n.options.Hold)
+				if earlier, known := waiting[event.Message.Buffer]; known {
+					due = earlier.due
+				}
+				waiting[event.Message.Buffer] = held{message: event.Message, due: due}
+			case domain.ReadChanged:
+				if entry, known := waiting[event.State.Buffer]; known && event.State.ReadUpTo >= entry.message.ID {
+					delete(waiting, event.State.Buffer)
+				}
+			}
+		case now := <-timer.C:
+			var ready []domain.Message
+			for buffer, entry := range waiting {
+				if !entry.due.After(now) {
+					ready = append(ready, entry.message)
+					delete(waiting, buffer)
+				}
+			}
+			slices.SortFunc(ready, func(a, b domain.Message) int { return cmp.Compare(a.ID, b.ID) })
+			for _, message := range ready {
+				n.enqueue(message)
+			}
+		}
+		rearm(timer, waiting)
+	}
+}
+
+func rearm(timer *time.Timer, waiting map[domain.BufferID]held) {
+	timer.Stop()
+	var next time.Time
+	for _, entry := range waiting {
+		if next.IsZero() || entry.due.Before(next) {
+			next = entry.due
+		}
+	}
+	if !next.IsZero() {
+		timer.Reset(max(time.Until(next), 0))
+	}
+}
+
+func (n *Notifier) enqueue(message domain.Message) {
+	select {
+	case n.queue <- message:
+	default:
+		n.log.Warn().Int64("message", int64(message.ID)).Msg("too many notifications are waiting, so this one is dropped")
+	}
+}
+
+func (n *Notifier) deliverQueued(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case message := <-n.queue:
+			n.deliver(ctx, message)
+		}
+	}
+}
+
+func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
+	ctx, cancel := context.WithTimeout(ctx, n.options.Timeout)
+	defer cancel()
+	buffer, err := n.buffers.Buffer(ctx, message.Buffer)
+	if err != nil {
+		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
+		return
+	}
+	if buffer.Muted {
+		return
+	}
+	devices, err := n.store.PushDevices(ctx)
+	if err != nil {
+		n.log.Error().Err(err).Msg("could not load the devices to notify")
+		return
+	}
+	payload, err := json.Marshal(describe(message, buffer))
+	if err != nil {
+		n.log.Error().Err(err).Msg("could not encode a notification")
+		return
+	}
+	var sending sync.WaitGroup
+	for _, device := range devices {
+		own := bytes.Clone(payload)
+		sending.Go(func() { n.send(ctx, device, own, message.Buffer) })
+	}
+	sending.Wait()
+}
+
+func (n *Notifier) send(ctx context.Context, device domain.PushDevice, payload []byte, buffer domain.BufferID) {
+	response, err := webpush.SendNotificationWithContext(ctx, payload,
+		&webpush.Subscription{Endpoint: device.Endpoint, Keys: webpush.Keys{P256dh: device.P256dh, Auth: device.Auth}},
+		&webpush.Options{
+			HTTPClient:      n.options.Client,
+			Subscriber:      n.options.Contact,
+			Topic:           topicOf(buffer),
+			TTL:             ttlSeconds,
+			Urgency:         webpush.UrgencyHigh,
+			VAPIDPublicKey:  n.keys.Public,
+			VAPIDPrivateKey: n.keys.Private,
+		})
+	if err != nil {
+		n.log.Warn().Err(err).Str("host", hostOf(device.Endpoint)).Msg("a notification could not be sent")
+		return
+	}
+	defer response.Body.Close()
+	answer, _ := io.ReadAll(io.LimitReader(response.Body, reasonBytes))
+	switch {
+	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone:
+		if err := n.store.DropPushDevice(ctx, device.Endpoint); err != nil {
+			n.log.Error().Err(err).Msg("could not forget a device that is gone")
+		}
+	case response.StatusCode >= http.StatusMultipleChoices:
+		n.log.Warn().Int("status", response.StatusCode).Str("host", hostOf(device.Endpoint)).
+			Str("reason", strings.ToValidUTF8(strings.TrimSpace(string(answer)), "")).
+			Msg("the push service refused a notification")
+	default:
+		n.log.Info().Int("status", response.StatusCode).Str("host", hostOf(device.Endpoint)).Msg("a notification went to the push service")
+	}
+}
+
+func topicOf(buffer domain.BufferID) string {
+	return base64.URLEncoding.EncodeToString(binary.BigEndian.AppendUint64([]byte{'b'}, uint64(buffer)))
+}
+
+func describe(message domain.Message, buffer domain.Buffer) Note {
+	title := message.Nick + " in " + buffer.Name
+	if buffer.Kind == domain.BufferQuery {
+		title = message.Nick
+	}
+	body := message.Text
+	if message.Kind == domain.KindAction {
+		body = message.Nick + " " + message.Text
+	}
+	if runes := []rune(body); len(runes) > bodyRunes {
+		body = string(runes[:bodyRunes]) + "…"
+	}
+	return Note{Title: title, Body: body, Buffer: message.Buffer, Message: message.ID}
+}
+
+func check(device domain.PushDevice) error {
+	target, err := url.Parse(device.Endpoint)
+	if err != nil || target.Scheme != "https" || target.Host == "" {
+		return fmt.Errorf("%w: the push address must be an https address", ErrInvalid)
+	}
+	point, err := decodeKey(device.P256dh)
+	if err != nil {
+		return fmt.Errorf("%w: the device key is not base64", ErrInvalid)
+	}
+	if _, err := ecdh.P256().NewPublicKey(point); err != nil {
+		return fmt.Errorf("%w: the device key is not a P-256 key", ErrInvalid)
+	}
+	secret, err := decodeKey(device.Auth)
+	if err != nil || len(secret) != authBytes {
+		return fmt.Errorf("%w: the device secret must be 16 bytes", ErrInvalid)
+	}
+	return nil
+}
+
+func decodeKey(key string) ([]byte, error) {
+	key = strings.TrimRight(key, "=")
+	if strings.ContainsAny(key, "+/") {
+		return base64.RawStdEncoding.DecodeString(key)
+	}
+	return base64.RawURLEncoding.DecodeString(key)
+}
+
+func hostOf(endpoint string) string {
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	return target.Host
+}

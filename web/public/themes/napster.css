@@ -1,0 +1,60 @@
+/* @name: Napster
+ * @description: Retro theme inspired by Napster v2.0 BETA 7 circa 2000
+ * @premium: false
+ * @lightOnly: true
+ * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/napster.css. */
+[data-theme="napster"] {
+    --background: oklch(0.78 0 0);
+    --foreground: oklch(0.15 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.15 0 0);
+    --popover: oklch(0.97 0 0);
+    --popover-foreground: oklch(0.15 0 0);
+    --primary: oklch(0.30 0.14 265);
+    --primary-foreground: oklch(1 0 0);
+    --secondary: oklch(0.78 0 0);
+    --secondary-foreground: oklch(0.15 0 0);
+    --muted: oklch(0.85 0 0);
+    --muted-foreground: oklch(0.45 0 0);
+    --accent: oklch(0.82 0.18 100);
+    --accent-foreground: oklch(0.15 0 0);
+    --destructive: oklch(0.55 0.22 27);
+    --destructive-foreground: oklch(1 0 0);
+    --success: oklch(0.3550 0.1116 145.0000);
+    --warning: oklch(0.3700 0.0769 100.0000);
+    --info: oklch(0.3000 0.1400 265.0000);
+    --border: oklch(0.65 0 0);
+    --input: oklch(0.78 0 0);
+    --ring: oklch(0.30 0.14 265);
+    --chart-1: oklch(0.30 0.14 265);
+    --chart-2: oklch(0.82 0.18 100);
+    --chart-3: oklch(0.55 0.15 145);
+    --chart-4: oklch(0.50 0.12 265);
+    --chart-5: oklch(0.55 0.18 27);
+    --chart-text-2: oklch(0.40 0.08 100);
+    --chart-text-3: oklch(0.39 0.12 145);
+    --chart-text-4: oklch(0.41 0.12 265);
+    --chart-text-5: oklch(0.425 0.17 27);
+    --sidebar: oklch(0.75 0 0);
+    --sidebar-foreground: oklch(0.15 0 0);
+    --sidebar-primary: oklch(0.30 0.14 265);
+    --sidebar-primary-foreground: oklch(1 0 0);
+    --sidebar-accent: oklch(0.30 0.14 265);
+    --sidebar-accent-foreground: oklch(1 0 0);
+    --sidebar-border: oklch(0.65 0 0);
+    --sidebar-ring: oklch(0.30 0.14 265);
+    --font-sans: Tahoma, "MS Sans Serif", Arial, sans-serif;
+    --font-serif: "Times New Roman", Times, serif;
+    --font-mono: "Courier New", Courier, monospace;
+    --radius: 0rem;
+    --shadow-2xs: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0);
+    --shadow-xs: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0);
+    --shadow-sm: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0);
+    --shadow: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0);
+    --shadow-md: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0), inset 2px 2px 0 oklch(0.90 0 0), inset -2px -2px 0 oklch(0.35 0 0);
+    --shadow-lg: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0), inset 2px 2px 0 oklch(0.90 0 0), inset -2px -2px 0 oklch(0.35 0 0);
+    --shadow-xl: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0), inset 2px 2px 0 oklch(0.90 0 0), inset -2px -2px 0 oklch(0.35 0 0);
+    --shadow-2xl: inset 1px 1px 0 oklch(1 0 0), inset -1px -1px 0 oklch(0.45 0 0), inset 2px 2px 0 oklch(0.90 0 0), inset -2px -2px 0 oklch(0.35 0 0);
+    --tracking-normal: 0em;
+    --spacing: 0.25rem
+}

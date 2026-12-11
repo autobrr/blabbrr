@@ -1,0 +1,194 @@
+package prefs_test
+
+import (
+	"reflect"
+	"strconv"
+	"testing"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/prefs"
+)
+
+func differs(left, right domain.Preferences) bool {
+	return !reflect.DeepEqual(left, right)
+}
+
+func status(mode domain.StatusMode) domain.PreferencesChange {
+	return domain.PreferencesChange{StatusMessages: &mode}
+}
+
+func TestAChangeMovesTheRevisionOnlyWhenSomethingChanged(t *testing.T) {
+	start := prefs.Default()
+	if start.StatusMessages != domain.StatusGrouped || start.Revision != 0 {
+		t.Fatalf("joins and leaves start grouped at revision 0, got %+v", start)
+	}
+	hidden, err := prefs.Apply(start, status(domain.StatusHidden))
+	if err != nil || hidden.StatusMessages != domain.StatusHidden || hidden.Revision != 1 {
+		t.Fatalf("hiding them should give revision 1, got %+v (%v)", hidden, err)
+	}
+	again, err := prefs.Apply(hidden, status(domain.StatusHidden))
+	if err != nil || differs(again, hidden) {
+		t.Errorf("the same value again changes nothing, got %+v (%v)", again, err)
+	}
+	if same, err := prefs.Apply(hidden, domain.PreferencesChange{}); err != nil || differs(same, hidden) {
+		t.Errorf("an empty change changes nothing, got %+v (%v)", same, err)
+	}
+}
+
+func TestAnUnknownValueIsRefusedAndLeavesTheOldOne(t *testing.T) {
+	start := prefs.Default()
+	kept, err := prefs.Apply(start, status("sometimes"))
+	if err == nil || differs(kept, start) {
+		t.Fatalf("want an error and the old preferences, got %+v (%v)", kept, err)
+	}
+}
+
+func TestAStoredDocumentIsReadBackAndBadPartsFallBackToTheDefault(t *testing.T) {
+	saved, err := prefs.Apply(prefs.Default(), status(domain.StatusEach))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := prefs.Encode(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prefs.Decode(document); differs(got, saved) {
+		t.Errorf("want %+v back, got %+v", saved, got)
+	}
+	for name, raw := range map[string]string{
+		"empty":         "",
+		"not json":      "{",
+		"unknown value": `{"revision":4,"statusMessages":"sometimes"}`,
+		"negative":      `{"revision":-3}`,
+	} {
+		got := prefs.Decode([]byte(raw))
+		if got.StatusMessages != domain.StatusGrouped || got.Revision < 0 {
+			t.Errorf("%s: want the default status mode and no negative revision, got %+v", name, got)
+		}
+	}
+	if got := prefs.Decode([]byte(`{"revision":4,"statusMessages":"sometimes","later":true}`)); got.Revision != 4 {
+		t.Errorf("a bad field keeps the good ones, got %+v", got)
+	}
+}
+
+func TestAClickOnANetworkNameOpensItsMessagesUntilItIsSetToFold(t *testing.T) {
+	start := prefs.Default()
+	if start.NetworkClick != domain.NetworkClickMessages {
+		t.Fatalf("a click opens the server messages at first, got %+v", start)
+	}
+	fold := domain.NetworkClickFold
+	folding, err := prefs.Apply(start, domain.PreferencesChange{NetworkClick: &fold})
+	if err != nil || folding.NetworkClick != domain.NetworkClickFold || folding.Revision != 1 || folding.StatusMessages != start.StatusMessages {
+		t.Fatalf("setting it to fold gave %+v (%v), want fold at revision 1 with the rest kept", folding, err)
+	}
+	odd := domain.NetworkClick("teleport")
+	if kept, err := prefs.Apply(folding, domain.PreferencesChange{NetworkClick: &odd}); err == nil || differs(kept, folding) {
+		t.Errorf("an unknown click gave %+v (%v), want an error and the old value", kept, err)
+	}
+	document, err := prefs.Encode(folding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prefs.Decode(document); differs(got, folding) {
+		t.Errorf("want %+v back, got %+v", folding, got)
+	}
+	if got := prefs.Decode([]byte(`{"revision":2,"statusMessages":"each","networkClick":"teleport"}`)); got.NetworkClick != domain.NetworkClickMessages || got.StatusMessages != domain.StatusEach {
+		t.Errorf("an unknown click falls back to opening the messages and keeps the rest, got %+v", got)
+	}
+}
+
+func TestNetworkIconsStayOnUntilTurnedOffAndAnOlderDocumentKeepsThemOn(t *testing.T) {
+	start := prefs.Default()
+	if !start.NetworkIcons {
+		t.Fatalf("network icons start on, got %+v", start)
+	}
+	off := false
+	quiet, err := prefs.Apply(start, domain.PreferencesChange{NetworkIcons: &off})
+	if err != nil || quiet.NetworkIcons || quiet.Revision != 1 {
+		t.Fatalf("turning icons off gave %+v (%v), want them off at revision 1", quiet, err)
+	}
+	document, err := prefs.Encode(quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prefs.Decode(document); differs(got, quiet) {
+		t.Errorf("want %+v back, got %+v", quiet, got)
+	}
+	if got := prefs.Decode([]byte(`{"revision":4,"statusMessages":"each"}`)); !got.NetworkIcons {
+		t.Errorf("a document saved before the setting existed turns icons off: %+v", got)
+	}
+}
+
+func TestMutedNetworksGatherAtTheEndUntilTurnedOffAndAnOlderDocumentGathersThem(t *testing.T) {
+	start := prefs.Default()
+	if !start.GatherMuted {
+		t.Fatalf("muted networks gather at the end at first, got %+v", start)
+	}
+	off := false
+	spread, err := prefs.Apply(start, domain.PreferencesChange{GatherMuted: &off})
+	if err != nil || spread.GatherMuted || spread.Revision != 1 || !spread.NetworkIcons {
+		t.Fatalf("turning it off gave %+v (%v), want it off at revision 1 with the rest kept", spread, err)
+	}
+	document, err := prefs.Encode(spread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prefs.Decode(document); differs(got, spread) {
+		t.Errorf("want %+v back, got %+v", spread, got)
+	}
+	if got := prefs.Decode([]byte(`{"revision":4,"networkIcons":false}`)); !got.GatherMuted || got.NetworkIcons {
+		t.Errorf("a document saved before the setting existed reads as %+v, want muted networks gathered and icons kept off", got)
+	}
+}
+
+func TestLinkPreviewsStartOffAndTheHiddenSitesAreAListOfSiteNames(t *testing.T) {
+	start := prefs.Default()
+	if start.LinkPreviews || len(start.NeverPreview) != 0 {
+		t.Fatalf("previews start off with no hidden sites, got %+v", start)
+	}
+	on := true
+	shown, err := prefs.Apply(start, domain.PreferencesChange{LinkPreviews: &on})
+	if err != nil || !shown.LinkPreviews || shown.Revision != 1 {
+		t.Fatalf("turning previews on gave %+v (%v)", shown, err)
+	}
+	sites := []string{"youtube.com", "example.org", "youtube.com"}
+	hidden, err := prefs.Apply(shown, domain.PreferencesChange{NeverPreview: &sites})
+	if err != nil || !reflect.DeepEqual(hidden.NeverPreview, []string{"example.org", "youtube.com"}) || hidden.Revision != 2 {
+		t.Errorf("hiding youtube.com twice and example.org gave %v at revision %d (%v), want both once, in order, at revision 2", hidden.NeverPreview, hidden.Revision, err)
+	}
+	reordered := []string{"youtube.com", "example.org"}
+	if same, err := prefs.Apply(hidden, domain.PreferencesChange{NeverPreview: &reordered}); err != nil || same.Revision != hidden.Revision {
+		t.Errorf("the same sites in another order gave revision %d (%v), want no change", same.Revision, err)
+	}
+	for _, bad := range []string{"localhost", "Example.org", "https://example.org/", "a b.com"} {
+		list := []string{"fine.com", bad}
+		if kept, err := prefs.Apply(hidden, domain.PreferencesChange{NeverPreview: &list}); err == nil || differs(kept, hidden) {
+			t.Errorf("hiding %q gave %+v (%v), want an error and the old list", bad, kept, err)
+		}
+	}
+	fewer := []string{"example.org"}
+	again, err := prefs.Apply(hidden, domain.PreferencesChange{NeverPreview: &fewer})
+	if err != nil || !reflect.DeepEqual(again.NeverPreview, []string{"example.org"}) || !reflect.DeepEqual(hidden.NeverPreview, []string{"example.org", "youtube.com"}) {
+		t.Errorf("showing youtube.com again gave %v and left the old list as %v", again.NeverPreview, hidden.NeverPreview)
+	}
+	document, err := prefs.Encode(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prefs.Decode(document); differs(got, again) {
+		t.Errorf("want %+v back, got %+v", again, got)
+	}
+	if got := prefs.Decode([]byte(`{"linkPreviews":true,"neverPreview":["b.com","a.com","b.com","not a site"]}`)); !got.LinkPreviews || !reflect.DeepEqual(got.NeverPreview, []string{"a.com", "b.com"}) {
+		t.Errorf("a stored list reads back as %v, want it sorted with the bad and repeated entries dropped", got.NeverPreview)
+	}
+	if got := prefs.Decode([]byte(`{"revision":4}`)); got.LinkPreviews {
+		t.Errorf("a document saved before the setting existed turns previews on: %+v", got)
+	}
+	many := make([]string, 501)
+	for index := range many {
+		many[index] = "site" + strconv.Itoa(index) + ".com"
+	}
+	if _, err := prefs.Apply(start, domain.PreferencesChange{NeverPreview: &many}); err == nil {
+		t.Errorf("501 hidden sites were taken, want a refusal above 500")
+	}
+}

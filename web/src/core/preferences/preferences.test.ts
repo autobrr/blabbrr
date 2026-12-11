@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest"
+
+import type { Preferences } from "@/protocol"
+
+import { answered, asked, emptyBook, heard, replaced, shown } from "./preferences"
+
+const at = (revision: number, statusMessages: Preferences["statusMessages"]): Preferences => ({ revision, statusMessages, networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] })
+
+describe("preferences", () => {
+  it("shows a change at once and sends it", () => {
+    const step = asked(emptyBook, { statusMessages: "hidden" })
+    expect(step.send).toEqual({ statusMessages: "hidden" })
+    expect(shown(step.book)).toEqual(at(0, "hidden"))
+  })
+
+  it("sends one change at a time and folds the rest into the next request", () => {
+    const first = asked(emptyBook, { statusMessages: "hidden" })
+    const second = asked(first.book, { statusMessages: "each" })
+    const third = asked(second.book, { statusMessages: "grouped" })
+    expect([second.send, third.send]).toEqual([null, null])
+    expect(shown(third.book).statusMessages).toBe("grouped")
+
+    const done = answered(third.book, { saved: at(1, "hidden") })
+    expect(done.send).toEqual({ statusMessages: "grouped" })
+    expect(shown(done.book)).toEqual(at(1, "grouped"))
+
+    const last = answered(done.book, { saved: at(2, "grouped") })
+    expect(last.send).toBeNull()
+    expect(last.book).toEqual({ saved: at(2, "grouped"), sending: null, queued: null, problem: null })
+  })
+
+  it("takes back a change the server refused and says why", () => {
+    const step = asked(replaced(emptyBook, at(4, "each")), { statusMessages: "hidden" })
+    const failed = answered(step.book, { problem: "Not saved." })
+    expect(failed.send).toBeNull()
+    expect(shown(failed.book)).toEqual(at(4, "each"))
+    expect(failed.book.problem).toBe("Not saved.")
+    expect(asked(failed.book, { statusMessages: "grouped" }).book.problem).toBeNull()
+  })
+
+  it("keeps the newest saved preferences, whatever order the answers come in", () => {
+    const sent = asked(emptyBook, { statusMessages: "hidden" })
+    const fromElsewhere = heard(sent.book, at(2, "each"))
+    const late = answered(fromElsewhere, { saved: at(1, "hidden") })
+    expect(shown(late.book)).toEqual(at(2, "each"))
+    expect(heard(late.book, at(2, "grouped")).saved).toEqual(at(2, "each"))
+  })
+
+  it("trusts a fresh snapshot even when its revision is older", () => {
+    expect(replaced(replaced(emptyBook, at(7, "hidden")), at(1, "each")).saved).toEqual(at(1, "each"))
+  })
+})

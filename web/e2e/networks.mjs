@@ -1,0 +1,311 @@
+import { openPage } from "./browser.mjs"
+
+const shots = process.argv[2] ?? null
+const failures = []
+const check = (ok, label, detail = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}${detail === "" ? "" : ` (${detail})`}`)
+  if (!ok) {
+    failures.push(label)
+  }
+}
+const api = (page, method, path, body) =>
+  page.evaluate(
+    async ({ method, path, body }) => {
+      const response = await fetch(path, {
+        method,
+        headers: body === undefined ? { "X-Requested-With": "blabbrr-e2e" } : { "Content-Type": "application/json", "X-Requested-With": "blabbrr-e2e" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      return { status: response.status, body: response.status === 204 ? null : await response.json() }
+    },
+    { method, path, body },
+  )
+const settled = (page, selector) =>
+  page.waitForFunction((wanted) => {
+    const element = document.querySelector(wanted)
+    return element !== null && element.getAnimations({ subtree: true }).length === 0
+  }, selector)
+
+const desktop = await openPage()
+const { page } = desktop
+const composer = page.locator(".composer textarea")
+const simnet = page.locator(".network", { has: page.locator(".network-name", { hasText: /^Simnet$/ }) })
+const status = await api(page, "GET", "/api/auth/me")
+check(status.status === 200, "the demo is signed in")
+const networks = await page.evaluate(() => [...document.querySelectorAll(".network-name")].map((name) => name.textContent))
+check(networks.includes("Simnet"), "the demo network is in the sidebar", networks.join(", "))
+
+await simnet.locator(".network-head").click()
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "Simnet")
+check((await composer.getAttribute("placeholder"))?.startsWith("Type a command") === true, "the server buffer offers a command box instead of saying nobody is there")
+
+await composer.fill("hello")
+await composer.press("Enter")
+const refusal = page.locator(".composer-refusal")
+await refusal.waitFor({ timeout: 5000 })
+check(
+  (await refusal.textContent()) === "the server buffer takes commands, such as /msg NickServ help or /join #channel",
+  "plain text in the server buffer says what it takes",
+  await refusal.textContent(),
+)
+check((await composer.inputValue()) === "hello", "the refused text stays in the box")
+check((await composer.getAttribute("aria-invalid")) === "true", "the box is marked as refused")
+await composer.fill("hello again")
+check((await refusal.count()) === 0, "typing clears the refusal")
+
+const room = `#e2e-${Date.now().toString(36)}`
+await composer.fill(`/join ${room}`)
+await composer.press("Enter")
+await page.waitForFunction((wanted) => document.querySelector(".stage-title h1")?.textContent === wanted, room, { timeout: 5000 })
+check(true, "joining from the server buffer opens the new channel")
+check((await simnet.locator(".room", { hasText: room }).count()) === 1, "the new channel is in the sidebar")
+check((await composer.inputValue()) === "", "the command is cleared after it ran")
+await page
+  .locator(".row[data-row]")
+  .filter({ hasText: "joined" })
+  .first()
+  .waitFor({ timeout: 5000 })
+  .catch(() => undefined)
+if (shots !== null) {
+  await page.screenshot({ path: `${shots}/joined.png` })
+}
+
+await composer.fill("/part bye")
+await composer.press("Enter")
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "Simnet", null, { timeout: 5000 })
+check(true, "leaving the open channel goes back to the server buffer")
+check((await simnet.locator(".room", { hasText: room }).count()) === 0, "the left channel is gone from the sidebar")
+const saved = await api(page, "GET", "/api/networks/1")
+check(saved.status === 200 && saved.body.name === "Simnet", "the demo network is network 1", JSON.stringify(saved.body?.name))
+
+const menuOf = (network) => network.locator(".network-menu")
+await simnet.locator(".network-head").hover()
+await menuOf(simnet).click()
+const menu = page.getByRole("menu")
+await menu.waitFor()
+const items = await menu.getByRole("menuitem").allTextContents()
+check(items.slice(-3).join("|") === "Edit network|Disconnect|Remove network", "the network menu ends with edit, disconnect and remove", items.join("|"))
+if (shots !== null) {
+  await page.screenshot({ path: `${shots}/menu.png` })
+}
+await menu.getByRole("menuitem", { name: "Disconnect" }).click()
+await simnet.locator(".network-head[data-phase='stopped']").waitFor({ timeout: 5000 })
+check(true, "disconnecting stops the network")
+const off = page.locator(".composer-off")
+check((await off.locator(".composer-note").textContent()) === "Simnet is disconnected.", "the server buffer says the network is disconnected")
+await off.getByRole("button", { name: "Connect" }).click()
+await simnet.locator(".network-head[data-phase='ready']").waitFor({ timeout: 15_000 })
+check(true, "connecting again from the composer brings the network back")
+
+const address = saved.body.address
+const added = await api(page, "POST", "/api/networks", { preset: "custom", values: { nick: "spare" }, channels: ["#spare"], joinAnnounce: false, address, tls: false })
+check(added.status === 201, "a spare network is added to edit and remove, so the demo network keeps its settings", String(added.status))
+const spareName = added.body.name
+const spare = page.locator(".network", { has: page.locator(".network-name", { hasText: spareName }) }).last()
+await spare.waitFor()
+
+await spare.locator(".network-head").hover()
+await menuOf(spare).click()
+await page.getByRole("menuitem", { name: "Edit network" }).click()
+const editor = page.locator("[data-panel='edit-network']")
+await editor.locator("form").waitFor()
+check((await editor.getByLabel("Server", { exact: true }).inputValue()) === address, "the editor shows the server address", address)
+check((await editor.getByLabel("Nick", { exact: true }).inputValue()) === "spare", "the editor shows the nick")
+const passwords = await Promise.all(["Account password", "Server password"].map((label) => editor.getByLabel(label, { exact: true }).inputValue()))
+check(
+  passwords.every((value) => value === ""),
+  "no saved password is sent to the page",
+)
+const autofill = await editor.evaluate((panel) => ({
+  passwords: panel.querySelectorAll("input[type='password']").length,
+  open: [...panel.querySelectorAll("input:not([type='checkbox'])")].filter((field) => field.autocomplete !== "off" || !field.hasAttribute("data-1p-ignore")).length,
+  form: panel.querySelector("form")?.getAttribute("autocomplete"),
+}))
+check(autofill.passwords === 0 && autofill.open === 0 && autofill.form === "off", "the editor has no password field for a password manager to offer or save", JSON.stringify(autofill))
+const secret = editor.getByLabel("Account password", { exact: true })
+await secret.fill("hunter2")
+const masking = () => secret.evaluate((field) => getComputedStyle(field).getPropertyValue("-webkit-text-security"))
+const hiddenSecret = await masking()
+await secret.locator("..").getByRole("button", { name: "Show" }).click()
+const shownSecret = await masking()
+check(hiddenSecret === "disc" && shownSecret === "none", "a typed password is masked until Show is pressed", `${hiddenSecret} then ${shownSecret}`)
+await secret.fill("")
+await editor.getByRole("button", { name: "Add an invite command" }).click()
+await editor.getByLabel("Invite command 1", { exact: true }).fill("nobody")
+await editor.getByRole("button", { name: "Save and reconnect" }).click()
+const editError = editor.locator(".form-error[data-shown]")
+await editError.waitFor({ timeout: 5000 })
+check((await editError.textContent()) === "an invite command is the bot's nick, a space and the message", "a bad invite command is refused with the reason", await editError.textContent())
+await editor.getByRole("button", { name: "Remove invite command 1" }).click()
+await editor.getByLabel("Nick", { exact: true }).fill("spare2")
+if (shots !== null) {
+  await editor.screenshot({ path: `${shots}/edit.png` })
+}
+await editor.getByRole("button", { name: "Save and reconnect" }).click()
+await editor.waitFor({ state: "detached", timeout: 10_000 })
+check(true, "saving closes the editor")
+const edited = await api(page, "GET", `/api/networks/${added.body.id}`)
+check(edited.body?.nick === "spare2" && edited.body?.inviteCommands.length === 0, "the edit is saved", JSON.stringify({ nick: edited.body?.nick, invites: edited.body?.inviteCommands.length }))
+await spare.locator(".network-head[data-phase='ready']").waitFor({ timeout: 15_000 })
+check(true, "the network reconnects after the edit")
+
+await spare.locator(".network-head").hover()
+await menuOf(spare).click()
+await page.getByRole("menuitem", { name: "Edit network" }).click()
+await editor.locator("form").waitFor()
+const site = editor.getByLabel("Website", { exact: true })
+check((await site.getAttribute("placeholder")) === "tracker.example", "a network on a local server has no website to guess", await site.getAttribute("placeholder"))
+await site.fill("https://example.org/forum")
+const saveLabel = await editor.locator("button[type='submit']").textContent()
+check(saveLabel === "Save", "a new website alone saves without a reconnect", saveLabel)
+await editor.getByRole("button", { name: "Save", exact: true }).click()
+await editor.waitFor({ state: "detached", timeout: 10_000 })
+const withSite = await api(page, "GET", `/api/networks/${added.body.id}`)
+const stillReady = await spare.locator(".network-head[data-phase='ready']").count()
+check(
+  withSite.body?.website === "example.org" && stillReady === 1,
+  "the website is kept as example.org and the network stays connected",
+  JSON.stringify({ website: withSite.body?.website, stillReady }),
+)
+
+await spare.locator(".network-head").hover()
+await menuOf(spare).click()
+await page.getByRole("menuitem", { name: "Remove network" }).click()
+const confirm = page.locator("[data-panel='remove-network']")
+await confirm.waitFor()
+await settled(page, "[data-panel='remove-network']")
+check((await page.evaluate(() => document.activeElement?.textContent)) === "Cancel", "the removal asks first, with Cancel focused")
+check((await confirm.getByRole("button", { name: "Disconnect instead" }).count()) === 1, "the removal offers to disconnect instead")
+check((await confirm.textContent()).includes("deletes its channels and all their history"), "the removal says the history goes too")
+if (shots !== null) {
+  await page.screenshot({ path: `${shots}/remove.png` })
+}
+await page.keyboard.press("Escape")
+await confirm.waitFor({ state: "detached" })
+check((await spare.count()) === 1, "Escape keeps the network")
+const refocused = await page
+  .waitForFunction(() => document.activeElement?.classList.contains("network-menu") === true, null, { timeout: 2000 })
+  .then(
+    () => true,
+    () => false,
+  )
+check(refocused, "closing the question puts focus back on the network menu button", await page.evaluate(() => document.activeElement?.className ?? "nothing"))
+await spare.locator(".network-head").hover()
+await menuOf(spare).click()
+await page.getByRole("menuitem", { name: "Remove network" }).click()
+await confirm.getByRole("button", { name: "Remove" }).click()
+await confirm.waitFor({ state: "detached", timeout: 10_000 })
+await page.waitForFunction((name) => ![...document.querySelectorAll(".network-name")].some((entry) => entry.textContent === name), spareName, { timeout: 5000 })
+check(true, "removing deletes the network from the sidebar")
+const gone = await api(page, "GET", `/api/networks/${added.body.id}`)
+check(gone.status === 400, "the removed network is gone on the server", String(gone.status))
+const removeNamed = async (name) => {
+  const network = page.locator(".network", { has: page.locator(".network-name", { hasText: new RegExp(`^${name}$`) }) })
+  while ((await network.count()) > 0) {
+    await network.first().locator(".network-head").hover()
+    await menuOf(network.first()).click()
+    await page.getByRole("menuitem", { name: "Remove network" }).click()
+    await confirm.getByRole("button", { name: "Remove" }).click()
+    await confirm.waitFor({ state: "detached", timeout: 10_000 })
+  }
+}
+await removeNamed("Lantern")
+await removeNamed("Harbor")
+const setup = page.locator("[data-panel='setup']")
+const openSoju = async () => {
+  await page.click(".add-network")
+  await setup.waitFor()
+  await setup.getByRole("button", { name: /^Import from soju/ }).click()
+  await setup.getByLabel("Server", { exact: true }).waitFor()
+}
+await openSoju()
+await setup.getByLabel("Server", { exact: true }).fill(address)
+await setup.getByText("Use an encrypted connection (TLS)").click()
+await setup.getByLabel("Username", { exact: true }).fill("silt")
+await setup.getByLabel("Password", { exact: true }).fill("wrong horse")
+await setup.getByRole("button", { name: "Find networks" }).click()
+const sojuError = setup.locator(".form-error[data-shown]")
+await sojuError.waitFor({ timeout: 15_000 })
+check((await sojuError.textContent()) === "soju did not accept that username and password", "a wrong soju password is refused with the reason", await sojuError.textContent())
+check((await setup.locator("input[type='password']").count()) === 0, "the soju password is not a password field for a password manager to save")
+await setup.getByLabel("Password", { exact: true }).fill("correct horse")
+await setup.getByRole("button", { name: "Find networks" }).click()
+const sojuList = setup.getByRole("list", { name: "Networks in soju" })
+await sojuList.waitFor({ timeout: 15_000 })
+const listed = await sojuList.locator(".soju-name").allTextContents()
+check(listed.join(",") === "Harbor,Lantern", "soju's networks are listed by name", listed.join(","))
+const harbor = sojuList.locator(".soju-network", { hasText: "Harbor" })
+check((await harbor.textContent()).includes("soju is not connected to it right now"), "a network soju is not connected to says so")
+check((await setup.getByRole("button", { name: "Import 2 networks" }).count()) === 1, "every new network starts picked")
+await harbor.click()
+await setup.getByRole("button", { name: "Import 1 network" }).click()
+await setup.waitFor({ state: "detached", timeout: 15_000 })
+const lantern = page.locator(".network", { has: page.locator(".network-name", { hasText: /^Lantern$/ }) })
+await lantern.waitFor({ timeout: 5000 })
+check(true, "importing adds the picked network to the sidebar")
+check((await page.locator(".network-name", { hasText: /^Harbor$/ }).count()) === 0, "a network left unpicked is not imported")
+await lantern.locator(".network-head[data-phase='ready']").waitFor({ timeout: 15_000 })
+check(true, "the imported network signs in through soju")
+await openSoju()
+await setup.getByLabel("Server", { exact: true }).fill(address)
+await setup.getByText("Use an encrypted connection (TLS)").click()
+await setup.getByLabel("Username", { exact: true }).fill("silt")
+await setup.getByLabel("Password", { exact: true }).fill("correct horse")
+await setup.getByRole("button", { name: "Find networks" }).click()
+await sojuList.waitFor({ timeout: 15_000 })
+const again = sojuList.locator(".soju-network", { hasText: "Lantern" })
+check((await again.textContent()).includes("Already in blabbrr") && (await again.getByRole("checkbox").isDisabled()), "a network blabbrr already has is shown as added and cannot be picked again")
+if (shots !== null) {
+  await setup.screenshot({ path: `${shots}/soju.png` })
+}
+await page.keyboard.press("Escape")
+await setup.waitFor({ state: "detached" })
+await removeNamed("Lantern")
+await lantern.waitFor({ state: "detached", timeout: 5000 })
+check(true, "the imported network is removed again, so the demo keeps its networks")
+
+const real = (problems) => problems.filter((problem) => !problem.includes("Service Worker registration blocked") && !problem.includes("net::ERR") && !problem.includes("status of 400"))
+check(real(desktop.problems).length === 0, "no console errors on the desktop beyond the refusals this check asked for", real(desktop.problems).join(" | "))
+await desktop.browser.close()
+
+const phone = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
+const tiny = phone.page
+await tiny.getByRole("button", { name: "Show networks and channels" }).click()
+const phoneSimnet = tiny.locator(".network", { has: tiny.locator(".network-name", { hasText: /^Simnet$/ }) })
+check(await phoneSimnet.locator(".network-menu").isVisible(), "the network menu button shows on a phone without hovering")
+await phoneSimnet.locator(".network-menu").tap()
+await tiny.getByRole("menuitem", { name: "Edit network" }).tap()
+const phoneEditor = tiny.locator("[data-panel='edit-network']")
+await phoneEditor.waitFor()
+await settled(tiny, "[data-panel='edit-network']")
+const box = await phoneEditor.boundingBox()
+check(box !== null && Math.abs(box.y + box.height - 844) < 2, "the editor slides up from the bottom on a phone", JSON.stringify(box))
+for (let added = 0; added < 4; added++) {
+  await phoneEditor.getByRole("button", { name: "Add an invite command" }).tap()
+}
+const pinned = await phoneEditor.evaluate((panel) => {
+  const body = panel.querySelector(".sheet-body")
+  return {
+    panel: Math.round(panel.getBoundingClientRect().bottom),
+    foot: Math.round(panel.querySelector(".sheet-foot").getBoundingClientRect().bottom),
+    scrolls: body.scrollHeight > body.clientHeight,
+  }
+})
+check(pinned.scrolls && pinned.foot === pinned.panel, "the save button stays pinned to the bottom of the drawer while the fields scroll", JSON.stringify(pinned))
+const small = await tiny.evaluate(
+  () => [...document.querySelectorAll("[data-panel='edit-network'] input:not([type='checkbox'])")].filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16).length,
+)
+check(small === 0, "every field in the editor is at least 16px, so iOS does not zoom in")
+if (shots !== null) {
+  await tiny.screenshot({ path: `${shots}/edit-phone.png` })
+}
+await phoneEditor.getByRole("button", { name: "Close" }).tap()
+await phoneEditor.waitFor({ state: "detached" })
+check(real(phone.problems).length === 0, "no console errors on the phone", real(phone.problems).join(" | "))
+await phone.browser.close()
+
+if (failures.length > 0) {
+  console.error(`${failures.length} network check(s) failed`)
+  process.exit(1)
+}
+console.log("network check passed")

@@ -1,0 +1,22 @@
+{
+  "aither": { "channels": ["#General"], "checked": "2026-12-10", "by": "s0up4200" },
+  "beyondhd": { "channels": ["#beyondhd"], "invite": "Millie identify IRCKEY", "keyPage": "https://beyond-hd.me/settings/security/irckey", "checked": "2026-12-10", "by": "s0up4200" },
+  "btn": {
+    "channels": ["#BTN"],
+    "once": "CableGuy IDENTIFY USERNAME IRCKEY",
+    "keyPage": "https://broadcasthe.net/user.php?action=edit#section4.editprofile",
+    "help": {
+      "nick": "Your BTN username. BTN's channels only let you in under it.",
+      "auth.account": "Your BTN username, the nick you registered with NickServ.",
+      "auth.password": "First time on BTN's IRC? Choose a password here. When blabbrr has connected, open BroadcasTheNet in the sidebar and type /msg NickServ register <password> <email>."
+    },
+    "checked": "2026-12-11",
+    "by": "s0up4200"
+  },
+  "gazellegames": { "channels": ["#gazellegames"], "invite": "Vertigo ENTER USERNAME IRCKEY", "checked": "2026-12-10", "by": "s0up4200" },
+  "hdb": { "channels": ["#hdbits"], "invite": "midgards invite INVITEKEY", "keyPage": "https://hdbits.org/bot_invite.php", "checked": "2026-12-10", "by": "s0up4200" },
+  "orpheus": { "channels": ["#orpheus"], "invite": "Hermes enter #orpheus USERNAME IRCKEY", "checked": "2026-12-10", "by": "s0up4200" },
+  "ptp": { "channels": ["#PassThePopcorn"], "invite": "Hummingbird ENTER USERNAME IRCKEY #PassThePopcorn", "checked": "2026-12-10", "by": "s0up4200" },
+  "red": { "channels": ["#redacted"], "invite": "Drone enter #redacted USERNAME IRCKEY", "checked": "2026-12-10", "by": "s0up4200" },
+  "seedpool": { "channels": ["#seedpool"], "checked": "2026-12-10", "by": "s0up4200" }
+}

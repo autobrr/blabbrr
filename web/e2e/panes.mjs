@@ -1,0 +1,492 @@
+import { openPage } from "./browser.mjs"
+
+const shots = process.argv[2] ?? null
+const failures = []
+const check = (ok, label, detail = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}${detail === "" ? "" : ` (${detail})`}`)
+  if (!ok) {
+    failures.push(label)
+  }
+}
+
+const width = 390
+const height = 844
+const { browser, context, page, problems } = await openPage({ width, height }, { hasTouch: true, isMobile: true, deviceScaleFactor: 3 })
+const cdp = await context.newCDPSession(page)
+
+const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] })
+const drag = async (dx, { x = width / 2, y = height / 2, dy = 0, steps = 12, gap = 16 } = {}) => {
+  await touch("touchStart", x, y)
+  for (let step = 1; step <= steps; step++) {
+    await touch("touchMove", x + (dx * step) / steps, y + (dy * step) / steps)
+    await page.waitForTimeout(gap)
+  }
+}
+const swipe = async (dx, options = {}) => {
+  await drag(dx, options)
+  await touch("touchEnd")
+}
+
+const state = () =>
+  page.evaluate(() => {
+    const panes = document.querySelector(".panes")
+    const box = (selector) => {
+      const found = document.querySelector(selector)
+      if (found === null) {
+        return null
+      }
+      const rect = found.getBoundingClientRect()
+      return { left: Math.round(rect.left), right: Math.round(rect.right) }
+    }
+    const active = document.activeElement
+    return {
+      shown: panes?.dataset.shown ?? null,
+      left: Math.round(panes?.scrollLeft ?? -1),
+      start: box(".pane-side[data-pane='start']"),
+      chat: box(".pane-chat"),
+      end: box(".pane-side[data-pane='end']"),
+      dim: Number(getComputedStyle(document.querySelector(".panes-scrim") ?? document.body).opacity),
+      chatInert: document.querySelector(".pane-chat-body")?.inert ?? null,
+      focusIn: active?.closest("[data-pane]")?.getAttribute("data-pane") ?? null,
+      title: document.querySelector(".stage-title h1")?.textContent ?? "",
+    }
+  })
+
+const settle = async () => {
+  let last = ""
+  for (let tries = 0; tries < 40; tries++) {
+    const now = JSON.stringify(await state())
+    if (now === last) {
+      return JSON.parse(now)
+    }
+    last = now
+    await page.waitForTimeout(200)
+  }
+  return JSON.parse(last)
+}
+
+const shownAs = (pane) =>
+  page
+    .waitForFunction((want) => document.querySelector(".panes")?.dataset.shown === want, pane, { timeout: 5000 })
+    .catch(async (error) => {
+      throw new Error(`waited for ${pane}: ${JSON.stringify(await state())} console ${problems.join(" | ")}`, {
+        cause: error,
+      })
+    })
+
+let now = await settle()
+check(now.shown === "chat" && now.chat.left === 0 && now.start.right <= 0, "the app opens on the chat, with the channels off screen", JSON.stringify(now))
+
+await page.getByRole("button", { name: "Show networks and channels" }).tap()
+await shownAs("start")
+await page.locator(".pane-side[data-pane='start'] .room:has-text('#help')").click()
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
+now = await settle()
+check(now.shown === "chat" && now.chat.left === 0, "picking a channel goes back to the chat", JSON.stringify(now))
+check(now.end !== null && now.end.left >= width, "a channel keeps its people one swipe to the left", JSON.stringify(now.end))
+check(now.dim === 0 && now.chatInert === false, "the chat is not dimmed and takes input", `dim ${now.dim}`)
+
+await drag(150, { x: 100 })
+const mid = await state()
+const midWidth = mid.start.right - mid.start.left
+check(
+  mid.start.right >= 120 && mid.start.right <= 150 && Math.abs(mid.dim - mid.start.right / midWidth) < 0.08,
+  "mid-swipe, the channels follow the finger and the dim grows with them",
+  `edge at ${mid.start.right}px, dim ${mid.dim.toFixed(2)}`,
+)
+check(mid.shown === "chat" && mid.chatInert === false, "mid-swipe, the chat still counts as open, so letting go early loses nothing")
+await touch("touchMove", 360, height / 2)
+await touch("touchEnd")
+now = await settle()
+const sideWidth = now.start.right - now.start.left
+check(now.shown === "start" && now.start.left === 0, "a swipe to the right brings in the channels", JSON.stringify(now))
+check(now.chat.left === sideWidth && now.chat.left < width, "the chat moves aside and stays in sight next to the channels", `chat starts at ${now.chat.left}px`)
+check(now.dim > 0.9, "the chat dims while the channels are open", `dim ${now.dim}`)
+check(now.chatInert === true, "the chat ignores taps and the keyboard while the channels are open")
+check(now.focusIn === "start", "focus moves into the channels, so a screen reader starts there", String(now.focusIn))
+const startRole = await page
+  .locator(".pane-side[data-pane='start']")
+  .evaluate((pane) => ({ role: pane.getAttribute("role"), modal: pane.getAttribute("aria-modal"), label: pane.getAttribute("aria-label") }))
+check(startRole.role === "dialog" && startRole.modal === "true" && startRole.label !== "", "the channels are a labelled modal panel for screen readers", JSON.stringify(startRole))
+if (shots !== null) {
+  await page.screenshot({ path: `${shots}/panes-channels.png` })
+}
+
+const scrimTap = await page.locator(".panes-scrim").boundingBox()
+await page.touchscreen.tap(width - 20, height / 2)
+now = await settle()
+check(now.shown === "chat" && now.chat.left === 0, "a tap on the dimmed chat goes back to it", `${JSON.stringify(scrimTap)} ${JSON.stringify(now)}`)
+check(now.dim === 0 && now.chatInert === false, "back on the chat, the dim is gone and the chat takes input again", `dim ${now.dim}`)
+
+const resting = now.left
+await swipe(60, { steps: 20, gap: 30 })
+now = await settle()
+check(now.shown === "chat" && now.left === resting, "a short drag springs back to the chat", JSON.stringify(now))
+
+await swipe(-260)
+now = await settle()
+check(now.shown === "end" && now.end.right === width, "a swipe to the left brings in the people", JSON.stringify(now))
+check(now.focusIn === "end" && now.chatInert === true && now.dim > 0.9, "the chat dims and focus moves to the people", JSON.stringify(now))
+const people = await page.locator(".pane-side[data-pane='end'] .members-row").count()
+check(people > 0, "the people pane lists the channel's people", `${people} rows`)
+if (shots !== null) {
+  await page.screenshot({ path: `${shots}/panes-people.png` })
+}
+
+await page.keyboard.press("Escape")
+now = await settle()
+check(now.shown === "chat" && now.chat.left === 0, "Escape goes back to the chat", JSON.stringify(now))
+
+await page.getByRole("button", { name: "Show networks and channels" }).tap()
+await shownAs("start")
+await page.evaluate(() => document.activeElement?.blur())
+await page.keyboard.press("Escape")
+now = await settle()
+check(now.shown === "chat", "Escape closes the channels even when nothing in them has focus", JSON.stringify(now))
+
+await page.getByRole("button", { name: "Show networks and channels" }).tap()
+await shownAs("start")
+const gear = page.locator(".pane-side[data-pane='start']").getByRole("button", { name: "Settings", exact: true })
+await gear.tap()
+await page.locator("[data-panel='settings']").waitFor()
+await page.locator("[data-panel='settings']").getByRole("button", { name: "Close", exact: true }).tap()
+await page.locator("[data-panel='settings']").waitFor({ state: "detached" })
+now = await settle()
+const backOn = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName)
+check(now.shown === "start", "closing settings opened from the channels leaves the channels open", JSON.stringify(now))
+check(backOn === "Settings", "focus goes back to the settings button in the channels", String(backOn))
+check((await page.locator("[data-slot='tooltip-content']:not([data-state='closed'])").count()) === 0, "a tap on Close puts focus back without popping up a tooltip")
+
+await gear.focus()
+await page.keyboard.press("Enter")
+await page.locator("[data-panel='settings']").waitFor()
+await page.keyboard.press("Escape")
+await page.locator("[data-panel='settings']").waitFor({ state: "detached" })
+now = await settle()
+check(now.shown === "start", "Escape in settings closes only settings, and the channels stay open", JSON.stringify(now))
+const presses = []
+for (let press = 0; press < 3 && (await state()).shown !== "chat"; press++) {
+  const tip = await page.locator("[data-slot='tooltip-content']:not([data-state='closed'])").count()
+  presses.push(tip > 0 ? "tooltip" : "pane")
+  await page.keyboard.press("Escape")
+  await page
+    .locator("[data-slot='tooltip-content']")
+    .waitFor({ state: "detached", timeout: 2_000 })
+    .catch(() => {})
+  await settle()
+}
+check((await state()).shown === "chat" && presses.at(-1) === "pane" && presses.length <= 2, "from there Escape closes the keyboard focus tooltip, then the channels", presses.join(", "))
+
+const aligned = (state) => {
+  const spots = { start: state.start?.left === 0, chat: state.chat?.left === 0, end: state.end?.right === width }
+  return spots[state.shown] === true && (state.shown === "chat" ? state.dim === 0 && !state.chatInert : state.dim > 0.95 && state.chatInert)
+}
+const quick = { steps: 8, gap: 8 }
+const chained = []
+await page.getByRole("button", { name: "Show networks and channels" }).tap()
+await shownAs("start")
+await settle()
+await swipe(-240, { x: 300, ...quick })
+await page.waitForTimeout(120)
+await swipe(-240, { x: 300, ...quick })
+now = await settle()
+chained.push(`channels, left, left: ${now.shown}${aligned(now) ? "" : " (misaligned)"}`)
+await swipe(240, { x: 90, ...quick })
+await page.waitForTimeout(120)
+await swipe(240, { x: 90, ...quick })
+now = await settle()
+chained.push(`people, right, right: ${now.shown}${aligned(now) ? "" : " (misaligned)"}`)
+check(chained[0].endsWith(": end") && chained[1].endsWith(": start"), "two quick swipes in a row move two steps, from the channels to the people and back", chained.join(", "))
+await page.keyboard.press("Escape")
+await shownAs("chat")
+await settle()
+const burst = []
+for (const dx of [240, -240, -240, 240, 240, -240, -240, 240]) {
+  await swipe(dx, { x: dx > 0 ? 90 : 300, ...quick })
+  await page.waitForTimeout(60)
+  burst.push((await state()).shown)
+}
+now = await settle()
+check(aligned(now), "after a burst of quick swipes both ways, the panes rest fully on one pane, with the dim and taps to match", `${burst.join(" ")} then ${JSON.stringify(now)}`)
+if (now.shown !== "chat") {
+  await page.keyboard.press("Escape")
+  await shownAs("chat")
+}
+await settle()
+
+const flings = []
+for (const [label, dx, steps, gap, rest] of [
+  ["long drag", -360, 4, 8, true],
+  ["flick", -370, 2, 2, true],
+  ["right after opening", -360, 3, 4, false],
+  ["right after opening, slower", -300, 6, 10, false],
+]) {
+  await page.getByRole("button", { name: "Show networks and channels" }).tap()
+  await shownAs("start")
+  if (rest) {
+    await settle()
+  }
+  await swipe(dx, { x: width - 10, steps, gap })
+  now = await settle()
+  flings.push(`${label}: ${now.shown}`)
+  console.log("  fling", label, now.shown)
+  if (now.shown !== "chat") {
+    await page.keyboard.press("Escape")
+    await shownAs("chat")
+  }
+}
+check(
+  flings.every((fling) => fling.endsWith(": chat")),
+  "a long or hard swipe back from the channels stops at the chat, not past it at the people",
+  flings.join(", "),
+)
+await settle()
+const backFlicks = []
+for (const [label, dx, x] of [
+  ["quick", 160, 40],
+  ["long", 300, 60],
+]) {
+  await swipe(-260)
+  await shownAs("end")
+  await swipe(dx, { x, steps: 4, gap: 8 })
+  now = await settle()
+  backFlicks.push(`${label}: ${now.shown}`)
+  if (now.shown !== "chat") {
+    await page.keyboard.press("Escape")
+    await shownAs("chat")
+  }
+}
+check(
+  backFlicks.every((flick) => flick.endsWith(": chat")),
+  "a quick or long flick back from the people, right after they open, stops at the chat",
+  backFlicks.join(", "),
+)
+await swipe(-260)
+await shownAs("end")
+await settle()
+await swipe(370, { x: 10, steps: 3, gap: 4 })
+now = await settle()
+check(now.shown === "chat" && now.chat.left === 0, "a long swipe back from the people stops at the chat, not past it at the channels", JSON.stringify(now))
+const appUrl = page.url()
+const onList = []
+for (let round = 0; round < 3; round++) {
+  await swipe(-260)
+  await shownAs("end")
+  await settle()
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".members") !== null, [width / 2, height / 2])
+  await swipe(240, { x: width / 2, ...quick })
+  now = await settle()
+  onList.push(`${under ? "list" : "not the list"}: ${page.url() === appUrl ? now.shown : `left the app for ${page.url()}`}`)
+  if (page.url() !== appUrl) {
+    await page.goto(appUrl)
+    await page.waitForSelector(".row[data-row]")
+    break
+  }
+  if (now.shown !== "chat") {
+    await page.keyboard.press("Escape")
+    await shownAs("chat")
+  }
+}
+check(onList.length === 3 && onList.every((round) => round === "list: chat"), "a swipe back that starts on the people list closes it, and the browser stays on blabbrr", onList.join(", "))
+
+const picks = []
+for (let round = 0; round < 4; round++) {
+  await shownAs("chat")
+  await settle()
+  const from = (await state()).title
+  await swipe(300, { steps: 12, gap: 40 })
+  const room = await page.evaluate((current) => {
+    const found = [...document.querySelectorAll(".pane-side[data-pane='start'] .room")].find((entry) => entry.querySelector(".room-name")?.textContent !== current)
+    const rect = found?.getBoundingClientRect()
+    return found === undefined ? null : { name: found.querySelector(".room-name")?.textContent ?? "", x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }, from)
+  await touch("touchStart", room.x, room.y)
+  await page.waitForTimeout(40)
+  await touch("touchEnd")
+  const closed = await page
+    .waitForFunction(() => document.querySelector(".panes")?.dataset.shown === "chat", null, { timeout: 3000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  now = await settle()
+  picks.push(`${from} to ${room.name}: ${now.title}${closed ? "" : ", list left open"}`)
+  if (!closed) {
+    await page.keyboard.press("Escape")
+  }
+}
+check(
+  picks.every((pick) => pick.endsWith(pick.split(" to ")[1].split(":")[0]) && !pick.includes("left open")),
+  "one tap on a channel while the list is still sliding in opens it and closes the list",
+  picks.join("; "),
+)
+
+const topBefore = await page.evaluate(() => {
+  const list = [...document.querySelectorAll(".pane-chat *")].find((found) => found.scrollHeight > found.clientHeight + 50 && getComputedStyle(found).overflowY !== "visible")
+  list?.setAttribute("data-probe", "")
+  return list?.scrollTop ?? null
+})
+await swipe(0, { y: 250, dy: 400 })
+now = await settle()
+await page.waitForTimeout(1_200)
+const topAfter = await page.evaluate(() => document.querySelector("[data-probe]")?.scrollTop ?? null)
+check(
+  topBefore !== null && topAfter !== topBefore && now.shown === "chat" && now.left === resting,
+  "a swipe up or down scrolls the chat and leaves the panes alone",
+  `${topBefore} to ${topAfter}, ${JSON.stringify(now)}`,
+)
+
+await page.getByRole("button", { name: /people in #help/ }).tap()
+await shownAs("end")
+const draftBefore = await page.locator(".composer textarea").inputValue()
+const person = page.locator(".pane-side[data-pane='end'] button.member:not([disabled])").first()
+const nick = ((await person.getAttribute("title")) ?? "").replace(/^Mention /, "")
+await person.click()
+now = await settle()
+const draftAfter = await page.locator(".composer textarea").inputValue()
+check(
+  now.shown === "chat" && nick !== "" && draftAfter.includes(nick),
+  "tapping a person goes back to the chat with their name in the message",
+  `${JSON.stringify(draftBefore)} to ${JSON.stringify(draftAfter)}, ${now.shown}`,
+)
+await page.locator(".composer textarea").fill("")
+
+await swipe(260)
+await shownAs("start")
+const otherRoom = page.locator(".pane-side[data-pane='start'] .room").filter({ hasNotText: "#help" }).first()
+const otherName = ((await otherRoom.locator(".room-name").textContent()) ?? "").trim()
+await otherRoom.click()
+now = await settle()
+check(now.shown === "chat" && now.title === otherName, "picking a channel goes back to the chat in that channel", `${otherName}: ${JSON.stringify(now)}`)
+
+const noPeople = await page.evaluate(() => document.querySelector(".pane-side[data-pane='end']") === null)
+if (noPeople) {
+  const before = (await state()).left
+  await swipe(-260)
+  now = await settle()
+  check(now.shown === "chat" && now.left === before, "where there is no people list, a swipe to the left does nothing", JSON.stringify(now))
+}
+await swipe(260)
+await shownAs("start")
+await page.locator(".pane-side[data-pane='start'] .room:has-text('#help')").tap()
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
+now = await settle()
+check(now.shown === "chat" && now.chat.left === 0 && !now.chatInert, "a channel tapped while the channels are still sliding in still takes you to the chat", JSON.stringify(now))
+
+await page.locator(".composer textarea").focus()
+const reached = new Set()
+for (let step = 0; step < 60; step++) {
+  await page.keyboard.press("Tab")
+  reached.add(await page.evaluate(() => document.activeElement?.closest("[data-pane]")?.getAttribute("data-pane") ?? "none"))
+}
+check(!reached.has("start") && !reached.has("end"), "Tab stays in the chat and never lands in a hidden pane", [...reached].join(", "))
+
+await page.evaluate(() => document.activeElement?.blur())
+const slide = async (tap) => {
+  await page.evaluate(() => {
+    window.slideDone = new Promise((done) => {
+      let touched = null
+      addEventListener("touchstart", (event) => (touched ??= event.timeStamp), { capture: true, once: true })
+      let last = ""
+      let moved = 0
+      let quiet = 0
+      const tick = (time) => {
+        const here = `${Math.round(document.querySelector(".panes").scrollLeft)}/${Math.round(document.querySelector(".pane-chat").getBoundingClientRect().left)}`
+        if (here !== last) {
+          last = here
+          moved = time
+          quiet = 0
+        } else {
+          quiet++
+        }
+        if (touched !== null && quiet >= 30) {
+          done(Math.round(moved - touched))
+        } else {
+          requestAnimationFrame(tick)
+        }
+      }
+      requestAnimationFrame(tick)
+    })
+  })
+  await tap()
+  const took = await page.evaluate(() => window.slideDone)
+  return { took, ...(await state()) }
+}
+const scrim = (x) => () => page.touchscreen.tap(x, height / 2)
+const slides = [
+  ["channels", await slide(() => page.getByRole("button", { name: "Show networks and channels" }).tap()), "start"],
+  ["back", await slide(scrim(width - 30)), "chat"],
+  ["people", await slide(() => page.getByRole("button", { name: /people in #help/ }).tap()), "end"],
+  ["back", await slide(scrim(30)), "chat"],
+]
+const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane === "end" ? at.end.right === width : at.chat.left === 0)
+check(
+  slides.every(([, at, pane]) => at.took > 0 && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
+  "a tap slides a pane fully in or out within a quarter second, and it then stays still",
+  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown}`).join(", "),
+)
+
+await page.emulateMedia({ reducedMotion: "reduce" })
+await page.getByRole("button", { name: "Show networks and channels" }).tap()
+const jumped = await page.evaluate(
+  () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(Math.round(document.querySelector(".pane-side[data-pane='start']").getBoundingClientRect().left))))),
+)
+check(jumped === 0, "with reduced motion, the channels appear at once instead of sliding", `${jumped}px from the edge two frames later`)
+await page.keyboard.press("Escape")
+await shownAs("chat")
+await page.emulateMedia({ reducedMotion: "no-preference" })
+await page.evaluate(() => document.activeElement?.blur())
+await page
+  .locator("[data-slot='tooltip-content']")
+  .waitFor({ state: "detached", timeout: 2_000 })
+  .catch(() => {})
+await page.getByRole("button", { name: "Show networks and channels" }).tap()
+await page.keyboard.press("Escape")
+now = await settle()
+check(now.shown === "chat" && now.chat.left === 0, "Escape right after opening the channels turns them back before they arrive", JSON.stringify(now))
+
+const layout = () =>
+  page.evaluate(() => {
+    const panes = document.querySelector(".panes")
+    const sides = [...panes.children].map((child) => {
+      const rect = child.getBoundingClientRect()
+      return `${child.getAttribute("data-pane")} ${Math.round(rect.left)}+${Math.round(rect.width)} ${getComputedStyle(child).display}`
+    })
+    return JSON.stringify({ left: Math.round(panes.scrollLeft), wide: panes.scrollWidth, sides })
+  })
+const stillUnderFinger = []
+for (const [pane, button, spot] of [
+  ["start", "Show networks and channels", ".pane-side[data-pane='start'] .room"],
+  ["end", /people in #/, ".pane-side[data-pane='end'] button.member"],
+]) {
+  await shownAs("chat")
+  await page.getByRole("button", { name: button }).tap()
+  await shownAs(pane)
+  await settle()
+  await page.waitForTimeout(1_000)
+  const target = await page.locator(spot).first().boundingBox()
+  const before = await layout()
+  await touch("touchStart", target.x + target.width / 2, target.y + target.height / 2)
+  await page.waitForTimeout(100)
+  const during = await layout()
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] })
+  stillUnderFinger.push(before === during ? `${pane}: still` : `${pane}: ${before} became ${during}`)
+  await settle()
+  await page.keyboard.press("Escape")
+}
+check(
+  stillUnderFinger.every((entry) => entry.endsWith(": still")),
+  "a finger touching down on an open panel moves nothing, so Safari takes the first tap as a tap and not a hover",
+  stillUnderFinger.join("; "),
+)
+
+await page.setViewportSize({ width: 1280, height: 800 })
+await page.waitForSelector(".app[data-wide]")
+const wide = await page.evaluate(() => ({ panes: document.querySelector(".panes") !== null, sidebar: document.querySelector(".sidebar")?.getBoundingClientRect().left ?? null }))
+check(!wide.panes && wide.sidebar === 0, "on a wide screen the channels sit beside the chat as before, with no panes", JSON.stringify(wide))
+
+const noise = problems.filter((problem) => !problem.includes("Service Worker registration blocked"))
+check(noise.length === 0, "the console stays clean", noise.join(" | "))
+await browser.close()
+console.log(failures.length === 0 ? "panes check passed" : `panes check failed: ${failures.length}`)
+process.exit(failures.length === 0 ? 0 : 1)

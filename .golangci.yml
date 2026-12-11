@@ -1,0 +1,377 @@
+version: "2"
+
+issues:
+  max-same-issues: 0
+  max-issues-per-linter: 0
+
+formatters:
+  enable:
+    - goimports
+    - gofmt
+
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/s0up4200/blabbrr
+
+linters:
+  enable:
+    - bodyclose
+    - copyloopvar
+    - depguard
+    - errname
+    - errorlint
+    - exhaustive
+    - fatcontext
+    - forbidigo
+    - gocritic
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+    - perfsprint
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+    - whitespace
+
+  settings:
+    depguard:
+      rules:
+        domain-imports-only-the-standard-library:
+          list-mode: strict
+          files: ["**/internal/domain/**"]
+          allow:
+            - $gostd
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "domain is the vocabulary that every module shares, so it imports no other blabbrr package; move the shared type into domain, or let the caller pass the value in" }
+        replies-imports-only-the-standard-library:
+          list-mode: strict
+          files: ["**/internal/replies/**"]
+          allow:
+            - $gostd
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "replies is text in, text out, so that the reply rules run in a test with no store and no network; let the bouncer look the target up and pass a replies.Target in" }
+        relays-imports-only-the-standard-library:
+          list-mode: strict
+          files: ["**/internal/relays/**"]
+          allow:
+            - $gostd
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "relays is lines in, verdict out, so the relay rules run in a test with no store; the bouncer reads the recent lines from history and hands them to relays.Judge" }
+        guard-imports-only-the-lock-libraries:
+          list-mode: strict
+          files: ["**/internal/guard/**"]
+          allow:
+            - $gostd
+            - github.com/sasha-s/go-deadlock
+        history-imports-only-domain-and-sqlite:
+          list-mode: strict
+          files: ["**/internal/history/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/autobrr/autobrr/pkg/sqlite3store
+            - modernc.org/sqlite
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/hub, desc: "history stores and reads, and never publishes; the bouncer publishes the event after the write returns" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "history never imports the bouncer; the bouncer calls history" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/replies, desc: "history stores the reply that the bouncer worked out; pass it in a history.ReplyTarget" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/relays, desc: "history stores the speaker that the bouncer worked out; pass it in a history.Draft, or a history.Unwrap to relabel" }
+        hub-imports-only-domain-and-guard:
+          list-mode: strict
+          files: ["**/internal/hub/**"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
+        ircconn-imports-only-domain-guard-and-the-irc-library:
+          list-mode: strict
+          files: ["**/internal/ircconn/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
+            - github.com/s0up4200/blabbrr/internal/roster
+            - github.com/s0up4200/blabbrr/internal/moderation
+            - github.com/ergochat/irc-go
+            - golang.org/x/time/rate
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "ircconn keeps one IRC connection alive and reports lines to its Sink; the bouncer stores them" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/hub, desc: "ircconn reports to its Sink; the bouncer publishes" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/presets, desc: "a preset becomes a domain.NetworkConfig in presets.Preset.Plan; ircconn takes only the finished config" }
+        roster-imports-only-domain-and-guard:
+          list-mode: strict
+          files: ["**/internal/roster/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
+          deny:
+            - { pkg: github.com/ergochat/irc-go, desc: "roster takes each IRC line as a plain roster.Event, so that the member rules run in a test with no connection; ircconn parses the line and calls Roster.Apply" }
+        moderation-imports-only-domain:
+          list-mode: strict
+          files: ["**/internal/moderation/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+          deny:
+            - { pkg: github.com/ergochat/irc-go, desc: "moderation turns an action into IRC lines and reads replies as plain moderation.Reply values, so every server's rules run in a test with no connection; ircconn sends the lines and hands each reply to Step.Settles" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/roster, desc: "moderation takes the seat as a plain moderation.Seat; ircconn reads it from the roster and passes it in" }
+        mentions-imports-only-domain:
+          list-mode: strict
+          files: ["**/internal/mentions/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "mentions is text in, decision out, so the ping rules run in a test with no store; the bouncer loads the words from history and hands them to mentions.NewRule" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "mentions never imports the bouncer; the bouncer asks a mentions.Rule whether a line pings" }
+        prefs-imports-only-domain:
+          list-mode: strict
+          files: ["**/internal/prefs/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "prefs checks and merges preferences with no store; the bouncer reads the stored document and passes it to prefs.Decode" }
+        simnet-imports-only-domain-guard-and-the-irc-parser:
+          list-mode: strict
+          files: ["**/internal/simnet/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
+            - github.com/ergochat/irc-go/ircmsg
+        presets-imports-only-domain:
+          list-mode: strict
+          files: ["**/internal/presets/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+          deny:
+            - { pkg: github.com/autobrr/autobrr, desc: "presets reads presets.json and no autobrr code; the generator in internal/presets/gen reads autobrr's tracker definitions from the module folder and writes that file" }
+        auth-imports-only-domain-guard-and-its-crypto:
+          list-mode: strict
+          files: ["**/internal/auth/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
+            - golang.org/x/crypto/argon2
+            - golang.org/x/time/rate
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "auth reads and writes the account through auth.Store, which main fills with the history store, so that the account rules run in a test with any store" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "auth knows nothing of HTTP or cookies; api keeps the auth.Pass in the session and asks auth.Accounts.Check on each request" }
+        passwords-are-hashed-only-in-auth:
+          files: [$all, "!**/internal/auth/**"]
+          deny:
+            - { pkg: golang.org/x/crypto/argon2, desc: "only auth hashes and checks a password, with one cost and one format; ask auth.Accounts" }
+        bouncer-never-imports-the-http-layer:
+          files: ["**/internal/bouncer/**", "!$test"]
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "the bouncer never imports api; put the logic in the bouncer and let the handler call it" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/simnet, desc: "simnet is the fake IRC network of the demo and the tests; the bouncer talks to a network only through ircconn" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/presets, desc: "a preset becomes a domain.NetworkConfig in presets.Preset.Plan; the bouncer takes only the finished config" }
+            - { pkg: net/http, desc: "the bouncer knows nothing of HTTP; return a domain error and let api pick the status" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/push, desc: "the bouncer only publishes events; push listens to them through Notifier.Run" }
+        api-reaches-irc-only-through-the-bouncer:
+          files: ["**/internal/api/**", "!$test"]
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/ircconn, desc: "a handler asks the bouncer (Bouncer.Send, Bouncer.AddNetwork, Bouncer.Members), which puts every change in one order" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/hub, desc: "a handler subscribes with Bouncer.Watch, which returns the snapshot and the subscription from the same point in the order" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/simnet, desc: "simnet is the fake IRC network of the demo and the tests" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/replies, desc: "a handler asks Bouncer.PlanReply, which knows how far away the target is" }
+        the-irc-library-stays-behind-ircconn:
+          files: [$all, "!**/internal/ircconn/**", "!**/internal/simnet/**"]
+          deny:
+            - { pkg: github.com/ergochat/irc-go, desc: "only ircconn speaks IRC (and simnet, the fake network); start a connection with ircconn.Start and send with Session.Say" }
+        autobrr-is-linked-only-as-the-login-store:
+          files: [$all, "!**/internal/history/**"]
+          deny:
+            - { pkg: github.com/autobrr/autobrr, desc: "blabbrr links one autobrr package, pkg/sqlite3store, and only history imports it; take the store from history.Store.Logins. autobrr's IRC code is internal to autobrr and cannot be imported: blabbrr speaks IRC through ircconn" }
+        push-imports-only-domain-and-the-push-library:
+          list-mode: strict
+          files: ["**/internal/push/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/SherClockHolmes/webpush-go
+            - github.com/rs/zerolog
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "push hears lines through the Feed that Notifier.Run is given, and never calls the bouncer" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "push stores its keys and devices through push.Store, which main fills with the history store" }
+        the-push-library-stays-behind-push:
+          files: [$all, "!**/internal/push/**"]
+          deny:
+            - { pkg: github.com/SherClockHolmes/webpush-go, desc: "only push signs and encrypts a notification; add a device with Notifier.Register and let Notifier.Run send" }
+        sql-stays-behind-history:
+          files: [$all, "!**/internal/history/**"]
+          deny:
+            - { pkg: database/sql, desc: "only history runs SQL; read through history.Reader and write through the bouncer" }
+            - { pkg: modernc.org/sqlite, desc: "only history opens SQLite; history.Open sets WAL, the single writer and the read-only reader pool" }
+        http-routing-stays-behind-api:
+          files: [$all, "!**/internal/api/**"]
+          deny:
+            - { pkg: github.com/go-chi/chi/v5, desc: "only api routes HTTP; add the route in api.New" }
+            - { pkg: github.com/alexedwards/scs/v2, desc: "only api owns the login session" }
+            - { pkg: github.com/tmaxmax/go-sse, desc: "only api writes the event stream, which resumes from a message id" }
+        icons-is-a-site-in-and-a-picture-out:
+          list-mode: strict
+          files: ["**/internal/icons/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/mat/besticon/v3/ico
+            - golang.org/x/image
+            - golang.org/x/net
+            - github.com/s0up4200/blabbrr/internal/publicweb
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "icons takes a site name and returns a picture; the bouncer decides which sites to ask, stores the result and tells the clients" }
+        publicweb-imports-no-blabbrr-package:
+          list-mode: strict
+          files: ["**/internal/publicweb/**", "!$test"]
+          allow:
+            - $gostd
+            - code.dny.dev/ssrf
+            - golang.org/x/net
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "publicweb is the one way out to a website, and knows nothing of blabbrr; a caller passes the follow check for its own rules" }
+        only-publicweb-reaches-websites:
+          files: [$all, "!**/internal/publicweb/**"]
+          deny:
+            - { pkg: code.dny.dev/ssrf, desc: "only publicweb dials a website, through its dialer that refuses private addresses; ask publicweb.Client" }
+        only-icons-decodes-icons:
+          files: [$all, "!**/internal/icons/**"]
+          deny:
+            - { pkg: github.com/mat/besticon, desc: "only icons decodes a website icon; ask icons.Picture" }
+        locks-come-from-guard:
+          files: [$all, "!**/internal/guard/**"]
+          deny:
+            - { pkg: github.com/sasha-s/go-deadlock, desc: "take guard.Mutex or guard.RWMutex, which the deadlock build tag switches to the checked lock" }
+        only-the-generator-reads-yaml:
+          files: [$all, "!**/internal/presets/gen/**"]
+          deny:
+            - { pkg: gopkg.in/yaml.v3, desc: "only the preset generator reads YAML; the binary reads the generated presets.json" }
+
+    exhaustive:
+      default-signifies-exhaustive: false
+      check:
+        - switch
+        - mapliteral
+
+    forbidigo:
+      analyze-types: true
+      exclude-godoc-examples: false
+      forbid:
+        - pattern: ^sync\.(Mutex|RWMutex)$
+          pkg: ^sync$
+          msg: take guard.Mutex or guard.RWMutex from internal/guard, so that `go test -tags deadlock` checks the lock order of every lock
+        - pattern: ^time\.Sleep$
+          pkg: ^time$
+          msg: a sleep cannot be stopped; wait on a timer in a select with ctx.Done(), so that a shutdown ends the wait
+        - pattern: ^context\.(Background|TODO)$
+          pkg: ^context$
+          msg: take the context of the caller, so that a shutdown or a closed request stops this work; only main and a test start a context
+        - pattern: ^sql\.(Open|OpenDB)$
+          pkg: ^database/sql$
+          msg: history.Open is the one place that opens the database; it sets WAL, the single writer and the read-only reader pool
+        - pattern: ^history\.Store\.(Append|SaveNetwork|EnsureBuffer|MarkRead)$
+          pkg: ^github\.com/s0up4200/blabbrr/internal/history$
+          msg: only the bouncer writes history, from its one operation goroutine, so that ids, events and replies come in one order; ask Bouncer.Send, Bouncer.MarkRead or Bouncer.AddNetwork
+        - pattern: ^history\.Store\.(CreateAccount|ReplacePassword)$
+          pkg: ^github\.com/s0up4200/blabbrr/internal/history$
+          msg: only auth writes the account, so that every password is checked, hashed and stamped the same way, and a new password ends every other sign-in; ask auth.Accounts
+        - pattern: ^hub\.Hub\.Publish$
+          pkg: ^github\.com/s0up4200/blabbrr/internal/hub$
+          msg: only the bouncer publishes, right after the write that the event describes, so that a subscriber sees events in the order of the store
+        - pattern: ^ircconn\.Start$
+          pkg: ^github\.com/s0up4200/blabbrr/internal/ircconn$
+          msg: only the bouncer starts an IRC session, so that one network has one connection; ask Bouncer.AddNetwork
+        - pattern: ^publicweb\.Unguarded$
+          pkg: ^github\.com/s0up4200/blabbrr/internal/publicweb$
+          msg: Unguarded skips the dialer that refuses private addresses; only a test and the demo, which serve their own pages, may use it; take publicweb.New
+        - pattern: ^(fmt\.Print(f|ln)?|print|println)$
+          msg: log through the zerolog logger that the module was given
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    gosec:
+      excludes:
+        - G115
+
+    revive:
+      rules:
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
+
+  exclusions:
+    generated: lax
+    presets:
+      - common-false-positives
+      - std-error-handling
+
+    rules:
+      - path: ^internal/guard/
+        linters:
+          - forbidigo
+        text: take guard\.Mutex or guard\.RWMutex
+      - path: ^cmd/blabbrr/main\.go$|^internal/presets/gen/main\.go$|_test\.go$
+        linters:
+          - forbidigo
+        text: take the context of the caller
+      - path: ^internal/history/store\.go$
+        linters:
+          - forbidigo
+        text: history\.Open is the one place that opens the database
+      - path: _test\.go$|^cmd/blabbrr/demo\.go$
+        linters:
+          - forbidigo
+        text: Unguarded skips the dialer
+      - path: ^internal/bouncer/|^cmd/blabbrr/demo\.go$|^internal/history/.*_test\.go$
+        linters:
+          - forbidigo
+        text: only the bouncer writes history
+      - path: ^internal/history/.*_test\.go$
+        linters:
+          - forbidigo
+        text: only auth writes the account
+      - path: ^internal/bouncer/|^internal/hub/.*_test\.go$
+        linters:
+          - forbidigo
+        text: only the bouncer publishes
+      - path: ^internal/bouncer/|^internal/ircconn/.*_test\.go$
+        linters:
+          - forbidigo
+        text: only the bouncer starts an IRC session
+      - path: ^internal/presets/gen/
+        linters:
+          - forbidigo
+        text: log through the zerolog logger
+      - path: ^internal/presets/gen/
+        linters:
+          - gosec
+        text: G306
+      - path: ^internal/simnet/|_test\.go$
+        linters:
+          - gosec
+        text: G404

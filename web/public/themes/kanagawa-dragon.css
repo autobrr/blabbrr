@@ -1,0 +1,197 @@
+/* @name: Kanagawa Dragon
+ * @description: Dark theme based on the Kanagawa Dragon palette, paired with Kanagawa Lotus for light mode
+ * @premium: false
+ * @variations: blueish, pink, green, purple, grayish, orange
+ * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/dragon.css. */
+[data-theme="kanagawa-dragon"] {
+    --variation-blueish: oklch(0.5211 0.0862 261.4868);
+    --variation-pink: oklch(0.6931 0.1971 22.11);
+    --variation-green: oklch(0.6348 0.0504 175.42);
+    --variation-purple: oklch(0.638 0.087 301.7);
+    --variation-grayish: oklch(0.4558 0.0405 284.68);
+    --variation-orange: oklch(0.7907 0.1351 51.14);
+    --variation-color: var(--variation-blueish);
+    --background: oklch(0.9360 0.0625 101.5859);
+    --foreground: oklch(0.4519 0.0259 285.3160);
+    --card: oklch(0.9794 0.0291 98.4704);
+    --card-foreground: oklch(0.4519 0.0259 285.3160);
+    --popover: oklch(0.9794 0.0291 98.4704);
+    --popover-foreground: oklch(0.4519 0.0259 285.3160);
+    --primary: var(--variation-color);
+    --primary-foreground: oklch(0.9360 0.0625 101.5859);
+    --secondary: oklch(0.8683 0.0548 99.3676);
+    --secondary-foreground: oklch(0.4519 0.0259 285.3160);
+    --muted: oklch(0.8927 0.0596 99.0700);
+    --muted-foreground: oklch(0.6282 0.0133 101.6148);
+    --accent: var(--card);
+    --accent-foreground: var(--variation-color);
+    --destructive: oklch(0.5707 0.1715 16.4775);
+    --destructive-foreground: oklch(0.9360 0.0625 101.5859);
+    --success: oklch(0.4851 0.0889 128.2578);
+    --warning: oklch(0.4921 0.0702 102.4215);
+    --info: oklch(0.4911 0.0862 261.4868);
+    --border: oklch(0.8462 0.0576 99.7960);
+    --input: oklch(0.8462 0.0576 99.7960);
+    --ring: var(--variation-color);
+    --chart-1: var(--variation-color);
+    --chart-2: oklch(0.5951 0.0889 128.2578);
+    --chart-3: oklch(0.5421 0.0702 102.4215);
+    --chart-4: oklch(0.5707 0.1715 16.4775);
+    --chart-5: oklch(0.5846 0.1185 359.7673);
+    --sidebar: oklch(0.8927 0.0596 99.0700);
+    --sidebar-foreground: oklch(0.4519 0.0259 285.3160);
+    --sidebar-primary: var(--variation-color);
+    --sidebar-primary-foreground: oklch(0.9360 0.0625 101.5859);
+    --sidebar-accent: var(--variation-color);
+    --sidebar-accent-foreground: oklch(0.9360 0.0625 101.5859);
+    --sidebar-border: oklch(0.8462 0.0576 99.7960);
+    --sidebar-ring: var(--variation-color);
+    --font-sans: "Inter Variable", "Inter";
+    --font-serif: "Inter";
+    --font-mono: "JetBrains Mono Variable", "JetBrains Mono";
+    --radius: 0.5rem;
+    --shadow-2xs: 0px 1px 4px 0px hsl(0 0% 0% / 0.03);
+    --shadow-xs: 0px 1px 4px 0px hsl(0 0% 0% / 0.03);
+    --shadow-sm: 0px 1px 4px 0px hsl(0 0% 0% / 0.05), 0px 1px 2px -1px hsl(0 0% 0% / 0.05);
+    --shadow: 0px 1px 4px 0px hsl(0 0% 0% / 0.05), 0px 1px 2px -1px hsl(0 0% 0% / 0.05);
+    --shadow-md: 0px 1px 4px 0px hsl(0 0% 0% / 0.05), 0px 2px 4px -1px hsl(0 0% 0% / 0.05);
+    --shadow-lg: 0px 1px 4px 0px hsl(0 0% 0% / 0.05), 0px 4px 6px -1px hsl(0 0% 0% / 0.05);
+    --shadow-xl: 0px 1px 4px 0px hsl(0 0% 0% / 0.05), 0px 8px 10px -1px hsl(0 0% 0% / 0.05);
+    --shadow-2xl: 0px 1px 4px 0px hsl(0 0% 0% / 0.13);
+    --tracking-normal: 0rem;
+    --spacing: 0.25rem
+}
+@media (prefers-color-scheme: dark) {
+    [data-theme="kanagawa-dragon"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+        --variation-blueish: oklch(0.7035 0.0330 228.4233);
+        --variation-pink: oklch(0.671 0.1544 15.27);
+        --variation-green: oklch(0.7477 0.1125 128.36);
+        --variation-purple: oklch(0.638 0.087 301.7);
+        --variation-grayish: oklch(0.547 0.0122 100.99);
+        --variation-orange: oklch(0.7907 0.1351 51.14);
+        --variation-color: var(--variation-blueish);
+        --background: oklch(0.2025 0.0032 17.4210);
+        --foreground: oklch(0.8316 0.0070 145.5120);
+        --card: oklch(0.2264 0.0059 91.6162);
+        --card-foreground: oklch(0.8316 0.0070 145.5120);
+        --popover: oklch(0.2264 0.0059 91.6162);
+        --popover-foreground: oklch(0.8316 0.0070 145.5120);
+        --primary: var(--variation-color);
+        --primary-foreground: oklch(0.2025 0.0032 17.4210);
+        --secondary: oklch(0.2738 0.0015 17.2471);
+        --secondary-foreground: oklch(0.8316 0.0070 145.5120);
+        --muted: oklch(0.2264 0.0059 91.6162);
+        --muted-foreground: oklch(0.7222 0.0142 106.7492);
+        --accent: var(--card);
+        --accent-foreground: var(--variation-color);
+        --destructive: oklch(0.6446 0.1019 24.8553);
+        --destructive-foreground: oklch(0.8316 0.0070 145.5120);
+        --success: oklch(0.6999 0.0616 144.8816);
+        --warning: oklch(0.7688 0.0578 86.5788);
+        --info: oklch(0.7035 0.0330 228.4233);
+        --border: oklch(0.2738 0.0015 17.2471);
+        --input: oklch(0.2738 0.0015 17.2471);
+        --ring: var(--variation-color);
+        --chart-1: var(--variation-color);
+        --chart-2: oklch(0.6649 0.0481 129.9031);
+        --chart-3: oklch(0.7688 0.0578 86.5788);
+        --chart-4: oklch(0.6710 0.1544 15.2723);
+        --chart-5: oklch(0.6794 0.0307 324.1128);
+        --sidebar: oklch(0.1556 0.0017 17.3395);
+        --sidebar-foreground: oklch(0.7222 0.0142 106.7492);
+        --sidebar-primary: var(--variation-color);
+        --sidebar-primary-foreground: oklch(0.2025 0.0032 17.4210);
+        --sidebar-accent: var(--variation-color);
+        --sidebar-accent-foreground: oklch(0.2025 0.0032 17.4210);
+        --sidebar-border: oklch(0.2738 0.0015 17.2471);
+        --sidebar-ring: var(--variation-color);
+        --font-sans: "Inter Variable", "Inter";
+        --font-serif: "Inter";
+        --font-mono: "JetBrains Mono Variable", "JetBrains Mono";
+        --radius: 0.5rem;
+        --shadow-2xs: 0px 2px 4px 0px hsl(0 0% 0% / 0.05);
+        --shadow-xs: 0px 2px 4px 0px hsl(0 0% 0% / 0.05);
+        --shadow-sm: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 1px 2px -1px hsl(0 0% 0% / 0.10);
+        --shadow: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 1px 2px -1px hsl(0 0% 0% / 0.10);
+        --shadow-md: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 2px 4px -1px hsl(0 0% 0% / 0.10);
+        --shadow-lg: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 4px 6px -1px hsl(0 0% 0% / 0.10);
+        --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 8px 10px -1px hsl(0 0% 0% / 0.10);
+        --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25);
+        --variation-blue: oklch(31.809% 0.12855 260.707)
+    }
+}
+[data-theme="kanagawa-dragon"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+    --variation-blueish: oklch(0.7035 0.0330 228.4233);
+    --variation-pink: oklch(0.671 0.1544 15.27);
+    --variation-green: oklch(0.7477 0.1125 128.36);
+    --variation-purple: oklch(0.638 0.087 301.7);
+    --variation-grayish: oklch(0.547 0.0122 100.99);
+    --variation-orange: oklch(0.7907 0.1351 51.14);
+    --variation-color: var(--variation-blueish);
+    --background: oklch(0.2025 0.0032 17.4210);
+    --foreground: oklch(0.8316 0.0070 145.5120);
+    --card: oklch(0.2264 0.0059 91.6162);
+    --card-foreground: oklch(0.8316 0.0070 145.5120);
+    --popover: oklch(0.2264 0.0059 91.6162);
+    --popover-foreground: oklch(0.8316 0.0070 145.5120);
+    --primary: var(--variation-color);
+    --primary-foreground: oklch(0.2025 0.0032 17.4210);
+    --secondary: oklch(0.2738 0.0015 17.2471);
+    --secondary-foreground: oklch(0.8316 0.0070 145.5120);
+    --muted: oklch(0.2264 0.0059 91.6162);
+    --muted-foreground: oklch(0.7222 0.0142 106.7492);
+    --accent: var(--card);
+    --accent-foreground: var(--variation-color);
+    --destructive: oklch(0.6446 0.1019 24.8553);
+    --destructive-foreground: oklch(0.8316 0.0070 145.5120);
+    --success: oklch(0.6999 0.0616 144.8816);
+    --warning: oklch(0.7688 0.0578 86.5788);
+    --info: oklch(0.7035 0.0330 228.4233);
+    --border: oklch(0.2738 0.0015 17.2471);
+    --input: oklch(0.2738 0.0015 17.2471);
+    --ring: var(--variation-color);
+    --chart-1: var(--variation-color);
+    --chart-2: oklch(0.6649 0.0481 129.9031);
+    --chart-3: oklch(0.7688 0.0578 86.5788);
+    --chart-4: oklch(0.6710 0.1544 15.2723);
+    --chart-5: oklch(0.6794 0.0307 324.1128);
+    --sidebar: oklch(0.1556 0.0017 17.3395);
+    --sidebar-foreground: oklch(0.7222 0.0142 106.7492);
+    --sidebar-primary: var(--variation-color);
+    --sidebar-primary-foreground: oklch(0.2025 0.0032 17.4210);
+    --sidebar-accent: var(--variation-color);
+    --sidebar-accent-foreground: oklch(0.2025 0.0032 17.4210);
+    --sidebar-border: oklch(0.2738 0.0015 17.2471);
+    --sidebar-ring: var(--variation-color);
+    --font-sans: "Inter Variable", "Inter";
+    --font-serif: "Inter";
+    --font-mono: "JetBrains Mono Variable", "JetBrains Mono";
+    --radius: 0.5rem;
+    --shadow-2xs: 0px 2px 4px 0px hsl(0 0% 0% / 0.05);
+    --shadow-xs: 0px 2px 4px 0px hsl(0 0% 0% / 0.05);
+    --shadow-sm: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 1px 2px -1px hsl(0 0% 0% / 0.10);
+    --shadow: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 1px 2px -1px hsl(0 0% 0% / 0.10);
+    --shadow-md: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 2px 4px -1px hsl(0 0% 0% / 0.10);
+    --shadow-lg: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 4px 6px -1px hsl(0 0% 0% / 0.10);
+    --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 8px 10px -1px hsl(0 0% 0% / 0.10);
+    --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25);
+    --variation-blue: oklch(31.809% 0.12855 260.707)
+}
+[data-theme="kanagawa-dragon"][data-variation="blueish"] {
+    --variation-color: var(--variation-blueish)
+}
+[data-theme="kanagawa-dragon"][data-variation="pink"] {
+    --variation-color: var(--variation-pink)
+}
+[data-theme="kanagawa-dragon"][data-variation="green"] {
+    --variation-color: var(--variation-green)
+}
+[data-theme="kanagawa-dragon"][data-variation="purple"] {
+    --variation-color: var(--variation-purple)
+}
+[data-theme="kanagawa-dragon"][data-variation="grayish"] {
+    --variation-color: var(--variation-grayish)
+}
+[data-theme="kanagawa-dragon"][data-variation="orange"] {
+    --variation-color: var(--variation-orange)
+}

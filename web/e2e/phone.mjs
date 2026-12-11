@@ -1,0 +1,328 @@
+import { openPage } from "./browser.mjs"
+
+const shots = process.argv[2] ?? null
+const { browser, context, page, problems } = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
+const failures = []
+const check = (ok, label, detail = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}${detail === "" ? "" : ` (${detail})`}`)
+  if (!ok) {
+    failures.push(label)
+  }
+}
+const shot = async (name) => {
+  if (shots !== null) {
+    await page.screenshot({ path: `${shots}/${name}.png` })
+  }
+}
+const settle = () => page.evaluate(() => new Promise((resolve) => {
+  let left = 20
+  const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick))
+  requestAnimationFrame(tick)
+}))
+const smallFields = () => page.evaluate(() =>
+  [...document.querySelectorAll("input:not([type='checkbox']):not([type='hidden']), textarea, select")]
+    .filter((field) => field.getClientRects().length > 0)
+    .map((field) => ({ name: field.getAttribute("aria-label") ?? field.labels?.[0]?.textContent ?? field.placeholder ?? field.tagName, size: parseFloat(getComputedStyle(field).fontSize) }))
+    .filter((field) => field.size < 16)
+    .map((field) => `${field.name} at ${field.size}px`),
+)
+const fieldsZoomFree = async (where) => {
+  const small = await smallFields()
+  check(small.length === 0, `every field ${where} is at least 16px, so iOS does not zoom in on it`, small.join(", "))
+}
+const setup = page.locator("[data-panel='setup']")
+const tracker = setup.getByRole("combobox", { name: "Your tracker" })
+const trackers = page.getByRole("listbox", { name: "Your tracker" })
+const checkFolded = async () => {
+  await tracker.waitFor()
+  check((await tracker.getAttribute("aria-expanded")) === "false" && (await trackers.count()) === 0, "the tracker list stays hidden until requested")
+}
+const openSetup = async () => {
+  if ((await page.locator(".panes[data-shown='start']").count()) === 0) {
+    await page.getByRole("button", { name: "Show networks and channels" }).click()
+    await page.waitForSelector(".panes[data-shown='start']")
+  }
+  await page.locator(".add-network").click()
+  await setup.waitFor()
+  await checkFolded()
+  await page.waitForFunction(() => document.querySelector("[data-panel='setup']")?.getAnimations().length === 0)
+  await settle()
+}
+const footer = () => setup.evaluate((panel) => {
+  const body = panel.querySelector(".sheet-body")
+  return {
+    panel: Math.round(panel.getBoundingClientRect().bottom),
+    foot: Math.round(panel.querySelector(".sheet-foot").getBoundingClientRect().bottom),
+    scrolls: body.scrollHeight > body.clientHeight,
+    button: panel.querySelector(".sheet-foot button[type='submit']")?.textContent,
+  }
+})
+const autofillFree = () => setup.evaluate((panel) => ({
+  passwords: panel.querySelectorAll("input[type='password']").length,
+  open: [...panel.querySelectorAll("input:not([type='checkbox'])")].filter((field) => field.autocomplete !== "off" || !field.hasAttribute("data-1p-ignore")).map((field) => field.labels?.[0]?.textContent ?? field.getAttribute("aria-label")),
+}))
+const pick = async (name) => {
+  await tracker.fill(name)
+  await trackers.getByRole("option").filter({ hasText: name }).first().tap()
+  await page.waitForSelector(".sheet-form")
+  await settle()
+}
+
+await fieldsZoomFree("on the channel screen")
+
+await page.locator(".stage-head").getByRole("button", { name: "Search history" }).click()
+await page.waitForSelector("[data-panel='search']")
+await fieldsZoomFree("in search")
+await page.keyboard.press("Escape")
+await page.waitForSelector("[data-panel='search']", { state: "detached" })
+
+await openSetup()
+const shape = await setup.evaluate((panel) => ({ slot: panel.dataset.slot, bottom: Math.round(panel.getBoundingClientRect().bottom), typing: document.activeElement?.matches("input, textarea") ?? false }))
+check(shape.slot === "drawer-content" && shape.bottom === 844, "on a phone, adding a network opens a drawer from the bottom edge", `${shape.slot} ending at ${shape.bottom}px`)
+check((await setup.boundingBox()).height < 360, "the drawer fits the folded picker and both network actions")
+check(!shape.typing, "the drawer opens without calling up the keyboard")
+await fieldsZoomFree("in the tracker list")
+await shot("setup-drawer")
+await setup.getByRole("button", { name: "Show the list" }).tap()
+await trackers.waitFor()
+await settle()
+await shot("setup-list")
+const count = await trackers.getByRole("option").count()
+check(count > 10 && (await tracker.getAttribute("aria-expanded")) === "true", "the arrow shows all trackers", String(count))
+check(!(await tracker.evaluate((input) => input === document.activeElement)), "browsing the list leaves the keyboard down")
+await setup.getByRole("button", { name: "Hide the list" }).tap()
+await trackers.waitFor({ state: "detached" })
+await tracker.tap()
+await trackers.waitFor()
+await tracker.fill("redacted")
+await trackers.getByRole("option", { name: /Redacted/ }).waitFor()
+check((await trackers.getByRole("option").count()) === 1, "typing narrows the list to the matching tracker")
+await page.keyboard.press("Escape")
+await trackers.waitFor({ state: "detached" })
+await checkFolded()
+await page.getByRole("button", { name: "Close", exact: true }).click()
+await setup.waitFor({ state: "detached" })
+check(true, "the close button closes the drawer")
+
+await openSetup()
+const handle = await setup.boundingBox()
+await page.mouse.move(handle.x + handle.width / 2, handle.y + 8)
+await page.mouse.down()
+for (let step = 1; step <= 12; step++) {
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 8 + step * 40)
+}
+await page.mouse.up()
+const swiped = await setup.waitFor({ state: "detached", timeout: 3000 }).then(() => true, () => false)
+check(swiped, "swiping the drawer down closes it")
+
+await openSetup()
+await pick("BeyondHD")
+await fieldsZoomFree("in the tracker form")
+const beyond = await footer()
+check(beyond.foot === beyond.panel && beyond.button === "Connect to BeyondHD", "the connect button sits in a footer pinned to the bottom of the drawer", JSON.stringify(beyond))
+const autofill = await autofillFree()
+check(autofill.passwords === 0 && autofill.open.length === 0, "no field in the tracker form is a password field or open to password managers", JSON.stringify(autofill))
+const invite = page.locator("fieldset.invite")
+const parts = await invite.locator(".form-field label").allTextContents()
+check(parts.length === 1 && parts[0] === "IRC key", "the invite command asks only for the part the person fills in", parts.join(", "))
+const empty = await invite.locator(".invite-preview").textContent()
+check(empty.includes("Millie identify") && empty.includes("IRC key") && !empty.includes("IRCKEY"), "the preview shows the chat invite with the part still to fill in named", empty)
+const keyPage = await invite.locator("small a").getAttribute("href")
+check(keyPage === "https://beyond-hd.me/settings/security/irckey", "the key field links to the page on the tracker that shows the key", keyPage ?? "no link")
+const chatChannels = await page.getByLabel("Channels", { exact: true }).inputValue()
+check(chatChannels === "#beyondhd", "a tracker a member checked starts with its chat channel filled in", chatChannels)
+await page.getByLabel("IRC key", { exact: true }).fill("k3y-s3cret")
+const masked = await invite.locator(".invite-preview").textContent()
+check(!masked.includes("k3y-s3cret") && masked.includes("••••••"), "the preview hides the key", masked)
+const mask = () => page.getByLabel("IRC key", { exact: true }).evaluate((field) => `${field.type} ${getComputedStyle(field).getPropertyValue("-webkit-text-security")}`)
+const hidden = await mask()
+await invite.getByRole("button", { name: "Show" }).click()
+const shown = await mask()
+check(hidden === "text disc" && shown === "text none", "the key is masked without being a password field, and can be shown to check it", `${hidden} then ${shown}`)
+const helps = await setup.locator(".sheet-fields small").allTextContents()
+const forBots = helps.filter((help) => /\b(bot|autobrr|autodl)\b/i.test(help) && !help.includes("blabbrr sends"))
+check(forBots.length === 0, "no help text is written for an announce bot", forBots.join(" | "))
+await shot("setup-invite")
+await page.getByRole("button", { name: "Back to the tracker list" }).click()
+await checkFolded()
+check(true, "the back arrow returns to the tracker list")
+
+await pick("Redacted")
+await page.getByLabel("Nick", { exact: true }).fill("silt")
+const username = await page.getByLabel("Site username", { exact: true }).inputValue()
+check(username === "silt", "the site username starts as the nick", username)
+await page.getByLabel("Site username", { exact: true }).fill("s1lt")
+await page.getByLabel("Nick", { exact: true }).fill("silty")
+const kept = await page.getByLabel("Site username", { exact: true }).inputValue()
+check(kept === "s1lt", "a site username the person typed stays when the nick changes", kept)
+await page.getByLabel("IRC key", { exact: true }).fill("k3y")
+const announceBefore = await page.locator("fieldset.invite").count()
+await page.locator("[data-panel='setup'] summary").click()
+await page.getByText(/Also join #red-announce/).click()
+const announcePreview = await page.locator("fieldset.invite").nth(1).locator(".invite-preview").textContent()
+const keyFields = await page.getByLabel("IRC key", { exact: true }).count()
+const long = await footer()
+check(long.scrolls && long.foot === long.panel, "a form taller than the drawer scrolls under a footer that stays put", JSON.stringify(long))
+await shot("setup-footer")
+check(announceBefore === 1 && announcePreview.includes("Drone enter #red-announce s1lt ••••••") && keyFields === 1, "the announce invite shows up only when you join the announce channels, and reuses the key you typed", `${announceBefore} invite before, ${keyFields} key field, ${announcePreview}`)
+await page.getByRole("button", { name: "Type the whole command instead" }).first().click()
+const whole = await page.getByLabel("Invite command", { exact: true }).inputValue()
+check(whole === "Drone enter #redacted s1lt k3y", "typing the whole command starts from the parts already filled in", whole)
+await page.getByRole("button", { name: "Back to the tracker list" }).click()
+await checkFolded()
+await pick("HDBits")
+await page.getByLabel("Invite key", { exact: true }).fill("chat-k3y")
+await page.locator("[data-panel='setup'] summary").click()
+await page.getByText(/Also join #hdbits.announce/).click()
+const hdbKeys = await page.locator("fieldset.invite .form-field label").allTextContents()
+check(hdbKeys.join(", ") === "Invite key, IRC key", "a tracker with its own key for chat asks for the announce key apart", hdbKeys.join(", "))
+await page.getByRole("button", { name: "Back to the tracker list" }).click()
+await checkFolded()
+await pick("BroadcasTheNet")
+const btnHint = await setup.locator(".setup-hint").textContent()
+check(!btnHint.includes("invite command"), "a tracker that only links the nick once does not promise an invite on every connect", btnHint)
+const btnNickHelp = await page.getByLabel("Nick", { exact: true }).evaluate((field) => field.parentElement.querySelector("small")?.textContent ?? "")
+check(btnNickHelp.includes("BTN username"), "the nick help says what BTN requires", btnNickHelp)
+const btnChannels = await page.getByLabel("Channels", { exact: true }).inputValue()
+check(btnChannels === "#BTN", "BTN starts with its chat channel", btnChannels)
+await page.getByLabel("Nick", { exact: true }).fill("silt")
+const link = page.locator("fieldset.invite")
+const linkLegend = await link.locator("legend").textContent()
+const linkPreview = await link.locator(".invite-preview").textContent()
+check(linkLegend === "Link your nick to BroadcasTheNet" && linkPreview.includes("CableGuy IDENTIFY silt") && linkPreview.includes("IRC key"), "BTN offers the one-time CableGuy link with the username filled in from the nick", `${linkLegend}: ${linkPreview}`)
+const linkHelp = await link.locator(":scope > small").textContent()
+check(linkHelp.startsWith("First time only."), "the link says it is only for the first time", linkHelp)
+const linkKey = page.getByLabel("IRC key", { exact: true })
+check((await linkKey.getAttribute("required")) === null, "a returning member can leave the key empty")
+check((await link.locator("small a").getAttribute("href")) === "https://broadcasthe.net/user.php?action=edit#section4.editprofile", "the key links to the IRC part of the BTN profile")
+await shot("setup-btn")
+await page.getByRole("button", { name: "Back to the tracker list" }).click()
+await checkFolded()
+await pick("AnimeBytes")
+const unknownChannels = await page.getByLabel("Channels", { exact: true }).evaluate((field) => ({ value: field.value, help: field.parentElement.querySelector("small")?.textContent ?? "", folded: field.closest("details") !== null }))
+check(unknownChannels.value === "" && !unknownChannels.folded && unknownChannels.help.includes("IRC page"), "a tracker nobody checked yet asks for its chat channels up front", JSON.stringify(unknownChannels))
+await page.getByRole("button", { name: "Close", exact: true }).click()
+await setup.waitFor({ state: "detached" })
+
+const cdp = await context.newCDPSession(page)
+await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } })
+await page.evaluate(() => {
+  window.realInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")
+})
+const iosKeyboard = (height) => page.evaluate(async (visible) => {
+  if (visible === null) {
+    delete visualViewport.height
+    Object.defineProperty(window, "innerHeight", window.realInnerHeight)
+  } else {
+    Object.defineProperty(visualViewport, "height", { configurable: true, get: () => visible })
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => visible })
+  }
+  visualViewport.dispatchEvent(new Event("resize"))
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+}, height)
+const bottoms = () => page.evaluate(() => {
+  const panel = document.querySelector("[data-panel='setup']")
+  const body = panel.querySelector(".sheet-body").getBoundingClientRect()
+  const field = document.activeElement.getBoundingClientRect()
+  const pad = (selector) => getComputedStyle(document.querySelector(selector)).paddingBottom
+  return {
+    field: document.activeElement.labels?.[0]?.textContent,
+    seen: field.top >= body.top && field.bottom <= body.bottom,
+    foot: pad("[data-panel='setup'] .sheet-foot"),
+    composer: pad(".composer"),
+    panel: Math.round(panel.getBoundingClientRect().bottom),
+  }
+})
+await openSetup()
+await tracker.tap()
+await trackers.waitFor()
+await iosKeyboard(360)
+await tracker.fill("redacted")
+const redacted = trackers.getByRole("option", { name: /Redacted/ })
+await redacted.waitFor()
+await settle()
+const result = await redacted.boundingBox()
+check(result.y >= 0 && result.y + result.height <= 360, "the matching tracker fits above the phone keyboard", JSON.stringify(result))
+await redacted.tap()
+await setup.locator(".sheet-form").waitFor()
+await iosKeyboard(null)
+await setup.getByRole("button", { name: "Back to the tracker list" }).tap()
+await checkFolded()
+await page.getByRole("button", { name: /Import from soju/ }).click()
+await page.waitForSelector(".sheet-form")
+await settle()
+await page.getByLabel("Password", { exact: true }).click()
+const homeBar = await bottoms()
+const covering = await page.evaluate(() => Math.round(document.activeElement.getBoundingClientRect().top + document.querySelector("[data-panel='setup'] .sheet-foot").getBoundingClientRect().height))
+await iosKeyboard(covering)
+const keyboard = await bottoms()
+await shot("setup-keyboard")
+await iosKeyboard(null)
+const homeScreen = await page.evaluate(async () => {
+  const shorter = window.innerHeight - 47
+  const page = document.documentElement
+  Object.defineProperty(window, "innerHeight", { configurable: true, get: () => shorter })
+  Object.defineProperty(page, "clientHeight", { configurable: true, get: () => shorter })
+  Object.defineProperty(visualViewport, "height", { configurable: true, get: () => shorter })
+  visualViewport.dispatchEvent(new Event("resize"))
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  const pad = (selector) => getComputedStyle(document.querySelector(selector)).paddingBottom
+  const found = { foot: pad("[data-panel='setup'] .sheet-foot"), composer: pad(".composer") }
+  Object.defineProperty(window, "innerHeight", window.realInnerHeight)
+  delete page.clientHeight
+  delete visualViewport.height
+  visualViewport.dispatchEvent(new Event("resize"))
+  return found
+})
+await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} })
+check(homeBar.foot === "46px" && homeBar.composer === "43.6px" && homeBar.panel === 844, "the pinned button and the composer keep clear of the iPhone home bar", JSON.stringify(homeBar))
+check(keyboard.field === "Password" && keyboard.seen && keyboard.panel === covering, "when the iPhone keyboard comes up, the field being typed in moves into view above the pinned button", JSON.stringify({ ...keyboard, covering }))
+check(homeScreen.foot === "46px" && homeScreen.composer === "43.6px", "on the Home Screen, where the app is shorter than the screen, the bottom still keeps clear of the home bar", JSON.stringify(homeScreen))
+check(keyboard.foot === "12px" && keyboard.composer === "9.6px", "with the keyboard up, the pinned button and the composer sit right on the keyboard, with no room left for the hidden home bar", JSON.stringify(keyboard))
+await page.getByRole("button", { name: "Close", exact: true }).click()
+await setup.waitFor({ state: "detached" })
+
+await page.setViewportSize({ width: 375, height: 667 })
+if ((await page.locator(".panes[data-shown='start']").count()) === 0) {
+  await page.getByRole("button", { name: "Show networks and channels" }).tap()
+  await page.waitForSelector(".panes[data-shown='start']")
+}
+await page.locator(".pane-side[data-pane='start'] .network-head", { hasText: "Simnet" }).first().tap()
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "Simnet" && document.querySelector(".panes")?.dataset.shown === "chat")
+const hint = await page.locator(".composer textarea").evaluate(async (field) => {
+  const style = getComputedStyle(field)
+  const empty = field.getBoundingClientRect().height
+  const ink = document.createElement("canvas").getContext("2d")
+  ink.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  const room = field.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd)
+  const needs = ink.measureText(field.placeholder).width
+  field.value = "x"
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const typed = field.getBoundingClientRect().height
+  field.value = ""
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  return { text: field.placeholder, empty: Math.round(empty), typed: Math.round(typed), needs: Math.round(needs), room: Math.round(room) }
+})
+check(hint.empty === hint.typed, "on a 375 pixel phone, the empty command box is one line tall, like a box with one letter in it", JSON.stringify(hint))
+check(hint.needs <= hint.room, "the command box hint fits on one line without being cut off", JSON.stringify(hint))
+await page.setViewportSize({ width: 320, height: 568 })
+const tiny = await page.locator(".composer textarea").evaluate(async (field) => {
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const empty = Math.round(field.getBoundingClientRect().height)
+  field.value = "x"
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const typed = Math.round(field.getBoundingClientRect().height)
+  field.value = ""
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  return { empty, typed }
+})
+check(tiny.empty === tiny.typed, "on a 320 pixel phone, a hint too long for the box is cut short instead of making the box taller", JSON.stringify(tiny))
+await page.setViewportSize({ width: 390, height: 844 })
+
+const real = problems.filter((problem) => !problem.includes("Service Worker registration blocked") && !problem.includes("net::ERR"))
+check(real.length === 0, "no console errors", real.join(" | "))
+await browser.close()
+console.log(failures.length === 0 ? "phone check passed" : `phone check failed: ${failures.length}`)
+process.exit(failures.length === 0 ? 0 : 1)

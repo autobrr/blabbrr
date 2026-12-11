@@ -1,0 +1,909 @@
+package history
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+type rooms struct {
+	store  *Store
+	reader *Reader
+	lounge domain.BufferID
+	help   domain.BufferID
+}
+
+var firstMoment = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+
+func openRooms(t *testing.T) rooms {
+	t.Helper()
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	network, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "testnet", Address: "127.0.0.1:1", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := rooms{store: store, reader: store.Reader()}
+	for name, room := range map[string]*domain.BufferID{"#lounge": &opened.lounge, "#help": &opened.help} {
+		buffer, _, err := store.EnsureBuffer(ctx, network.ID, name, domain.BufferChannel, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*room = buffer.ID
+	}
+	return opened
+}
+
+func line(buffer domain.BufferID, minute int, nick, text string) Draft {
+	return Draft{Buffer: buffer, Time: domain.UnixMilli(firstMoment.Add(time.Duration(minute) * time.Minute).UnixMilli()), Kind: domain.KindMessage, Nick: nick, Text: text}
+}
+
+func (r rooms) say(t *testing.T, drafts ...Draft) []domain.Message {
+	t.Helper()
+	stored, err := r.store.Append(t.Context(), drafts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
+func ids(messages []domain.Message) []domain.MessageID {
+	out := make([]domain.MessageID, len(messages))
+	for index, message := range messages {
+		out[index] = message.ID
+	}
+	return out
+}
+
+func TestPagingShowsEveryMessageOnceInOrder(t *testing.T) {
+	opened := openRooms(t)
+	random := rand.New(rand.NewPCG(3, 9))
+	var want []domain.MessageID
+	for minute := range 600 {
+		buffer := opened.lounge
+		if random.IntN(3) == 0 {
+			buffer = opened.help
+		}
+		stored := opened.say(t, line(buffer, minute, "nick"+strconv.Itoa(random.IntN(5)), "line "+strconv.Itoa(minute)))
+		if buffer == opened.lounge {
+			want = append(want, stored[0].ID)
+		}
+	}
+
+	var backward []domain.MessageID
+	cursor := Latest()
+	for {
+		page, err := opened.reader.Page(t.Context(), opened.lounge, cursor, 1+random.IntN(40))
+		if err != nil {
+			t.Fatal(err)
+		}
+		backward = append(ids(page.Messages), backward...)
+		if !page.HasOlder {
+			break
+		}
+		cursor = Before(page.Messages[0].ID)
+	}
+	if !slices.Equal(backward, want) {
+		t.Fatalf("paging back gave %d messages, want the %d of the channel in order", len(backward), len(want))
+	}
+
+	var forward []domain.MessageID
+	cursor = After(0)
+	for {
+		page, err := opened.reader.Page(t.Context(), opened.lounge, cursor, 1+random.IntN(40))
+		if err != nil {
+			t.Fatal(err)
+		}
+		forward = append(forward, ids(page.Messages)...)
+		if !page.HasNewer {
+			break
+		}
+		cursor = After(page.Messages[len(page.Messages)-1].ID)
+	}
+	if !slices.Equal(forward, want) {
+		t.Fatalf("paging forward gave %d messages, want the %d of the channel in order", len(forward), len(want))
+	}
+
+	for _, target := range []domain.MessageID{want[0], want[len(want)/2], want[len(want)-1]} {
+		page, err := opened.reader.Page(t.Context(), opened.lounge, Around(target), 30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ids(page.Messages)
+		start := slices.Index(want, got[0])
+		if !slices.Contains(got, target) || start < 0 || !slices.Equal(got, want[start:start+len(got)]) {
+			t.Fatalf("the page around %d is %v, want a run of the channel that holds it", target, got)
+		}
+	}
+}
+
+func TestPageSaysWhatLiesBeyondIt(t *testing.T) {
+	opened := openRooms(t)
+	empty, err := opened.reader.Page(t.Context(), opened.lounge, Latest(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Messages == nil || len(empty.Messages) != 0 || empty.HasOlder || empty.HasNewer {
+		t.Fatalf("an empty channel gave %+v, want an empty page with nothing beyond it", empty)
+	}
+
+	var stored []domain.Message
+	for minute := range 10 {
+		stored = append(stored, opened.say(t, line(opened.lounge, minute, "zeph", "line"))...)
+	}
+	later := opened.say(t, line(opened.help, 20, "zeph", "in another channel"))
+
+	cases := []struct {
+		name               string
+		cursor             Cursor
+		hasOlder, hasNewer bool
+	}{
+		{"the newest page", Latest(), true, false},
+		{"the oldest page", Before(stored[4].ID), false, true},
+		{"a page in the middle", After(stored[2].ID), true, true},
+	}
+	for _, check := range cases {
+		page, err := opened.reader.Page(t.Context(), opened.lounge, check.cursor, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.HasOlder != check.hasOlder || page.HasNewer != check.hasNewer {
+			t.Errorf("%s: older=%v newer=%v, want older=%v newer=%v", check.name, page.HasOlder, page.HasNewer, check.hasOlder, check.hasNewer)
+		}
+		if page.Head != later[0].ID {
+			t.Errorf("%s: head is %d, want the newest message of the whole store, %d", check.name, page.Head, later[0].ID)
+		}
+	}
+}
+
+func TestReadMarkerOnlyMovesForwardAndStopsAtTheNewestMessage(t *testing.T) {
+	opened := openRooms(t)
+	var stored []domain.Message
+	for minute := range 6 {
+		stored = append(stored, opened.say(t, line(opened.lounge, minute, "zeph", "line"))...)
+	}
+	opened.say(t, line(opened.help, 9, "zeph", "newer, in another channel"))
+	newest := stored[len(stored)-1].ID
+
+	steps := []struct {
+		upTo, want domain.MessageID
+		unread     int
+	}{
+		{stored[3].ID, stored[3].ID, 2},
+		{stored[1].ID, stored[3].ID, 2},
+		{newest + 500, newest, 0},
+		{0, newest, 0},
+	}
+	for _, step := range steps {
+		state, err := opened.store.MarkRead(t.Context(), opened.lounge, step.upTo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.ReadUpTo != step.want || state.Unread != step.unread {
+			t.Fatalf("mark read up to %d gave marker %d with %d unread, want %d with %d", step.upTo, state.ReadUpTo, state.Unread, step.want, step.unread)
+		}
+	}
+	if _, err := opened.store.MarkRead(t.Context(), 9999, 1); err == nil {
+		t.Fatal("marking a channel that does not exist gave no error")
+	}
+}
+
+func TestUnreadCountsOnlyWhatOthersSaid(t *testing.T) {
+	opened := openRooms(t)
+	own := line(opened.lounge, 1, "reader", "my own line")
+	own.Self = true
+	joined := line(opened.lounge, 2, "zeph", "")
+	joined.Kind = domain.KindJoin
+	mention := line(opened.lounge, 3, "zeph", "reader: ping")
+	mention.Highlight = true
+	opened.say(t, own, joined, line(opened.lounge, 3, "zeph", "hello"), mention)
+
+	buffer, err := opened.reader.Buffer(t.Context(), opened.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if buffer.Unread != 2 || buffer.Mentions != 1 {
+		t.Fatalf("got %d unread and %d mentions, want 2 and 1: own lines and joins do not count", buffer.Unread, buffer.Mentions)
+	}
+}
+
+func TestALoginOutlivesAReopenAndOneThatRanOutIsDropped(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "logins.db")
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := store.Logins().CommitCtx(ctx, "kept", []byte("phone"), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Logins().CommitCtx(ctx, "ran out", []byte("laptop"), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := reopened.Close(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	data, found, err := reopened.Logins().FindCtx(ctx, "kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || string(data) != "phone" {
+		t.Fatalf("the login that still runs came back as %q, found %v", data, found)
+	}
+	var stored int
+	if err := reopened.writer.QueryRowContext(ctx, `SELECT count(*) FROM sessions`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 1 {
+		t.Fatalf("%d logins are stored after the reopen, want only the one that still runs", stored)
+	}
+}
+
+func TestPushKeysAreMadeOnceAndDevicesOutliveAReopen(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "push.db")
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.KeepPushKeys(ctx, domain.PushKeys{Private: "first private", Public: "first public"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := range domain.UnixMilli(5) {
+		device := domain.PushDevice{Endpoint: "https://push.example.invalid/" + strconv.Itoa(int(id)), P256dh: "key", Auth: "secret"}
+		if err := store.SavePushDevice(ctx, device, 100+id, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renewed := domain.PushDevice{Endpoint: "https://push.example.invalid/2", P256dh: "new key", Auth: "new secret"}
+	if err := store.SavePushDevice(ctx, renewed, 200, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DropPushDevice(ctx, "https://push.example.invalid/3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := reopened.Close(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	kept, err := reopened.KeepPushKeys(ctx, domain.PushKeys{Private: "second private", Public: "second public"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept != first || kept.Public != "first public" {
+		t.Fatalf("the push keys changed after a reopen to %+v, so every device would stop hearing", kept)
+	}
+	devices, err := reopened.PushDevices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.PushDevice{{Endpoint: "https://push.example.invalid/4", P256dh: "key", Auth: "secret"}, renewed}
+	if !slices.Equal(devices, want) {
+		t.Fatalf("the devices after a reopen are %+v, want the newest ones without the dropped one: %+v", devices, want)
+	}
+}
+
+func TestAppendingNothingStoresNothing(t *testing.T) {
+	opened := openRooms(t)
+	stored, err := opened.store.Append(t.Context())
+	if err != nil || len(stored) != 0 {
+		t.Fatalf("got %v, %v", stored, err)
+	}
+	head, err := opened.reader.Head(t.Context())
+	if err != nil || head != 0 {
+		t.Fatalf("head is %d, %v, want an empty store", head, err)
+	}
+}
+
+func TestReplyLinks(t *testing.T) {
+	opened := openRooms(t)
+	tagged := line(opened.lounge, 0, "zeph", "set the category first")
+	tagged.MsgID = "abc123"
+	before := opened.say(t,
+		tagged,
+		line(opened.lounge, 1, "zeph", "then the save path follows"),
+		line(opened.lounge, 2, "puff", "unrelated"),
+		line(opened.help, 3, "zeph", "a line in another channel"),
+	)
+	first, second, elsewhere := before[0], before[1], before[3]
+
+	reply := func(minute int, nick, text string, target ReplyTarget) Draft {
+		draft := line(opened.lounge, minute, nick, text)
+		draft.Reply = target
+		return draft
+	}
+	quoted := `zeph: re "set the category..." - thanks`
+	cases := []struct {
+		name      string
+		draft     Draft
+		to        domain.MessageID
+		certainty domain.ReplyCertainty
+		body      string
+	}{
+		{"picked in the client", reply(10, "reader", quoted, ReplyTarget{ID: first.ID, Lead: len(quoted) - len("thanks")}), first.ID, domain.ReplyExplicit, "thanks"},
+		{"tagged by the server", reply(11, "puff", "agreed", ReplyTarget{MsgID: "abc123"}), first.ID, domain.ReplyTagged, ""},
+		{"quoted by hand", reply(12, "puff", quoted, ReplyTarget{Nick: "zeph", QuotePrefix: "set the category", Lead: len(quoted) - len("thanks")}), first.ID, domain.ReplyQuoted, "thanks"},
+		{"a quote that matches no line falls back to the newest line of that nick", reply(13, "puff", `zeph: re "no such line..." - hm`, ReplyTarget{Nick: "zeph", QuotePrefix: "no such line", Lead: 5}), second.ID, domain.ReplyAddressed, ""},
+		{"addressed by nick", reply(14, "puff", "ZePH: thanks", ReplyTarget{Nick: "ZePH", Within: time.Hour}), second.ID, domain.ReplyAddressed, ""},
+	}
+	for _, check := range cases {
+		stored := opened.say(t, check.draft)[0]
+		if stored.Reply == nil {
+			t.Errorf("%s: no reply link", check.name)
+			continue
+		}
+		if stored.Reply.To != check.to || stored.Reply.Certainty != check.certainty || stored.Reply.Body != check.body {
+			t.Errorf("%s: linked to %d as %q with body %q, want %d as %q with body %q",
+				check.name, stored.Reply.To, stored.Reply.Certainty, stored.Reply.Body, check.to, check.certainty, check.body)
+		}
+		reread, err := opened.reader.Message(t.Context(), stored.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reread.Reply == nil || *reread.Reply != *stored.Reply {
+			t.Errorf("%s: read back %+v, want the stored %+v", check.name, reread.Reply, stored.Reply)
+		}
+	}
+
+	unlinked := []struct {
+		name  string
+		draft Draft
+	}{
+		{"a line that is too old to be the one addressed", reply(500, "puff", "zeph: still there?", ReplyTarget{Nick: "zeph", Within: time.Hour})},
+		{"a nick talking to itself", reply(15, "zeph", "zeph: note to self", ReplyTarget{Nick: "zeph"})},
+		{"a nick nobody has", reply(16, "puff", "ghost: hello", ReplyTarget{Nick: "ghost"})},
+		{"a picked message from another channel", reply(17, "reader", "hello", ReplyTarget{ID: elsewhere.ID})},
+		{"no target", reply(18, "puff", "just talking", ReplyTarget{})},
+	}
+	for _, check := range unlinked {
+		if stored := opened.say(t, check.draft)[0]; stored.Reply != nil {
+			t.Errorf("%s: linked to %d, want no link", check.name, stored.Reply.To)
+		}
+	}
+}
+
+var oracleWords = []string{
+	"hardlinks", "Hardlinks", "HARD", "hard", "links", "category", "save_path", "save path", "100%", "50%_off",
+	"a_b", "axb", "ab", "ok", "x", "ratio", "freeleech", "tonight", "docker", "seed", "https://tracker.test/t/1",
+}
+
+func plainScan(messages []domain.Message, query Query, scope domain.BufferID) []domain.MessageID {
+	var found []domain.MessageID
+	for _, message := range slices.Backward(messages) {
+		text := strings.ToLower(message.Text)
+		keep := message.Kind.Conversational() && (scope == 0 || message.Buffer == scope)
+		for _, term := range query.Terms {
+			keep = keep && strings.Contains(text, strings.ToLower(term))
+		}
+		for _, words := range query.Words {
+			keep = keep && wholeWords(words).MatchString(message.Text)
+		}
+		for _, term := range query.Excluded {
+			keep = keep && !strings.Contains(text, strings.ToLower(term))
+		}
+		if len(query.From) > 0 {
+			keep = keep && slices.Contains(query.From, domain.Fold(message.Nick))
+		}
+		if keep {
+			found = append(found, message.ID)
+		}
+	}
+	return found
+}
+
+func wholeWords(words string) *regexp.Regexp {
+	pattern := regexp.QuoteMeta(words)
+	if regexp.MustCompile(`^\w`).MatchString(words) {
+		pattern = `\b` + pattern
+	}
+	if regexp.MustCompile(`\w$`).MatchString(words) {
+		pattern += `\b`
+	}
+	return regexp.MustCompile(`(?i)` + pattern)
+}
+
+func TestSearchAgreesWithAPlainScan(t *testing.T) {
+	opened := openRooms(t)
+	random := rand.New(rand.NewPCG(21, 4))
+	word := func() string { return oracleWords[random.IntN(len(oracleWords))] }
+	var all []domain.Message
+	drafts := make([]Draft, 0, 4000)
+	for minute := range 4000 {
+		buffer := opened.lounge
+		if random.IntN(3) == 0 {
+			buffer = opened.help
+		}
+		words := make([]string, 1+random.IntN(5))
+		for index := range words {
+			words[index] = word()
+		}
+		draft := line(buffer, minute, "nick"+strconv.Itoa(random.IntN(4)), strings.Join(words, " "))
+		if random.IntN(15) == 0 {
+			draft.Kind = domain.KindJoin
+		}
+		drafts = append(drafts, draft)
+	}
+	all = opened.say(t, drafts...)
+	readers := map[string]*Reader{
+		"the usual window of candidates":                      opened.reader,
+		"a probe so small that common words go channel-first": {db: opened.store.reader, window: 3},
+	}
+
+	searches := 0
+	for range 300 {
+		parts := []string{word()}
+		if random.IntN(3) == 0 {
+			parts = append(parts, word())
+		}
+		if random.IntN(4) == 0 {
+			parts = append(parts, "-"+word())
+		}
+		if random.IntN(4) == 0 {
+			parts = append(parts, "from:Nick"+strconv.Itoa(random.IntN(4)))
+		}
+		if random.IntN(6) == 0 {
+			parts[0] = `"` + parts[0] + `"`
+		}
+		text := strings.Join(parts, " ")
+		scope := []domain.BufferID{0, opened.lounge, opened.help}[random.IntN(3)]
+		want := plainScan(all, ParseQuery(text, time.Now()), scope)
+
+		for name, reader := range readers {
+			var got []domain.MessageID
+			before := domain.MessageID(0)
+			for round := 0; ; round++ {
+				result, err := reader.Search(t.Context(), SearchRequest{Text: text, Scope: scope, Before: before, Limit: 1 + random.IntN(60)})
+				if err != nil {
+					t.Fatalf("search %q: %v", text, err)
+				}
+				got = append(got, ids(result.Hits)...)
+				if result.Next == 0 {
+					break
+				}
+				if (before != 0 && result.Next >= before) || round > len(all) {
+					t.Fatalf("search %q in %d: more results promised, but the next page starts at %d after %d", text, scope, result.Next, before)
+				}
+				before = result.Next
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("with %s, search %q in %d found %d lines, a plain scan finds %d\n got %v\nwant %v", name, text, scope, len(got), len(want), got, want)
+			}
+			searches++
+		}
+	}
+	if searches == 0 {
+		t.Fatal("no search ran, so the comparison proved nothing")
+	}
+}
+
+func TestSearchWithNothingToLookForFindsNothing(t *testing.T) {
+	opened := openRooms(t)
+	opened.say(t, line(opened.lounge, 0, "zeph", "hardlinks only work inside one filesystem"))
+	for _, text := range []string{"", "   ", "in:#lounge", "-hardlinks", `""`} {
+		result, err := opened.reader.Search(t.Context(), SearchRequest{Text: text, Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Empty || len(result.Hits) != 0 || result.Next != 0 {
+			t.Errorf("search %q gave %d hits (empty=%v), want none: a query with no word and no narrowing filter matches nothing", text, len(result.Hits), result.Empty)
+		}
+	}
+}
+
+func TestSearchFilters(t *testing.T) {
+	opened := openRooms(t)
+	mention := line(opened.lounge, 3, "puff", "reader: see https://tracker.test/t/42 for hardlinks")
+	mention.Highlight = true
+	stored := opened.say(t,
+		line(opened.lounge, 0, "zeph", "hardlinks only work inside one filesystem"),
+		line(opened.help, 1, "zeph", "hardlinks need the same pool"),
+		line(opened.lounge, 2, "puff", "what about reflinks"),
+		mention,
+		line(opened.lounge, 60*24*60, "zeph", "hardlinks again, two months later"),
+	)
+	cases := []struct {
+		text string
+		want []domain.MessageID
+	}{
+		{"hardlinks", []domain.MessageID{stored[4].ID, stored[3].ID, stored[1].ID, stored[0].ID}},
+		{"hardlinks in:#help", []domain.MessageID{stored[1].ID}},
+		{"hardlinks from:PUFF", []domain.MessageID{stored[3].ID}},
+		{"from:puff", []domain.MessageID{stored[3].ID, stored[2].ID}},
+		{"has:link", []domain.MessageID{stored[3].ID}},
+		{"is:mention", []domain.MessageID{stored[3].ID}},
+		{"hardlinks after:2026-02-15", []domain.MessageID{stored[4].ID}},
+		{"hardlinks before:2026-02-15", []domain.MessageID{stored[3].ID, stored[1].ID, stored[0].ID}},
+		{"hardlinks -pool -filesystem", []domain.MessageID{stored[4].ID, stored[3].ID}},
+		{`"one filesystem"`, []domain.MessageID{stored[0].ID}},
+		{`"one file"`, nil},
+	}
+	for _, check := range cases {
+		result, err := opened.reader.Search(t.Context(), SearchRequest{Text: check.text, Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(result.Hits); !slices.Equal(got, check.want) {
+			t.Errorf("search %q found %v, want %v", check.text, got, check.want)
+		}
+	}
+}
+
+func TestQuotedWordsMatchOnlyWholeWords(t *testing.T) {
+	opened := openRooms(t)
+	stored := opened.say(t,
+		line(opened.lounge, 0, "zeph", "hardlinks only work inside one filesystem"),
+		line(opened.lounge, 1, "puff", "a hard link is fine"),
+		line(opened.lounge, 2, "puff", "save_path is set"),
+		line(opened.lounge, 3, "reader", "try c++ or go"),
+		line(opened.lounge, 4, "reader", "Ratio: 2.0, smörgås for everyone"),
+		line(opened.lounge, 5, "reader", "the naïve café, hard-linked"),
+	)
+	cases := []struct {
+		text string
+		want []domain.MessageID
+	}{
+		{`hard`, []domain.MessageID{stored[5].ID, stored[1].ID, stored[0].ID}},
+		{`"hard"`, []domain.MessageID{stored[5].ID, stored[1].ID}},
+		{`"link"`, []domain.MessageID{stored[1].ID}},
+		{`"hard link"`, []domain.MessageID{stored[1].ID}},
+		{`"hard link" fine`, []domain.MessageID{stored[1].ID}},
+		{`"save"`, nil},
+		{`"save_path"`, []domain.MessageID{stored[2].ID}},
+		{`"c++"`, []domain.MessageID{stored[3].ID}},
+		{`"c"`, []domain.MessageID{stored[3].ID}},
+		{`"RATIO"`, []domain.MessageID{stored[4].ID}},
+		{`"smör"`, nil},
+		{`"café"`, []domain.MessageID{stored[5].ID}},
+		{`"go" from:reader`, []domain.MessageID{stored[3].ID}},
+		{`"go" from:puff`, nil},
+	}
+	for _, check := range cases {
+		result, err := opened.reader.Search(t.Context(), SearchRequest{Text: check.text, Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(result.Hits); !slices.Equal(got, check.want) {
+			t.Errorf("search %s found %v, want %v", check.text, got, check.want)
+		}
+	}
+}
+
+func TestAQuotedWordWithManyLookalikesStillFillsThePage(t *testing.T) {
+	opened := openRooms(t)
+	drafts := make([]Draft, 0, 3000)
+	for minute := range 3000 {
+		drafts = append(drafts, line(opened.lounge, minute, "puff", "the starting party "+strconv.Itoa(minute)))
+	}
+	drafts[10] = line(opened.lounge, 10, "zeph", "nice art")
+	drafts[20] = line(opened.lounge, 20, "zeph", "art again")
+	stored := opened.say(t, drafts...)
+	result, err := opened.reader.Search(t.Context(), SearchRequest{Text: `"art"`, Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ids(result.Hits), []domain.MessageID{stored[20].ID, stored[10].ID}; !slices.Equal(got, want) || result.Next != 0 {
+		t.Fatalf("found %v with more promised from %d, want %v and nothing more", got, result.Next, want)
+	}
+}
+
+func FuzzParseQuery(f *testing.F) {
+	for _, seed := range []string{"", "hardlinks", `"two words" from:zeph -not`, "in:#lounge", "after:3d before:2026-01-01", "has:link is:mention", "a_b 100%", `"unclosed`, "from:", "-", "::"} {
+		f.Add(seed)
+	}
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	f.Fuzz(func(t *testing.T, input string) {
+		query := ParseQuery(input, now)
+		for _, term := range slices.Concat(query.Terms, query.Words, query.Excluded, query.From, query.In) {
+			if term == "" {
+				t.Fatalf("%q parsed to an empty word, which would match every line: %+v", input, query)
+			}
+		}
+		if !query.Selective() && (len(query.Terms) > 0 || len(query.Words) > 0 || len(query.From) > 0) {
+			t.Fatalf("%q has a word or a nick but counts as nothing to look for: %+v", input, query)
+		}
+		for _, scope := range []domain.BufferID{0, 7} {
+			wanted := search{query: query, scope: scope, limit: 40}
+			for _, plan := range []searchPlan{planScan, planTextIndex} {
+				statement, args := wanted.statement(plan, 100)
+				if marks := strings.Count(statement, "?"); statement == "" || marks != len(args) {
+					t.Fatalf("%q built a statement with %d placeholders for %d values:\n%s", input, marks, len(args), statement)
+				}
+			}
+		}
+	})
+}
+
+func TestDeletingANetworkTakesItsHistoryAndSearchWithItAndLeavesTheOthers(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	other, err := opened.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "othernet", Address: "127.0.0.1:2", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, _, err := opened.store.EnsureBuffer(ctx, other.ID, "#elsewhere", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened.say(t, line(opened.lounge, 1, "zeph", "zebra crossing on testnet"), line(elsewhere.ID, 2, "zeph", "zebra crossing on othernet"))
+	join := line(opened.help, 3, "zeph", "")
+	join.Kind = domain.KindJoin
+	opened.say(t, join)
+
+	networks, err := opened.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := opened.store.DeleteNetwork(ctx, networks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := opened.reader.Search(ctx, SearchRequest{Text: "zebra", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Hits) != 1 || result.Hits[0].Buffer != elsewhere.ID {
+		t.Fatalf("search found %+v after the delete, want only the line on the other network", result.Hits)
+	}
+	buffers, err := opened.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(buffers) != 1 || buffers[0].ID != elsewhere.ID {
+		t.Fatalf("buffers after the delete are %+v, want only #elsewhere", buffers)
+	}
+	if _, err := opened.store.writer.ExecContext(ctx, `INSERT INTO messages_fts (messages_fts, rank) VALUES ('integrity-check', 1)`); err != nil {
+		t.Fatalf("the text index is damaged after the delete: %v", err)
+	}
+	if err := opened.store.DeleteNetwork(ctx, networks[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleting it twice gave %v, want not found", err)
+	}
+}
+
+func TestAClosedChannelKeepsItsHistoryAndOpensAgain(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	opened.say(t, line(opened.lounge, 1, "zeph", "kept after leaving"))
+	closed, err := opened.store.SetBufferClosed(ctx, opened.lounge, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !closed.Closed || closed.Newest == 0 {
+		t.Fatalf("closed the channel as %+v, want it closed with its newest line kept", closed)
+	}
+	result, err := opened.reader.Search(ctx, SearchRequest{Text: "leaving", Limit: 20})
+	if err != nil || len(result.Hits) != 1 {
+		t.Fatalf("search in a closed channel found %d lines (%v), want the line", len(result.Hits), err)
+	}
+	reopened, err := opened.store.SetBufferClosed(ctx, opened.lounge, false)
+	if err != nil || reopened.Closed {
+		t.Fatalf("reopened the channel as %+v (%v), want it open", reopened, err)
+	}
+}
+
+func TestAChannelJoinedWhileItsNetworkIsMutedIsMutedToo(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	networks, err := opened.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := networks[0].ID
+	if _, err := opened.store.MuteNetwork(ctx, network, true); err != nil {
+		t.Fatal(err)
+	}
+	later, _, err := opened.store.EnsureBuffer(ctx, network, "#later", domain.BufferChannel, false)
+	if err != nil || !later.Muted {
+		t.Fatalf("a channel joined while the network is muted reads %+v (%v), want it muted", later, err)
+	}
+	saved, err := opened.store.Networks(ctx)
+	if err != nil || !saved[0].Muted {
+		t.Fatalf("the network reads %+v (%v), want the mute kept for the next start", saved, err)
+	}
+	resaved, err := opened.store.SaveNetwork(ctx, saved[0].Config)
+	if err != nil || !resaved.Muted {
+		t.Fatalf("saving the network again gave %+v (%v), want it still muted", resaved, err)
+	}
+	if _, err := opened.store.MuteNetwork(ctx, 999, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("muting a network that does not exist gave %v, want not found", err)
+	}
+	if _, err := opened.store.MuteBuffer(ctx, 999, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("muting a buffer that does not exist gave %v, want not found", err)
+	}
+}
+
+func TestAChatKeepsItsLinkPreviewChoice(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	networks, err := opened.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, _, err := opened.store.EnsureBuffer(ctx, networks[0].ID, "#news", domain.BufferChannel, false)
+	if err != nil || room.Previews != domain.PreviewsUsual {
+		t.Fatalf("a new chat reads %+v (%v), want the usual previews", room, err)
+	}
+	for _, choice := range []domain.PreviewChoice{domain.PreviewsOff, domain.PreviewsOn, domain.PreviewsUsual} {
+		changed, err := opened.store.ChoosePreviews(ctx, room.ID, choice)
+		if err != nil || changed.Previews != choice {
+			t.Fatalf("choosing %q gave %+v (%v)", choice, changed, err)
+		}
+		loaded, err := opened.reader.Buffer(ctx, room.ID)
+		if err != nil || loaded.Previews != choice {
+			t.Fatalf("after choosing %q the chat reads %+v (%v)", choice, loaded, err)
+		}
+	}
+	if _, err := opened.store.ChoosePreviews(ctx, 999, domain.PreviewsOn); !errors.Is(err, ErrNotFound) {
+		t.Errorf("choosing for a chat that does not exist gave %v, want not found", err)
+	}
+}
+
+func TestUpdatingANetworkKeepsItsIDAndChangesItsSettings(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	networks, err := opened.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := networks[0]
+	changed.Config.Nick = "renamed"
+	changed.Config.Secrets.InviteCommands = []string{"Drone enter #x reader key"}
+	if err := opened.store.UpdateNetwork(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	after, err := opened.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after[0].ID != changed.ID || after[0].Config.Nick != "renamed" || !slices.Equal(after[0].Config.Secrets.InviteCommands, changed.Config.Secrets.InviteCommands) {
+		t.Fatalf("after the update the store holds %+v, want the same network with the new nick and invite", after)
+	}
+	if err := opened.store.UpdateNetwork(ctx, domain.Network{ID: 999, Config: changed.Config}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("updating a network that does not exist gave %v, want not found", err)
+	}
+}
+
+func TestAColouredLineComesBackWithItsLookAndIsFoundByItsWords(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	look := []domain.Span{{Text: "NOW BROADCASTING!", Fg: "#fc7f00", Bold: true}, {Text: " [ Elsbeth ]"}}
+	coloured := line(opened.lounge, 1, "Barney", "NOW BROADCASTING! [ Elsbeth ]")
+	coloured.Style = look
+	stored := opened.say(t, coloured, line(opened.lounge, 2, "silt", "plain words"))
+	if !slices.Equal(stored[0].Style, look) || stored[1].Style != nil {
+		t.Fatalf("the append gave back styles %+v and %+v", stored[0].Style, stored[1].Style)
+	}
+	page, err := opened.reader.Page(ctx, opened.lounge, Before(stored[1].ID+1), 10)
+	if err != nil || len(page.Messages) != 2 {
+		t.Fatalf("got %+v, %v", page.Messages, err)
+	}
+	if !slices.Equal(page.Messages[0].Style, look) || page.Messages[1].Style != nil {
+		t.Errorf("the page gives back styles %+v and %+v, want the colours on the announce line only", page.Messages[0].Style, page.Messages[1].Style)
+	}
+	found, err := opened.reader.Search(ctx, SearchRequest{Text: "broadcasting elsbeth", Limit: 10})
+	if err != nil || len(found.Hits) != 1 || found.Hits[0].Text != coloured.Text || !slices.Equal(found.Hits[0].Style, look) {
+		t.Fatalf("searching the words of the coloured line gave %+v, %v", found.Hits, err)
+	}
+}
+
+func TestNetworksKeepTheOrderTheyAreGiven(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	names := func() []string {
+		t.Helper()
+		networks, err := opened.store.Networks(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := make([]string, 0, len(networks))
+		for _, network := range networks {
+			listed = append(listed, network.Config.Name)
+		}
+		return listed
+	}
+	second, err := opened.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "second", Address: "127.0.0.1:2", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := opened.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "third", Address: "127.0.0.1:3", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"testnet", "second", "third"}) {
+		t.Fatalf("new networks are listed as %v, want each added at the end", got)
+	}
+	first, err := opened.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := opened.store.OrderNetworks(ctx, []domain.NetworkID{third.ID, first[0].ID, second.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"third", "testnet", "second"}) {
+		t.Fatalf("after the reorder the networks are %v, want third, testnet, second", got)
+	}
+	if _, err := opened.store.SaveNetwork(ctx, second.Config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opened.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "fourth", Address: "127.0.0.1:4", Nick: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"third", "testnet", "second", "fourth"}) {
+		t.Fatalf("after saving one again and adding one, the networks are %v, want the saved one in its place and the new one last", got)
+	}
+	if err := opened.store.OrderNetworks(ctx, []domain.NetworkID{second.ID, 999}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ordering a network that does not exist gave %v, want not found", err)
+	}
+	if got := names(); !slices.Equal(got, []string{"third", "testnet", "second", "fourth"}) {
+		t.Fatalf("a refused order left the networks as %v, want them untouched", got)
+	}
+}
+
+func TestATopicIsKeptWithItsLookAndOnlyAChangeCounts(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	topic := domain.Topic{Text: "Be kind", Style: []domain.Span{{Text: "Be", Bold: true}, {Text: " kind"}}, By: "ops", At: 1_700_000_000_000}
+	buffer, changed, err := opened.store.SetTopic(ctx, opened.lounge, topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || buffer.Topic.Text != "Be kind" || buffer.Topic.By != "ops" || buffer.Topic.At != topic.At || len(buffer.Topic.Style) != 2 || !buffer.Topic.Style[0].Bold {
+		t.Fatalf("the first topic came back as %+v (changed %v), want it whole", buffer.Topic, changed)
+	}
+	if _, changed, err := opened.store.SetTopic(ctx, opened.lounge, topic); err != nil || changed {
+		t.Fatalf("setting the same topic again reported a change (%v, %v)", changed, err)
+	}
+	listed, err := opened.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range listed {
+		if entry.ID == opened.lounge && entry.Topic.Text != "Be kind" {
+			t.Fatalf("the buffer list shows the topic as %+v", entry.Topic)
+		}
+		if entry.ID == opened.help && entry.Topic.Text != "" {
+			t.Fatalf("a channel without a topic shows %+v", entry.Topic)
+		}
+	}
+	cleared, changed, err := opened.store.SetTopic(ctx, opened.lounge, domain.Topic{})
+	if err != nil || !changed || cleared.Topic.Text != "" || cleared.Topic.Style != nil || cleared.Topic.By != "" {
+		t.Fatalf("clearing the topic gave %+v (changed %v, %v)", cleared.Topic, changed, err)
+	}
+	if _, _, err := opened.store.SetTopic(ctx, 999, topic); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a topic for a buffer that does not exist gave %v, want not found", err)
+	}
+}

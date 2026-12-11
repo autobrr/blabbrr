@@ -1,0 +1,104 @@
+import fs from "node:fs"
+import path from "node:path"
+import vm from "node:vm"
+
+import { JSDOM } from "jsdom"
+import { describe, expect, test } from "vitest"
+
+import { bootScript, paintKey } from "../../src/ui/theme/boot.ts"
+import { catalog } from "../../src/ui/theme/catalog.gen.ts"
+import { hostedFonts } from "./compile.mjs"
+
+const web = path.resolve(import.meta.dirname, "..", "..")
+const sheets = fs.readdirSync(path.join(web, "public", "themes")).filter((name) => name.endsWith(".css"))
+
+function page() {
+  return new JSDOM(`<!doctype html><html data-theme="blabbrr"><head><meta name="color-scheme" content="light dark"></head><body></body></html>`).window.document
+}
+
+function facts(doc) {
+  return {
+    theme: doc.documentElement.dataset.theme,
+    variation: doc.documentElement.dataset.variation ?? null,
+    scheme: doc.querySelector('meta[name="color-scheme"]').getAttribute("content"),
+    sheets: [...doc.querySelectorAll("link[data-theme-sheet]")].map((link) => `${link.getAttribute("href")} ${link.getAttribute("blocking")}`),
+  }
+}
+
+describe("the built-in themes", () => {
+  test("blabbrr's own theme comes first and needs no sheet", () => {
+    expect(catalog.themes[0]).toMatchObject({ id: "blabbrr", href: null, scheme: "both" })
+  })
+
+  test("every theme of qui is there, each with its sheet, and no sheet is left over", () => {
+    const fromQui = catalog.themes.filter((theme) => theme.href !== null)
+    expect(fromQui.length).toBeGreaterThanOrEqual(51)
+    expect(new Set(catalog.themes.map((theme) => theme.id)).size).toBe(catalog.themes.length)
+    expect(fromQui.map((theme) => theme.href).sort()).toEqual(sheets.map((name) => `themes/${name}`).sort())
+    for (const theme of fromQui) {
+      expect(theme.href).toBe(`themes/${theme.id}.css`)
+      const css = fs.readFileSync(path.join(web, "public", theme.href), "utf8")
+      expect(css, theme.id).toContain(`[data-theme="${theme.id}"] {`)
+      for (const variation of theme.variations) {
+        expect(css, theme.id).toContain(`[data-theme="${theme.id}"][data-variation="${variation.id}"] {`)
+      }
+    }
+  })
+
+  test("every theme can show in each mode that it offers, with a swatch for the picker", () => {
+    for (const theme of catalog.themes) {
+      expect(theme.swatch.light === undefined, theme.id).toBe(theme.scheme === "dark")
+      expect(theme.swatch.dark === undefined, theme.id).toBe(theme.scheme === "light")
+    }
+  })
+
+  test("every font that a theme asks blabbrr for is one that blabbrr ships", () => {
+    const imports = [...fs.readFileSync(path.join(web, "src", "app", "fonts.ts"), "utf8").matchAll(/import "([^"]+)"/g)].map((match) => match[1])
+    const shipped = new Set(
+      imports.flatMap((specifier) => [...fs.readFileSync(path.join(web, "node_modules", specifier), "utf8").matchAll(/font-family: '([^']+)'/g)].map((match) => match[1])),
+    )
+    expect(imports.length).toBeGreaterThan(0)
+    for (const family of Object.values(hostedFonts)) {
+      expect(shipped, family).toContain(family)
+    }
+    const asked = new Set()
+    for (const name of sheets) {
+      for (const match of fs.readFileSync(path.join(web, "public", "themes", name), "utf8").matchAll(/--font-(?:sans|mono): "([^"]+ Variable)"/g)) {
+        asked.add(match[1])
+      }
+    }
+    expect(asked.size).toBeGreaterThan(0)
+    for (const family of asked) {
+      expect(shipped, family).toContain(family)
+    }
+  })
+})
+
+describe("the script in the page head", () => {
+  const kept = JSON.stringify({ theme: "nord", sheet: true, variation: "pink", scheme: "dark" })
+
+  test("it runs with nothing but the page and its storage, because the app is not loaded yet", () => {
+    const doc = page()
+    const asked = []
+    vm.runInNewContext(bootScript(), { document: doc, localStorage: { getItem: (key) => (asked.push(key), kept) } })
+    expect(asked).toEqual([paintKey])
+    expect(facts(doc)).toEqual({ theme: "nord", variation: "pink", scheme: "dark", sheets: ["themes/nord.css render"] })
+  })
+
+  test("storage that is blocked or missing leaves the page as it was", () => {
+    const blocked = page()
+    vm.runInNewContext(bootScript(), {
+      document: blocked,
+      localStorage: {
+        getItem: () => {
+          throw new Error("storage is blocked")
+        },
+      },
+    })
+    const missing = page()
+    vm.runInNewContext(bootScript(), { document: missing })
+    for (const doc of [blocked, missing]) {
+      expect(facts(doc)).toEqual({ theme: "blabbrr", variation: null, scheme: "light dark", sheets: [] })
+    }
+  })
+})

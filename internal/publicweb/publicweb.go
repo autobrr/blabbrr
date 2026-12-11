@@ -1,0 +1,123 @@
+package publicweb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"syscall"
+	"time"
+
+	"code.dny.dev/ssrf"
+)
+
+const (
+	requestTimeout = 5 * time.Second
+	maxRedirects   = 5
+)
+
+var publicOnly = ssrf.New(ssrf.WithAnyPort(), ssrf.WithAllowedV6Prefixes(ssrf.IPv6NAT64Prefix))
+
+type Client struct {
+	http  *http.Client
+	agent string
+}
+
+func New(agent string) *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = (&net.Dialer{Timeout: requestTimeout, KeepAlive: 30 * time.Second, Control: dialPublic}).DialContext
+	return &Client{http: &http.Client{Transport: transport, CheckRedirect: limitRedirects}, agent: agent}
+}
+
+func Unguarded(client *http.Client, agent string) *Client {
+	limited := *client
+	limited.CheckRedirect = limitRedirects
+	return &Client{http: &limited, agent: agent}
+}
+
+func limitRedirects(_ *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("the site redirected more than %d times", maxRedirects)
+	}
+	return nil
+}
+
+func dialPublic(network, address string, conn syscall.RawConn) error {
+	if err := publicOnly.Safe(network, address, conn); err != nil {
+		return err
+	}
+	ip := netip.MustParseAddrPort(address).Addr()
+	if !ssrf.IPv6NAT64Prefix.Contains(ip) {
+		return nil
+	}
+	mapped := ip.As16()
+	return publicOnly.SafeAddr(netip.AddrFrom4([4]byte(mapped[12:])))
+}
+
+type Ask struct {
+	URL    string
+	Accept string
+	Limit  int64
+	Follow func(*url.URL) error
+}
+
+type Answer struct {
+	URL  *url.URL
+	Type string
+	Body []byte
+	Cut  bool
+}
+
+func (c *Client) Get(ctx context.Context, ask Ask) (Answer, error) {
+	client := c.http
+	if ask.Follow != nil {
+		checked := *c.http
+		checked.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+			if err := limitRedirects(request, via); err != nil {
+				return err
+			}
+			return ask.Follow(request.URL)
+		}
+		client = &checked
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ask.URL, nil)
+	if err != nil {
+		return Answer{}, err
+	}
+	request.Header.Set("User-Agent", c.agent)
+	request.Header.Set("Accept", ask.Accept)
+	response, err := client.Do(request)
+	if err != nil {
+		return Answer{}, err
+	}
+	defer drain(response)
+	if response.StatusCode >= http.StatusBadRequest {
+		return Answer{}, fmt.Errorf("%s answered %d", ask.URL, response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, ask.Limit+1))
+	if err != nil {
+		return Answer{}, fmt.Errorf("read %s: %w", ask.URL, err)
+	}
+	cut := int64(len(body)) > ask.Limit
+	if cut {
+		body = body[:ask.Limit]
+	}
+	return Answer{URL: response.Request.URL, Type: response.Header.Get("Content-Type"), Body: body, Cut: cut}, nil
+}
+
+func drain(response *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	_ = response.Body.Close()
+}
+
+func IsHostNotFound(err error) bool {
+	failed, ok := errors.AsType[*net.DNSError](err)
+	return ok && failed.IsNotFound
+}

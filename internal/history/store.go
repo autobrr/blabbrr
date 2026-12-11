@@ -1,0 +1,156 @@
+package history
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/autobrr/autobrr/pkg/sqlite3store"
+	"modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var ErrNotFound = errors.New("history: not found")
+
+type Store struct {
+	writer *sql.DB
+	reader *sql.DB
+	logins *sqlite3store.SQLite3Store
+}
+
+type Reader struct {
+	db     *sql.DB
+	window int
+}
+
+const wordsFunction = "blabbrr_has_words"
+
+var registerFunctions = sync.OnceValue(func() error {
+	return sqlite.RegisterDeterministicScalarFunction(wordsFunction, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		words, _ := args[1].(string)
+		return hasWords(text, words), nil
+	})
+})
+
+func Open(ctx context.Context, path string) (*Store, error) {
+	if err := registerFunctions(); err != nil {
+		return nil, fmt.Errorf("register the search functions: %w", err)
+	}
+	writer, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		return nil, fmt.Errorf("open history writer: %w", err)
+	}
+	writer.SetMaxOpenConns(1)
+	writer.SetMaxIdleConns(1)
+	if err := migrate(ctx, writer); err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	if _, err := writer.ExecContext(ctx, `DELETE FROM sessions WHERE expiry < julianday('now')`); err != nil {
+		return nil, errors.Join(fmt.Errorf("drop the logins that ran out: %w", err), writer.Close())
+	}
+	reader, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), writer.Close())
+	}
+	readers := min(max(runtime.GOMAXPROCS(0), 4), 8)
+	reader.SetMaxOpenConns(readers)
+	reader.SetMaxIdleConns(readers)
+	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
+	return &Store{writer: writer, reader: reader, logins: logins}, nil
+}
+
+func (s *Store) Logins() *sqlite3store.SQLite3Store {
+	return s.logins
+}
+
+func (s *Store) Reader() *Reader {
+	return &Reader{db: s.reader, window: candidateWindow}
+}
+
+func (s *Store) Close(ctx context.Context) error {
+	_, optimizeErr := s.writer.ExecContext(ctx, "PRAGMA optimize")
+	return errors.Join(optimizeErr, s.reader.Close(), s.writer.Close())
+}
+
+func dsn(path string, readOnly bool) string {
+	pragmas := []string{
+		"busy_timeout(5000)",
+		"foreign_keys(ON)",
+		"mmap_size(268435456)",
+		"cache_size(-16000)",
+	}
+	query := url.Values{}
+	if readOnly {
+		query.Set("mode", "ro")
+	} else {
+		pragmas = append(pragmas, "journal_mode(WAL)", "synchronous(NORMAL)")
+		query.Set("_txlock", "immediate")
+	}
+	for _, pragma := range pragmas {
+		query.Add("_pragma", pragma)
+	}
+	return "file:" + path + "?" + query.Encode()
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS migrations (filename TEXT PRIMARY KEY)`); err != nil {
+		return fmt.Errorf("create migrations table: %w", err)
+	}
+	names, err := fs.Glob(migrationFiles, "migrations/*.sql")
+	if err != nil {
+		return fmt.Errorf("list migrations: %w", err)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if err := applyMigration(ctx, db, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyMigration(ctx context.Context, db *sql.DB, name string) error {
+	filename := strings.TrimPrefix(name, "migrations/")
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration %s: %w", filename, err)
+	}
+	defer rollback(tx)
+	var applied int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM migrations WHERE filename = ?`, filename).Scan(&applied); err != nil {
+		return fmt.Errorf("check migration %s: %w", filename, err)
+	}
+	if applied > 0 {
+		return nil
+	}
+	body, err := migrationFiles.ReadFile(name)
+	if err != nil {
+		return fmt.Errorf("read migration %s: %w", filename, err)
+	}
+	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+		return fmt.Errorf("apply migration %s: %w", filename, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO migrations (filename) VALUES (?)`, filename); err != nil {
+		return fmt.Errorf("record migration %s: %w", filename, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", filename, err)
+	}
+	return nil
+}
+
+func rollback(tx *sql.Tx) {
+	_ = tx.Rollback()
+}

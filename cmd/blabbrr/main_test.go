@@ -1,0 +1,80 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/history"
+)
+
+func runBlabbrr(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	command := rootCommand()
+	var out bytes.Buffer
+	command.SetIn(strings.NewReader(stdin))
+	command.SetOut(&out)
+	command.SetErr(&out)
+	command.SetArgs(args)
+	err := command.ExecuteContext(t.Context())
+	return out.String(), err
+}
+
+func TestTheAccountCommandsCreateTheOneAccountAndResetItsPassword(t *testing.T) {
+	data := t.TempDir()
+	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "silt", "--password", "correct horse"); err != nil || !strings.Contains(out, `"silt"`) {
+		t.Fatalf("create-user said %q %v", out, err)
+	}
+	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "intruder", "--password", "correct horse"); err == nil || !strings.Contains(err.Error(), "only one") {
+		t.Fatalf("a second create-user said %q %v, want a refusal", out, err)
+	}
+	if _, err := runBlabbrr(t, "someone\nanother password\n", "change-password", "--data-dir", data); err == nil {
+		t.Fatal("change-password for a name that is not the account's went through")
+	}
+	if out, err := runBlabbrr(t, "silt\nanother password\n", "change-password", "--data-dir", data); err != nil {
+		t.Fatalf("change-password with typed answers said %q %v", out, err)
+	}
+	if _, err := runBlabbrr(t, "", "change-password", "--data-dir", data, "--username", "silt", "--new-password", "short"); err == nil {
+		t.Fatal("change-password took a password shorter than 8 characters")
+	}
+	store, err := history.Open(t.Context(), filepath.Join(data, "snug.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(context.WithoutCancel(t.Context())); err != nil {
+			t.Error(err)
+		}
+	}()
+	accounts := auth.New(store, auth.Options{})
+	if _, _, err := accounts.SignIn(t.Context(), auth.Credentials{Username: "silt", Password: "another password"}); err != nil {
+		t.Fatalf("the new password does not sign in: %v", err)
+	}
+}
+
+func TestServeRefusesABaseURLThatIsNotAPath(t *testing.T) {
+	if _, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--base-url", "https://example.invalid/blabbrr"); err == nil || !strings.Contains(err.Error(), "base URL") {
+		t.Fatalf("serve with a full URL as the base gave %v, want a refusal before it starts", err)
+	}
+}
+
+func TestTheRenamedCLIKeepsTheDataFolderAndPrefersTheNewSetting(t *testing.T) {
+	oldDir, newDir := t.TempDir(), t.TempDir()
+	t.Chdir(t.TempDir())
+	t.Setenv("SNUG_DATA_DIR", oldDir)
+	t.Setenv("BLABBRR_DATA_DIR", "")
+	create := []string{"create-user", "--username", "owner", "--password", "local test only"}
+	if _, err := runBlabbrr(t, "", create...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runBlabbrr(t, "", append(create, "--data-dir", oldDir)...); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("the old data folder should already have an account, got %v", err)
+	}
+	t.Setenv("BLABBRR_DATA_DIR", newDir)
+	if _, err := runBlabbrr(t, "", create...); err != nil {
+		t.Fatalf("the new data folder should be empty, got %v", err)
+	}
+}
