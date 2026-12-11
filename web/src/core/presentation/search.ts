@@ -21,3 +21,12 @@ export function filters(query: SearchQuery, place: SearchScope): string[] {
     ...(query.before === undefined ? [] : [`before ${new Date(query.before).toLocaleDateString()}`]),
   ]
 }
+
+export const searchTips: ReadonlyArray<{ example: string; meaning: string }> = [
+  { example: "from:zeph", meaning: "what one nick said" },
+  { example: "in:#help", meaning: "one channel" },
+  { example: '"whole words"', meaning: "only those words, in that order" },
+  { example: "-word", meaning: "leave out a word" },
+  { example: "has:link", meaning: "lines with a link" },
+  { example: "after:7d", meaning: "the last 7 days, or a date" },
+]

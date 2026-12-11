@@ -242,33 +242,52 @@ impl Window {
                 .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
                 .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
         }
-        let wide = matches!(
-            self.screen,
-            Screen::Search | Screen::Jump | Screen::Settings
-        );
-        let w = if self.screen == Screen::Jump {
-            576.0f32
-        } else if wide {
-            704.
+        let panel = match self.screen {
+            Screen::Search => Some(layout::SEARCH),
+            Screen::Settings => Some(layout::SETTINGS),
+            Screen::Jump => Some(layout::PALETTE),
+            Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Network(_) => Some(layout::EDIT_NETWORK),
+            Screen::Modes(_) => Some(layout::CHANNEL),
+            _ => None,
+        };
+        let rem = self.rem();
+        let small = width < layout::SPLIT * 16.;
+        let (w, h, top) = if let Some(panel) = panel {
+            if small {
+                let gap = if panel.drawer { 0.75 * rem } else { 0. };
+                (width, height - gap, gap)
+            } else {
+                let [min, ratio, max] = layout::PANEL_GAP;
+                let gap = (height * ratio / 100.).clamp(min * rem, max * rem);
+                let content = match self.screen {
+                    Screen::Jump => (26. * rem).min(height * 0.6) + 2.25 * rem + 2.,
+                    Screen::Add if !self.form.on("reveal") => 16. * rem + 2.,
+                    _ => panel.height.unwrap_or(46.) * rem,
+                };
+                (
+                    (panel.width * rem).min(width - 2. * rem),
+                    content.min(height - 2. * gap),
+                    gap,
+                )
+            }
         } else {
-            544.
-        }
-        .min(width - 28.);
-        let h = match self.screen {
-            Screen::Leave(_) | Screen::Remove(_) => 238.,
-            Screen::Password => 332.,
-            Screen::Jump => 504.,
-            Screen::Message(_) => 360.,
-            Screen::Add if !self.form.on("reveal") => 310.,
-            _ => 672.0f32,
-        }
-        .min(height - 40.);
+            let content = match self.screen {
+                Screen::Leave(_) | Screen::Remove(_) => 238.,
+                Screen::Password => 332.,
+                Screen::Message(_) => 360.,
+                _ => 672.0f32,
+            };
+            let h = content.min(height - 40.);
+            ((34. * rem).min(width - 2. * rem), h, (height - h) * 0.5)
+        };
         let mut drawer = col()
+            .key("panel-frame")
             .w(w)
             .h(h)
             .fill(bg())
-            .radius(9.)
-            .border(1., edge())
+            .radius(if small { 0. } else { 9. })
+            .border(if small { 0. } else { 1. }, edge())
             .role("dialog")
             .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
             .label(self.screen.title())
@@ -307,7 +326,7 @@ impl Window {
         if self.form.busy.is_some() {
             drawer = drawer.child(hint("Working…").padding(12.))
         }
-        let mut dialog = drawer.child(
+        let dialog = drawer.child(
             col()
                 .key("drawer")
                 .w_full()
@@ -322,15 +341,11 @@ impl Window {
                     },
                 )),
         );
-        if matches!(self.screen, Screen::Search | Screen::Jump) {
-            dialog = dialog.child(el().w_full().h(1.).fill(edge())).child(
-                hint("↑  ↓   move      Enter   open      Tab   where      Esc   close")
-                    .padding(12.),
-            )
-        }
-        el().key("backdrop")
+        col()
+            .key("backdrop")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-            .center()
+            .items_center()
+            .pt(top)
             .fill(Color::srgb(0).alpha(0.52))
             .child(dialog)
     }
@@ -465,7 +480,11 @@ impl Window {
             .w_full()
             .child(
                 group()
-                    .h(55.)
+                    .h(if self.screen == Screen::Jump {
+                        2.25 * self.rem()
+                    } else {
+                        layout::HEADER * self.rem()
+                    })
                     .px(10.)
                     .child(
                         chrome::button("search-go", "Search", &chrome::FIND).on_press(
@@ -523,9 +542,33 @@ impl Window {
 
         if f.data.is_object() && items(&f.data["hits"]).is_empty() {
             list = list.child(hint("No matches"))
-        } else if !f.data.is_object() {
-            list =
-                list.child(hint("from:  in:  before:  after:  has:link  is:mention").padding(12.))
+        } else if !f.error.is_empty() {
+            list = list.child(
+                action("retry-search", "Search again").on_press(|s: &mut Window| s.search(false)),
+            );
+        } else if f.get("filter").trim().is_empty() && f.get("place") != "mentions" {
+            for &(example, meaning) in layout::TIPS {
+                list = list.child(
+                    group()
+                        .h(42.)
+                        .px(10.)
+                        .radius(6.)
+                        .hover(hover())
+                        .cursor(Cursor::Pointer)
+                        .key(format!("tip-{example}"))
+                        .role("button")
+                        .label(example)
+                        .child(label(example, 14., 550., foreground()).w(138.))
+                        .child(hint(meaning))
+                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                            let text = s.form.get("filter").trim_end();
+                            let gap = if text.is_empty() { "" } else { " " };
+                            s.form.set("filter", format!("{text}{gap}{example} "));
+                            s.changed(tx);
+                            tx.focus("filter", false);
+                        }),
+                );
+            }
         }
         let mut date = None;
         for (i, hit) in items(&f.data["hits"]).iter().enumerate() {

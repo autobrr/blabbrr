@@ -19,7 +19,7 @@ export function ChannelSettings({ buffer, onClose }: Props) {
   const name = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer && entry.kind === "channel")?.name ?? "")
   const title = `${name} settings`
   return (
-    <Panel open={buffer !== null && name !== ""} onClose={onClose} name="channel" title={title} phone="drawer">
+    <Panel open={buffer !== null && name !== ""} onClose={onClose} name="channel" title={title}>
       <header className="sheet-head">
         <p className="sheet-title" aria-hidden>
           {title}

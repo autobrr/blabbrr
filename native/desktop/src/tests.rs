@@ -174,10 +174,11 @@ fn settled(rt: &mut Runtime<Window>) {
     assert!(rt.state.form.error.is_empty(), "{}", rt.state.form.error);
 }
 
-fn compare_layout(rt: &mut Runtime<Window>) {
+fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
         env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
-    let layouts: Vec<Value> = serde_json::from_str(&measured).unwrap();
+    let browser: Value = serde_json::from_str(&measured).unwrap();
+    let layouts = items(&browser["layouts"]);
     assert!(!layouts.is_empty());
     for web in layouts {
         let width = web["width"].as_f64().unwrap() as f32;
@@ -219,10 +220,29 @@ fn compare_layout(rt: &mut Runtime<Window>) {
             "{width}px: message starts at {x} in Rune and {start} on web. Check the timeline container breakpoint and columns"
         );
     }
+    browser["dialogs"].clone()
+}
+
+fn compare_dialog(rt: &Runtime<Window>, dialogs: &Value, name: &str) {
+    let web = &dialogs[name];
+    let native = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("panel-frame") && !e.exiting)
+        .expect("Rune panel")
+        .rect;
+    for (i, key) in ["x", "y", "width", "height"].iter().enumerate() {
+        let expected = web[*key].as_f64().unwrap() as f32;
+        assert!(
+            (native[i] - expected).abs() <= 1.1,
+            "{name} {key} is {} in Rune, {expected} in Chromium. Use the shared panel geometry.",
+            native[i]
+        );
+    }
 }
 
 fn inspect_client(rt: &mut Runtime<Window>) {
-    compare_layout(rt);
+    let dialogs = compare_layout(rt);
     rt.state.settings["size"] = Value::Null;
     rt.state.version += 1;
     rt.set_viewport((720., 760.), 1.);
@@ -267,6 +287,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Jump);
+    compare_dialog(rt, &dialogs, "palette");
     click(rt, "filter");
     rt.key(Key::Text("tracker".into()).into());
     rt.frame(0.016);
@@ -275,6 +296,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     settled(rt);
     assert_eq!(rt.state.screen, Screen::Add);
+    compare_dialog(rt, &dialogs, "setup");
     assert!(rt.find("preset-1").is_none());
     click(rt, "reveal");
     assert!(rt.find("preset-1").is_some());
@@ -312,6 +334,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Command('f').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Search);
+    compare_dialog(rt, &dialogs, "search");
     assert_eq!(
         rt.state
             .chat
@@ -387,6 +410,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     settled(rt);
     wait_for(rt, |s| !s.chat.channel().unwrap().muted);
     click(rt, "settings");
+    compare_dialog(rt, &dialogs, "settings");
     click(rt, "section-Interface");
     click(rt, "themes");
     click(rt, "light");

@@ -444,8 +444,12 @@ impl Window {
             body = body.child(list);
         }
         let custom = f.data["custom"].clone();
-        body.child(
-            action("custom", "Add another network")
+        body.child(hint(format!(
+            "{} trackers, each with its server already filled in.",
+            items(&f.data["presets"]).len()
+        )))
+        .child(
+            action("custom", string(&custom["name"]))
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.choose(custom.clone(), tx)),
         )
         .child(nav("soju", "Import from soju", Screen::Soju))

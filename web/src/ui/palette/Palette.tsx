@@ -50,7 +50,7 @@ const kindIcons = { channel: Hash, query: MessageCircle, server: Server } as con
 
 export function Palette({ open, onClose, ...actions }: Props) {
   return (
-    <Panel open={open} onClose={onClose} name="palette" title="Jump to a channel or an action" className="w-[min(36rem,calc(100vw-2rem))]">
+    <Panel open={open} onClose={onClose} name="palette" title="Jump to a channel or an action">
       <PaletteBody onClose={onClose} {...actions} />
     </Panel>
   )

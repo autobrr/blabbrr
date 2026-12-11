@@ -29,7 +29,7 @@ type Props = { readonly open: boolean; readonly onClose: () => void }
 
 export function SetupDialog({ open, onClose }: Props) {
   return (
-    <Panel open={open} onClose={onClose} name="setup" title="Add a network" phone="drawer" className="w-[min(34rem,calc(100vw-2rem))]">
+    <Panel open={open} onClose={onClose} name="setup" title="Add a network">
       <SetupBody onDone={onClose} />
     </Panel>
   )

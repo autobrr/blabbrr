@@ -40,6 +40,20 @@ try {
     }, textSizes.indexOf(size)))
   }
   for (const width of [1280, 1088, 1087, 1040, 832, 831, 720]) await measure(width, "default")
+  const dialogs = {}
+  await page.setViewportSize({ width: 1040, height: 760 })
+  await page.locator(".app > .sidebar").waitFor()
+  for (const [name, shortcut] of [["settings", "Control+,"], ["search", "Control+f"], ["palette", "Control+k"], ["setup", null]]) {
+    if (shortcut) await page.keyboard.press(shortcut)
+    else await page.getByRole("button", { name: "Add a network", exact: true }).click()
+    const panel = page.locator(`[data-panel="${name}"]`)
+    await panel.waitFor()
+    if (name === "setup") await panel.getByPlaceholder("Find your tracker").waitFor()
+    await panel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
+    dialogs[name] = await panel.boundingBox()
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "hidden" })
+  }
   await page.setViewportSize({ width: 1280, height: 800 })
   for (const size of textSizes.filter((value) => value !== "default")) {
     const panel = await openSettings(page, "interface")
@@ -49,7 +63,7 @@ try {
     await page.waitForSelector(`html[data-text="${size}"]`)
     await measure(1280, size)
   }
-  console.log(JSON.stringify(layouts))
+  console.log(JSON.stringify({ layouts, dialogs }))
 } finally {
   await browser.close()
 }

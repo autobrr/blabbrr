@@ -32,7 +32,7 @@ type Props = Actions & {
 
 export function Settings({ open, section, onClose, ...actions }: Props) {
   return (
-    <Panel open={open} onClose={onClose} name="settings" title="Settings" className="sm:h-[min(40rem,calc(100dvh-2*var(--panel-gap)))]">
+    <Panel open={open} onClose={onClose} name="settings" title="Settings">
       <SettingsBody start={section} {...actions} />
     </Panel>
   )

@@ -12,7 +12,7 @@ type Props = { readonly open: boolean; readonly network: NetworkId | null; reado
 
 export function NetworkEditor({ open, network, name, onClose }: Props) {
   return (
-    <Panel open={open} onClose={onClose} name="edit-network" title={`Edit ${name}`} phone="drawer">
+    <Panel open={open} onClose={onClose} name="edit-network" title={`Edit ${name}`}>
       <header className="sheet-head">
         <p className="sheet-title" aria-hidden>
           Edit {name}

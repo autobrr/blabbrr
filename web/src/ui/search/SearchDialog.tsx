@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { filters, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import { searchTips, filters, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
@@ -19,18 +19,9 @@ type Props = {
 
 const lastPlace = stored<"here" | "everywhere">("snug.search.place", (value) => (value === "here" ? "here" : "everywhere"), "everywhere")
 
-const tips: ReadonlyArray<{ example: string; meaning: string }> = [
-  { example: "from:zeph", meaning: "what one nick said" },
-  { example: "in:#help", meaning: "one channel" },
-  { example: '"whole words"', meaning: "only those words, in that order" },
-  { example: "-word", meaning: "leave out a word" },
-  { example: "has:link", meaning: "lines with a link" },
-  { example: "after:7d", meaning: "the last 7 days, or a date" },
-]
-
 export function SearchDialog({ request, scope, onClose, onJump }: Props) {
   return (
-    <Panel open={request !== null} onClose={onClose} name="search" title="Search history" className="sm:h-[min(42rem,calc(100dvh-2*var(--panel-gap)))]">
+    <Panel open={request !== null} onClose={onClose} name="search" title="Search history">
       {request !== null && <SearchBody request={request} scope={scope} onJump={onJump} />}
     </Panel>
   )
@@ -211,7 +202,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           <div className="search-tips">
             <p>{where === "here" ? `Words or parts of words in ${here}, newest first.` : "Words or parts of words, newest first, from every channel and chat."}</p>
             <div className="search-filters">
-              {tips.map((tip) => (
+              {searchTips.map((tip) => (
                 <button key={tip.example} type="button" className="search-filter" onClick={() => setText(`${text}${text === "" || text.endsWith(" ") ? "" : " "}${tip.example} `)}>
                   <code>{tip.example}</code>
                   <span>{tip.meaning}</span>

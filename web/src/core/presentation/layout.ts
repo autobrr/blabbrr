@@ -34,3 +34,12 @@ export const sections = [
 export const textSizes = ["small", "default", "large", "larger"] as const
 export type TextSize = typeof textSizes[number]
 export const textLabels: Record<TextSize, string> = { small: "Small", default: "Default", large: "Large", larger: "Larger" }
+
+export const panels = {
+  palette: { width: 36, height: null, drawer: false },
+  search: { width: 44, height: 42, drawer: false },
+  settings: { width: 44, height: 40, drawer: false },
+  setup: { width: 34, height: null, drawer: true },
+  channel: { width: 44, height: null, drawer: true },
+  "edit-network": { width: 44, height: null, drawer: true },
+} as const
