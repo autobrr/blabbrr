@@ -2,6 +2,7 @@ use super::*;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 
+#[track_caller]
 fn wait_for(rt: &mut Runtime<Window>, condition: impl Fn(&Window) -> bool) {
     let until = Instant::now() + Duration::from_secs(12);
     loop {
@@ -11,7 +12,13 @@ fn wait_for(rt: &mut Runtime<Window>, condition: impl Fn(&Window) -> bool) {
         }
         assert!(
             Instant::now() < until,
-            "demo timed out, {:?}, {} rows, loading {}, history failed {}",
+            "demo timed out in {:?}, has newer {}, away {}, {:?}, {} rows, loading {}, history failed {}",
+            rt.state
+                .chat
+                .channel()
+                .map(|c| (&c.name, c.read_up_to, c.newest)),
+            rt.state.chat.has_newer,
+            rt.state.away,
             rt.state.chat.link,
             rt.state.chat.lines.len(),
             rt.state.chat.loading,
@@ -79,9 +86,9 @@ fn chat_with_the_demo() {
 
     let rows = visible(&rt);
     assert!(rows.len() > 5);
-    rt.pointer_down(423.0, rows[1].1);
-    rt.pointer_move(505.0, rows[3].1);
-    rt.pointer_up(505.0, rows[3].1);
+    rt.pointer_down(490.0, rows[1].1);
+    rt.pointer_move(580.0, rows[3].1);
+    rt.pointer_up(580.0, rows[3].1);
     rt.frame(0.016);
     let copied = rt.selected_text().expect("drag selects a transcript");
     assert!(copied.lines().count() >= 3, "{copied:?}");
@@ -133,4 +140,155 @@ fn chat_with_the_demo() {
     wait_for(&mut rt, |s| !s.away);
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
     assert_eq!(rt.state.unseen, 0);
+    inspect_client(&mut rt);
+}
+
+fn click(rt: &mut Runtime<Window>, key: &str) {
+    assert!(
+        rt.find(key).is_some(),
+        "missing {key} in {:?}",
+        rt.state.screen
+    );
+    rt.click(key);
+    rt.frame(0.016);
+}
+
+fn settled(rt: &mut Runtime<Window>) {
+    wait_for(rt, |s| s.form.busy.is_none());
+    assert!(rt.state.form.error.is_empty(), "{}", rt.state.form.error);
+}
+
+fn inspect_client(rt: &mut Runtime<Window>) {
+    click(rt, "add-network");
+    settled(rt);
+    assert_eq!(rt.state.screen, Screen::Add);
+    assert!(rt.find("preset-1").is_none());
+    click(rt, "reveal");
+    assert!(rt.find("preset-1").is_some());
+    click(rt, "custom");
+    assert_eq!(rt.state.screen, Screen::Setup);
+    assert!(rt.find("field-nick").is_some());
+    click(rt, "close");
+    click(rt, "members");
+    wait_for(rt, |s| !items(&s.members["members"]).is_empty());
+    let first = (0..items(&rt.state.members["members"]).len())
+        .map(|i| format!("member-{i}"))
+        .find(|key| {
+            rt.find(key)
+                .is_some_and(|(_, y)| (152.0..615.0).contains(&y))
+        })
+        .unwrap();
+    click(rt, &first);
+    assert!(matches!(rt.state.screen, Screen::Person(_)));
+    click(rt, "close");
+    rt.key(Key::Command('f').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Search);
+    assert!(rt.state.form.on("scope"));
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert!(!rt.state.form.on("scope"));
+    click(rt, "scope");
+    click(rt, "filter");
+    rt.key(Key::Text("docker".into()).into());
+    rt.frame(0.016);
+    wait_for(rt, |s| s.form.data["hits"].is_array());
+    settled(rt);
+    let hit = &rt.state.form.data["hits"][0];
+    let id = hit["id"].as_u64().expect("demo search result");
+    let room = hit["buffer"].as_u64().unwrap();
+    click(rt, &format!("hit-{id}"));
+    wait_for(rt, |s| {
+        s.chat.active == Some(room) && s.chat.lines.iter().any(|m| m.id == id)
+    });
+    assert_eq!(rt.state.highlight, Some(id));
+    let (_, y) = rt
+        .find(&format!("msg-{id}"))
+        .expect("search lands on a mounted row");
+    assert!((65.0..680.0).contains(&y), "result off screen {y}");
+    click(rt, &format!("actions-{id}"));
+    click(rt, "reply");
+    wait_for(rt, |s| s.plan_id.is_none());
+    assert_eq!(rt.state.reply, Some(id));
+    click(rt, "quote");
+    assert_eq!(rt.state.quote, "always");
+    click(rt, "cancel-reply");
+    if rt.find("jump").is_some() {
+        click(rt, "jump")
+    }
+    wait_for(rt, |s| !s.chat.loading && !s.chat.has_newer);
+    click(rt, "details");
+    click(rt, "modes");
+    settled(rt);
+    assert!(rt.state.form.data["settings"].is_object());
+    click(rt, "close");
+    let network = rt.state.chat.network().unwrap().id;
+    click(rt, &format!("manage-{network}"));
+    settled(rt);
+    assert!(rt.state.form.get("address").starts_with("127.0.0.1"));
+    click(rt, "close");
+    click(rt, "details");
+    click(rt, "mute");
+    settled(rt);
+    wait_for(rt, |s| s.chat.channel().unwrap().muted);
+    click(rt, "details");
+    click(rt, "mute");
+    settled(rt);
+    wait_for(rt, |s| !s.chat.channel().unwrap().muted);
+    click(rt, "settings");
+    click(rt, "section-Interface");
+    click(rt, "themes");
+    click(rt, "light");
+    assert_eq!(rt.state.settings["light"], true);
+    click(rt, "back");
+    click(rt, "statusMessages");
+    settled(rt);
+    assert_eq!(rt.state.chat.preferences["statusMessages"], "each");
+    click(rt, "close");
+    click(rt, "settings");
+    click(rt, "section-Notifications");
+    click(rt, "words");
+    settled(rt);
+    click(rt, "words");
+    rt.key(Key::Text("docker".into()).into());
+    rt.frame(0.016);
+    click(rt, "preview-words");
+    settled(rt);
+    assert!(rt.state.form.data["count"].as_u64().unwrap() > 0);
+    click(rt, "save-words");
+    settled(rt);
+    click(rt, "settings");
+    click(rt, "section-Notifications");
+    click(rt, "words");
+    settled(rt);
+    assert_eq!(rt.state.form.get("words"), "docker");
+    click(rt, "close");
+    click(rt, "channels");
+    assert!(rt.find("add-network").is_none());
+    assert!(rt.find("people-filter").is_some());
+    click(rt, "close-people");
+    assert!(rt.find("people-filter").is_none());
+    click(rt, "channels");
+    click(rt, "composer");
+    rt.key(Key::Text("/query CopperComet Hello from Rune".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.kind == "query")
+            && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
+    });
+    click(rt, "settings");
+    click(rt, "section-Account");
+    click(rt, "logout");
+    wait_for(rt, |s| !s.connected);
+    assert!(rt.state.chat.lines.is_empty());
+    assert!(rt.state.drafts.is_empty());
+    click(rt, "password");
+    rt.key(Key::Text(env::var("BLABBRR_DEMO_PASSWORD").unwrap()).into());
+    rt.frame(0.016);
+    click(rt, "login");
+    wait_for(rt, |s| {
+        s.chat.link == Link::Live && !s.chat.lines.is_empty()
+    });
+    assert!(rt.state.form.get("password").is_empty());
 }

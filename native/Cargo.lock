@@ -416,7 +416,10 @@ version = "0.1.0"
 dependencies = [
  "blabbrr-core",
  "chrono",
+ "image",
  "rune",
+ "rune-notify",
+ "serde_json",
 ]
 
 [[package]]
@@ -3304,6 +3307,26 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=7274b98b2fe4f1314069422274be8d58fa3ca46d#7274b98b2fe4f1314069422274be8d58fa3ca46d"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7274b98b2fe4f1314069422274be8d58fa3ca46d#7274b98b2fe4f1314069422274be8d58fa3ca46d"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "block2 0.6.2",
+ "futures-lite",
+ "jni-sys 0.3.1",
+ "js-sys",
+ "objc2 0.6.5",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "windows",
+ "windows-core",
+ "windows-registry",
+ "zbus",
+]
 
 [[package]]
 name = "rune-paint"

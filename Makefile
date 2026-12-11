@@ -50,7 +50,10 @@ themes:
 
 precommit: lint test
 
-.PHONY: rune-demo rune-check
+.PHONY: rune-demo rune-check desktop
+
+desktop:
+	cargo run --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 
 rune-demo: backend
 	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
