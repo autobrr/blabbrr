@@ -1,16 +1,8 @@
 use super::*;
 use rune::{Icon, icon};
 
-macro_rules! glyph {
-    ($id:ident,$body:expr) => {
-        pub static $id: Icon = Icon {
-            name: stringify!($id),
-            view: 24.,
-            body: $body,
-        };
-    };
-}
-blabbrr_core::each_glyph!(glyph);
+include!(concat!(env!("BLABBRR_BINDINGS"), "/icons.rs"));
+
 pub fn button(key: &str, title: &str, glyph: &'static Icon) -> El {
     row()
         .key(key.to_owned())
@@ -92,14 +84,18 @@ pub fn sidebar(s: &Window) -> El {
                 .child(s.sidebar_rooms()),
         );
     if s.chat.link != Link::Live {
-        list = list.child(hint(if s.chat.link == Link::Reconnecting {
-            "Reconnecting…"
-        } else {
-            "Connecting…"
-        }))
+        list = list.child(
+            hint(if s.chat.link == Link::Reconnecting {
+                "Reconnecting…"
+            } else {
+                "Connecting…"
+            })
+            .key("connection-status"),
+        )
     }
     list.child(
         group()
+            .key("sidebar-tools")
             .gap(4.)
             .child(
                 tool("add-network", "Add a network", &PLUS, "")

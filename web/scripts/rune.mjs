@@ -20,10 +20,13 @@ await writeFile(process.argv[2], bundle.output[0].code)
 const { calls } = await import("../src/native/calls.ts")
 const variants = []
 const arms = []
+const bindings = []
 for (const [method, [name, ...types]] of Object.entries(calls)) {
   const args = types.map((_, i) => "arg" + i)
   const tuple = (parts) => parts.length ? "(" + parts.join(",") + ")" : ""
   variants.push(name + tuple(types))
+  const variant = name + tuple(args)
+  bindings.push("Call::" + variant + " => blabbrr_core::Call::" + variant)
   arms.push("Self::" + name + tuple(args) + ' => ("' + method + '", json!([' + args.join(",") + "]))")
 }
 await writeFile(resolve(process.argv[2], "../calls.rs"), [
@@ -32,6 +35,13 @@ await writeFile(resolve(process.argv[2], "../calls.rs"), [
   "let (method, args) = match self {" + arms.join(",\n") + "};",
   'json!({"op":"call","id":id,"method":method,"args":args})',
   "} }",
+].join("\n"))
+await writeFile(resolve(process.argv[2], "../desktop.rs"), [
+  '#[deny(dead_code, reason="Connect every operation in web/src/native/calls.ts to a native/desktop control")]',
+  "enum Call {" + variants.join(",\n") + "}",
+  "impl From<Call> for blabbrr_core::Call { fn from(call:Call) -> Self { match call {",
+  bindings.join(",\n"),
+  "} } }",
 ].join("\n"))
 
 const { destinations } = await import("../src/core/presentation/commands.ts")
@@ -73,6 +83,6 @@ const glyphs = Object.entries(icons).map(([name, Icon]) => {
   const svg = renderToStaticMarkup(createElement(Icon))
   const body = svg.replace(/^<svg [^>]*?fill=/, "<g fill=").replace(/<\/svg>$/, "</g>")
   if (!body.startsWith("<g ")) throw new Error("Update the Lucide icon conversion in web/scripts/rune.mjs for " + name)
-  return '$glyph!(' + name + ',r#"' + body + '"#);'
+  return 'pub static ' + name + ':Icon=Icon{name:"' + name + '",view:24.,body:r#"' + body + '"#};'
 })
-await writeFile(resolve(process.argv[2], "../icons.rs"), "#[macro_export] macro_rules! each_glyph { ($glyph:ident) => {" + glyphs.join("\n") + "} }")
+await writeFile(resolve(process.argv[2], "../icons.rs"), glyphs.join("\n"))

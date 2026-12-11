@@ -3,6 +3,7 @@ name = "blabbrr-core"
 version = "0.1.0"
 edition = "2024"
 publish = false
+links = "blabbrr_client"
 
 [dependencies]
 rquickjs = { version = "0.15", features = ["parallel"] }

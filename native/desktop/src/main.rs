@@ -18,10 +18,12 @@ mod palette;
 mod rooms;
 mod settings;
 mod theme;
-use blabbrr_core::{Call, layout};
+use blabbrr_core::layout;
 use drawer::*;
 use serde_json::{Value, json};
 use theme::*;
+
+include!(concat!(env!("BLABBRR_BINDINGS"), "/desktop.rs"));
 
 #[derive(Default)]
 struct Window {
@@ -576,19 +578,19 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if s.chat.channel().is_some() {
         main = main
             .child(timeline(s, compact))
-            .child(el().w_full().h(1.0).fill(edge()))
-            .child(composer(s));
+            .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
+            .child(composer(s).key("compose-area"));
     } else {
         let info = match s.chat.link {
             Link::Live => "Add a network to get started",
             _ => "Connecting…",
         };
-        main = main.child(
-            col()
-                .grow(1.0)
-                .center()
-                .child(label(info, 15.0, 500.0, dim())),
-        );
+        main = main.child(col().key("no-conversation").grow(1.0).center().child(label(
+            info,
+            15.0,
+            500.0,
+            dim(),
+        )));
     }
     let mut root = row()
         .w_full()

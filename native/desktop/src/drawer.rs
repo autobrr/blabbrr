@@ -145,7 +145,7 @@ impl Form {
 }
 
 impl Window {
-    pub fn fetch(&mut self, call: Call, then: Callback) {
+    pub fn fetch(&mut self, call: impl Into<blabbrr_core::Call>, then: Callback) {
         if self.form.busy.is_some() {
             return;
         }

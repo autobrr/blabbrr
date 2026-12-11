@@ -1,4 +1,3 @@
-include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 pub mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
     pub const THEMES: &str = include_str!(concat!(env!("OUT_DIR"), "/themes.json"));
@@ -307,8 +306,8 @@ impl Chat {
             connection.picture(key, done)
         }
     }
-    pub fn request(&mut self, id: u64, call: Call) {
-        self.apply(call.input(id));
+    pub fn request(&mut self, id: u64, call: impl Into<Call>) {
+        self.apply(call.into().input(id));
     }
     pub fn channel(&self) -> Option<&Channel> {
         self.channels.iter().find(|c| Some(c.id) == self.active)
