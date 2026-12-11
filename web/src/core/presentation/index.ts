@@ -1,1 +1,8 @@
 export { isCommand } from "./command"
+export { sameDay, startOfDay } from "./day"
+export { buildRows, statusLine, statusSummary } from "./rows"
+export { firstLink, quoteCut, shownOf, shownText } from "./styled"
+export type { Look, Piece } from "./styled"
+export { completeNick, type Completion } from "./completion"
+export { insertMention, mentionAt, rankMentions, type MentionHit, type Mentions } from "./mention"
+export { recentSpeakers, replyTarget, completionNames } from "./composer"

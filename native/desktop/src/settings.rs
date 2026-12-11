@@ -186,7 +186,6 @@ impl Window {
     }
     fn preferences(&mut self, _: Value, _: &mut Tx) {
         self.invalidate_cards();
-        self.rebuild();
         self.load_media();
     }
     fn preference(&self, key: &'static str, title: &str, default: bool) -> El {

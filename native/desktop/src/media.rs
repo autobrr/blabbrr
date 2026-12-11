@@ -70,12 +70,11 @@ impl Window {
         let mut visible = Vec::new();
         if self.allowed_previews() {
             for index in self.media.visible.clone() {
-                let Some(&(first, _)) = self.rows.get(index) else {
+                let Some(item) = self.chat.rows.get(index) else {
                     continue;
                 };
-                let m = &self.chat.lines[first];
-                let link = conversation::links(&m.text).next();
-                if let Some((_, url)) = link {
+                let m = &self.chat.lines[item.first];
+                if let Some(url) = item.links.first() {
                     let key = (m.buffer, url.to_owned());
                     if let Some(v) = self.media.cards.get(&key) {
                         if let Some(token) = v["picture"]["token"].as_str() {
@@ -120,7 +119,13 @@ impl Window {
         if !self.allowed_previews() {
             return None;
         }
-        let (_, url) = conversation::links(&m.text).next()?;
+        let url = self
+            .chat
+            .rows
+            .iter()
+            .find(|r| self.chat.lines[r.first].id == m.id)?
+            .links
+            .first()?;
         let v = self.media.cards.get(&(m.buffer, url.to_owned()))?;
         if !v.is_object() {
             return None;

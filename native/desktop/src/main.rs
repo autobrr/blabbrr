@@ -32,12 +32,13 @@ struct Window {
     session: u64,
     signing_out: Option<u64>,
     draft: TextEdit,
+    cycle: Value,
+    pointed: usize,
+    dismissed: Option<String>,
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<u64>, String)>,
     away: bool,
 
-    unread_at: Option<u64>,
-    row_stamp: (u64, usize),
     focused: bool,
     form: Form,
     screen: Screen,
@@ -52,7 +53,6 @@ struct Window {
     plan_id: Option<u64>,
     highlight: Option<u64>,
     expanded: std::collections::HashSet<u64>,
-    rows: Vec<(usize, usize)>,
     version: u64,
 }
 
@@ -130,11 +130,6 @@ impl Window {
         } else if roster != self.chat.roster {
             self.roster()
         }
-        let stamp = (self.chat.row_version(), self.chat.lines.len());
-        if stamp != self.row_stamp {
-            self.rebuild();
-            self.row_stamp = stamp;
-        }
         if change.media {
             self.load_media()
         }
@@ -171,9 +166,9 @@ impl Window {
             .and_then(|v| self.drafts.remove(&v))
             .unwrap_or_default();
         self.draft = draft;
+        self.reset_completion();
         self.settings["active"] = json!(self.chat.active);
         self.persist();
-        self.unread_at = self.chat.divider;
         self.people_filter.clear();
         self.away = false;
         self.highlight = None;
@@ -185,7 +180,6 @@ impl Window {
         self.members = Value::Null;
         self.roster = None;
         self.roster();
-        self.rebuild();
         if self.chat.target.is_none() {
             tx.scroll_to_bottom_instant("timeline");
         }
@@ -203,8 +197,6 @@ impl Window {
         self.chat.jump(room, Some(id));
         if previous != Some(room) {
             self.switch(previous, tx)
-        } else {
-            self.rebuild()
         }
         self.land(tx);
         self.show(Screen::None, tx);
@@ -214,7 +206,6 @@ impl Window {
             && let Some(id) = self.chat.active
         {
             self.chat.jump(id, None);
-            self.rebuild()
         }
         self.highlight = None;
         self.away = false;
@@ -229,7 +220,6 @@ impl Window {
         {
             self.draft.clear();
             self.clear_reply();
-            self.rebuild();
             self.latest(tx);
         }
         tx.focus("composer", false);
@@ -288,25 +278,12 @@ fn nick_color(nick: &str) -> Color {
     )
 }
 
-fn line(s: &Window, m: &Message, compact: bool) -> El {
+fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El {
     let id = m.id;
     let when = DateTime::from_timestamp_millis(m.ts)
         .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
         .unwrap_or_default();
-    let status = !matches!(m.kind.as_str(), "message" | "action" | "notice");
-    let body = match m.kind.as_str() {
-        "join" => "joined".to_owned(),
-        "part" if m.text.is_empty() => "left".to_owned(),
-        "part" => format!("left ({})", m.text),
-        "quit" if m.text.is_empty() => "quit".to_owned(),
-        "quit" => format!("quit ({})", m.text),
-        "nick" => format!("is now {}", m.text),
-        "mode" => format!("set {}", m.text),
-        "kick" => format!("kicked {}", m.text),
-        "topic" => format!("changed the topic to {}", m.text),
-        _ => m.text.clone(),
-    };
-    let same = s.same_run(m);
+    let same = !item.lead;
     let mut entry = row()
         .w_full()
         .px(if compact { 10. } else { 14. })
@@ -358,7 +335,7 @@ fn line(s: &Window, m: &Message, compact: bool) -> El {
                     },
                 ),
         )
-        .child(s.message_text(m, body, status).min_w(0.).grow(1.))
+        .child(s.message_text(m, item).min_w(0.).grow(1.))
         .child(
             row()
                 .group_opacity(0., 1.)
@@ -389,12 +366,12 @@ fn timeline(s: &Window, compact: bool) -> El {
         .selection_group(true)
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            s.rows.len(),
+            s.chat.rows.len(),
             30.0,
-            |s: &Window, i| format!("msg-{}", s.chat.lines[s.rows[i].0].id).into(),
+            |s: &Window, i| format!("msg-{}", s.chat.lines[s.chat.rows[i].first].id).into(),
             move |s: &Window, i| s.render_row(i, compact),
         )
-        .virtual_rows_version(s.version)
+        .virtual_rows_version(s.version + s.chat.row_version())
         .virtual_rows_append_only()
         .on_visible_rows(|s: &mut Window, range| {
             s.media.visible = range.clone();
@@ -402,7 +379,8 @@ fn timeline(s: &Window, compact: bool) -> El {
             if range.is_empty() || s.chat.history_failed {
                 return false;
             }
-            s.chat.near(range.start < 15, range.end + 8 >= s.rows.len())
+            s.chat
+                .near(range.start < 15, range.end + 8 >= s.chat.rows.len())
         });
     col()
         .key("timeline")
@@ -450,7 +428,10 @@ fn composer(s: &Window) -> El {
         .border(1.0, edge())
         .focus_border(blue())
         .autofocus()
-        .on_edit(|s: &mut Window| &mut s.draft)
+        .on_edit(|s: &mut Window| {
+            s.reset_completion();
+            &mut s.draft
+        })
         .on_submit(Window::submit);
     let mut footer = s.composer_tools().w_full().gap(8.0).px(14.).py(9.);
     for p in &s.chat.pending {

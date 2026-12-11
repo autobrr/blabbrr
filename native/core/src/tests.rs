@@ -207,3 +207,54 @@ fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
         }
     }
 }
+
+#[test]
+fn activity_stops_at_a_new_day_and_replies_keep_styled_links() {
+    let mut chat = connected();
+    let id = chat.http("/messages?");
+    let mut events = Vec::new();
+    for (id, time) in [(1, 0), (2, 1), (3, 86400000)] {
+        let mut event = line(id);
+        event["kind"] = json!("join");
+        event["ts"] = json!(time);
+        events.push(event);
+    }
+    let mut message = line(4);
+    message["text"] = json!("fox: see https://example.org/a,");
+    message["reply"] = json!({"to":1,"nick":"fox","snippet":"question","body":"see https://example.org/a,","certainty":"explicit"});
+    message["style"] = json!([{"text":"fox: see ","bold":true},{"text":"https://example.org/a,"}]);
+    events.push(message);
+    chat.response(id, page(events, 6, false));
+    assert_eq!(chat.rows.len(), 3);
+    assert_eq!(chat.rows[0].status.len(), 2);
+    assert_eq!(chat.rows[0].summary.as_deref(), Some("bitowl joined"));
+    assert!(chat.rows[1].day);
+    let row = &chat.rows[2];
+    assert!(row.show_reply && row.lead);
+    assert_eq!(row.links, ["https://example.org/a"]);
+    assert_eq!(row.pieces[0].text, "see ");
+    assert_eq!(row.pieces[0].look["bold"], true);
+}
+
+#[test]
+fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
+    let mut chat = connected();
+    let id = chat.http("/messages?");
+    let mut next = line(6);
+    next["nick"] = json!("bitfox");
+    chat.response(id, page(vec![line(5), next], 6, false));
+    let first = chat.complete("bi", 2, None, &Value::Null).unwrap();
+    assert_eq!(first.text, "bitfox: ");
+    let second = chat
+        .complete(&first.text, first.before.len(), None, &first.cycle)
+        .unwrap();
+    assert_eq!(second.text, "bitowl: ");
+    let text = "🦀 @itowzzz ok";
+    let pos = "🦀 @itow".len();
+    assert_eq!(chat.mentions(text, pos), ["bitowl"]);
+    let mention = chat
+        .complete(text, pos, Some("bitowl"), &Value::Null)
+        .unwrap();
+    assert_eq!(mention.text, "🦀 bitowl ok");
+    assert_eq!(mention.before, "🦀 bitowl ");
+}

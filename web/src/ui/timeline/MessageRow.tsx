@@ -7,8 +7,7 @@ import type { Message, MessageId } from "@/protocol"
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { statusLine } from "./rows"
-import { firstLink, quoteCut } from "./styled"
+import { firstLink, quoteCut, shownOf, statusLine } from "@/core/presentation"
 import { messageText } from "./text"
 
 type Props = {
@@ -22,10 +21,6 @@ type Props = {
 }
 
 const copiedMs = 1400
-
-function shownOf(message: Message, showReply: boolean): string {
-  return (showReply ? message.reply?.body : undefined) ?? message.text
-}
 
 function sameNames(before: Props, after: Props): boolean {
   if (before.nicks === after.nicks) {

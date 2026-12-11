@@ -6,7 +6,7 @@ import type { Message, MessageId, StatusMode } from "@/protocol"
 
 import { dayLabel } from "../kit"
 import { MessageRow } from "./MessageRow"
-import { buildRows, statusLine, statusSummary } from "./rows"
+import { buildRows, statusLine, statusSummary } from "@/core/presentation"
 
 type Props = {
   readonly chunk: Chunk

@@ -1,11 +1,16 @@
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { Message, QuoteMode } from "@/protocol"
-import { isCommand } from "@/core/presentation"
+import type { MemberList, Message, QuoteMode } from "@/protocol"
+import { completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 
 import type { DialogMethod } from "./calls"
 
+import { rowsFor } from "./rows"
+
+declare function canParseUrl(url: string): boolean
+let roster: { room: number; list: MemberList } | undefined
+let lastRoster: typeof roster
 declare function newTag(): string
 
 let next = 0
@@ -37,6 +42,7 @@ class Query {
 }
 
 Object.assign(globalThis, {
+  URL: { canParse: canParseUrl },
   URLSearchParams: Query,
   setTimeout(run: () => void, ms: number) {
     const id = ++next
@@ -107,6 +113,9 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
     } satisfies { [K in DialogMethod]: (...params: Parameters<Api[K]>) => unknown }
     const data: unknown = await Reflect.apply(handlers[method], undefined, args)
+    if (method === "members" && typeof args[0] === "number" && session.getState().active === args[0]) {
+      roster = { room: args[0], list: data as MemberList }
+    }
     const value = method === "sojuNetworks" ? { networks: data } : method === "mentionWords" ? { words: data } : data
     effects.push({ kind: "result", id, value })
   } catch (error) {
@@ -200,6 +209,9 @@ export function drain() {
   const timeline = active === null ? undefined : state.timelines.get(active)
   const target = timeline?.target
   const changed = timeline?.chunks !== lastTimeline?.chunks || active !== previous?.active
+  const redraw = changed || lastRoster !== roster || timeline?.divider !== lastTimeline?.divider || preferences.statusMessages !== previous?.preferences.statusMessages
+  const me = networks.find((n) => n.id === buffers.find((b) => b.id === active)?.network)?.nick ?? ""
+  const members = roster?.room === active ? roster.list.members : []
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   if (state.auth !== previous?.auth && ["unreachable", "locked", "setup"].includes(state.auth)) {
     effects.push({ kind: "refused", error: state.auth === "unreachable" ? "Couldn’t reach the server" : "Sign in again" })
@@ -209,6 +221,7 @@ export function drain() {
     effects: effects.splice(0), incoming: incoming.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     notice: problem ?? state.preferencesProblem ?? (state.notice !== previous?.notice ? state.notice : undefined),
+    rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
     networks: networks !== previous?.networks ? networks : undefined,
     channels: buffers !== previous?.buffers ? buffers : undefined,
@@ -226,8 +239,40 @@ export function drain() {
     } : undefined,
   })
   completed = undefined
+  lastRoster = roster
   previous = state
   lastTimeline = timeline
   problem = undefined
   return result
+}
+
+type QueryInput =
+  | { kind: "mentions"; text: string; caret: number }
+  | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
+  | { kind: "reply"; direction: -1 | 1; current: number | null }
+
+function answer(request: QueryInput) {
+  const { active, timelines, buffers, networks } = session.getState()
+  const room = buffers.find((b) => b.id === active)
+  if (!room) return null
+  const speakers = recentSpeakers(timelines.get(room.id) ?? null)
+  const members = roster?.room === room.id ? roster.list.members : undefined
+  if (request.kind === "reply") return replyTarget(speakers, request.current, request.direction)?.id ?? null
+  const { text, caret } = request
+  const mention = room.kind === "server" ? null : mentionAt(text, caret)
+  if (request.kind === "complete") {
+    const next = mention && request.nick
+      ? insertMention(text, mention, request.nick)
+      : completeNick(text, caret, completionNames(speakers, members), request.previous)
+    return next && { text: next.text, before: next.text.slice(0, next.caret), cycle: "stem" in next ? next : null }
+  }
+  if (!mention) return []
+  const names = speakers.map((m) => m.nick)
+  const people = room.kind === "query" ? [{ nick: room.name }] : members ?? [...new Set(names)].map((nick) => ({ nick }))
+  const self = networks.find((n) => n.id === room.network)?.nick ?? ""
+  return rankMentions(mention.stem, people, names, self).hits.map((hit) => hit.nick)
+}
+
+export function query(raw: string) {
+  return JSON.stringify(answer(JSON.parse(raw) as QueryInput))
 }

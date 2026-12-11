@@ -2,16 +2,14 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, SendHorizontal, X } from "lucide-react"
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
-import { messagesOf, type Timeline } from "@/core/timeline"
-import { isConversational, type Buffer, type Member, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import type { Timeline } from "@/core/timeline"
+import { type Buffer, type Member, type NetworkStatus, type QuoteMode } from "@/protocol"
 
 import { useLookups, useSession } from "../kit"
 import { useMembers } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { isCommand } from "@/core/presentation"
-import { completeNick, type Completion } from "./completion"
 import { useDraft } from "./drafts"
-import { insertMention, mentionAt, rankMentions } from "./mention"
 import { MentionList } from "./MentionList"
 
 type Props = { readonly buffer: Buffer; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
@@ -62,11 +60,7 @@ export function Composer({ buffer, network, timeline }: Props) {
     }
   })
 
-  const speakers = useMemo(() => {
-    const recent = timeline === null ? [] : messagesOf(timeline)
-    return recent.filter((message) => isConversational(message.kind) && !message.self).reverse()
-  }, [timeline])
-
+  const speakers = useMemo(() => recentSpeakers(timeline), [timeline])
   const speakerNicks = useMemo(() => speakers.map((message) => message.nick), [speakers])
   const people = useMemo<readonly Member[]>(() => {
     if (buffer.kind === "query") {
@@ -200,13 +194,8 @@ export function Composer({ buffer, network, timeline }: Props) {
   }
 
   const stepReply = (direction: -1 | 1) => {
-    const current = replyTo === null ? -1 : speakers.findIndex((message) => message.id === replyTo.id)
-    const next = speakers[Math.max(current - direction, 0)]
-    if (direction === 1 && current <= 0) {
-      change({ replyTo: null })
-    } else if (next !== undefined) {
-      change({ replyTo: next })
-    }
+    const next = replyTarget(speakers, replyTo?.id ?? null, direction)
+    if (next !== undefined) change({ replyTo: next })
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -222,7 +211,7 @@ export function Composer({ buffer, network, timeline }: Props) {
       void submit()
     } else if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
       const field = event.currentTarget
-      const names = [...speakers.map((message) => message.nick), ...(members.list ?? []).map((member) => member.nick)]
+      const names = completionNames(speakers, members.list)
       const next = completeNick(field.value, field.selectionStart, names, completion.current)
       if (next !== null) {
         event.preventDefault()

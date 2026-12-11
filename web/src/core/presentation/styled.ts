@@ -1,5 +1,5 @@
 import { noNicks, type NickFinder } from "@/core/roster"
-import type { Span } from "@/protocol"
+import type { Message, Span } from "@/protocol"
 
 export type Look = Omit<Span, "text">
 
@@ -88,4 +88,8 @@ export function shownText(full: string, style: readonly Span[] | undefined, show
     pieces.push({ text: shown.slice(start, end), look, link: links.findIndex(inside), nick: name === undefined || coloured(look) ? null : { name: name.nick, self: name.self } })
   }
   return { pieces, links: links.map((link) => link.href) }
+}
+
+export function shownOf(message: Message, showReply: boolean): string {
+  return (showReply ? message.reply?.body : undefined) ?? message.text
 }

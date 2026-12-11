@@ -345,7 +345,15 @@ impl Window {
                         .on_press(move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx)),
                 ),
         );
-        for (i, url) in conversation::links(&m.text) {
+        for (i, url) in self
+            .chat
+            .rows
+            .iter()
+            .find(|r| self.chat.lines[r.first].id == m.id)
+            .into_iter()
+            .flat_map(|r| &r.links)
+            .enumerate()
+        {
             let link = url.to_owned();
             body = body.child(
                 action(&format!("preview-{i}"), "View link")

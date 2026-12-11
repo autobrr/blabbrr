@@ -1,4 +1,6 @@
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
+mod presentation;
+pub use presentation::Edit;
 mod transport;
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
@@ -25,8 +27,6 @@ pub struct Message {
     pub reply: Option<Reply>,
     pub via: Option<String>,
     pub role: Option<String>,
-    #[serde(default)]
-    pub style: Vec<Value>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -153,8 +153,32 @@ pub struct View {
     pub unseen: usize,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Row {
+    pub first: usize,
+    pub day: bool,
+    pub unread: bool,
+    pub lead: bool,
+    pub show_reply: bool,
+    pub summary: Option<String>,
+    pub status: Vec<String>,
+    pub pieces: Vec<Piece>,
+    pub links: Vec<String>,
+    pub quote: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Piece {
+    pub text: String,
+    pub nick: Value,
+    pub look: Value,
+    pub link: i32,
+}
+
 #[derive(Deserialize)]
 struct Update {
+    rows: Option<Vec<Row>>,
     running: bool,
     completed: Option<Command>,
     effects: Vec<Effect>,
@@ -188,6 +212,11 @@ impl Model {
         runtime.set_max_stack_size(1024 * 1024);
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
         context.with(|ctx| {
+            let parse = Function::new(ctx.clone(), |url: String| reqwest::Url::parse(&url).is_ok())
+                .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("canParseUrl", parse)
+                .map_err(|e| e.to_string())?;
             let tag = Function::new(ctx.clone(), || Uuid::new_v4().to_string())
                 .map_err(|e| e.to_string())?;
             ctx.globals()
@@ -232,6 +261,7 @@ pub struct Chat {
     pub channels: Vec<Channel>,
     pub preferences: Value,
     pub lines: Vec<Message>,
+    pub rows: Vec<Row>,
     pub notice: String,
     pub target: Option<u64>,
     row_version: u64,
@@ -349,6 +379,9 @@ impl Chat {
         }
         if let Some(lines) = update.lines {
             self.lines = lines;
+        }
+        if let Some(rows) = update.rows {
+            self.rows = rows;
             self.row_version += 1;
         }
         if let Some(notice) = update.notice {

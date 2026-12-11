@@ -4,7 +4,7 @@ import type { NickFinder } from "@/core/roster"
 import type { Span } from "@/protocol"
 
 import { nickHue } from "../kit"
-import { shownText, type Look, type Piece } from "./styled"
+import { shownText, type Look, type Piece } from "@/core/presentation"
 
 function channel(hex: string, at: number): number {
   const value = parseInt(hex.slice(at, at + 2), 16) / 255

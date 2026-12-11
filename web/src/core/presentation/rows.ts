@@ -1,6 +1,6 @@
 import { isConversational, type Message, type MessageId, type StatusMode } from "@/protocol"
 
-import { sameDay } from "../kit"
+import { sameDay } from "./day"
 
 const groupWindowMs = 5 * 60_000
 const nearbyReplies = 3

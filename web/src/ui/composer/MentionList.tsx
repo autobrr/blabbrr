@@ -3,7 +3,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from "react"
 import { roleMark } from "@/core/roster"
 
 import { nickHue, plural } from "../kit"
-import type { MentionHit, Mentions } from "./mention"
+import type { MentionHit, Mentions } from "@/core/presentation"
 
 type Props = {
   readonly id: string

@@ -1,4 +1,6 @@
+import { sameDay, startOfDay } from "@/core/presentation"
 import type { Buffer, NetworkStatus } from "@/protocol"
+export { sameDay } from "@/core/presentation"
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
 const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" })
@@ -8,22 +10,12 @@ const full = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: 
 
 const dayMs = 86_400_000
 
-function startOfDay(ts: number): number {
-  const date = new Date(ts)
-  date.setHours(0, 0, 0, 0)
-  return date.getTime()
-}
-
 export function clockTime(ts: number): string {
   return clock.format(ts)
 }
 
 export function fullTime(ts: number): string {
   return full.format(ts)
-}
-
-export function sameDay(left: number, right: number): boolean {
-  return startOfDay(left) === startOfDay(right)
 }
 
 export function dayLabel(ts: number, now: number): string {

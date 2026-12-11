@@ -1,0 +1,57 @@
+use super::*;
+use serde::de::DeserializeOwned;
+
+#[derive(Deserialize)]
+pub struct Edit {
+    pub text: String,
+    pub before: String,
+    pub cycle: Value,
+}
+
+impl Chat {
+    fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
+        let Some(model) = &self.model else {
+            return T::default();
+        };
+        let output = model.0.with(|ctx| {
+            let module: Object = ctx
+                .globals()
+                .get("Blabbrr")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            let function: Function = module
+                .get("query")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            function
+                .call::<_, String>((request.to_string(),))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())
+        });
+        match output.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+            Ok(v) => v,
+            Err(reason) => {
+                eprintln!("Presentation error: {reason}");
+                T::default()
+            }
+        }
+    }
+    pub fn mentions(&self, text: &str, pos: usize) -> Vec<String> {
+        if !text[..pos].contains('@') {
+            return Vec::new();
+        }
+        self.query(
+            json!({"kind":"mentions","text":text,"caret":text[..pos].encode_utf16().count()}),
+        )
+    }
+    pub fn complete(
+        &self,
+        text: &str,
+        pos: usize,
+        nick: Option<&str>,
+        previous: &Value,
+    ) -> Option<Edit> {
+        self.query(json!({"kind":"complete","text":text,"caret":text[..pos].encode_utf16().count(),"nick":nick,"previous":previous}))
+    }
+    pub fn reply_target(&self, current: Option<u64>, up: bool) -> Option<u64> {
+        self.query(json!({"kind":"reply","direction":if up{-1}else{1},"current":current}))
+    }
+}
