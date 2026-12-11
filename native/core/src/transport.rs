@@ -1,14 +1,13 @@
-use crate::{Call, Cursor, Event, Message, Page, Pending, Snapshot};
+use crate::{Effect, Event};
 use reqwest::{
     Url,
-    blocking::{Client, RequestBuilder, Response},
+    blocking::{Client, Response},
     cookie::{CookieStore, Jar},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
-    sync::{Arc, Weak},
+    sync::{Arc, Weak, mpsc},
     thread,
     time::Duration,
 };
@@ -26,22 +25,17 @@ pub struct Login {
     pub setup: bool,
     pub store: Option<Arc<dyn SessionStore>>,
     pub restore: bool,
+    pub preferred: Option<u64>,
 }
 
 pub(crate) struct Connection {
     client: Client,
     api: String,
     notify: Arc<Notify>,
+    timer: mpsc::Sender<Option<u64>>,
+    stream: Option<Arc<()>>,
     jar: Arc<Jar>,
     store: Option<Arc<dyn SessionStore>>,
-}
-
-#[derive(Deserialize)]
-struct Sent {
-    messages: Vec<Message>,
-    partial: bool,
-    note: Option<String>,
-    opened: Option<u64>,
 }
 
 fn endpoint(server: &str) -> Result<String, String> {
@@ -57,28 +51,6 @@ fn endpoint(server: &str) -> Result<String, String> {
         return Err(error.into());
     }
     Ok(format!("{}/api", url.as_str().trim_end_matches('/')))
-}
-
-fn execute(req: RequestBuilder) -> Result<Value, String> {
-    let response = req.send().map_err(|e| {
-        if e.is_timeout() {
-            "Request timed out"
-        } else {
-            "Couldn’t reach the server"
-        }
-    })?;
-    let status = response.status();
-    if status.as_u16() == 204 {
-        return Ok(Value::Null);
-    }
-    let data = response.json::<Value>();
-    if !status.is_success() {
-        return Err(data
-            .ok()
-            .and_then(|v| v["error"].as_str().map(str::to_owned))
-            .unwrap_or_else(|| status.to_string()));
-    }
-    data.map_err(|_| "Unexpected server response".into())
 }
 
 fn save(jar: &Jar, api: &str, store: &dyn SessionStore, notify: &Notify) {
@@ -104,43 +76,41 @@ impl Connection {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| "Couldn’t start the HTTP client")?;
+        let notify: Arc<Notify> = Arc::new(notify);
+        let (timer, rx) = mpsc::channel();
+        let target = Arc::downgrade(&notify);
+        thread::spawn(move || clock(rx, target));
         let connection = Self {
-            client: client.clone(),
+            client,
             api: api.clone(),
-            notify: Arc::new(notify),
+            notify,
             jar: jar.clone(),
             store: login.store.clone(),
+            timer,
+            stream: None,
         };
         let target = Arc::downgrade(&connection.notify);
         thread::spawn(move || {
-            let result = if login.restore {
+            if login.restore {
                 if let Some(cookie) = login.store.as_ref().and_then(|s| s.load(&api)) {
                     let url = Url::parse(&format!("{api}/events")).expect("validated URL");
                     for pair in cookie.split("; ") {
                         jar.add_cookie_str(&format!("{pair}; Path=/"), &url)
                     }
-                    execute(client.get(format!("{api}/auth/me")))
                 } else {
-                    Err("Sign in again".into())
-                }
-            } else {
-                let path = if login.setup { "setup" } else { "login" };
-                execute(client.post(format!("{api}/auth/{path}")).header("X-Requested-With","blabbrr")
-                    .json(&json!({"username":login.username,"password":login.password,"rememberMe":login.store.is_some()})))
-            };
-            drop(login.password);
-            if let Some(notify) = target.upgrade() {
-                if let Err(reason) = result {
-                    notify(Event::LoginFailed(reason));
+                    if let Some(notify) = target.upgrade() {
+                        notify(Event::LoginFailed("Sign in again".into()));
+                    }
                     return;
                 }
-                if let Some(store) = login.store {
-                    save(&jar, &api, &*store, &*notify)
-                }
-            } else {
-                return;
             }
-            listen(client, api, target);
+            if let Some(notify) = target.upgrade() {
+                notify(Event::Input(
+                    json!({"op":"start", "restore":login.restore,"setup":login.setup,
+                    "preferred":login.preferred,
+                    "login":{"username":login.username,"password":login.password,"rememberMe":login.store.is_some()}}),
+                ));
+            }
         });
         Ok(connection)
     }
@@ -181,214 +151,137 @@ impl Connection {
             done(result);
         });
     }
-    pub fn request(&self, id: u64, call: Call) {
-        let logout = matches!(call, Call::Logout);
-        let change = matches!(call, Call::Password(_));
-        let req = call
-            .build(&self.client, &self.api)
-            .timeout(Duration::from_secs(60));
-        let notify = self.notify.clone();
-        let (api, jar, store) = (self.api.clone(), self.jar.clone(), self.store.clone());
-        thread::spawn(move || {
-            let result = execute(req);
-            if let Some(store) = store
-                && result.is_ok()
-            {
-                if logout {
-                    store.save(&api, None);
-                } else if change {
-                    save(&jar, &api, &*store, &*notify)
-                }
+    pub fn schedule(&self, delay: Option<u64>) {
+        let _ = self.timer.send(delay);
+    }
+    pub fn perform(&mut self, effect: Effect) {
+        match effect {
+            Effect::Refused { error } => (self.notify)(Event::LoginFailed(error)),
+            Effect::Result { id, error, value } => {
+                (self.notify)(Event::Response(id, error.map_or(Ok(value), Err)))
             }
-            notify(Event::Response(id, result))
-        });
-    }
-    pub fn history(&self, room: u64, cursor: Cursor, generation: u64) {
-        let req = self
-            .client
-            .get(format!("{}/buffers/{room}/messages?limit=100", self.api));
-        let req = match cursor {
-            Cursor::Latest => req,
-            Cursor::Around(id) => req.query(&[("around", id)]),
-            Cursor::Before(id) => req.query(&[("before", id)]),
-            Cursor::After(id) => req.query(&[("after", id)]),
-        };
-        let notify = self.notify.clone();
-        thread::spawn(move || {
-            let page = req
-                .send()
-                .and_then(Response::error_for_status)
-                .and_then(Response::json::<Page>)
-                .ok();
-            notify(Event::History { generation, page });
-        });
-    }
-    pub fn send(&self, p: &Pending) {
-        let mut body = json!({"text":p.text,"clientTag":p.tag});
-        if let Some((id, quote)) = &p.reply {
-            body["replyTo"] = json!(id);
-            body["quote"] = json!(quote)
-        }
-        let request = self
-            .client
-            .post(format!("{}/buffers/{}/messages", self.api, p.room))
-            .header("X-Requested-With", "blabbrr")
-            .timeout(Duration::from_secs(60))
-            .json(&body);
-        let notify = self.notify.clone();
-        let tag = p.tag.clone();
-        thread::spawn(move || {
-            let result = execute(request).and_then(|v| {
-                serde_json::from_value::<Sent>(v).map_err(|_| "Unexpected server response".into())
-            });
-            match result {
-                Ok(sent) => notify(Event::Sent {
-                    tag,
-                    messages: sent.messages,
-                    partial: sent.partial,
-                    opened: sent.opened,
-                    note: sent.note,
-                }),
-                Err(reason) => notify(Event::SendFailed(tag, reason)),
-            }
-        });
-    }
-}
-fn listen(client: Client, api: String, target: Weak<Notify>) {
-    let mut cursor = None;
-    let mut backoff = 1;
-    while target.strong_count() > 0 {
-        let mut request = client
-            .get(format!("{api}/events"))
-            .timeout(Duration::from_secs(40));
-        if let Some(last) = cursor {
-            request = request.query(&[("after", last)]);
-        }
-        let stream = request.send().and_then(Response::error_for_status);
-        if let Ok(stream) = stream {
-            let mut kind = String::new();
-            for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                let Some(notify) = target.upgrade() else {
-                    return;
-                };
-                if let Some(name) = line.strip_prefix("event:") {
-                    kind = name.trim().to_owned();
-                } else if let Some(data) = line.strip_prefix("data:") {
-                    match decode(&kind, data, &mut cursor) {
-                        Ok(Some(event)) => {
-                            backoff = 1;
-                            notify(event);
+            Effect::Stream { id, path } => {
+                let lease = Arc::new(());
+                let token = Arc::downgrade(&lease);
+                self.stream = Some(lease);
+                let notify = Arc::downgrade(&self.notify);
+                let req = self
+                    .client
+                    .get(self.url(&path))
+                    .timeout(Duration::from_secs(86400));
+                thread::spawn(move || {
+                    let response = req.send().and_then(Response::error_for_status);
+                    if let Ok(stream) = response {
+                        let mut kind = String::new();
+                        let mut data = Vec::new();
+                        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                            if token.strong_count() == 0 {
+                                return;
+                            }
+                            if let Some(name) = line.strip_prefix("event:") {
+                                kind = name.trim().into()
+                            } else if let Some(part) = line.strip_prefix("data:") {
+                                data.push(part.trim_start().to_owned())
+                            } else if line.is_empty() && !data.is_empty() {
+                                let Some(send) = notify.upgrade() else { return };
+                                send(frame(id, &kind, &data.join("\n")));
+                                kind.clear();
+                                data.clear();
+                            }
                         }
-                        Ok(None) => {}
-                        Err(_) => break,
+                    } else if response.err().and_then(|e| e.status())
+                        == Some(reqwest::StatusCode::UNAUTHORIZED)
+                    {
+                        if token.strong_count() > 0
+                            && let Some(send) = notify.upgrade()
+                        {
+                            send(Event::LoginFailed("Session expired. Sign in again.".into()));
+                        }
+                        return;
                     }
+                    if token.strong_count() > 0
+                        && let Some(send) = notify.upgrade()
+                    {
+                        send(frame(id, "error", ""));
+                    }
+                });
+            }
+            Effect::Http {
+                id,
+                method,
+                path,
+                body,
+                timeout_ms,
+            } => {
+                let mut req = self
+                    .client
+                    .request(
+                        method.parse().expect("shared client HTTP method"),
+                        self.url(&path),
+                    )
+                    .header("X-Requested-With", "blabbrr")
+                    .timeout(Duration::from_millis(timeout_ms));
+                if let Some(body) = body {
+                    req = req.json(&body)
                 }
+                let target = Arc::downgrade(&self.notify);
+                let (api, jar, store) = (self.api.clone(), self.jar.clone(), self.store.clone());
+                thread::spawn(move || {
+                    let (status, payload) = match req.send() {
+                        Ok(r) => (
+                            i32::from(r.status().as_u16()),
+                            r.json::<Value>().unwrap_or_default(),
+                        ),
+                        Err(e) => (if e.is_timeout() { -1 } else { 0 }, Value::Null),
+                    };
+                    let Some(send) = target.upgrade() else { return };
+                    if let Some(store) = store
+                        && (200..300).contains(&status)
+                        && path.starts_with("/api/auth/")
+                    {
+                        if path == "/api/auth/logout" {
+                            store.save(&api, None);
+                        } else {
+                            save(&jar, &api, &*store, &*send);
+                        }
+                    }
+                    send(Event::Input(
+                        json!({"op":"response","id":id,"status":status,"payload":payload}),
+                    ))
+                });
             }
-        } else if stream.as_ref().err().and_then(reqwest::Error::status)
-            == Some(reqwest::StatusCode::UNAUTHORIZED)
-        {
-            if let Some(notify) = target.upgrade() {
-                notify(Event::LoginFailed("Session expired. Sign in again.".into()));
-            }
-            return;
         }
-        if let Some(notify) = target.upgrade() {
-            notify(Event::Disconnected);
-        }
-        thread::sleep(Duration::from_secs(backoff));
-        backoff = (backoff * 2).min(15);
+    }
+    fn url(&self, path: &str) -> String {
+        format!(
+            "{}/{}",
+            self.api,
+            path.strip_prefix("/api/").expect("shared client API path")
+        )
     }
 }
 
-fn decode(kind: &str, data: &str, cursor: &mut Option<u64>) -> serde_json::Result<Option<Event>> {
-    Ok(Some(match kind {
-        "snapshot" => {
-            let snapshot: Snapshot = serde_json::from_str(data)?;
-            cursor.get_or_insert(snapshot.head);
-            Event::Online(snapshot)
-        }
-        "message" => {
-            let message: Message = serde_json::from_str(data)?;
-            *cursor = Some(cursor.unwrap_or_default().max(message.id));
-            Event::Incoming(message)
-        }
-        "reset" => {
-            #[derive(Deserialize)]
-            struct Reset {
-                head: u64,
-            }
-            *cursor = Some(serde_json::from_str::<Reset>(data)?.head);
-            Event::Reset
-        }
-        "network" => Event::Network(serde_json::from_str(data)?),
-        "buffer" => Event::Buffer(serde_json::from_str(data)?),
-        "read" => Event::Read(serde_json::from_str(data)?),
-        "preferences" => Event::Preferences(serde_json::from_str(data)?),
-        "members" => Event::Members(
-            serde_json::from_str::<Value>(data)?["buffer"]
-                .as_u64()
-                .unwrap_or_default(),
-        ),
-        "revised" => {
-            #[derive(Deserialize)]
-            struct Revised {
-                buffer: u64,
-                messages: Vec<Message>,
-            }
-            let r: Revised = serde_json::from_str(data)?;
-            Event::Revised(r.buffer, r.messages)
-        }
-        "networks-ordered" => {
-            #[derive(Deserialize)]
-            struct Order {
-                networks: Vec<u64>,
-            }
-            Event::Order(serde_json::from_str::<Order>(data)?.networks)
-        }
-        "network-removed" => Event::Removed(
-            serde_json::from_str::<Value>(data)?["id"]
-                .as_u64()
-                .unwrap_or_default(),
-        ),
-        _ => return Ok(None),
-    }))
+fn frame(id: u64, kind: &str, data: &str) -> Event {
+    Event::Input(json!({"op":"frame","id":id,"type":kind,"data":data}))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
-        let mut cursor = None;
-        decode(
-            "snapshot",
-            r#"{"networks":[],"buffers":[],"head":50}"#,
-            &mut cursor,
-        )
-        .unwrap();
-        assert_eq!(cursor, Some(50));
-        decode(
-            "snapshot",
-            r#"{"networks":[],"buffers":[],"head":72}"#,
-            &mut cursor,
-        )
-        .unwrap();
-        assert_eq!(cursor, Some(50));
-        decode(
-            "message",
-            r#"{"id":53,"buffer":1,"ts":0,"nick":"fox","kind":"message","text":"hello"}"#,
-            &mut cursor,
-        )
-        .unwrap();
-        decode(
-            "snapshot",
-            r#"{"networks":[],"buffers":[],"head":83}"#,
-            &mut cursor,
-        )
-        .unwrap();
-        assert_eq!(cursor, Some(53));
-        decode("reset", r#"{"head":3097}"#, &mut cursor).unwrap();
-        assert_eq!(cursor, Some(3097));
+fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
+    let mut delay = None;
+    loop {
+        delay = if let Some(ms) = delay {
+            match rx.recv_timeout(Duration::from_millis(ms)) {
+                Ok(next) => next,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let Some(send) = notify.upgrade() else { return };
+                    send(Event::Input(json!({"op":"tick"})));
+                    None
+                }
+                Err(_) => return,
+            }
+        } else if let Ok(next) = rx.recv() {
+            next
+        } else {
+            return;
+        };
     }
 }

@@ -184,8 +184,7 @@ impl Window {
             .child(el().w(1.).h(505.).fill(edge()))
             .child(body.min_w(0.).grow(1.))
     }
-    fn preferences(&mut self, v: Value, _: &mut Tx) {
-        self.chat.apply(Event::Preferences(v));
+    fn preferences(&mut self, _: Value, _: &mut Tx) {
         self.invalidate_cards();
         self.rebuild();
         self.load_media();
@@ -270,11 +269,18 @@ impl Window {
     }
     fn password(&self) -> El {
         let f = &self.form;
-        stack().child(nav("back","Settings",Screen::Settings)).child(f.field("current","Current password",true)).child(f.field("new","New password",true))
-            .child(action("save-password","Change password").on_press(|s:&mut Window|{
-                let data=json!({"currentPassword":s.form.get("current"),"newPassword":s.form.get("new")});
-                s.fetch(Call::Password(data),Self::finish)
-            }))
+        stack()
+            .child(nav("back", "Settings", Screen::Settings))
+            .child(f.field("current", "Current password", true))
+            .child(f.field("new", "New password", true))
+            .child(
+                action("save-password", "Change password").on_press(|s: &mut Window| {
+                    s.fetch(
+                        Call::Password(s.form.get("current").into(), s.form.get("new").into()),
+                        Self::finish,
+                    )
+                }),
+            )
     }
     fn words(&self) -> Vec<String> {
         self.form

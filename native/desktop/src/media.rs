@@ -74,7 +74,8 @@ impl Window {
                     continue;
                 };
                 let m = &self.chat.lines[first];
-                if let Some((_, url)) = conversation::links(&m.text).next() {
+                let link = conversation::links(&m.text).next();
+                if let Some((_, url)) = link {
                     let key = (m.buffer, url.to_owned());
                     if let Some(v) = self.media.cards.get(&key) {
                         if let Some(token) = v["picture"]["token"].as_str() {

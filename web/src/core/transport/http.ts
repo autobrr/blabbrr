@@ -156,37 +156,46 @@ const requestedWith = { "X-Requested-With": "blabbrr" }
 
 type RequestOptions = { body?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
-export type ApiOptions = { readonly root?: string; readonly fetch?: typeof fetch }
+type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
-async function send<T>(platform: Required<ApiOptions>, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? defaultTimeoutMs)
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
-  let response: Response
-  try {
-    response = await platform.fetch(`${platform.root}${path}`, {
-      method,
-      signal,
-      credentials: "same-origin",
-      headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    })
-  } catch (cause) {
-    if (options.signal?.aborted) {
-      throw cause
+export type ApiOptions = { readonly root?: string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
+
+function browserExchange({ root = "", fetch: request = (input, init) => fetch(input, init) }: ApiOptions): Exchange {
+  return async (method, path, options, timeoutMs) => {
+    const timeout = AbortSignal.timeout(timeoutMs)
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+    let response: Response
+    try {
+      response = await request(`${root}${path}`, {
+        method,
+        signal,
+        credentials: "same-origin",
+        headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      })
+    } catch (cause) {
+      if (options.signal?.aborted) {
+        throw cause
+      }
+      if (timeout.aborted) {
+        throw new ApiError("timeout", "The server took too long to answer.")
+      }
+      throw new ApiError("offline", "The server cannot be reached.")
     }
-    if (timeout.aborted) {
-      throw new ApiError("timeout", "The server took too long to answer.")
-    }
-    throw new ApiError("offline", "The server cannot be reached.")
+    const payload: unknown = await response.json().catch(() => null)
+    return { status: response.status, payload }
   }
-  const payload: unknown = await response.json().catch(() => null)
-  if (!response.ok) {
-    throw new ApiError(failureFor(response.status), errorText(payload) ?? `The server answered ${response.status}.`, response.status)
+}
+
+async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
+  const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
+  if (status < 200 || status >= 300) {
+    throw new ApiError(failureFor(status), errorText(payload) ?? `The server answered ${status}.`, status)
   }
   try {
     return parser.parse(payload)
   } catch {
-    throw new ApiError("malformed", "The server sent an answer this client cannot read.", response.status)
+    throw new ApiError("malformed", "The server sent an answer this client cannot read.", status)
   }
 }
 
@@ -223,8 +232,8 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
 }
 
 export function createApi(options: ApiOptions = {}): Api {
-  const platform: Required<ApiOptions> = { root: options.root ?? "", fetch: options.fetch ?? ((input, init) => fetch(input, init)) }
-  const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(platform, method, path, parser, extra)
+  const exchange = options.exchange ?? browserExchange(options)
+  const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
   return {
     me: () => request("GET", "/api/auth/me", account),
     setupState: () => request("GET", "/api/auth/check-setup", setupState),

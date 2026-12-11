@@ -1,17 +1,67 @@
 use super::*;
 
-fn line(id: u64) -> Message {
-    Message {
-        id,
-        buffer: 3,
-        ts: 0,
-        nick: "bitowl".into(),
-        text: format!("Line {id}"),
-        kind: "message".into(),
-        client_tag: Some(format!("test-{id}")),
-        highlight: false,
-        ..Default::default()
+fn line(id: u64) -> Value {
+    json!({"id":id,"buffer":3,"ts":0,"nick":"bitowl","text":format!("Line {id}"),"kind":"message","highlight":true})
+}
+
+fn snapshot(head: u64) -> Value {
+    json!({"head":head,"networks":[
+        {"id":1,"name":"North","nick":"fox","phase":"ready","revision":1},
+        {"id":2,"name":"South","nick":"fox","phase":"ready","revision":1}],
+        "buffers":[
+        {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
+        {"id":3,"network":2,"kind":"query","name":"bitowl","readUpTo":0,"newest":0,"unread":0,"mentions":0}]})
+}
+fn page(messages: Vec<Value>, head: u64, newer: bool) -> Value {
+    json!({"head":head,"messages":messages,"hasOlder":true,"hasNewer":newer})
+}
+
+impl Chat {
+    fn input(&mut self, input: Value) {
+        assert!(self.apply(input).is_some(), "{}", self.notice);
     }
+    fn http(&mut self, path: &str) -> u64 {
+        let i = self
+            .effects
+            .iter()
+            .position(|e| matches!(e,Effect::Http{path:p,..} if p.contains(path)))
+            .unwrap_or_else(|| panic!("missing {path}: {:?} {}", self.effects, self.notice));
+        let Effect::Http { id, .. } = self.effects.remove(i) else {
+            unreachable!()
+        };
+        id
+    }
+    fn response(&mut self, id: u64, payload: Value) {
+        self.input(json!({"op":"response","id":id,"status":200,"payload":payload}));
+    }
+    fn frame(&mut self, kind: &str, value: Value) {
+        let id = self
+            .effects
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Effect::Stream { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        self.input(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}));
+    }
+    fn ids(&self) -> Vec<u64> {
+        self.lines.iter().map(|m| m.id).collect()
+    }
+}
+
+fn connected() -> Chat {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","restore":true,"preferred":3}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    chat.frame("snapshot", snapshot(6));
+    assert_eq!(chat.active, Some(3), "{}", chat.notice);
+    chat
 }
 
 #[test]
@@ -24,144 +74,136 @@ fn history_live_events_and_send_confirmations_converge_in_any_order() {
         [2, 0, 1],
         [2, 1, 0],
     ] {
-        let mut chat = Chat::default();
-        chat.open(3);
-        chat.pending = Some(Pending {
-            room: 3,
-            text: "Line 7".into(),
-            tag: "test-7".into(),
-            failed: false,
-            reply: None,
-        });
+        let mut chat = connected();
+        let history = chat.http("/messages?");
+        assert!(chat.send("Line 7"));
+        let send = chat.http("/messages");
+        let mut echo = line(7);
+        echo["clientTag"] = json!(chat.pending[0].tag);
         for step in order {
             match step {
-                0 => chat.apply(Event::History {
-                    generation: chat.generation,
-                    page: Some(Page {
-                        messages: vec![line(4), line(7)],
-                        has_older: true,
-                        has_newer: false,
-                    }),
-                }),
+                0 => chat.response(history, page(vec![line(4), echo.clone()], 7, false)),
                 1 => {
-                    chat.apply(Event::Incoming(line(7)));
-                    chat.apply(Event::Incoming(line(10)));
+                    chat.frame("message", echo.clone());
+                    chat.frame("message", line(10));
                 }
-                _ => chat.apply(Event::Sent {
-                    tag: "test-7".into(),
-                    messages: vec![line(7)],
-                    partial: false,
-                    opened: None,
-                    note: None,
-                }),
+                _ => chat.response(send, json!({"messages":[echo],"partial":false})),
             }
         }
-        assert_eq!(
-            chat.lines.iter().map(|m| m.id).collect::<Vec<_>>(),
-            [4, 7, 10],
-            "{order:?}"
-        );
-        assert!(chat.pending.is_none());
+        assert_eq!(chat.ids(), [4, 7, 10], "{order:?}");
+        assert!(chat.pending.is_empty());
     }
 }
 
 #[test]
 fn a_late_page_cannot_replace_history_after_switching_channels_or_resetting() {
-    let mut chat = Chat::default();
-    chat.open(3);
-    let stale = chat.generation;
-    chat.open(2);
-    chat.apply(Event::Incoming(line(1)));
-    chat.apply(Event::History {
-        generation: stale,
-        page: Some(Page {
-            messages: vec![line(2)],
-            has_older: true,
-            has_newer: false,
-        }),
-    });
+    let mut chat = connected();
+    let stale = chat.http("/messages?");
+    chat.open(1);
+    chat.response(stale, page(vec![line(3)], 6, false));
     assert!(chat.lines.is_empty());
     chat.open(3);
-    let older = chat.generation;
-    chat.apply(Event::Incoming(line(4)));
-    chat.apply(Event::Reset);
-    chat.apply(Event::Incoming(line(10)));
-    chat.apply(Event::History {
-        generation: older,
-        page: Some(Page {
-            messages: vec![line(3)],
-            has_older: false,
-            has_newer: false,
-        }),
-    });
-    assert_eq!(chat.lines.iter().map(|m| m.id).collect::<Vec<_>>(), [10]);
+    chat.jump(3, Some(9));
+    let older = chat.http("around=9");
+    chat.jump(3, Some(20));
+    let newer = chat.http("around=20");
+    chat.response(newer, page(vec![line(20)], 20, true));
+    chat.response(older, page(vec![line(9)], 9, true));
+    assert_eq!(chat.ids(), [20]);
+    chat.frame("reset", json!({"head":30}));
+    chat.frame("message", line(31));
+    assert!(!chat.ids().contains(&9));
 }
 
 #[test]
 fn live_messages_do_not_bridge_a_history_gap() {
-    let mut chat = Chat::default();
+    let mut chat = connected();
     chat.jump(3, Some(7));
-    chat.apply(Event::History {
-        generation: chat.generation,
-        page: Some(Page {
-            messages: vec![line(7)],
-            has_older: true,
-            has_newer: true,
-        }),
-    });
-    chat.apply(Event::Incoming(line(20)));
-    assert_eq!(chat.lines.iter().map(|m| m.id).collect::<Vec<_>>(), [7]);
-    chat.cursor = Cursor::After(7);
-    chat.loading = true;
-    chat.apply(Event::Incoming(line(22)));
-    chat.apply(Event::History {
-        generation: chat.generation,
-        page: Some(Page {
-            messages: vec![line(10), line(20)],
-            has_older: false,
-            has_newer: false,
-        }),
-    });
-    chat.apply(Event::Incoming(line(20)));
-    assert_eq!(
-        chat.lines.iter().map(|m| m.id).collect::<Vec<_>>(),
-        [7, 10, 20, 22]
-    );
-    assert!(chat.has_older);
+    let around = chat.http("around=7");
+    chat.response(around, page(vec![line(7)], 10, true));
+    chat.frame("message", line(20));
+    assert_eq!(chat.ids(), [7]);
+    chat.near(false, true);
+    let after = chat.http("after=7");
+    chat.frame("message", line(22));
+    chat.response(after, page(vec![line(10), line(20)], 20, false));
+    chat.frame("message", line(20));
+    assert_eq!(chat.ids(), [7, 10, 20, 22]);
     assert!(!chat.has_newer);
 }
 
 #[test]
 fn networks_queries_and_read_receipts_keep_their_own_state() {
-    let mut chat = Chat::default();
-    chat.apply(Event::Online(serde_json::from_value(serde_json::json!({
-        "head":6,"networks":[{"id":1,"name":"North"},{"id":2,"name":"South"}],
-        "buffers":[{"id":1,"network":1,"kind":"server"},{"id":3,"network":2,"kind":"query","name":"bitowl"}]
-    })).unwrap()));
-    assert_eq!(chat.active, Some(3));
-    chat.apply(Event::Order(vec![2, 1]));
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![], 6, false));
+    chat.frame("networks-ordered", json!({"networks":[2,1]}));
     assert_eq!(chat.networks[0].name, "South");
-    chat.apply(Event::Incoming(line(7)));
-    chat.apply(Event::Incoming(line(7)));
+    chat.frame("message", line(7));
+    chat.frame("message", line(7));
     assert_eq!(chat.channel().unwrap().mentions, 1);
-    chat.apply(Event::Read(Read {
-        buffer: 3,
-        read_up_to: 7,
-        mentions: 0,
-        unread: 0,
-    }));
-    chat.apply(Event::Read(Read {
-        buffer: 3,
-        read_up_to: 6,
-        mentions: 1,
-        unread: 1,
-    }));
+    for (id, count) in [(7, 0), (6, 1)] {
+        chat.frame(
+            "read",
+            json!({"buffer":3,"readUpTo":id,"unread":count,"mentions":count}),
+        );
+    }
     assert_eq!(chat.channel().unwrap().mentions, 0);
     let mut updated = line(7);
-    updated.text = "revised".into();
-    chat.apply(Event::Revised(3, vec![updated]));
+    updated["text"] = json!("revised");
+    chat.frame("revised", json!({"buffer":3,"messages":[updated]}));
     assert_eq!(chat.lines[0].text, "revised");
-    chat.apply(Event::Removed(2));
+    chat.frame("network-removed", json!({"id":2}));
     assert_eq!(chat.active, Some(1));
     assert!(chat.lines.is_empty());
+}
+
+#[test]
+fn pending_sends_belong_to_their_room_and_settle_independently() {
+    let mut chat = connected();
+    chat.http("/messages?");
+    assert!(chat.send("first"));
+    assert!(chat.send("second"));
+    assert_eq!(chat.pending.len(), 2);
+    let tag = chat.pending[1].tag.clone();
+    chat.open(1);
+    assert!(chat.pending.is_empty());
+    let mut echo = line(7);
+    echo["clientTag"] = json!(tag);
+    chat.frame("message", echo);
+    chat.open(3);
+    assert_eq!(chat.pending.len(), 1);
+    assert_eq!(chat.pending[0].text, "first");
+    let first = chat.http("/messages");
+    chat.input(json!({"op":"response","id":first,"status":400,"payload":{"error":"rejected"}}));
+    assert_eq!(chat.pending[0].status, "failed");
+    let tag = chat.pending[0].tag.clone();
+    chat.retry(&tag);
+    assert_eq!(chat.pending[0].tag, tag);
+    assert_eq!(chat.pending[0].status, "sending");
+    chat.discard(&tag);
+    assert!(chat.pending.is_empty());
+}
+
+#[test]
+fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
+    let mut chat = connected();
+    for (head, cursor) in [(72, 6), (83, 53), (99, 90)] {
+        chat.frame("error", Value::Null);
+        chat.model.as_ref().unwrap().0.with(|ctx| {
+            ctx.eval::<(), _>("Date.now = ((now) => () => now + 1000)(Date.now())")
+                .unwrap()
+        });
+        chat.input(json!({"op":"tick"}));
+        assert!(chat.effects.iter().any(
+            |e| matches!(e,Effect::Stream{path,..} if path==&format!("/api/events?after={cursor}"))
+        ));
+        chat.frame("snapshot", snapshot(head));
+        if head == 72 {
+            chat.frame("message", line(53));
+        }
+        if head == 83 {
+            chat.frame("reset", json!({"head":90}));
+        }
+    }
 }

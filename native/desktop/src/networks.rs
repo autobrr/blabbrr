@@ -473,17 +473,15 @@ impl Window {
     }
     fn soju(&mut self, import: bool) {
         let f = &self.form;
-        let mut data = json!({"address":f.get("address"),"tls":f.on("tls"),"username":f.get("username"),"password":f.get("password")});
+        let data = json!({"address":f.get("address"),"tls":f.on("tls"),"username":f.get("username"),"password":f.get("password")});
         if import {
-            data["names"] = json!(
-                items(&f.data["networks"])
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, n)| n["added"] != true && f.on(&format!("choice-{i}")))
-                    .map(|(_, n)| string(&n["name"]))
-                    .collect::<Vec<_>>()
-            );
-            self.fetch(Call::Import(data), Self::finish)
+            let names = items(&f.data["networks"])
+                .iter()
+                .enumerate()
+                .filter(|(i, n)| n["added"] != true && f.on(&format!("choice-{i}")))
+                .map(|(_, n)| string(&n["name"]).to_owned())
+                .collect();
+            self.fetch(Call::Import(data, names), Self::finish)
         } else {
             self.fetch(Call::Soju(data), Self::store)
         }

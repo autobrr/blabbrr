@@ -277,15 +277,14 @@ impl Window {
             .request(self.ticket, Call::Reply(id, quote.into()));
         self.show(Screen::None, tx);
     }
-    pub fn edit_pending(&mut self, tx: &mut Tx) {
-        if let Some(p) = self.chat.pending.take() {
-            self.open(p.room, tx);
-            self.draft.replace_text(p.text);
-            if let Some((id, mode)) = p.reply {
-                self.start_reply(id, &mode, tx)
-            }
-            self.chat.notice.clear();
+    pub fn edit_pending(&mut self, p: &blabbrr_core::Pending, tx: &mut Tx) {
+        self.chat.discard(&p.tag);
+        self.draft.replace_text(p.text.clone());
+        self.clear_reply();
+        if let Some(reply) = &p.reply {
+            self.start_reply(reply.to, &p.quote, tx)
         }
+        self.chat.dismiss();
     }
     fn candidates(&self, tab: bool) -> Vec<String> {
         let before = &self.draft.text[..self.draft.focus];
@@ -340,9 +339,10 @@ impl Window {
     pub fn composer_tools(&self) -> El {
         let mut body = col();
         if !self.chat.notice.is_empty() {
-            body = body.child(group().child(hint(&self.chat.notice).grow(1.)).child(
-                action("dismiss", "Dismiss").on_press(|s: &mut Window| s.chat.notice.clear()),
-            ))
+            body =
+                body.child(group().child(hint(&self.chat.notice).grow(1.)).child(
+                    action("dismiss", "Dismiss").on_press(|s: &mut Window| s.chat.dismiss()),
+                ))
         }
         if let Some(id) = self.reply {
             let mut bar = group();

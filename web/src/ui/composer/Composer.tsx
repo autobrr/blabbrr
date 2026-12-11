@@ -8,7 +8,7 @@ import { isConversational, type Buffer, type Member, type NetworkStatus, type Qu
 import { useLookups, useSession } from "../kit"
 import { useMembers } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { isCommand } from "./command"
+import { isCommand } from "@/core/presentation"
 import { completeNick, type Completion } from "./completion"
 import { useDraft } from "./drafts"
 import { insertMention, mentionAt, rankMentions } from "./mention"

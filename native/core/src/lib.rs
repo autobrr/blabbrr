@@ -1,8 +1,9 @@
-mod api;
+include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod transport;
-pub use api::Call;
+
+use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use transport::Connection;
 pub use transport::{Login, SessionStore};
 use uuid::Uuid;
@@ -35,14 +36,6 @@ pub struct Reply {
     pub snippet: String,
     pub body: Option<String>,
     pub certainty: String,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct Page {
-    pub messages: Vec<Message>,
-    pub has_older: bool,
-    pub has_newer: bool,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -79,110 +72,178 @@ pub struct Network {
     pub revision: u64,
     pub icon: String,
 }
-#[derive(Deserialize, Debug)]
-pub struct Snapshot {
-    pub head: u64,
-    networks: Vec<Network>,
-    buffers: Vec<Channel>,
-    #[serde(default)]
-    preferences: Value,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct Read {
-    pub buffer: u64,
-    read_up_to: u64,
-    unread: u64,
-    mentions: u64,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub enum Cursor {
-    #[default]
-    Latest,
-    Before(u64),
-    After(u64),
-    Around(u64),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Picture {
     Icon(u64, String),
     Preview(String),
 }
 
-#[derive(Debug)]
 pub enum Event {
-    Online(Snapshot),
-    Network(Network),
-    Incoming(Message),
-    Buffer(Channel),
-    Read(Read),
-    Revised(u64, Vec<Message>),
-    Members(u64),
-    Preferences(Value),
-    Order(Vec<u64>),
-    Removed(u64),
-    Reset,
-    Disconnected,
+    Input(Value),
     LoginFailed(String),
-    History {
-        generation: u64,
-        page: Option<Page>,
-    },
-    Sent {
-        tag: String,
-        messages: Vec<Message>,
-        partial: bool,
-        opened: Option<u64>,
-        note: Option<String>,
-    },
-    SendFailed(String, String),
     Response(u64, Result<Value, String>),
     Notice(String),
 }
 
-#[derive(Default, PartialEq, Debug)]
+#[derive(Deserialize, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
 pub enum Link {
     #[default]
+    #[serde(alias = "idle")]
     Connecting,
     Live,
     Reconnecting,
-    Refused,
 }
 
-#[derive(Default)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct Pending {
+    pub text: String,
+    pub status: String,
+    pub tag: String,
+    pub quote: String,
+    pub reply: Option<PendingReply>,
+    pub error: Option<String>,
+}
+#[derive(Deserialize, Debug, Clone)]
+pub struct PendingReply {
+    pub to: u64,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum Effect {
+    Http {
+        id: u64,
+        method: String,
+        path: String,
+        body: Option<Value>,
+        timeout_ms: u64,
+    },
+    Stream {
+        id: u64,
+        path: String,
+    },
+    Refused {
+        error: String,
+    },
+    Result {
+        id: u64,
+        error: Option<String>,
+        #[serde(default)]
+        value: Value,
+    },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub link: Link,
+    pub synced: bool,
+    pub active: Option<u64>,
+    pub roster: String,
+    pub divider: Option<u64>,
+    pub pending: Vec<Pending>,
+    pub loading: bool,
+    pub history_failed: bool,
+    pub has_newer: bool,
+    pub unseen: usize,
+}
+
+#[derive(Deserialize)]
+struct Update {
+    running: bool,
+    completed: Option<Command>,
+    effects: Vec<Effect>,
+    incoming: Vec<Message>,
+    delay: Option<u64>,
+    notice: Option<String>,
+    networks: Option<Vec<Network>>,
+    channels: Option<Vec<Channel>>,
+    preferences: Option<Value>,
+    lines: Option<Vec<Message>>,
+    target: Option<u64>,
+    view: Option<View>,
+}
+
+#[derive(Deserialize)]
+pub struct Command {
     pub room: u64,
     pub text: String,
-    pub failed: bool,
-    tag: String,
-    pub reply: Option<(u64, String)>,
+}
+pub struct Changes {
+    pub completed: Option<Command>,
+    pub incoming: Vec<Message>,
+    pub media: bool,
+    pub preferences: bool,
+}
+
+struct Model(Context);
+impl Model {
+    fn new() -> Result<Self, String> {
+        let runtime = Runtime::new().map_err(|e| e.to_string())?;
+        runtime.set_max_stack_size(1024 * 1024);
+        let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+        context.with(|ctx| {
+            let tag = Function::new(ctx.clone(), || Uuid::new_v4().to_string())
+                .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("newTag", tag)
+                .map_err(|e| e.to_string())?;
+            ctx.eval::<(), _>(include_str!(concat!(env!("OUT_DIR"), "/client.js")))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())
+        })?;
+        Ok(Self(context))
+    }
+    fn dispatch(&self, event: &Value) -> Result<Update, String> {
+        self.0.with(|ctx| {
+            let module: Object = ctx
+                .globals()
+                .get("Blabbrr")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            let input: Function = module
+                .get("input")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            input
+                .call::<_, ()>((event.to_string(),))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())?;
+            ctx.drain_jobs().map_err(|e| e.to_string())?;
+            let drain: Function = module
+                .get("drain")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            let raw: String = drain.call(()).catch(&ctx).map_err(|e| e.to_string())?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        })
+    }
 }
 
 #[derive(Default)]
 pub struct Chat {
+    model: Option<Model>,
+    pub running: bool,
     connection: Option<Connection>,
-    pub link: Link,
+    view: View,
     pub networks: Vec<Network>,
     pub channels: Vec<Channel>,
     pub preferences: Value,
-    pub active: Option<u64>,
     pub lines: Vec<Message>,
-    pub pending: Option<Pending>,
-    pub partial: bool,
-    pub loading: bool,
-    pub history_failed: bool,
-    pub has_newer: bool,
     pub notice: String,
     pub target: Option<u64>,
-    has_older: bool,
-    arrivals: Vec<Message>,
-    generation: u64,
     row_version: u64,
-    cursor: Cursor,
-    read_requests: std::collections::HashMap<u64, u64>,
+    #[cfg(test)]
+    effects: Vec<Effect>,
+}
+
+impl std::ops::Deref for Chat {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
 }
 
 impl Chat {
@@ -191,6 +252,7 @@ impl Chat {
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         Ok(Self {
+            model: Some(Model::new()?),
             connection: Some(Connection::connect(login, notify)?),
             ..Self::default()
         })
@@ -200,10 +262,8 @@ impl Chat {
             connection.picture(key, done)
         }
     }
-    pub fn request(&self, id: u64, call: Call) {
-        if let Some(client) = &self.connection {
-            client.request(id, call)
-        }
+    pub fn request(&mut self, id: u64, call: Call) {
+        self.apply(call.input(id));
     }
     pub fn channel(&self) -> Option<&Channel> {
         self.channels.iter().find(|c| Some(c.id) == self.active)
@@ -212,317 +272,106 @@ impl Chat {
         let id = self.channel()?.network;
         self.networks.iter().find(|n| n.id == id)
     }
+    pub fn row_version(&self) -> u64 {
+        self.row_version
+    }
     pub fn open(&mut self, id: u64) {
-        let unread = self
-            .channels
-            .iter()
-            .find(|c| c.id == id && c.unread >= 50 && c.read_up_to > 0)
-            .map(|c| c.read_up_to);
-        self.jump(id, unread);
+        self.apply(json!({"op":"open","room":id}));
     }
     pub fn jump(&mut self, id: u64, target: Option<u64>) {
-        self.active = Some(id);
-        self.arrivals.clear();
-        self.lines.clear();
-        self.generation += 1;
-        self.row_version += 1;
-        self.loading = false;
-        self.has_older = true;
-        self.has_newer = target.is_some();
-        self.target = target;
-        self.load(target.map_or(Cursor::Latest, Cursor::Around));
+        self.apply(if let Some(target) = target {
+            json!({"op":"jump","room":id,"id":target})
+        } else {
+            json!({"op":"latest"})
+        });
     }
-    fn load(&mut self, cursor: Cursor) -> bool {
-        let (Some(room), Some(client)) = (self.active, &self.connection) else {
-            return false;
-        };
-        if self.loading {
-            return false;
-        }
-        self.cursor = cursor;
-        self.history_failed = false;
-        self.loading = true;
-        client.history(room, cursor, self.generation);
-        true
-    }
-    pub fn read_marker(&self) -> Option<u64> {
-        let c = self.channel()?;
-        (c.unread > 0 && c.read_up_to > 0).then_some(c.read_up_to)
-    }
-    pub fn load_older(&mut self) -> bool {
-        self.has_older
-            && self.load(
-                self.lines
-                    .first()
-                    .map_or(Cursor::Latest, |m| Cursor::Before(m.id)),
-            )
-    }
-    pub fn load_newer(&mut self) -> bool {
-        self.has_newer
-            && self
-                .lines
-                .last()
-                .map(|m| m.id)
-                .is_some_and(|last| self.load(Cursor::After(last)))
+    pub fn near(&mut self, older: bool, newer: bool) -> bool {
+        let was = self.loading;
+        self.apply(json!({"op":"near","older":older,"newer":newer}));
+        !was && self.loading
     }
     pub fn retry_history(&mut self) {
-        self.load(self.cursor);
+        self.apply(json!({"op":"retry"}));
     }
-    pub fn mark_read(&mut self) {
-        if self.has_newer || self.link != Link::Live || self.target.is_some() {
-            return;
+    pub fn read(&mut self, following: bool, attending: bool) {
+        if self.active.is_some() {
+            self.apply(json!({"op":"read","following":following,"attending":attending}));
         }
-        let (Some(c), Some(last)) = (self.channel(), self.lines.last()) else {
-            return;
-        };
-        if self.loading
-            || last.id < c.newest
-            || last.id <= c.read_up_to
-            || self.read_requests.contains_key(&c.id)
-        {
-            return;
-        }
-        let id = c.id;
-        self.request(0, Call::Read(id, last.id));
-        self.read_requests.insert(id, last.id);
     }
     pub fn send(&mut self, text: &str) -> bool {
         self.send_reply(text, None)
     }
     pub fn send_reply(&mut self, text: &str, reply: Option<(u64, String)>) -> bool {
-        let (Some(room), Some(client)) = (self.active, &self.connection) else {
-            return false;
-        };
-        let text = text.trim();
-        if text.is_empty() || self.pending.is_some() || self.link != Link::Live {
+        if self.running
+            || self.active.is_none()
+            || text.trim().is_empty()
+            || self.link != Link::Live
+        {
             return false;
         }
-        let pending = Pending {
-            room,
-            text: text.into(),
-            tag: Uuid::new_v4().to_string(),
-            reply,
-            failed: false,
-        };
-        client.send(&pending);
-        self.pending = Some(pending);
-        self.partial = false;
+        let (id, quote) = reply.map_or((None, "auto".into()), |(id, q)| (Some(id), q));
+        self.apply(json!({"op":"send","text":text,"reply":id,"quote":quote}))
+            .is_some()
+    }
+    pub fn retry(&mut self, tag: &str) {
+        self.apply(json!({"op":"resend","tag":tag}));
+    }
+    pub fn discard(&mut self, tag: &str) {
+        self.apply(json!({"op":"discard","tag":tag}));
+    }
+    pub fn dismiss(&mut self) {
         self.notice.clear();
-        true
+        self.apply(json!({"op":"dismiss"}));
     }
-    pub fn retry(&mut self) {
-        if let (Some(p), Some(client)) = (&mut self.pending, &self.connection)
-            && p.failed
-            && self.link == Link::Live
-        {
-            p.failed = false;
-            client.send(p);
+    pub fn apply(&mut self, event: Value) -> Option<Changes> {
+        let update = match self.model.as_ref()?.dispatch(&event) {
+            Ok(update) => update,
+            Err(error) => {
+                self.notice = format!("Client error: {error}");
+                return None;
+            }
+        };
+        self.running = update.running;
+        let preferences = update.preferences.is_some();
+        let media = preferences || update.channels.is_some() || update.networks.is_some();
+        if let Some(view) = update.view {
+            self.view = view;
         }
-    }
-    pub fn row_version(&self) -> u64 {
-        self.row_version
-    }
-    fn insert(&mut self, message: Message) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| message.client_tag.as_ref() == Some(&p.tag))
-        {
-            self.pending = None
+        if let Some(networks) = update.networks {
+            self.networks = networks;
         }
-        if let Some(c) = self.channels.iter_mut().find(|c| c.id == message.buffer)
-            && message.id > c.newest
-        {
-            c.newest = message.id;
-            if !message.mine
-                && message.id > c.read_up_to
-                && matches!(message.kind.as_str(), "message" | "action" | "notice")
-            {
-                c.unread += 1;
-                c.mentions += u64::from(message.highlight || c.kind == "query");
-            }
+        if let Some(channels) = update.channels {
+            self.channels = channels;
         }
-        if self.has_newer
-            && self.loading
-            && Some(message.buffer) == self.active
-            && matches!(self.cursor, Cursor::After(_) | Cursor::Around(_))
-        {
-            self.arrivals.push(message);
-            return;
+        if let Some(value) = update.preferences {
+            self.preferences = value;
+            self.row_version += 1;
         }
-        if !self.has_newer
-            && Some(message.buffer) == self.active
-            && let Err(at) = self.lines.binary_search_by_key(&message.id, |m| m.id)
-        {
-            if at != self.lines.len() {
-                self.row_version += 1
-            }
-            self.lines.insert(at, message);
+        if let Some(lines) = update.lines {
+            self.lines = lines;
+            self.row_version += 1;
         }
-    }
-    fn ensure_active(&mut self) {
-        if self.channel().is_some_and(|c| !c.closed) {
-            return;
+        if let Some(notice) = update.notice {
+            self.notice = notice;
         }
-        self.active = None;
-        self.lines.clear();
-        self.generation += 1;
-        self.loading = false;
-        if let Some(room) =
-            self.channels
-                .iter()
-                .filter(|c| !c.closed)
-                .min_by_key(|c| match c.kind.as_str() {
-                    "channel" if c.name == "#lounge" => 0,
-                    "channel" => 1,
-                    "query" => 2,
-                    _ => 3,
-                })
-        {
-            self.open(room.id)
+        if let Some(target) = update.target {
+            self.target = Some(target);
         }
-    }
-    fn sort_rooms(&mut self) {
-        self.channels
-            .sort_by(|a, b| (&a.kind, &a.name).cmp(&(&b.kind, &b.name)));
-    }
-    pub fn apply(&mut self, event: Event) {
-        match event {
-            Event::Online(snapshot) => {
-                self.link = Link::Live;
-                self.networks = snapshot.networks;
-                self.channels = snapshot.buffers;
-                self.preferences = snapshot.preferences;
-                self.read_requests.clear();
-                self.sort_rooms();
-                self.ensure_active();
+        if let Some(connection) = &mut self.connection {
+            for effect in update.effects {
+                connection.perform(effect)
             }
-            Event::Network(n) => {
-                if let Some(old) = self.networks.iter_mut().find(|v| v.id == n.id) {
-                    if old.revision <= n.revision {
-                        *old = n
-                    }
-                } else {
-                    self.networks.push(n)
-                }
-            }
-            Event::Order(ids) => self
-                .networks
-                .sort_by_key(|n| ids.iter().position(|id| *id == n.id).unwrap_or(usize::MAX)),
-            Event::Removed(id) => {
-                self.networks.retain(|n| n.id != id);
-                self.channels.retain(|c| c.network != id);
-                self.ensure_active()
-            }
-            Event::Buffer(c) => {
-                if let Some(old) = self.channels.iter_mut().find(|v| v.id == c.id) {
-                    *old = c
-                } else {
-                    self.channels.push(c)
-                }
-                self.sort_rooms();
-                self.ensure_active()
-            }
-            Event::Read(r) => {
-                if let Some(c) = self.channels.iter_mut().find(|c| c.id == r.buffer)
-                    && r.read_up_to >= c.read_up_to
-                {
-                    c.read_up_to = r.read_up_to;
-                    c.unread = r.unread;
-                    c.mentions = r.mentions;
-                }
-            }
-            Event::Response(0, reply) => {
-                if let Some(r) = reply
-                    .ok()
-                    .and_then(|v| serde_json::from_value::<Read>(v).ok())
-                {
-                    self.read_requests.remove(&r.buffer);
-                    self.apply(Event::Read(r));
-                } else {
-                    self.notice = "Couldn’t mark the conversation read".into();
-                    self.read_requests.clear()
-                }
-            }
-            Event::Revised(id, updates) if Some(id) == self.active => {
-                for m in updates {
-                    if m.buffer == id
-                        && let Ok(i) = self.lines.binary_search_by_key(&m.id, |v| v.id)
-                    {
-                        self.lines[i] = m
-                    }
-                }
-                self.row_version += 1;
-            }
-            Event::Preferences(p) => {
-                if p["revision"].as_u64() >= self.preferences["revision"].as_u64() {
-                    self.preferences = p;
-                    self.row_version += 1
-                }
-            }
-            Event::Disconnected => self.link = Link::Reconnecting,
-            Event::LoginFailed(reason) => {
-                self.link = Link::Refused;
-                self.notice = reason;
-                self.connection = None
-            }
-            Event::Reset => {
-                if let Some(active) = self.active {
-                    self.open(active)
-                }
-            }
-            Event::Incoming(line) => self.insert(line),
-            Event::History { generation, page } => {
-                if generation != self.generation {
-                    return;
-                }
-                self.loading = false;
-                self.history_failed = page.is_none();
-                if let Some(mut page) = page {
-                    if !matches!(self.cursor, Cursor::After(_)) {
-                        self.has_older = page.has_older && !page.messages.is_empty()
-                    }
-                    if !matches!(self.cursor, Cursor::Before(_)) {
-                        self.has_newer = page.has_newer;
-                    }
-                    if !self.has_newer {
-                        page.messages.append(&mut self.arrivals)
-                    }
-                    self.arrivals.clear();
-                    page.messages.append(&mut self.lines);
-                    page.messages.sort_by_key(|m| m.id);
-                    page.messages.dedup_by_key(|m| m.id);
-                    self.lines = page.messages;
-                    self.row_version += 1;
-                }
-            }
-            Event::Sent {
-                messages,
-                tag,
-                partial,
-                note,
-                ..
-            } => {
-                if self.pending.as_ref().is_some_and(|p| p.tag == tag) {
-                    self.pending = None
-                }
-                self.partial = partial;
-                self.notice = note.unwrap_or_default();
-                for line in messages {
-                    self.insert(line)
-                }
-            }
-            Event::SendFailed(tag, reason) => {
-                if let Some(p) = &mut self.pending
-                    && p.tag == tag
-                {
-                    p.failed = true;
-                    self.notice = reason
-                }
-            }
-            Event::Notice(reason) => self.notice = reason,
-            _ => {}
+            connection.schedule(update.delay);
+        } else {
+            #[cfg(test)]
+            self.effects.extend(update.effects);
         }
+        Some(Changes {
+            completed: update.completed,
+            incoming: update.incoming,
+            media,
+            preferences,
+        })
     }
 }
 

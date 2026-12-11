@@ -1,0 +1,1 @@
+export { isCommand } from "./command"

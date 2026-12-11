@@ -31,12 +31,11 @@ struct Window {
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
-    head: u64,
     draft: TextEdit,
     people_filter: TextEdit,
-    drafts: HashMap<u64, TextEdit>,
+    drafts: HashMap<u64, (TextEdit, Option<u64>, String)>,
     away: bool,
-    unseen: usize,
+
     unread_at: Option<u64>,
     row_stamp: (u64, usize),
     focused: bool,
@@ -59,18 +58,14 @@ struct Window {
 
 impl Window {
     fn read(&mut self) {
-        if self.focused && !self.away && self.screen == Screen::None {
-            self.chat.mark_read()
-        }
+        self.chat.read(
+            !self.away && !self.chat.has_newer,
+            self.focused && self.screen == Screen::None,
+        );
     }
     fn receive(&mut self, event: Event, tx: &mut Tx) {
-        let failed_read = matches!(event, Event::Response(0, Err(_)));
-        let initial = matches!(event, Event::Online(_)) && self.chat.link == Link::Connecting;
-        let mut opened = None;
-        let mut page = false;
-        let mut refresh = false;
-        match event {
-            Event::Response(id, result) if id != 0 => {
+        let input = match event {
+            Event::Response(id, result) => {
                 if self.signing_out == Some(id) {
                     self.signing_out = None;
                     match result {
@@ -93,50 +88,38 @@ impl Window {
                 self.form.error = reason;
                 return;
             }
-            Event::Members(room) if Some(room) == self.chat.active => {
-                self.roster();
+            Event::Notice(reason) => {
+                self.chat.notice = reason;
                 return;
             }
-            Event::Reset => {
-                self.unseen = 0;
-                self.away = false;
-                tx.scroll_to_bottom_instant("timeline")
+            Event::Input(input) => input,
+        };
+        let previous = self.chat.active;
+        let synced = self.chat.synced;
+        let roster = self.chat.roster.clone();
+        let Some(change) = self.chat.apply(input) else {
+            return;
+        };
+        if let Some(cmd) = change.completed {
+            if previous == Some(cmd.room) && self.draft.text == cmd.text {
+                self.draft.clear();
+                self.clear_reply();
+            } else if self
+                .drafts
+                .get(&cmd.room)
+                .is_some_and(|(draft, _, _)| draft.text == cmd.text)
+            {
+                self.drafts.remove(&cmd.room);
             }
-            Event::Online(ref snapshot) => {
-                self.head = snapshot.head;
-                self.persist();
-                refresh = true
-            }
-            Event::Sent { opened: id, .. } => opened = id,
-            Event::Incoming(ref m) => {
-                self.notify(m);
-                if Some(m.buffer) == self.chat.active
-                    && (self.away || self.chat.has_newer)
-                    && m.id > self.head
-                {
-                    self.unseen += 1
-                }
-                self.head = self.head.max(m.id);
-            }
-            Event::History { .. } => page = true,
-            _ => {}
         }
-        let media = matches!(
-            &event,
-            Event::Online(_) | Event::Preferences(_) | Event::Network(_) | Event::Buffer(_)
-        );
-        if matches!(&event, Event::Preferences(_) | Event::Online(_)) {
+        for m in change.incoming {
+            self.notify(&m);
+        }
+        if change.preferences {
             self.invalidate_cards()
         }
-        let previous = self.chat.active;
-        self.chat.apply(event);
-        if initial {
-            if let Some(id) = self.settings["active"].as_u64()
-                && self.chat.active != Some(id)
-                && self.chat.channels.iter().any(|c| c.id == id && !c.closed)
-            {
-                self.chat.open(id)
-            }
+        if !synced && self.chat.synced {
+            self.persist();
             self.folded = items(&self.settings["folded"])
                 .iter()
                 .filter_map(Value::as_u64)
@@ -144,22 +127,23 @@ impl Window {
         }
         if previous != self.chat.active {
             self.switch(previous, tx)
-        } else if refresh {
+        } else if roster != self.chat.roster {
             self.roster()
-        }
-        if let Some(id) = opened {
-            self.open(id, tx)
         }
         let stamp = (self.chat.row_version(), self.chat.lines.len());
         if stamp != self.row_stamp {
             self.rebuild();
             self.row_stamp = stamp;
         }
-        if media {
+        if change.media {
             self.load_media()
         }
-        if page
-            && !self.chat.loading
+        self.land(tx);
+        self.read();
+        tx.instant();
+    }
+    fn land(&mut self, tx: &mut Tx) {
+        if !self.chat.loading
             && !self.chat.history_failed
             && let Some(id) = self.chat.target.take()
         {
@@ -169,35 +153,42 @@ impl Window {
                 self.away = true;
             }
         }
-        if !failed_read {
-            self.read()
-        }
-        tx.instant();
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
         if let Some(previous) = previous {
-            self.drafts
-                .insert(previous, std::mem::take(&mut self.draft));
+            self.drafts.insert(
+                previous,
+                (
+                    std::mem::take(&mut self.draft),
+                    self.reply.take(),
+                    std::mem::take(&mut self.quote),
+                ),
+            );
         }
-        self.draft = self
+        let (draft, reply, quote) = self
             .chat
             .active
             .and_then(|v| self.drafts.remove(&v))
             .unwrap_or_default();
+        self.draft = draft;
         self.settings["active"] = json!(self.chat.active);
         self.persist();
-        self.unread_at = self.chat.read_marker();
+        self.unread_at = self.chat.divider;
         self.people_filter.clear();
         self.away = false;
-        self.unseen = 0;
         self.highlight = None;
         self.clear_reply();
+        if let Some(id) = reply {
+            self.start_reply(id, &quote, tx)
+        }
         self.expanded.clear();
         self.members = Value::Null;
         self.roster = None;
         self.roster();
         self.rebuild();
-        tx.scroll_to_bottom_instant("timeline");
+        if self.chat.target.is_none() {
+            tx.scroll_to_bottom_instant("timeline");
+        }
     }
     fn open(&mut self, id: u64, tx: &mut Tx) {
         let previous = self.chat.active;
@@ -210,7 +201,12 @@ impl Window {
     fn jump(&mut self, room: u64, id: u64, tx: &mut Tx) {
         let previous = self.chat.active;
         self.chat.jump(room, Some(id));
-        self.switch(previous, tx);
+        if previous != Some(room) {
+            self.switch(previous, tx)
+        } else {
+            self.rebuild()
+        }
+        self.land(tx);
         self.show(Screen::None, tx);
     }
     fn latest(&mut self, tx: &mut Tx) {
@@ -222,7 +218,6 @@ impl Window {
         }
         self.highlight = None;
         self.away = false;
-        self.unseen = 0;
         tx.scroll_to_bottom_instant("timeline");
         self.read();
     }
@@ -230,9 +225,11 @@ impl Window {
         if self.chat.send_reply(
             &self.draft.text,
             self.reply.map(|id| (id, self.quote.clone())),
-        ) {
+        ) && !self.chat.running
+        {
             self.draft.clear();
             self.clear_reply();
+            self.rebuild();
             self.latest(tx);
         }
         tx.focus("composer", false);
@@ -405,10 +402,7 @@ fn timeline(s: &Window, compact: bool) -> El {
             if range.is_empty() || s.chat.history_failed {
                 return false;
             }
-            if range.end + 8 >= s.rows.len() && s.chat.load_newer() {
-                return true;
-            }
-            range.start < 15 && s.chat.load_older()
+            s.chat.near(range.start < 15, range.end + 8 >= s.rows.len())
         });
     col()
         .key("timeline")
@@ -418,13 +412,10 @@ fn timeline(s: &Window, compact: bool) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_anchor()
         .on_at_bottom_if(|s: &mut Window, at| {
-            if at {
-                s.unseen = 0;
-            }
             let away = !at;
             let changed = s.away != away;
             s.away = away;
-            if at {
+            if changed {
                 s.read()
             }
             changed
@@ -434,8 +425,7 @@ fn timeline(s: &Window, compact: bool) -> El {
 
 fn composer(s: &Window) -> El {
     let name = s.chat.channel().map_or("", |c| c.name.as_str());
-    let enabled =
-        s.chat.link == Link::Live && s.chat.pending.is_none() && !s.draft.text.trim().is_empty();
+    let enabled = !s.chat.running && s.chat.link == Link::Live && !s.draft.text.trim().is_empty();
     let mut send = chrome::button("send", "Send", &chrome::SEND)
         .size(44., 44.)
         .radius(12.)
@@ -463,56 +453,46 @@ fn composer(s: &Window) -> El {
         .on_edit(|s: &mut Window| &mut s.draft)
         .on_submit(Window::submit);
     let mut footer = s.composer_tools().w_full().gap(8.0).px(14.).py(9.);
-    if let Some(p) = &s.chat.pending {
-        let room = s
-            .chat
-            .channels
-            .iter()
-            .find(|c| c.id == p.room)
-            .map_or("", |c| c.name.as_str());
-        let status = if p.failed {
-            "Send unconfirmed"
-        } else {
-            "Sending…"
+    for p in &s.chat.pending {
+        let status = match p.status.as_str() {
+            "failed" => p.error.as_deref().unwrap_or("Send unconfirmed"),
+            "waiting" => "Waiting to retry…",
+            "sent" => "Sent",
+            _ => "Sending…",
         };
-        let mut pending = row().key("pending").w_full().center_y().gap(10.0).child(
-            label(
-                format!(
-                    "{status}  {room}  {}",
-                    if p.text.starts_with('/') {
-                        "Command"
-                    } else {
-                        &p.text
-                    }
-                ),
-                13.0,
-                450.0,
-                dim(),
-            )
-            .grow(1.0)
-            .truncate(),
-        );
-        if p.failed {
+        let mut pending = row()
+            .key(format!("pending-{}", p.tag))
+            .w_full()
+            .center_y()
+            .gap(10.)
+            .child(
+                label(format!("{status}  {}", p.text), 13., 450., dim())
+                    .grow(1.)
+                    .truncate(),
+            );
+        if p.status == "failed" || p.status == "waiting" {
+            let edit = p.clone();
+            let retry = p.tag.clone();
+            let discard = p.tag.clone();
             pending = pending
-                .child(action("edit", "Edit").on_press(Window::edit_pending))
-                .child(action("retry", "Retry").on_press(|s: &mut Window| s.chat.retry()))
                 .child(
-                    action("discard", "Discard").on_press(|s: &mut Window| s.chat.pending = None),
+                    action(&format!("edit-{}", p.tag), "Edit")
+                        .on_press(move |s: &mut Window, tx: &mut Tx| s.edit_pending(&edit, tx)),
+                )
+                .child(
+                    action(&format!("retry-{}", p.tag), "Retry")
+                        .on_press(move |s: &mut Window| s.chat.retry(&retry)),
+                )
+                .child(
+                    action(&format!("discard-{}", p.tag), "Discard")
+                        .on_press(move |s: &mut Window| s.chat.discard(&discard)),
                 );
         }
         footer = footer.child(pending);
     }
-    if s.chat.partial {
-        footer = footer.child(label(
-            "Only part of your message was sent.",
-            13.0,
-            500.0,
-            dim(),
-        ));
-    }
     if s.away || s.chat.has_newer {
-        let jump = if s.unseen > 0 {
-            format!("{} new · Jump to latest", s.unseen)
+        let jump = if s.chat.unseen > 0 {
+            format!("{} new · Jump to latest", s.chat.unseen)
         } else {
             "Jump to latest".into()
         };
@@ -553,14 +533,13 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .grow(1.0)
         .child(chrome::header(s, can_dock))
         .child(el().w_full().h(1.0).fill(edge()));
-    if s.chat.link != Link::Refused && s.chat.channel().is_some() {
+    if s.chat.channel().is_some() {
         main = main
             .child(timeline(s, compact))
             .child(el().w_full().h(1.0).fill(edge()))
             .child(composer(s));
     } else {
         let info = match s.chat.link {
-            Link::Refused => "Sign in again",
             Link::Live => "Add a network to get started",
             _ => "Connecting…",
         };

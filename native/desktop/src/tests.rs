@@ -12,7 +12,7 @@ fn wait_for(rt: &mut Runtime<Window>, condition: impl Fn(&Window) -> bool) {
         }
         assert!(
             Instant::now() < until,
-            "demo timed out in {:?}, has newer {}, away {}, {:?}, {} rows, loading {}, history failed {}",
+            "demo timed out in {:?}, has newer {}, away {}, {:?}, {} rows, loading {}, history failed {}, notice {}, form error {}",
             rt.state
                 .chat
                 .channel()
@@ -22,7 +22,9 @@ fn wait_for(rt: &mut Runtime<Window>, condition: impl Fn(&Window) -> bool) {
             rt.state.chat.link,
             rt.state.chat.lines.len(),
             rt.state.chat.loading,
-            rt.state.chat.history_failed
+            rt.state.chat.history_failed,
+            rt.state.chat.notice,
+            rt.state.form.error
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -45,7 +47,21 @@ fn visible(rt: &Runtime<Window>) -> Vec<(String, f32)> {
 #[ignore = "make rune-check starts the local IRC simulator"]
 fn chat_with_the_demo() {
     let mut rt = app().headless_runtime((1040.0, 760.0), Env::new(true, 1.0));
-    wait_for(&mut rt, |s| s.chat.lines.len() >= 100);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let lounge = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.name == "#lounge")
+        .unwrap()
+        .id;
+    if rt.state.chat.active != Some(lounge) {
+        rt.click(&format!("room-{lounge}"));
+    }
+    wait_for(&mut rt, |s| {
+        s.chat.active == Some(lounge) && s.chat.lines.len() >= 100
+    });
     assert_eq!(rt.state.chat.channel().unwrap().name, "#lounge");
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
     let lounge = rt.state.chat.active.unwrap();
@@ -76,7 +92,7 @@ fn chat_with_the_demo() {
     rt.click("composer");
     rt.key(Key::Enter.into());
     wait_for(&mut rt, |s| {
-        s.chat.pending.is_none()
+        s.chat.pending.is_empty()
             && s.chat
                 .lines
                 .iter()
@@ -120,8 +136,8 @@ fn chat_with_the_demo() {
         (after_page - y).abs() <= 1.0,
         "paging moved {anchor} from {y} to {after_page}"
     );
-    let unseen = rt.state.unseen;
-    wait_for(&mut rt, |s| s.unseen > unseen);
+    let unseen = rt.state.chat.unseen;
+    wait_for(&mut rt, |s| s.chat.unseen > unseen);
     let after_live = rt.find(&anchor).expect("anchor after new line").1;
     assert!(
         (after_live - y).abs() <= 1.0,
@@ -139,7 +155,7 @@ fn chat_with_the_demo() {
     rt.click("jump");
     wait_for(&mut rt, |s| !s.away);
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
-    assert_eq!(rt.state.unseen, 0);
+    assert_eq!(rt.state.chat.unseen, 0);
     inspect_client(&mut rt);
 }
 
@@ -211,6 +227,19 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| s.plan_id.is_none());
     assert_eq!(rt.state.reply, Some(id));
     click(rt, "quote");
+    assert_eq!(rt.state.quote, "always");
+    let other = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.kind == "channel" && c.id != room)
+        .unwrap()
+        .id;
+    click(rt, &format!("room-{other}"));
+    assert_eq!(rt.state.reply, None);
+    click(rt, &format!("room-{room}"));
+    assert_eq!(rt.state.reply, Some(id));
     assert_eq!(rt.state.quote, "always");
     click(rt, "cancel-reply");
     if rt.find("jump").is_some() {

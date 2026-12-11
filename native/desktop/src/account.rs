@@ -105,6 +105,12 @@ impl Window {
             password: self.form.get("password").into(),
             setup: self.form.on("setup"),
             restore,
+            preferred: if self.settings["server"] == server && self.settings["username"] == username
+            {
+                self.settings["active"].as_u64()
+            } else {
+                None
+            },
             store: remember.then(|| Arc::new(Keyring) as Arc<dyn SessionStore>),
         };
         self.session += 1;
@@ -173,12 +179,7 @@ impl Window {
         col().w_full().h_full().center().fill(bg()).child(body)
     }
     pub fn notify(&self, m: &Message) {
-        if self.demo
-            || cfg!(test)
-            || self.settings["notifications"] != true
-            || m.mine
-            || m.id <= self.head
-        {
+        if self.demo || cfg!(test) || self.settings["notifications"] != true || m.mine {
             return;
         }
         let Some(c) = self.chat.channels.iter().find(|c| c.id == m.buffer) else {
