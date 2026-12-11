@@ -109,44 +109,63 @@ impl Window {
         self.media.requests.clear();
         self.version += 1;
     }
-    pub fn card(&self, m: &Message) -> Option<El> {
+    pub fn card(&self, m: &Message, item: &blabbrr_core::Row) -> Option<El> {
         if !self.allowed_previews() {
             return None;
         }
-        let url = self
-            .chat
-            .rows
-            .iter()
-            .find(|r| self.chat.lines[r.first].id == m.id)?
-            .links
-            .first()?;
-        let v = self.media.cards.get(&(m.buffer, url.to_owned()))?;
-        if !v.is_object() {
-            return None;
-        }
-        let mut card = col().w_full().gap(5.).padding(9.).fill(panel()).radius(8.);
+        let url = item.links.first()?;
+        let room = m.buffer;
+        let v = self.media.cards.get(&(room, url.to_owned()))?;
+        let site = v["site"].as_str()?;
+        let shape = &v["shape"];
+        let mut card = col().min_w(0.).gap(5.).padding(9.).fill(panel()).radius(8.);
+        let mut words = col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(5.)
+            .child(hint(v["name"].as_str().unwrap_or(site)));
         if let Some(title) = v["title"].as_str() {
-            card = card.child(heading(title))
+            words = words.child(heading(title))
         }
         if let Some(info) = v["description"].as_str() {
-            card = card.child(hint(info))
+            words = words.child(hint(info))
         }
-        if let Some(token) = v["picture"]["token"].as_str()
-            && let Some(Some(pixels)) = self.media.photos.get(&Picture::Preview(token.into()))
-        {
-            card = card.child(
-                el().w_full()
-                    .h(172.)
-                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
-            )
-        }
-        let url = url.to_owned();
+        let image = v["picture"]["token"]
+            .as_str()
+            .and_then(|token| self.media.photos.get(&Picture::Preview(token.into())))
+            .and_then(Option::as_ref)
+            .map(|pixels| {
+                el().size(
+                    shape["width"].as_f64().unwrap_or_default() as f32,
+                    shape["height"].as_f64().unwrap_or_default() as f32,
+                )
+                .max_w_frac(1.)
+                .pixels_fit(pixels, rune::SurfaceFit::Fit)
+            });
+        card = match (shape["look"].as_str(), image) {
+            (Some("thumb"), Some(photo)) => {
+                card.child(row().w_full().gap(8.).child(words).child(photo))
+            }
+            (Some("picture"), Some(photo)) => card.child(photo),
+            (Some("wide"), Some(photo)) => card.child(photo).child(words),
+            _ => card.child(words),
+        };
+        let link = url.clone();
+        let options = url.clone();
+        let menu = v.clone();
         Some(
-            card.child(hint(string(&v["site"])))
-                .cursor(Cursor::Pointer)
-                .on_press(move |_: &mut Window, tx: &mut Tx| {
-                    let _ = tx.open_url(&url);
-                }),
+            row().w_full().child(
+                card.grow(1.)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |_: &mut Window, tx: &mut Tx| {
+                        let _ = tx.open_url(&link);
+                    })
+                    .on_secondary_press(move |s: &mut Window, _, tx| {
+                        s.show(Screen::Preview(room), tx);
+                        s.form.set("url", &options);
+                        s.form.data = menu.clone();
+                    }),
+            ),
         )
     }
     pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {

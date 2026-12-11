@@ -21,7 +21,7 @@ pub enum Screen {
     Person(u64),
     Modes(u64),
     Message(u64),
-    Preview,
+    Preview(u64),
     Leave(u64),
 }
 impl Screen {
@@ -43,7 +43,7 @@ impl Screen {
             Self::Person(_) => "Member",
             Self::Modes(_) => "Channel settings",
             Self::Message(_) => "Message",
-            Self::Preview => "Link preview",
+            Self::Preview(_) => "Link preview",
             Self::Leave(_) => "Leave conversation?",
             Self::None => "",
         }
@@ -225,14 +225,6 @@ impl Window {
                         .join(", "),
                 )
             }),
-            Screen::Settings => self.form.set(
-                "never",
-                items(&self.chat.preferences["neverPreview"])
-                    .iter()
-                    .map(string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
             _ => {}
         }
     }

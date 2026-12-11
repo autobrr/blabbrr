@@ -332,3 +332,29 @@ fn reading_another_room_keeps_the_current_conversation_open() {
     assert!(chat.channels.iter().any(|c| c.id == 3 && c.previews_shown));
     assert!(!chat.channel().unwrap().previews_shown);
 }
+
+#[test]
+fn a_preview_in_flight_respects_a_new_site_exclusion() {
+    let mut chat = connected();
+    let url = "https://example.invalid/photo";
+    chat.frame("preferences", json!({"revision":3,"linkPreviews":true}));
+    chat.request(8, Call::Preview(3, url.into()));
+    let id = chat.http("/preview?");
+    chat.frame(
+        "preferences",
+        json!({"revision":4,"linkPreviews":true,"neverPreview":["example.invalid"]}),
+    );
+    chat.response(id, json!({"link":url,"site":"example.invalid","kind":"image","picture":{"token":"test","width":600,"height":200}}));
+    assert!(
+        chat.effects.iter().any(|e| matches!(
+            e,
+            Effect::Result {
+                id: 8,
+                error: None,
+                value: Value::Null
+            }
+        )),
+        "{:?}",
+        chat.effects
+    );
+}

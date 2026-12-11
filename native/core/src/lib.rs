@@ -59,6 +59,7 @@ pub struct Channel {
     pub closed: bool,
     pub previews: String,
     pub previews_shown: bool,
+    pub preview_exception: bool,
     pub behind: bool,
     pub waiting: bool,
 }

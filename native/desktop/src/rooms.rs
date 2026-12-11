@@ -6,7 +6,7 @@ fn allowed(data: &Value, kind: &str) -> bool {
 
 impl Window {
     pub fn preview(&mut self, room: u64, url: &str, tx: &mut Tx) {
-        self.show(Screen::Preview, tx);
+        self.show(Screen::Preview(room), tx);
         self.form.set("url", url);
         let Some(c) = self.chat.channels.iter().find(|c| c.id == room) else {
             return;
@@ -388,11 +388,32 @@ impl Window {
             Screen::Person(room) => self.member(room),
             Screen::Modes(room) => self.modes(room),
             Screen::Message(id) => self.message_actions(id),
-            Screen::Preview => stack()
-                .child(heading(string(&f.data["title"])))
-                .child(hint(string(&f.data["description"])))
-                .child(hint(f.get("url")).selectable(true))
-                .child(link("open-url", "Open in browser", f.get("url"))),
+            Screen::Preview(room) => {
+                let mut body = stack()
+                    .child(heading(string(&f.data["title"])))
+                    .child(hint(string(&f.data["description"])))
+                    .child(hint(f.get("url")).selectable(true))
+                    .child(link("open-url", "Open in browser", f.get("url")));
+                if let Some(site) = f.data["site"].as_str() {
+                    let host = site.to_owned();
+                    body = body.child(
+                        action("hide-site", &format!("Never preview {site}")).on_press(
+                            move |s: &mut Window| {
+                                s.fetch(s.chat.preview_site(&host, true), Self::finish)
+                            },
+                        ),
+                    );
+                    if let Some(c) = self.chat.channels.iter().find(|c| c.id == room) {
+                        body = body.child(
+                            action("hide-here", &format!("Hide link previews in {}", c.name))
+                                .on_press(move |s: &mut Window| {
+                                    s.fetch(s.chat.hide_previews(room), Self::finish)
+                                }),
+                        );
+                    }
+                }
+                body
+            }
             Screen::Leave(room) => stack()
                 .child(nav("cancel", "Cancel", Screen::Room(room)))
                 .child(action("part", "Leave channel").on_press(

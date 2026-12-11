@@ -176,3 +176,12 @@ pub struct OptionButton {
     pub label: String,
     pub change: Value,
 }
+
+impl Chat {
+    pub fn preview_site(&self, site: &str, hide: bool) -> Call {
+        Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))
+    }
+    pub fn hide_previews(&self, room: u64) -> Call {
+        Call::Previews(room, self.query(json!({"kind":"hidePreviews","id":room})))
+    }
+}

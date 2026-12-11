@@ -63,3 +63,11 @@ export function shapeOf(preview: LinkPreview): Shape {
   }
   return { look: "thumb", width: 72, height: 72 }
 }
+
+export function previewException(buffer: Buffer) {
+  return buffer.previews !== undefined && buffer.kind !== "server" && !buffer.closed
+}
+
+export function hiddenSite(preferences: Preferences, preview: LinkPreview) {
+  return preferences.neverPreview.includes(preview.site)
+}

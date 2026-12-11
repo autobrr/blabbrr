@@ -6,7 +6,7 @@ import type { BufferId, LinkPreview as Preview, PreviewChoice } from "@/protocol
 
 import { ActionMenu, ActionMenuButton, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { choiceFor, previewsShown, shapeOf, withoutSite, withSite } from "@/core/presentation"
+import { hiddenSite, choiceFor, previewsShown, shapeOf, withoutSite, withSite } from "@/core/presentation"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
@@ -58,7 +58,7 @@ function Fetched({ buffer, link }: Props) {
     retry: false,
   })
   const preview = read.data
-  const hidden = useSessionState((state) => preview !== undefined && state.preferences.neverPreview.includes(preview.site))
+  const hidden = useSessionState((state) => preview !== undefined && hiddenSite(state.preferences, preview))
   if (preview === undefined || hidden) {
     return <div ref={spot} className="link-preview-spot" aria-hidden />
   }

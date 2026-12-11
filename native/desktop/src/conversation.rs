@@ -158,11 +158,11 @@ impl Window {
             spans.push(span);
             pos = end;
         }
-        text = text
-            .spans(spans)
-            .on_link(move |s: &mut Window, url, tx| s.preview(room, url, tx));
+        text = text.spans(spans).on_link(|_: &mut Window, url, tx| {
+            let _ = tx.open_url(url);
+        });
         content = content.child(text);
-        if let Some(card) = self.card(m) {
+        if let Some(card) = self.card(m, item) {
             content = content.child(card)
         }
 

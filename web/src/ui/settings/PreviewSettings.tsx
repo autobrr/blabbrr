@@ -1,21 +1,18 @@
 import { Eye, EyeOff, X } from "lucide-react"
 import { useId } from "react"
 
+import { previewException } from "@/core/presentation"
 import type { Buffer } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
 import { withoutSite } from "../previews"
-
-function chosenChats(buffers: readonly Buffer[]): readonly Buffer[] {
-  return buffers.filter((buffer) => buffer.previews !== undefined && buffer.kind !== "server" && !buffer.closed)
-}
 
 export function PreviewExceptions() {
   const session = useSession()
   const sites = useSessionState((state) => state.preferences.neverPreview)
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
-  const chosen = chosenChats(buffers)
+  const chosen = buffers.filter(previewException)
   const sitesId = useId()
   const chatsId = useId()
   const placeOf = (buffer: Buffer) => networks.find((network) => network.id === buffer.network)?.name ?? ""

@@ -13,7 +13,6 @@ impl Window {
         )
     }
     pub fn settings_view(&self, width: f32) -> El {
-        let f = &self.form;
         let mut body = stack();
         match self.screen {
             Screen::Themes => return self.themes(),
@@ -70,12 +69,7 @@ impl Window {
         match section {
             Section::Chat => {
                 body = self.preference_controls(body, section);
-                for c in self
-                    .chat
-                    .channels
-                    .iter()
-                    .filter(|c| !c.previews.is_empty() && c.kind != "server" && !c.closed)
-                {
+                for c in self.chat.channels.iter().filter(|c| c.preview_exception) {
                     let id = c.id;
                     body = body.child(group().child(hint(&c.name)).child(spacer()).child(
                         action(&format!("default-preview-{id}"), "Follow this setting").on_press(
@@ -85,23 +79,20 @@ impl Window {
                         ),
                     ));
                 }
-                body = body
-                    .child(f.field("never", "Never preview these sites", false))
-                    .child(
-                        action("save-sites", "Save exclusions").on_press(|s: &mut Window| {
-                            let sites: Vec<_> = s
-                                .form
-                                .get("never")
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|v| !v.is_empty())
-                                .collect();
-                            s.fetch(
-                                Call::Preferences(json!({"neverPreview":sites})),
-                                Self::preferences,
-                            )
-                        }),
-                    );
+                let sites = items(&self.chat.preferences["neverPreview"]);
+                if !sites.is_empty() {
+                    body = body.child(heading("Sites that stay plain"));
+                }
+                for site in sites.iter().filter_map(Value::as_str) {
+                    let host = site.to_owned();
+                    body = body.child(group().child(hint(site)).child(spacer()).child(
+                        action(&format!("restore-{site}"), "Preview again").on_press(
+                            move |s: &mut Window| {
+                                s.fetch(s.chat.preview_site(&host, false), Self::preferences)
+                            },
+                        ),
+                    ));
+                }
             }
             Section::Interface => {
                 let size = self.settings["size"].as_u64().unwrap_or(1) as usize % SIZES.len();

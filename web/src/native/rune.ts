@@ -1,11 +1,39 @@
+import {
+  actions,
+  behind,
+  choiceFor,
+  completeNick,
+  type Completion,
+  completionNames,
+  controlsFor,
+  type Docking,
+  hiddenSite,
+  insertMention,
+  inviteCommand,
+  inviteParts,
+  inviteSegments,
+  isCommand,
+  mentionAt,
+  partValue,
+  placesFor,
+  previewException,
+  previewsShown,
+  rankMentions,
+  type Reach,
+  recentSpeakers,
+  replyTarget,
+  shapeOf,
+  trackerChoices,
+  waiting,
+  withoutSite,
+  withSite,
+} from "@/core/presentation"
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import type { MemberList, Message, Preset, QuoteMode } from "@/protocol"
-import { controlsFor, behind, previewsShown, waiting, type Reach, inviteCommand, inviteParts, inviteSegments, partValue, trackerChoices, actions, placesFor, type Docking, completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 
 import type { DialogMethod } from "./calls"
-
 import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
 
@@ -111,6 +139,13 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
+      linkPreview: async (id, url) => {
+        const preview = await api.linkPreview(id, url)
+        const { preferences, buffers } = session.getState()
+        const room = buffers.find((buffer) => buffer.id === id)
+        if (!room || !previewsShown(preferences, room) || hiddenSite(preferences, preview)) return null
+        return { ...preview, shape: shapeOf(preview) }
+      },
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
@@ -235,7 +270,7 @@ export function drain() {
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
     networks: networks !== previous?.networks ? networks : undefined,
     channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
-      ...b, behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
+      ...b, previewException: previewException(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
     })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
@@ -260,6 +295,8 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "site"; site: string; hide: boolean }
+  | { kind: "hidePreviews"; id: number }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; nick: string; reach: Reach }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
@@ -276,7 +313,15 @@ function answer(request: QueryInput) {
   if (request.kind === "invite") {
     return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""
   }
-  const { active, timelines, buffers, networks } = session.getState()
+  const { active, timelines, buffers, networks, preferences } = session.getState()
+  if (request.kind === "site") {
+    const change = request.hide ? withSite : withoutSite
+    return { neverPreview: change(preferences.neverPreview, request.site) }
+  }
+  if (request.kind === "hidePreviews") {
+    const chat = buffers.find((entry) => entry.id === request.id)
+    return chat ? choiceFor(preferences, chat, false) ?? "" : ""
+  }
   const room = buffers.find((b) => b.id === active)
   if (request.kind === "jump") {
     const places = placesFor(buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
