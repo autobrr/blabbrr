@@ -5,7 +5,7 @@ import type { Preset } from "@/protocol"
 
 import { useMediaQuery } from "../kit"
 import { cn, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverAnchor, PopoverContent } from "../primitives"
-import { matchScore } from "./match"
+import { trackerChoices } from "@/core/presentation"
 
 type Props = {
   readonly trackers: readonly Preset[]
@@ -17,6 +17,7 @@ const label = "Your tracker"
 export function TrackerPicker({ trackers, onPick }: Props) {
   const fine = useMediaQuery("(hover: hover) and (pointer: fine)")
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
   const field = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const hintId = useId()
@@ -26,7 +27,7 @@ export function TrackerPicker({ trackers, onPick }: Props) {
   })
 
   return (
-    <Command loop filter={matchScore} label={label} className="grid h-auto gap-1.5 overflow-visible rounded-none bg-transparent p-4">
+    <Command loop shouldFilter={false} label={label} className="grid h-auto gap-1.5 overflow-visible rounded-none bg-transparent p-4">
       <p aria-hidden className="text-sm leading-none font-medium" onClick={() => input.current?.focus()}>
         {label}
       </p>
@@ -46,7 +47,8 @@ export function TrackerPicker({ trackers, onPick }: Props) {
               wrapperClassName="h-full min-w-0 flex-1 border-0"
               placeholder="Find your tracker"
               aria-describedby={hintId}
-              onValueChange={() => setOpen(true)}
+              value={query}
+              onValueChange={(text) => { setQuery(text); setOpen(true) }}
               onKeyDown={(event) => {
                 if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter")) {
                   event.preventDefault()
@@ -86,8 +88,8 @@ export function TrackerPicker({ trackers, onPick }: Props) {
         >
           <CommandList label={label} className="max-h-[min(20rem,var(--radix-popover-content-available-height))] p-1">
             <CommandEmpty>No tracker in the list has that name.</CommandEmpty>
-            {trackers.map((tracker) => (
-              <CommandItem key={tracker.id} value={tracker.id} keywords={[tracker.name, tracker.network]} onSelect={() => onPick(tracker)} className="pointer-coarse:min-h-11">
+            {trackerChoices(trackers, open, query).map(({ tracker }) => (
+              <CommandItem key={tracker.id} value={tracker.id} onSelect={() => onPick(tracker)} className="pointer-coarse:min-h-11">
                 <span className="truncate">{tracker.name}</span>
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">{tracker.network}</span>
               </CommandItem>

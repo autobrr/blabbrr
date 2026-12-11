@@ -81,7 +81,7 @@ pub fn link(key: &str, title: &str, url: &str) -> El {
 type Callback = fn(&mut Window, Value, &mut Tx);
 #[derive(Default)]
 pub struct Form {
-    fields: HashMap<String, TextEdit>,
+    pub(super) fields: HashMap<String, TextEdit>,
     pub data: Value,
     pub selected: usize,
     pub deferred: Option<u64>,
@@ -238,12 +238,20 @@ impl Window {
             self.screen,
             Screen::Search | Screen::Jump | Screen::Settings
         );
-        let w = if wide { 704.0f32 } else { 544. }.min(width - 28.);
+        let w = if self.screen == Screen::Jump {
+            576.0f32
+        } else if wide {
+            704.
+        } else {
+            544.
+        }
+        .min(width - 28.);
         let h = match self.screen {
             Screen::Leave(_) | Screen::Remove(_) => 238.,
             Screen::Password => 332.,
+            Screen::Jump => 504.,
             Screen::Message(_) => 360.,
-            Screen::Add if !self.form.on("reveal") && self.form.get("filter").is_empty() => 310.,
+            Screen::Add if !self.form.on("reveal") => 310.,
             _ => 672.0f32,
         }
         .min(height - 40.);
@@ -254,7 +262,7 @@ impl Window {
             .radius(9.)
             .border(1., edge())
             .role("dialog")
-            .on_key_preview(Window::key)
+            .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
             .label(self.screen.title())
             .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
             .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
@@ -275,7 +283,8 @@ impl Window {
                 .child(el().w_full().h(1.).fill(edge()));
         }
         let body = match self.screen {
-            Screen::Jump | Screen::Search => self.search_view(),
+            Screen::Jump => self.palette(width),
+            Screen::Search => self.search_view(),
             Screen::Settings | Screen::Themes | Screen::Words | Screen::Password => {
                 self.settings_view()
             }
@@ -383,24 +392,11 @@ impl Window {
             });
         }
     }
-    fn choices(&self) -> impl Iterator<Item = &blabbrr_core::Channel> {
-        let q = self.form.get("filter").to_lowercase();
-        self.chat
-            .channels
-            .iter()
-            .filter(move |c| !c.closed && c.name.to_lowercase().contains(&q))
-    }
-    fn results(&self) -> Vec<(u64, Option<u64>)> {
-        if self.screen == Screen::Jump {
-            return self.choices().map(|c| (c.id, None)).collect();
-        }
-        items(&self.form.data["hits"])
-            .iter()
-            .filter_map(|v| Some((v["buffer"].as_u64()?, Some(v["id"].as_u64()?))))
-            .collect()
-    }
     pub fn search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let results = self.results();
+        let results = items(&self.form.data["hits"])
+            .iter()
+            .filter_map(|v| Some((v["buffer"].as_u64()?, v["id"].as_u64()?)))
+            .collect::<Vec<_>>();
         match ev.key {
             Key::Tab if self.screen == Screen::Search => {
                 let active = if self.form.on("scope") {
@@ -416,19 +412,12 @@ impl Window {
                 let n = results.len();
                 self.form.selected =
                     (self.form.selected + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
-                let (room, id) = results[self.form.selected];
-                tx.scroll_into_view(
-                    id.map_or_else(|| format!("goto-{room}"), |id| format!("hit-{id}")),
-                );
+                tx.scroll_into_view(format!("hit-{}", results[self.form.selected].1));
             }
             Key::Enter => {
                 if let Some(&(room, id)) = results.get(self.form.selected) {
-                    if let Some(id) = id {
-                        self.jump(room, id, tx)
-                    } else {
-                        self.open(room, tx)
-                    }
-                } else if self.screen == Screen::Search {
+                    self.jump(room, id, tx)
+                } else {
                     self.search(false)
                 }
             }
@@ -444,7 +433,7 @@ impl Window {
                 if self.screen == Screen::Search {
                     "Search history"
                 } else {
-                    "Jump to"
+                    "Jump to a channel, or type what to do"
                 },
                 false,
             )
@@ -522,32 +511,7 @@ impl Window {
     fn search_view(&self) -> El {
         let f = &self.form;
         let mut list = col().w_full().gap(2.);
-        if self.screen == Screen::Jump {
-            for (i, c) in self.choices().enumerate() {
-                let id = c.id;
-                let network = self
-                    .chat
-                    .networks
-                    .iter()
-                    .find(|n| n.id == c.network)
-                    .map_or("", |n| &n.name);
-                list = list.child(
-                    group()
-                        .key(format!("goto-{id}"))
-                        .h(38.)
-                        .px(10.)
-                        .radius(7.)
-                        .fill(if f.selected == i { tint() } else { bg() })
-                        .hover(hover())
-                        .cursor(Cursor::Pointer)
-                        .child(label(&c.name, 15., 550., foreground()))
-                        .child(spacer())
-                        .child(hint(network))
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx)),
-                );
-            }
-            return list;
-        }
+
         if f.data.is_object() && items(&f.data["hits"]).is_empty() {
             list = list.child(hint("No matches"))
         } else if !f.data.is_object() {

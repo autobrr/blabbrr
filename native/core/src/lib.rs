@@ -1,6 +1,6 @@
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
-pub use presentation::Edit;
+pub use presentation::{Choice, Destination, Edit};
 mod transport;
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};

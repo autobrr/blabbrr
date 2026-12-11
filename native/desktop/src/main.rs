@@ -14,6 +14,7 @@ mod conversation;
 mod drawer;
 mod media;
 mod networks;
+mod palette;
 mod rooms;
 mod settings;
 mod theme;
@@ -495,6 +496,11 @@ fn composer(s: &Window) -> El {
     )
 }
 
+const WIDE: f32 = 832.;
+fn can_dock(width: f32, channels: bool) -> bool {
+    width >= 1088. || (!channels && width >= WIDE)
+}
+
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     theme::use_theme(&s.settings);
     if !s.connected {
@@ -503,11 +509,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let width = cx.window_size().0;
     let drawer = s.screen != Screen::None;
     let channels = s.settings["hideChannels"] != true;
-    let can_dock = width >= 1088. || (!channels && width >= 832.);
+    let can_dock = can_dock(width, channels);
     let people = can_dock
         && s.settings["hidePeople"] != true
         && s.chat.channel().is_some_and(|c| c.kind == "channel");
-    let compact = width < 832.;
+    let compact = width < WIDE;
     let mut main = col()
         .h_full()
         .min_w(0.0)
@@ -535,7 +541,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .fill(bg())
-        .on_key_preview(Window::key)
+        .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
         .on_window_focus(|s: &mut Window, focused, _: &mut Tx| {
             s.focused = focused;
             s.read()

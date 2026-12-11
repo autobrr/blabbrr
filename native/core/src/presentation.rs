@@ -55,3 +55,46 @@ impl Chat {
         self.query(json!({"kind":"reply","direction":if up{-1}else{1},"current":current}))
     }
 }
+
+include!(concat!(env!("OUT_DIR"), "/destinations.rs"));
+
+#[derive(Deserialize, Clone)]
+pub struct Choice {
+    pub target: Destination,
+    pub room: Option<u64>,
+    pub key: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub shortcut: Option<String>,
+    #[serde(default)]
+    pub badge: u64,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+impl Chat {
+    pub fn choices(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Vec<Choice> {
+        let docking =
+            docking.map(|(channels, people)| json!({"channels":channels,"people":people}));
+        self.query(json!({"kind":"jump","query":query,"docking":docking}))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Part {
+    pub token: String,
+    pub label: String,
+    pub secret: bool,
+}
+
+impl Chat {
+    pub fn trackers(&self, list: &Value, open: bool, query: &str) -> Vec<usize> {
+        self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))
+    }
+    pub fn parts(&self, fill: &Value) -> Vec<Part> {
+        self.query(json!({"kind":"parts","fill":fill}))
+    }
+    pub fn invite(&self, field: &Value, nick: &str, typed: Value) -> String {
+        self.query(json!({"kind":"invite","template":field["default"].as_str().unwrap_or_default(),"fill":field["fill"],"typed":typed,"nick":nick}))
+    }
+}

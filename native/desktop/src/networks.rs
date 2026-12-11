@@ -305,59 +305,108 @@ impl Window {
         }
         f.data = preset;
     }
+    fn trackers(&self) -> Vec<usize> {
+        self.chat.trackers(
+            &self.form.data["presets"],
+            self.form.on("reveal"),
+            self.form.get("filter"),
+        )
+    }
+    pub fn tracker_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let open = self.form.on("reveal");
+        match ev.key {
+            Key::Escape if open => self.form.set("reveal", ""),
+            Key::Up | Key::Down | Key::Enter if !open => self.form.set("reveal", "yes"),
+            Key::Up | Key::Down | Key::Enter => {
+                let indices = self.trackers();
+                let n = indices.len();
+                if n == 0 {
+                    return true;
+                }
+                if ev.key == Key::Enter {
+                    if let Some(i) = indices.get(self.form.selected) {
+                        self.choose(self.form.data["presets"][*i].clone(), tx)
+                    }
+                } else {
+                    self.form.selected =
+                        (self.form.selected + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
+                    tx.scroll_into_view(format!("preset-{}", self.form.selected + 1));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
     fn add_network(&self) -> El {
         let f = &self.form;
-        let filter = f.get("filter").trim().to_lowercase();
-        let mut body =
-            stack()
-                .child(hint("Your tracker"))
-                .child(f.input("filter", "Find a tracker", false));
+        let open = f.on("reveal");
+        let mut body = stack().child(heading("Your tracker")).child(
+            group()
+                .child(
+                    f.input("filter", "Find your tracker", false)
+                        .grow(1.)
+                        .min_w(0.)
+                        .on_input_change(|s: &mut Window, _: &mut Tx| {
+                            s.form.selected = 0;
+                            s.form.set("reveal", "yes");
+                        })
+                        .on_press(|s: &mut Window| s.form.set("reveal", "yes")),
+                )
+                .child(
+                    chrome::button(
+                        "reveal",
+                        if open {
+                            "Hide the list"
+                        } else {
+                            "Show the list"
+                        },
+                        &chrome::DOWN,
+                    )
+                    .on_press(|s: &mut Window, tx: &mut Tx| {
+                        s.form.flip("reveal");
+                        s.form.selected = 0;
+                        tx.focus("filter", false)
+                    }),
+                ),
+        );
         if !f.data.is_object() {
             return body;
         }
-        let custom = f.data["custom"].clone();
-        if filter.is_empty() {
-            body = body
-                .child(
-                    action("custom", "Add another network")
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.choose(custom.clone(), tx)),
-                )
-                .child(nav("soju", "Import from soju", Screen::Soju));
-        }
-        if filter.is_empty() {
-            body = body.child(f.toggle("reveal", "Show all networks"))
-        }
-        if !filter.is_empty() || f.on("reveal") {
-            let mut count = 0;
-            for preset in items(&f.data["presets"]) {
-                if !["name", "network", "id", "address"]
-                    .iter()
-                    .any(|k| string(&preset[*k]).to_lowercase().contains(&filter))
-                {
-                    continue;
-                }
-                count += 1;
-                let p = preset.clone();
-                body = body.child(
+        if open {
+            let indices = self.trackers();
+            let mut list = col()
+                .key("presets")
+                .w_full()
+                .max_h(320.)
+                .scroll(ScrollSpec::default());
+            if indices.is_empty() {
+                list = list.child(hint("No tracker in the list has that name."))
+            }
+            for (i, index) in indices.into_iter().enumerate() {
+                let p = f.data["presets"][index].clone();
+                list = list.child(
                     group()
                         .h(32.)
                         .px(8.)
                         .radius(5.)
-                        .fill(if count == 1 { tint() } else { panel() })
+                        .fill(if i == f.selected { tint() } else { panel() })
                         .hover(hover())
                         .cursor(Cursor::Pointer)
-                        .key(format!("preset-{count}"))
+                        .key(format!("preset-{}", i + 1))
                         .child(label(string(&p["name"]), 14., 400., foreground()))
                         .child(spacer())
                         .child(hint(string(&p["network"])))
                         .on_press(move |s: &mut Window, tx: &mut Tx| s.choose(p.clone(), tx)),
-                )
+                );
             }
-            if count == 0 {
-                body = body.child(hint("No matches"))
-            }
+            body = body.child(list);
         }
-        body
+        let custom = f.data["custom"].clone();
+        body.child(
+            action("custom", "Add another network")
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.choose(custom.clone(), tx)),
+        )
+        .child(nav("soju", "Import from soju", Screen::Soju))
     }
     fn create(&mut self) {
         let f = &self.form;
@@ -370,22 +419,14 @@ impl Window {
             let fill = items(&field["fill"]);
             let mut value = f.get(&format!("field-{name}")).to_owned();
             if !fill.is_empty() && value.is_empty() {
-                let mut words = vec![];
-                for part in string(&field["default"]).split_whitespace() {
-                    let mut word = part;
-                    if fill.iter().any(|v| v == part) {
-                        word = f.get(&format!("token-{part}"));
-                        if word.is_empty() && matches!(part, "USERNAME" | "SITEUSERNAME") {
-                            word = f.get("field-nick")
-                        }
-                        if word.is_empty() {
-                            words.clear();
-                            break;
-                        }
+                let mut typed = json!({});
+                for token in fill.iter().map(string) {
+                    let key = format!("token-{token}");
+                    if f.fields.contains_key(&key) {
+                        typed[token] = json!(f.get(&key))
                     }
-                    words.push(word);
                 }
-                value = words.join(" ");
+                value = self.chat.invite(field, f.get("field-nick"), typed);
             }
             if value.is_empty() && field["required"] == true {
                 self.form.error = format!("{} is required", string(&field["label"]));
@@ -419,13 +460,15 @@ impl Window {
                 continue;
             }
             let fill = items(&field["fill"]);
-            for token in fill.iter().map(string) {
-                if tokens.insert(token) {
-                    body = body.child(f.field(
-                        &format!("token-{token}"),
-                        token,
-                        !matches!(token, "USERNAME" | "SITEUSERNAME"),
-                    ))
+            if !fill.is_empty() {
+                for part in self.chat.parts(&field["fill"]) {
+                    if tokens.insert(part.token.clone()) {
+                        body = body.child(f.field(
+                            &format!("token-{}", part.token),
+                            &part.label,
+                            part.secret,
+                        ))
+                    }
                 }
             }
             let title = string(&field["label"]);

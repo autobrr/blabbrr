@@ -30,3 +30,7 @@ await writeFile(resolve(process.argv[2], "../calls.rs"), [
   'json!({"op":"call","id":id,"method":method,"args":args})',
   "} }",
 ].join("\n"))
+
+const { destinations } = await import("../src/core/presentation/commands.ts")
+await writeFile(resolve(process.argv[2], "../destinations.rs"),
+  "#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] pub enum Destination {" + destinations.join(",") + "}")

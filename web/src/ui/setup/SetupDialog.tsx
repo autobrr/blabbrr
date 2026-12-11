@@ -6,7 +6,7 @@ import type { Preset } from "@/protocol"
 
 import { Panel, SecretInput, SheetForm, TextInput, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
-import { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue } from "./invite"
+import { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue } from "@/core/presentation"
 import { SojuImport } from "./SojuImport"
 import { TrackerPicker } from "./TrackerPicker"
 

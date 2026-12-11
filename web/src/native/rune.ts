@@ -1,8 +1,8 @@
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { MemberList, Message, QuoteMode } from "@/protocol"
-import { completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import type { MemberList, Message, Preset, QuoteMode } from "@/protocol"
+import { inviteCommand, inviteParts, inviteSegments, partValue, trackerChoices, actions, placesFor, type Docking, completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 
 import type { DialogMethod } from "./calls"
 
@@ -247,13 +247,29 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
+  | { kind: "parts"; fill: string[] }
+  | { kind: "invite"; fill: string[]; template: string; typed: Record<string, string>; nick: string }
+  | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "mentions"; text: string; caret: number }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "trackers") return trackerChoices(request.trackers, request.open, request.query).map(({ index }) => index)
+  if (request.kind === "parts") return inviteParts(request.fill)
+  if (request.kind === "invite") {
+    return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""
+  }
   const { active, timelines, buffers, networks } = session.getState()
   const room = buffers.find((b) => b.id === active)
+  if (request.kind === "jump") {
+    const places = placesFor(buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
+      key: "goto-" + String(buffer.id), target: "Room", room: buffer.id, title, detail: network, muted: buffer.muted,
+      badge: buffer.muted ? 0 : buffer.mentions || buffer.unread,
+    }))
+    return [...places, ...actions(request.query, room?.kind === "channel" && !room.closed, request.docking)]
+  }
   if (!room) return null
   const speakers = recentSpeakers(timelines.get(room.id) ?? null)
   const members = roster?.room === room.id ? roster.list.members : undefined

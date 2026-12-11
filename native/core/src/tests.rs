@@ -258,3 +258,31 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
     assert_eq!(mention.text, "🦀 bitowl ok");
     assert_eq!(mention.before, "🦀 bitowl ");
 }
+
+#[test]
+fn jump_offers_matching_actions_and_excludes_the_current_room() {
+    let chat = connected();
+    let all = chat.choices("", Some((true, None)));
+    assert!(all.iter().any(|c| c.target == Destination::Add));
+    assert!(all.iter().any(|c| c.target == Destination::Channels));
+    assert!(!all.iter().any(|c| c.room == Some(3)
+        || c.target == Destination::People
+        || c.target == Destination::Modes));
+    let matches = chat.choices("dark", None);
+    assert_eq!(matches[0].target, Destination::Themes);
+    assert_eq!(matches[1].target, Destination::SearchFor);
+}
+
+#[test]
+fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
+    let chat = connected();
+    let list = json!([{"id":"pine","name":"Pîne Forest","network":"West Shore"},{"id":"hill","name":"Hill","network":"West Shore"}]);
+    assert!(chat.trackers(&list, false, "").is_empty());
+    assert_eq!(chat.trackers(&list, true, "pine sho"), [0]);
+    let field = json!({"default":"invite  USERNAME KEY","fill":["USERNAME","KEY"]});
+    assert_eq!(
+        chat.invite(&field, "fox", json!({"KEY":"demo"})),
+        "invite  fox demo"
+    );
+    assert!(chat.invite(&field, "fox", json!({})).is_empty());
+}

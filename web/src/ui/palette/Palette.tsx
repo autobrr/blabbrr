@@ -19,9 +19,10 @@ import {
 } from "lucide-react"
 import { useState } from "react"
 
+import { actions, placesFor, type Action } from "@/core/presentation"
 import type { Buffer, BufferId } from "@/protocol"
 
-import { keys, Panel, placeName, useSession, useSessionState } from "../kit"
+import { keys, Panel, useSession, useSessionState } from "../kit"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "../primitives"
 
 type Props = {
@@ -55,11 +56,10 @@ export function Palette({ open, onClose, ...actions }: Props) {
   )
 }
 
-function urgency(buffer: Buffer): number {
-  if (buffer.muted) {
-    return 0
-  }
-  return buffer.mentions > 0 ? 2 : buffer.unread > 0 ? 1 : 0
+const icons: Record<string, typeof Hash> = {
+  search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
+  appearance: PaletteIcon, settings: Settings, notifications: Bell, status: MessagesSquare,
+  size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, channels: PanelLeft, people: Users,
 }
 
 function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
@@ -69,16 +69,27 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
   const active = useSessionState((state) => state.active)
   const [query, setQuery] = useState("")
 
-  const networkNames = new Map(networks.map((network) => [network.id, network.name]))
-  const places = buffers
-    .filter((buffer) => buffer.id !== active && !buffer.closed)
-    .map((buffer) => ({ buffer, network: networkNames.get(buffer.network) ?? "", value: `${buffer.name} ${networkNames.get(buffer.network) ?? ""} ${buffer.id}` }))
-    .sort((a, b) => urgency(b.buffer) - urgency(a.buffer))
-  const byValue = new Map(places.map((place) => [place.value.toLowerCase(), place.buffer.id]))
-  const wanted = query.trim()
+  const places = placesFor(buffers, networks, active, query)
+  const byValue = new Map(places.map((place) => [place.value, place.buffer.id]))
+  const choices = actions(query, onChannelSettings !== null, docking)
+  const select = {
+    SearchFor: () => onSearch(query.trim()),
+    Search: () => onSearch(""),
+    Mentions: onMentions,
+    Modes: () => onChannelSettings?.(),
+    Add: onAddNetwork,
+    Themes: onAppearance,
+    Settings: () => onSettings(null),
+    Notifications: () => onSettings("notifications"),
+    Chat: () => onSettings("chat"),
+    Interface: () => onSettings("interface"),
+    Channels: () => { docking?.toggle("channels"); onClose() },
+    People: () => { docking?.toggle("people"); onClose() },
+  } satisfies Record<Action["target"], () => void>
 
   return (
     <Command
+      shouldFilter={false}
       loop
       className="rounded-none bg-transparent"
       onValueChange={(value) => {
@@ -93,12 +104,12 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
         <CommandEmpty>Nothing here has that name.</CommandEmpty>
         {places.length > 0 && (
           <CommandGroup heading="Go to">
-            {places.map(({ buffer, network, value }) => {
+            {places.map(({ buffer, network, title, value }) => {
               const Icon = kindIcons[buffer.kind]
               return (
                 <CommandItem key={buffer.id} value={value} onSelect={() => onPick(buffer.id)}>
                   <Icon aria-hidden />
-                  <span className="truncate">{placeName(buffer, networks)}</span>
+                  <span className="truncate">{title}</span>
                   <span className="truncate text-xs text-muted-foreground">{network}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2 text-xs">
                     {buffer.muted && <BellOff aria-label="Muted" />}
@@ -111,88 +122,16 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
           </CommandGroup>
         )}
         <CommandGroup heading="Do">
-          {wanted !== "" && (
-            <CommandItem forceMount value={`search history for ${wanted}`} onSelect={() => onSearch(wanted)}>
-              <Search aria-hidden />
-              <span className="truncate">Search history for "{wanted}"</span>
-            </CommandItem>
-          )}
-          <CommandItem value="search history" onSelect={() => onSearch("")}>
-            <Search aria-hidden />
-            Search history
-            <CommandShortcut>{keys("F")}</CommandShortcut>
-          </CommandItem>
-          <CommandItem value="mentions of you" onSelect={onMentions}>
-            <AtSign aria-hidden />
-            Show mentions of you
-          </CommandItem>
-          {onChannelSettings !== null && (
-            <CommandItem value="channel settings modes topic key limit bans quiets invite only moderated" onSelect={onChannelSettings}>
-              <SlidersHorizontal aria-hidden />
-              Channel settings
-            </CommandItem>
-          )}
-          <CommandItem value="add a network tracker" onSelect={onAddNetwork}>
-            <Plus aria-hidden />
-            Add a network
-          </CommandItem>
-          <CommandItem value="appearance theme colours light dark" onSelect={onAppearance}>
-            <PaletteIcon aria-hidden />
-            Change the theme
-          </CommandItem>
-          <CommandItem value="settings preferences options" onSelect={() => onSettings(null)}>
-            <Settings aria-hidden />
-            Settings
-            <CommandShortcut>{keys(",")}</CommandShortcut>
-          </CommandItem>
-          <CommandItem value="notifications what pings you words highlights phone push alerts" onSelect={() => onSettings("notifications")}>
-            <Bell aria-hidden />
-            Notifications and what pings you
-          </CommandItem>
-          <CommandItem value="joins leaves quits status messages hide" onSelect={() => onSettings("chat")}>
-            <MessagesSquare aria-hidden />
-            Show or hide joins and leaves
-          </CommandItem>
-          <CommandItem value="text size font bigger smaller larger zoom" onSelect={() => onSettings("interface")}>
-            <ALargeSmall aria-hidden />
-            Change the text size
-          </CommandItem>
-          <CommandItem value="muted networks gather end hide group" onSelect={() => onSettings("interface")}>
-            <BellOff aria-hidden />
-            Choose where muted networks go
-          </CommandItem>
-          <CommandItem value="network name click collapse fold server messages" onSelect={() => onSettings("interface")}>
-            <MousePointerClick aria-hidden />
-            Choose what clicking a network’s name does
-          </CommandItem>
-          <CommandItem value="network icons favicons website logos names only" onSelect={() => onSettings("interface")}>
-            <ImageIcon aria-hidden />
-            Show or hide network icons
-          </CommandItem>
-          {docking !== null && (
-            <CommandItem
-              value={`${docking.channels ? "hide" : "show"} the channel list sidebar networks panel`}
-              onSelect={() => {
-                docking.toggle("channels")
-                onClose()
-              }}
-            >
-              <PanelLeft aria-hidden />
-              {docking.channels ? "Hide the channel list" : "Show the channel list"}
-            </CommandItem>
-          )}
-          {docking !== null && docking.people !== null && (
-            <CommandItem
-              value={`${docking.people ? "hide" : "show"} the people list members nicks users panel`}
-              onSelect={() => {
-                docking.toggle("people")
-                onClose()
-              }}
-            >
-              <Users aria-hidden />
-              {docking.people ? "Hide the people list" : "Show the people list"}
-            </CommandItem>
-          )}
+          {choices.map(({ key, target, title, shortcut }) => {
+            const Icon = icons[key] ?? Settings
+            return (
+              <CommandItem key={key} value={key} onSelect={select[target]}>
+                <Icon aria-hidden />
+                <span className="truncate">{title}</span>
+                {shortcut && <CommandShortcut>{keys(shortcut)}</CommandShortcut>}
+              </CommandItem>
+            )
+          })}
         </CommandGroup>
       </CommandList>
     </Command>

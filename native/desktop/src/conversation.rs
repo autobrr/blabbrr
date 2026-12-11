@@ -274,8 +274,14 @@ impl Window {
         }
         body
     }
-    pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if matches!(self.screen, Screen::Jump | Screen::Search) && self.search_key(ev, tx) {
+    pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
+        if self.screen == Screen::Add && self.tracker_key(ev, tx) {
+            return true;
+        }
+        if self.screen == Screen::Jump && self.palette_key(ev, tx, width) {
+            return true;
+        }
+        if self.screen == Screen::Search && self.search_key(ev, tx) {
             return true;
         }
         if self.screen == Screen::None

@@ -175,12 +175,24 @@ fn settled(rt: &mut Runtime<Window>) {
 }
 
 fn inspect_client(rt: &mut Runtime<Window>) {
-    click(rt, "add-network");
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Jump);
+    click(rt, "filter");
+    rt.key(Key::Text("tracker".into()).into());
+    rt.frame(0.016);
+    assert!(rt.find("add").is_some());
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
     settled(rt);
     assert_eq!(rt.state.screen, Screen::Add);
     assert!(rt.find("preset-1").is_none());
     click(rt, "reveal");
     assert!(rt.find("preset-1").is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Add);
+    assert!(rt.find("preset-1").is_none());
     click(rt, "custom");
     assert_eq!(rt.state.screen, Screen::Setup);
     assert!(rt.find("field-nick").is_some());

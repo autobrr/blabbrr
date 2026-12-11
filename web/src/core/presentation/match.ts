@@ -36,3 +36,10 @@ export function matchScore(value: string, search: string, keywords: readonly str
   }
   return best
 }
+
+export function trackerChoices<T extends { id: string; name: string; network: string }>(trackers: readonly T[], open: boolean, query: string) {
+  if (!open) return []
+  return trackers.map((tracker, index) => ({ tracker, index, score: matchScore(tracker.id, query, [tracker.name, tracker.network]) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+}
