@@ -23,8 +23,7 @@ type Props = {
   readonly onEdit: (pending: Pending) => void
 }
 
-const { followSlackPx, flashMs } = layout
-const targetOffsetRatio = 0.3
+const { followSlackPx, flashMs, targetOffsetRatio } = layout
 
 export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()

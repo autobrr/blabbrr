@@ -41,6 +41,8 @@ struct Window {
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<u64>, String)>,
     away: bool,
+    anchors: HashMap<u64, (String, f32)>,
+    timeline_height: f32,
 
     focused: bool,
     form: Form,
@@ -143,12 +145,22 @@ impl Window {
             && let Some(id) = self.chat.target.take()
             && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
         {
-            tx.scroll_center_in_instant("timeline", format!("msg-{}", m.id));
+            tx.scroll_key_to(
+                format!("msg-{}", m.id),
+                self.timeline_height * layout::TARGETOFFSETRATIO,
+            );
             self.away = true;
         }
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
         if let Some(previous) = previous {
+            if self.away {
+                tx.read_anchor("messages", move |s: &mut Window, anchor, _| {
+                    if let Some(anchor) = anchor {
+                        s.anchors.insert(previous, anchor);
+                    }
+                });
+            }
             self.drafts.insert(
                 previous,
                 (
@@ -177,8 +189,16 @@ impl Window {
         self.members = Value::Null;
         self.roster = None;
         self.roster();
+        let anchor = self.chat.active.and_then(|id| self.anchors.remove(&id));
         if self.chat.target.is_none() {
-            tx.scroll_to_bottom_instant("timeline");
+            if !self.chat.following
+                && let Some((key, offset)) = anchor
+            {
+                tx.scroll_key_to(key, offset);
+                self.away = true;
+            } else {
+                tx.scroll_to_bottom_instant("timeline");
+            }
         }
     }
     fn open(&mut self, id: u64, tx: &mut Tx) {
@@ -402,6 +422,7 @@ fn timeline(s: &Window, compact: bool) -> El {
         });
     col()
         .key("timeline")
+        .on_layout(|s: &mut Window, rect| s.timeline_height = rect[3])
         .grow(1.0)
         .min_h(0.0)
         .w_full()

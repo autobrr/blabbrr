@@ -12,6 +12,7 @@ export const layout = {
   followSlackPx: 48,
   searchDelayMs: 90,
   flashMs: 1800,
+  targetOffsetRatio: 0.3,
 } as const
 
 export const columns = {

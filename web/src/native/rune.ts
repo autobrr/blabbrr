@@ -309,6 +309,7 @@ export function drain() {
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
       historyFailed: timeline?.status === "failed" || !!timeline?.failed.older || !!timeline?.failed.newer,
       hasNewer: timeline?.edge.kind === "detached",
+      following: timeline?.following ?? true,
       unseen: timeline?.unseen.count ?? 0,
     } : undefined,
   })

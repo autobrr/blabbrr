@@ -158,6 +158,7 @@ pub struct View {
     pub loading: bool,
     pub history_failed: bool,
     pub has_newer: bool,
+    pub following: bool,
     pub unseen: usize,
 }
 
@@ -392,6 +393,9 @@ impl Chat {
         let preferences = update.preferences.is_some();
         let media = preferences || update.channels.is_some() || update.networks.is_some();
         if let Some(view) = update.view {
+            if self.active != view.active {
+                self.target = None;
+            }
             self.view = view;
         }
         if let Some(networks) = update.networks {
