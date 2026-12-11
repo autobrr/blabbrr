@@ -313,7 +313,10 @@ fn member_actions_respect_standing_identity_and_available_masks() {
             .iter()
             .any(|v| v.kind == "quiet" || v.kind == "deop")
     );
-    assert_eq!(chat.people("OW")[0].members[0].nick, "bitowl");
+    let filtered = chat.people("OW");
+    assert_eq!(filtered.summary, "1 of 3 people");
+    assert_eq!(filtered.rows[1].key, "member-bitowl");
+    assert_eq!(chat.people("").rows.len(), 6);
 }
 
 #[test]

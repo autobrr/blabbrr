@@ -1,13 +1,18 @@
 import { maskFor, movesFor, type Reach } from "@/core/presentation"
-import { roleMark, rosterView, sameNick } from "@/core/roster"
+import { fine, roleMark, rosterView, rowsOf, sameNick, summaryOf } from "@/core/roster"
 import type { MemberList } from "@/protocol"
 
 export function people(list: MemberList, me: string, filter: string) {
-  const indices = new Map(list.members.map((member, i) => [member, i]))
-  return rosterView(list.members, filter).groups.map(({ members, title, role }) => ({
-    title, role, symbol: roleMark(role ?? undefined)?.symbol ?? "",
-    members: members.map((m) => ({ nick: m.nick, index: indices.get(m), mine: sameNick(m.nick, me) })),
-  }))
+  const view = rosterView(list.members, filter)
+  const rows = rowsOf(view).map((row) => {
+    if (row.kind === "heading") return { ...row, height: fine.heading }
+    const { nick, role } = row.member
+    return {
+      key: row.key, kind: row.kind, height: fine.member, nick, role,
+      symbol: roleMark(role)?.symbol ?? "", mine: sameNick(nick, me),
+    }
+  })
+  return { rows, summary: summaryOf(view) }
 }
 
 export function moderation(list: MemberList, me: string, nick: string, reach: Reach) {

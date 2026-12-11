@@ -5,7 +5,7 @@ pub mod layout {
 }
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
-pub use presentation::{Choice, Destination, Edit};
+pub use presentation::{Choice, Destination, Edit, MemberContent, MemberRow};
 mod transport;
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
@@ -187,6 +187,8 @@ pub struct Piece {
 
 #[derive(Deserialize)]
 struct Update {
+    #[serde(rename = "rosterChanged")]
+    roster_changed: bool,
     rows: Option<Vec<Row>>,
     running: bool,
     completed: Option<Command>,
@@ -274,6 +276,7 @@ pub struct Chat {
     pub notice: String,
     pub target: Option<u64>,
     row_version: u64,
+    people_cache: std::cell::RefCell<presentation::PeopleCache>,
     #[cfg(test)]
     effects: Vec<Effect>,
 }
@@ -378,6 +381,9 @@ impl Chat {
             }
         };
         self.running = update.running;
+        if update.roster_changed {
+            self.people_cache.take();
+        }
         let preferences = update.preferences.is_some();
         let media = preferences || update.channels.is_some() || update.networks.is_some();
         if let Some(view) = update.view {

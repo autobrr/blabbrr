@@ -31,58 +31,72 @@ impl Window {
             .child(self.people_rows(room, self.form.get("filter")))
     }
     pub fn people_rows(&self, room: u64, filter: &str) -> El {
-        let filter = filter.to_lowercase();
-        let people = items(&self.members["members"]);
-        let mut body = col()
-            .w_full()
-            .child(hint(format!("{} people here", people.len())));
         if self.members.is_null() {
-            return body.child(action("reload", "Refresh").on_press(Window::roster));
+            return if self.roster.is_some() {
+                col()
+            } else {
+                col().child(action("reload", "Try again").on_press(Window::roster))
+            };
         }
-        for section in self.chat.people(&filter) {
-            let role = section.role.as_deref().unwrap_or_default();
-            let symbol = &section.symbol;
-            let title = section.title;
-            let members = section.members;
-            body = body.child(
-                group()
-                    .h(42.)
-                    .pt(8.)
-                    .child(label(title, 13., 650., dim()))
-                    .child(hint(members.len().to_string())),
-            );
-            for member in members {
-                let i = member.index;
-                let nick = member.nick;
-                let mut item = group()
-                    .key(format!("member-{i}"))
-                    .h(40.)
-                    .gap(5.)
-                    .radius(6.)
-                    .hover(hover())
-                    .cursor(Cursor::Pointer);
+        let people = self.chat.people(filter);
+        let keys = people.clone();
+        let mut body = col().w_full().child(hint(&people.summary));
+        if people.rows.is_empty() {
+            return body.child(hint(if filter.trim().is_empty() {
+                format!(
+                    "blabbrr is not in {} right now, so nobody is listed.",
+                    self.chat.channel().map_or("", |c| &c.name)
+                )
+            } else {
+                format!("Nobody here has “{}” in their name.", filter.trim())
+            }));
+        }
+        body = body.child(
+            col()
+                .w_full()
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    people.rows.len(),
+                    40.,
+                    move |_: &Window, i| keys.rows[i].key.clone().into(),
+                    move |_: &Window, i| Self::member_row(room, &people.rows[i]),
+                ),
+        );
+        body
+    }
+    fn member_row(room: u64, row: &blabbrr_core::MemberRow) -> El {
+        use blabbrr_core::MemberContent;
+        let line = group().h(row.height);
+        match &row.content {
+            MemberContent::Heading { title, count } => line
+                .pt(8.)
+                .child(label(title, 13., 650., dim()))
+                .child(hint(count.to_string())),
+            MemberContent::Member {
+                nick,
+                symbol,
+                role,
+                mine,
+            } => {
+                let mut item = line.gap(5.).radius(6.);
                 if !symbol.is_empty() {
-                    item = item.child(label(
-                        symbol,
-                        16.,
-                        600.,
-                        if matches!(role, "owner" | "op" | "admin") {
-                            blue()
-                        } else {
-                            dim()
-                        },
-                    ))
+                    let color = if matches!(role.as_deref(), Some("owner" | "op" | "admin")) {
+                        blue()
+                    } else {
+                        dim()
+                    };
+                    item = item.child(label(symbol, 16., 600., color));
                 }
-                item = item.child(label(&nick, 16., 650., nick_color(&nick)).truncate());
-                if member.mine {
-                    item = item.child(spacer()).child(hint("you"))
+                item = item.child(label(nick, 16., 650., nick_color(nick)).truncate());
+                if *mine {
+                    return item.child(spacer()).child(hint("you"));
                 }
-                body = body.child(
-                    item.on_press(move |s: &mut Window, tx: &mut Tx| s.person(room, &nick, tx)),
-                );
+                let nick = nick.clone();
+                item.hover(hover())
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.person(room, &nick, tx))
             }
         }
-        body
     }
     fn member(&self, room: u64) -> El {
         let f = &self.form;

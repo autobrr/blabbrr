@@ -184,7 +184,7 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
                 .on_press(|s: &mut Window| s.chat.retry_history()),
         )
     }
-    if c.kind == "channel" {
+    if c.kind == "channel" && !c.closed {
         let count = items(&s.members["members"]).len();
         head = head.child(
             button("members", "Toggle people", &PEOPLE)

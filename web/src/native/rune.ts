@@ -218,7 +218,8 @@ export function drain() {
   const timeline = active === null ? undefined : state.timelines.get(active)
   const target = timeline?.target
   const changed = timeline?.chunks !== lastTimeline?.chunks || active !== previous?.active
-  const redraw = changed || lastRoster !== roster || timeline?.divider !== lastTimeline?.divider || preferences.statusMessages !== previous?.preferences.statusMessages
+  const rosterChanged = lastRoster !== roster || active !== previous?.active || networks !== previous.networks
+  const redraw = changed || rosterChanged || timeline?.divider !== lastTimeline?.divider || preferences.statusMessages !== previous?.preferences.statusMessages
   const me = networks.find((n) => n.id === buffers.find((b) => b.id === active)?.network)?.nick ?? ""
   const members = roster?.room === active ? roster.list.members : []
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
@@ -226,7 +227,7 @@ export function drain() {
     effects.push({ kind: "refused", error: state.auth === "unreachable" ? "Couldn’t reach the server" : "Sign in again" })
   }
   const result = JSON.stringify({
-    completed, running: active !== null && commands.has(active),
+    rosterChanged, completed, running: active !== null && commands.has(active),
     effects: effects.splice(0), incoming: incoming.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     notice: problem ?? state.preferencesProblem ?? (state.notice !== previous?.notice ? state.notice : undefined),
@@ -285,7 +286,7 @@ function answer(request: QueryInput) {
   }
   if (!room) return null
   if (request.kind === "people" || request.kind === "moderation") {
-    if (roster?.room !== room.id) return []
+    if (roster?.room !== room.id) return request.kind === "people" ? { rows: [], summary: "" } : []
     const me = networks.find((n) => n.id === room.network)?.nick ?? ""
     return request.kind === "people" ? groupPeople(roster.list, me, request.filter) : moderation(roster.list, me, request.nick, request.reach)
   }

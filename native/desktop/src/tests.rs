@@ -255,8 +255,19 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "close");
     click(rt, "members");
     wait_for(rt, |s| !items(&s.members["members"]).is_empty());
-    let first = (0..items(&rt.state.members["members"]).len())
-        .map(|i| format!("member-{i}"))
+    let first = rt
+        .state
+        .chat
+        .people("")
+        .rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.content,
+                blabbrr_core::MemberContent::Member { mine: false, .. }
+            )
+        })
+        .map(|row| row.key.clone())
         .find(|key| {
             rt.find(key)
                 .is_some_and(|(_, y)| (152.0..615.0).contains(&y))

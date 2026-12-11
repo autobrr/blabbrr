@@ -1,5 +1,6 @@
 use super::*;
 use serde::de::DeserializeOwned;
+use std::rc::Rc;
 
 #[derive(Deserialize)]
 pub struct Edit {
@@ -99,19 +100,39 @@ impl Chat {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct People {
-    pub title: String,
-    pub symbol: String,
-    pub role: Option<String>,
-    pub members: Vec<Person>,
+    pub summary: String,
+    pub rows: Vec<MemberRow>,
 }
 
 #[derive(Deserialize)]
-pub struct Person {
-    pub index: usize,
-    pub nick: String,
-    pub mine: bool,
+pub struct MemberRow {
+    pub key: String,
+    pub height: f32,
+    #[serde(flatten)]
+    pub content: MemberContent,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MemberContent {
+    Heading {
+        title: String,
+        count: usize,
+    },
+    Member {
+        nick: String,
+        symbol: String,
+        role: Option<String>,
+        mine: bool,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct PeopleCache {
+    filter: String,
+    result: Option<Rc<People>>,
 }
 
 #[derive(Deserialize)]
@@ -123,8 +144,16 @@ pub struct Move {
 }
 
 impl Chat {
-    pub fn people(&self, filter: &str) -> Vec<People> {
-        self.query(json!({"kind":"people","filter":filter}))
+    pub fn people(&self, filter: &str) -> Rc<People> {
+        let mut cache = self.people_cache.borrow_mut();
+        if cache.filter != filter {
+            cache.filter = filter.to_owned();
+            cache.result = None;
+        }
+        cache
+            .result
+            .get_or_insert_with(|| Rc::new(self.query(json!({"kind":"people","filter":filter}))))
+            .clone()
     }
     pub fn moderation(&self, nick: &str, reach: &str) -> Vec<Move> {
         self.query(json!({"kind":"moderation","nick":nick,"reach":reach}))

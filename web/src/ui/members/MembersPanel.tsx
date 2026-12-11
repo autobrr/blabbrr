@@ -2,10 +2,10 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { AtSign, Ban, LogOut, MicOff, Mic, Search, ShieldMinus, ShieldPlus, VolumeX, X, type LucideIcon } from "lucide-react"
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react"
 
-import { rosterView, sameNick, type RosterView } from "@/core/roster"
+import { coarse, fine, findFrom, rosterView, rowsOf, sameNick, summaryOf } from "@/core/roster"
 import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, plural, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
 import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
 import { useMembers } from "./members"
 import { ModerateDialog, type Asking } from "./ModerateDialog"
@@ -20,19 +20,7 @@ type Props = {
   readonly onMention: (nick: string) => void
 }
 
-const findFrom = 12
 const overscan = 15
-const fine = { heading: 36, member: 40 } as const
-const coarse = { heading: 40, member: 44 } as const
-
-type Row = { readonly kind: "heading"; readonly key: string; readonly title: string; readonly count: number } | { readonly kind: "member"; readonly key: string; readonly member: Member }
-
-function rowsOf(view: RosterView): Row[] {
-  return view.groups.flatMap((group): Row[] => [
-    { kind: "heading", key: `group-${group.role ?? "none"}`, title: group.title, count: group.members.length },
-    ...group.members.map((member): Row => ({ kind: "member", key: `member-${member.nick}`, member })),
-  ])
-}
 
 export function MembersPanel({ open, onClose, buffer, name, me, onMention }: Props) {
   const focus = useReturnFocus()
@@ -127,7 +115,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
         </IconAction>
       </header>
       <p id={headingId} className="members-total" role="status">
-        {members.state === "ready" && (view.shown === view.total ? plural(view.total, "person", "people") + " here" : `${view.shown} of ${plural(view.total, "person", "people")}`)}
+        {members.state === "ready" && summaryOf(view)}
       </p>
       <div ref={scroller} className="sheet-body members" aria-busy={members.state === "loading"} aria-labelledby={headingId}>
         {members.state === "failed" && (

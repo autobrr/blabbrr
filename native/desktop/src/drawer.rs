@@ -185,6 +185,7 @@ impl Window {
     pub fn roster(&mut self) {
         if let Some(c) = self.chat.channel()
             && c.kind == "channel"
+            && !c.closed
             && self.roster.is_none()
         {
             self.ticket += 1;

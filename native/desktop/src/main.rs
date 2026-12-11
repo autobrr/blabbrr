@@ -560,7 +560,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let can_dock = can_dock(width / 16., channels);
     let people = can_dock
         && s.settings["hidePeople"] != true
-        && s.chat.channel().is_some_and(|c| c.kind == "channel");
+        && s.chat
+            .channel()
+            .is_some_and(|c| c.kind == "channel" && !c.closed);
     let transcript = width / s.rem()
         - if channels { layout::SIDEBAR } else { 0. }
         - if people { layout::PEOPLE } else { 0. };
