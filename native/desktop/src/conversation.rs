@@ -14,11 +14,11 @@ impl Window {
             && let Some(d) = date(m)
         {
             r = r.child(
-                row()
-                    .w_full()
-                    .center()
-                    .py(6.)
-                    .child(hint(d.format("%A, %B %-d").to_string())),
+                row().w_full().center().py(6.).child(hint(
+                    item.day_label
+                        .clone()
+                        .unwrap_or_else(|| d.format("%A, %B %-d").to_string()),
+                )),
             );
         }
         if item.unread {

@@ -166,6 +166,7 @@ pub struct View {
 pub struct Row {
     pub first: usize,
     pub day: bool,
+    pub day_label: Option<String>,
     pub unread: bool,
     pub lead: bool,
     pub author: String,
@@ -202,6 +203,7 @@ struct Update {
     preferences: Option<Value>,
     lines: Option<Vec<Message>>,
     target: Option<u64>,
+    flash: Option<u64>,
     view: Option<View>,
 }
 
@@ -277,6 +279,7 @@ pub struct Chat {
     pub rows: Vec<Row>,
     pub notice: String,
     pub target: Option<u64>,
+    pub flash: Option<u64>,
     row_version: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
     #[cfg(test)]
@@ -413,6 +416,10 @@ impl Chat {
         }
         if let Some(notice) = update.notice {
             self.notice = notice;
+        }
+        if self.flash != update.flash {
+            self.flash = update.flash;
+            self.row_version += 1;
         }
         if let Some(target) = update.target {
             self.target = Some(target);

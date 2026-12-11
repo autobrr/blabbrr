@@ -10,6 +10,8 @@ import {
   filters,
   hiddenSite,
   highlight,
+  layout,
+  relativeDay,
   searchPlan,
   insertMention,
   inviteCommand,
@@ -26,6 +28,7 @@ import {
   recentSpeakers,
   replyTarget,
   shapeOf,
+  targetMemory,
   trackerChoices,
   waiting,
   withoutSite,
@@ -58,6 +61,9 @@ let problem: string | undefined
 let session: Session
 let previous: SessionState | undefined
 let lastTimeline: Timeline | undefined
+let flash: number | undefined
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+const takeTarget = targetMemory()
 
 class Query {
   private pairs: [string, string][]
@@ -148,7 +154,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         return {
           ...result,
           chips: filters(result.query, "everywhere"),
-          hits: result.hits.map((hit) => ({ ...hit, segments: highlight(hit.text, terms, words) })),
+          hits: result.hits.map((hit) => ({ ...hit, dayLabel: relativeDay(hit.ts, Date.now()), segments: highlight(hit.text, terms, words) })),
         }
       },
       linkPreview: async (id, url) => {
@@ -263,7 +269,15 @@ export function drain() {
   const state = session.getState()
   const { active, rosters, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
-  const target = timeline?.target
+  const target = active !== null && timeline ? takeTarget(active, timeline.status, timeline.target) : null
+  let landing: number | undefined
+  if (active !== previous?.active) flash = undefined
+  if (target !== null) {
+    landing = typeof target.row === "number" ? target.row : undefined
+    flash = landing
+    clearTimeout(flashTimer)
+    if (flash !== undefined) flashTimer = setTimeout(() => { flash = undefined }, layout.flashMs)
+  }
   const changed = timeline?.chunks !== lastTimeline?.chunks || active !== previous?.active
   const rosterChanged = lastRoster !== roster || active !== previous?.active || networks !== previous.networks
   const redraw = changed || rosterChanged || timeline?.divider !== lastTimeline?.divider || preferences.statusMessages !== previous?.preferences.statusMessages
@@ -286,7 +300,7 @@ export function drain() {
     })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
-    target: target !== lastTimeline?.target && typeof target?.row === "number" ? target.row : undefined,
+    target: landing, flash,
     view: state !== previous ? {
       active, link: state.link, synced: state.synced,
       roster: active === null ? "" : rosterVersion(rosters, active),

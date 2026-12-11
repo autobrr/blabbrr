@@ -54,7 +54,6 @@ struct Window {
     quote: String,
     prefix: String,
     plan_id: Option<u64>,
-    highlight: Option<u64>,
     expanded: std::collections::HashSet<u64>,
     version: u64,
 }
@@ -142,12 +141,10 @@ impl Window {
         if !self.chat.loading
             && !self.chat.history_failed
             && let Some(id) = self.chat.target.take()
+            && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
         {
-            self.highlight = Some(id);
-            if let Some(m) = self.chat.lines.iter().find(|m| m.id >= id) {
-                tx.scroll_center_in_instant("timeline", format!("msg-{}", m.id));
-                self.away = true;
-            }
+            tx.scroll_center_in_instant("timeline", format!("msg-{}", m.id));
+            self.away = true;
         }
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
@@ -172,7 +169,6 @@ impl Window {
         self.persist();
         self.people_filter.clear();
         self.away = false;
-        self.highlight = None;
         self.clear_reply();
         if let Some(id) = reply {
             self.start_reply(id, &quote, tx)
@@ -208,7 +204,6 @@ impl Window {
         {
             self.chat.jump(id, None);
         }
-        self.highlight = None;
         self.away = false;
         tx.scroll_to_bottom_instant("timeline");
         self.read();
@@ -302,7 +297,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .gap(if compact { 0.5 } else { layout::GAP } * rem)
         .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
         .hover(hover());
-    if m.highlight || s.highlight == Some(id) {
+    if m.highlight || s.chat.flash == Some(id) {
         entry = entry.fill(tint());
     }
     let time = label(when, 0.75 * rem, 400., dim()).pt(2.);

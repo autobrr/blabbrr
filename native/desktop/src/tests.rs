@@ -362,7 +362,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| {
         s.chat.active == Some(room) && s.chat.lines.iter().any(|m| m.id == id)
     });
-    assert_eq!(rt.state.highlight, Some(id));
+    assert_eq!(rt.state.chat.flash, Some(id));
     let (_, y) = rt
         .find(&format!("msg-{id}"))
         .expect("search lands on a mounted row");

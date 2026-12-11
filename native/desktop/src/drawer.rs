@@ -578,8 +578,8 @@ impl Window {
                 && let Some(d) = day
             {
                 date = day;
-                let name = if d == Local::now().date_naive() {
-                    "TODAY".into()
+                let name = if let Some(label) = hit["dayLabel"].as_str() {
+                    label.to_uppercase()
                 } else {
                     d.format("%d %b %Y").to_string()
                 };

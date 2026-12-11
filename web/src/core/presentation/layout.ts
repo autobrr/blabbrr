@@ -11,6 +11,7 @@ export const layout = {
   message: 0.9375,
   followSlackPx: 48,
   searchDelayMs: 90,
+  flashMs: 1800,
 } as const
 
 export const columns = {

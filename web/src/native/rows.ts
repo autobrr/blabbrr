@@ -1,4 +1,4 @@
-import { buildRows, quoteCut, shownOf, shownText, statusLine, statusSummary, type Piece } from "@/core/presentation"
+import { relativeDay, buildRows, quoteCut, shownOf, shownText, statusLine, statusSummary, type Piece } from "@/core/presentation"
 import { nickFinder, roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
 import { isConversational, type Message, type Member, type StatusMode } from "@/protocol"
@@ -6,6 +6,7 @@ import { isConversational, type Message, type Member, type StatusMode } from "@/
 type NativeRow = {
   first: number
   day: boolean
+  dayLabel?: string | null
   unread: boolean
   lead?: boolean
   author?: string
@@ -33,6 +34,7 @@ export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly 
       const first = indices.get(m.id)
       if (first === undefined) throw new Error("Row outside its chunk")
       const item: NativeRow = { first, day, unread }
+      if (day) item.dayLabel = relativeDay(m.ts, Date.now())
       if (row.kind === "status") {
         item.status = row.messages.map(statusLine)
         if (row.messages.length > 1) item.summary = statusSummary(row.messages)

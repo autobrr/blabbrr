@@ -23,8 +23,7 @@ type Props = {
   readonly onEdit: (pending: Pending) => void
 }
 
-const { followSlackPx } = layout
-const flashMs = 1800
+const { followSlackPx, flashMs } = layout
 const targetOffsetRatio = 0.3
 
 export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
@@ -131,9 +130,8 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
     if (box === null || inner === null) {
       return
     }
-    const target = timeline.target
-    if (timeline.status === "ready" && target !== null && target.serial > scrollMemory.handled(bufferId)) {
-      scrollMemory.handle(bufferId, target.serial)
+    const target = scrollMemory.takeTarget(bufferId, timeline.status, timeline.target)
+    if (target !== null) {
       speed.current = stillSpeed
       if (target.row === "latest") {
         box.scrollTop = 0

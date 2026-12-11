@@ -1,4 +1,4 @@
-import { sameDay, startOfDay } from "@/core/presentation"
+import { sameDay, relativeDay } from "@/core/presentation"
 import type { Buffer, NetworkStatus } from "@/protocol"
 export { sameDay } from "@/core/presentation"
 
@@ -7,8 +7,6 @@ const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric"
 const dayWithYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" })
 const shortDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" })
 const full = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "medium" })
-
-const dayMs = 86_400_000
 
 export function clockTime(ts: number): string {
   return clock.format(ts)
@@ -19,13 +17,8 @@ export function fullTime(ts: number): string {
 }
 
 export function dayLabel(ts: number, now: number): string {
-  const age = Math.round((startOfDay(now) - startOfDay(ts)) / dayMs)
-  if (age === 0) {
-    return "Today"
-  }
-  if (age === 1) {
-    return "Yesterday"
-  }
+  const relative = relativeDay(ts, now)
+  if (relative !== null) return relative
   return new Date(ts).getFullYear() === new Date(now).getFullYear() ? day.format(ts) : dayWithYear.format(ts)
 }
 

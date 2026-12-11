@@ -1,5 +1,5 @@
 export { isCommand } from "./command"
-export { sameDay, startOfDay } from "./day"
+export { sameDay, startOfDay, relativeDay } from "./day"
 export { buildRows, statusLine, statusSummary } from "./rows"
 export { firstLink, quoteCut, shownOf, shownText } from "./styled"
 export type { Look, Piece } from "./styled"
@@ -17,3 +17,4 @@ export { panels, layout, columns, sections, textSizes, textLabels, type TextSize
 export { controlsFor } from "./controls"
 export { searchTips, filters, searchPlan, type SearchScope } from "./search"
 export { highlight } from "./highlight"
+export { targetMemory } from "./target"
