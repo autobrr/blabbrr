@@ -1,4 +1,5 @@
 use super::*;
+use layout::{SECTIONS, SIZES, Section, TEXT_LABELS};
 
 fn pref(key: &'static str, title: &str, value: Value) -> El {
     action(key, title).on_press(move |s: &mut Window| {
@@ -26,19 +27,20 @@ impl Window {
             Screen::Password => return self.password(),
             _ => {}
         }
-        let section = match self.form.get("section") {
-            "" => "Chat",
-            value => value,
-        };
+        let &(section, title) = SECTIONS
+            .iter()
+            .find(|(_, name)| *name == self.form.get("section"))
+            .unwrap_or(&SECTIONS[0]);
         let mut menu = col().w(172.).gap(4.);
-        for (name, glyph) in [
-            ("Chat", &chrome::REPLY),
-            ("Interface", &chrome::PANEL),
-            ("Notifications", &chrome::AT),
-            ("Networks", &chrome::PEOPLE),
-            ("Account", &chrome::GEAR),
-        ] {
-            let selected = section == name;
+        for &(id, name) in SECTIONS {
+            let glyph = match id {
+                Section::Chat => &chrome::REPLY,
+                Section::Interface => &chrome::PANEL,
+                Section::Notifications => &chrome::AT,
+                Section::Networks => &chrome::PEOPLE,
+                Section::Account => &chrome::GEAR,
+            };
+            let selected = section == id;
             menu = menu.child(
                 group()
                     .h(36.)
@@ -59,9 +61,9 @@ impl Window {
             );
         }
         let prefs = &self.chat.preferences;
-        body = body.child(label(section, 18., 650., foreground()).pb(8.));
+        body = body.child(label(title, 18., 650., foreground()).pb(8.));
         match section {
-            "Chat" => {
+            Section::Chat => {
                 let mode = prefs["statusMessages"].as_str().unwrap_or("grouped");
                 let mut modes = group();
                 for (id, title, key) in [
@@ -101,13 +103,10 @@ impl Window {
                         }),
                     );
             }
-            "Interface" => {
-                let size = self.settings["size"].as_u64().unwrap_or(1) as usize % 4;
+            Section::Interface => {
+                let size = self.settings["size"].as_u64().unwrap_or(1) as usize % SIZES.len();
                 let mut sizes = group();
-                for (i, title) in ["Small", "Default", "Large", "Larger"]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (i, title) in TEXT_LABELS.iter().copied().enumerate() {
                     sizes = sizes.child(
                         action(&format!("size-{i}"), title)
                             .fill(if i == size { tint() } else { panel() })
@@ -137,14 +136,14 @@ impl Window {
                     .child(self.local_setting("hideChannels", "Hide the channel list"))
                     .child(self.local_setting("hidePeople", "Hide the people list"));
             }
-            "Notifications" => {
+            Section::Notifications => {
                 body = body
                     .child(nav("words", "Mention words", Screen::Words))
                     .child(self.local_setting("notifications", "Desktop notifications"))
                     .child(self.local_setting("silent", "Silent"))
                     .child(self.local_setting("background", "Minimize on close"));
             }
-            "Networks" => {
+            Section::Networks => {
                 for n in &self.chat.networks {
                     body = body.child(nav(
                         &format!("edit-{}", n.id),
@@ -154,7 +153,7 @@ impl Window {
                 }
                 body = body.child(nav("add", "Add a network", Screen::Add))
             }
-            _ => {
+            Section::Account => {
                 body = body
                     .child(heading(string(&self.settings["username"])))
                     .child(hint(string(&self.settings["server"])))
@@ -197,18 +196,34 @@ impl Window {
         )
     }
     fn themes(&self) -> El {
+        let mut modes = group();
+        for (key, title, value) in [
+            ("system", "System", Value::Null),
+            ("light", "Light", json!(true)),
+            ("dark", "Dark", json!(false)),
+        ] {
+            modes = modes.child(
+                action(key, title)
+                    .fill(if self.settings["light"] == value {
+                        tint()
+                    } else {
+                        panel()
+                    })
+                    .on_press(move |s: &mut Window| {
+                        s.settings["light"] = value.clone();
+                        s.version += 1;
+                        s.persist();
+                    }),
+            );
+        }
         let mut body = stack()
             .child(nav("back", "Settings", Screen::Settings))
-            .child(self.local_setting("light", "Light mode"));
+            .child(modes);
         for theme in theme::catalog() {
             let id = string(&theme["id"]);
             let name = string(&theme["name"]);
-            let selected = self.settings["theme"].as_str().unwrap_or("meridian") == id;
-            let colors = &theme["swatch"][if self.settings["light"] == true {
-                "light"
-            } else {
-                "dark"
-            }];
+            let selected = theme::selected(&self.settings)["id"] == id;
+            let colors = &theme["swatch"][theme::scheme(theme)];
             let mut choice = group()
                 .key(format!("theme-{id}"))
                 .h(36.)
@@ -233,6 +248,31 @@ impl Window {
                 s.version += 1;
                 s.persist()
             }));
+            if selected {
+                let mut swatches = group();
+                for v in items(&theme["variations"]) {
+                    let variation = string(&v["id"]);
+                    if let Some(color) = theme::parse(string(&v[theme::scheme(theme)])) {
+                        swatches = swatches.child(
+                            el().key(format!("variation-{variation}"))
+                                .label(variation.to_owned())
+                                .role("button")
+                                .cursor(Cursor::Pointer)
+                                .size(21., 21.)
+                                .radius(11.)
+                                .fill(color)
+                                .on_press(move |s: &mut Window| {
+                                    s.settings["variations"][id] = json!(variation);
+                                    s.version += 1;
+                                    s.persist();
+                                }),
+                        );
+                    }
+                }
+                if !items(&theme["variations"]).is_empty() {
+                    body = body.child(swatches)
+                }
+            }
         }
         body
     }
@@ -290,7 +330,13 @@ impl Window {
             .map(str::to_owned)
             .collect()
     }
+    pub fn rem(&self) -> f32 {
+        SIZES[self.settings["size"].as_u64().unwrap_or(1) as usize % SIZES.len()]
+    }
     pub fn text_size(&self) -> f32 {
-        [13., 15., 17., 19.][self.settings["size"].as_u64().unwrap_or(1) as usize % 4]
+        layout::MESSAGE * self.rem()
+    }
+    pub fn indent(&self) -> f32 {
+        (layout::GUTTER + layout::TIME + layout::NICK + 2. * layout::GAP) * self.rem()
     }
 }

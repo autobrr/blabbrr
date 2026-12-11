@@ -35,7 +35,7 @@ impl Window {
             r = r.child(
                 row()
                     .w_full()
-                    .pl(if compact { 10. } else { 222. })
+                    .pl(if compact { 12. } else { self.indent() })
                     .pr(14.)
                     .py(3.)
                     .child(
@@ -66,7 +66,7 @@ impl Window {
         for status in &item.status {
             r = r.child(
                 label(status, self.text_size(), 400., dim())
-                    .pl(if compact { 10. } else { 222. })
+                    .pl(if compact { 12. } else { self.indent() })
                     .pr(14.)
                     .py(3.)
                     .wrap()

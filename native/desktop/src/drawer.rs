@@ -4,6 +4,7 @@ use super::*;
 pub enum Screen {
     #[default]
     None,
+    Channels,
     Jump,
     Search,
     Settings,
@@ -26,6 +27,7 @@ pub enum Screen {
 impl Screen {
     fn title(self) -> &'static str {
         match self {
+            Self::Channels => "Networks and channels",
             Self::Jump => "Jump to",
             Self::Search => "Search",
             Self::Settings => "Settings",
@@ -234,6 +236,14 @@ impl Window {
         }
     }
     pub fn dialog(&self, width: f32, height: f32) -> El {
+        if self.screen == Screen::Channels {
+            return chrome::sidebar(self)
+                .key("channels-panel")
+                .max_w(width)
+                .h(height)
+                .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
+                .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
+        }
         let wide = matches!(
             self.screen,
             Screen::Search | Screen::Jump | Screen::Settings

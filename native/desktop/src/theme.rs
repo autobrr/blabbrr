@@ -43,16 +43,23 @@ pub fn tint() -> Color {
 
 pub fn catalog() -> &'static [Value] {
     static THEMES: OnceLock<Value> = OnceLock::new();
-    let data = THEMES.get_or_init(|| {
-        serde_json::from_str(
-            include_str!("../../../web/src/ui/theme/catalog.gen.ts")
-                .split_once("= ")
-                .unwrap()
-                .1,
-        )
-        .expect("web theme catalog")
-    });
-    items(&data["themes"])
+    let data =
+        THEMES.get_or_init(|| serde_json::from_str(layout::THEMES).expect("web theme catalog"));
+    items(data)
+}
+thread_local! {static LIGHT:Cell<bool>=const { Cell::new(false) };}
+pub fn selected(settings: &Value) -> &'static Value {
+    catalog()
+        .iter()
+        .find(|t| t["id"] == settings["theme"])
+        .unwrap_or(&catalog()[0])
+}
+pub fn scheme(theme: &Value) -> &'static str {
+    if theme["scheme"] == "light" || (theme["scheme"] != "dark" && LIGHT.get()) {
+        "light"
+    } else {
+        "dark"
+    }
 }
 pub fn parse(value: &str) -> Option<Color> {
     if let Some(hex) = value.strip_prefix('#') {
@@ -69,28 +76,24 @@ pub fn parse(value: &str) -> Option<Color> {
         parts.next()?.ok()?,
     ))
 }
-pub fn use_theme(settings: &Value) {
-    let name = settings["theme"].as_str().unwrap_or("meridian");
-    if let Some(t) = catalog().iter().find(|t| t["id"] == name) {
-        let scheme = if settings["light"] == true {
-            "light"
-        } else {
-            "dark"
-        };
-        let swatch = &t["swatch"];
-        let colors = if swatch[scheme].is_object() {
-            &swatch[scheme]
-        } else if swatch["dark"].is_object() {
-            &swatch["dark"]
-        } else {
-            &swatch["light"]
-        };
-        let color = |key: &str| parse(string(&colors[key])).unwrap_or(Color::srgb(0x808080));
-        THEME.set(Palette {
-            bg: color("background"),
-            fg: color("foreground"),
-            accent: color("primary"),
-            side: color("sidebar"),
-        });
-    }
+pub fn use_theme(settings: &Value, dark: bool) {
+    LIGHT.set(settings["light"].as_bool().unwrap_or(!dark));
+    let theme = selected(settings);
+    let id = string(&theme["id"]);
+    let mode = scheme(theme);
+    let colors = &theme["swatch"][mode];
+    let variations = items(&theme["variations"]);
+    let choice = variations
+        .iter()
+        .find(|v| v["id"] == settings["variations"][id])
+        .or_else(|| variations.first());
+    let color = |key: &str| parse(string(&colors[key])).unwrap_or(Color::srgb(0x808080));
+    THEME.set(Palette {
+        bg: color("background"),
+        fg: color("foreground"),
+        accent: choice
+            .and_then(|v| parse(string(&v[mode])))
+            .unwrap_or_else(|| color("primary")),
+        side: color("sidebar"),
+    });
 }

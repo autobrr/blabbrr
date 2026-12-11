@@ -175,6 +175,35 @@ fn settled(rt: &mut Runtime<Window>) {
 }
 
 fn inspect_client(rt: &mut Runtime<Window>) {
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    let (sidebar, _) = rt.find("sidebar").expect("docked channels");
+    let (people, _) = rt.find("people-panel").expect("docked members");
+    let (_, header) = rt.find("channels").unwrap();
+    assert!(
+        (sidebar * 2. + 1. - layout::SIDEBAR * 16.).abs() < 1.1,
+        "sidebar center {sidebar}"
+    );
+    assert!(
+        ((1280. - people) * 2. + 1. - layout::PEOPLE * 16.).abs() < 1.1,
+        "people center {people}"
+    );
+    assert!(
+        (header * 2. + 1. - layout::HEADER * 16.).abs() < 1.1,
+        "header center {header}"
+    );
+    rt.set_viewport((720., 760.), 1.);
+    rt.frame(0.016);
+    assert!(rt.find("sidebar").is_none());
+    assert!(rt.find("people-panel").is_none());
+    click(rt, "channels");
+    assert!(rt.find("channels-panel").is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.set_viewport((1040., 760.), 1.);
+    rt.frame(0.016);
+    assert!(rt.find("sidebar").is_some());
+    assert!(rt.find("people-panel").is_none());
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Jump);

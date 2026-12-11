@@ -41,13 +41,14 @@ export const modules = {
   "ui/mentions": { imports: ["protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/networks": { imports: ["protocol", "core/transport", "ui/kit", "ui/primitives"], packages: screen },
   "ui/settings": {
-    imports: ["protocol", "ui/kit", "ui/primitives", "ui/timeline", "ui/mentions", "ui/alerts", "ui/networks", "ui/account", "ui/previews"],
+    imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives", "ui/timeline", "ui/mentions", "ui/alerts", "ui/networks", "ui/account", "ui/previews"],
     packages: [...screen, "react-dom"],
   },
   "ui/panes": { imports: [], packages: [...screen, "react-dom"] },
   "ui/shell": {
     imports: [
       "protocol",
+      "core/presentation",
       "core/timeline",
       "ui/kit",
       "ui/primitives",

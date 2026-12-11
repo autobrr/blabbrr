@@ -95,7 +95,7 @@ fn tool(key: &str, name: &str, glyph: &'static Icon, shortcut: &str) -> El {
 }
 pub fn sidebar(s: &Window) -> El {
     let mut list = col()
-        .w(263.)
+        .w(layout::SIDEBAR * s.rem() - 1.)
         .h_full()
         .fill(panel())
         .px(10.)
@@ -151,13 +151,20 @@ pub fn sidebar(s: &Window) -> El {
     )
 }
 
-pub fn header(s: &Window, can_dock: bool) -> El {
-    let mut head = group().h(52.).px(8.).gap(4.).child(
-        button("channels", "Toggle channel list", &PANEL).on_press(|s: &mut Window| {
-            s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
-            s.persist()
-        }),
-    );
+pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
+    let mut head = group()
+        .h(layout::HEADER * s.rem() - 1.)
+        .px(8.)
+        .gap(4.)
+        .child(button("channels", "Toggle channel list", &PANEL).on_press(
+            move |s: &mut Window, tx: &mut Tx| {
+                if !wide {
+                    return s.show(Screen::Channels, tx);
+                }
+                s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
+                s.persist()
+            },
+        ));
     let Some(c) = s.chat.channel() else {
         return head.child(heading("blabbrr"));
     };
@@ -238,12 +245,12 @@ pub fn people(s: &Window) -> El {
         .on_edit(|s: &mut Window| &mut s.people_filter);
     let room = s.chat.active.unwrap_or_default();
     col()
-        .w(255.)
+        .w(layout::PEOPLE * s.rem() - 1.)
         .h_full()
         .fill(bg())
         .child(
             group()
-                .h(52.)
+                .h(layout::HEADER * s.rem() - 1.)
                 .px(12.)
                 .gap(10.)
                 .child(icon(&FIND, 17.).color(dim()))

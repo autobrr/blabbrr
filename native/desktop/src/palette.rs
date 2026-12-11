@@ -4,12 +4,12 @@ use blabbrr_core::{Choice, Destination};
 impl Window {
     fn choices(&self, width: f32) -> Vec<Choice> {
         let channels = self.settings["hideChannels"] != true;
-        let people = (can_dock(width, channels)
+        let people = (can_dock(width / 16., channels)
             && self.chat.channel().is_some_and(|c| c.kind == "channel"))
         .then_some(self.settings["hidePeople"] != true);
         self.chat.choices(
             self.form.get("filter"),
-            (width >= WIDE).then_some((channels, people)),
+            (width >= layout::WIDE * 16.).then_some((channels, people)),
         )
     }
     fn pick(&mut self, choice: &Choice, tx: &mut Tx) {

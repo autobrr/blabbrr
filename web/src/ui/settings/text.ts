@@ -1,11 +1,7 @@
+import { textSizes, type TextSize } from "@/core/presentation"
+export { textSizes, textLabels, type TextSize } from "@/core/presentation"
 import { stored } from "../kit"
 import { textKey } from "./textBoot"
-
-export const textSizes = ["small", "default", "large", "larger"] as const
-
-export type TextSize = (typeof textSizes)[number]
-
-export const textLabels: Readonly<Record<TextSize, string>> = { small: "Small", default: "Default", large: "Large", larger: "Larger" }
 
 export function isTextSize(value: unknown): value is TextSize {
   return typeof value === "string" && (textSizes as readonly string[]).includes(value)

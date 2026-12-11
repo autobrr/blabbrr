@@ -200,22 +200,21 @@
   }
 
   .app {
-    --head-block: 3.3125rem;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     block-size: var(--visible-height, 100dvh);
   }
 
   .app[data-wide][data-channels] {
-    grid-template-columns: 16.5rem minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   }
 
   .app[data-wide][data-people] {
-    grid-template-columns: minmax(0, 1fr) 16rem;
+    grid-template-columns: minmax(0, 1fr) var(--people-width);
   }
 
   .app[data-wide][data-channels][data-people] {
-    grid-template-columns: 16.5rem minmax(0, 1fr) 16rem;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--people-width);
   }
 
   .people-dock .sheet-head {
@@ -3636,10 +3635,10 @@
 
 @container timeline (min-width: 46rem) {
   .row {
-    grid-template-columns: 3.1rem 8.5rem minmax(0, 1fr) auto;
+    grid-template-columns: var(--time-width) var(--nick-width) minmax(0, 1fr) auto;
     grid-template-areas: "time nick body actions";
-    column-gap: 0.7rem;
-    font-size: 0.9375rem;
+    column-gap: var(--chat-gap);
+    font-size: var(--message-size);
   }
 
   .row[data-lead] {
@@ -3668,11 +3667,11 @@
   }
 
   .row-event {
-    grid-template-columns: 3.1rem 8.5rem minmax(0, 1fr) auto;
+    grid-template-columns: var(--time-width) var(--nick-width) minmax(0, 1fr) auto;
     grid-template-areas: "time . body actions";
   }
 
   .status-fold {
-    --event-indent: calc(var(--gutter) + 3.1rem + 8.5rem + 1.4rem);
+    --event-indent: calc(var(--gutter) + var(--time-width) + var(--nick-width) + 2 * var(--chat-gap));
   }
 }

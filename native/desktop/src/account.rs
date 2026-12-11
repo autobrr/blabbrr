@@ -57,6 +57,7 @@ impl Window {
                 .and_then(|v| v.parse::<u16>().ok())
                 .unwrap_or(7495);
             s.demo = true;
+            s.settings = json!({"theme":"meridian","light":false});
             s.form.set("server", format!("http://127.0.0.1:{port}"));
             s.form.set("username", "demo");
             s.form.set("password", password);

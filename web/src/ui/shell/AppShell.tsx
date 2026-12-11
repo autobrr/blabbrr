@@ -1,6 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import { columns, layout } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -98,8 +99,8 @@ export function AppShell() {
 
 function Chat() {
   const session = useSession()
-  const wide = useMediaQuery("(min-width: 52rem)")
-  const roomy = useMediaQuery("(min-width: 68rem)")
+  const wide = useMediaQuery("(min-width: " + String(layout.wide) + "rem)")
+  const roomy = useMediaQuery("(min-width: " + String(layout.roomy) + "rem)")
   const docked = useDocked()
   const peopleButton = useRef<HTMLButtonElement>(null)
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
@@ -313,7 +314,7 @@ function Chat() {
   )
 
   return (
-    <div className="app" data-wide={wide ? "" : undefined} data-channels={channelsDocked ? "" : undefined} data-people={peopleDocked ? "" : undefined}>
+    <div className="app" style={columns as React.CSSProperties} data-wide={wide ? "" : undefined} data-channels={channelsDocked ? "" : undefined} data-people={peopleDocked ? "" : undefined}>
       {wide ? (
         <>
           {channelsDocked && sidebar}

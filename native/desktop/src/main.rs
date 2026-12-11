@@ -18,7 +18,7 @@ mod palette;
 mod rooms;
 mod settings;
 mod theme;
-use blabbrr_core::Call;
+use blabbrr_core::{Call, layout};
 use drawer::*;
 use serde_json::{Value, json};
 use theme::*;
@@ -287,10 +287,14 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let same = !item.lead;
     let mut entry = row()
         .w_full()
-        .px(if compact { 10. } else { 14. })
+        .px(if compact {
+            12.
+        } else {
+            layout::GUTTER * s.rem()
+        })
         .hover_group()
         .py(if same { 2. } else { 4. })
-        .gap(12.0)
+        .gap(layout::GAP * s.rem())
         .hover(hover());
     if m.highlight || s.highlight == Some(id) {
         entry = entry.fill(tint());
@@ -299,13 +303,13 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         entry = entry.child(
             label(if same { String::new() } else { when }, 12.0, 450.0, dim())
                 .pt(2.0)
-                .w(44.0),
+                .w(layout::TIME * s.rem()),
         );
     }
     entry
         .child(
             row()
-                .w(if compact { 86. } else { 140. })
+                .w(if compact { 86. } else { layout::NICK * s.rem() })
                 .justify_end()
                 .child(
                     label(
@@ -403,7 +407,35 @@ fn timeline(s: &Window, compact: bool) -> El {
 }
 
 fn composer(s: &Window) -> El {
-    let name = s.chat.channel().map_or("", |c| c.name.as_str());
+    let Some(channel) = s.chat.channel() else {
+        return col();
+    };
+    let name = &channel.name;
+    let id = channel.id;
+    let network = channel.network;
+    if s.chat.network().is_some_and(|n| n.phase == "stopped") {
+        return group().padding(12.).child(hint("Disconnected")).child(
+            action("connect", "Connect").on_press(move |s: &mut Window| {
+                s.fetch(Call::Connect(network, true), Window::finish)
+            }),
+        );
+    }
+    if channel.closed {
+        let command = format!("/join {name}");
+        return group()
+            .padding(12.)
+            .child(hint(format!("You left {name}.")))
+            .child(
+                action("rejoin", "Join again").on_press(move |s: &mut Window| {
+                    s.chat.command(id, &command);
+                }),
+            );
+    }
+    let placeholder = if channel.kind == "server" {
+        "Type a command, like /join".to_owned()
+    } else {
+        format!("Message {name}")
+    };
     let enabled = !s.chat.running && s.chat.link == Link::Live && !s.draft.text.trim().is_empty();
     let mut send = chrome::button("send", "Send", &chrome::SEND)
         .size(44., 44.)
@@ -417,12 +449,12 @@ fn composer(s: &Window) -> El {
     let editor = text_input(&s.draft, TextStyle::new(16., 400.))
         .key("composer")
         .label("Message")
-        .placeholder(format!("Message {name}"), dim())
+        .placeholder(placeholder, dim())
         .color(foreground())
         .grow(1.0)
         .min_w(0.0)
-        .h(44.0)
-        .py(13.0)
+        .min_h(44.0)
+        .py(12.0)
         .px(13.0)
         .radius(12.)
         .fill(panel())
@@ -434,6 +466,7 @@ fn composer(s: &Window) -> El {
             &mut s.draft
         })
         .on_submit(Window::submit);
+    let editor = rune::auto_grow(editor, 1, 7).grow(1.).min_w(0.);
     let mut footer = s.composer_tools().w_full().gap(8.0).px(14.).py(9.);
     for p in &s.chat.pending {
         let status = match p.status.as_str() {
@@ -496,29 +529,32 @@ fn composer(s: &Window) -> El {
     )
 }
 
-const WIDE: f32 = 832.;
 fn can_dock(width: f32, channels: bool) -> bool {
-    width >= 1088. || (!channels && width >= WIDE)
+    width >= layout::ROOMY || (!channels && width >= layout::WIDE)
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
-    theme::use_theme(&s.settings);
+    theme::use_theme(&s.settings, cx.system_dark());
     if !s.connected {
         return s.account();
     }
     let width = cx.window_size().0;
     let drawer = s.screen != Screen::None;
-    let channels = s.settings["hideChannels"] != true;
-    let can_dock = can_dock(width, channels);
+    let wide = width >= layout::WIDE * 16.;
+    let channels = wide && s.settings["hideChannels"] != true;
+    let can_dock = can_dock(width / 16., channels);
     let people = can_dock
         && s.settings["hidePeople"] != true
         && s.chat.channel().is_some_and(|c| c.kind == "channel");
-    let compact = width < WIDE;
+    let transcript = width / s.rem()
+        - if channels { layout::SIDEBAR } else { 0. }
+        - if people { layout::PEOPLE } else { 0. };
+    let compact = transcript < layout::TRANSCRIPT;
     let mut main = col()
         .h_full()
         .min_w(0.0)
         .grow(1.0)
-        .child(chrome::header(s, can_dock))
+        .child(chrome::header(s, can_dock, wide))
         .child(el().w_full().h(1.0).fill(edge()));
     if s.chat.channel().is_some() {
         main = main

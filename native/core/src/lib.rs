@@ -1,3 +1,7 @@
+pub mod layout {
+    include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+    pub const THEMES: &str = include_str!(concat!(env!("OUT_DIR"), "/themes.json"));
+}
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{Choice, Destination, Edit};
