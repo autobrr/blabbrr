@@ -14,3 +14,4 @@ export { movesFor, maskFor, type Move, type Asked, type Reach } from "./moderati
 export { choiceFor, previewsShown, quietByName, usualFor, withoutSite, withSite, shapeOf } from "./previews"
 export { behind, waiting } from "./sidebar"
 export { layout, columns, sections, textSizes, textLabels, type TextSize } from "./layout"
+export { controlsFor } from "./controls"

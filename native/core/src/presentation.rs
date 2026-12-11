@@ -159,3 +159,20 @@ impl Chat {
         self.query(json!({"kind":"moderation","nick":nick,"reach":reach}))
     }
 }
+
+#[derive(Deserialize)]
+pub struct Control {
+    pub key: String,
+    pub title: String,
+    pub section: layout::Section,
+    pub hint: String,
+    pub choices: Vec<OptionButton>,
+    pub selected: String,
+}
+
+#[derive(Deserialize)]
+pub struct OptionButton {
+    pub id: String,
+    pub label: String,
+    pub change: Value,
+}

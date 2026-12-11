@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
+import { layout } from "@/core/presentation"
 import type { BufferId, MessageId, NetworkId } from "@/protocol"
 
 import { AccountSettings, useAccountSummary } from "../account"
@@ -10,11 +11,8 @@ import { Panel, useMediaQuery, useSessionState } from "../kit"
 import { PingWords, usePingSummary } from "../mentions"
 import { NetworkSettings, useNetworksSummary } from "../networks"
 import { Button, DialogClose } from "../primitives"
-import { ChatSettings, useChatSummary } from "./ChatSettings"
-import { MutedSettings } from "./MutedSettings"
-import { NetworkClickSettings } from "./NetworkClickSettings"
-import { NetworkIconSettings } from "./NetworkIconSettings"
-import { PreviewSettings, usePreviewSummary } from "./PreviewSettings"
+import { PreferenceControls, useChatSummary } from "./PreferenceControls"
+import { usePreviewSummary } from "./PreviewSettings"
 import { sections, titleOf, type SettingsSection } from "./sections"
 import { textLabels, textSize } from "./text"
 import { TextSettings } from "./TextSettings"
@@ -51,7 +49,7 @@ function moving(direction: Direction, change: () => void) {
 }
 
 function SettingsBody({ start, ...actions }: Actions & { readonly start: SettingsSection | null }) {
-  const split = useMediaQuery("(min-width: 40rem)")
+  const split = useMediaQuery("(min-width: " + String(layout.split) + "rem)")
   const [chosen, setChosen] = useState<SettingsSection | null>(start)
   const rows = useRef(new Map<SettingsSection, HTMLButtonElement>())
   const back = useRef<HTMLButtonElement>(null)
@@ -150,19 +148,12 @@ function SectionBody({ section, onJump, onAddNetwork, onEditNetwork, onRemoveNet
   const deviceId = useId()
   switch (section) {
     case "chat":
-      return (
-        <>
-          <ChatSettings />
-          <PreviewSettings />
-        </>
-      )
+      return <PreferenceControls section="chat" />
     case "interface":
       return (
         <>
           <TextSettings />
-          <MutedSettings />
-          <NetworkClickSettings />
-          <NetworkIconSettings />
+          <PreferenceControls section="interface" />
         </>
       )
     case "notifications":

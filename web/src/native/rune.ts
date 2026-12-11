@@ -2,7 +2,7 @@ import { createSession, rosterVersion, type Session, type SessionState } from "@
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import type { MemberList, Message, Preset, QuoteMode } from "@/protocol"
-import { behind, previewsShown, waiting, type Reach, inviteCommand, inviteParts, inviteSegments, partValue, trackerChoices, actions, placesFor, type Docking, completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import { controlsFor, behind, previewsShown, waiting, type Reach, inviteCommand, inviteParts, inviteSegments, partValue, trackerChoices, actions, placesFor, type Docking, completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 
 import type { DialogMethod } from "./calls"
 
@@ -237,6 +237,7 @@ export function drain() {
     channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
       ...b, behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
     })) : undefined,
+    controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: target !== lastTimeline?.target && typeof target?.row === "number" ? target.row : undefined,
     view: state !== previous ? {

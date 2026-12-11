@@ -1,6 +1,13 @@
 use super::*;
 
 impl Window {
+    fn fold_network(&mut self, id: u64) {
+        if !self.folded.remove(&id) {
+            self.folded.insert(id);
+        }
+        self.settings["folded"] = json!(self.folded);
+        self.persist();
+    }
     pub fn sidebar_rooms(&self) -> El {
         let mut list = col().w_full();
         let prefs = &self.chat.preferences;
@@ -35,27 +42,27 @@ impl Window {
                 .iter()
                 .find(|c| c.network == id && c.kind == "server")
                 .map(|c| c.id);
-            let fold = move |s: &mut Window| {
-                if !s.folded.remove(&id) {
-                    s.folded.insert(id);
-                }
-                s.settings["folded"] = json!(s.folded);
-                s.persist();
-            };
-            let mut header = group().h(28.).pl(4.).hover_group().gap(8.).child(
-                rune::icon(
-                    if folded {
-                        &chrome::RIGHT
-                    } else {
-                        &chrome::DOWN
-                    },
-                    16.,
-                )
-                .color(dim())
-                .key(format!("fold-{id}"))
-                .cursor(Cursor::Pointer)
-                .on_press(fold),
-            );
+            let fold = move |s: &mut Window| s.fold_network(id);
+            let mut header = group()
+                .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Network(id), tx))
+                .h(28.)
+                .pl(4.)
+                .hover_group()
+                .gap(8.)
+                .child(
+                    rune::icon(
+                        if folded {
+                            &chrome::RIGHT
+                        } else {
+                            &chrome::DOWN
+                        },
+                        16.,
+                    )
+                    .color(dim())
+                    .key(format!("fold-{id}"))
+                    .cursor(Cursor::Pointer)
+                    .on_press(fold),
+                );
             if prefs["networkIcons"] != false {
                 header = header.child(self.icon(n).unwrap_or_else(|| {
                     let ink = nick_color(&n.name);
@@ -219,6 +226,30 @@ impl Window {
         let mut body = stack()
             .child(heading(&n.name))
             .child(hint(format!("{} {}", n.phase, n.detail)));
+        let mut commands = group();
+        if let Some(room) = self
+            .chat
+            .channels
+            .iter()
+            .find(|c| c.kind == "server" && c.network == id)
+            .map(|c| c.id)
+        {
+            commands = commands.child(
+                action("server-messages", "Open server messages")
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.open(room, tx)),
+            );
+        }
+        let fold = if self.folded.contains(&id) {
+            "Expand channels"
+        } else {
+            "Collapse channels"
+        };
+        body = body.child(commands.child(action("fold-network", fold).on_press(
+            move |s: &mut Window, tx: &mut Tx| {
+                s.fold_network(id);
+                s.show(Screen::None, tx)
+            },
+        )));
         if !f.data.is_object() {
             return body;
         }

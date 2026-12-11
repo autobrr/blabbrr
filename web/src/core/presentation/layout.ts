@@ -1,5 +1,6 @@
 export const layout = {
   wide: 52,
+  split: 40,
   roomy: 68,
   sidebar: 16.5,
   people: 16,

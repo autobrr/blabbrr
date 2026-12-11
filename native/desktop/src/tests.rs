@@ -349,7 +349,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "light");
     assert_eq!(rt.state.settings["light"], true);
     click(rt, "back");
-    click(rt, "statusMessages");
+    click(rt, "statusMessages-each");
     settled(rt);
     assert_eq!(rt.state.chat.preferences["statusMessages"], "each");
     click(rt, "close");

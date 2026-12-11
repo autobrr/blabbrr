@@ -1,12 +1,6 @@
 use super::*;
 use layout::{SECTIONS, SIZES, Section, TEXT_LABELS};
 
-fn pref(key: &'static str, title: &str, value: Value) -> El {
-    action(key, title).on_press(move |s: &mut Window| {
-        s.fetch(Call::Preferences(json!({key:value})), Window::preferences)
-    })
-}
-
 impl Window {
     fn local_setting(&self, key: &'static str, title: &str) -> El {
         let on = self.settings[key] == true;
@@ -18,7 +12,7 @@ impl Window {
             },
         )
     }
-    pub fn settings_view(&self) -> El {
+    pub fn settings_view(&self, width: f32) -> El {
         let f = &self.form;
         let mut body = stack();
         match self.screen {
@@ -31,14 +25,15 @@ impl Window {
             .iter()
             .find(|(_, name)| *name == self.form.get("section"))
             .unwrap_or(&SECTIONS[0]);
-        let mut menu = col().w(172.).gap(4.);
+        let split = width >= layout::SPLIT * 16.;
+        let mut menu = col().gap(4.);
         for &(id, name) in SECTIONS {
             let glyph = match id {
-                Section::Chat => &chrome::REPLY,
-                Section::Interface => &chrome::PANEL,
-                Section::Notifications => &chrome::AT,
-                Section::Networks => &chrome::PEOPLE,
-                Section::Account => &chrome::GEAR,
+                Section::Chat => &chrome::MESSAGES,
+                Section::Interface => &chrome::PANELS,
+                Section::Notifications => &chrome::BELL,
+                Section::Networks => &chrome::SERVER,
+                Section::Account => &chrome::USER,
             };
             let selected = section == id;
             menu = menu.child(
@@ -60,32 +55,37 @@ impl Window {
                     }),
             );
         }
-        let prefs = &self.chat.preferences;
+        if !split {
+            if self.form.get("section").is_empty() {
+                return menu.w_full();
+            }
+            body = body.child(action("sections", "Back to Settings").on_press(
+                |s: &mut Window, tx: &mut Tx| {
+                    s.form.set("section", "");
+                    tx.scroll_to_instant("drawer", 0., 0.);
+                },
+            ));
+        }
         body = body.child(label(title, 18., 650., foreground()).pb(8.));
         match section {
             Section::Chat => {
-                let mode = prefs["statusMessages"].as_str().unwrap_or("grouped");
-                let mut modes = group();
-                for (id, title, key) in [
-                    ("grouped", "Group them", "group"),
-                    ("each", "Show each", "statusMessages"),
-                    ("hidden", "Hide", "hide"),
-                ] {
-                    modes = modes.child(
-                        action(key, title)
-                            .fill(if id == mode { tint() } else { panel() })
-                            .on_press(move |s: &mut Window| {
-                                s.fetch(
-                                    Call::Preferences(json!({"statusMessages":id})),
-                                    Self::preferences,
-                                )
-                            }),
-                    )
+                body = self.preference_controls(body, section);
+                for c in self
+                    .chat
+                    .channels
+                    .iter()
+                    .filter(|c| !c.previews.is_empty() && c.kind != "server" && !c.closed)
+                {
+                    let id = c.id;
+                    body = body.child(group().child(hint(&c.name)).child(spacer()).child(
+                        action(&format!("default-preview-{id}"), "Follow this setting").on_press(
+                            move |s: &mut Window| {
+                                s.fetch(Call::Previews(id, String::new()), Self::preferences)
+                            },
+                        ),
+                    ));
                 }
                 body = body
-                    .child(heading("Joins and leaves"))
-                    .child(modes)
-                    .child(self.preference("linkPreviews", "Link previews", false))
                     .child(f.field("never", "Never preview these sites", false))
                     .child(
                         action("save-sites", "Save exclusions").on_press(|s: &mut Window| {
@@ -117,22 +117,12 @@ impl Window {
                             }),
                     )
                 }
-                let fold = prefs["networkClick"] == "fold";
                 body = body
                     .child(nav("themes", "Theme", Screen::Themes))
                     .child(heading("Text size"))
-                    .child(sizes)
-                    .child(self.preference("networkIcons", "Network icons", true))
-                    .child(self.preference("gatherMuted", "Group muted networks", true))
-                    .child(pref(
-                        "networkClick",
-                        if fold {
-                            "Network click · Fold"
-                        } else {
-                            "Network click · Server messages"
-                        },
-                        json!(if fold { "messages" } else { "fold" }),
-                    ))
+                    .child(sizes);
+                body = self
+                    .preference_controls(body, section)
                     .child(self.local_setting("hideChannels", "Hide the channel list"))
                     .child(self.local_setting("hidePeople", "Hide the people list"));
             }
@@ -176,10 +166,13 @@ impl Window {
                 }
             }
         }
+        if !split {
+            return body.w_full();
+        }
         row()
             .w_full()
             .gap(20.)
-            .child(menu)
+            .child(menu.w(172.))
             .child(el().w(1.).h(505.).fill(edge()))
             .child(body.min_w(0.).grow(1.))
     }
@@ -187,13 +180,35 @@ impl Window {
         self.invalidate_cards();
         self.load_media();
     }
-    fn preference(&self, key: &'static str, title: &str, default: bool) -> El {
-        let on = self.chat.preferences[key].as_bool().unwrap_or(default);
-        pref(
-            key,
-            &format!("{}  {title}", if on { "✓" } else { "○" }),
-            json!(!on),
-        )
+    fn preference_controls(&self, mut body: El, section: Section) -> El {
+        for control in self
+            .chat
+            .controls
+            .iter()
+            .filter(|control| control.section == section)
+        {
+            let mut options = group().gap(3.);
+            for choice in &control.choices {
+                let change = choice.change.clone();
+                let key = format!("{}-{}", control.key, choice.id);
+                options = options.child(
+                    action(&key, &choice.label)
+                        .fill(if choice.id == control.selected {
+                            tint()
+                        } else {
+                            panel()
+                        })
+                        .on_press(move |s: &mut Window| {
+                            s.fetch(Call::Preferences(change.clone()), Self::preferences)
+                        }),
+                );
+            }
+            body = body
+                .child(heading(&control.title))
+                .child(hint(&control.hint))
+                .child(options);
+        }
+        body
     }
     fn themes(&self) -> El {
         let mut modes = group();

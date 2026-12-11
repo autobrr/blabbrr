@@ -297,7 +297,7 @@ impl Window {
             Screen::Jump => self.palette(width),
             Screen::Search => self.search_view(),
             Screen::Settings | Screen::Themes | Screen::Words | Screen::Password => {
-                self.settings_view()
+                self.settings_view(width)
             }
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_) => {
                 self.network_view()

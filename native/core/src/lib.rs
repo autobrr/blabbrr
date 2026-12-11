@@ -5,7 +5,7 @@ pub mod layout {
 }
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
-pub use presentation::{Choice, Destination, Edit, MemberContent, MemberRow};
+pub use presentation::{Choice, Control, Destination, Edit, MemberContent, MemberRow};
 mod transport;
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
@@ -187,6 +187,7 @@ pub struct Piece {
 
 #[derive(Deserialize)]
 struct Update {
+    controls: Option<Vec<Control>>,
     #[serde(rename = "rosterChanged")]
     roster_changed: bool,
     rows: Option<Vec<Row>>,
@@ -271,6 +272,7 @@ pub struct Chat {
     pub networks: Vec<Network>,
     pub channels: Vec<Channel>,
     pub preferences: Value,
+    pub controls: Vec<Control>,
     pub lines: Vec<Message>,
     pub rows: Vec<Row>,
     pub notice: String,
@@ -394,6 +396,9 @@ impl Chat {
         }
         if let Some(channels) = update.channels {
             self.channels = channels;
+        }
+        if let Some(controls) = update.controls {
+            self.controls = controls;
         }
         if let Some(value) = update.preferences {
             self.preferences = value;

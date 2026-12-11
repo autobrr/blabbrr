@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { build } from "vite"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, Users, X } from "lucide-react"
+import { Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, Users, X } from "lucide-react"
 
 const [bundle] = await build({
   configFile: false,
@@ -58,12 +58,13 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
   "pub const SIZES:&[f32]=&[" + sizes.map((n) => n + "f32").join(",") + "];",
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
-  "#[derive(Debug,Clone,Copy,PartialEq)] pub enum Section {" + sectionNames.join(",") + "}",
+  "#[derive(serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
   "pub const SECTIONS:&[(Section,&str)]=&[" + sectionNames.map((s) => '(Section::' + s + ',"' + s + '")').join(",") + "];",
 ].join("\n"))
 await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(catalog.themes))
 
 const icons = {
+  MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
   CLOSE: X, PLUS: Plus, DOWN: ChevronDown, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
   SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
