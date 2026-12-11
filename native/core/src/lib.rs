@@ -53,6 +53,9 @@ pub struct Channel {
     pub muted: bool,
     pub closed: bool,
     pub previews: String,
+    pub previews_shown: bool,
+    pub behind: bool,
+    pub waiting: bool,
 }
 #[derive(Deserialize, Debug)]
 pub struct Topic {
@@ -305,6 +308,9 @@ impl Chat {
     pub fn row_version(&self) -> u64 {
         self.row_version
     }
+    pub fn mark_read(&mut self, rooms: &[u64]) {
+        self.apply(json!({"op":"mark","rooms":rooms}));
+    }
     pub fn open(&mut self, id: u64) {
         self.apply(json!({"op":"open","room":id}));
     }
@@ -327,6 +333,10 @@ impl Chat {
         if self.active.is_some() {
             self.apply(json!({"op":"read","following":following,"attending":attending}));
         }
+    }
+    pub fn command(&mut self, room: u64, text: &str) -> bool {
+        self.apply(json!({"op":"command","room":room,"text":text}))
+            .is_some()
     }
     pub fn send(&mut self, text: &str) -> bool {
         self.send_reply(text, None)

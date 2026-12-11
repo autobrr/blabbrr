@@ -18,7 +18,7 @@ import {
   ToggleGroupItem,
   useReturnFocus,
 } from "../primitives"
-import { maskFor, type Asked, type Reach } from "./moderation"
+import { maskFor, type Asked, type Reach } from "@/core/presentation"
 
 export type Asking = { readonly kind: Asked; readonly member: Member }
 

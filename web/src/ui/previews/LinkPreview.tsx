@@ -6,7 +6,7 @@ import type { BufferId, LinkPreview as Preview, PreviewChoice } from "@/protocol
 
 import { ActionMenu, ActionMenuButton, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { choiceFor, previewsShown, shapeOf, withoutSite, withSite } from "./previews"
+import { choiceFor, previewsShown, shapeOf, withoutSite, withSite } from "@/core/presentation"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000

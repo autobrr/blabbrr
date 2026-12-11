@@ -98,3 +98,35 @@ impl Chat {
         self.query(json!({"kind":"invite","template":field["default"].as_str().unwrap_or_default(),"fill":field["fill"],"typed":typed,"nick":nick}))
     }
 }
+
+#[derive(Deserialize)]
+pub struct People {
+    pub title: String,
+    pub symbol: String,
+    pub role: Option<String>,
+    pub members: Vec<Person>,
+}
+
+#[derive(Deserialize)]
+pub struct Person {
+    pub index: usize,
+    pub nick: String,
+    pub mine: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Move {
+    pub kind: String,
+    pub label: String,
+    pub asks: bool,
+    pub mask: String,
+}
+
+impl Chat {
+    pub fn people(&self, filter: &str) -> Vec<People> {
+        self.query(json!({"kind":"people","filter":filter}))
+    }
+    pub fn moderation(&self, nick: &str, reach: &str) -> Vec<Move> {
+        self.query(json!({"kind":"moderation","nick":nick,"reach":reach}))
+    }
+}

@@ -286,3 +286,46 @@ fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
     );
     assert!(chat.invite(&field, "fox", json!({})).is_empty());
 }
+
+#[test]
+fn member_actions_respect_standing_identity_and_available_masks() {
+    let mut chat = connected();
+    chat.request(1, Call::Members(3));
+    let id = chat.http("/members");
+    chat.response(
+        id,
+        json!({"members":[
+        {"nick":"fox","role":"op"},{"nick":"Deer","role":"owner"},
+        {"nick":"bitowl","account":"owl"}],
+        "may":["kick","ban","quiet","op","deop"],
+        "byAccount":{"ban":"$a:"}}),
+    );
+    assert!(chat.moderation("deer", "nick").is_empty());
+    assert!(chat.moderation("FOX", "nick").is_empty());
+    let options = chat.moderation("bitowl", "account");
+    assert!(
+        options
+            .iter()
+            .any(|v| v.kind == "ban" && v.mask == "$a:owl")
+    );
+    assert!(
+        !options
+            .iter()
+            .any(|v| v.kind == "quiet" || v.kind == "deop")
+    );
+    assert_eq!(chat.people("OW")[0].members[0].nick, "bitowl");
+}
+
+#[test]
+fn reading_another_room_keeps_the_current_conversation_open() {
+    let mut chat = connected();
+    chat.frame("message", line(7));
+    chat.open(1);
+    assert!(chat.channels.iter().any(|c| c.id == 3 && c.waiting));
+    chat.mark_read(&[3]);
+    assert_eq!(chat.active, Some(1));
+    assert!(!chat.channels.iter().any(|c| c.behind));
+    chat.frame("preferences", json!({"revision":3,"linkPreviews":true}));
+    assert!(chat.channels.iter().any(|c| c.id == 3 && c.previews_shown));
+    assert!(!chat.channel().unwrap().previews_shown);
+}

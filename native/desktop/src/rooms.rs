@@ -11,12 +11,7 @@ impl Window {
         let Some(c) = self.chat.channels.iter().find(|c| c.id == room) else {
             return;
         };
-        if c.kind != "server"
-            && (c.previews == "on"
-                || (c.previews != "off"
-                    && self.chat.preferences["linkPreviews"] == true
-                    && !c.name.to_lowercase().contains("announce")))
-        {
+        if c.previews_shown {
             self.fetch(Call::Preview(room, url.into()), Self::store);
         }
     }
@@ -44,27 +39,11 @@ impl Window {
         if self.members.is_null() {
             return body.child(action("reload", "Refresh").on_press(Window::roster));
         }
-        let me = self.chat.network().map_or("", |n| &n.nick);
-        for (role, title, symbol) in [
-            ("owner", "Owners", "~"),
-            ("admin", "Admins", "&"),
-            ("op", "Operators", "@"),
-            ("halfop", "Half-operators", "%"),
-            ("voice", "Voiced", "+"),
-            ("", "Everyone else", ""),
-        ] {
-            let mut members: Vec<_> = people
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| {
-                    string(&m["role"]) == role
-                        && string(&m["nick"]).to_lowercase().contains(&filter)
-                })
-                .collect();
-            if members.is_empty() {
-                continue;
-            }
-            members.sort_by_cached_key(|(_, m)| string(&m["nick"]).to_lowercase());
+        for section in self.chat.people(&filter) {
+            let role = section.role.as_deref().unwrap_or_default();
+            let symbol = &section.symbol;
+            let title = section.title;
+            let members = section.members;
             body = body.child(
                 group()
                     .h(42.)
@@ -72,8 +51,9 @@ impl Window {
                     .child(label(title, 13., 650., dim()))
                     .child(hint(members.len().to_string())),
             );
-            for (i, m) in members {
-                let nick = string(&m["nick"]).to_owned();
+            for member in members {
+                let i = member.index;
+                let nick = member.nick;
                 let mut item = group()
                     .key(format!("member-{i}"))
                     .h(40.)
@@ -94,7 +74,7 @@ impl Window {
                     ))
                 }
                 item = item.child(label(&nick, 16., 650., nick_color(&nick)).truncate());
-                if nick.eq_ignore_ascii_case(me) {
+                if member.mine {
                     item = item.child(spacer()).child(hint("you"))
                 }
                 body = body.child(
@@ -153,13 +133,23 @@ impl Window {
                     }
                 }),
             );
-        if !items(&self.members["may"]).is_empty() {
+        let moves = self.chat.moderation(&nick, f.get("reach"));
+        let by_nick = self.chat.moderation(&nick, "nick");
+        if !by_nick.is_empty() {
             body = body
                 .child(heading("Moderation"))
                 .child(f.input("reason", "Reason", false));
-            if allowed(&self.members, "ban") || allowed(&self.members, "quiet") {
+            if by_nick.iter().any(|v| !v.mask.is_empty()) {
                 let mut reach = group();
                 for option in ["nick", "host", "account"] {
+                    if !self
+                        .chat
+                        .moderation(&nick, option)
+                        .iter()
+                        .any(|v| !v.mask.is_empty())
+                    {
+                        continue;
+                    }
                     reach = reach.child(
                         action(
                             option,
@@ -176,35 +166,33 @@ impl Window {
                     .child(reach)
                     .child(f.toggle("kick-too", "Kick when banning"))
             }
-            for kind in ["kick", "ban", "quiet", "op", "deop", "voice", "devoice"] {
-                if !allowed(&self.members, kind) {
-                    continue;
-                }
+            for choice in moves {
+                let kind = choice.kind;
+                let asks = choice.asks;
+                let title = if choice.mask.is_empty() {
+                    choice.label
+                } else {
+                    format!("{} {}", choice.label, choice.mask)
+                };
                 let mut data = json!({"kind":kind,"nick":nick});
-                if matches!(kind, "ban" | "quiet") {
+                if matches!(kind.as_str(), "ban" | "quiet") {
                     data["reach"] = json!(f.get("reach"))
                 }
                 if kind == "ban" {
                     data["kick"] = json!(f.on("kick-too"))
                 }
-                if matches!(kind, "ban" | "kick") && !f.get("reason").is_empty() {
+                if matches!(kind.as_str(), "ban" | "kick") && !f.get("reason").is_empty() {
                     data["reason"] = json!(f.get("reason"))
                 }
-                body = body.child(
-                    action(kind, &format!("{} {nick}", kind.to_uppercase())).on_press(
-                        move |s: &mut Window| {
-                            if s.form.get("confirm") == kind {
-                                s.fetch(Call::Moderate(room, data.clone()), Self::finish)
-                            } else {
-                                s.form.set("confirm", kind);
-                                s.form.error = format!(
-                                    "Press again to confirm {kind} for {}",
-                                    s.form.get("nick")
-                                )
-                            }
-                        },
-                    ),
-                )
+                body = body.child(action(&kind, &title).on_press(move |s: &mut Window| {
+                    if !asks || s.form.get("confirm") == kind {
+                        s.fetch(Call::Moderate(room, data.clone()), Self::finish)
+                    } else {
+                        s.form.set("confirm", &kind);
+                        s.form.error =
+                            format!("Press again to confirm {kind} for {}", s.form.get("nick"))
+                    }
+                }))
             }
         }
         body
@@ -395,17 +383,25 @@ impl Window {
                 .child(nav("cancel", "Cancel", Screen::Room(room)))
                 .child(action("part", "Leave channel").on_press(
                     move |s: &mut Window, tx: &mut Tx| {
-                        if s.chat.active == Some(room) && s.chat.send("/part") {
+                        if s.chat.command(room, "/part") {
                             s.show(Screen::None, tx)
                         }
                     },
                 )),
             Screen::Room(id) => {
-                let Some(c) = self.chat.channel().filter(|c| c.id == id) else {
+                let Some(c) = self.chat.channels.iter().find(|c| c.id == id) else {
                     return stack();
                 };
                 let muted = c.muted;
                 let mut body = stack().child(heading(&c.name));
+                if c.behind {
+                    body = body.child(action("mark-read", "Mark as read").on_press(
+                        move |s: &mut Window, tx: &mut Tx| {
+                            s.chat.mark_read(&[id]);
+                            s.show(Screen::None, tx)
+                        },
+                    ))
+                }
                 if let Some(t) = &c.topic {
                     body = body.child(hint(&t.text).selectable(true));
                     if let Some(by) = &t.by {

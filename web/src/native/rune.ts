@@ -2,10 +2,11 @@ import { createSession, rosterVersion, type Session, type SessionState } from "@
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import type { MemberList, Message, Preset, QuoteMode } from "@/protocol"
-import { inviteCommand, inviteParts, inviteSegments, partValue, trackerChoices, actions, placesFor, type Docking, completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import { behind, previewsShown, waiting, type Reach, inviteCommand, inviteParts, inviteSegments, partValue, trackerChoices, actions, placesFor, type Docking, completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 
 import type { DialogMethod } from "./calls"
 
+import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
 
 declare function canParseUrl(url: string): boolean
@@ -90,6 +91,8 @@ type Input =
   | { op: "frame"; id: number; type: string; data: string }
   | ({ op: "response"; id: number } & Response)
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
+  | { op: "command"; room: number; text: string }
+  | { op: "mark"; rooms: number[] }
   | { op: "open"; room: number }
   | { op: "jump"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
@@ -165,6 +168,12 @@ export function input(raw: string) {
       outstanding.delete(event.id)
       return
     case "call": return void call(event)
+    case "command":
+      session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
+      return
+    case "mark":
+      for (const room of event.rooms) session.markRead(room)
+      return
     case "open": { session.open(event.room); return; }
     case "jump": { session.jump(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
@@ -224,7 +233,9 @@ export function drain() {
     rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
     networks: networks !== previous?.networks ? networks : undefined,
-    channels: buffers !== previous?.buffers ? buffers : undefined,
+    channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
+      ...b, behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
+    })) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: target !== lastTimeline?.target && typeof target?.row === "number" ? target.row : undefined,
     view: state !== previous ? {
@@ -247,6 +258,8 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "people"; filter: string }
+  | { kind: "moderation"; nick: string; reach: Reach }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
   | { kind: "parts"; fill: string[] }
   | { kind: "invite"; fill: string[]; template: string; typed: Record<string, string>; nick: string }
@@ -271,6 +284,11 @@ function answer(request: QueryInput) {
     return [...places, ...actions(request.query, room?.kind === "channel" && !room.closed, request.docking)]
   }
   if (!room) return null
+  if (request.kind === "people" || request.kind === "moderation") {
+    if (roster?.room !== room.id) return []
+    const me = networks.find((n) => n.id === room.network)?.nick ?? ""
+    return request.kind === "people" ? groupPeople(roster.list, me, request.filter) : moderation(roster.list, me, request.nick, request.reach)
+  }
   const speakers = recentSpeakers(timelines.get(room.id) ?? null)
   const members = roster?.room === room.id ? roster.list.members : undefined
   if (request.kind === "reply") return replyTarget(speakers, request.current, request.direction)?.id ?? null

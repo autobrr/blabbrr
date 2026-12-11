@@ -116,16 +116,13 @@ impl Window {
             if n.phase != "ready" {
                 list = list.child(hint(format!("{} {}", n.phase, n.detail)))
             }
-            if folded {
-                continue;
-            }
+
             let mut private = false;
-            for c in self
-                .chat
-                .channels
-                .iter()
-                .filter(|c| c.network == id && !c.closed)
-            {
+            for c in self.chat.channels.iter().filter(|c| {
+                c.network == id
+                    && !c.closed
+                    && (!folded || self.chat.active == Some(c.id) || c.waiting)
+            }) {
                 if c.kind == "server" && prefs["networkClick"] != "fold" {
                     continue;
                 }
@@ -148,6 +145,7 @@ impl Window {
         };
         let mut button = group()
             .key(format!("room-{id}"))
+            .on_secondary_press(move |s: &mut Window, _, tx: &mut Tx| s.show(Screen::Room(id), tx))
             .role("button")
             .label(name.to_owned())
             .focusable(true)
@@ -163,7 +161,7 @@ impl Window {
                 label(
                     name,
                     16.,
-                    if c.unread > 0 { 650. } else { 400. },
+                    if c.waiting { 650. } else { 400. },
                     if selected {
                         foreground()
                     } else if c.muted || network_muted {
@@ -223,6 +221,19 @@ impl Window {
             .child(hint(format!("{} {}", n.phase, n.detail)));
         if !f.data.is_object() {
             return body;
+        }
+        let unread: Vec<_> = self
+            .chat
+            .channels
+            .iter()
+            .filter(|c| c.network == id && c.behind)
+            .map(|c| c.id)
+            .collect();
+        if !unread.is_empty() {
+            body = body.child(
+                action("mark-all", "Mark all as read")
+                    .on_press(move |s: &mut Window| s.chat.mark_read(&unread)),
+            )
         }
         let connected = f.data["connected"] == true;
         let muted = n.muted;

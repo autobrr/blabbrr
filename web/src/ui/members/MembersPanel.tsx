@@ -9,7 +9,7 @@ import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, plural, 
 import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
 import { useMembers } from "./members"
 import { ModerateDialog, type Asking } from "./ModerateDialog"
-import { movesFor, type Move } from "./moderation"
+import { movesFor, type Move } from "@/core/presentation"
 
 type Props = {
   readonly open: boolean

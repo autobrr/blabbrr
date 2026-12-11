@@ -50,13 +50,7 @@ impl Window {
         });
     }
     fn allowed_previews(&self) -> bool {
-        self.chat.channel().is_some_and(|c| {
-            c.kind != "server"
-                && (c.previews == "on"
-                    || (c.previews != "off"
-                        && self.chat.preferences["linkPreviews"] == true
-                        && !c.name.to_lowercase().contains("announce")))
-        })
+        self.chat.channel().is_some_and(|c| c.previews_shown)
     }
     pub fn load_media(&mut self) {
         let mut needed = Vec::new();

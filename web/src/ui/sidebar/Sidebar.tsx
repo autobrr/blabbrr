@@ -1,3 +1,4 @@
+import { behind, waiting } from "@/core/presentation"
 import {
   ArrowDown,
   ArrowUp,
@@ -59,9 +60,7 @@ const phaseLabels = {
   stopped: "Off",
 } as const satisfies Record<NetworkStatus["phase"], string>
 
-const waiting = (buffer: Buffer) => !buffer.muted && (buffer.mentions > 0 || buffer.unread > 0)
 
-const behind = (buffer: Buffer) => buffer.mentions > 0 || buffer.unread > 0
 
 export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
   const session = useSession()
