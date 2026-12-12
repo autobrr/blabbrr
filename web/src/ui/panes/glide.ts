@@ -40,6 +40,10 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     scrim.style.opacity = String(Math.abs(value))
   }
 
+  function interactivePane(): Pane {
+    return target === "chat" ? nearest(offset) : target
+  }
+
   function move(pane: Pane, animate = true, started = performance.now()) {
     cancelAnimationFrame(frame)
     target = pane
@@ -54,6 +58,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       finish()
       return
     }
+    land(interactivePane())
     const tick = (now: number) => {
       const t = Math.max(0, (now - started) / glideMs)
       if (t >= 1) {
@@ -61,7 +66,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
         return
       }
       paint(to + (from - to) * (1 - t) ** 3)
-      land(nearest(offset))
+      land(interactivePane())
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -90,7 +95,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       return
     }
     swipe = {
-      origin: nearest(offset), start: offset, width: start.getBoundingClientRect().width, direction: direction(),
+      origin: interactivePane(), start: offset, width: start.getBoundingClientRect().width, direction: direction(),
       x: point.clientX, y: point.clientY, time: event.timeStamp, last: point.clientX, speed: 0, moving: false,
     }
   }
@@ -126,7 +131,6 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     if (swipe?.moving) {
       const speed = event.timeStamp - swipe.time > 80 ? 0 : swipe.speed
       const pane = release(swipe.origin, offset, speed, hasEnd)
-      land(nearest(offset))
       move(pane)
       choose(pane)
     }
