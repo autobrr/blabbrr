@@ -61,7 +61,7 @@ pub struct ReplyContext {
     pub certainty: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub struct RelayAction {
     pub nick: String,
     pub enable: bool,

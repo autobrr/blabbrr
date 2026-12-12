@@ -151,10 +151,125 @@ function controlledStream(steps) {
   }
 }
 
+const north = {
+  ...snapshot,
+  buffers: [
+    { ...snapshot.buffers[0], readUpTo: head, unread: 0 },
+    { ...snapshot.buffers[0], id: 4, name: "spruce" },
+  ],
+}
+const bothNetworks = {
+  ...north,
+  networks: [...north.networks, { ...north.networks[0], id: 2, name: "South" }],
+  buffers: [...north.buffers,
+    { ...snapshot.buffers[0], id: 5, network: 2, name: "cedar" },
+    { ...snapshot.buffers[0], id: 6, network: 2, name: "elm", muted: true },
+  ],
+}
+
+async function readNetwork(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const row = (name) => page.locator(".sidebar .network-row", { hasText: name })
+    const entries = page.getByRole("menuitem")
+    const menu = async (name) => {
+      await row(name).click({ button: "right" })
+      await entries.first().waitFor()
+      return entries.allTextContents()
+    }
+    const choose = async (label) => {
+      await page.getByRole("menuitem", { name: label, exact: true }).click()
+      await entries.first().waitFor({ state: "detached" })
+    }
+    const before = await menu("South")
+    await choose("Mark all as read")
+    const after = await menu("South")
+    assert.deepEqual(after, before.filter((text) => text !== "Mark all as read"))
+    await choose("Collapse channels")
+    const room = page.locator(".sidebar .room", { hasText: "cedar" })
+    await room.waitFor({ state: "hidden" })
+    const folded = await menu("South")
+    await choose("Expand channels")
+    await room.waitFor()
+    assert.ok((await menu("North")).includes("Mark all as read"))
+    await page.keyboard.press("Escape")
+    await entries.first().waitFor({ state: "detached" })
+    await menu("South")
+    await advance(url)
+    await row("South").waitFor({ state: "detached" })
+    await entries.first().waitFor({ state: "detached" })
+    return { before, after, folded }
+  } finally {
+    await browser.close()
+  }
+}
+
+function relayHistory() {
+  const line = (enabled) => ({
+    ...messages.at(-1),
+    ...(enabled ? { nick: "ivy", via: "Bridge", text: "hello" } : { nick: "Bridge", text: "[ivy] hello" }),
+  })
+  let stream
+  let enabled = false
+  return async (req, res, path) => {
+    if (path === "/api/events") {
+      stream = res
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      const buffer = { ...snapshot.buffers[0], kind: "channel", name: "#test", unread: 0, readUpTo: head }
+      res.write("event: snapshot\ndata: " + JSON.stringify({ ...snapshot, buffers: [buffer] }) + "\n\n")
+    } else if (path === "/api/buffers/3/messages") {
+      res.end(JSON.stringify({ head, messages: [messages.at(-2), line(enabled)], hasOlder: false, hasNewer: false }))
+    } else if (path === "/api/buffers/3/relays" || path === "/advance") {
+      if (path !== "/advance") {
+        let raw = ""
+        for await (const chunk of req) raw += chunk
+        assert.equal(req.method, "PUT")
+        assert.deepEqual(JSON.parse(raw), { nick: "Bridge", relay: !enabled })
+      }
+      enabled = !enabled
+      const update = { buffer: 3, messages: [line(enabled)] }
+      stream.write("event: revised\ndata: " + JSON.stringify(update) + "\n\n")
+      res.writeHead(204)
+      res.end()
+    } else {
+      res.end(JSON.stringify({ members: [], may: [] }))
+    }
+  }
+}
+
+let relay
+async function measureRelay(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"] .nick')
+  try {
+    const menu = page.getByRole("menuitem")
+    const author = page.locator('.row[data-row="m84"] .nick')
+    const result = []
+    for (const nick of ["Bridge", "ivy"]) {
+      await author.filter({ hasText: nick }).waitFor()
+      await author.click({ button: "right" })
+      await menu.waitFor()
+      result.push(await menu.evaluate((entry) => ({
+        label: entry.textContent,
+        height: entry.getBoundingClientRect().height,
+        icon: entry.querySelector("svg").getBoundingClientRect().width,
+      })))
+      await menu.click()
+      await menu.waitFor({ state: "detached" })
+    }
+    await page.locator('.row[data-row="m84"] .text', { hasText: "[ivy] hello" }).waitFor()
+    return result
+  } finally {
+    await browser.close()
+  }
+}
+
 let stageStream
 let failure
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0]
+  if (relay && ["/advance", "/api/events", "/api/buffers/3/messages", "/api/buffers/3/members", "/api/buffers/3/relays"].includes(path)) {
+    return relay(req, res, path)
+  }
   if (stageStream && (path === "/api/events" || path === "/advance")) return stageStream(path, res)
   if (path === "/api/events") {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
@@ -173,6 +288,9 @@ const server = createServer((req, res) => {
       return res.end('{"error":"Unavailable"}')
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages, hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
+    case "/api/buffers/5/read":
+    case "/api/buffers/6/read":
+      return res.end(JSON.stringify({ buffer: Number(path.split("/")[3]), readUpTo: head, unread: 0, mentions: 0 }))
     case "/api/buffers/3/read": return res.end(JSON.stringify({ buffer: 3, readUpTo: head, unread: 0, mentions: 0 }))
     case "/api/search": return res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: [], empty: true }))
     case "/api/presets": return res.end(JSON.stringify({
@@ -536,6 +654,7 @@ async function run(test, read, steps) {
   const layout = await read("http://127.0.0.1:" + port)
   stageStream = steps && controlledStream(steps)
   if (failure) failure = failingHistory()
+  if (relay) relay = relayHistory()
   await checkNative("blabbrr-desktop", "tests::" + test, {
     BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
   })
@@ -555,6 +674,10 @@ async function checkNative(crate, test, env) {
 server.listen(0, "127.0.0.1")
 await once(server, "listening")
 try {
+  await run("sidebar_read_network", readNetwork, [bothNetworks, north])
+  relay = relayHistory()
+  await run("change_relay_on_author", measureRelay)
+  relay = undefined
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
   await run("connection_warning", dropped, [snapshot, null, snapshot])
   await run("preview_exceptions", previewChoices, [choices])

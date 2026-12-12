@@ -4382,6 +4382,109 @@ fn paging_in_the_quoted_message_keeps_the_next_line_still() {
     );
 }
 
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies two networks and captures their menus"]
+fn sidebar_read_network() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("network-2").is_some());
+    let open = |rt: &mut Runtime<Window>| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find("network-2").unwrap();
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("network-action-"))
+            })
+            .map(|e| e.label)
+            .collect();
+        json!(labels)
+    };
+    assert_eq!(open(&mut rt), web["before"]);
+    click(&mut rt, "network-action-Read");
+    assert_eq!(rt.state.chat.active, Some(3));
+    assert_eq!(rt.state.chat.sidebar.section(1).unwrap().unread, vec![4]);
+    assert!(rt.state.chat.sidebar.section(2).unwrap().unread.is_empty());
+    assert_eq!(open(&mut rt), web["after"]);
+    click(&mut rt, "network-action-Collapse");
+    assert_eq!(open(&mut rt), web["folded"]);
+    assert!(rt.find("room-5").is_none());
+    click(&mut rt, "network-action-Expand");
+    assert_eq!(open(&mut rt), web["after"]);
+    assert!(rt.find("room-5").is_some());
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.sidebar.section(2).is_none());
+    assert!(
+        rt.state.overlay.is_none(),
+        "server menu outlived its network"
+    );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies relay messages and captures the web menu"]
+fn change_relay_on_author() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("author-84").is_some());
+    assert_eq!(items(&web).len(), 2);
+    let open_menu = |rt: &mut Runtime<Window>| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find("author-84").unwrap();
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::None, "a relay opens its own menu");
+        assert!(rt.find("relay-action").is_some());
+    };
+    for (i, expected) in items(&web).iter().enumerate() {
+        open_menu(&mut rt);
+        let elements = rt.elements();
+        let action = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("relay-action"))
+            .unwrap();
+        assert_eq!(action.label.as_deref(), expected["label"].as_str());
+        let icon = elements
+            .iter()
+            .find(|e| e.path.starts_with(&action.path) && e.key.as_deref() == Some("icon"))
+            .unwrap();
+        assert!((action.rect[3] - expected["height"].as_f64().unwrap() as f32).abs() <= 1.);
+        assert!((icon.rect[2] - expected["icon"].as_f64().unwrap() as f32).abs() <= 1.);
+        click(&mut rt, "relay-action");
+        wait_for(&mut rt, |s| {
+            s.chat
+                .lines
+                .last()
+                .is_some_and(|m| m.via.is_some() == (i == 0))
+                && s.form.busy.is_none()
+        });
+        assert!(rt.state.overlay.is_none());
+        let last = rt.state.chat.lines.last().unwrap();
+        assert_eq!(last.nick, if i == 0 { "ivy" } else { "Bridge" });
+        assert_eq!(last.text, if i == 0 { "hello" } else { "[ivy] hello" });
+    }
+    open_menu(&mut rt);
+    advance_fixture();
+    wait_for(&mut rt, |s| {
+        s.chat.lines.last().is_some_and(|m| m.via.is_some())
+    });
+    assert!(
+        rt.state.overlay.is_none(),
+        "a revised sender invalidates the open menu"
+    );
+}
+
 fn advance_fixture() {
     use std::io::{Read, Write};
     let port = env::var("BLABBRR_DEMO_PORT")

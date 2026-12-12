@@ -3,6 +3,12 @@ use blabbrr_core::ModerationDraft;
 use rune_kit_core::{Kit, Menu, MenuItem, PopupRowMetrics};
 
 pub enum Overlay {
+    Relay {
+        id: u64,
+        room: u64,
+        action: blabbrr_core::RelayAction,
+        point: rune::PointerPress,
+    },
     Network {
         id: u64,
         point: Option<rune::PointerPress>,
@@ -65,6 +71,32 @@ pub fn commands<C: Copy + std::fmt::Debug + 'static>(
 }
 
 impl Window {
+    pub(super) fn reconcile_menu(&mut self) {
+        let stale = match &self.overlay {
+            Some(Overlay::Network { id, .. }) => self.chat.sidebar.section(*id).is_none(),
+            Some(Overlay::Room { id, .. }) => {
+                !self.chat.channels.iter().any(|c| c.id == *id && !c.closed)
+            }
+            Some(Overlay::Relay {
+                id, room, action, ..
+            }) => self.relay_target(*id) != Some((*room, action)),
+            _ => false,
+        };
+        if stale {
+            self.overlay = None;
+        }
+    }
+
+    pub(super) fn relay_target(&self, id: u64) -> Option<(u64, &blabbrr_core::RelayAction)> {
+        let row = self
+            .chat
+            .rows
+            .iter()
+            .find(|row| row.lead && self.chat.lines[row.first].id == id)?;
+        let room = self.chat.lines[row.first].buffer;
+        Some((room, row.relay.as_ref()?))
+    }
+
     pub fn overlay_layer(&self, root: El, width: f32, height: f32) -> El {
         let menu = match &self.overlay {
             None => return root,
@@ -103,6 +135,35 @@ impl Window {
                     chrome::preview_icon,
                     move |s, command, tx| s.preview_command(room, &site, command, tx),
                 )
+            }
+            Some(Overlay::Relay {
+                id,
+                room,
+                action,
+                point,
+            }) => {
+                let (id, room, action) = (*id, *room, action.clone());
+                menu(format!("relay-{id}"))
+                    .at(point.x, point.y)
+                    .focus_return(format!("author-{id}"))
+                    .item(
+                        MenuItem::new(action.label.clone())
+                            .key("relay-action")
+                            .icon(if action.enable {
+                                &chrome::RELAY_ON
+                            } else {
+                                &chrome::RELAY_OFF
+                            })
+                            .on_select_tx(move |s: &mut Window, _| {
+                                s.overlay = None;
+                                if s.relay_target(id) == Some((room, &action)) {
+                                    s.fetch(
+                                        Call::Relay(room, action.nick.clone(), action.enable),
+                                        Self::finish,
+                                    );
+                                }
+                            }),
+                    )
             }
             Some(Overlay::Room { id, point }) => {
                 let id = *id;

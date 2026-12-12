@@ -48,7 +48,7 @@ await writeFile(resolve(process.argv[2], "../desktop.rs"), [
 
 const { paletteIcons } = await import("../src/ui/palette/icons.ts")
 const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase() + key.slice(1))
-const { networkIcons, previewIcons, roomIcons } = await import("../src/ui/kit/commandIcons.ts")
+const { networkIcons, previewIcons, roomIcons, relayIcon } = await import("../src/ui/kit/commandIcons.ts")
 const commandSets = { Network: networkIcons, Room: roomIcons, Preview: previewIcons }
 const commandNames = (icons) => Object.keys(icons).map((key) => key[0].toUpperCase() + key.slice(1))
 const { destinations, jumpTitle, jumpPlaceholder, panelKeys } = await import("../src/core/presentation/commands.ts")
@@ -147,6 +147,7 @@ await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(theme
 
 const { memberIcons } = await import("../src/ui/members/icons.ts")
 const icons = {
+  RELAY_ON: relayIcon(true), RELAY_OFF: relayIcon(false),
   SUCCESS: CircleCheck, ERROR: OctagonX,
   SYSTEM: Monitor, LIGHT: Sun, DARK: Moon, CHECK: Check, EYE: Eye, EYE_OFF: EyeOff,
   ...Object.fromEntries(Object.entries(commandSets).flatMap(([group, set]) =>

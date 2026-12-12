@@ -150,11 +150,7 @@ impl Window {
         if let Screen::Modes(room) = self.screen {
             self.sync_modes(room, tx);
         }
-        if let Some(menus::Overlay::Room { id, .. }) = self.overlay
-            && !self.chat.channels.iter().any(|c| c.id == id && !c.closed)
-        {
-            self.overlay = None;
-        }
+        self.reconcile_menu();
         if let Some(cmd) = change.completed {
             if previous == Some(cmd.room) && self.draft.text == cmd.text {
                 self.draft.clear();
@@ -455,6 +451,18 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             .help_when_truncated(&m.nick)
             .selectable(true),
         );
+        if item.relay.is_some() {
+            author = author.on_secondary_press(move |s: &mut Window, point, _| {
+                if let Some((room, action)) = s.relay_target(id) {
+                    s.overlay = Some(menus::Overlay::Relay {
+                        id,
+                        room,
+                        action: action.clone(),
+                        point,
+                    });
+                }
+            });
+        }
         if let Some(via) = &m.via {
             author = author.child(
                 label(format!(" via {via}"), 0.75 * rem, 500., dim())
