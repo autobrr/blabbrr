@@ -27,7 +27,16 @@ export function Panel({ open, onClose, name, title, children }: Props) {
   if (small && drawer) {
     return (
       <Drawer open={open} onOpenChange={(next) => !next && onClose()} repositionInputs={false}>
-        <DrawerContent {...focus} data-panel={name} aria-describedby={undefined} className="top-[calc(env(safe-area-inset-top)_+_0.75rem)] bottom-auto h-[calc(var(--visible-height,100dvh)_-_env(safe-area-inset-top)_-_0.75rem)] max-h-none">
+        <DrawerContent
+          onCloseAutoFocus={focus.onCloseAutoFocus}
+          onOpenAutoFocus={(event) => {
+            focus.onOpenAutoFocus(event)
+            if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true })
+          }}
+          data-panel={name}
+          aria-describedby={undefined}
+          className="top-[calc(env(safe-area-inset-top)_+_0.75rem)] bottom-auto h-[calc(var(--visible-height,100dvh)_-_env(safe-area-inset-top)_-_0.75rem)] max-h-none"
+        >
           <DrawerTitle className="sr-only">{title}</DrawerTitle>
           {children}
         </DrawerContent>
