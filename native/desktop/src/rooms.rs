@@ -73,13 +73,20 @@ impl Window {
         if matches!(self.screen, Screen::Members(_)) {
             self.show(Screen::None, tx);
         } else {
-            self.toggle_people();
+            self.toggle_dock(Dock::People, tx);
         }
         tx.focus("members", false);
     }
-    pub fn toggle_people(&mut self) {
-        self.people_filter.clear();
-        self.settings["hidePeople"] = json!(self.settings["hidePeople"] != true);
+    pub fn toggle_dock(&mut self, dock: Dock, tx: &mut Tx) {
+        let key = match dock {
+            Dock::Channels => "hideChannels",
+            Dock::People => {
+                self.people_filter.clear();
+                "hidePeople"
+            }
+        };
+        tx.instant();
+        self.settings[key] = json!(self.settings[key] != true);
         self.version += 1;
         self.persist();
     }

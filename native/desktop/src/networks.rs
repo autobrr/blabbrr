@@ -129,12 +129,9 @@ impl Window {
         let mut kit = Kit::neutral(scheme(selected(&self.settings)) == "dark");
         kit.c.layer_02 = sidebar_colors().bg;
         kit.c.bg_accent = blue();
-        let mut list = col()
-            .key("rooms")
+        let mut list = chat_list("rooms")
             .mx(-layout::SIDEINSET * rem)
             .px(layout::SIDEINSET * rem)
-            .grow(1.)
-            .min_h(0.)
             .gap(0.375 * rem)
             .scroll(ScrollSpec::default());
         if !sidebar.following.is_empty() {

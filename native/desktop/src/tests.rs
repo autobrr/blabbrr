@@ -5051,3 +5051,81 @@ fn failed_preference() {
     wait_for(&mut rt, |s| s.chat.preferences["revision"] == 2);
     assert!(feedback(&rt).is_empty());
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a channel and both side panels"]
+fn moving_panels() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let viewport = (
+        web["width"].as_f64().unwrap() as f32,
+        web["height"].as_f64().unwrap() as f32,
+    );
+    let mut rt = app().headless_runtime(viewport, Env::new(true, 1.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.find("member-ash").is_some()
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let rows = [
+        "line-83-true",
+        "line-84-true",
+        "room-4",
+        "member-ash",
+        "member-birch",
+        "member-fir",
+    ];
+    let fills = |rt: &Runtime<Window>| {
+        let elements = rt.elements();
+        rows.map(|key| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .effective_fill
+        })
+    };
+    let idle = fills(&rt);
+    for key in rows.into_iter().chain(["composer"]) {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.008);
+        for (i, color) in fills(&rt).iter().enumerate() {
+            assert_eq!(
+                *color != idle[i],
+                rows[i] == key,
+                "hovering {key} must only light that row, checking {}",
+                rows[i]
+            );
+        }
+    }
+    for (anchor, bottom) in [("msg-84", true), ("msg-36", false)] {
+        if !bottom {
+            rt.update(|_, tx| tx.scroll_key_to(anchor, -2.));
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+        }
+        let y = rt.find(anchor).unwrap().1;
+        for (key, compact) in [
+            ("members", false),
+            ("members", true),
+            ("channels", false),
+            ("channels", true),
+        ] {
+            rt.click(key);
+            for frame in 0..24 {
+                rt.frame(0.016);
+                let after = rt.find(anchor).expect("reading position stays on screen").1;
+                assert!(
+                    (after - y).abs() <= 1.,
+                    "{key} moved {anchor} from {y} to {after} at frame {frame}"
+                );
+                assert_eq!(rt.scroll_at_bottom("timeline"), Some(bottom));
+            }
+            assert!(
+                rt.find(&format!("line-{}-{compact}", if bottom { 84 } else { 36 }))
+                    .is_some()
+            );
+        }
+    }
+}

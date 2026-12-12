@@ -308,8 +308,7 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
             if !wide {
                 return s.show(Screen::Channels, tx);
             }
-            s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
-            s.persist()
+            s.toggle_dock(Dock::Channels, tx)
         }));
     let sidebar = &s.chat.sidebar;
     let title = col().grow(1.).min_w(0.).gap(1.).px(0.4 * rem);
@@ -376,7 +375,7 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
                 .child(label(count, 0.875 * rem, 400., dim()))
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
                     if can_dock {
-                        s.toggle_people()
+                        s.toggle_dock(Dock::People, tx)
                     } else {
                         s.show(Screen::Members(room), tx)
                     }
@@ -462,11 +461,8 @@ pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
         .h(2. * rem)
         .px(rem)
         .pt(0.5 * rem);
-    let body = col()
-        .key("people")
+    let body = chat_list("people")
         .w_full()
-        .grow(1.)
-        .min_h(0.)
         .scroll(ScrollSpec::default())
         .child(s.people_rows(room, people));
     row()

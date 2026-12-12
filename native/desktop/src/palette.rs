@@ -47,12 +47,12 @@ impl Window {
                 };
             }
             Channels | People => {
-                if choice.target == Channels {
-                    self.settings["hideChannels"] = json!(self.settings["hideChannels"] != true);
-                    self.persist();
+                let dock = if choice.target == Channels {
+                    Dock::Channels
                 } else {
-                    self.toggle_people()
-                }
+                    Dock::People
+                };
+                self.toggle_dock(dock, tx);
                 self.show(Screen::None, tx)
             }
         }

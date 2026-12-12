@@ -168,6 +168,36 @@ const bothNetworks = {
   ],
 }
 
+async function movingPanels(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const width = 1160
+    const height = 920
+    await page.setViewportSize({ width, height })
+    await page.locator('.people-dock button[title="Mention ash"]').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const rows = page.locator('.row[data-row="m83"], .row[data-row="m84"], .room:not([aria-current]), .people-dock .member')
+    const colors = () => rows.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor))
+    const idle = await colors()
+    assert.equal(idle.length, 6)
+    for (const [index, row] of (await rows.all()).entries()) {
+      await row.hover()
+      const actual = await colors()
+      assert.deepEqual(actual.flatMap((color, i) => color === idle[i] ? [] : [i]), [index])
+    }
+    const last = page.locator('.row[data-row="m84"]')
+    const gap = () => last.evaluate((row) => document.querySelector(".composer").getBoundingClientRect().top - row.getBoundingClientRect().bottom)
+    const before = await gap()
+    for (const target of [".head-people", ".head-people", '[aria-label="Hide the channel list"]', '[aria-label="Show the channel list"]']) {
+      await page.locator(target).click()
+      assert.ok(Math.abs((await gap()) - before) < 2, "The latest message stays above the composer")
+    }
+    return { width, height }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
@@ -330,6 +360,7 @@ const server = createServer((req, res) => {
     case "/api/buffers/3/muted":
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
+    case "/api/buffers/3/members": return res.end(JSON.stringify({ members: [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages, hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
     case "/api/buffers/5/read":
@@ -718,6 +749,7 @@ async function checkNative(crate, test, env) {
 server.listen(0, "127.0.0.1")
 await once(server, "listening")
 try {
+  await run("moving_panels", movingPanels, [{ ...north, buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, north.buffers[1]] }])
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)

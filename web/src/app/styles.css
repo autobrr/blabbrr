@@ -212,6 +212,10 @@
       scale 120ms ease-out;
   }
 
+  :where(.room, .network-row button, .member, .member-menu) {
+    transition-property: scale;
+  }
+
   :where(button):active {
     transition-duration: 0s;
   }

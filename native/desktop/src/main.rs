@@ -500,16 +500,21 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     entry
 }
 
-fn timeline(s: &Window, compact: bool) -> El {
+fn chat_list(key: &'static str) -> El {
     col()
-        .key("timeline")
+        .key(key)
+        .grow(1.)
+        .min_h(0.)
+        .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
+}
+
+fn timeline(s: &Window, compact: bool) -> El {
+    chat_list("timeline")
         .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
             s.timeline_top = top;
             s.timeline_height = height;
             tx.live_only();
         })
-        .grow(1.0)
-        .min_h(0.0)
         .w_full()
         .scroll(ScrollSpec {
             stick_bottom: !s.away,
@@ -524,6 +529,11 @@ fn timeline(s: &Window, compact: bool) -> El {
             changed
         })
         .child(history::content(s, compact))
+}
+
+enum Dock {
+    Channels,
+    People,
 }
 
 fn can_dock(width: f32, channels: bool) -> bool {
