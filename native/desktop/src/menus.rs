@@ -37,6 +37,7 @@ pub enum Overlay {
         room: u64,
         nick: String,
         draft: ModerationDraft,
+        restore_header: bool,
     },
 }
 
@@ -115,7 +116,9 @@ impl Window {
     pub fn overlay_layer(&self, root: El, width: f32, height: f32) -> El {
         let menu = match &self.overlay {
             None => return root,
-            Some(Overlay::Confirm { room, nick, draft }) => {
+            Some(Overlay::Confirm {
+                room, nick, draft, ..
+            }) => {
                 let prompt = self.chat.moderation_prompt(*room, nick, draft);
                 return root.child(self.confirmation(width, height, prompt));
             }

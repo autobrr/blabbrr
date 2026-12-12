@@ -421,6 +421,29 @@ impl Window {
         }
     }
 
+    fn dismiss_side_panel(&mut self, people: Placement, tx: &mut Tx) {
+        if let Some(menus::Overlay::Confirm {
+            room,
+            restore_header,
+            ..
+        }) = &mut self.overlay
+            && Some(*room) == self.chat.active
+        {
+            *restore_header = matches!(
+                self.screen,
+                Screen::Members {
+                    placement: Placement::Sheet,
+                    ..
+                }
+            ) && matches!(people, Placement::Dock | Placement::Hidden);
+            self.people_filter.clear();
+            self.screen = Screen::None;
+            tx.instant();
+        } else {
+            self.show(Screen::None, tx);
+        }
+    }
+
     pub fn side_overlay(&self, width: f32, sides: layout::SidePanels) -> Option<(f32, El)> {
         let pane = (layout::PANEWIDTH * self.rem()).min(width * layout::PANELIMIT / 100.);
         let backdrop = row()
@@ -453,9 +476,7 @@ impl Window {
             Screen::Channels | Screen::Members { .. } => {
                 let dismiss = el()
                     .key("dismiss-side-panel")
-                    .on_mount(|s: &mut Window, tx| {
-                        s.show(Screen::None, tx);
-                    });
+                    .on_mount(move |s: &mut Window, tx| s.dismiss_side_panel(sides.people, tx));
                 return Some((0., dismiss));
             }
             _ => return None,

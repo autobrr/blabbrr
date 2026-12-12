@@ -503,7 +503,28 @@ async function choiceKeys(url) {
     assert.ok(button.y >= bounds.y && button.y + button.height <= bounds.y + bounds.height)
     await page.keyboard.press("Enter")
     await prompt.waitFor({ state: "hidden", timeout: 3000 })
-    return { draft, mask, scope, quotes, views, bounds }
+    const resizes = []
+    for (const [from, to] of [[900, 390], [390, 1280], [900, 1280]]) {
+      await page.setViewportSize({ width: from, height: 800 })
+      await page.locator(".head-people").click()
+      if (from === 390) await page.locator('.panes[data-shown="end"]').waitFor()
+      await page.getByRole("button", { name: "Moderate ash" }).click()
+      await page.getByRole("menuitem", { name: "Ban…" }).click()
+      await prompt.getByRole("radio").last().click()
+      await reason.fill("keep my reason")
+      await page.setViewportSize({ width: to, height: 800 })
+      await page.locator(to === 390 ? ".panes" : ".people-dock").waitFor()
+      assert.ok(await reason.evaluate((field) => field.matches(":focus")))
+      assert.equal(await reason.inputValue(), "keep my reason")
+      assert.equal(await prompt.locator(".moderate-mask").innerText(), mask)
+      resizes.push({ from, to, reason: await reason.inputValue() })
+      await cancel.click()
+      await prompt.waitFor({ state: "detached" })
+      if (from === 900 && to === 1280) {
+        await page.locator(".head-people:focus").waitFor({ timeout: 3000 })
+      }
+    }
+    return { draft, mask, scope, quotes, views, bounds, resizes }
   } finally {
     await browser.close()
   }

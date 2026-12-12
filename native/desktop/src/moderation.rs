@@ -127,6 +127,7 @@ impl Window {
             room,
             nick: nick.to_owned(),
             draft,
+            restore_header: false,
         });
         tx.focus_when_shown(
             if prompt.reason.is_some() {
@@ -138,16 +139,27 @@ impl Window {
         );
     }
 
-    fn cancel_move(&mut self, _: &mut Tx) {
+    fn cancel_move(&mut self, tx: &mut Tx) {
         if self.form.busy.is_none() {
-            self.overlay = None;
+            if matches!(
+                self.overlay.take(),
+                Some(Overlay::Confirm {
+                    restore_header: true,
+                    ..
+                })
+            ) {
+                tx.focus("members", false);
+            }
             self.form.error.clear();
             self.form.fields.remove("reason");
         }
     }
 
     fn submit_move(&mut self, _: &mut Tx) {
-        let Some(Overlay::Confirm { room, nick, draft }) = &mut self.overlay else {
+        let Some(Overlay::Confirm {
+            room, nick, draft, ..
+        }) = &mut self.overlay
+        else {
             return;
         };
         draft.reason = self.form.get("reason").to_owned();

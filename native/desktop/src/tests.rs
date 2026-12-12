@@ -5997,6 +5997,41 @@ fn choice_keys() {
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     assert!(rt.state.overlay.is_none());
+    for case in measured_cases(
+        &web["resizes"],
+        &[(900, 390), (390, 1280), (900, 1280)],
+        |case| (case["from"].as_u64().unwrap(), case["to"].as_u64().unwrap()),
+    ) {
+        rt.set_viewport((case["from"].as_f64().unwrap() as f32, 800.), 1.);
+        rt.frame(0.016);
+        click(&mut rt, "members");
+        rt.settle_all();
+        rt.frame(0.016);
+        click(&mut rt, "moderate-ash-trigger");
+        click(&mut rt, "move-ban");
+        click(&mut rt, "reach-host");
+        replace_input(&mut rt, "reason", "keep my reason");
+        rt.set_viewport((case["to"].as_f64().unwrap() as f32, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(
+            rt.find("moderate").is_some(),
+            "Resizing dismissed the confirmation: {case}"
+        );
+        assert_eq!(rt.state.form.get("reason"), case["reason"]);
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.key.as_deref() == Some("move-mask")
+            && e.text.as_deref() == web["mask"].as_str()));
+        assert_focused(&rt, "reason");
+        click(&mut rt, "cancel-move");
+        assert!(rt.state.overlay.is_none());
+        rt.settle_all();
+        rt.frame(0.016);
+        if case["from"] == 900 && case["to"] == 1280 {
+            assert_focused(&rt, "members");
+        }
+    }
 }
 
 #[test]
