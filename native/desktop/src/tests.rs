@@ -2369,6 +2369,146 @@ fn platform_family(name: &Value) -> &str {
     }
 }
 
+#[test]
+#[ignore = "web/e2e/activity.mjs captures each accent in the theme catalog"]
+fn accent_choices() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("appearance").is_some());
+    click(&mut rt, "appearance");
+    assert!(!items(&web).is_empty());
+    let mut cases = items(&web).iter();
+    for theme in theme::catalog() {
+        let variants = items(&theme["variations"]);
+        if variants.is_empty() {
+            continue;
+        }
+        let id = string(&theme["id"]);
+        replace_input(&mut rt, "filter", id);
+        rt.frame(0.125);
+        rt.settle_all();
+        rt.frame(0.016);
+        let saved = rt.state.settings.clone();
+        click(
+            &mut rt,
+            &format!("variation-{}", string(&variants[0]["id"])),
+        );
+        assert_eq!(
+            rt.state.settings, saved,
+            "Pressing the current accent must leave the preview unsaved"
+        );
+        for mode in ["dark", "light"]
+            .into_iter()
+            .filter(|mode| theme["swatch"].get(mode).is_some())
+        {
+            let case = cases.next().expect("Missing theme measurement");
+            assert_eq!(case["id"], id);
+            assert_eq!(case["mode"], mode);
+            if theme["scheme"] == "both" {
+                click(&mut rt, mode);
+            }
+            let samples = items(&case["samples"]);
+            assert_eq!(samples.len(), variants.len());
+            for step in 1..=variants.len() {
+                let index = step % variants.len();
+                let sample = &samples[index];
+                assert_eq!(sample["id"], variants[index]["id"]);
+                let key = format!("variation-{}", string(&sample["id"]));
+                click(&mut rt, &key);
+                rt.pointer_move(0., 0.);
+                rt.settle_all();
+                rt.frame(0.016);
+                assert_eq!(rt.state.settings["theme"], id);
+                assert_eq!(rt.state.settings["variations"][id], sample["id"]);
+                compare_radios(
+                    &rt.elements(),
+                    "appearance-accents",
+                    &case["label"],
+                    &sample["id"],
+                );
+                compare_accent_strip(&mut rt, &key, index == 0, sample, &case["controls"]);
+            }
+        }
+    }
+    assert!(cases.next().is_none());
+}
+
+fn compare_accent_strip(
+    rt: &mut Runtime<Window>,
+    key: &str,
+    first: bool,
+    web: &Value,
+    controls: &Value,
+) {
+    let elements = rt.elements();
+    let details = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("appearance-details"))
+        .unwrap();
+    let selected = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap();
+    assert!(selected.item_selected);
+    let [x, y, w, h] = selected.rect;
+    assert_eq!([w, h], [28., 28.]);
+    assert!(details.clips, "Clip the first accent at the scroll edge");
+    let left = (x - details.rect[0]).round() as usize;
+    let top = (y - details.rect[1]).round() as usize;
+    if first {
+        assert_eq!(left, 2);
+    }
+    assert_eq!(top, 4);
+    let (width, _, pixels) = rt
+        .capture_subtree_pixels("appearance-details")
+        .unwrap()
+        .to_rgba()
+        .unwrap();
+    let expected: Vec<u8> = serde_json::from_value(web["pixels"].clone()).unwrap();
+    assert_eq!(expected.len(), 2 * 36 * 4);
+    for (i, browser) in expected.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = if i < 36 {
+            if first && i < 2 {
+                continue;
+            }
+            (left + i - 4, top + 14)
+        } else {
+            (left + 14, i - 36)
+        };
+        let start = 4 * (y * width as usize + x);
+        let native = &pixels[start..start + 4];
+        assert!(
+            native.iter().zip(browser).all(|(a, b)| a.abs_diff(*b) <= 3),
+            "{key} accent pixel {i}: Rune {native:?}, browser {browser:?}"
+        );
+    }
+    let accents: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("variation-"))
+        })
+        .collect();
+    assert!(!accents.is_empty());
+    assert_eq!(accents.len(), items(controls).len());
+    for (control, style) in accents.iter().zip(items(controls)) {
+        compare_ink(control.fill, &style["fill"], "accent");
+        let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
+        assert!(
+            rt.instances().iter().any(|p| p
+                .rect
+                .iter()
+                .zip(control.rect)
+                .all(|(a, b)| (a - b).abs() <= 0.55)
+                && p.radii.iter().zip(radii).all(|(a, b)| (a - b).abs() < 0.01)),
+            "Accent corners {radii:?} at {:?}",
+            control.rect
+        );
+    }
+}
+
 fn preview_fonts(rt: &mut Runtime<Window>, web: &Value) {
     let sample = |rt: &mut Runtime<Window>, id: &str, state: &str| {
         replace_input(rt, "filter", id);

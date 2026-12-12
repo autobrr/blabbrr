@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 
 import { checkNative } from "../../native/fixtures.mjs"
+import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, textSizes } from "../src/core/presentation/layout.ts"
 import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
@@ -653,6 +654,67 @@ async function pickerKeys(page) {
     steps.push({ key, index })
   }
   return steps
+}
+
+async function accentPixels(page, selected, first) {
+  const { x, y, width, height } = await selected.boundingBox()
+  const clip = { x: Math.round(x - 4), y: Math.round(y - 4), width: width + 8, height: height + 8 }
+  const image = await page.screenshot({ clip, animations: "disabled", scale: "css" })
+  const pixels = await page.evaluate(async (encoded) => {
+    const png = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }))
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext("2d")
+    context.drawImage(bitmap, 0, 0)
+    const horizontal = context.getImageData(0, Math.floor(bitmap.height / 2), bitmap.width, 1)
+    const vertical = context.getImageData(Math.floor(bitmap.width / 2), 0, 1, bitmap.height)
+    return [...horizontal.data, ...vertical.data]
+  }, image.toString("base64"))
+  assert.equal(pixels.length, 2 * 36 * 4)
+  assert.notDeepEqual(pixels.slice(-4), pixels.slice(-12, -8))
+  if (first) assert.deepEqual(pixels.slice(0, 8), pixels.slice(8, 16), "Clip the outside of the first accent at the scroll edge")
+  return pixels
+}
+
+async function accentChoices(url) {
+  const { browser, page } = await openHistory(url, ".composer textarea")
+  try {
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    const panel = page.locator('[data-panel="appearance"]')
+    const group = panel.getByRole("radiogroup", { name: /^Accent colour/ })
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("snug.theme")))
+    const results = []
+    for (const theme of catalog.themes.filter((entry) => entry.variations.length)) {
+      await panel.getByRole("combobox").fill(theme.id)
+      await page.waitForFunction((id) => document.documentElement.dataset.theme === id, theme.id)
+      const before = await saved()
+      await group.getByRole("radio", { checked: true }).click()
+      assert.deepEqual(await saved(), before, "Pressing the current accent must leave the preview unsaved")
+      for (const mode of Object.keys(theme.swatch).sort()) {
+        if (theme.scheme === "both") await panel.getByRole("radio", { name: mode === "light" ? "Light" : "Dark", exact: true }).click()
+        const samples = []
+        for (let step = 1; step <= theme.variations.length; step++) {
+          const index = step % theme.variations.length
+          const { id } = theme.variations[index]
+          const button = group.getByRole("radio", { name: id, exact: true })
+          await button.click()
+          await page.mouse.move(0, 0)
+          await page.waitForFunction(([id, mode]) => document.documentElement.dataset.variation === id &&
+            document.querySelector('meta[name="color-scheme"]').content === mode, [id, mode])
+          assert.equal(await button.getAttribute("aria-checked"), "true")
+          const choice = await saved()
+          assert.equal(choice.theme, theme.id)
+          assert.equal(choice.variations[theme.id], id)
+          samples[index] = { id, pixels: await accentPixels(page, button, index === 0) }
+        }
+        const controls = await measureControls(group.getByRole("radio"))
+        results.push({ id: theme.id, mode, samples, controls, label: await group.getAttribute("aria-label") })
+      }
+    }
+    return results
+  } finally {
+    await browser.close()
+  }
 }
 
 async function previewFonts(page) {
@@ -1601,6 +1663,7 @@ try {
   roster = undefined
   await run("search_edits", searchEdits, [channel])
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
+  await run("accent_choices", accentChoices, [north])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)

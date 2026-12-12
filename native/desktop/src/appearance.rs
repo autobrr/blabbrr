@@ -241,6 +241,7 @@ impl Picker {
     fn details(&self, panel: &Appearance, rem: f32) -> El {
         let mut details = group()
             .key("appearance-details")
+            .clip_rounded(0.)
             .h(2.25 * rem)
             .gap(0.5 * rem)
             .px(0.125 * rem);
@@ -255,25 +256,40 @@ impl Picker {
                 );
         }
         let mut accents = chrome::radios("appearance-accents", &panel.modes.accents).gap(0.5 * rem);
-        for v in variations {
+        for (index, v) in variations.iter().enumerate() {
             let variation = string(&v["id"]);
             let active = panel.variation.as_deref() == Some(variation);
             let color = parse(string(&v[&panel.scheme])).expect("accent colour");
-            accents = accents.child(
-                chrome::radio(&format!("variation-{variation}"), variation, active)
-                    .help(variation)
-                    .cursor(Cursor::Pointer)
-                    .size(1.75 * rem, 1.75 * rem)
-                    .radius(rem)
-                    .fill(color)
-                    .border(2., if active { blue() } else { color })
-                    .on_press(move |s: &mut Window| {
-                        s.settings["theme"] = json!(id);
-                        s.settings["variations"][id] = json!(variation);
-                        s.version += 1;
-                        s.persist();
-                    }),
-            );
+            let corners = chrome::segment_corners(rem, index, variations.len());
+            let mut button = chrome::radio(&format!("variation-{variation}"), variation, active)
+                .help(variation)
+                .cursor(Cursor::Pointer)
+                .size(1.75 * rem, 1.75 * rem)
+                .corners(corners)
+                .fill(color)
+                .on_press(move |s: &mut Window| {
+                    if active {
+                        return;
+                    }
+                    s.settings["theme"] = json!(id);
+                    s.settings["variations"][id] = json!(variation);
+                    s.version += 1;
+                    s.persist();
+                });
+            if active {
+                for (spread, ink) in [(2., bg()), (4., ring())] {
+                    let edge = Some(-spread);
+                    button = button.child(
+                        el().pin(edge, edge, edge, edge)
+                            .corners(
+                                corners
+                                    .map(|radius| if radius > 0. { radius + spread } else { 0. }),
+                            )
+                            .border(2., ink),
+                    );
+                }
+            }
+            accents = accents.child(button);
         }
         if !variations.is_empty() {
             details = details.child(accents);

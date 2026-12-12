@@ -114,6 +114,13 @@ pub fn radio(key: &str, name: &str, active: bool) -> El {
         .focus_selected(active)
 }
 
+pub fn segment_corners(rem: f32, index: usize, count: usize) -> [f32; 4] {
+    let radius = radius_md(rem);
+    let left = if index == 0 { radius } else { 0. };
+    let right = if index + 1 == count { radius } else { 0. };
+    [left, right, right, left]
+}
+
 pub enum Segment {
     Search(&'static Icon),
     Scheme(&'static Icon, Typeface),
@@ -133,13 +140,10 @@ impl Segment {
         count: usize,
     ) -> El {
         let unit = layout::SPACING * rem;
-        let radius = radius_md(rem);
-        let separate = matches!(self, Self::Moderation);
-        let left = if separate || i == 0 { radius } else { 0. };
-        let right = if separate || i + 1 == count {
-            radius
+        let corners = if matches!(self, Self::Moderation) {
+            [radius_md(rem); 4]
         } else {
-            0.
+            segment_corners(rem, i, count)
         };
         let search = matches!(self, Self::Search(_));
         let ink = if active {
@@ -157,7 +161,7 @@ impl Segment {
             dim()
         };
         let mut item = radio(key, name, active)
-            .corners([left, right, right, left])
+            .corners(corners)
             .min_w(0.)
             .h_full()
             .center()
