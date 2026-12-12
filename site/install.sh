@@ -25,7 +25,7 @@ install_blabbrr() {
     )
     chmod 755 "$tmp/$asset"
     mv -fT "$tmp/$asset" "$bin/blabbrr"
-    echo 'Start blabbrr with "$HOME/.local/bin/blabbrr" serve --data-dir "$HOME/.local/share/blabbrr"'
+    echo 'Start blabbrr with ~/.local/bin/blabbrr serve --data-dir ~/.local/share/blabbrr'
 }
 
 install_blabbrr
