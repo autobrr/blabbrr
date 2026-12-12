@@ -24,11 +24,22 @@ async function previewMenu(page, card, button) {
   await focused(actions[0])
   await page.keyboard.press("ArrowDown")
   await focused(actions[1])
-  const metrics = await button.evaluate((trigger) => {
-    const box = trigger.getBoundingClientRect()
-    const card = trigger.parentElement.getBoundingClientRect()
+  const metrics = await button.evaluate(async (trigger) => {
     const list = document.querySelector('[role="menu"]')
-    const popup = list.getBoundingClientRect()
+    let box = trigger.getBoundingClientRect()
+    let popup = list.getBoundingClientRect()
+    const start = performance.now()
+    for (let stable = 0; stable < 2;) {
+      await new Promise(requestAnimationFrame)
+      if (performance.now() - start > 2000) throw new Error("The preview menu kept moving")
+      const next = trigger.getBoundingClientRect()
+      const menu = list.getBoundingClientRect()
+      const still = next.bottom === box.bottom && next.right === box.right && menu.top === popup.top && menu.right === popup.right
+      stable = still ? stable + 1 : 0
+      box = next
+      popup = menu
+    }
+    const card = trigger.parentElement.getBoundingClientRect()
     const entry = list.querySelector('[role="menuitem"]')
     const style = getComputedStyle(entry)
     return {
