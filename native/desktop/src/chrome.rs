@@ -143,14 +143,7 @@ pub fn sidebar(s: &Window) -> El {
                 )
                 .child(mentions),
         )
-        .child(
-            col()
-                .key("rooms")
-                .grow(1.)
-                .min_h(0.)
-                .scroll(ScrollSpec::default())
-                .child(s.sidebar_rooms()),
-        );
+        .child(s.sidebar_rooms());
     if s.chat.link != Link::Live {
         list = list.child(
             hint(if s.chat.link == Link::Reconnecting {

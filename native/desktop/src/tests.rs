@@ -616,14 +616,56 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     let to = format!("network-{first}");
     let (x, y) = rt.find(&from).expect("second network");
     let (dx, dy) = rt.find(&to).expect("first network");
-    rt.pointer_down(x, y);
-    rt.pointer_move(x, y - 10.);
+    let active = rt.state.chat.active;
+    let lift = |rt: &mut Runtime<Window>| {
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y - layout::DRAGSLACKPX + 1.);
+        rt.frame(0.016);
+        assert!((rt.find(&from).unwrap().1 - y).abs() < 1.);
+        rt.pointer_move(x, y - layout::DRAGSLACKPX - 1.);
+        rt.frame(0.016);
+        assert!(
+            rt.find(&from).unwrap().1 < y - 1.,
+            "lift after the web drag threshold"
+        );
+        rt.pointer_move(dx, dy);
+        for _ in 0..15 {
+            rt.frame(0.016);
+        }
+        let lifted = rt.find(&from).unwrap().1;
+        let shifted = rt.find(&to).unwrap().1;
+        assert!(
+            (lifted - dy).abs() < 2.,
+            "server should follow the pointer at {dy}, got {lifted}"
+        );
+        assert!(
+            shifted > dy + 10.,
+            "neighbor should slide out of the way before release, got {shifted} at {dy}"
+        );
+        assert_eq!(
+            rt.state.chat.networks[0].id, first,
+            "only preview while held"
+        );
+    };
+    lift(rt);
+    rt.key(Key::Escape.into());
+    rt.pointer_up(dx, dy);
     rt.frame(0.016);
-    rt.pointer_move(dx, dy);
+    rt.settle_all();
     rt.frame(0.016);
+    assert_eq!(
+        rt.state.chat.networks[0].id, first,
+        "Escape cancels the drag"
+    );
+    assert!((rt.find(&to).unwrap().1 - dy).abs() < 2.);
+    lift(rt);
     rt.pointer_up(dx, dy);
     rt.frame(0.016);
     assert_eq!(rt.state.chat.networks[0].id, second, "drop moves a network");
+    assert_eq!(
+        rt.state.chat.active, active,
+        "dragging must not open the server"
+    );
     rt.update(move |_, tx| tx.focus(from, true));
     rt.frame(0.016);
     rt.key(KeyEvent {
@@ -637,6 +679,27 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     assert_eq!(
         rt.state.chat.networks[0].id, first,
         "Alt+Down restores the order"
+    );
+    rt.settle_all();
+    rt.frame(0.016);
+    let server = rt
+        .state
+        .chat
+        .sidebar
+        .section(first)
+        .unwrap()
+        .server
+        .unwrap();
+    let (x, y) = rt.find(&to).unwrap();
+    let near = y + layout::DRAGSLACKPX - 1.;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, near);
+    rt.pointer_up(x, near);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.chat.active,
+        Some(server),
+        "a small movement is still a click"
     );
     rt.update(move |s, _| s.fetch(Call::Remove(second), Window::finish));
     settled(rt);

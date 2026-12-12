@@ -1,7 +1,11 @@
 use super::*;
 use blabbrr_core::NetworkSection;
+use rune_kit_core::{
+    Kit, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
+};
 
-struct NetworkDrag(u64);
+const FOLLOWING: &str = "following-networks";
+const QUIET: &str = "quiet-networks";
 
 impl Window {
     fn fold_network(&mut self, id: u64) {
@@ -17,40 +21,54 @@ impl Window {
             self.chat.request(self.ticket, Call::Order(order));
         }
     }
-    fn network_key(&mut self, id: u64, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if !ev.mods.alt
-            || ev.mods.shift
-            || ev.mods.cmd
-            || ev.mods.ctrl
-            || ev.mods.logo
-            || !matches!(ev.key, Key::Up | Key::Down)
-        {
-            return false;
-        }
-        let Some(key) = tx.focused().map(str::to_owned) else {
-            return false;
-        };
-        let Some(section) = self.chat.sidebar.section(id) else {
-            return false;
-        };
-        let over = if ev.key == Key::Up {
-            section.up
+    fn sortable_networks(&self, quiet: bool, sections: &[NetworkSection], kit: &Kit) -> El {
+        let state = if quiet {
+            &self.quiet_sort
         } else {
-            section.down
+            &self.following_sort
         };
-        if let Some(over) = over {
-            self.move_network(section.id, over);
-            tx.focus(key.clone(), true);
-            tx.scroll_into_view(key);
+        let mut ids = Vec::new();
+        let mut list = SortableList::new(if quiet { QUIET } else { FOLLOWING })
+            .gap(0.375 * self.rem())
+            .scroll_viewport_key("rooms")
+            .keyboard_mode(SortableKeyboardMode::AltArrowsOnly)
+            .state(state, move |s: &mut Window| {
+                if quiet {
+                    &mut s.quiet_sort
+                } else {
+                    &mut s.following_sort
+                }
+            });
+        for section in sections {
+            if quiet && self.settings["showMuted"] != true && !section.holds_active {
+                continue;
+            }
+            if let Some(item) = self.network_section(section) {
+                ids.push(section.id);
+                list = list.item(item);
+            }
         }
-        true
+        list.on_move(move |s, change| {
+            if let (Ok(id), Some(&over)) = (change.item_id.parse(), ids.get(change.to_index)) {
+                s.move_network(id, over)
+            }
+        })
+        .build(kit)
     }
     pub fn sidebar_rooms(&self) -> El {
         let sidebar = &self.chat.sidebar;
         let rem = self.rem();
-        let mut list = col().w_full().gap(0.375 * rem);
-        for section in &sidebar.following {
-            list = list.child(self.network_section(section));
+        let mut kit = Kit::neutral(scheme(selected(&self.settings)) == "dark");
+        kit.c.layer_02 = sidebar_colors().bg;
+        kit.c.bg_accent = blue();
+        let mut list = col()
+            .key("rooms")
+            .grow(1.)
+            .min_h(0.)
+            .gap(0.375 * rem)
+            .scroll(ScrollSpec::default());
+        if !sidebar.following.is_empty() {
+            list = list.child(self.sortable_networks(false, &sidebar.following, &kit));
         }
         if !sidebar.quiet.is_empty() {
             let open = self.settings["showMuted"] == true;
@@ -76,27 +94,27 @@ impl Window {
                         s.persist()
                     }),
             );
-            for section in &sidebar.quiet {
-                if open || section.holds_active {
-                    list = list.child(self.network_section(section));
-                }
+            if open || sidebar.quiet.iter().any(|section| section.holds_active) {
+                list = list.child(self.sortable_networks(true, &sidebar.quiet, &kit));
             }
         }
-        list
-    }
-    fn network_section(&self, section: &NetworkSection) -> El {
-        let id = section.id;
-        let Some(n) = self.chat.networks.iter().find(|n| n.id == id) else {
-            return col();
+        let active = if self.quiet_sort.is_held() {
+            QUIET
+        } else {
+            FOLLOWING
         };
+        watch_scroll_viewport(list, active)
+    }
+    fn network_section(&self, section: &NetworkSection) -> Option<SortableItem> {
+        let id = section.id;
+        let n = self.chat.networks.iter().find(|n| n.id == id)?;
         let rem = self.rem();
         let folded = self.folded.contains(&id);
         let folding = self.chat.preferences["networkClick"] == "fold";
         let server = section.server;
         let selected = server.is_some() && server == self.chat.active;
-        let mut header = group()
+        let header = group()
             .key(format!("network-row-{id}"))
-            .on_key_preview(move |s: &mut Window, event, tx| s.network_key(id, event, tx))
             .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Network(id), tx))
             .h(layout::SIDEROW * rem)
             .hover_group()
@@ -139,8 +157,6 @@ impl Window {
             .cursor(Cursor::Pointer)
             .radius(7.)
             .hover(hover())
-            .drag_threshold(layout::DRAGSLACKPX)
-            .drag_payload(NetworkDrag(id))
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 if folding {
                     s.fold_network(id)
@@ -198,7 +214,7 @@ impl Window {
                 .child(spacer())
                 .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet));
         }
-        header = header.child(name);
+        let mut actions = Vec::new();
         if folding && let Some(room) = server {
             let waiting = section.server_waiting;
             let mut button = chrome::button(
@@ -216,9 +232,9 @@ impl Window {
             if waiting {
                 button = button.child(chrome::dot(rem));
             }
-            header = header.child(button);
+            actions.push(button);
         }
-        header = header.child(
+        actions.push(
             chrome::button(
                 &format!("manage-{id}"),
                 &format!("{} options", n.name),
@@ -228,32 +244,9 @@ impl Window {
             .group_opacity(0., 1.)
             .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Network(id), tx)),
         );
-        if self.network_drop == Some(id) {
-            header = header.fill(tint());
-        }
-        let mut list = col()
-            .key(format!("network-slot-{id}"))
-            .w_full()
-            .child(header)
-            .accepts_payload(move |s: &Window, payload| {
-                payload
-                    .downcast_ref::<NetworkDrag>()
-                    .is_some_and(|source| s.chat.network_order(source.0, id).is_some())
-            })
-            .on_payload_hover(move |s: &mut Window, hover, _| {
-                if hover.left() {
-                    if s.network_drop == Some(id) {
-                        s.network_drop = None;
-                    }
-                } else {
-                    s.network_drop = Some(id);
-                }
-            })
-            .on_payload_drop_as(move |s: &mut Window, source: &NetworkDrag, _, _| {
-                s.move_network(source.0, id)
-            });
+        let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
-            list = list.child(hint(detail));
+            rooms.push(hint(detail));
         }
         let mut private = false;
         for entry in &section.rooms {
@@ -263,11 +256,18 @@ impl Window {
             let c = &self.chat.channels[entry.index];
             if c.kind == "query" && !private {
                 private = true;
-                list = list.child(hint("Private").pt(6.))
+                rooms.push(hint("Private").pt(6.))
             }
-            list = list.child(self.room_button(c))
+            rooms.push(self.room_button(c))
         }
-        list
+        Some(SortableItem::with_handle(
+            id.to_string(),
+            &n.name,
+            move |handle| {
+                let header = header.child(handle.bind(name)).children(actions);
+                col().w_full().child(header).children(rooms)
+            },
+        ))
     }
     fn room_button(&self, c: &blabbrr_core::Channel) -> El {
         let id = c.id;

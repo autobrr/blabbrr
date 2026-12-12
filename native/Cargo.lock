@@ -419,6 +419,7 @@ dependencies = [
  "chrono",
  "image",
  "rune",
+ "rune-kit-core",
  "rune-notify",
  "serde_json",
 ]
@@ -3284,6 +3285,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7274b98b2fe4f1314069422274be8d58fa3ca46d#7274b98b2fe4f1314069422274be8d58fa3ca46d"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7274b98b2fe4f1314069422274be8d58fa3ca46d#7274b98b2fe4f1314069422274be8d58fa3ca46d"
@@ -3308,6 +3317,19 @@ dependencies = [
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=7274b98b2fe4f1314069422274be8d58fa3ca46d#7274b98b2fe4f1314069422274be8d58fa3ca46d"
+
+[[package]]
+name = "rune-kit-core"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7274b98b2fe4f1314069422274be8d58fa3ca46d#7274b98b2fe4f1314069422274be8d58fa3ca46d"
+dependencies = [
+ "icu_normalizer",
+ "procwatch",
+ "rune",
+ "rune-headless",
+ "rune-motion",
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "rune-media"
