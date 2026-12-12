@@ -22,7 +22,7 @@ type Step = { readonly kind: "asking" } | { readonly kind: "working"; readonly a
 function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => void }) {
   const session = useSession()
   const [step, setStep] = useState<Step>({ kind: "asking" })
-  const { stopped, title, warning } = networkControls(network)
+  const { title, warning, cancel, disconnect, remove } = networkControls(network).removal
 
   const run = async (action: "remove" | "disconnect") => {
     setStep({ kind: "working", action })
@@ -44,14 +44,14 @@ function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => vo
         </p>
       )}
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={step.kind === "working"}>Cancel</AlertDialogCancel>
-        {!stopped && (
+        <AlertDialogCancel disabled={step.kind === "working"}>{cancel}</AlertDialogCancel>
+        {disconnect && (
           <Button type="button" variant="outline" disabled={step.kind === "working"} onClick={() => void run("disconnect")}>
-            {step.kind === "working" && step.action === "disconnect" ? "Disconnecting" : "Disconnect instead"}
+            {step.kind === "working" && step.action === "disconnect" ? disconnect.pending : disconnect.label}
           </Button>
         )}
         <Button type="button" variant="destructive" disabled={step.kind === "working"} onClick={() => void run("remove")}>
-          {step.kind === "working" && step.action === "remove" ? "Removing" : "Remove"}
+          {step.kind === "working" && step.action === "remove" ? remove.pending : remove.label}
         </Button>
       </AlertDialogFooter>
     </>

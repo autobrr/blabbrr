@@ -114,9 +114,14 @@ export function networkControls(network: NetworkStatus) {
     status: network.nick === "" ? status : `${status} as ${network.nick}`,
     power,
     actions: [networkItem("edit", "Edit"), power, networkItem("remove", "Remove")],
-    title: `Remove ${network.name}?`,
-    warning: `blabbrr leaves ${network.name} and deletes its channels and all their history. You cannot undo this.` +
-      (stopped ? "" : " To keep the history, disconnect instead."),
+    removal: {
+      title: `Remove ${network.name}?`,
+      warning: `blabbrr leaves ${network.name} and deletes its channels and all their history. You cannot undo this.` +
+        (stopped ? "" : " To keep the history, disconnect instead."),
+      cancel: "Cancel",
+      disconnect: stopped ? null : { label: "Disconnect instead", pending: "Disconnecting" },
+      remove: { label: "Remove", pending: "Removing" },
+    },
   }
 }
 

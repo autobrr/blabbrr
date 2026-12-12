@@ -1,6 +1,8 @@
 use super::*;
 mod editor;
 mod picker;
+mod removal;
+pub(super) use removal::Removal;
 mod setup;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::Overlay;
@@ -452,7 +454,7 @@ impl Window {
         let f = &self.form;
         json!({"address":f.get("address").trim(),"tls":f.on("tls"),"username":f.get("username").trim(),"password":f.get("password")})
     }
-    fn soju_view(&self) -> El {
+    pub(super) fn soju_view(&self) -> El {
         let f = &self.form;
         let busy = f.busy.is_some();
         let mut body = stack().child(nav("back", "Back", Screen::Add));
@@ -513,39 +515,5 @@ impl Window {
                     )
                 }),
         )
-    }
-    pub fn network_view(&self) -> El {
-        match self.screen {
-            Screen::Remove(id) => {
-                let Some(network) = self.chat.networks.iter().find(|n| n.id == id) else {
-                    return stack().child(hint("Network unavailable"));
-                };
-                let controls = &network.controls;
-                let busy = self.form.busy.is_some();
-                let mut actions = group()
-                    .flex_wrap()
-                    .justify_end()
-                    .child(nav("cancel", "Cancel", Screen::None).disabled(busy));
-                if !controls.stopped {
-                    actions = actions.child(
-                        action("disconnect-instead", "Disconnect instead")
-                            .disabled(busy)
-                            .on_press(move |s: &mut Window| {
-                                s.fetch(Call::Connect(id, false), Self::finish)
-                            }),
-                    );
-                }
-                stack()
-                    .child(heading(&controls.title))
-                    .child(hint(&controls.warning))
-                    .child(actions.child(
-                        action("confirm", "Remove").disabled(busy).on_press(
-                            move |s: &mut Window| s.fetch(Call::Remove(id), Self::finish),
-                        ),
-                    ))
-            }
-            Screen::Soju => self.soju_view(),
-            _ => unreachable!("expected a network form"),
-        }
     }
 }

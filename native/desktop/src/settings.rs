@@ -584,9 +584,34 @@ pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -
     action_button(key, value, primary, rem, spacing)
 }
 
+pub(super) fn destructive_button(key: &str, value: &str, rem: f32, dark: bool) -> El {
+    let spacing = if cfg!(target_os = "macos") {
+        -0.012 * rem
+    } else {
+        -0.02 * rem
+    };
+    button_base(key, value, Color::srgb(0xffffff), rem, spacing)
+        .fill(if dark { danger().alpha(0.6) } else { danger() })
+        .hover(danger())
+}
+
 pub(super) fn action_button(key: &str, value: &str, primary: bool, rem: f32, spacing: f32) -> El {
     let ink = if primary { bg() } else { foreground() };
-    let mut button = row()
+    let mut button = button_base(key, value, ink, rem, spacing)
+        .fill(if primary { blue() } else { panel() })
+        .hover(if primary {
+            mix(blue(), foreground(), 0.14)
+        } else {
+            hover()
+        });
+    if !primary {
+        button = button.px(rem + 1.).border(1., edge());
+    }
+    button
+}
+
+fn button_base(key: &str, value: &str, ink: Color, rem: f32, spacing: f32) -> El {
+    row()
         .key(key.to_owned())
         .role("button")
         .label(value.to_owned())
@@ -596,19 +621,9 @@ pub(super) fn action_button(key: &str, value: &str, primary: bool, rem: f32, spa
         .px(rem)
         .center()
         .radius(0.375 * rem)
-        .fill(if primary { blue() } else { panel() })
-        .hover(if primary {
-            mix(blue(), foreground(), 0.14)
-        } else {
-            hover()
-        })
         .child(
             text(value.to_owned())
                 .color(ink)
                 .font(TextStyle::new(0.875 * rem, 500.).tracking(spacing)),
-        );
-    if !primary {
-        button = button.px(rem + 1.).border(1., edge());
-    }
-    button
+        )
 }

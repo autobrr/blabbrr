@@ -101,8 +101,20 @@ pub struct NetworkControls {
     pub stopped: bool,
     pub status: String,
     pub actions: Vec<CommandItem<NetworkCommand>>,
+    pub removal: RemovalPrompt,
+}
+#[derive(Deserialize, Debug, Default)]
+pub struct RemovalPrompt {
     pub title: String,
     pub warning: String,
+    pub cancel: String,
+    pub disconnect: Option<RemovalButton>,
+    pub remove: RemovalButton,
+}
+#[derive(Deserialize, Debug, Default)]
+pub struct RemovalButton {
+    pub label: String,
+    pub pending: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Picture {

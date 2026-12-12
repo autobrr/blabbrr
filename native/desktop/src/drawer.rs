@@ -34,7 +34,6 @@ impl Screen {
             Self::Add | Self::Setup => "Add a network",
             Self::Soju => "Import from soju",
             Self::Network(_) => "Network settings",
-            Self::Remove(_) => "Remove network?",
             Self::Room(_) => "Conversation",
             Self::Topic(_) => "Topic",
             Self::Members(_) => "Members",
@@ -43,7 +42,7 @@ impl Screen {
             Self::Message(_) => "Message",
             Self::Preview(_) => "Link preview",
             Self::Leave(_) => "Leave conversation?",
-            Self::None => "",
+            Self::Remove(_) | Self::None => "",
         }
     }
 }
@@ -79,6 +78,12 @@ pub fn link(key: &str, title: &str, url: &str) -> El {
 }
 
 type Callback = fn(&mut Window, Value, &mut Tx);
+#[derive(Clone, Copy)]
+pub(super) enum Completion {
+    Then(Callback),
+    Removal(networks::Removal),
+}
+
 #[derive(Default)]
 pub struct Form {
     pub(super) fields: HashMap<String, TextEdit>,
@@ -97,7 +102,7 @@ pub struct Form {
     pub deferred: Option<u64>,
     pub loading_more: bool,
     pub error: String,
-    pub busy: Option<(u64, Callback)>,
+    pub busy: Option<(u64, Completion)>,
 }
 impl Form {
     pub fn get(&self, key: &str) -> &str {
@@ -156,6 +161,9 @@ impl Form {
 
 impl Window {
     pub fn fetch(&mut self, call: impl Into<blabbrr_core::Call>, then: Callback) {
+        self.start_request(call, Completion::Then(then));
+    }
+    pub(super) fn start_request(&mut self, call: impl Into<blabbrr_core::Call>, then: Completion) {
         if self.form.busy.is_some() {
             return;
         }
@@ -200,7 +208,10 @@ impl Window {
         {
             self.form.busy = None;
             match result {
-                Ok(data) => then(self, data, tx),
+                Ok(data) => match then {
+                    Completion::Then(callback) => callback(self, data, tx),
+                    Completion::Removal(_) => self.finish(data, tx),
+                },
                 Err(reason)
                     if self.overlay.is_none()
                         && matches!(self.screen, Screen::None | Screen::Members(_)) =>
@@ -239,6 +250,7 @@ impl Window {
         if self.form.picker.preview.is_some() {
             self.version += 1;
         }
+        let previous = self.screen;
         let networks = self.form.section == Some(layout::Section::Networks);
         let returning = networks && self.screen != Screen::Settings && screen == Screen::None;
         let nested = matches!(
@@ -255,7 +267,13 @@ impl Window {
         tx.scroll_to_instant("drawer", 0., 0.);
         match screen {
             Screen::None => {
-                tx.focus(if from_topic { "topic-line" } else { "composer" }, false);
+                if let Screen::Remove(id) = previous
+                    && self.chat.networks.iter().any(|network| network.id == id)
+                {
+                    tx.focus(format!("manage-{id}-trigger"), false);
+                } else {
+                    tx.focus(if from_topic { "topic-line" } else { "composer" }, false);
+                }
                 self.read()
             }
             Screen::Search => {
@@ -304,6 +322,9 @@ impl Window {
         }
     }
     pub fn dialog(&self, width: f32, height: f32) -> El {
+        if let Screen::Remove(id) = self.screen {
+            return self.removal_dialog(id, width, height);
+        }
         if let Screen::Topic(room) = self.screen
             && let Some(topic) = &self.chat.sidebar.topic
         {
@@ -360,7 +381,7 @@ impl Window {
             }
         } else {
             let content = match self.screen {
-                Screen::Leave(_) | Screen::Remove(_) => 238.,
+                Screen::Leave(_) => 238.,
                 Screen::Message(_) => 360.,
                 _ => 672.0f32,
             };
@@ -438,7 +459,7 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Soju | Screen::Remove(_) => self.network_view(),
+            Screen::Soju => self.soju_view(),
             _ => self.room_view(),
         };
         if self.overlay.is_none() && !self.form.error.is_empty() {

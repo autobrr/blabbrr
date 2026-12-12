@@ -203,6 +203,58 @@ async function measureEditor(panel) {
   return editor
 }
 
+async function measureRemoval(panel) {
+  const read = () => panel.evaluate((node) => {
+    const boxes = {}
+    const measure = (key, element) => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+      return element.textContent
+    }
+    measure("remove-network", node)
+    const title = measure("remove-title", node.querySelector("[data-slot=alert-dialog-title]"))
+    const warning = measure("remove-warning", node.querySelector("[data-slot=alert-dialog-description]"))
+    const failure = node.querySelector("[role=alert]")
+    const error = failure && measure("remove-error", failure)
+    const keys = ["cancel", "disconnect-instead", "confirm"]
+    const buttons = Array.from(node.querySelectorAll("button"), (button, i) => ({
+      label: measure(keys[i], button), disabled: button.disabled,
+    }))
+    return { boxes, title, warning, error, buttons }
+  })
+  const buttons = panel.getByRole("button")
+  assert.equal(await panel.getAttribute("role"), "alertdialog")
+  for (const label of ["Cancel", "Disconnect instead", "Remove"]) {
+    assert.equal(await panel.locator("button:focus").textContent({ timeout: 2000 }), label)
+    await page.keyboard.press("Tab")
+  }
+  const asking = await read()
+  const states = { asking }
+  for (const [action, index, method, suffix] of [["disconnect", 1, "PUT", "/connected"], ["remove", 2, "DELETE", ""]]) {
+    const url = origin + "/api/networks/1" + suffix
+    const release = Promise.withResolvers()
+    await page.route(url, async (route) => {
+      await release.promise
+      await route.fulfill({ status: 409, json: { error: "Network changed" } })
+    }, { times: 1 })
+    try {
+      const [request] = await Promise.all([page.waitForRequest(url, { timeout: 3000 }), buttons.nth(index).click()])
+      await panel.locator("button:disabled").first().waitFor({ timeout: 3000 })
+      assert.equal(request.method(), method)
+      if (action === "disconnect") assert.deepEqual(request.postDataJSON(), { connected: false })
+      states[action] = await read()
+      assert(states[action].buttons.every((button) => button.disabled))
+    } finally {
+      release.resolve()
+    }
+    await panel.getByRole("alert").waitFor({ timeout: 3000 })
+    states.failed = await read()
+    assert.equal(states.failed.error, "Network changed")
+    assert.deepEqual(states.failed.buttons, asking.buttons)
+  }
+  return states
+}
+
 async function measureSettings(width) {
   await page.setViewportSize({ width, height: 800 })
   await page.keyboard.press("Control+,")
@@ -352,8 +404,10 @@ async function measureSettings(width) {
     await panel.waitFor({ state: "hidden" })
     if (action === "Add a network") networks.picker = await measurePicker(child)
     if (action === "Edit") networks.editor = await measureEditor(child)
-    if (action === "Remove") await child.getByRole("button", { name: "Cancel" }).click()
-    else await page.keyboard.press("Escape")
+    if (action === "Remove") {
+      networks.removal = await measureRemoval(child)
+      await child.getByRole("button", { name: "Cancel" }).click()
+    } else await page.keyboard.press("Escape")
     await child.waitFor({ state: "hidden", timeout: 5000 })
     await panel.locator(".network-card").waitFor({ timeout: 5000 })
   }

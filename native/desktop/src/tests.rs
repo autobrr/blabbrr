@@ -1209,6 +1209,77 @@ fn inspect_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     previews(rt);
 }
 
+fn inspect_removal(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    use networks::Removal;
+    let buttons = ["cancel", "disconnect-instead", "confirm"];
+    let compare = |rt: &mut Runtime<Window>, state: &str| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let expected = &web[state];
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} in {state} at {width}"))
+        };
+        assert_eq!(find("remove-network").role, "alertdialog");
+        assert_eq!(
+            find("remove-title").text.as_deref(),
+            expected["title"].as_str()
+        );
+        assert_eq!(
+            find("remove-warning").text.as_deref(),
+            expected["warning"].as_str()
+        );
+        assert_eq!(
+            elements
+                .iter()
+                .find(|e| !e.exiting
+                    && e.role == "alert"
+                    && e.key.as_deref() == Some("remove-error"))
+                .and_then(|e| e.text.as_deref()),
+            expected["error"].as_str()
+        );
+        for (i, key) in buttons.iter().enumerate() {
+            let button = find(key);
+            assert_eq!(
+                button.label.as_deref(),
+                expected["buttons"][i]["label"].as_str()
+            );
+            assert_eq!(button.disabled, expected["buttons"][i]["disabled"]);
+        }
+        compare_boxes(rt, &elements, &expected["boxes"], width);
+    };
+    compare(rt, "asking");
+    rt.pointer_down(2., 2.);
+    rt.pointer_up(2., 2.);
+    rt.frame(0.016);
+    for key in buttons {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(key) && e.focused),
+            "expected focus on {key} at {width}"
+        );
+        rt.key(Key::Tab.into());
+        rt.frame(0.016);
+    }
+    for (action, name) in [
+        (Removal::Disconnect, "disconnect"),
+        (Removal::Remove, "remove"),
+    ] {
+        rt.update(|s, _| {
+            s.ticket += 1;
+            s.form.error.clear();
+            s.form.busy = Some((s.ticket, Completion::Removal(action)));
+        });
+        compare(rt, name);
+        rt.update(|s, tx| s.respond(s.form.busy.unwrap().0, Err("Network changed".into()), tx));
+        compare(rt, "failed");
+    }
+}
+
 fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     rt.settle_all();
     rt.frame(0.016);
@@ -1431,6 +1502,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         inspect_editor(rt, &view[name]["editor"], width);
                     }
                     if screen == Screen::Remove(id) {
+                        inspect_removal(rt, &view[name]["removal"], width);
                         click(rt, "cancel");
                     } else {
                         if screen == Screen::Add {
@@ -2396,8 +2468,14 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     assert!(rt.find("network-action-Connect").is_some());
     click(rt, "network-action-Remove");
     assert!(rt.find("disconnect-instead").is_none());
-    click(rt, "cancel");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::None);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_ref() == Some(&options) && e.focused)
+    );
     assert_eq!(rt.state.chat.networks.len(), 2);
     click(rt, "settings");
     click(rt, "section-Networks");

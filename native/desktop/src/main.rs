@@ -116,6 +116,11 @@ impl Window {
         let Some(change) = self.chat.apply(input) else {
             return;
         };
+        if let Screen::Remove(id) = self.screen
+            && !self.chat.networks.iter().any(|network| network.id == id)
+        {
+            self.show(Screen::None, tx);
+        }
         if let Screen::Topic(room) = self.screen
             && (self.chat.active != Some(room) || self.chat.sidebar.topic.is_none())
         {
