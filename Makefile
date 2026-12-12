@@ -53,10 +53,14 @@ themes:
 
 precommit: lint-go test-go test-web parity
 
-.PHONY: rune-demo rune-check desktop parity web-deps
+.PHONY: rune-demo rune-check desktop mac-app parity web-deps
 
 desktop: web-deps
 	cargo run --config native/runner.toml --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+
+mac-app: web-deps
+	cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
+	bash native/macos.sh --package "$${CARGO_TARGET_DIR:-native/target}/release/blabbrr-desktop"
 
 rune-demo: backend web-deps
 	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop

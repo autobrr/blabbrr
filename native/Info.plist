@@ -6,6 +6,8 @@
     <string>blabbrr</string>
     <key>CFBundleIdentifier</key>
     <string>org.autobrr.blabbrr</string>
+    <key>CFBundleIconFile</key>
+    <string>blabbrr.icns</string>
     <key>CFBundleName</key>
     <string>blabbrr</string>
     <key>CFBundlePackageType</key>
