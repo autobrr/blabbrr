@@ -240,7 +240,7 @@ export function createSession(options: SessionOptions): Session {
 
   const refused = (error: unknown) => {
     if (error instanceof ApiError && error.failure === "unauthorized") {
-      lock()
+      lock("expired")
       return true
     }
     if (error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout") && state.link === "live") {
@@ -263,11 +263,11 @@ export function createSession(options: SessionOptions): Session {
   }
 
   let pendingBanner: Cancel | null = null
-  const updateLink = (link: Link, auth = state.auth) => {
+  const updateLink = (link: Link, account?: Pick<SessionState, "auth" | "username">) => {
     if (link === "live" || link === "idle") {
       pendingBanner?.()
       pendingBanner = null
-      patch({ auth, link, offline: false })
+      patch({ ...account, link, offline: false })
       return
     }
     if (!state.offline) {
@@ -279,10 +279,10 @@ export function createSession(options: SessionOptions): Session {
     patch({ link })
   }
 
-  const lock = () => {
+  const lock = (reason: "expired" | "signOut") => {
     stream?.close()
     stream = null
-    updateLink("idle", "locked")
+    updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
   }
 
   const dispatch = (buffer: BufferId, event: TimelineEvent) => {
@@ -564,7 +564,7 @@ export function createSession(options: SessionOptions): Session {
         () => undefined,
         (error: unknown) => {
           if (error instanceof ApiError && error.failure === "unauthorized") {
-            lock()
+            lock("expired")
           }
         },
       )
@@ -675,7 +675,7 @@ export function createSession(options: SessionOptions): Session {
     },
     async signOut() {
       await api.signOut()
-      lock()
+      lock("signOut")
     },
     async changePassword(currentPassword, newPassword) {
       await api.changePassword(currentPassword, newPassword)

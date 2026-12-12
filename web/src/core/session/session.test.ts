@@ -891,13 +891,13 @@ describe("signing in", () => {
     signedIn = false
     built.link("reconnecting")
     await built.flush()
-    expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle" })
+    expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: "silt" })
   })
 
   it("closes the stream and shows the sign-in form after signing out", async () => {
     const built = await started([message(1)])
     await built.session.signOut()
-    expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle" })
+    expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: null })
     built.link("live")
     expect(built.session.getState().link).toBe("idle")
   })

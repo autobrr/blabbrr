@@ -53,7 +53,7 @@ export function AppNotices() {
 
 export function AppShell() {
   const session = useSession()
-  const auth = useSessionState((state) => state.auth)
+  const username = useSessionState((state) => state.username)
 
   useEffect(() => {
     session.start()
@@ -73,6 +73,13 @@ export function AppShell() {
     }
   }, [session])
 
+  return <AccountView key={username ?? ""} />
+}
+
+function AccountView() {
+  const session = useSession()
+  const auth = useSessionState((state) => state.auth)
+  const [drafts] = useState(() => createDrafts(session))
   switch (auth) {
     case "checking":
       return <main className="gate" aria-busy="true" />
@@ -92,15 +99,14 @@ export function AppShell() {
         </main>
       )
     case "open":
-      return <Chat />
+      return <Chat drafts={drafts} />
     default:
       return auth satisfies never
   }
 }
 
-function Chat() {
+function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) {
   const session = useSession()
-  const [drafts] = useState(() => createDrafts(session))
   const wide = useMediaQuery("(min-width: " + String(layout.wide) + "rem)")
   const roomy = useMediaQuery("(min-width: " + String(layout.roomy) + "rem)")
   const docked = useDocked()
