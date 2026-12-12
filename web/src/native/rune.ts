@@ -11,6 +11,16 @@ import {
   type Completion,
   completionNames,
   controlsFor,
+  settingsPanel,
+  settingsSummaries,
+  type SettingsSection,
+  sections,
+  textSizes,
+  textSetting,
+  statusExample,
+  statusLine,
+  statusSummary,
+  buildRows,
   type Docking,
   placeName,
   mentionCount,
@@ -360,6 +370,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; words: number; notifications: boolean; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
@@ -383,6 +394,23 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "settings") {
+    const state = session.getState()
+    const panel = settingsPanel(request.chosen, request.split)
+    const size = textSizes[request.size] ?? "default"
+    const summaries = settingsSummaries(state, size, request.words, request.notifications ? "on" : "off")
+    const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
+    const example = panel.shown === "chat"
+      ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
+          switch (row.kind) {
+            case "message": return [{ nick: row.message.nick, time: clockTime(row.message.ts), text: row.message.text }]
+            case "status": return [{ nick: "", time: "", text: row.messages.length === 1 ? statusLine(row.messages[0]) : statusSummary(row.messages), folded: row.messages.length > 1 }]
+            case "day": case "unread": return []
+          }
+        })
+      : []
+    return { ...panel, menu, textSetting, example, problem: state.preferencesProblem }
+  }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {
     const { choice, preview, dark } = request

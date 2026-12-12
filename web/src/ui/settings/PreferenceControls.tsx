@@ -1,18 +1,11 @@
 import { useId } from "react"
 
 import { controlsFor } from "@/core/presentation"
-import type { StatusMode } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
 import { ToggleGroup, ToggleGroupItem } from "../primitives"
 import { StatusPreview } from "../timeline"
 import { PreviewExceptions } from "./PreviewSettings"
-
-const summaries: Readonly<Record<StatusMode, string>> = {
-  grouped: "Joins and leaves grouped",
-  each: "Joins and leaves one by one",
-  hidden: "Joins and leaves hidden",
-}
 
 type Control = ReturnType<typeof controlsFor>[number]
 
@@ -37,7 +30,7 @@ function Preference({ control }: { readonly control: Control }) {
         }}
       >
         {control.choices.map(({ id, label }) => (
-          <ToggleGroupItem key={id} value={id} className="flex-1">
+          <ToggleGroupItem key={id} value={id} className="min-w-0 flex-1 px-1.5">
             {label}
           </ToggleGroupItem>
         ))}
@@ -57,8 +50,4 @@ export function PreferenceControls({ section }: { readonly section: Control["sec
       <p className="form-error" role="alert" data-shown={problem === null ? undefined : ""}>{problem}</p>
     </>
   )
-}
-
-export function useChatSummary(): string {
-  return summaries[useSessionState((state) => state.preferences.statusMessages)]
 }

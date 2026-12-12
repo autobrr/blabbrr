@@ -4,11 +4,6 @@ import { useSession, useSessionState } from "../kit"
 import { Button, toast } from "../primitives"
 import { Field, minPasswordLength, useWork } from "./fields"
 
-export function useAccountSummary(): string {
-  const username = useSessionState((state) => state.username)
-  return username === null ? "Your account" : `Signed in as ${username}`
-}
-
 export function AccountSettings() {
   const session = useSession()
   const username = useSessionState((state) => state.username)

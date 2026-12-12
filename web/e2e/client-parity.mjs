@@ -14,6 +14,90 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureSettings(width) {
+  await page.setViewportSize({ width, height: 800 })
+  await page.keyboard.press("Control+,")
+  const panel = page.locator('[data-panel="settings"]')
+  await panel.locator(".settings-nav button").first().waitFor()
+  await panel.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)))
+  const read = () => panel.evaluate((node) => {
+    const boxes = {}
+    function box(key, element) {
+      if (!element) { boxes[key] = null; return }
+      const { x, y, width, height } = element.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+    }
+    for (const [key, selector] of Object.entries({
+      "panel-frame": null, "settings-header": ".sheet-head", "panel-title": ".sheet-title",
+      close: ".sheet-head button:last-child", sections: ".settings-head button[aria-label='Back to Settings']",
+      "settings-nav": ".settings-nav", drawer: ".settings-section",
+    })) box(key, selector ? node.querySelector(selector) : node)
+    const nav = Array.from(node.querySelectorAll(".settings-nav button"), (button) => {
+      const name = button.querySelector(".settings-nav-text span").textContent
+      box("section-" + name, button)
+      const summary = button.querySelector("small")
+      box("summary-" + name, summary)
+      return { name, summary: summary.textContent, current: button.hasAttribute("aria-current") }
+    })
+    const controls = Array.from(node.querySelectorAll(".setting"), (group, i) => {
+      box("setting-" + i, group)
+      box("setting-hint-" + i, group.querySelector(".settings-hint"))
+      box("setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
+      const choices = Array.from(group.querySelectorAll("[data-slot=toggle-group-item]"), (item) => ({
+        label: item.textContent, selected: item.getAttribute("data-state") === "on",
+      }))
+      return { title: group.querySelector("h3").textContent, hint: group.querySelector("p").textContent, choices }
+    })
+    box("status-example", node.querySelector(".status-example"))
+    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls }
+  })
+  const initial = await read()
+  const back = panel.getByRole("button", { name: "Back to Settings" })
+  async function section(id) {
+    await panel.locator('.settings-nav button[data-section="' + id + '"]').click()
+    await panel.locator('.settings-section[data-section="' + id + '"]').waitFor()
+    if (initial.controls.length === 0) await page.waitForFunction(() => document.activeElement?.ariaLabel === "Back to Settings")
+  }
+  async function index(id) {
+    if (initial.controls.length) return
+    await back.click()
+    await page.waitForFunction((id) => document.activeElement?.dataset.section === id, id)
+  }
+  if (!initial.controls.length) await section("chat")
+  const chat = initial.controls.length ? initial : await read()
+  const examples = []
+  if (width === 1280) {
+    const toggles = panel.locator(".setting").first().locator("[data-slot=toggle-group-item]")
+    const saved = await toggles.evaluateAll((items) => items.findIndex((item) => item.dataset.state === "on"))
+    await toggles.first().press("ArrowRight")
+    await page.waitForFunction(() => document.activeElement?.textContent === "Show each")
+    assert.equal(await toggles.first().getAttribute("data-state"), "on")
+    for (const toggle of await toggles.all()) {
+      await toggle.click()
+      await toggle.evaluate((el) => { if (el.dataset.state !== "on") throw new Error("status preference did not change") })
+      examples.push(await panel.locator(".status-example").evaluate((example) =>
+        Array.from(example.querySelectorAll(".row > .body"), (el) => el.textContent)))
+    }
+    await toggles.nth(saved).click()
+  }
+  await index("chat")
+  await section("interface")
+  const display = await read()
+  const sectionBody = panel.locator(".settings-section")
+  assert(await sectionBody.evaluate((body) => body.scrollWidth === body.clientWidth))
+  if (initial.controls.length) {
+    const menu = panel.locator(".settings-nav button").first()
+    const before = await menu.boundingBox()
+    await sectionBody.evaluate((body) => { body.scrollTop = body.scrollHeight })
+    assert(await sectionBody.evaluate((body) => body.scrollTop > 0))
+    assert.deepEqual(await menu.boundingBox(), before)
+  }
+  await index("interface")
+  await page.keyboard.press("Escape")
+  await panel.waitFor({ state: "hidden" })
+  return { width, index: initial.controls.length ? null : initial, chat, display, examples }
+}
+
 async function measureAppearance(width) {
   await page.setViewportSize({ width, height: 800 })
   const open = async () => {
@@ -225,6 +309,8 @@ try {
   await page.locator(".sidebar .network-row").first().click({ button: "right" })
   await entries.filter({ hasText: "Expand channels" }).click()
   const search = await measureSearch()
+  const settingsViews = []
+  for (const width of [1280, 640, 639, 390]) settingsViews.push(await measureSettings(width))
   const appearance = [await measureAppearance(1280), await measureAppearance(720)]
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.locator(".app > .sidebar").waitFor()
@@ -517,7 +603,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance }))
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }

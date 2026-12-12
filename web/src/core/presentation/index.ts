@@ -28,3 +28,4 @@ export { searchTips, searchKeys, filters, searchPanel, searchPlan, type SearchSc
 export { highlight } from "./highlight"
 export { targetMemory } from "./target"
 export { sojuPicker, importedNetworks } from "./soju"
+export { settingsPanel, settingsSummaries, statusExample, textSetting, type SettingsSection } from "./settings"

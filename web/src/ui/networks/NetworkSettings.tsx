@@ -65,13 +65,3 @@ function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkSt
     </article>
   )
 }
-
-export function useNetworksSummary(): string {
-  const counts = useSessionState((state) => `${state.networks.length}:${state.networks.filter((network) => network.phase === "stopped").length}`)
-  const [total = 0, off = 0] = counts.split(":").map(Number)
-  if (total === 0) {
-    return "None yet"
-  }
-  const named = total === 1 ? "1 network" : `${total} networks`
-  return off === 0 ? named : `${named}, ${off} switched off`
-}

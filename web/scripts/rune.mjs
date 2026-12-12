@@ -5,7 +5,7 @@ import { build } from "vite"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Monitor, Moon, Sun, Check, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
+import { Monitor, Moon, Sun, Check, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
 const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
@@ -96,8 +96,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
   "pub const SIZES:&[f32]=&[" + sizes.map((n) => n + "f32").join(",") + "];",
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
-  "#[derive(serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
-  "pub const SECTIONS:&[(Section,&str)]=&[" + sectionNames.map((s) => '(Section::' + s + ',"' + s + '")').join(",") + "];",
+  "#[derive(serde::Serialize,serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
 ].join("\n"))
 const themes = await Promise.all(catalog.themes.map(async (theme) => {
   const file = theme.href ? "public/" + theme.href : "src/app/default-theme.css"
@@ -116,7 +115,7 @@ const icons = {
   ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   HASH: Hash, GLOBE: Globe, FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
-  CLOSE: X, PLUS: Plus, DOWN: ChevronDown, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
+  CLOSE: X, PLUS: Plus, DOWN: ChevronDown, LEFT: ChevronLeft, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
   TERMINAL: SquareTerminal, OPTIONS: Ellipsis, SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
 }
 const glyphs = Object.entries(icons).map(([name, Icon]) => {

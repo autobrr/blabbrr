@@ -89,6 +89,10 @@ pub struct Form {
     pub data: Value,
     pub selected: usize,
     pub picker: appearance::Picker,
+    pub section: Option<layout::Section>,
+    pub example_time: i64,
+    pub word_count: usize,
+    words_request: Option<u64>,
     pub jump_choice: String,
     pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
@@ -169,7 +173,12 @@ impl Window {
         self.form.data = data
     }
     pub fn respond(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        if self.roster == Some(id) {
+        if self.form.words_request == Some(id) {
+            self.form.words_request = None;
+            if let Ok(data) = result {
+                self.form.word_count = items(&data["words"]).len();
+            }
+        } else if self.roster == Some(id) {
             self.roster = None;
             if let Ok(data) = result {
                 self.members = data
@@ -231,6 +240,12 @@ impl Window {
                 self.form
                     .set("place", string(&self.settings["searchPlace"]));
                 tx.focus("filter", false);
+            }
+            Screen::Settings => {
+                self.form.example_time = Local::now().timestamp_millis();
+                self.ticket += 1;
+                self.form.words_request = Some(self.ticket);
+                self.chat.request(self.ticket, Call::Words);
             }
             Screen::Themes => self.open_picker(tx),
             Screen::Jump => {
@@ -368,6 +383,9 @@ impl Window {
             .items_center()
             .pt(top)
             .fill(Color::srgb(0).alpha(0.52));
+        if self.screen == Screen::Settings {
+            return backdrop.child(self.settings_drawer(drawer, small));
+        }
         if self.screen == Screen::Search {
             return backdrop.child(self.search_drawer(drawer, w, small));
         }
@@ -389,7 +407,8 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Settings | Screen::Words | Screen::Password => self.settings_view(width),
+            Screen::Words => self.mention_words(),
+            Screen::Password => self.password(),
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_) => {
                 self.network_view()
             }

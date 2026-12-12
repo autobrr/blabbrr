@@ -330,6 +330,66 @@ impl Chat {
     }
 }
 
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsView {
+    Index,
+    Section,
+    Split,
+}
+
+#[derive(Deserialize)]
+pub struct SettingsItem {
+    pub id: layout::Section,
+    pub title: String,
+    pub summary: String,
+}
+
+#[derive(Deserialize)]
+pub struct TextSetting {
+    pub title: String,
+    pub hint: String,
+}
+
+#[derive(Deserialize)]
+pub struct ExampleLine {
+    pub nick: String,
+    pub time: String,
+    pub text: String,
+    #[serde(default)]
+    pub folded: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPanel {
+    pub view: SettingsView,
+    pub title: String,
+    pub heading: String,
+    pub shown: Option<layout::Section>,
+    pub menu: Vec<SettingsItem>,
+    pub text_setting: TextSetting,
+    pub example: Vec<ExampleLine>,
+    pub problem: Option<String>,
+}
+
+impl Chat {
+    pub fn settings_panel(
+        &self,
+        chosen: Option<layout::Section>,
+        split: bool,
+        size: usize,
+        notifications: bool,
+        words: usize,
+        now: i64,
+    ) -> Option<SettingsPanel> {
+        self.query(
+            json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
+            "notifications":notifications, "words":words, "now":now}),
+        )
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Control {
     pub key: String,

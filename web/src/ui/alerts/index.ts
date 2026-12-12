@@ -1,1 +1,1 @@
-export { DeviceAlerts, useAlertsSummary } from "./DeviceAlerts"
+export { DeviceAlerts, useDeviceStatus } from "./DeviceAlerts"

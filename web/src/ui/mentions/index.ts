@@ -1,2 +1,2 @@
-export { usePingSummary } from "./pings"
+export { usePingCount } from "./pings"
 export { PingWords } from "./PingWords"

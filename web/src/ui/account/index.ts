@@ -1,2 +1,2 @@
-export { AccountSettings, useAccountSummary } from "./AccountSettings"
+export { AccountSettings } from "./AccountSettings"
 export { Login, Setup } from "./Gate"

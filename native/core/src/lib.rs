@@ -8,8 +8,8 @@ pub use presentation::{
     Appearance, Badge, ChannelPanel, Choice, CommandItem, Control, Destination, Edit,
     MemberContent, MemberRow, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft,
     ModerationPrompt, MuteTarget, NetworkCommand, NetworkSection, Palette, PaletteGlyph, People,
-    RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, Sidebar, SojuPicker,
-    ThemeMode,
+    RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel,
+    SettingsView, Sidebar, SojuPicker, ThemeMode,
 };
 mod transport;
 

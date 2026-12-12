@@ -49,14 +49,10 @@ export function usePingWords(): PingWords {
   }
 }
 
-export function usePingSummary(): string {
+export function usePingCount(): number {
   const lookups = useLookups()
   const query = useQuery({ queryKey: wordsKey, queryFn: ({ signal }) => lookups.mentionWords(signal), staleTime: 60_000, retry: false })
-  const count = query.data?.length
-  if (count === undefined || count === 0) {
-    return "Pings on your nick"
-  }
-  return `Pings on your nick and ${count === 1 ? "1 word" : `${count} words`}`
+  return query.data?.length ?? 0
 }
 
 export function usePreview(words: readonly string[]): { readonly preview: MentionPreview | undefined; readonly loading: boolean } {

@@ -19,14 +19,6 @@ const reasons = {
   browser: "This browser cannot show notifications for blabbrr.",
 } as const
 
-const summaries: Record<Standing["kind"], string> = {
-  checking: "Checking this device",
-  unsupported: "Not available here",
-  blocked: "Blocked in this browser",
-  off: "Off on this device",
-  on: "On for this device",
-}
-
 export function DeviceAlerts() {
   const alerts = useAlerts()
   const { standing, busy, problem } = useAlertsState()
@@ -56,11 +48,11 @@ export function DeviceAlerts() {
   )
 }
 
-export function useAlertsSummary(): string {
+export function useDeviceStatus(): Standing["kind"] {
   const alerts = useAlerts()
   const { standing } = useAlertsState()
   useEffect(() => {
     void alerts.refresh()
   }, [alerts])
-  return summaries[standing.kind]
+  return standing.kind
 }

@@ -218,6 +218,9 @@ fn chat_with_the_demo() {
     wait_for(&mut rt, |s| !s.away);
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
     assert_eq!(rt.state.chat.unseen, 0);
+    wait_for(&mut rt, |s| {
+        s.roster.is_none() && !s.chat.people("").rows.is_empty()
+    });
     inspect_client(&mut rt);
 }
 
@@ -706,6 +709,130 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
     wait_for(rt, |s| s.chat.active == Some(lounge));
 }
 
+fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} at {width}"))
+    };
+    compare_boxes(rt, &elements, &web["boxes"], width);
+    assert_eq!(find("panel-title").text.as_deref(), web["title"].as_str());
+    for item in items(&web["nav"]) {
+        let title = string(&item["name"]);
+        let option = find(&format!("section-{title}"));
+        assert_eq!(option.item_selected, item["current"] == true);
+        let text = find(&format!("summary-{title}")).text.as_deref().unwrap();
+        if title == "Notifications" {
+            assert_eq!(
+                text.split('.').next(),
+                string(&item["summary"]).split('.').next()
+            );
+            assert!(text.ends_with("Off on this device."));
+        } else {
+            assert_eq!(text, string(&item["summary"]));
+        }
+    }
+    for (i, control) in items(&web["controls"]).iter().enumerate() {
+        let group = find(&format!("setting-{i}"));
+        assert_eq!(group.label.as_deref(), control["title"].as_str());
+        assert_eq!(
+            find(&format!("setting-hint-{i}")).text.as_deref(),
+            control["hint"].as_str()
+        );
+        let choices: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "radio")
+            .map(|e| json!({"label":e.label,"selected":e.item_selected}))
+            .collect();
+        assert_eq!(json!(choices), control["choices"]);
+    }
+}
+
+fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
+    assert_eq!(items(measured).len(), 4);
+    for view in items(measured) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.key(Key::Command(',').into());
+        rt.frame(0.016);
+        let small = !view["index"].is_null();
+        if small {
+            compare_settings(rt, &view["index"], width);
+        }
+        for (title, name) in [("Chat", "chat"), ("Interface", "display")] {
+            let key = format!("section-{title}");
+            if small || title != "Chat" {
+                click(rt, &key);
+            }
+            if small {
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("sections") && e.focused)
+                );
+            }
+            compare_settings(rt, &view[name], width);
+            if title == "Chat" && !items(&view["examples"]).is_empty() {
+                rt.update(|_, tx| tx.focus("statusMessages-grouped", true));
+                rt.frame(0.016);
+                rt.key(Key::Right.into());
+                rt.frame(0.016);
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("statusMessages-each") && e.focused)
+                );
+                assert_eq!(rt.state.chat.preferences["statusMessages"], "grouped");
+                for (mode, expected) in ["grouped", "each", "hidden"]
+                    .into_iter()
+                    .zip(items(&view["examples"]))
+                {
+                    click(rt, &format!("statusMessages-{mode}"));
+                    settled(rt);
+                    let lines: Vec<_> = rt
+                        .elements()
+                        .into_iter()
+                        .filter(|e| {
+                            !e.exiting
+                                && e.key
+                                    .as_deref()
+                                    .is_some_and(|key| key.starts_with("example-"))
+                        })
+                        .map(|e| e.text)
+                        .collect();
+                    assert_eq!(json!(lines), *expected);
+                }
+                click(rt, "statusMessages-grouped");
+                settled(rt);
+            }
+            if !small && title == "Interface" {
+                let nav = rt.find("section-Chat");
+                let last = rt.find("setting-options-3").unwrap();
+                rt.update(|_, tx| tx.scroll_to_bottom_instant("drawer"));
+                rt.frame(0.016);
+                assert_eq!(rt.find("section-Chat"), nav);
+                assert!(rt.find("setting-options-3").unwrap().1 < last.1);
+            }
+            if small {
+                click(rt, "sections");
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_ref() == Some(&key) && e.focused)
+                );
+            }
+        }
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+}
+
 fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
     let saved = rt.state.settings.clone();
     let border = |rt: &Runtime<Window>| {
@@ -1138,6 +1265,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
+    inspect_settings(rt, &web["settingsViews"]);
     inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);
     inspect_conversations(rt, &web["conversations"]);

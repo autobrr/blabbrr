@@ -58,7 +58,3 @@ export function PreviewExceptions() {
     </>
   )
 }
-
-export function usePreviewSummary(): string {
-  return useSessionState((state) => state.preferences.linkPreviews) ? "Link previews on" : "Plain links"
-}
