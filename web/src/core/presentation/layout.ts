@@ -1,7 +1,9 @@
 export const layout = {
   wide: 52,
   split: 40,
-  settingsNav: 14,
+  settingsNav: 22.5,
+  settingsNavMin: 14,
+  settingsNavShare: 38,
   roomy: 68,
   sidebar: 16.5,
   sideInset: 0.6,
@@ -90,7 +92,7 @@ export const textLabels: Record<TextSize, string> = { small: "Small", default: "
 export const panels = {
   palette: { width: 36, height: null, drawer: false },
   search: { width: 44, height: 42, drawer: false },
-  settings: { width: 44, height: 40, drawer: false },
+  settings: { width: 60, height: 44, drawer: false },
   setup: { width: 34, height: null, drawer: true },
   channel: { width: 44, height: null, drawer: true },
   "edit-network": { width: 44, height: null, drawer: true },

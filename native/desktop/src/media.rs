@@ -17,6 +17,16 @@ pub struct Media {
     requests: HashMap<u64, (u64, String)>,
     pub visible: std::ops::Range<usize>,
 }
+pub(super) fn bunny(size: f32) -> El {
+    static MARK: std::sync::LazyLock<Pixels> = std::sync::LazyLock::new(|| {
+        decode(include_bytes!("../../../web/public/bunny.png").to_vec())
+            .expect("bundled blabbrr mark")
+    });
+    el().key("bunny")
+        .size(size, size)
+        .pixels_fit(&MARK, rune::SurfaceFit::Fit)
+}
+
 fn decode(bytes: Vec<u8>) -> Option<Pixels> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()

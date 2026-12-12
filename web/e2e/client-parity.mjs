@@ -734,6 +734,9 @@ async function measureSettings(width) {
       box("section-" + name, button)
       const summary = button.querySelector("small")
       box("summary-" + name, summary)
+      if (innerWidth >= 1024 && summary.getBoundingClientRect().height > 2 * Number.parseFloat(getComputedStyle(summary).lineHeight) + 1) {
+        throw new Error("Settings summary should fit in two lines on desktop: " + name)
+      }
       return { name, summary: summary.textContent, current: button.hasAttribute("aria-current") }
     })
     const pings = node.querySelector(".pings")
@@ -951,6 +954,8 @@ async function measureAppearance(width) {
     }
   })
   assert.equal(measured.chosen, before)
+  assert(await field.isVisible())
+  assert(await field.evaluate((input) => input.clientWidth > 120 && input.clientHeight >= 24))
   const chosen = panel.locator('[cmdk-item]:has([aria-label="In use"])')
   assert(await chosen.evaluate((row) => {
     const list = row.closest("[cmdk-list]").getBoundingClientRect()

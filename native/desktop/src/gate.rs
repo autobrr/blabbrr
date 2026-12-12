@@ -49,17 +49,7 @@ impl Window {
             .key("gate-card")
             .gap(rem)
             .w((layout::GATEWIDTH * rem).min((width - 2. * rem).max(0.)))
-            .child(
-                text("blabbrr")
-                    .key("gate-brand")
-                    .color(blue())
-                    .w_full()
-                    .font(
-                        TextStyle::new(1.6 * rem, 800.)
-                            .lh(1.6 * rem)
-                            .tracking(-0.032 * rem),
-                    ),
-            );
+            .child(chrome::brand(rem, blue()).key("gate-brand").w_full());
         if self.chat.auth == Auth::Unreachable
             && let Some(panel) = self.chat.unavailable()
         {

@@ -151,7 +151,7 @@ impl Window {
                             .lh(1.25 * rem),
                     )
                     .h(2.25 * rem - 1.)
-                    .py(0.),
+                    .py((rem - 1.) * 0.5),
             )
             .border_sides(BOTTOM_DIVIDER, edge());
         let mut list = col().w_full().padding(0.25 * rem);

@@ -14,7 +14,12 @@ app="$output/blabbrr.app"
 icons="$output/blabbrr.iconset"
 executable="$app/Contents/MacOS/blabbrr"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
-install -m 644 "$native/../web/public/icon-512.png" "$icons/icon_512x512.png"
+source_icon="$native/../web/public/icon-mac.png"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$source_icon" --out "$icons/icon_${size}x${size}.png" >/dev/null
+    retina=$((size * 2))
+    sips -z "$retina" "$retina" "$source_icon" --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/blabbrr.icns"
 install -m 755 "$binary" "$executable"
 install -m 644 "$native/Info.plist" "$app/Contents/Info.plist"

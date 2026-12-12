@@ -662,6 +662,9 @@ fn main() {
         print!("{}", theme::LICENSES);
         return;
     }
+    #[cfg(not(target_os = "macos"))]
+    rune::set_app_icon(include_bytes!("../../../web/public/icon-512.png").as_slice())
+        .expect("bundled blabbrr icon");
     app().run();
 }
 

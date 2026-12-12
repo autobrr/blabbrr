@@ -191,10 +191,23 @@ impl Segment {
     }
 }
 
+pub fn brand(rem: f32, ink: Color) -> El {
+    let size = layout::BRANDSIZE * rem;
+    row()
+        .center_y()
+        .gap(0.25 * size)
+        .child(media::bunny(size))
+        .child(
+            text("blabbrr")
+                .key("brand")
+                .font(TextStyle::new(size, 800.).lh(size).tracking(-0.02 * size))
+                .color(ink),
+        )
+}
+
 pub fn sidebar(s: &Window) -> El {
     let rem = s.rem();
     let inset = layout::SIDEINSET * rem;
-    let title_size = layout::BRANDSIZE * rem;
     let count = s.chat.sidebar.mentions;
     let mut mentions = tool(rem, "mentions", "Mentions", &AT, None).on_press(Window::mentions);
     if count > 0 {
@@ -217,17 +230,7 @@ pub fn sidebar(s: &Window) -> El {
         .pt(rem)
         .pb(inset)
         .gap(layout::SIDEGAP * rem)
-        .child(
-            text("blabbrr")
-                .key("brand")
-                .font(
-                    TextStyle::new(title_size, 800.)
-                        .lh(title_size)
-                        .tracking(-0.02 * title_size),
-                )
-                .color(sidebar_colors().brand)
-                .px(0.5 * rem),
-        )
+        .child(brand(rem, sidebar_colors().brand).px(0.5 * rem))
         .child(
             col()
                 .gap(2.)

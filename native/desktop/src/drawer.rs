@@ -448,7 +448,7 @@ impl Window {
             return backdrop.child(self.edit_drawer(drawer, id, editor, small));
         }
         if self.screen == Screen::Settings {
-            return backdrop.child(self.settings_drawer(drawer, small));
+            return backdrop.child(self.settings_drawer(drawer, w, small));
         }
         if self.screen == Screen::Search {
             return backdrop.child(self.search_drawer(drawer, w, small));

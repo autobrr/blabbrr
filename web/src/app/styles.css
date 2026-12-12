@@ -241,7 +241,18 @@
     white-space: nowrap;
   }
 
+  .brand::before {
+    content: "";
+    inline-size: 1em;
+    block-size: 1em;
+    background: url("/icon.svg") center / contain no-repeat;
+    flex: none;
+  }
+
   .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.25em;
     font-variation-settings: "CASL" 1;
     font-weight: 800;
     font-size: 1.6rem;

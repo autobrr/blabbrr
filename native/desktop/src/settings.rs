@@ -23,7 +23,7 @@ impl Window {
         }
     }
 
-    pub fn settings_drawer(&self, drawer: El, small: bool) -> El {
+    pub fn settings_drawer(&self, drawer: El, width: f32, small: bool) -> El {
         let rem = self.rem();
         let Some(panel) = self.chat.settings_panel(
             self.form.section,
@@ -67,7 +67,7 @@ impl Window {
             .border_sides(BOTTOM_DIVIDER, edge());
         let mut page = row().w_full().grow(1.).min_h(0.);
         if panel.view != SettingsView::Section {
-            page = page.child(self.settings_menu(&panel));
+            page = page.child(self.settings_menu(&panel, width - 2. * border));
         }
         if let Some(section) = panel.shown {
             let mut content = col().w_full().key("drawer-top");
@@ -91,7 +91,7 @@ impl Window {
         drawer.padding(border).child(header).child(page)
     }
 
-    fn settings_menu(&self, panel: &SettingsPanel) -> El {
+    fn settings_menu(&self, panel: &SettingsPanel, width: f32) -> El {
         let rem = self.rem();
         let split = panel.view == SettingsView::Split;
         let mut menu = col().w_full().padding(0.5 * rem).gap(0.125 * rem);
@@ -169,7 +169,8 @@ impl Window {
             return nav.w_full();
         }
         row()
-            .w(layout::SETTINGSNAV * rem)
+            .w((width * layout::SETTINGSNAVSHARE / 100.)
+                .clamp(layout::SETTINGSNAVMIN * rem, layout::SETTINGSNAV * rem))
             .h_full()
             .child(nav.min_w(0.).grow(1.))
             .child(el().w(1.).h_full().fill(edge()))

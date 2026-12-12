@@ -1929,8 +1929,13 @@ fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
                 .unwrap()
         };
-        assert!(find("filter").focused);
-        assert_eq!(find("filter").label.as_deref(), web["placeholder"].as_str());
+        let field = find("filter");
+        assert!(field.focused);
+        assert_eq!(field.label.as_deref(), web["placeholder"].as_str());
+        let [x, y, w, h] = field.rect;
+        let [left, top, width, height] = find("appearance-search").rect;
+        assert!(w > 120. && h >= 24.);
+        assert!(x >= left && y >= top && x + w <= left + width + 1. && y + h <= top + height + 1.);
         for name in ["title", "intro"] {
             assert_eq!(
                 find(&format!("appearance-{name}")).text.as_deref(),
@@ -3283,19 +3288,41 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     inspect_modes(rt, room);
     click(rt, "close");
     let network = rt.state.chat.network().unwrap().id;
-    click(rt, &format!("manage-{network}-trigger"));
-    let menu: Vec<_> = rt
+    let [x, y, width, height] = rt
         .elements()
         .into_iter()
-        .filter(|e| {
-            !e.exiting
-                && e.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("network-action-") && k != "network-action-Read")
-        })
-        .map(|e| e.label)
-        .collect();
-    assert_eq!(json!(menu), web["networks"]["actions"]);
+        .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("network-row-{network}")))
+        .unwrap()
+        .rect;
+    for fraction in [0.05, 0.17, 0.35, 0.7, 0.94] {
+        let point = (x + fraction * width, y + height / 2.);
+        rt.pointer_move(point.0, point.1);
+        rt.frame(0.016);
+        rt.secondary_down(point.0, point.1);
+        rt.secondary_up(point.0, point.1);
+        rt.frame(0.016);
+        let menu: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key.as_deref().is_some_and(|k| {
+                        k.starts_with("network-action-") && k != "network-action-Read"
+                    })
+            })
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(
+            json!(menu),
+            web["networks"]["actions"],
+            "right click at {fraction} of the server row"
+        );
+        rt.key(Key::Escape.into());
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.find("network-action-Edit").is_none());
+    }
+    click(rt, &format!("manage-{network}-trigger"));
     click(rt, "network-action-Edit");
     settled(rt);
     assert!(rt.state.form.get("address").starts_with("127.0.0.1"));
@@ -4047,7 +4074,10 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
                 .unwrap_or_else(|| panic!("missing {key} at {width}"))
         };
         compare_boxes(rt, &elements, &view["boxes"], width);
-        assert_eq!(find("gate-brand").text.as_deref(), view["brand"].as_str());
+        assert_eq!(find("brand").text.as_deref(), view["brand"].as_str());
+        let bunny = find("bunny").rect;
+        assert!(bunny[2] > 0. && bunny[2] == bunny[3]);
+        assert!(bunny[0] + bunny[2] <= find("brand").rect[0]);
         assert_eq!(find("gate-title").text.as_deref(), view["title"].as_str());
         assert_eq!(find("login").label.as_deref(), view["action"].as_str());
         assert!(find("username").focused);

@@ -57,7 +57,9 @@ function SettingsBody({ start, editor, ...actions }: Actions & { readonly editor
   const headingId = useId()
   const { shown, view, heading, title } = settingsPanel(chosen, split)
   const summaries = useSummaries(editor)
-  const columns = split ? `minmax(11rem, ${String(layout.settingsNav)}rem) minmax(0, 1fr)` : undefined
+  const columns = split
+    ? `clamp(${String(layout.settingsNavMin)}rem, ${String(layout.settingsNavShare)}%, ${String(layout.settingsNav)}rem) minmax(0, 1fr)`
+    : undefined
 
   useEffect(() => {
     const target = focusNext.current
