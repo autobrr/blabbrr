@@ -276,6 +276,7 @@ async function roleMarks(url) {
         return result
       }, ranked)
       assert.deepEqual(rows.map((row) => row.author?.symbol), ["~", "&", "@", "%", "+", undefined])
+      assert.deepEqual(rows.map((row) => row.author?.title), ["Owner", "Admin", "Operator", "Half-operator", "Voiced", undefined])
       for (const row of rows) {
         assert.deepEqual(row.author, row.action)
         assert.deepEqual(row.author, row.member)

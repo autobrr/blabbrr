@@ -291,33 +291,23 @@ await panel.locator(".member", { hasText: "zeph" }).click()
 await panel.waitFor({ state: "detached" })
 const draft = await page.locator(".composer textarea").inputValue()
 check(draft === "zeph: ", "tapping a person starts a message to them", JSON.stringify(draft))
-await page.locator(".composer textarea").fill("")
-
-const symbols = { owner: "~", admin: "&", op: "@", halfop: "%", voice: "+" }
-const roleTitles = { owner: "Owner", admin: "Admin", op: "Operator", halfop: "Half-operator", voice: "Voiced" }
 const newest = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll(".row[data-row^='m']")].map((row) => Number(row.dataset.row.slice(1)))))
-let marked = null
-for (let tries = 0; tries < 90 && marked === null; tries++) {
-  await page.waitForTimeout(1_000)
-  const { rows, now } = await page.evaluate(async (after) => {
-    const buffer = Number(localStorage.getItem("snug.lastRoom"))
-    const now = (await (await fetch(`/api/buffers/${buffer}/members`)).json()).members
-    const rows = [...document.querySelectorAll(".row[data-lead]")]
-      .filter((row) => Number(row.dataset.row.slice(1)) > after)
-      .map((row) => {
-        const nick = row.querySelector(":scope > .nick")
-        const role = nick?.querySelector(".role")
-        return { nick: nick?.lastChild?.textContent ?? "", symbol: role?.querySelector("[aria-hidden]")?.textContent ?? "", title: role?.getAttribute("title") ?? "" }
-      })
-    return { rows, now }
-  }, newest)
-  marked = rows.map((row) => ({ ...row, role: now.find((member) => member.nick === row.nick)?.role })).find((row) => row.role !== undefined) ?? null
-}
-check(
-  marked !== null && marked.symbol === symbols[marked.role] && marked.title === roleTitles[marked.role],
-  "a message from someone with a role shows their role before the nick",
-  JSON.stringify(marked),
-)
+const composer = page.locator(".composer textarea")
+await composer.press("End")
+await composer.pressSequentially("are you here?")
+await composer.press("Enter")
+const reply = await page.waitForFunction((after) => {
+  for (const row of document.querySelectorAll(".row[data-lead]")) {
+    if (Number(row.dataset.row.slice(1)) <= after) continue
+    const nick = row.querySelector(":scope > .nick")
+    if (nick?.lastChild?.textContent !== "zeph") continue
+    const role = nick.querySelector(".role")
+    return { symbol: role?.querySelector("[aria-hidden]")?.textContent, title: role?.getAttribute("title") }
+  }
+  return null
+}, newest, { timeout: 10_000 })
+const marked = await reply.jsonValue()
+check(marked.symbol === "@" && marked.title === "Operator", "a message from the operator shows their role before the nick", JSON.stringify(marked))
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/members-chat.png` })
 }
