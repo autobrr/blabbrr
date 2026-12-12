@@ -4,6 +4,9 @@ set -euo pipefail
 export BLABBRR_URL="http://127.0.0.1:${BLABBRR_DEMO_PORT:?}"
 export BLABBRR_E2E_USER=demo
 export BLABBRR_E2E_PASSWORD="${BLABBRR_DEMO_PASSWORD:?}"
+if [[ ${1:-} == panes ]]; then
+    exec node web/e2e/panes.mjs
+fi
 if [[ ${1:-} == channel ]]; then
     export BLABBRR_SIM="127.0.0.1:${BLABBRR_SIM_PORT:?}"
     exec node web/e2e/channel.mjs

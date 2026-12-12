@@ -71,6 +71,7 @@ rune-check: web
 	cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-core
 	bash native/demo.sh bash native/check.sh
 	bash native/demo.sh bash native/check.sh channel
+	bash native/demo.sh bash native/check.sh panes
 
 parity: web-deps
 	go test ./internal/simnet -run '^TestChurnKeepsDemoRoles$$'
