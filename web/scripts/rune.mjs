@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import postcss from "postcss"
+import { embedFonts } from "./rune-fonts.mjs"
 import { bundleRune } from "./rune-bundle.mjs"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
@@ -136,9 +137,10 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
   "#[derive(serde::Serialize,serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
 ].join("\n"))
+const nativeFonts = await embedFonts(process.argv[2])
 const themes = await Promise.all(catalog.themes.map(async (theme) => {
   const file = theme.href ? "public/" + theme.href : "src/app/default-theme.css"
-  const colors = renderedPalettes(theme, file, await readFile(file, "utf8"), variables.get("--radius"))
+  const colors = renderedPalettes(theme, file, await readFile(file, "utf8"), variables, nativeFonts)
   return { ...theme, colors }
 }))
 await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(themes))

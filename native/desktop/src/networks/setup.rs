@@ -1,7 +1,7 @@
 use super::*;
 use blabbrr_core::{SetupControl, SetupInput, SetupPanel, SetupSegment};
 use editor::edit_link;
-use settings::{action_button, body_text};
+use settings::{body_text, settings_button};
 
 impl Window {
     pub(super) fn choose(&mut self, preset: Value, tx: &mut Tx) {
@@ -122,11 +122,7 @@ impl Window {
             .child(
                 rune::icon(
                     if more { &chrome::DOWN } else { &chrome::RIGHT },
-                    if cfg!(target_os = "macos") {
-                        0.8 * rem
-                    } else {
-                        0.55 * rem
-                    },
+                    0.9375 * rem,
                 )
                 .color(foreground()),
             )
@@ -144,14 +140,7 @@ impl Window {
                 body = body.child(self.setup_control(control, small));
             }
         }
-        let (spacing, padding) = if cfg!(target_os = "macos") {
-            (0., rem - 0.5)
-        } else {
-            (-0.03 * rem, rem - 0.25)
-        };
-        let save = action_button("create", &panel.action, true, rem, spacing)
-            .px(padding)
-            .on_press(Self::create);
+        let save = settings_button("create", &panel.action, true, rem).on_press(Self::create);
         self.network_form(drawer, body, save, "setup", small)
     }
 
@@ -266,13 +255,8 @@ impl Window {
 }
 
 fn explanation(value: &str, size: f32) -> El {
-    let tracking = if cfg!(target_os = "macos") { 0. } else { -0.04 };
     body_text(value, size, 400., dim())
-        .font(
-            TextStyle::new(size, 400.)
-                .lh(size * layout::LINEHEIGHT)
-                .tracking(size * tracking),
-        )
+        .font(TextStyle::new(size, 400.).lh(size * layout::LINEHEIGHT))
         .w_full()
         .wrap()
 }

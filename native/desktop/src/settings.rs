@@ -409,13 +409,7 @@ fn network_button(key: &str, title: &str, glyph: &'static rune::Icon, ink: Color
         .child(
             text(title.to_owned())
                 .color(ink)
-                .font(
-                    TextStyle::new(0.875 * rem, 500.).tracking(if cfg!(target_os = "macos") {
-                        -0.008 * rem
-                    } else {
-                        -0.03 * rem
-                    }),
-                ),
+                .font(TextStyle::new(0.875 * rem, 500.)),
         )
 }
 
@@ -433,15 +427,7 @@ fn setting(i: usize, name: &str, hint: &str, rem: f32) -> El {
     group.description(hint).child(
         text(hint.to_owned())
             .color(dim())
-            .font(
-                TextStyle::new(0.875 * rem, 400.)
-                    .lh(0.875 * rem * layout::LINEHEIGHT)
-                    .tracking(if cfg!(target_os = "macos") {
-                        -0.014 * rem
-                    } else {
-                        -0.024 * rem
-                    }),
-            )
+            .font(TextStyle::new(0.875 * rem, 400.).lh(0.875 * rem * layout::LINEHEIGHT))
             .key(format!("setting-hint-{i}"))
             .w_full()
             .wrap(),
@@ -538,29 +524,15 @@ pub(super) fn feedback(key: &str, value: &str, rem: f32) -> El {
         .wrap()
 }
 
-pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
-    let spacing = if cfg!(target_os = "macos") {
-        -0.012 * rem
-    } else {
-        -0.03 * rem
-    };
-    action_button(key, value, primary, rem, spacing)
-}
-
 pub(super) fn destructive_button(key: &str, value: &str, rem: f32, dark: bool) -> El {
-    let spacing = if cfg!(target_os = "macos") {
-        -0.012 * rem
-    } else {
-        -0.02 * rem
-    };
-    button_base(key, value, Color::srgb(0xffffff), rem, spacing)
+    button_base(key, value, Color::srgb(0xffffff), rem)
         .fill(if dark { danger().alpha(0.6) } else { danger() })
         .hover(danger())
 }
 
-pub(super) fn action_button(key: &str, value: &str, primary: bool, rem: f32, spacing: f32) -> El {
+pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
     let ink = if primary { bg() } else { foreground() };
-    let mut button = button_base(key, value, ink, rem, spacing)
+    let mut button = button_base(key, value, ink, rem)
         .fill(if primary { blue() } else { panel() })
         .hover(if primary {
             mix(blue(), foreground(), 0.14)
@@ -573,7 +545,7 @@ pub(super) fn action_button(key: &str, value: &str, primary: bool, rem: f32, spa
     button
 }
 
-pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32, spacing: f32) -> El {
+pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32) -> El {
     row()
         .key(key.to_owned())
         .role("button")
@@ -587,6 +559,6 @@ pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32, spacing:
         .child(
             text(value.to_owned())
                 .color(ink)
-                .font(TextStyle::new(0.875 * rem, 500.).tracking(spacing)),
+                .font(TextStyle::new(0.875 * rem, 500.)),
         )
 }

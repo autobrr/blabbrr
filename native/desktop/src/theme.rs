@@ -1,4 +1,5 @@
 use super::*;
+include!(concat!(env!("BLABBRR_BINDINGS"), "/fonts.rs"));
 use std::{cell::Cell, sync::OnceLock};
 
 #[derive(Clone, Copy, Default)]
@@ -148,7 +149,11 @@ pub fn parse(value: &str) -> Option<Color> {
         parts.next()?.ok()?,
     ))
 }
-pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core::Appearance>) {
+pub fn use_theme(
+    settings: &Value,
+    dark: bool,
+    appearance: Option<&blabbrr_core::Appearance>,
+) -> El {
     LIGHT.set(settings["light"].as_bool().unwrap_or(!dark));
     let theme = appearance
         .and_then(|panel| catalog().iter().find(|t| t["id"] == panel.shown))
@@ -212,4 +217,10 @@ pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core:
             connected: color("success"),
         },
     });
+    let sans = string(&colors["sans"]);
+    let mono = string(&colors["mono"]);
+    el().key(format!("fonts-{id}-{mode}"))
+        .pin(Some(0.), Some(0.), None, None)
+        .size(0., 0.)
+        .on_mount(move |_: &mut Window, tx| tx.set_font_families(sans, mono))
 }

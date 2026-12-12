@@ -353,6 +353,10 @@ fn timestamp(ts: i64, rem: f32) -> El {
     label(blabbrr_core::clock_time(ts), 0.75 * rem, 400., dim()).help(blabbrr_core::full_time(ts))
 }
 
+fn grid_length(px: f32) -> f32 {
+    (px * 64.).floor() / 64.
+}
+
 impl TranscriptLine {
     fn new(s: &Window, compact: bool, lead: bool) -> Self {
         let rem = s.rem();
@@ -367,7 +371,7 @@ impl TranscriptLine {
             lead,
             rem,
             size,
-            gap,
+            gap: grid_length(gap),
         }
     }
 
@@ -419,8 +423,8 @@ impl TranscriptLine {
                 time.group_opacity(0., 1.)
             };
             entry
-                .child(time.w(layout::TIME * rem))
-                .child(author.w(layout::NICK * rem).justify_end())
+                .child(time.w(grid_length(layout::TIME * rem)))
+                .child(author.w(grid_length(layout::NICK * rem)).justify_end())
                 .child(body.grow(1.).self_start())
         }
     }
@@ -525,9 +529,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .appearance(&s.settings, s.form.picker.preview, cx.system_dark())
         })
         .flatten();
-    theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
+    let fonts = theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
     if s.chat.auth != Auth::Open {
-        return s.gate(cx.window_size());
+        return s.gate(cx.window_size()).child(fonts);
     }
     let width = cx.window_size().0;
     let drawer = s.screen != Screen::None;
@@ -619,10 +623,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(region);
     }
     s.overlay_layer(root, width, cx.window_size().1)
+        .child(fonts)
 }
 
 fn app() -> App<Window> {
     let app = App::new(AppSpec {
+        fonts: theme::FONTS,
         poll: Some(|s: &mut Window, now, tx| {
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
@@ -652,6 +658,10 @@ fn app() -> App<Window> {
 }
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some("--font-licenses".as_ref()) {
+        print!("{}", theme::LICENSES);
+        return;
+    }
     app().run();
 }
 

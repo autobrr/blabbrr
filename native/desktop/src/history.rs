@@ -76,15 +76,7 @@ fn edge_view(edge: &HistoryEdge, side: &str, rem: f32) -> El {
 
 pub(super) fn note_style(rem: f32, weight: f32) -> TextStyle {
     let size = layout::MSGEDGESIZE * rem;
-    let spacing = match (cfg!(target_os = "macos"), weight > 500.) {
-        (true, true) => 0.008,
-        (true, false) => -0.008,
-        (false, true) => -0.004,
-        (false, false) => -0.024,
-    };
-    TextStyle::new(size, weight)
-        .lh((size * layout::LINEHEIGHT).round())
-        .tracking(spacing * rem)
+    TextStyle::new(size, weight).lh((size * layout::LINEHEIGHT).round())
 }
 
 enum Item<'a> {

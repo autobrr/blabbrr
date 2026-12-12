@@ -8,6 +8,7 @@ fn main() {
         "public/themes",
         "scripts/themes/compile.mjs",
         "scripts/rune.mjs",
+        "scripts/rune-fonts.mjs",
         "scripts/rune-bundle.mjs",
         "package.json",
         "pnpm-lock.yaml",

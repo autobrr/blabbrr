@@ -32,20 +32,15 @@ impl Window {
         let small = width < layout::SPLIT * 16.;
         let available = width - 2. * rem;
         let dismiss = |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx);
-        let spacing = if cfg!(target_os = "macos") {
-            -0.006 * rem
-        } else {
-            -0.035 * rem
-        };
-        let cancel = settings::action_button("cancel", &prompt.cancel, false, rem, spacing)
-            .on_press(dismiss);
+        let cancel =
+            settings::settings_button("cancel", &prompt.cancel, false, rem).on_press(dismiss);
         let disconnect = prompt.disconnect.as_ref().map(|button| {
             let label = if pending == Some(Removal::Disconnect) {
                 &button.pending
             } else {
                 &button.label
             };
-            settings::action_button("disconnect-instead", label, false, rem, spacing)
+            settings::settings_button("disconnect-instead", label, false, rem)
                 .on_press(|s: &mut Window| s.submit_removal(Removal::Disconnect))
         });
         let label = if pending == Some(Removal::Remove) {

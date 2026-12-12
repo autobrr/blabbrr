@@ -96,14 +96,8 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
 pub(super) fn context(nick: &str, snippet: &str, rem: f32, addressed: bool) -> El {
     let size = 0.8125 * rem;
     let height = (size * layout::LINEHEIGHT).round() + 2.;
-    let spacing = if cfg!(target_os = "macos") {
-        0.
-    } else {
-        -0.023 * rem
-    };
-    let caption = |value: &str, weight| {
-        label(value, size, weight, dim()).font(TextStyle::new(size, weight).tracking(spacing))
-    };
+    let caption =
+        |value: &str, weight| label(value, size, weight, dim()).font(TextStyle::new(size, weight));
     let mut rule = el().w(2.).h_full().shrink_by(0.);
     if addressed {
         rule = rule.border(1., blue()).border_dash(5., 3.);

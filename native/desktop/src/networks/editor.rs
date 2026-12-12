@@ -381,13 +381,5 @@ pub(super) fn edit_link(key: &str, name: &str, plus: bool, rem: f32) -> El {
     if plus {
         button = button.child(rune::icon(&chrome::PLUS, rem).color(blue()))
     }
-    let tracking = if cfg!(target_os = "macos") {
-        -0.014
-    } else {
-        -0.03
-    };
-    button.child(
-        label(name, 0.875 * rem, 400., blue())
-            .font(TextStyle::new(0.875 * rem, 400.).tracking(tracking * rem)),
-    )
+    button.child(label(name, 0.875 * rem, 400., blue()).font(TextStyle::new(0.875 * rem, 400.)))
 }

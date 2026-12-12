@@ -31,21 +31,6 @@ pub(super) fn welcome(
     rem: f32,
 ) -> El {
     let size = (1.2 * rem + 0.03 * width).clamp(1.9 * rem, 2.8 * rem);
-    let title_spacing = if cfg!(target_os = "macos") {
-        0.5 - 0.028 * size
-    } else {
-        0.002 * size
-    };
-    let spacing = if cfg!(target_os = "macos") {
-        -0.012
-    } else {
-        -0.038
-    };
-    let tracking = if cfg!(target_os = "macos") {
-        0.
-    } else {
-        -0.045
-    };
     col().grow(1.).w_full().center().child(
         col()
             .key("welcome")
@@ -56,11 +41,7 @@ pub(super) fn welcome(
                 text(title.to_owned())
                     .role("heading")
                     .key("welcome-title")
-                    .font(
-                        TextStyle::new(size, 800.)
-                            .lh(1.05 * size)
-                            .tracking(title_spacing),
-                    )
+                    .font(TextStyle::new(size, 800.).lh(1.05 * size))
                     .color(blue())
                     .self_start()
                     .wrap(),
@@ -68,17 +49,13 @@ pub(super) fn welcome(
             .child(
                 text(description.to_owned())
                     .color(mix(bg(), foreground(), layout::MSGDIM))
-                    .font(
-                        TextStyle::new(rem, 400.)
-                            .lh(rem * layout::LINEHEIGHT)
-                            .tracking(tracking * rem),
-                    )
+                    .font(TextStyle::new(rem, 400.).lh(rem * layout::LINEHEIGHT))
                     .key("welcome-description")
                     .w_full()
                     .wrap(),
             )
             .child(
-                settings::button_base("welcome-add", action, primary_ink(), rem, spacing * rem)
+                settings::button_base("welcome-add", action, primary_ink(), rem)
                     .self_start()
                     .press_on_return()
                     .fill(primary())

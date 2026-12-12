@@ -1,6 +1,6 @@
 use super::*;
 use blabbrr_core::{SojuBody, SojuField, SojuPanel, SojuRow};
-use settings::{action_button, body_text};
+use settings::{body_text, settings_button};
 
 impl Window {
     pub(crate) fn soju_panel(&self) -> Option<SojuPanel> {
@@ -146,7 +146,6 @@ impl Window {
                     options = options.child(self.soju_option(network, rem, busy));
                 }
                 let back = editor::edit_link("another-login", &another, false, rem)
-                    .px(0.05 * rem)
                     .disabled(busy)
                     .press_on_return()
                     .on_press(Self::another_login);
@@ -154,12 +153,7 @@ impl Window {
                 "import"
             }
         };
-        let spacing = if cfg!(target_os = "macos") {
-            -0.01 * rem
-        } else {
-            -0.041 * rem
-        };
-        let submit = action_button(key, &panel.action, true, rem, spacing)
+        let submit = settings_button(key, &panel.action, true, rem)
             .disabled(panel.disabled)
             .on_press(Self::submit_soju);
         self.network_form(drawer, body, submit, "soju", small)

@@ -198,7 +198,7 @@ function readHeader(text) {
   return meta
 }
 
-function hostFonts(value) {
+function fontNames(value) {
   const families = []
   let current = []
   for (const node of valueParser(value).nodes) {
@@ -210,10 +210,14 @@ function hostFonts(value) {
     }
   }
   families.push(current)
-  const names = families.map((nodes) => ({
+  return families.map((nodes) => ({
     name: nodes.length === 1 && nodes[0].type === "string" ? nodes[0].value : valueParser.stringify(nodes).trim(),
     text: valueParser.stringify(nodes).trim(),
   }))
+}
+
+function hostFonts(value) {
+  const names = fontNames(value)
   const present = new Set(names.map((family) => family.name))
   return names
     .flatMap((family) => {
@@ -235,7 +239,7 @@ function resolve(palette, name) {
   return undefined
 }
 
-export function renderedPalettes(theme, file, css, defaultRadius) {
+export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
   const sheet = postcss.parse(css, { from: file })
   const base = new Map()
   const dark = new Map()
@@ -254,10 +258,14 @@ export function renderedPalettes(theme, file, css, defaultRadius) {
       }
       return [name.slice(2), color]
     })
-    const radius = resolve(values, "--radius") ?? defaultRadius
+    const radius = resolve(values, "--radius") ?? defaults.get("--radius")
     if (!radius || !/^[\d.]+rem$/.test(radius) || !Number.isFinite(Number(radius.slice(0, -3)))) {
       throw new Error(`${file}: set --radius in rem for ${mode} or extend the native theme compiler`)
     }
-    return [mode, { ...Object.fromEntries(colors), radius: Number.parseFloat(radius) }]
+    const font = (name) => nativeFonts(fontNames(resolve(values, name) ?? defaults.get(name)))
+    return [mode, {
+      ...Object.fromEntries(colors), radius: Number.parseFloat(radius),
+      sans: font("--font-sans"), mono: font("--font-mono"),
+    }]
   }))
 }

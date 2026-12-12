@@ -2269,6 +2269,43 @@ fn compare_search(rt: &Runtime<Window>, web: &Value) {
     compare_boxes(rt, &elements, &boxes, 1280.);
 }
 
+fn compare_fonts(rt: &mut Runtime<Window>, fonts: &Value) {
+    let before = rt.state.settings.clone();
+    assert!(items(fonts).len() >= theme::catalog().len());
+    for web in items(fonts) {
+        let id = string(&web["id"]);
+        rt.state.settings["theme"] = json!(id);
+        rt.state.settings["light"] = json!(web["mode"] == "light");
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let visible = elements.iter().filter(|e| !e.exiting);
+        let body = visible
+            .clone()
+            .find(|e| e.key.as_deref() == Some("search-message"))
+            .unwrap();
+        let mono = visible
+            .clone()
+            .find(|e| e.text.as_deref() == Some(layout::TIPS[0].0))
+            .unwrap();
+        for (slot, text) in [("body", body), ("mono", mono)] {
+            let face = text.text_style.as_ref().unwrap().family.as_deref().unwrap();
+            let expected = match string(&web[slot]) {
+                ".SF NS" => "System Font",
+                name => name,
+            };
+            assert_eq!(face, expected, "{id} {} {slot}", web["mode"]);
+        }
+    }
+    rt.state.settings = before;
+    rt.state.version += 1;
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
 fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     let ready = |rt: &mut Runtime<Window>| {
         wait_for(rt, |s| s.form.busy.is_none() && s.form.deferred.is_none());
@@ -2288,6 +2325,7 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     let cutoff = string(&web["cutoff"]);
     rt.key(Key::Command('f').into());
     ready(rt);
+    compare_fonts(rt, &web["fonts"]);
     compare_search(rt, &web["initial"]);
     compare_dividers(rt, &web["initial"]);
     compare_controls(

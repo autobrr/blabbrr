@@ -1097,6 +1097,44 @@ async function measureNetworkGroups() {
   return { label: await sidebar.getAttribute("aria-label"), separate, combined, group, states }
 }
 
+async function measureFonts() {
+  const session = await page.context().newCDPSession(page)
+  await session.send("DOM.enable")
+  await session.send("CSS.enable")
+  const { root } = await session.send("DOM.getDocument")
+  const family = async (selector) => {
+    const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector })
+    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId })
+    assert.ok(fonts.length, "No font rendered in " + selector)
+    return fonts[0].familyName
+  }
+  const result = []
+  for (const { id, swatch } of catalog.themes) {
+    for (const mode of Object.keys(swatch)) {
+      await page.evaluate(({ theme, mode }) => {
+        const newValue = JSON.stringify({ theme, mode, variations: {} })
+        window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+      }, { theme: id, mode })
+      await page.waitForFunction(({ id, mode }) =>
+        document.documentElement.dataset.theme === id &&
+        document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+      await page.evaluate(async () => {
+        document.querySelector(".search-filter code").getBoundingClientRect()
+        await document.fonts.ready
+      })
+      result.push({ id, mode, body: await family(".search-tips p"), mono: await family(".search-filter code") })
+    }
+  }
+  await page.evaluate(() => {
+    const key = "snug.theme"
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }))
+  })
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "meridian" &&
+    document.querySelector('meta[name="color-scheme"]').content === "dark")
+  await session.detach()
+  return result
+}
+
 async function measureSearch() {
   const cutoff = "after:2001-01-02 before:" + new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
   await page.keyboard.press("Control+f")
@@ -1130,6 +1168,7 @@ async function measureSearch() {
   })
   const initial = await snapshot()
   initial.controls = await measureControls(panel.locator(".search-place, .search-switch kbd"))
+  const fonts = await measureFonts()
   initial.dividers = await measureDividers(panel, { "search-head": ".search-head", "search-scope": ".search-scope", "search-keys": ".search-keys" })
   const shadow = await panel.locator(".search-head").evaluate((el) => getComputedStyle(el).boxShadow)
   const focus = /0px -(\d+)px 0px 0px inset$/.exec(shadow)
@@ -1172,7 +1211,7 @@ async function measureSearch() {
   await input.press("Tab")
   await input.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { cutoff, initial, mentions, empty, global, hits, local, failure }
+  return { cutoff, initial, mentions, empty, global, hits, local, failure, fonts }
 }
 
 async function measurePeople(selector) {

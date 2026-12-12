@@ -2,11 +2,6 @@ use super::*;
 use blabbrr_core::{ComposerBody, ReplyBar};
 
 fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
-    let spacing = if cfg!(target_os = "macos") {
-        -0.016 * rem
-    } else {
-        -0.04 * rem
-    };
     let mut choices = row()
         .key("quote-options")
         .role("radiogroup")
@@ -15,9 +10,10 @@ fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
     for (i, choice) in bar.choices.iter().enumerate() {
         let mode = choice.mode;
         let selected = s.quote == mode;
-        let left = if i == 0 { 0.375 * rem } else { 0. };
+        let border = if i == 0 { 1. } else { 0. };
+        let left = if i == 0 { radius_md(rem) } else { 0. };
         let right = if i + 1 == bar.choices.len() {
-            0.375 * rem
+            radius_md(rem)
         } else {
             0.
         };
@@ -32,10 +28,11 @@ fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
                 .checked(selected)
                 .cursor(Cursor::Pointer)
                 .h_full()
-                .px(0.75 * rem + 1.)
+                .pl(0.75 * rem + border)
+                .pr(0.75 * rem + 1.)
                 .center()
                 .corners([left, right, right, left])
-                .border(1., edge())
+                .border_sides([1., 1., 1., border], edge())
                 .fill(if selected { selection() } else { bg() })
                 .hover(hover())
                 .child(
@@ -49,7 +46,7 @@ fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
                             foreground()
                         },
                     )
-                    .font(TextStyle::new(0.875 * rem, 500.).tracking(spacing)),
+                    .font(TextStyle::new(0.875 * rem, 500.)),
                 )
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.set_quote(mode, tx)),
         );
