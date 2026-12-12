@@ -50,6 +50,8 @@ async function measureComposer() {
   const views = []
   for (const width of [1280, 604, 603, 390]) {
     await page.setViewportSize({ width, height: 800 })
+    const shell = width === 1280 ? ".app[data-wide][data-people]" : ".panes"
+    await page.locator(shell + " .reply-bar-plan code").waitFor({ timeout: 4000 })
     views.push(await snapshot())
   }
   const modes = []
