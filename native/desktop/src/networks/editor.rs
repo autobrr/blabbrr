@@ -135,11 +135,7 @@ impl Window {
             .pt(0.75 * rem + 1.)
             .pb(0.75 * rem)
             .gap(0.6 * rem)
-            .child(
-                el().h(1.)
-                    .fill(edge())
-                    .pin(Some(0.), Some(0.), Some(0.), None),
-            );
+            .border_sides(TOP_DIVIDER, edge());
         if !self.form.error.is_empty() {
             footer = footer.child(feedback(&format!("{prefix}-error"), &self.form.error, rem));
         }

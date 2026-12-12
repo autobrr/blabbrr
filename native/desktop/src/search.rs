@@ -182,7 +182,7 @@ impl Window {
                     .label("Close search")
                     .size(layout::ICONBUTTON * rem, layout::ICONBUTTON * rem),
             )
-            .child(rule(blue(), 2.));
+            .border_sides([0., 0., 2., 0.], blue());
         let controls = self.search_scope(&panel, inside);
         let content = match &panel.body {
             SearchBody::Tips { text } => self.search_tips(text, inside),
@@ -345,13 +345,11 @@ impl Window {
             }
             scope = scope.child(chips);
         }
-        scope.child(
-            if self.form.busy.is_some() || self.form.deferred.is_some() {
-                rule(blue(), 2.)
-            } else {
-                rule(edge(), 1.)
-            },
-        )
+        if self.form.busy.is_some() || self.form.deferred.is_some() {
+            scope.border_sides([0., 0., 2., 0.], blue())
+        } else {
+            scope.border_sides(BOTTOM_DIVIDER, edge())
+        }
     }
 
     fn search_tips(&self, text: &str, width: f32) -> El {
@@ -539,10 +537,4 @@ impl Window {
             )
             .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx))
     }
-}
-
-fn rule(color: Color, height: f32) -> El {
-    el().h(height)
-        .fill(color)
-        .pin(None, Some(0.), Some(0.), Some(0.))
 }

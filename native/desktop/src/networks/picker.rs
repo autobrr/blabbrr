@@ -88,11 +88,7 @@ impl Window {
             .w_full()
             .padding(0.5 * rem)
             .pt(0.5 * rem + 1.)
-            .child(
-                el().h(1.)
-                    .fill(edge())
-                    .pin(Some(0.), Some(0.), Some(0.), None),
-            )
+            .border_sides(TOP_DIVIDER, edge())
             .child(
                 shortcut(
                     "custom",

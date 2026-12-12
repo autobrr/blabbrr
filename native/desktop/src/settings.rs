@@ -64,11 +64,7 @@ impl Window {
                     .truncate(),
             )
             .child(chrome::close().size(2.25 * rem, 2.25 * rem))
-            .child(
-                el().h(1.)
-                    .fill(edge())
-                    .pin(None, Some(0.), Some(0.), Some(0.)),
-            );
+            .border_sides(BOTTOM_DIVIDER, edge());
         let mut page = row().w_full().grow(1.).min_h(0.);
         if panel.view != SettingsView::Section {
             page = page.child(self.settings_menu(&panel));
@@ -455,12 +451,7 @@ fn setting_group(i: usize, name: &str, rem: f32) -> El {
         .padding(rem)
         .gap(0.75 * rem);
     if i > 0 {
-        group = group.pt(rem + 1.).child(el().h(1.).fill(edge()).pin(
-            Some(0.),
-            Some(0.),
-            None,
-            Some(0.),
-        ));
+        group = group.pt(rem + 1.).border_sides(TOP_DIVIDER, edge());
     }
     group.child(
         body_text(name, rem, 700., foreground())

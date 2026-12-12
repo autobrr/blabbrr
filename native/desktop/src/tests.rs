@@ -270,6 +270,30 @@ fn compare_radios(elements: &[rune::ElementInfo], key: &str, label: &Value, sele
     assert_eq!(json!(active), json!([selected]), "selection in {key}");
 }
 
+fn compare_dividers(rt: &Runtime<Window>, web: &Value) {
+    let elements = rt.elements();
+    for (key, sides) in web["dividers"].as_object().unwrap() {
+        let panel = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_ref() == Some(key))
+            .unwrap();
+        let expected: [f32; 4] = serde_json::from_value(sides.clone()).unwrap();
+        assert!(panel.border_color.is_some(), "missing border on {key}");
+        assert!(
+            rt.instances().iter().any(|paint| {
+                paint.uv == expected
+                    && paint
+                        .rect
+                        .iter()
+                        .zip(panel.rect)
+                        .all(|(a, b)| (a - b).abs() <= 1.)
+            }),
+            "expected {key} at {:?} to paint {expected:?}",
+            panel.rect
+        );
+    }
+}
+
 fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &Value, width: f32) {
     let active = rt.state.chat.active.map(|id| format!("room-{id}"));
     for (key, expected) in boxes.as_object().unwrap() {
@@ -1578,6 +1602,9 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                 wait_for_editor(rt);
             }
             compare_settings(rt, &view[name], width);
+            if title == "Chat" {
+                compare_dividers(rt, &view[name]);
+            }
             if title == "Notifications" {
                 let alerts = &view[name]["alerts"];
                 let elements = rt.elements();
@@ -1771,6 +1798,13 @@ fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
         assert_eq!(ids(rt, "theme-"), web["ids"]);
         let selected = find(&format!("theme-{}", string(&web["chosen"])));
         assert!(selected.item_selected);
+        let [_, top, _, height] = find("drawer").rect;
+        let [_, y, _, row] = selected.rect;
+        assert!(
+            y >= top && y + row <= top + height + 0.01,
+            "{width}px: saved theme is offscreen"
+        );
+        compare_dividers(rt, web);
         assert!(elements.iter().any(|e|e.path.starts_with(&selected.path)&&e.label.as_deref()==Some("In use")));
         let footer = find("appearance-footer");
         let keys: Vec<_> = elements
@@ -1941,6 +1975,7 @@ fn compare_jump(rt: &Runtime<Window>, web: &Value) {
 
 fn inspect_jump(rt: &mut Runtime<Window>, web: &Value) {
     compare_jump(rt, &web["initial"]);
+    compare_dividers(rt, &web["initial"]);
     click(rt, "filter");
     rt.key(Key::Text("tracker".into()).into());
     rt.frame(0.016);
@@ -2101,6 +2136,7 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     rt.key(Key::Command('f').into());
     ready(rt);
     compare_search(rt, &web["initial"]);
+    compare_dividers(rt, &web["initial"]);
     rt.key(Key::Tab.into());
     rt.frame(0.016);
     rt.key(Key::Text(cutoff.into()).into());
@@ -2606,6 +2642,50 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
     wait_for(rt, |s| !s.chat.loading && !s.chat.has_newer && !s.away);
 }
 
+fn sweep_message_actions(rt: &mut Runtime<Window>) {
+    let owners = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.opacity > 0.)
+            .filter_map(|e| e.key?.strip_prefix("message-actions-")?.parse::<u64>().ok())
+            .collect::<Vec<_>>()
+    };
+    let top = rt.state.timeline_top;
+    let bottom = top + rt.state.timeline_height;
+    let points: Vec<_> = rt
+        .state
+        .chat
+        .lines
+        .iter()
+        .filter_map(|m| {
+            let (x, y) = rt.find(&format!("body-{}", m.id))?;
+            (y > top && y < bottom && rt.find(&format!("message-actions-{}", m.id)).is_some())
+                .then_some((x, y))
+        })
+        .take(6)
+        .collect();
+    let mut visited = std::collections::HashSet::new();
+    for (x, y) in points {
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let visible = owners(rt);
+        assert!(visible.len() <= 1, "multiple action bars: {visible:?}");
+        if let [id] = visible.as_slice() {
+            assert!(
+                rt.contains(&format!("line-{id}-false"), x, y),
+                "actions on the wrong message: {id}"
+            );
+            visited.insert(*id);
+        }
+    }
+    assert!(visited.len() >= 3);
+    let (x, y) = rt.find("composer").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    assert!(owners(rt).is_empty());
+}
+
 fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
     let send = |rt: &mut Runtime<Window>, text: &str| {
         let previous = rt.state.chat.lines.last().unwrap().id;
@@ -2715,6 +2795,14 @@ fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
         }
         assert_eq!(hint(rt), "Copy text");
     }
+    rt.key(Key::PageUp.into());
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.state.away);
+    sweep_message_actions(rt);
+    rt.update(|s, tx| s.latest(tx));
+    rt.frame(0.016);
     click(rt, &reply);
     wait_for(rt, |s| s.chat.flash == Some(original));
     if rt.find("jump").is_some() {

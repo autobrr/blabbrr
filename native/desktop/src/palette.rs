@@ -120,11 +120,7 @@ impl Window {
                     .h(2.25 * rem - 1.)
                     .py(0.),
             )
-            .child(
-                el().h(1.)
-                    .fill(edge())
-                    .pin(None, Some(0.), Some(0.), Some(0.)),
-            );
+            .border_sides(BOTTOM_DIVIDER, edge());
         let palette = self.jump_list(width);
         let selected = palette.selected(&self.form.jump_choice);
         let mut list = col().key("drawer-top").w_full().px(0.25 * rem);

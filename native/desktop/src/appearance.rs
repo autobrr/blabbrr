@@ -99,11 +99,7 @@ impl Window {
                     .w((layout::THEMEWIDTH * rem).min(width))
                     .h(height)
                     .pl(1.)
-                    .child(
-                        el().w(1.)
-                            .fill(edge())
-                            .pin(Some(0.), None, Some(0.), Some(0.)),
-                    ),
+                    .border_sides([0., 0., 0., 1.], edge()),
             )
         } else {
             (
@@ -112,11 +108,7 @@ impl Window {
                     .w(width)
                     .h(layout::THEMEHEIGHT * height / 100.)
                     .pt(1.)
-                    .child(
-                        el().h(1.)
-                            .fill(edge())
-                            .pin(Some(0.), Some(0.), None, Some(0.)),
-                    ),
+                    .border_sides(TOP_DIVIDER, edge()),
             )
         };
         let header = col()
@@ -142,7 +134,7 @@ impl Window {
             .child(modes(panel, rem))
             .child(el().h(0.75 * rem))
             .child(details(panel, rem))
-            .child(rule());
+            .border_sides(BOTTOM_DIVIDER, edge());
         let search = group()
             .key("appearance-search")
             .h(2.25 * rem)
@@ -161,7 +153,7 @@ impl Window {
                     .h(2.25 * rem - 1.)
                     .py(0.),
             )
-            .child(rule());
+            .border_sides(BOTTOM_DIVIDER, edge());
         let mut list = col().w_full().padding(0.25 * rem);
         if self.form.picker.matches.is_empty() {
             list = list.child(row().center().w_full().py(1.5 * rem).child(
@@ -204,12 +196,6 @@ fn entry(id: &str) -> &'static Value {
         .iter()
         .find(|t| t["id"] == id)
         .expect("shared theme")
-}
-
-fn rule() -> El {
-    el().h(1.)
-        .fill(edge())
-        .pin(None, Some(0.), Some(0.), Some(0.))
 }
 
 fn modes(panel: &Appearance, rem: f32) -> El {

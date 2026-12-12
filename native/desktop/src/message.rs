@@ -71,13 +71,7 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
             None,
         )
         .group_opacity(0., 1.)
-        .group_motion(
-            fade,
-            Anim {
-                delay: layout::ACTIONHOLDMS / 1000.,
-                ..fade.into()
-            },
-        )
+        .group_motion(fade, Anim::INSTANT)
         .padding(3.)
         .gap(1.)
         .border(1., edge())

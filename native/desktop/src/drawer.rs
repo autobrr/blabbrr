@@ -1,5 +1,8 @@
 use super::*;
 
+pub const TOP_DIVIDER: [f32; 4] = [1., 0., 0., 0.];
+pub const BOTTOM_DIVIDER: [f32; 4] = [0., 0., 1., 0.];
+
 #[derive(Default, PartialEq, Clone, Copy, Debug)]
 pub enum Screen {
     #[default]
@@ -270,7 +273,9 @@ impl Window {
             self.form.section = Some(layout::Section::Networks);
         }
         tx.instant();
-        tx.scroll_to_instant("drawer", 0., 0.);
+        if screen != Screen::Themes {
+            tx.scroll_to_instant("drawer", 0., 0.);
+        }
         match screen {
             Screen::None => {
                 if let Screen::Remove(id) = previous
@@ -492,11 +497,7 @@ pub fn key_hints(key: &str, hints: &[(&[&str], &str)], rem: f32, height: f32) ->
         .h(height + 1.)
         .px(rem)
         .pt(1.)
-        .child(
-            el().h(1.)
-                .fill(edge())
-                .pin(Some(0.), Some(0.), None, Some(0.)),
-        );
+        .border_sides(TOP_DIVIDER, edge());
     for &(keys, meaning) in hints {
         for key in keys {
             footer = footer.child(keycap(key, rem));

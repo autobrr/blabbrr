@@ -16,6 +16,31 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function sweepMessageActions() {
+  const rows = page.locator(".timeline article.row:has(> .row-actions)")
+  const points = await rows.evaluateAll((rows) => {
+    const log = document.querySelector(".timeline .scroller").getBoundingClientRect()
+    return rows.flatMap((row) => {
+      const rect = row.getBoundingClientRect()
+      if (rect.top < log.top || rect.bottom > log.bottom) return []
+      return [{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }]
+    }).slice(0, 6)
+  })
+  const visited = new Set()
+  for (const { x, y } of points) {
+    await page.mouse.move(x, y)
+    const { hovered, visible } = await rows.evaluateAll((rows) => ({
+      hovered: rows.filter((row) => row.matches(":hover")).map((row) => row.dataset.row),
+      visible: rows.filter((row) => row.querySelector(".row-actions").getClientRects().length).map((row) => row.dataset.row),
+    }))
+    assert.deepEqual(visible, hovered, "Only the hovered message should show actions")
+    if (hovered.length) visited.add(hovered[0])
+  }
+  assert(visited.size >= 3)
+  await page.locator(".composer textarea").hover()
+  assert.equal(await page.locator(".timeline .row-actions:visible").count(), 0)
+}
+
 async function measureMessageActions() {
   const field = page.locator(".composer textarea")
   await field.fill("A short original")
@@ -68,11 +93,15 @@ async function measureMessageActions() {
   const copied = await page.evaluate(() => window.copiedMessage)
   assert.ok(copied.includes("A short original"))
   assert.ok(copied.endsWith("Checking message actions"))
-  await mine.locator('button[title="Copy text"]').waitFor({ timeout: 3000 })
+  await field.hover()
+  assert.equal(await copy.isVisible(), false)
+  await mine.locator('button[title="Copy text"]').waitFor({ state: "attached", timeout: 3000 })
+  await mine.hover()
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("denied") } })
   await copy.click()
   assert.equal(await copy.getAttribute("title"), "Copy text")
   await page.evaluate(() => { delete navigator.clipboard })
+  await sweepMessageActions()
   await mine.locator("button.reply-context").click()
   await page.waitForSelector(`[data-flash][data-row="${await target.getAttribute("data-row")}"]`, { timeout: 3000 })
   if (await page.locator(".pill-bottom").isVisible()) await page.locator(".pill-bottom").click()
@@ -648,6 +677,15 @@ async function measureRemoval(panel) {
   return states
 }
 
+async function measureDividers(panel, selectors) {
+  return panel.evaluate((node, selectors) => Object.fromEntries(Object.entries(selectors).map(([key, selector]) => {
+    const style = getComputedStyle(selector ? node.querySelector(selector) : node)
+    const sides = ["Top", "Right", "Bottom", "Left"].map((side) => Number.parseFloat(style["border" + side + "Width"]))
+    if (!sides.some(Boolean)) throw new Error("Missing divider on " + key)
+    return [key, sides]
+  })), selectors)
+}
+
 async function measureSettings(width) {
   await page.setViewportSize({ width, height: 800 })
   await page.keyboard.press("Control+,")
@@ -744,6 +782,9 @@ async function measureSettings(width) {
   }
   if (!initial.controls.length) await section("chat")
   const chat = initial.controls.length ? initial : await read()
+  chat.dividers = await measureDividers(panel, {
+    "settings-header": ".sheet-head", "setting-1": ".setting + .setting",
+  })
   const examples = []
   if (width === 1280) {
     const toggles = panel.locator(".setting").first().locator("[data-slot=toggle-group-item]")
@@ -876,6 +917,16 @@ async function measureAppearance(width) {
     }
   })
   assert.equal(measured.chosen, before)
+  const chosen = panel.locator('[cmdk-item]:has([aria-label="In use"])')
+  assert(await chosen.evaluate((row) => {
+    const list = row.closest("[cmdk-list]").getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    return rect.top >= list.top && rect.bottom <= list.bottom
+  }), "The saved theme must be visible on open")
+  measured.dividers = await measureDividers(panel, {
+    "panel-frame": null, "appearance-header": "[data-slot=sheet-header]",
+    "appearance-search": "[data-slot=command-input-wrapper]", "appearance-footer": "p:has(kbd)",
+  })
   await field.fill("zzzxxyy")
   measured.empty = await panel.locator("[cmdk-empty]").textContent()
   await field.fill("ka")
@@ -926,6 +977,7 @@ async function measureJump(panel) {
     }
   })
   const initial = await snapshot()
+  initial.dividers = await measureDividers(panel, { "jump-head": "[data-slot=command-input-wrapper]" })
   const otherRooms = await page.locator(".app > .sidebar .room:not([aria-current=page]) .room-name").allTextContents()
   for (const name of otherRooms) assert(initial.rooms.includes(name))
   assert(!initial.rooms.includes(await page.locator(".stage-title h1").textContent()))
@@ -1039,6 +1091,10 @@ async function measureSearch() {
     }
   })
   const initial = await snapshot()
+  initial.dividers = await measureDividers(panel, { "search-scope": ".search-scope", "search-keys": ".search-keys" })
+  const shadow = await panel.locator(".search-head").evaluate((el) => getComputedStyle(el).boxShadow)
+  assert.match(shadow, /0px -2px 0px 0px inset/)
+  initial.dividers["search-head"] = [0, 0, 2, 0]
   await input.press("Tab")
   await input.fill(cutoff)
   await panel.locator(".search-chips .chip").nth(1).waitFor()

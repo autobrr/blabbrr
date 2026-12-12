@@ -458,11 +458,7 @@ impl Window {
                         .truncate(),
                 )
                 .child(chrome::close().size(2.25 * rem, 2.25 * rem))
-                .child(
-                    el().h(1.)
-                        .fill(edge())
-                        .pin(Some(0.), None, Some(0.), Some(0.)),
-                ),
+                .border_sides(BOTTOM_DIVIDER, edge()),
         )
     }
 }
