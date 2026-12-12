@@ -576,9 +576,13 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert!(rt.state.chat.lines.is_empty());
     assert!(rt.state.drafts.is_empty());
     click(rt, "password");
-    rt.key(Key::Text(env::var("BLABBRR_DEMO_PASSWORD").unwrap()).into());
+    let password = env::var("BLABBRR_DEMO_PASSWORD").unwrap();
+    rt.paste(password.clone());
     rt.frame(0.016);
-    click(rt, "login");
+    assert!(rt.state.form.get("password") == password);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert!(rt.state.connected, "Return must submit the sign-in form");
     wait_for(rt, |s| {
         s.chat.link == Link::Live && !s.chat.lines.is_empty()
     });

@@ -118,6 +118,7 @@ impl Form {
             self.fields.get(key).unwrap_or(&empty),
             TextStyle::new(14., 400.),
         )
+        .single_line()
         .key(key.to_owned())
         .label(title.to_owned())
         .placeholder(title.to_owned(), dim())
