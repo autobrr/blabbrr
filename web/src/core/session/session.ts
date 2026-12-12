@@ -122,7 +122,7 @@ export type Session = {
   readonly send: (buffer: BufferId, draft: Draft) => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
-  readonly discard: (buffer: BufferId, tag: string) => void
+  readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
   readonly markRead: (buffer: BufferId) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
@@ -553,6 +553,9 @@ export function createSession(options: SessionOptions): Session {
     stream ??= options.openStream({ onEvent, onStatus })
   }
 
+  const failedSend = (buffer: BufferId, tag: string) =>
+    state.timelines.get(buffer)?.pending.some((line) => line.tag === tag && line.status === "failed") === true
+
   const transmit = (buffer: BufferId, tag: string, attempt: number) => {
     const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
     if (pending === undefined) {
@@ -708,14 +711,12 @@ export function createSession(options: SessionOptions): Session {
       }
     },
     resend(buffer, tag) {
-      resends.get(tag)?.cancel()
-      resends.delete(tag)
-      transmit(buffer, tag, 1)
+      if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
     },
     discard(buffer, tag) {
-      resends.get(tag)?.cancel()
-      resends.delete(tag)
+      if (!failedSend(buffer, tag)) return false
       dispatch(buffer, { type: "discard", tag })
+      return true
     },
     attend(next) {
       attending = next

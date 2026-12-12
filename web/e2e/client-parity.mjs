@@ -14,6 +14,55 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measurePending() {
+  const input = page.locator(".composer textarea")
+  const bar = page.locator(".reply-bar")
+  await input.fill("/me")
+  await input.press("Alt+ArrowUp")
+  await bar.getByRole("radio", { name: "Name only" }).click()
+  const answer = await bar.locator(".reply-bar-target").textContent()
+  await page.locator(".composer .send").click()
+  const failed = page.locator(".row[data-pending=failed]")
+  await failed.waitFor({ timeout: 4000 })
+  const views = []
+  for (const width of [1440, 1280, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    const shell = width >= 1280 ? ".app[data-wide][data-people]" : ".panes"
+    await page.locator(shell + " [data-pending=failed]").waitFor({ timeout: 4000 })
+    await failed.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    views.push(await failed.evaluate((row) => {
+      const boxes = {}
+      const box = (key, node) => {
+        const { x, y, width, height } = node.getBoundingClientRect()
+        boxes[key] = [x, y, width, height]
+        return node.textContent
+      }
+      box("pending-body", row.querySelector(".body"))
+      box("pending-reply", row.querySelector(".reply-context"))
+      box("pending-text", row.querySelector(".text"))
+      const note = box("pending-note", row.querySelector(".pending-note span"))
+      const actions = Array.from(row.querySelectorAll(".pending-note button"), (node, index) => box("pending-action-" + index, node))
+      return { width: innerWidth, boxes, note, actions, nick: row.querySelector(".nick").textContent }
+    }))
+  }
+  const row = await failed.getAttribute("data-row")
+  const retry = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/messages"))
+  await failed.getByRole("button", { name: "Try again" }).click()
+  assert.equal((await retry).ok(), false)
+  await failed.waitFor()
+  assert.equal(await failed.getAttribute("data-row"), row)
+  await failed.getByRole("button", { name: "Edit" }).click()
+  assert.equal(await input.inputValue(), "/me")
+  assert.equal(await bar.locator(".reply-bar-target").textContent(), answer)
+  assert.equal(await bar.getByRole("radio", { name: "Name only" }).getAttribute("aria-checked"), "true")
+  await input.press("Enter")
+  await failed.getByRole("button", { name: "Discard" }).click()
+  await failed.waitFor({ state: "hidden" })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator(".app[data-wide][data-people] .composer").waitFor()
+  return views
+}
+
 async function measureComposer() {
   const field = page.locator(".composer textarea")
   const bar = page.locator(".reply-bar")
@@ -869,6 +918,7 @@ try {
   await page.click(".room:has-text('#lounge')")
   await member.waitFor()
   const compose = await measureComposer()
+  const pending = await measurePending()
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
@@ -1092,7 +1142,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ compose, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
+  console.log(JSON.stringify({ compose, pending, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }

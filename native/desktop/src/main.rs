@@ -20,6 +20,7 @@ mod menus;
 mod moderation;
 mod networks;
 mod palette;
+mod pending;
 mod rooms;
 mod search;
 mod settings;
@@ -319,39 +320,82 @@ fn nick_color(nick: &str) -> Color {
     )
 }
 
+struct TranscriptLine {
+    compact: bool,
+    lead: bool,
+    rem: f32,
+    size: f32,
+    gap: f32,
+}
+
+impl TranscriptLine {
+    fn new(s: &Window, compact: bool, lead: bool) -> Self {
+        let rem = s.rem();
+        let size = if compact { rem } else { s.text_size() };
+        let gap = if compact {
+            layout::COMPACTGAP
+        } else {
+            layout::GAP
+        } * rem;
+        Self {
+            compact,
+            lead,
+            rem,
+            size,
+            gap,
+        }
+    }
+
+    fn render(&self, ts: i64, author: El, body: El) -> El {
+        let Self {
+            compact,
+            lead,
+            rem,
+            gap,
+            ..
+        } = *self;
+        let when = DateTime::from_timestamp_millis(ts)
+            .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
+            .unwrap_or_default();
+        let time = label(when, 0.75 * rem, 400., dim()).pt(2.);
+        let entry = row()
+            .w_full()
+            .pl(layout::GUTTER * rem)
+            .pr(layout::GUTTER * rem + gap)
+            .pt(if !lead {
+                1.
+            } else if compact {
+                10.
+            } else {
+                4.
+            })
+            .pb(1.)
+            .gap(gap);
+        if compact {
+            let mut block = col().key("compact-line").grow(1.).min_w(0.);
+            if lead {
+                block = block.child(row().gap(gap).child(author).child(time));
+            }
+            entry.child(block.child(body.w_full()))
+        } else {
+            let time = if lead {
+                time
+            } else {
+                time.group_opacity(0., 1.)
+            };
+            entry
+                .child(time.w(layout::TIME * rem))
+                .child(author.w(layout::NICK * rem).justify_end())
+                .child(body.grow(1.))
+        }
+    }
+}
+
 fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El {
     let id = m.id;
-    let when = DateTime::from_timestamp_millis(m.ts)
-        .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
-        .unwrap_or_default();
-    let rem = s.rem();
-    let size = if compact { rem } else { s.text_size() };
-    let gap = if compact {
-        layout::COMPACTGAP
-    } else {
-        layout::GAP
-    } * rem;
-    let mut entry = row()
-        .key(format!("line-{id}-{compact}"))
-        .w_full()
-        .pl(layout::GUTTER * rem)
-        .pr(layout::GUTTER * rem + gap)
-        .hover_group()
-        .pt(if !item.lead {
-            1.
-        } else if compact {
-            10.
-        } else {
-            4.
-        })
-        .pb(1.)
-        .gap(gap)
-        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
-        .hover(hover());
-    if m.highlight || s.chat.flash == Some(id) {
-        entry = entry.fill(tint());
-    }
-    let time = label(when, 0.75 * rem, 400., dim()).pt(2.);
+    let layout = TranscriptLine::new(s, compact, item.lead);
+    let size = layout.size;
+    let rem = layout.rem;
     let mut author = row().min_w(0.);
     if item.lead && m.kind != "action" {
         author = author.child(
@@ -384,23 +428,15 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .message_text(m, item, size)
         .key(format!("body-{id}"))
         .min_w(0.);
-    entry = if compact {
-        let mut block = col().grow(1.).min_w(0.);
-        if item.lead {
-            block = block.child(row().gap(gap).child(author).child(time));
-        }
-        entry.child(block.child(body.w_full()))
-    } else {
-        let time = if item.lead {
-            time
-        } else {
-            time.group_opacity(0., 1.)
-        };
-        entry
-            .child(time.w(layout::TIME * rem))
-            .child(author.w(layout::NICK * rem).justify_end())
-            .child(body.grow(1.))
-    };
+    let mut entry = layout
+        .render(m.ts, author, body)
+        .key(format!("line-{id}-{compact}"))
+        .hover_group()
+        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
+        .hover(hover());
+    if m.highlight || s.chat.flash == Some(id) {
+        entry = entry.fill(tint());
+    }
     let original = m.text.clone();
     entry.child(
         row()
@@ -428,14 +464,24 @@ fn timeline(s: &Window, compact: bool) -> El {
     let rows = col()
         .key("messages")
         .w_full()
-        .py(8.0)
+        .pt(12.)
+        .pb(10.)
         .selection_group(true)
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            s.chat.rows.len(),
+            s.chat.rows.len() + s.chat.pending.len(),
             30.0,
-            |s: &Window, i| format!("msg-{}", s.chat.lines[s.chat.rows[i].first].id).into(),
-            move |s: &Window, i| s.render_row(i, compact),
+            |s: &Window, i| match s.chat.rows.get(i) {
+                Some(row) => format!("msg-{}", s.chat.lines[row.first].id).into(),
+                None => format!("pending-{}", s.chat.pending[i - s.chat.rows.len()].tag).into(),
+            },
+            move |s: &Window, i| {
+                if i < s.chat.rows.len() {
+                    s.render_row(i, compact)
+                } else {
+                    pending::view(s, &s.chat.pending[i - s.chat.rows.len()], compact)
+                }
+            },
         )
         .virtual_rows_version((s.version + s.chat.row_version()) * 2 + u64::from(compact))
         .virtual_rows_append_only()

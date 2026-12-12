@@ -140,16 +140,49 @@ pub enum Link {
     Reconnecting,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct Pending {
+    pub ts: i64,
+    pub nick: String,
     pub text: String,
-    pub status: String,
     pub tag: String,
     pub quote: QuoteMode,
     pub reply: Option<PendingReply>,
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub delivery: Delivery,
 }
-#[derive(Deserialize, serde::Serialize, Debug, Clone)]
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Delivery {
+    Sending {
+        note: String,
+    },
+    Waiting {
+        note: String,
+    },
+    Sent,
+    Failed {
+        note: String,
+        actions: Vec<PendingAction>,
+    },
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct PendingAction {
+    pub command: PendingCommand,
+    pub label: String,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PendingCommand {
+    Retry,
+    Edit,
+    Discard,
+}
+
+#[derive(Deserialize, serde::Serialize, Debug, Clone, PartialEq)]
 pub struct PendingReply {
     pub to: u64,
     pub nick: String,
@@ -480,6 +513,9 @@ impl Chat {
         if let Some(view) = update.view {
             if self.active != view.active {
                 self.target = None;
+            }
+            if self.pending != view.pending {
+                self.row_version += 1;
             }
             self.view = view;
         }

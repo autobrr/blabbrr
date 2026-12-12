@@ -168,10 +168,13 @@ fn pending_sends_belong_to_their_room_and_settle_independently() {
     let mut chat = connected();
     chat.http("/messages?");
     assert!(chat.send("first"));
+    let first = chat.http("/messages");
     assert!(chat.send("second"));
+    let _second = chat.http("/messages");
     assert_eq!(chat.pending.len(), 2);
     let tag = chat.pending[1].tag.clone();
     chat.open(1);
+    chat.http("/messages?");
     assert!(chat.pending.is_empty());
     let mut echo = line(7);
     echo["clientTag"] = json!(tag);
@@ -179,13 +182,21 @@ fn pending_sends_belong_to_their_room_and_settle_independently() {
     chat.open(3);
     assert_eq!(chat.pending.len(), 1);
     assert_eq!(chat.pending[0].text, "first");
-    let first = chat.http("/messages");
     chat.input(json!({"op":"response","id":first,"status":400,"payload":{"error":"rejected"}}));
-    assert_eq!(chat.pending[0].status, "failed");
+    assert_eq!(chat.pending[0].nick, "fox");
+    assert!(
+        matches!(&chat.pending[0].delivery, Delivery::Failed {note,actions} if note=="Not sent: rejected" && actions.len()==3)
+    );
+    let version = chat.row_version();
     let tag = chat.pending[0].tag.clone();
     chat.retry(&tag);
     assert_eq!(chat.pending[0].tag, tag);
-    assert_eq!(chat.pending[0].status, "sending");
+    assert!(chat.row_version() > version);
+    assert!(matches!(chat.pending[0].delivery, Delivery::Sending { .. }));
+    chat.discard(&tag);
+    assert_eq!(chat.pending.len(), 1);
+    let retry = chat.http("/messages");
+    chat.input(json!({"op":"response","id":retry,"status":400,"payload":{"error":"rejected"}}));
     chat.discard(&tag);
     assert!(chat.pending.is_empty());
 }

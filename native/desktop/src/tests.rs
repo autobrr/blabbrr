@@ -2171,6 +2171,99 @@ fn inspect_composer(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
 }
 
+fn inspect_pending(rt: &mut Runtime<Window>, web: &Value) {
+    use blabbrr_core::Delivery;
+    let failed = |s: &Window| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, Delivery::Failed { .. }))
+    };
+    click(rt, "composer");
+    rt.key(Key::Text("/me".into()).into());
+    rt.key(KeyEvent {
+        key: Key::Up,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    wait_for(rt, |s| s.reply.is_some() && s.plan_id.is_none());
+    click(rt, "quote-option-2");
+    let target = rt.state.reply.clone();
+    click(rt, "send");
+    wait_for(rt, failed);
+    let tag = rt.state.chat.pending[0].tag.clone();
+    assert_eq!(rt.state.chat.pending[0].reply, target);
+    for view in items(web) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{width}: missing {key}"))
+        };
+        let mut boxes = json!({});
+        for (key, b) in view["boxes"].as_object().unwrap() {
+            boxes[format!("{key}-{tag}")] = b.clone();
+        }
+        compare_boxes(rt, &elements, &boxes, width);
+        assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
+        assert_eq!(
+            find(&format!("pending-nick-{tag}")).text.as_deref(),
+            view["nick"].as_str()
+        );
+        let note = find(&format!("pending-note-{tag}"));
+        assert_eq!(note.role, "alert");
+        assert_eq!(note.text.as_deref(), view["note"].as_str());
+        for (i, action) in items(&view["actions"]).iter().enumerate() {
+            let button = find(&format!("pending-action-{i}-{tag}"));
+            assert_eq!(button.role, "button");
+            assert_eq!(button.text.as_deref(), action.as_str());
+        }
+    }
+    rt.key(Key::PageUp.into());
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.state.away);
+    let key = format!("pending-note-{tag}");
+    assert!(
+        rt.find(&key)
+            .is_none_or(|(_, y)| y > rt.state.timeline_top + rt.state.timeline_height)
+    );
+    click(rt, "jump");
+    wait_until(rt, |rt| rt.scroll_at_bottom("timeline") == Some(true));
+    rt.click(&format!("pending-action-0-{tag}"));
+    assert!(matches!(
+        rt.state.chat.pending[0].delivery,
+        Delivery::Sending { .. }
+    ));
+    wait_for(rt, failed);
+    assert_eq!(rt.state.chat.pending[0].tag, tag);
+    click(rt, &format!("pending-action-1-{tag}"));
+    wait_for(rt, |s| s.plan_id.is_none());
+    assert!(rt.state.chat.pending.is_empty());
+    assert_eq!(rt.state.reply, target);
+    assert_eq!(rt.state.quote, QuoteMode::Never);
+    assert_eq!(rt.state.draft.text, "/me");
+    click(rt, "send");
+    wait_for(rt, failed);
+    let tag = rt.state.chat.pending[0].tag.clone();
+    click(rt, &format!("pending-action-2-{tag}"));
+    assert!(rt.state.chat.pending.is_empty());
+    assert!(rt.state.draft.text.is_empty());
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -2182,6 +2275,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
     inspect_composer(rt, &web["compose"]);
+    inspect_pending(rt, &web["pending"]);
     inspect_settings(rt, &web["settingsViews"]);
     inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);

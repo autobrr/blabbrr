@@ -256,6 +256,33 @@ describe("session", () => {
     expect(built.session.getState().timelines.get(1)?.pending[0]?.status).toBe("sending")
   })
 
+  it("ignores stale retry and discard clicks while a send is active or waiting", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "hello", quote: "auto" })
+    const stale = (attempts: number) => {
+      built.session.resend(1, "tag-1")
+      expect(built.session.discard(1, "tag-1")).toBe(false)
+      expect(built.sends).toHaveLength(attempts)
+      expect(built.session.getState().timelines.get(1)?.pending).toHaveLength(1)
+    }
+    stale(1)
+    built.sends[0]?.reject(new ApiError("offline", "offline"))
+    await built.flush()
+    stale(1)
+    built.runTimers()
+    expect(built.sends).toHaveLength(2)
+    built.sends[1]?.reject(new ApiError("rejected", "refused", 400))
+    await built.flush()
+    built.session.resend(1, "tag-1")
+    stale(3)
+    expect(built.sends[2]?.body.clientTag).toBe("tag-1")
+    built.sends[2]?.reject(new ApiError("rejected", "refused", 400))
+    await built.flush()
+    expect(built.session.discard(1, "tag-1")).toBe(true)
+    expect(built.session.discard(1, "tag-1")).toBe(false)
+    expect(built.session.getState().timelines.get(1)?.pending).toHaveLength(0)
+  })
+
   it("gives up after a bounded number of attempts", async () => {
     const built = await started([])
     built.session.send(1, { text: "anyone", quote: "never" })

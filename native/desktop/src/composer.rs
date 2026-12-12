@@ -1,44 +1,7 @@
 use super::*;
 use blabbrr_core::{ComposerBody, ReplyBar};
 
-fn pending(s: &Window, mut footer: El) -> El {
-    for p in &s.chat.pending {
-        let status = match p.status.as_str() {
-            "failed" => p.error.as_deref().unwrap_or("Send unconfirmed"),
-            "waiting" => "Waiting to retry…",
-            "sent" => "Sent",
-            _ => "Sending…",
-        };
-        let mut pending = row()
-            .key(format!("pending-{}", p.tag))
-            .w_full()
-            .center_y()
-            .gap(10.)
-            .child(
-                label(format!("{status}  {}", p.text), 13., 450., dim())
-                    .grow(1.)
-                    .truncate(),
-            );
-        if p.status == "failed" || p.status == "waiting" {
-            let edit = p.clone();
-            let retry = p.tag.clone();
-            let discard = p.tag.clone();
-            pending = pending
-                .child(
-                    action(&format!("edit-{}", p.tag), "Edit")
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.edit_pending(&edit, tx)),
-                )
-                .child(
-                    action(&format!("retry-{}", p.tag), "Retry")
-                        .on_press(move |s: &mut Window| s.chat.retry(&retry)),
-                )
-                .child(
-                    action(&format!("discard-{}", p.tag), "Discard")
-                        .on_press(move |s: &mut Window| s.chat.discard(&discard)),
-                );
-        }
-        footer = footer.child(pending);
-    }
+fn jump_to_latest(s: &Window, mut footer: El) -> El {
     if s.away || s.chat.has_newer {
         let jump = if s.chat.unseen > 0 {
             format!("{} new · Jump to latest", s.chat.unseen)
@@ -295,7 +258,7 @@ pub(super) fn view(s: &Window, width: f32) -> El {
         .max_h(9. * rem)
         .grow(1.)
         .min_w(0.);
-    let mut body = pending(s, footer(s.composer_tools()));
+    let mut body = jump_to_latest(s, footer(s.composer_tools()));
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
         body = body.child(reply_bar(
             s,

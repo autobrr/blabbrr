@@ -158,6 +158,8 @@ impl Window {
         self.quote = p.quote;
         if let Some(reply) = &p.reply {
             self.restore_reply(reply.clone(), tx)
+        } else {
+            tx.focus("composer", false);
         }
         self.chat.dismiss();
     }

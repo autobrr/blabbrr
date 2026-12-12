@@ -175,9 +175,8 @@ function Chat() {
   )
   const edit = useCallback(
     (pending: Pending) => {
-      if (bufferId !== undefined) {
+      if (bufferId !== undefined && session.discard(bufferId, pending.tag)) {
         changeDraft(bufferId, { text: pending.text, quote: pending.quote, replyTo: pending.reply ?? null })
-        session.discard(bufferId, pending.tag)
       }
     },
     [bufferId, session],
