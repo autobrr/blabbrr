@@ -177,12 +177,17 @@ await phone.page.waitForFunction(() => document.querySelector(".panes")?.dataset
 await phone.page.locator(box).tap()
 await phone.page.keyboard.type("so @")
 await phone.page.locator(".mentions [role='option']").first().waitFor({ timeout: 5_000 })
-const fits = await phone.page.evaluate(() => {
-  const list = document.querySelector(".mentions").getBoundingClientRect()
-  const row = document.querySelector(".mentions [role='option']").getBoundingClientRect()
-  return { left: list.left, right: list.right, width: innerWidth, row: row.height }
+await phone.page.waitForFunction(() => document.querySelector(".mentions")?.getAnimations().length === 0, null, { timeout: 3_000 })
+const fits = await phone.page.locator(".mentions").evaluate((menu) => {
+  const list = menu.getBoundingClientRect()
+  const heights = Array.from(menu.querySelectorAll("[role='option']"), (row) => row.getBoundingClientRect().height)
+  return { left: list.left, right: list.right, width: innerWidth, heights }
 })
-check(fits.left >= 0 && fits.right <= fits.width && fits.row >= 44, "on a phone the list fits the screen with rows big enough to tap", JSON.stringify(fits))
+check(
+  fits.left >= 0 && fits.right <= fits.width && fits.heights.length > 0 && fits.heights.every((height) => height >= 44),
+  "on a phone the list fits the screen with rows big enough to tap",
+  JSON.stringify(fits),
+)
 const tapped = (await listed(phone.page)).options[1]
 await phone.page.locator(".mentions [role='option']").nth(1).tap()
 const after = await field(phone.page)
