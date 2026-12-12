@@ -29,7 +29,7 @@ import {
   previewException,
   previewsShown,
   rankMentions,
-  type Reach,
+  type ModerationDraft,
   recentSpeakers,
   replyTarget,
   shapeOf,
@@ -329,7 +329,7 @@ type QueryInput =
   | { kind: "previewOptions"; id: number; site: string }
   | { kind: "roomMute"; id: number }
   | { kind: "people"; filter: string }
-  | { kind: "moderation"; nick: string; reach: Reach }
+  | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
   | { kind: "soju"; networks: SojuNetwork[]; username: string; skipped: string[] }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
   | { kind: "parts"; fill: string[] }
@@ -375,9 +375,10 @@ function answer(request: QueryInput) {
   }
   if (!room) return null
   if (request.kind === "people" || request.kind === "moderation") {
-    if (roster?.room !== room.id) return request.kind === "people" ? { rows: [], summary: "", searchable: false, empty: "" } : []
+    if (request.kind === "moderation" && (request.room !== room.id || roster?.room !== room.id || room.closed)) return request.draft ? null : []
+    if (roster?.room !== room.id) return { rows: [], summary: "", searchable: false, empty: "" }
     const me = networks.find((n) => n.id === room.network)?.nick ?? ""
-    return request.kind === "people" ? groupPeople(roster.list, me, request.filter, room.name) : moderation(roster.list, me, request.nick, request.reach)
+    return request.kind === "people" ? groupPeople(roster.list, me, request.filter, room.name) : moderation(roster.list, me, room.name, request.nick, request.draft)
   }
   const speakers = recentSpeakers(timelines.get(room.id) ?? null)
   const members = roster?.room === room.id ? roster.list.members : undefined

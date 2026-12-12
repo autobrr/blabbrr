@@ -94,7 +94,9 @@ const themes = await Promise.all(catalog.themes.map(async (theme) => {
 }))
 await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(themes))
 
+const { memberIcons } = await import("../src/ui/members/icons.ts")
 const icons = {
+  ...Object.fromEntries(Object.entries(memberIcons).map(([name, icon]) => ["MEMBER_" + name.toUpperCase(), icon])),
   ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
@@ -110,4 +112,7 @@ const glyphs = Object.entries(icons).map(([name, Icon]) => {
 glyphs.push("pub fn palette_icon(glyph: blabbrr_core::PaletteGlyph) -> &'static Icon { match glyph {",
   ...paletteNames.map((name) => "blabbrr_core::PaletteGlyph::" + name + " => &JUMP_" + name.toUpperCase() + ","),
   "} }")
+glyphs.push("pub fn member_icon(kind: &str) -> &'static Icon { match kind {",
+  ...Object.keys(memberIcons).map((name) => '"' + name + '" => &MEMBER_' + name.toUpperCase() + ","),
+  '_ => &OPTIONS, } }')
 await writeFile(resolve(process.argv[2], "../icons.rs"), glyphs.join("\n"))

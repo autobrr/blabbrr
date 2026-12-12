@@ -18,14 +18,13 @@ impl Window {
     fn person(&mut self, room: u64, nick: &str, tx: &mut Tx) {
         self.show(Screen::Person(room), tx);
         self.form.set("nick", nick);
-        self.form.set("reach", "nick");
     }
     pub fn person_from_message(&mut self, id: u64, tx: &mut Tx) {
         if let Some(m) = self.chat.lines.iter().find(|m| m.id == id) {
             self.person(m.buffer, &m.nick.clone(), tx)
         }
     }
-    fn mention_member(&mut self, nick: &str, tx: &mut Tx) {
+    pub fn mention_member(&mut self, nick: &str, tx: &mut Tx) {
         if let Some(text) = self.chat.append_mention(&self.draft.text, nick) {
             self.reset_completion();
             self.draft.replace_text_recorded(text);
@@ -81,6 +80,7 @@ impl Window {
                 symbol,
                 role,
                 mine,
+                moderates,
             } => {
                 let mut item = line.gap(0.3 * rem).radius(0.375 * rem);
                 if !symbol.is_empty() {
@@ -103,13 +103,14 @@ impl Window {
                 }
                 let nick = nick.clone();
                 let target = nick.clone();
-                item.hover(hover())
+                let button = item
+                    .hover(hover())
                     .cursor(Cursor::Pointer)
                     .role("button")
                     .label(format!("Mention {nick}"))
                     .focusable(true)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.mention_member(&nick, tx))
-                    .on_secondary_press(move |s: &mut Window, _, tx| s.person(room, &target, tx))
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.mention_member(&nick, tx));
+                Self::member_actions(room, target, button, *moderates, rem, row.height)
             }
         }
     }
@@ -155,67 +156,14 @@ impl Window {
                     }
                 }),
             );
-        let moves = self.chat.moderation(&nick, f.get("reach"));
-        let by_nick = self.chat.moderation(&nick, "nick");
-        if !by_nick.is_empty() {
-            body = body
-                .child(heading("Moderation"))
-                .child(f.input("reason", "Reason", false));
-            if by_nick.iter().any(|v| !v.mask.is_empty()) {
-                let mut reach = group();
-                for option in ["nick", "host", "account"] {
-                    if !self
-                        .chat
-                        .moderation(&nick, option)
-                        .iter()
-                        .any(|v| !v.mask.is_empty())
-                    {
-                        continue;
-                    }
-                    reach = reach.child(
-                        action(
-                            option,
-                            &format!(
-                                "{}{}",
-                                if f.get("reach") == option { "✓ " } else { "" },
-                                option
-                            ),
-                        )
-                        .on_press(move |s: &mut Window| s.form.set("reach", option)),
-                    );
-                }
-                body = body
-                    .child(reach)
-                    .child(f.toggle("kick-too", "Kick when banning"))
-            }
-            for choice in moves {
-                let kind = choice.kind;
-                let asks = choice.asks;
-                let title = if choice.mask.is_empty() {
-                    choice.label
-                } else {
-                    format!("{} {}", choice.label, choice.mask)
-                };
-                let mut data = json!({"kind":kind,"nick":nick});
-                if matches!(kind.as_str(), "ban" | "quiet") {
-                    data["reach"] = json!(f.get("reach"))
-                }
-                if kind == "ban" {
-                    data["kick"] = json!(f.on("kick-too"))
-                }
-                if matches!(kind.as_str(), "ban" | "kick") && !f.get("reason").is_empty() {
-                    data["reason"] = json!(f.get("reason"))
-                }
-                body = body.child(action(&kind, &title).on_press(move |s: &mut Window| {
-                    if !asks || s.form.get("confirm") == kind {
-                        s.fetch(Call::Moderate(room, data.clone()), Self::finish)
-                    } else {
-                        s.form.set("confirm", &kind);
-                        s.form.error =
-                            format!("Press again to confirm {kind} for {}", s.form.get("nick"))
-                    }
-                }))
-            }
+        for choice in self.chat.member_moves(room, &nick).into_iter().flatten() {
+            let target = nick.clone();
+            let kind = choice.kind;
+            body = body.child(action(&kind, &choice.label).on_press(
+                move |s: &mut Window, tx: &mut Tx| {
+                    s.choose_move(room, &target, &kind, tx);
+                },
+            ));
         }
         body
     }

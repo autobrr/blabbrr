@@ -101,7 +101,35 @@ try {
   await sheet.locator(".members-total", { hasText: "1 of " }).waitFor()
   const total = await page.locator(".head-people span").textContent()
   assert.equal(await sheet.locator(".members-total").textContent(), `1 of ${total} people`)
-  await page.keyboard.press("Escape")
+  assert.equal(await sheet.locator('[aria-label="Moderate CopperComet"]').count(), 0)
+  await sheet.getByRole("searchbox").fill("SiteBridge")
+  const trigger = sheet.getByRole("button", { name: "Moderate SiteBridge" })
+  const actions = page.locator('[role="menu"][data-state="open"] [role="menuitem"]')
+  const moderate = page.locator('[data-panel="moderate"]')
+  rosters.prompts = {}
+  for (const kind of ["Ban", "Quiet", "Kick"]) {
+    await trigger.click()
+    await actions.first().waitFor()
+    rosters.actions = await actions.allTextContents()
+    assert.deepEqual(rosters.actions, ["Give op", "Give voice", "Quiet…", "Kick…", "Ban…"])
+    await actions.filter({ hasText: kind + "…" }).click()
+    await moderate.waitFor()
+    rosters.prompts[kind] = await moderate.evaluate((dialog) => ({
+      title: dialog.querySelector("h2").textContent,
+      mask: dialog.querySelector(".moderate-mask")?.textContent ?? null,
+      reason: dialog.querySelector("input")?.maxLength ?? null,
+      kick: dialog.querySelector('[role="checkbox"]')?.getAttribute("aria-checked") ?? null,
+      width: dialog.offsetWidth,
+    }))
+    if (kind === "Ban") {
+      assert.equal(await moderate.getByRole("checkbox").isChecked(), true)
+      await moderate.getByRole("checkbox").click()
+      await moderate.getByRole("button", { name: "Cancel" }).click()
+    } else await page.keyboard.press("Escape")
+    await moderate.waitFor({ state: "hidden" })
+    assert.equal(await sheet.getByRole("searchbox").inputValue(), "SiteBridge")
+  }
+  await sheet.locator(".sheet-head button").click()
   await sheet.waitFor({ state: "hidden" })
   for (const [name, shortcut] of [["settings", "Control+,"], ["search", "Control+f"], ["palette", "Control+k"], ["setup", null]]) {
     if (shortcut) await page.keyboard.press(shortcut)

@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { AtSign, Ban, LogOut, MicOff, Mic, Search, ShieldMinus, ShieldPlus, VolumeX, X, type LucideIcon } from "lucide-react"
+import { AtSign, Search, X } from "lucide-react"
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import { coarse, fine, memberList, sameNick } from "@/core/roster"
@@ -7,6 +7,7 @@ import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
 import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
+import { memberIcons } from "./icons"
 import { useMembers } from "./members"
 import { ModerateDialog, type Asking } from "./ModerateDialog"
 import { layout, movesFor, type Move } from "@/core/presentation"
@@ -34,8 +35,6 @@ export function MembersPanel({ open, onClose, buffer, name, me, onMention }: Pro
   )
 }
 
-const icons: Record<Move["kind"], LucideIcon> = { op: ShieldPlus, deop: ShieldMinus, voice: Mic, devoice: MicOff, quiet: VolumeX, kick: LogOut, ban: Ban }
-
 function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[], mine: Member["role"], onMention: (nick: string) => void, ask: (asking: Asking) => void) {
   const session = useSession()
   const quick = (move: Move, member: Member) => {
@@ -51,7 +50,7 @@ function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[
     const moves = movesFor(may, mine, member).map((group) =>
       group.map((move) => ({
         label: move.label,
-        icon: icons[move.kind],
+        icon: memberIcons[move.kind],
         destructive: move.asks,
         opensDialog: move.asks,
         run: move.asks ? () => ask({ kind: move.kind, member }) : () => quick(move, member),

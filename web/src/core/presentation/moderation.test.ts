@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { members, type ModerationKind } from "@/protocol"
 
-import { maskFor, movesFor } from "./moderation"
+import { maskFor, moderationPrompt, movesFor } from "./moderation"
 
 const everything: ModerationKind[] = ["kick", "ban", "unban", "quiet", "unquiet", "op", "deop", "voice", "devoice", "topic", "invite"]
 const labels = (moves: ReturnType<typeof movesFor>) => moves.map((group) => group.map((move) => move.label))
@@ -60,5 +60,25 @@ describe("the member list from the server", () => {
     expect(members.parse({ members: [{ nick: "pal", account: "palacct" }], may: ["ban"], byAccount: { ban: "$a:", quiet: "$a:" } }).byAccount).toEqual({ ban: "$a:", quiet: "$a:" })
     expect(members.parse({ members: [], may: [], byAccount: null }).byAccount).toEqual({ ban: undefined, quiet: undefined })
     expect(members.parse({ members: [{ nick: "pal", account: 7 }], may: [] }).members[0]?.account).toBeUndefined()
+  })
+})
+
+describe("moderationPrompt", () => {
+  const target = { nick: "pal", host: "pal.example" }
+  it("starts a ban by nick with an immediate kick and lets the operator opt out", () => {
+    const prompt = moderationPrompt("ban", target, "#room", "$a:", {})
+    expect(prompt.request).toEqual({ kind: "ban", nick: "pal", reach: "nick", kick: true })
+    expect(prompt.scope?.choices.map(({ value, enabled }) => [value, enabled])).toEqual([["nick", true], ["host", true], ["account", false]])
+    expect(moderationPrompt("ban", target, "#room", "$a:", { kick: false, reach: "host", reason: "  spam  " }).request)
+      .toEqual({ kind: "ban", nick: "pal", reach: "host", kick: false, reason: "spam" })
+  })
+
+  it("never falls back to a different mask or submits a hidden field", () => {
+    const draft = { reach: "account", kick: true, reason: "spam" } as const
+    expect(moderationPrompt("ban", target, "#room", "$a:", draft).request).toBeNull()
+    const quiet = moderationPrompt("quiet", target, "#room", undefined, { ...draft, reach: "host" })
+    expect(quiet.scope?.choices.map(({ value }) => value)).toEqual(["nick", "host"])
+    expect(quiet.request).toEqual({ kind: "quiet", nick: "pal", reach: "host" })
+    expect(moderationPrompt("kick", target, "#room", undefined, draft).request).toEqual({ kind: "kick", nick: "pal", reason: "spam" })
   })
 })

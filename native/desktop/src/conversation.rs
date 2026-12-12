@@ -297,6 +297,9 @@ impl Window {
         body
     }
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
+        if self.member_overlay.is_some() {
+            return false;
+        }
         if self.screen == Screen::Add && self.tracker_key(ev, tx) {
             return true;
         }

@@ -180,6 +180,12 @@ impl Window {
             self.form.busy = None;
             match result {
                 Ok(data) => then(self, data, tx),
+                Err(reason)
+                    if self.member_overlay.is_none()
+                        && matches!(self.screen, Screen::None | Screen::Members(_)) =>
+                {
+                    self.chat.notice = reason
+                }
                 Err(reason) => self.form.error = reason,
             }
         }
@@ -199,6 +205,7 @@ impl Window {
         if matches!(self.screen, Screen::Members(_)) {
             self.people_filter.clear();
         }
+        self.member_overlay = None;
         self.screen = screen;
         self.form = Form::default();
         tx.instant();
@@ -350,7 +357,7 @@ impl Window {
             }
             _ => self.room_view(),
         };
-        if !self.form.error.is_empty() {
+        if self.member_overlay.is_none() && !self.form.error.is_empty() {
             drawer = drawer.child(hint(&self.form.error).padding(12.))
         }
         if self.form.busy.is_some() {

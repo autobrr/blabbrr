@@ -346,6 +346,106 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
     rt.state.version += 1;
 }
 
+fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
+    click(rt, "members");
+    click(rt, "people-filter");
+    rt.key(Key::Text("SiteBridge".into()).into());
+    rt.frame(0.016);
+    let trigger = "moderate-SiteBridge-trigger";
+    let (x, y) = rt.find("member-SiteBridge").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.find("mention").is_some());
+    assert!(rt.find("move-ban").is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.member_overlay.is_none());
+    assert!(matches!(rt.state.screen, Screen::Members(_)));
+    for kind in ["Ban", "Quiet", "Kick"] {
+        let (x, y) = rt.find(trigger).expect("operator menu");
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        click(rt, trigger);
+        let actions: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("move-")))
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(json!(actions), rosters["actions"]);
+        assert!(rt.find("mention").is_none());
+        click(rt, &format!("move-{}", kind.to_lowercase()));
+        rt.frame(0.016);
+        let expected = &rosters["prompts"][kind];
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        let text = |key: &str| find(key).and_then(|e| e.text.as_deref());
+        let rect = find("moderate").expect("confirmation dialog").rect;
+        assert_eq!(rect[2], expected["width"].as_f64().unwrap() as f32);
+        assert!(rect[1] > 0. && rect[1] + rect[3] < 760., "{rect:?}");
+        assert_eq!(text("move-title"), expected["title"].as_str());
+        assert_eq!(text("move-mask"), expected["mask"].as_str());
+        assert_eq!(find("reason").is_some(), !expected["reason"].is_null());
+        assert_eq!(find("kick-too").is_some(), !expected["kick"].is_null());
+        if let Some(limit) = expected["reason"].as_u64() {
+            assert!(find("reason").unwrap().focused);
+            rt.key(Key::Text("🦀".repeat(limit as usize)).into());
+            rt.frame(0.016);
+            assert_eq!(
+                rt.state.form.get("reason").encode_utf16().count(),
+                limit as usize
+            );
+        }
+        if kind == "Ban" {
+            assert_eq!(text("kick-check") == Some("✓"), expected["kick"] == "true");
+            if let Some(account) = find("reach-account") {
+                assert!(account.disabled);
+            }
+            if find("reach-host").is_some_and(|choice| !choice.disabled) {
+                click(rt, "reach-host");
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("move-mask")
+                            && e.text.as_deref().is_some_and(|v| v.starts_with("*!*@")))
+                );
+            }
+            click(rt, "kick-too");
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("kick-check")
+                        && e.text.as_deref() != Some("✓"))
+            );
+            click(rt, "cancel-move");
+        } else {
+            rt.key(Key::Escape.into());
+            rt.frame(0.016);
+        }
+        assert!(rt.state.member_overlay.is_none());
+        assert!(matches!(rt.state.screen, Screen::Members(_)));
+        assert_eq!(rt.state.people_filter.text, "SiteBridge");
+        assert!(rt.state.form.busy.is_none());
+    }
+    for (kind, role) in [("voice", "voice"), ("devoice", "")] {
+        click(rt, trigger);
+        click(rt, &format!("move-{kind}"));
+        assert!(rt.state.member_overlay.is_none());
+        settled(rt);
+        wait_for(rt, |s| {
+            items(&s.members["members"])
+                .iter()
+                .any(|m| m["nick"] == "SiteBridge" && string(&m["role"]) == role)
+        });
+    }
+    click(rt, "close-people");
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -470,8 +570,12 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(0.016);
-    assert!(matches!(rt.state.screen, Screen::Person(_)));
+    assert!(matches!(rt.state.screen, Screen::Members(_)));
+    assert!(rt.find("moderate-CopperComet-trigger").is_none());
+    assert!(rt.find("move-ban").is_none());
     click(rt, "mention");
+    assert_eq!(rt.state.draft.text, "CopperComet: hey 🦀 CopperComet ");
+    inspect_moderation(rt, rosters);
     assert_eq!(rt.state.draft.text, "CopperComet: hey 🦀 CopperComet ");
     rt.update(|s, _| s.draft.replace_text_recorded(String::new()));
     rt.frame(0.016);

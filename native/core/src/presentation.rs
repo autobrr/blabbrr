@@ -156,6 +156,7 @@ pub enum MemberContent {
         symbol: String,
         role: Option<String>,
         mine: bool,
+        moderates: bool,
     },
 }
 
@@ -170,7 +171,56 @@ pub struct Move {
     pub kind: String,
     pub label: String,
     pub asks: bool,
-    pub mask: String,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct ModerationDraft {
+    pub action: String,
+    pub reach: Option<String>,
+    pub kick: Option<bool>,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+pub struct ModerationPrompt {
+    pub title: String,
+    pub about: String,
+    pub act: String,
+    pub acting: String,
+    pub scope: Option<Scope>,
+    pub reason: Option<Reason>,
+    pub kick: Option<Kick>,
+    pub request: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub struct Scope {
+    pub label: String,
+    pub reach: String,
+    pub choices: Vec<Reach>,
+    pub mask: Option<String>,
+    pub unknown: String,
+    pub note: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Reach {
+    pub value: String,
+    pub label: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Reason {
+    pub label: String,
+    pub placeholder: String,
+    pub limit: usize,
+}
+
+#[derive(Deserialize)]
+pub struct Kick {
+    pub label: String,
+    pub checked: bool,
 }
 
 impl Chat {
@@ -185,8 +235,17 @@ impl Chat {
             .get_or_insert_with(|| Rc::new(self.query(json!({"kind":"people","filter":filter}))))
             .clone()
     }
-    pub fn moderation(&self, nick: &str, reach: &str) -> Vec<Move> {
-        self.query(json!({"kind":"moderation","nick":nick,"reach":reach}))
+    pub fn member_moves(&self, room: u64, nick: &str) -> Vec<Vec<Move>> {
+        self.query(json!({"kind":"moderation","room":room,"nick":nick}))
+    }
+
+    pub fn moderation_prompt(
+        &self,
+        room: u64,
+        nick: &str,
+        draft: &ModerationDraft,
+    ) -> Option<ModerationPrompt> {
+        self.query(json!({"kind":"moderation","room":room,"nick":nick,"draft":draft}))
     }
 }
 

@@ -18,7 +18,7 @@ import {
   ToggleGroupItem,
   useReturnFocus,
 } from "../primitives"
-import { maskFor, type Asked, type Reach } from "@/core/presentation"
+import { moderationPrompt, type Asked, type ModerationDraft } from "@/core/presentation"
 
 export type Asking = { readonly kind: Asked; readonly member: Member }
 
@@ -55,48 +55,25 @@ export function ModerateDialog({ asking, buffer, channel, byAccount, onClose }: 
   )
 }
 
-const words: Record<Asked, { readonly title: (nick: string, channel: string) => string; readonly about: (channel: string) => string; readonly act: string; readonly acting: string }> = {
-  kick: { title: (nick, channel) => `Kick ${nick} from ${channel}?`, about: () => "They can come back right away.", act: "Kick", acting: "Kicking…" },
-  ban: { title: (nick, channel) => `Ban ${nick} from ${channel}?`, about: () => "They cannot come back while the ban is set.", act: "Ban", acting: "Banning…" },
-  quiet: { title: (nick, channel) => `Quiet ${nick} in ${channel}?`, about: (channel) => `They stay in ${channel} but cannot talk until you lift it.`, act: "Quiet", acting: "Quieting…" },
-}
-
 type Step = { readonly kind: "asking" } | { readonly kind: "working" } | { readonly kind: "failed"; readonly reason: string }
 
 type AskProps = { readonly asking: Asking; readonly buffer: BufferId; readonly channel: string; readonly accountMask: string | undefined; readonly onDone: () => void }
-
-const unknownReach: Record<Reach, string> = {
-  nick: "",
-  host: "blabbrr does not know where they connect from yet.",
-  account: "blabbrr does not know an account for them. They may not be signed in.",
-}
 
 function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
   const session = useSession()
   const formId = useId()
   const { kind, member } = asking
-  const [reason, setReason] = useState("")
-  const [reach, setReach] = useState<Reach>("nick")
-  const [kickToo, setKickToo] = useState(true)
+  const [draft, setDraft] = useState<ModerationDraft>({})
   const [step, setStep] = useState<Step>({ kind: "asking" })
-  const said = words[kind]
-  const listed = kind !== "kick"
-  const mask = maskFor(member, reach, accountMask)
-  const hostKnown = maskFor(member, "host") !== null
-  const accountKnown = maskFor(member, "account", accountMask) !== null
+  const { title, about, act, acting, scope, reason, kick, request } = moderationPrompt(kind, member, channel, accountMask, draft)
   const working = step.kind === "working"
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (working || request === null) return
     setStep({ kind: "working" })
     try {
-      const result = await session.moderate(buffer, {
-        kind,
-        nick: member.nick,
-        reach: listed ? reach : undefined,
-        kick: kind === "ban" ? kickToo : undefined,
-        reason: kind === "quiet" ? undefined : reason.trim() || undefined,
-      })
+      const result = await session.moderate(buffer, request)
       onDone()
       if (result.note !== undefined) {
         toast(result.note)
@@ -108,56 +85,50 @@ function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
 
   return (
     <form className="moderate-form" onSubmit={(event) => void submit(event)}>
-      <AlertDialogTitle>{said.title(member.nick, channel)}</AlertDialogTitle>
-      <AlertDialogDescription>{said.about(channel)}</AlertDialogDescription>
-      {listed && (
+      <AlertDialogTitle>{title}</AlertDialogTitle>
+      <AlertDialogDescription>{about}</AlertDialogDescription>
+      {scope && (
         <div className="form-field">
-          <span id={`${formId}-reach`}>{kind === "ban" ? "Ban" : "Quiet"} by</span>
+          <span id={`${formId}-reach`}>{scope.label}</span>
           <ToggleGroup
             type="single"
             className="moderate-reach"
             aria-labelledby={`${formId}-reach`}
-            value={reach}
+            value={scope.reach}
             onValueChange={(next) => {
               if (next === "nick" || next === "host" || next === "account") {
-                setReach(next)
+                setDraft({ ...draft, reach: next })
               }
             }}
           >
-            <ToggleGroupItem value="nick" className="moderate-choice" disabled={working}>
-              Their nick
-            </ToggleGroupItem>
-            <ToggleGroupItem value="host" className="moderate-choice" disabled={working || !hostKnown}>
-              Where they connect from
-            </ToggleGroupItem>
-            {accountMask !== undefined && (
-              <ToggleGroupItem value="account" className="moderate-choice" disabled={working || !accountKnown}>
-                Their account
+            {scope.choices.map((choice) => (
+              <ToggleGroupItem key={choice.value} value={choice.value} className="moderate-choice" disabled={working || !choice.enabled}>
+                {choice.label}
               </ToggleGroupItem>
-            )}
+            ))}
           </ToggleGroup>
-          <small>{mask === null ? unknownReach[reach] : <code className="moderate-mask">{mask}</code>}</small>
-          {accountMask !== undefined && !accountKnown && <small>blabbrr does not know an account for them, so Their account is off.</small>}
+          <small>{scope.mask === null ? scope.unknown : <code className="moderate-mask">{scope.mask}</code>}</small>
+          {scope.note && <small>{scope.note}</small>}
         </div>
       )}
-      {kind !== "quiet" && (
+      {reason && (
         <div className="form-field">
-          <Label htmlFor={`${formId}-reason`}>Reason</Label>
+          <Label htmlFor={`${formId}-reason`}>{reason.label}</Label>
           <TextInput
             id={`${formId}-reason`}
             data-first-field=""
-            value={reason}
-            maxLength={300}
+            value={draft.reason ?? ""}
+            maxLength={reason.limit}
             disabled={working}
-            placeholder="Optional. Everyone in the channel sees it."
-            onChange={(event) => setReason(event.target.value)}
+            placeholder={reason.placeholder}
+            onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
           />
         </div>
       )}
-      {kind === "ban" && (
+      {kick && (
         <Label className="form-check">
-          <Checkbox checked={kickToo} disabled={working} onCheckedChange={(checked) => setKickToo(checked === true)} />
-          <span>Kick them out now too</span>
+          <Checkbox checked={kick.checked} disabled={working} onCheckedChange={(checked) => setDraft({ ...draft, kick: checked === true })} />
+          <span>{kick.label}</span>
         </Label>
       )}
       {step.kind === "failed" && (
@@ -167,8 +138,8 @@ function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
       )}
       <AlertDialogFooter>
         <AlertDialogCancel disabled={working}>Cancel</AlertDialogCancel>
-        <Button type="submit" variant="destructive" disabled={working}>
-          {working ? said.acting : said.act}
+        <Button type="submit" variant="destructive" disabled={working || request === null}>
+          {working ? acting : act}
         </Button>
       </AlertDialogFooter>
     </form>

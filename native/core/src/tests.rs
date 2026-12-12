@@ -302,18 +302,36 @@ fn member_actions_respect_standing_identity_and_available_masks() {
         "may":["kick","ban","quiet","op","deop"],
         "byAccount":{"ban":"$a:"}}),
     );
-    assert!(chat.moderation("deer", "nick").is_empty());
-    assert!(chat.moderation("FOX", "nick").is_empty());
-    let options = chat.moderation("bitowl", "account");
-    assert!(
+    assert!(chat.member_moves(3, "deer").is_empty());
+    assert!(chat.member_moves(3, "FOX").is_empty());
+    let options = chat.member_moves(3, "bitowl");
+    assert_eq!(
         options
             .iter()
-            .any(|v| v.kind == "ban" && v.mask == "$a:owl")
+            .flatten()
+            .map(|v| v.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["op", "quiet", "kick", "ban"]
     );
+    let mut draft = ModerationDraft {
+        action: "ban".into(),
+        reach: Some("account".into()),
+        ..Default::default()
+    };
+    let prompt = chat.moderation_prompt(3, "bitowl", &draft).unwrap();
+    assert_eq!(prompt.scope.unwrap().mask.as_deref(), Some("$a:owl"));
+    assert_eq!(
+        prompt.request.unwrap(),
+        json!({"kind":"ban","nick":"bitowl","reach":"account","kick":true})
+    );
+    assert!(chat.moderation_prompt(1, "bitowl", &draft).is_none());
+    assert!(chat.moderation_prompt(3, "Deer", &draft).is_none());
+    draft.action = "quiet".into();
     assert!(
-        !options
-            .iter()
-            .any(|v| v.kind == "quiet" || v.kind == "deop")
+        chat.moderation_prompt(3, "bitowl", &draft)
+            .unwrap()
+            .request
+            .is_none()
     );
     let filtered = chat.people("OW");
     assert_eq!(filtered.summary, "1 of 3 people");

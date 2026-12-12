@@ -6,6 +6,8 @@ struct Palette {
     bg: Color,
     fg: Color,
     accent: Color,
+    danger: Color,
+    danger_ink: Color,
     card: Color,
     quiet: Color,
     border: Color,
@@ -37,6 +39,12 @@ pub fn foreground() -> Color {
 }
 pub fn blue() -> Color {
     THEME.get().accent
+}
+pub fn danger() -> Color {
+    THEME.get().danger
+}
+pub fn danger_ink() -> Color {
+    THEME.get().danger_ink
 }
 pub fn panel() -> Color {
     THEME.get().card
@@ -128,6 +136,8 @@ pub fn use_theme(settings: &Value, dark: bool) {
     THEME.set(Palette {
         bg: color("background"),
         fg: color("foreground"),
+        danger: color("destructive"),
+        danger_ink: color("destructive-foreground"),
         accent: readable("primary", 0.52, 0.72),
         border: color("border"),
         quiet: readable("muted-foreground", 0.55, 0.68),
