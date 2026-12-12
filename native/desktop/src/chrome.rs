@@ -275,9 +275,10 @@ pub fn sidebar(s: &Window) -> El {
         )
 }
 
-pub fn header(s: &Window, can_dock: bool, people_docked: bool, wide: bool) -> El {
+pub fn header(s: &Window, sides: layout::SidePanels) -> El {
     let rem = s.rem();
-    let hidden = !wide || s.settings["hideChannels"] == true;
+    let wide = sides.channels != Placement::Pane;
+    let hidden = sides.channels != Placement::Dock;
     let mentions = s.chat.sidebar.mentions;
     let mut channels = icon_button(
         rem,
@@ -364,9 +365,9 @@ pub fn header(s: &Window, can_dock: bool, people_docked: bool, wide: bool) -> El
             )
             .child(subtitle),
     );
-    if c.kind == "channel" && !c.closed {
+    if sides.people != Placement::Absent {
         let button = &s.chat.roster.button;
-        let title = if people_docked {
+        let title = if sides.people == Placement::Dock {
             &button.hide
         } else {
             &button.show
@@ -377,11 +378,7 @@ pub fn header(s: &Window, can_dock: bool, people_docked: bool, wide: bool) -> El
                 .gap(0.3 * rem)
                 .child(label(button.count.clone(), 0.875 * rem, 400., dim()))
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
-                    if can_dock {
-                        s.toggle_dock(Dock::People, tx)
-                    } else {
-                        s.show(Screen::Members(room), tx)
-                    }
+                    s.toggle_people(room, sides.people, tx)
                 }),
         );
     }
@@ -413,10 +410,7 @@ pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
     let docked = matches!(panel, PeoplePanel::Dock);
     let width = match panel {
         PeoplePanel::Dock => layout::PEOPLE * rem,
-        PeoplePanel::Overlay(window) if window < layout::WIDE * 16. => {
-            (layout::PANEWIDTH * rem).min(window * layout::PANELIMIT / 100.)
-        }
-        PeoplePanel::Overlay(window) => (layout::PEOPLESHEET * rem).min(window),
+        PeoplePanel::Overlay(width) => width,
     };
     let mut head = group().pl(rem).pr(0.5 * rem).gap(0.5 * rem);
     head = if docked {

@@ -69,8 +69,17 @@ impl Window {
             self.show(Screen::None, tx);
         }
     }
+    pub fn toggle_people(&mut self, room: u64, placement: Placement, tx: &mut Tx) {
+        match placement {
+            Placement::Dock | Placement::Hidden => self.toggle_dock(Dock::People, tx),
+            Placement::Pane | Placement::Sheet => {
+                self.show(Screen::Members { room, placement }, tx)
+            }
+            Placement::Absent => {}
+        }
+    }
     pub fn close_people(&mut self, tx: &mut Tx) {
-        if matches!(self.screen, Screen::Members(_)) {
+        if matches!(self.screen, Screen::Members { .. }) {
             self.show(Screen::None, tx);
         } else {
             self.toggle_dock(Dock::People, tx);
@@ -284,7 +293,7 @@ impl Window {
         }
         body
     }
-    pub fn room_view(&self) -> El {
+    pub fn room_view(&self, sides: layout::SidePanels) -> El {
         let f = &self.form;
         match self.screen {
             Screen::Person(room) => self.member(room),
@@ -340,10 +349,17 @@ impl Window {
                 {
                     body = body.child(nav("read-topic", &topic.title, Screen::Topic(id)));
                 }
-                if c.kind == "channel" {
+                if c.kind == "channel" && !c.closed {
                     body = body.child(
                         group()
-                            .child(nav("show-members", "Members", Screen::Members(id)))
+                            .child(action("show-members", "Members").on_press(
+                                move |s: &mut Window, tx: &mut Tx| {
+                                    s.show(Screen::None, tx);
+                                    if sides.people != Placement::Dock {
+                                        s.toggle_people(id, sides.people, tx);
+                                    }
+                                },
+                            ))
                             .child(nav("modes", "Channel settings", Screen::Modes(id))),
                     );
                     if self.chat.active == Some(id)

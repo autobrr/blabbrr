@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -226,9 +226,11 @@ function Chat() {
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const people = memberButton(name, members.list?.length)
-  const channelsDocked = wide && docked.channels
-  const peopleFit = wide && (roomy || !docked.channels)
-  const peopleDocked = peopleFit && docked.people && members.state !== "none"
+  const sides = sidePanels({ wide, roomy, channels: docked.channels, people: docked.people, hasMembers: members.state !== "none" })
+  const channelsDocked = sides.channels === "Dock"
+  const peopleDocked = sides.people === "Dock"
+  if (panel?.kind === "members" && sides.people !== "Sheet") setPanel(null)
+  if (pane !== "chat" && (wide || (pane === "end" && sides.people === "Absent"))) setPane("chat")
   const hidePeople = () => {
     docked.toggle("people")
     requestAnimationFrame(() => {
@@ -242,9 +244,9 @@ function Chat() {
     <main className="stage">
       <header className="stage-head">
         {wide ? (
-          <IconAction label={docked.channels ? "Hide the channel list" : "Show the channel list"} onClick={() => docked.toggle("channels")}>
-            {docked.channels ? <PanelLeftClose aria-hidden /> : <PanelLeftOpen aria-hidden />}
-            {!docked.channels && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
+          <IconAction label={channelsDocked ? "Hide the channel list" : "Show the channel list"} onClick={() => docked.toggle("channels")}>
+            {channelsDocked ? <PanelLeftClose aria-hidden /> : <PanelLeftOpen aria-hidden />}
+            {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
           <IconAction label="Show networks and channels" onClick={() => setPane("start")}>
@@ -264,14 +266,14 @@ function Chat() {
             </p>
           )}
         </div>
-        {members.state !== "none" && (
+        {sides.people !== "Absent" && (
           <IconAction
             ref={peopleButton}
             label={peopleDocked ? people.hide : people.show}
             size="sm"
             className="head-people h-9"
             aria-busy={members.state === "loading"}
-            onClick={() => (!wide ? setPane("end") : peopleFit ? docked.toggle("people") : setPanel({ kind: "members" }))}
+            onClick={() => (sides.people === "Pane" ? setPane("end") : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
           >
             <Users aria-hidden />
             <span aria-hidden>{people.count}</span>
@@ -323,7 +325,7 @@ function Chat() {
           onShown={setPane}
           start={sidebar}
           startLabel="Networks and channels"
-          end={members.state === "none" ? null : <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} onClose={() => setPane("chat")} onMention={mention} />}
+          end={sides.people !== "Pane" ? null : <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} onClose={() => setPane("chat")} onMention={mention} />}
           endLabel={`People in ${name}`}
         >
           {stage}
@@ -339,7 +341,7 @@ function Chat() {
         onAppearance={() => setPanel({ kind: "appearance" })}
         onSettings={openSettings}
         onChannelSettings={channelSettings}
-        docking={wide ? { channels: docked.channels, people: peopleFit && members.state !== "none" ? docked.people : null, toggle: docked.toggle } : null}
+        docking={sides.docking && { ...sides.docking, toggle: docked.toggle }}
       />
       <SearchDialog request={panel?.kind === "search" ? panel.request : null} scope={buffer} onClose={close} onJump={jump} />
       <SetupDialog open={panel?.kind === "setup"} onClose={close} />
@@ -362,7 +364,7 @@ function Chat() {
         }}
       />
       <ChannelSettings buffer={panel?.kind === "channel" ? panel.buffer : null} onClose={close} />
-      <MembersPanel members={members} open={wide && !peopleDocked && panel?.kind === "members" && members.state !== "none"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
+      <MembersPanel members={members} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
     </div>
   )
 }

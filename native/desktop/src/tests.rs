@@ -693,7 +693,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     rt.key(Key::Escape.into());
     rt.frame(0.016);
     assert!(rt.state.overlay.is_none());
-    assert!(matches!(rt.state.screen, Screen::Members(_)));
+    assert!(matches!(rt.state.screen, Screen::Members { .. }));
     rt.pointer_move(100., 240.);
     keyboard_menu(rt);
     assert!(rt.find("mention").is_some());
@@ -792,7 +792,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
             rt.frame(0.016);
         }
         assert!(rt.state.overlay.is_none());
-        assert!(matches!(rt.state.screen, Screen::Members(_)));
+        assert!(matches!(rt.state.screen, Screen::Members { .. }));
         assert_focused(rt, trigger);
         assert_eq!(rt.state.people_filter.text, "SiteBridge");
         assert!(rt.state.form.busy.is_none());
@@ -3269,7 +3269,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(0.016);
-    assert!(matches!(rt.state.screen, Screen::Members(_)));
+    assert!(matches!(rt.state.screen, Screen::Members { .. }));
     assert!(rt.find("moderate-CopperComet-trigger").is_none());
     assert!(rt.find("move-ban").is_none());
     click(rt, "mention");
@@ -5142,6 +5142,64 @@ fn moving_panels() {
                 rt.find(&format!("line-{}-{compact}", if bottom { 84 } else { 36 }))
                     .is_some()
             );
+        }
+    }
+    for state in web["states"].as_array().unwrap() {
+        let width = state["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, viewport.1), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::None, "stale panel at {width}");
+        assert_eq!(
+            rt.find("sidebar").is_some(),
+            state["channels"],
+            "channel dock at {width}"
+        );
+        assert_eq!(
+            rt.find("people-panel").is_some(),
+            state["people"],
+            "people dock at {width}"
+        );
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::Jump);
+        let commands = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.role == "option"
+                    && matches!(e.key.as_deref(), Some("channels" | "people"))
+            })
+            .map(|e| e.label)
+            .collect::<Vec<_>>();
+        assert_eq!(json!(commands), state["commands"], "Jump to at {width}");
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::None);
+        if let Some(key) = state["click"].as_str() {
+            click(&mut rt, key);
+            if key == "members" && state["people"] == false {
+                assert!(matches!(rt.state.screen, Screen::Members { .. }));
+            }
+            if key == "channels" && state["channels"] == false && state["commands"] == json!([]) {
+                assert_eq!(rt.state.screen, Screen::Channels);
+            }
+            if !state["boxes"].is_null() {
+                rt.settle_all();
+                rt.frame(0.016);
+                compare_boxes(&rt, &rt.elements(), &state["boxes"], width);
+            }
+            if let Some(tap) = state["tap"].as_f64() {
+                let y = viewport.1 / 2.;
+                rt.pointer_down(tap as f32, y);
+                rt.pointer_up(tap as f32, y);
+                rt.frame(0.016);
+                assert_eq!(rt.state.screen, Screen::None);
+                let (center, _) = rt.find("conversation").unwrap();
+                assert!((center - width / 2.).abs() < 1.);
+            }
         }
     }
 }

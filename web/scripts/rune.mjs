@@ -60,7 +60,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
   '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
 const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
-const { panels, layout, groupLabels, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
+const { panels, layout, sidePanels, groupLabels, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
 if (!timeline) throw new Error("Set the timeline container breakpoint in web/src/app/styles.css in rem")
@@ -119,8 +119,25 @@ const controls = {
 }
 const constants = Object.entries({ ...layout, ...controls, ...messageStyles, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
+const placements = new Set()
+const panelInputs = { wide: "width_rem >= WIDE", roomy: "width_rem >= ROOMY", channels: "channels", people: "people", hasMembers: "has_members" }
+const inputs = Object.keys(panelInputs)
+const sideCases = Array.from({ length: 2 ** inputs.length }, (_, mask) => {
+  const flags = Object.fromEntries(inputs.map((name, i) => [name, Boolean(mask & (1 << i))]))
+  const { channels, people, docking } = sidePanels(flags)
+  placements.add(channels)
+  placements.add(people)
+  const toggles = docking === null ? "None" : `Some((${docking.channels},${docking.people === null ? "None" : "Some(" + docking.people + ")"}))`
+  return `(${Object.values(flags).join(",")}) => SidePanels {channels: Placement::${channels}, people: Placement::${people}, docking: ${toggles}},`
+})
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
+  "#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Placement {" + [...placements].join(",") + "}",
+  "#[derive(Clone, Copy)] pub struct SidePanels {pub channels: Placement, pub people: Placement, pub docking: Option<(bool, Option<bool>)>}",
+  "pub fn side_panels(width_rem:f32, channels:bool, people:bool, has_members:bool) -> SidePanels {",
+  "match (" + Object.values(panelInputs).join(",") + ") {",
+  ...sideCases,
+  "}}",
   ...Object.entries(panelKeys).map(([panel, key]) => "pub const " + panel.toUpperCase() + "_KEY:char='" + key + "';"),
   ...Object.entries(groupLabels).map(([key, text]) => "pub const GROUP_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),

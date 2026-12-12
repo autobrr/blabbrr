@@ -35,7 +35,10 @@ mod settings;
 mod stage;
 mod theme;
 mod topic;
-use blabbrr_core::{PendingReply, QuoteMode, layout};
+use blabbrr_core::{
+    PendingReply, QuoteMode,
+    layout::{self, Placement},
+};
 use drawer::*;
 use serde_json::{Value, json};
 use theme::*;
@@ -530,8 +533,15 @@ enum Dock {
     People,
 }
 
-fn can_dock(width: f32, channels: bool) -> bool {
-    width >= layout::ROOMY || (!channels && width >= layout::WIDE)
+impl Window {
+    fn side_panels(&self, width: f32) -> layout::SidePanels {
+        layout::side_panels(
+            width / 16.,
+            self.settings["hideChannels"] != true,
+            self.settings["hidePeople"] != true,
+            !matches!(self.chat.roster.state, RosterState::None),
+        )
+    }
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
@@ -548,15 +558,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     let width = cx.window_size().0;
     let drawer = s.screen != Screen::None;
-    let wide = width >= layout::WIDE * 16.;
-    let channels = wide && s.settings["hideChannels"] != true;
-    let can_dock = can_dock(width / 16., channels);
-    let people = can_dock
-        && !matches!(s.screen, Screen::Members(_))
-        && s.settings["hidePeople"] != true
-        && s.chat
-            .channel()
-            .is_some_and(|c| c.kind == "channel" && !c.closed);
+    let sides = s.side_panels(width);
+    let channels = sides.channels == Placement::Dock;
+    let people = sides.people == Placement::Dock;
     let transcript = width / s.rem()
         - if channels { layout::SIDEBAR } else { 0. }
         - if people { layout::PEOPLE } else { 0. };
@@ -565,7 +569,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .h_full()
         .min_w(0.0)
         .grow(1.0)
-        .child(chrome::header(s, can_dock, people, wide).key("header"))
+        .child(chrome::header(s, sides).key("header"))
         .child(el().w_full().h(1.0).fill(edge()));
     if let Some(banner) = &s.chat.banner {
         main = main.child(stage::banner(banner, s.rem()));
@@ -623,14 +627,26 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             .child(chrome::sidebar(s).key("sidebar"))
             .child(el().w(1.).h_full().fill(sidebar_colors().border))
     }
+    let side = if drawer {
+        s.side_overlay(width, sides)
+    } else {
+        None
+    };
+    if let Some((offset, _)) = &side
+        && *offset != 0.
+    {
+        main = main.w(width).pin(Some(*offset), Some(0.), None, Some(0.));
+    }
     root = root.child(main.key("conversation"));
     if people && let Some(room) = s.chat.active {
         root = root.child(chrome::people(s, room, chrome::PeoplePanel::Dock))
     }
     if let Some(panel) = appearance {
         root = root.child(s.appearance_panel(&panel, width, cx.window_size().1))
+    } else if let Some((_, panel)) = side {
+        root = root.child(panel);
     } else if drawer {
-        root = root.child(s.dialog(width, cx.window_size().1))
+        root = root.child(s.dialog(width, cx.window_size().1, sides))
     }
     if let Some(region) = s.notices.view(width, s.rem()) {
         root = root.child(region);

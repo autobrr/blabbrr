@@ -19,7 +19,10 @@ pub enum Screen {
     Remove(u64),
     Room(u64),
     Topic(u64),
-    Members(u64),
+    Members {
+        room: u64,
+        placement: Placement,
+    },
     Person(u64),
     Modes(u64),
     Message(u64),
@@ -38,7 +41,7 @@ impl Screen {
             Self::Network(_) => "Network settings",
             Self::Room(_) => "Conversation",
             Self::Topic(_) => "Topic",
-            Self::Members(_) => "Members",
+            Self::Members { .. } => "Members",
             Self::Person(_) => "Member",
             Self::Modes(_) => "Channel settings",
             Self::Message(_) => "Message",
@@ -218,7 +221,7 @@ impl Window {
                 },
                 Err(reason)
                     if self.overlay.is_none()
-                        && matches!(self.screen, Screen::None | Screen::Members(_)) =>
+                        && matches!(self.screen, Screen::None | Screen::Members { .. }) =>
                 {
                     self.chat.problem = reason
                 }
@@ -227,7 +230,7 @@ impl Window {
         }
     }
     pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
-        if matches!(self.screen, Screen::Members(_)) {
+        if matches!(self.screen, Screen::Members { .. }) {
             self.people_filter.clear();
         }
         if matches!(self.screen, Screen::Modes(_)) {
@@ -288,7 +291,7 @@ impl Window {
                 self.first_choice(self.chat.palette("", None));
                 tx.focus("filter", false)
             }
-            Screen::Members(_) => {
+            Screen::Members { .. } => {
                 self.people_filter.clear();
                 tx.scroll_to_instant("people", 0., 0.);
                 tx.focus(
@@ -312,7 +315,61 @@ impl Window {
             _ => {}
         }
     }
-    pub fn dialog(&self, width: f32, height: f32) -> El {
+    fn close_channels(&mut self, tx: &mut Tx) {
+        self.show(Screen::None, tx);
+        tx.focus("channels", false);
+    }
+
+    pub fn side_overlay(&self, width: f32, sides: layout::SidePanels) -> Option<(f32, El)> {
+        let pane = (layout::PANEWIDTH * self.rem()).min(width * layout::PANELIMIT / 100.);
+        let backdrop = || {
+            row()
+                .key("backdrop")
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        };
+        let (offset, backdrop, panel) = match self.screen {
+            Screen::Channels if sides.channels == Placement::Pane => {
+                let panel = chrome::sidebar(self)
+                    .key("channels-panel")
+                    .w(pane)
+                    .role("dialog")
+                    .modal_tx(true, Self::close_channels)
+                    .on_escape(Self::close_channels);
+                (pane, backdrop(), panel)
+            }
+            Screen::Members { room, placement }
+                if self.chat.active == Some(room) && sides.people == placement =>
+            {
+                let (offset, panel_width) = if placement == Placement::Pane {
+                    (-pane, pane)
+                } else {
+                    (0., (layout::PEOPLESHEET * self.rem()).min(width))
+                };
+                let panel = chrome::people(self, room, chrome::PeoplePanel::Overlay(panel_width))
+                    .role("dialog")
+                    .label(self.screen.title())
+                    .modal_tx(true, Self::close_people)
+                    .on_escape(Self::close_people);
+                (offset, backdrop().justify_end(), panel)
+            }
+            Screen::Channels | Screen::Members { .. } => {
+                let dismiss = el()
+                    .key("dismiss-side-panel")
+                    .on_mount(|s: &mut Window, tx| {
+                        s.show(Screen::None, tx);
+                    });
+                return Some((0., dismiss));
+            }
+            _ => return None,
+        };
+        let shade = if offset == 0. { 0.52 } else { 0.45 };
+        Some((
+            offset,
+            backdrop.fill(Color::srgb(0).alpha(shade)).child(panel),
+        ))
+    }
+
+    pub fn dialog(&self, width: f32, height: f32, sides: layout::SidePanels) -> El {
         if let Screen::Remove(id) = self.screen {
             return self.removal_dialog(id, width, height);
         }
@@ -320,27 +377,6 @@ impl Window {
             && let Some(topic) = &self.chat.sidebar.topic
         {
             return self.topic_dialog(room, topic, width, height);
-        }
-        if self.screen == Screen::Channels {
-            return chrome::sidebar(self)
-                .key("channels-panel")
-                .max_w(width)
-                .h(height)
-                .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
-                .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
-        }
-        if let Screen::Members(room) = self.screen {
-            let panel = chrome::people(self, room, chrome::PeoplePanel::Overlay(width))
-                .role("dialog")
-                .label(self.screen.title())
-                .modal_tx(true, Self::close_people)
-                .on_escape(Self::close_people);
-            return row()
-                .key("backdrop")
-                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                .justify_end()
-                .fill(Color::srgb(0).alpha(0.52))
-                .child(panel);
         }
         let panel = match self.screen {
             Screen::Search => Some(layout::SEARCH),
@@ -453,7 +489,7 @@ impl Window {
                     .child(chrome::close()),
             )
             .child(el().w_full().h(1.).fill(edge()));
-        let body = self.room_view();
+        let body = self.room_view(sides);
         if self.overlay.is_none() && !self.form.error.is_empty() {
             drawer = drawer.child(hint(&self.form.error).padding(12.))
         }

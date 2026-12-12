@@ -195,7 +195,71 @@ async function movingPanels(url) {
       assert.ok(Math.abs((await gap()) - before) < 2, "The latest message stays above the composer")
     }
     assert.deepEqual(labels, ["Hide the people list", "Show the 3 people in #test"])
-    return { width, height, labels }
+    const expectLayout = async (width, channels, people) => {
+      await page.setViewportSize({ width, height })
+      await page.waitForFunction((wide) => document.querySelector(".app").hasAttribute("data-wide") === wide, width >= 832)
+      await page.locator(".app > .sidebar").waitFor({ state: channels ? "visible" : "detached" })
+      await page.locator(".app > .people-dock").waitFor({ state: people ? "visible" : "detached" })
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await page.waitForFunction(() => !document.querySelector('.panes:not([data-landing="chat"]), [data-panel="members"][role="dialog"][data-state="open"]'), null, { timeout: 2500 })
+    }
+    await expectLayout(1087, true, false)
+    await page.locator(".head-people").click()
+    await page.locator('[data-panel="members"][role="dialog"]').waitFor()
+    await expectLayout(1088, true, true)
+    await expectLayout(1087, true, false)
+    const states = []
+    const resize = async (width, channels, people, click = null, dismiss = false) => {
+      await expectLayout(width, channels, people)
+      await page.keyboard.press("Control+k")
+      await page.locator("[cmdk-input]:focus").waitFor()
+      await page.locator("[cmdk-item]").first().waitFor()
+      const commands = await page.locator('[cmdk-item]:is([data-value="channels"], [data-value="people"])').allTextContents()
+      await page.keyboard.press("Control+k")
+      await page.locator("[cmdk-item]").first().waitFor({ state: "detached" })
+      const state = { width, channels, people, commands, click }
+      states.push(state)
+      if (click === "channels") {
+        await page.locator(".stage-head button").first().click()
+        if (width < 832) await page.locator('.panes[data-shown="start"]').waitFor()
+      } else if (click === "members") {
+        await page.locator(".head-people").click()
+        if (width < 832) await page.locator('.panes[data-shown="end"]').waitFor()
+        else if (channels && !people) await page.locator('[data-panel="members"][role="dialog"]').waitFor()
+      }
+      if (width < 832 && click) {
+        state.boxes = await page.evaluate((side) => {
+          const rect = (selector) => {
+            const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+            return [x, y, width, height]
+          }
+          return { conversation: rect(".pane-chat"), [side === "channels" ? "channels-panel" : "people-panel"]: rect(side === "channels" ? '[data-pane="start"]' : '[data-pane="end"]') }
+        }, click)
+        if (dismiss) {
+          state.tap = click === "channels" ? width - 10 : 10
+          await page.mouse.click(state.tap, height / 2)
+          await page.locator('.panes[data-shown="chat"]').waitFor()
+          assert.ok(await page.locator(".pane-chat").evaluate((node) => Math.abs(node.getBoundingClientRect().x) < 1))
+        }
+      }
+    }
+    await resize(1087, true, false, "members")
+    await resize(1088, true, true)
+    await resize(1087, true, false)
+    await resize(831, false, false, "channels")
+    await resize(832, true, false)
+    await resize(831, false, false, "members")
+    await resize(832, true, false, "channels")
+    await resize(832, false, true, "members")
+    await resize(1088, false, false, "channels")
+    await resize(1088, true, false)
+    assert.deepEqual(states[0].commands, ["Hide the channel list"])
+    assert.deepEqual(states[1].commands, ["Hide the channel list", "Hide the people list"])
+    assert.deepEqual(states[3].commands, [])
+    assert.deepEqual(states.at(-1).commands, ["Hide the channel list", "Show the people list"])
+    await resize(320, false, false, "channels", true)
+    await resize(320, false, false, "members", true)
+    return { width, height, labels, states }
   } finally {
     await browser.close()
   }

@@ -3,14 +3,8 @@ use blabbrr_core::{Choice, Destination, Palette};
 
 impl Window {
     fn jump_list(&self, width: f32) -> Palette {
-        let channels = self.settings["hideChannels"] != true;
-        let people = (can_dock(width / 16., channels)
-            && self.chat.channel().is_some_and(|c| c.kind == "channel"))
-        .then_some(self.settings["hidePeople"] != true);
-        self.chat.palette(
-            self.form.get("filter"),
-            (width >= layout::WIDE * 16.).then_some((channels, people)),
-        )
+        self.chat
+            .palette(self.form.get("filter"), self.side_panels(width).docking)
     }
     fn pick(&mut self, choice: &Choice, tx: &mut Tx) {
         use Destination::*;

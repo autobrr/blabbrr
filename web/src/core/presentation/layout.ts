@@ -62,6 +62,23 @@ export const layout = {
   targetOffsetRatio: 0.3,
 } as const
 
+type Placement = "Pane" | "Sheet" | "Dock" | "Hidden" | "Absent"
+
+type PanelInputs = {
+  readonly wide: boolean
+  readonly roomy: boolean
+  readonly channels: boolean
+  readonly people: boolean
+  readonly hasMembers: boolean
+}
+
+export function sidePanels({ wide, roomy, channels, people, hasMembers }: PanelInputs) {
+  const showChannels: Placement = !wide ? "Pane" : channels ? "Dock" : "Hidden"
+  const showPeople: Placement = !hasMembers ? "Absent" : !wide ? "Pane" : !roomy && channels ? "Sheet" : people ? "Dock" : "Hidden"
+  const docking = !wide ? null : { channels, people: showPeople === "Dock" || showPeople === "Hidden" ? people : null }
+  return { channels: showChannels, people: showPeople, docking }
+}
+
 export const groupLabels = {
   sidebar: "Networks and channels",
   muted: "Muted networks",
