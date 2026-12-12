@@ -40,6 +40,7 @@ struct Window {
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
+    requesting_notifications: bool,
     success: Option<chrome::Success>,
     draft: TextEdit,
     cycle: Value,
@@ -271,7 +272,7 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
 fn action(key: &str, title: &str) -> El {
     let primary = matches!(
         key,
-        "login" | "create" | "save-network" | "save-words" | "import" | "discover"
+        "login" | "create" | "save-network" | "import" | "discover"
     );
     row()
         .key(key.to_owned())

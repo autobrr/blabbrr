@@ -13,6 +13,12 @@ import {
   controlsFor,
   accountPanel,
   checkPassword,
+  createPingEditor,
+  deviceAlert,
+  isWordList,
+  pingPanel,
+  type PingAction,
+  type PingEditor,
   settingsPanel,
   settingsSummaries,
   type SettingsSection,
@@ -93,6 +99,7 @@ const commands = new Map<number, string>()
 let completed: { room: number; text: string } | undefined
 let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
+let pings: PingEditor
 let session: Session
 let previous: SessionState | undefined
 let lastTimeline: Timeline | undefined
@@ -162,6 +169,7 @@ type Input =
   | { op: "channel"; room: number | null }
   | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
   | { op: "refreshModes" }
+  | { op: "pings"; action: PingAction }
   | { op: "tick" }
   | { op: "frame"; id: number; type: string; data: string }
   | ({ op: "response"; id: number } & Response)
@@ -219,7 +227,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
     if (method === "members" && typeof args[0] === "number" && session.getState().active === args[0]) {
       roster = { room: args[0], list: data as MemberList }
     }
-    const value = method === "sojuNetworks" ? { networks: data } : method === "mentionWords" ? { words: data } : data
+    const value = method === "sojuNetworks" ? { networks: data } : data
     effects.push({ kind: "result", id, value })
   } catch (error) {
     effects.push({ kind: "result", id, error: failed(error) })
@@ -234,6 +242,11 @@ export function input(raw: string) {
         api, newTag, preferred: event.preferred,
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
+      pings = createPingEditor({
+        read: () => api.mentionWords(),
+        save: (words) => session.saveMentionWords(words),
+        preview: (words) => api.previewMentions(words),
+      })
       session.attend(false)
       if (event.restore) session.start()
       else {
@@ -242,6 +255,9 @@ export function input(raw: string) {
       }
       return
     }
+    case "pings":
+      pings.dispatch(event.action)
+      return
     case "channel":
       channel?.editor.close()
       channel = event.room === null ? undefined : openChannel(event.room, session, api, (message) => { problem = message })
@@ -372,8 +388,10 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "pingDraft" }
+  | { kind: "isWordList"; text: string }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
-  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; words: number; notifications: boolean; now: number }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; notifications: boolean; requesting: boolean; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
@@ -397,12 +415,14 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "pingDraft") return pings.get().draft
+  if (request.kind === "isWordList") return isWordList(request.text)
   if (request.kind === "checkPassword") return checkPassword(request.lengths, request.same)
   if (request.kind === "settings") {
     const state = session.getState()
     const panel = settingsPanel(request.chosen, request.split)
     const size = textSizes[request.size] ?? "default"
-    const summaries = settingsSummaries(state, size, request.words, request.notifications ? "on" : "off")
+    const summaries = settingsSummaries(state, size, pings.get().words.length, request.notifications ? "on" : "off")
     const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
@@ -414,7 +434,10 @@ function answer(request: QueryInput) {
         })
       : []
     const account = panel.shown === "account" ? accountPanel(state.username) : null
-    return { ...panel, menu, textSetting, account, example, problem: state.preferencesProblem }
+    const alerts = panel.shown === "notifications"
+      ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: deviceAlert(request.notifications, request.requesting) }
+      : null
+    return { ...panel, menu, textSetting, account, alerts, example, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {

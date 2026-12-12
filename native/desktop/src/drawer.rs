@@ -9,7 +9,6 @@ pub enum Screen {
     Search,
     Settings,
     Themes,
-    Words,
     Add,
     Setup,
     Soju,
@@ -32,7 +31,6 @@ impl Screen {
             Self::Search => "Search history",
             Self::Settings => "Settings",
             Self::Themes => layout::THEME_TITLE,
-            Self::Words => "Mention words",
             Self::Add | Self::Setup => "Add a network",
             Self::Soju => "Import from soju",
             Self::Network(_) => "Network settings",
@@ -91,8 +89,6 @@ pub struct Form {
     pub account: settings::AccountForm,
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
-    pub word_count: usize,
-    words_request: Option<u64>,
     pub jump_choice: String,
     pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
@@ -186,11 +182,6 @@ impl Window {
             if let Err(reason) = result {
                 self.form.error = reason;
             }
-        } else if self.form.words_request == Some(id) {
-            self.form.words_request = None;
-            if let Ok(data) = result {
-                self.form.word_count = items(&data["words"]).len();
-            }
         } else if self.roster == Some(id) {
             self.roster = None;
             if let Ok(data) = result {
@@ -235,6 +226,11 @@ impl Window {
         if matches!(self.screen, Screen::Modes(_)) {
             self.chat.watch_channel(None);
         }
+        if self.screen == Screen::Settings
+            && self.form.section == Some(layout::Section::Notifications)
+        {
+            self.chat.ping(blabbrr_core::PingAction::Leave);
+        }
         let from_topic = matches!(self.screen, Screen::Topic(id) if self.chat.active == Some(id) && self.chat.sidebar.topic.is_some());
         self.overlay = None;
         if self.form.picker.preview.is_some() {
@@ -269,9 +265,7 @@ impl Window {
                     tx.focus("close", false);
                 }
                 self.form.example_time = Local::now().timestamp_millis();
-                self.ticket += 1;
-                self.form.words_request = Some(self.ticket);
-                self.chat.request(self.ticket, Call::Words);
+                self.chat.ping(blabbrr_core::PingAction::Refresh);
             }
             Screen::Themes => self.open_picker(tx),
             Screen::Jump => {
@@ -306,16 +300,6 @@ impl Window {
                 self.form.set("tls", "yes");
                 tx.focus("address", false);
             }
-            Screen::Words => self.fetch(Call::Words, |s, v, _| {
-                s.form.set(
-                    "words",
-                    items(&v["words"])
-                        .iter()
-                        .map(string)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
-            }),
             _ => {}
         }
     }
@@ -433,7 +417,6 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Words => self.mention_words(),
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_) => {
                 self.network_view()
             }

@@ -9,7 +9,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead" | "channelSettings"
+type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions"
 type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof Api, Internal | BrowserPush>
 
@@ -35,7 +35,4 @@ export const calls = {
   sojuNetworks: ["Soju", "Value"],
   importSoju: ["Import", "Value", "Vec<String>"],
   changePreferences: ["Preferences", "Value"],
-  mentionWords: ["Words"],
-  saveMentionWords: ["SaveWords", "Vec<String>"],
-  previewMentions: ["Matches", "Vec<String>"],
 } satisfies { [K in DialogMethod]: [string, ...Args<Parameters<Api[K]>>] }

@@ -471,10 +471,6 @@ impl Window {
         list
     }
 
-    pub fn hit(&self, hit: &Value) -> El {
-        self.result_row(hit, true).role("button").hover(hover())
-    }
-
     fn result_row(&self, hit: &Value, show_place: bool) -> El {
         let rem = self.rem();
         let id = hit["id"].as_u64().unwrap_or_default();

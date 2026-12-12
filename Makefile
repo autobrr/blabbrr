@@ -72,6 +72,7 @@ rune-check: web
 	bash native/demo.sh bash native/check.sh
 	bash native/demo.sh bash native/check.sh channel
 	bash native/demo.sh bash native/check.sh panes
+	bash native/demo.sh bash native/check.sh pings
 
 parity: web-deps
 	go test ./internal/simnet -run '^TestChurnKeepsDemoRoles$$'

@@ -48,15 +48,6 @@ impl Window {
     }
 }
 
-impl Form {
-    pub(super) fn choose_section(&mut self, section: Option<Section>) {
-        if self.section != section {
-            self.account = AccountForm::default();
-            self.section = section;
-        }
-    }
-}
-
 fn input_key(field: PasswordField) -> String {
     format!("password-input-{}", field as usize)
 }
@@ -150,7 +141,7 @@ impl Window {
         };
         fields = fields.child(
             row().w_full().child(
-                account_button("save-password", save, true, rem)
+                settings_button("save-password", save, true, rem)
                     .disabled(saving)
                     .on_press(Self::change_password),
             ),
@@ -166,7 +157,7 @@ impl Window {
             &panel.logout
         };
         device = device.child(
-            account_button("logout", logout, false, rem)
+            settings_button("logout", logout, false, rem)
                 .w_full()
                 .help(string(&self.settings["server"]).to_owned())
                 .disabled(leaving)
@@ -181,7 +172,7 @@ impl Window {
         );
         if self.settings["background"] == true {
             device = device.child(
-                account_button("quit", "Quit blabbrr", false, rem)
+                settings_button("quit", "Quit blabbrr", false, rem)
                     .w_full()
                     .on_press(|_: &mut Window, tx: &mut Tx| tx.quit()),
             );
@@ -191,44 +182,4 @@ impl Window {
             .child(setting_group(0, &panel.password, rem).child(fields))
             .child(device)
     }
-}
-
-fn feedback(key: &str, value: &str, rem: f32) -> El {
-    body_text(value, 0.875 * rem, 400., danger_ink())
-        .key(key.to_owned())
-        .role("alert")
-        .w_full()
-        .wrap()
-}
-
-fn account_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
-    let ink = if primary { bg() } else { foreground() };
-    let mut button =
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .label(value.to_owned())
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .h(2.25 * rem)
-            .px(rem)
-            .center()
-            .radius(0.375 * rem)
-            .fill(if primary { blue() } else { panel() })
-            .hover(if primary {
-                mix(blue(), foreground(), 0.14)
-            } else {
-                hover()
-            })
-            .child(text(value.to_owned()).color(ink).font(
-                TextStyle::new(0.875 * rem, 500.).tracking(if cfg!(target_os = "macos") {
-                    -0.012 * rem
-                } else {
-                    -0.03 * rem
-                }),
-            ));
-    if !primary {
-        button = button.border(1., edge());
-    }
-    button
 }

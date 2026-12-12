@@ -402,7 +402,73 @@ pub enum PasswordCheck {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AlertsPanel {
+    pub labels: PingLabels,
+    pub nicks: Vec<String>,
+    pub words: Vec<PingWord>,
+    pub ready: bool,
+    pub can_add: bool,
+    pub undo: Option<String>,
+    pub problem: Option<String>,
+    pub summary: Option<String>,
+    pub hits: Vec<PingHit>,
+    pub device: DeviceAlert,
+}
+
+#[derive(Deserialize)]
+pub struct DeviceAlert {
+    pub hint: String,
+    pub action: String,
+}
+
+#[derive(Deserialize)]
+pub struct PingLabels {
+    pub title: String,
+    pub device: String,
+    pub hint: String,
+    pub list: String,
+    pub always: String,
+    pub placeholder: String,
+    pub input: String,
+    pub add: String,
+    pub undo: String,
+    pub jump: String,
+}
+
+#[derive(Deserialize)]
+pub struct PingWord {
+    pub word: String,
+    pub remove: String,
+}
+
+#[derive(Deserialize)]
+pub struct PingHit {
+    pub id: u64,
+    pub buffer: u64,
+    pub nick: String,
+    pub r#where: String,
+    pub before: String,
+    pub r#match: String,
+    pub after: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "text", rename_all = "lowercase")]
+pub enum PingAction<'a> {
+    Refresh,
+    Enter,
+    Leave,
+    Type(&'a str),
+    Paste(&'a str),
+    Submit,
+    Remove(&'a str),
+    Undo,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SettingsPanel {
+    pub alerts: Option<AlertsPanel>,
     pub account: Option<AccountPanel>,
     pub view: SettingsView,
     pub title: String,
@@ -427,18 +493,30 @@ impl Chat {
         }))
     }
 
+    pub fn ping(&mut self, action: PingAction<'_>) {
+        self.apply(json!({"op":"pings", "action": action}));
+    }
+
+    pub fn ping_draft(&self) -> String {
+        self.query(json!({"kind":"pingDraft"}))
+    }
+
+    pub fn is_word_list(&self, text: &str) -> bool {
+        self.query(json!({"kind":"isWordList", "text":text}))
+    }
+
     pub fn settings_panel(
         &self,
         chosen: Option<layout::Section>,
         split: bool,
         size: usize,
         notifications: bool,
-        words: usize,
+        requesting: bool,
         now: i64,
     ) -> Option<SettingsPanel> {
         self.query(
             json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
-            "notifications":notifications, "words":words, "now":now}),
+            "notifications":notifications, "requesting":requesting, "now":now}),
         )
     }
 }

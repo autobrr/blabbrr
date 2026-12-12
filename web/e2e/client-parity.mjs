@@ -39,17 +39,29 @@ async function measureSettings(width) {
       box("summary-" + name, summary)
       return { name, summary: summary.textContent, current: button.hasAttribute("aria-current") }
     })
+    const pings = node.querySelector(".pings")
     const account = node.querySelector(".account-form")
     const controls = Array.from(node.querySelectorAll(".setting"), (group, i) => {
-      box("setting-" + i, group)
-      box("setting-hint-" + i, group.querySelector(".settings-hint"))
+      if (!pings || i === 0) box("setting-" + i, group)
+      box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
       box("setting-title-" + i, group.querySelector("h3"))
       box("setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
       const choices = Array.from(group.querySelectorAll("[data-slot=toggle-group-item]"), (item) => ({
         label: item.textContent, selected: item.getAttribute("data-state") === "on",
       }))
-      return { title: group.querySelector("h3").textContent, hint: group.querySelector(".settings-hint")?.textContent ?? null, choices }
+      return { title: group.querySelector("h3").textContent, hint: group.querySelector(".settings-hint, .pings-hint")?.textContent ?? null, choices }
     })
+    let alerts = null
+    if (pings) {
+      const input = pings.querySelector("input")
+      const add = pings.querySelector(".pings-add button")
+      const nick = pings.querySelector("[data-nick]")
+      if (input.disabled || !add.disabled || !nick || nick.querySelector("button")) throw new Error("Expected an empty editor with a permanent nick")
+      box("ping-list", pings.querySelector(".word-chips"))
+      box("ping-input", input)
+      box("ping-add", add)
+      alerts = { input: input.getAttribute("aria-label"), add: add.textContent, always: nick.title }
+    }
     let profile = null
     if (account) {
       box("account-fields", account)
@@ -81,7 +93,7 @@ async function measureSettings(width) {
       return { name: card.querySelector("h3").textContent, status: card.querySelector("p").textContent, actions }
     })
     if (networks.length) box("network-button-add", node.querySelector(".network-settings > button"))
-    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks, profile }
+    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks, profile, alerts }
   })
   const initial = await read()
   const back = panel.getByRole("button", { name: "Back to Settings" })
@@ -125,6 +137,22 @@ async function measureSettings(width) {
     assert.deepEqual(await menu.boundingBox(), before)
   }
   await index("interface")
+  await section("notifications")
+  const word = panel.locator(".pings input:enabled")
+  await word.waitFor()
+  const notifications = await read()
+  await word.fill("a")
+  await word.press("Enter")
+  const refusal = panel.locator(".pings [role=alert][data-shown]")
+  await refusal.waitFor()
+  notifications.alerts.refusal = await refusal.textContent()
+  assert.equal(await word.inputValue(), "a")
+  if (width === 1280) {
+    await word.fill("docker")
+    await panel.locator(".ping-hit mark").first().waitFor()
+    assert((await panel.locator(".ping-hit mark").allTextContents()).every((mark) => mark.toLowerCase() === "docker"))
+  }
+  await index("notifications")
   await section("networks")
   const networks = await read()
   assert.equal(networks.networks.length, 1)
@@ -167,7 +195,7 @@ async function measureSettings(width) {
   await index("account")
   await page.keyboard.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { width, index: initial.controls.length ? null : initial, chat, display, networks, account, examples }
+  return { width, index: initial.controls.length ? null : initial, chat, display, notifications, networks, account, examples }
 }
 
 async function measureAppearance(width) {

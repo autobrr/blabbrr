@@ -864,6 +864,112 @@ fn inspect_account(rt: &mut Runtime<Window>, web: &Value) {
     );
 }
 
+fn wait_for_editor(rt: &mut Runtime<Window>) {
+    wait_until(rt, |rt| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some("ping-input") && !e.disabled)
+    });
+}
+
+fn inspect_pings(rt: &mut Runtime<Window>) {
+    let words = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("ping-text-"))
+            })
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+    };
+    wait_for_editor(rt);
+    rt.set_viewport((390., 800.), 1.);
+    rt.frame(0.016);
+    click(rt, "ping-input");
+    rt.key(Key::Text("W".repeat(64)).into());
+    rt.frame(0.016);
+    click(rt, "ping-add");
+    rt.settle_all();
+    rt.frame(0.016);
+    click(rt, "ping-remove-0");
+    assert!(words(rt).is_empty());
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    for (enabled, action) in [
+        (true, "Stop notifying this device"),
+        (false, "Notify me on this device"),
+    ] {
+        click(rt, "notifications");
+        assert_eq!(rt.state.settings["notifications"], enabled);
+        assert!(rt.elements().iter().any(
+            |e| e.key.as_deref() == Some("notifications") && e.label.as_deref() == Some(action)
+        ));
+    }
+    click(rt, "ping-input");
+    rt.key(Key::Text("docker".into()).into());
+    rt.frame(0.016);
+    wait_until(rt, |rt| rt.find("ping-hit-0").is_some());
+    assert!(words(rt).is_empty());
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("ping-summary")
+            && e.text
+                .as_deref()
+                .is_some_and(|s| s.contains("“docker” would have pinged you"))
+    }));
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(words(rt), ["docker"]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ping-input") && e.focused)
+    );
+    assert_eq!(rt.state.form.get("ping-input"), "");
+    rt.key(Key::Text("ratio,".into()).into());
+    rt.frame(0.016);
+    assert_eq!(words(rt), ["docker", "ratio"]);
+    rt.paste("seed box\nhnr");
+    rt.frame(0.016);
+    let list = ["docker", "ratio", "seed box", "hnr"];
+    assert_eq!(words(rt), list);
+    click(rt, "ping-remove-1");
+    assert_eq!(words(rt), ["docker", "seed box", "hnr"]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ping-input") && e.focused)
+    );
+    click(rt, "ping-undo");
+    assert_eq!(words(rt), list);
+    click(rt, "close");
+    click(rt, "settings");
+    click(rt, "section-Notifications");
+    wait_for_editor(rt);
+    assert_eq!(words(rt), list);
+    for i in (1..4).rev() {
+        click(rt, &format!("ping-remove-{i}"));
+    }
+    wait_until(rt, |rt| rt.find("ping-hit-0").is_some());
+    let room = rt.state.chat.active.unwrap();
+    click(rt, "ping-hit-0");
+    assert_eq!(rt.state.screen, Screen::None);
+    wait_for(rt, |s| {
+        s.chat
+            .lines
+            .iter()
+            .any(|m| Some(m.id) == s.chat.flash && m.text.to_lowercase().contains("docker"))
+    });
+    if rt.state.chat.active != Some(room) {
+        click(rt, &format!("room-{room}"));
+        wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    }
+    rt.update(|s, tx| s.latest(tx));
+    wait_for(rt, |s| !s.chat.has_newer && !s.chat.loading);
+}
+
 fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
     assert_eq!(items(measured).len(), 4);
     for view in items(measured) {
@@ -878,6 +984,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
         for (title, name) in [
             ("Chat", "chat"),
             ("Interface", "display"),
+            ("Notifications", "notifications"),
             ("Networks", "networks"),
             ("Account", "account"),
         ] {
@@ -892,7 +999,44 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         .any(|e| e.key.as_deref() == Some("sections") && e.focused)
                 );
             }
+            if title == "Notifications" {
+                wait_for_editor(rt);
+            }
             compare_settings(rt, &view[name], width);
+            if title == "Notifications" {
+                let alerts = &view[name]["alerts"];
+                let elements = rt.elements();
+                let get = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                        .unwrap()
+                };
+                assert_eq!(get("ping-input").label.as_deref(), alerts["input"].as_str());
+                assert_eq!(get("ping-add").label.as_deref(), alerts["add"].as_str());
+                assert!(get("ping-add").disabled);
+                assert_eq!(
+                    get("ping-nick-0").help.as_deref(),
+                    alerts["always"].as_str()
+                );
+                assert_eq!(
+                    get("ping-self-0").text.as_deref(),
+                    Some(rt.state.chat.networks[0].nick.as_str())
+                );
+                click(rt, "ping-input");
+                rt.key(Key::Text("a".into()).into());
+                rt.frame(0.016);
+                rt.key(Key::Enter.into());
+                rt.frame(0.016);
+                assert_eq!(rt.state.form.get("ping-input"), "a");
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("ping-error")
+                            && e.role == "alert"
+                            && e.text.as_deref() == alerts["refusal"].as_str())
+                );
+            }
             if title == "Chat" && !items(&view["examples"]).is_empty() {
                 rt.update(|_, tx| tx.focus("statusMessages-grouped", true));
                 rt.frame(0.016);
@@ -1672,29 +1816,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "close");
     click(rt, "settings");
     click(rt, "section-Notifications");
-    click(rt, "words");
-    settled(rt);
-    click(rt, "words");
-    rt.key(KeyEvent {
-        key: Key::Command('a'),
-        mods: rune::Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
-    rt.key(Key::Text("docker".into()).into());
-    rt.frame(0.016);
-    click(rt, "preview-words");
-    settled(rt);
-    assert!(rt.state.form.data["count"].as_u64().unwrap() > 0);
-    click(rt, "save-words");
-    settled(rt);
-    click(rt, "settings");
-    click(rt, "section-Notifications");
-    click(rt, "words");
-    settled(rt);
-    assert_eq!(rt.state.form.get("words"), "docker");
-    click(rt, "close");
+    inspect_pings(rt);
     click(rt, "channels");
     assert!(rt.find("add-network").is_none());
     assert!(rt.find("people-filter").is_some());

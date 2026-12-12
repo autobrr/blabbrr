@@ -1,39 +1,26 @@
 use super::*;
+mod notifications;
 mod profile;
 use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
 use layout::{SIZES, Section, TEXT_LABELS};
 pub use profile::AccountForm;
 
 impl Window {
-    fn local_setting(&self, key: &'static str, title: &str) -> El {
-        let on = self.settings[key] == true;
-        action(key, &format!("{}  {title}", if on { "✓" } else { "○" })).on_press(
-            move |s: &mut Window| {
-                #[cfg(target_os = "macos")]
-                if key == "notifications" && !on && !s.demo && !cfg!(test) {
-                    let Some(handle) = s.handle.clone() else {
-                        return;
-                    };
-                    rune_notify::request_permission(move |status| {
-                        handle.update(move |s, _| {
-                            if status.is_allowed() {
-                                s.settings["notifications"] = json!(true);
-                                s.version += 1;
-                                s.persist();
-                            } else {
-                                s.form.error =
-                                    "Allow notifications for blabbrr in System Settings.".into();
-                            }
-                        });
-                    });
-                    return;
-                }
-                s.settings[key] = json!(!on);
-                s.version += 1;
-                s.persist()
-            },
-        )
+    fn choose_section(&mut self, section: Option<Section>) {
+        if self.form.section == section {
+            return;
+        }
+        if self.form.section == Some(Section::Notifications) {
+            self.chat.ping(blabbrr_core::PingAction::Leave);
+            self.form.fields.remove("ping-input");
+        }
+        self.form.account = AccountForm::default();
+        self.form.section = section;
+        if section == Some(Section::Notifications) {
+            self.chat.ping(blabbrr_core::PingAction::Enter);
+        }
     }
+
     pub fn settings_drawer(&self, drawer: El, small: bool) -> El {
         let rem = self.rem();
         let Some(panel) = self.chat.settings_panel(
@@ -41,7 +28,7 @@ impl Window {
             !small,
             self.size_index(),
             self.settings["notifications"] == true,
-            self.form.word_count,
+            self.requesting_notifications,
             self.form.example_time,
         ) else {
             return drawer.child(chrome::close());
@@ -60,7 +47,7 @@ impl Window {
                 chrome::button("sections", "Back to Settings", &chrome::LEFT)
                     .size(2.25 * rem, 2.25 * rem)
                     .on_press(move |s: &mut Window, tx: &mut Tx| {
-                        s.form.choose_section(None);
+                        s.choose_section(None);
                         tx.focus(key.clone(), false);
                         tx.scroll_into_view(key.clone());
                     }),
@@ -162,7 +149,7 @@ impl Window {
                 option = option.child(rune::icon(&chrome::RIGHT, 1.5 * rem).color(dim()));
             }
             menu = menu.child(option.on_press(move |s: &mut Window, tx: &mut Tx| {
-                s.form.choose_section(Some(id));
+                s.choose_section(Some(id));
                 if split {
                     tx.instant();
                 }
@@ -192,7 +179,7 @@ impl Window {
     fn section_body(&self, section: Section, panel: &SettingsPanel) -> El {
         let rem = self.rem();
         let mut body = stack().gap(0.);
-        if matches!(section, Section::Notifications | Section::Networks) {
+        if section == Section::Networks {
             body = body.padding(rem).gap(0.75 * rem);
         }
         match section {
@@ -247,11 +234,9 @@ impl Window {
                 body = self.preference_controls(body, section, panel);
             }
             Section::Notifications => {
-                body = body
-                    .child(nav("words", "Mention words", Screen::Words))
-                    .child(self.local_setting("notifications", "Desktop notifications"))
-                    .child(self.local_setting("silent", "Silent"))
-                    .child(self.local_setting("background", "Minimize on close"));
+                if let Some(alerts) = &panel.alerts {
+                    body = self.notification_settings(alerts);
+                }
             }
             Section::Networks => {
                 if self.chat.networks.is_empty() {
@@ -400,45 +385,6 @@ impl Window {
     fn size_index(&self) -> usize {
         self.settings["size"].as_u64().unwrap_or(1) as usize % SIZES.len()
     }
-    pub fn mention_words(&self) -> El {
-        let f = &self.form;
-        let mut body = stack().child(nav("back", "Settings", Screen::Settings));
-        for n in &self.chat.networks {
-            body = body.child(hint(format!("{} · {}", n.name, n.nick)))
-        }
-        body = body
-            .child(f.field("words", "Words or phrases, separated by commas", false))
-            .child(
-                group()
-                    .child(
-                        action("preview-words", "Preview").on_press(|s: &mut Window| {
-                            s.fetch(Call::Matches(s.words()), Self::store)
-                        }),
-                    )
-                    .child(action("save-words", "Save").on_press(|s: &mut Window| {
-                        s.fetch(Call::SaveWords(s.words()), Self::finish)
-                    })),
-            );
-        if f.data.is_object() {
-            body = body.child(hint(format!(
-                "{} matches in {} messages",
-                f.data["count"], f.data["scanned"]
-            )));
-            for hit in items(&f.data["hits"]) {
-                body = body.child(self.hit(&hit["message"]))
-            }
-        }
-        body
-    }
-    fn words(&self) -> Vec<String> {
-        self.form
-            .get("words")
-            .split(',')
-            .map(str::trim)
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect()
-    }
     pub fn rem(&self) -> f32 {
         SIZES[self.size_index()]
     }
@@ -495,7 +441,7 @@ fn setting(i: usize, name: &str, hint: &str, rem: f32) -> El {
                 TextStyle::new(0.875 * rem, 400.)
                     .lh(0.875 * rem * layout::LINEHEIGHT)
                     .tracking(if cfg!(target_os = "macos") {
-                        -0.01 * rem
+                        -0.014 * rem
                     } else {
                         -0.024 * rem
                     }),
@@ -619,4 +565,44 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
         }
     }
     sample
+}
+
+fn feedback(key: &str, value: &str, rem: f32) -> El {
+    body_text(value, 0.875 * rem, 400., danger_ink())
+        .key(key.to_owned())
+        .role("alert")
+        .w_full()
+        .wrap()
+}
+
+fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
+    let ink = if primary { bg() } else { foreground() };
+    let mut button =
+        row()
+            .key(key.to_owned())
+            .role("button")
+            .label(value.to_owned())
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .h(2.25 * rem)
+            .px(rem)
+            .center()
+            .radius(0.375 * rem)
+            .fill(if primary { blue() } else { panel() })
+            .hover(if primary {
+                mix(blue(), foreground(), 0.14)
+            } else {
+                hover()
+            })
+            .child(text(value.to_owned()).color(ink).font(
+                TextStyle::new(0.875 * rem, 500.).tracking(if cfg!(target_os = "macos") {
+                    -0.012 * rem
+                } else {
+                    -0.03 * rem
+                }),
+            ));
+    if !primary {
+        button = button.px(rem + 1.).border(1., edge());
+    }
+    button
 }

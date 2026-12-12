@@ -1,14 +1,14 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 
-import { layout, settingsPanel, settingsSummaries } from "@/core/presentation"
+import { layout, pingLabels, settingsPanel, settingsSummaries, type PingEditor } from "@/core/presentation"
 import type { BufferId, MessageId, NetworkId } from "@/protocol"
 
 import { AccountSettings } from "../account"
 import { DeviceAlerts, useDeviceStatus } from "../alerts"
 import { Panel, useMediaQuery, useSessionState } from "../kit"
-import { PingWords, usePingCount } from "../mentions"
+import { PingWords, usePingEditor } from "../mentions"
 import { NetworkSettings } from "../networks"
 import { Button, DialogClose } from "../primitives"
 import { PreferenceControls } from "./PreferenceControls"
@@ -30,9 +30,10 @@ type Props = Actions & {
 }
 
 export function Settings({ open, section, onClose, ...actions }: Props) {
+  const editor = usePingEditor(open)
   return (
     <Panel open={open} onClose={onClose} name="settings" title="Settings">
-      <SettingsBody start={section} {...actions} />
+      <SettingsBody editor={editor} start={section} {...actions} />
     </Panel>
   )
 }
@@ -47,7 +48,7 @@ function moving(direction: Direction, change: () => void) {
   document.startViewTransition({ update: () => flushSync(change), types: [`settings-${direction}`] })
 }
 
-function SettingsBody({ start, ...actions }: Actions & { readonly start: SettingsSection | null }) {
+function SettingsBody({ start, editor, ...actions }: Actions & { readonly editor: PingEditor; readonly start: SettingsSection | null }) {
   const split = useMediaQuery("(min-width: " + String(layout.split) + "rem)")
   const [chosen, setChosen] = useState<SettingsSection | null>(start)
   const rows = useRef(new Map<SettingsSection, HTMLButtonElement>())
@@ -55,7 +56,7 @@ function SettingsBody({ start, ...actions }: Actions & { readonly start: Setting
   const focusNext = useRef<"back" | SettingsSection | null>(null)
   const headingId = useId()
   const { shown, view, heading, title } = settingsPanel(chosen, split)
-  const summaries = useSummaries()
+  const summaries = useSummaries(editor)
   const columns = split ? `minmax(11rem, ${String(layout.settingsNav)}rem) minmax(0, 1fr)` : undefined
 
   useEffect(() => {
@@ -135,7 +136,7 @@ function SettingsBody({ start, ...actions }: Actions & { readonly start: Setting
             <h2 id={headingId} className="settings-heading">
               {heading}
             </h2>
-            <SectionBody section={shown} {...actions} />
+            <SectionBody editor={editor} section={shown} {...actions} />
           </section>
         )}
       </div>
@@ -143,7 +144,7 @@ function SettingsBody({ start, ...actions }: Actions & { readonly start: Setting
   )
 }
 
-function SectionBody({ section, onJump, onAddNetwork, onEditNetwork, onRemoveNetwork }: Actions & { readonly section: SettingsSection }) {
+function SectionBody({ section, editor, onJump, onAddNetwork, onEditNetwork, onRemoveNetwork }: Actions & { readonly editor: PingEditor; readonly section: SettingsSection }) {
   const pingsId = useId()
   const deviceId = useId()
   switch (section) {
@@ -160,11 +161,11 @@ function SectionBody({ section, onJump, onAddNetwork, onEditNetwork, onRemoveNet
       return (
         <>
           <section className="setting" aria-labelledby={pingsId}>
-            <h3 id={pingsId}>What pings you</h3>
-            <PingWords onJump={onJump} />
+            <h3 id={pingsId}>{pingLabels.title}</h3>
+            <PingWords editor={editor} onJump={onJump} />
           </section>
           <section className="setting" aria-labelledby={deviceId}>
-            <h3 id={deviceId}>This device</h3>
+            <h3 id={deviceId}>{pingLabels.device}</h3>
             <DeviceAlerts />
           </section>
         </>
@@ -178,9 +179,10 @@ function SectionBody({ section, onJump, onAddNetwork, onEditNetwork, onRemoveNet
   }
 }
 
-function useSummaries() {
+function useSummaries(editor: PingEditor) {
+  const count = useSyncExternalStore(editor.subscribe, () => editor.get().words.length)
   const preferences = useSessionState((state) => state.preferences)
   const networks = useSessionState((state) => state.networks)
   const username = useSessionState((state) => state.username)
-  return settingsSummaries({ preferences, networks, username }, textSize.useValue(), usePingCount(), useDeviceStatus())
+  return settingsSummaries({ preferences, networks, username }, textSize.useValue(), count, useDeviceStatus())
 }
