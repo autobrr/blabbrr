@@ -5360,3 +5360,60 @@ fn dialog_keys() {
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::None);
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies delayed command responses"]
+fn draft_commands() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    let start = |rt: &mut Runtime<Window>, text: &str| {
+        replace_input(rt, "composer", text);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        assert!(rt.state.chat.running);
+    };
+    start(&mut rt, "/join #coffee");
+    click(&mut rt, "room-4");
+    replace_input(&mut rt, "composer", "another conversation");
+    assert!(!rt.state.chat.running);
+    click(&mut rt, "room-3");
+    assert!(rt.state.chat.running);
+    replace_input(&mut rt, "composer", "next message");
+    advance_fixture();
+    wait_for(&mut rt, |s| !s.chat.running);
+    assert_eq!(rt.state.draft.text, web["draft"]);
+    start(&mut rt, "/join #coffee");
+    rt.key(KeyEvent {
+        key: Key::Up,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.find("reply-bar").is_some());
+    advance_fixture();
+    wait_for(&mut rt, |s| !s.chat.running);
+    assert_eq!(rt.state.reply.as_ref().unwrap().snippet, web["reply"]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    start(&mut rt, "/join #locked");
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("composer-error").is_some());
+    click(&mut rt, "room-4");
+    assert_eq!(rt.state.draft.text, "another conversation");
+    assert!(rt.find("composer-error").is_none());
+    click(&mut rt, "room-3");
+    assert_eq!(
+        rt.state
+            .chat
+            .composer(&rt.state.draft.text, false)
+            .unwrap()
+            .error
+            .as_deref(),
+        web["refusal"].as_str()
+    );
+    replace_input(&mut rt, "composer", "new draft");
+    assert!(rt.find("composer-error").is_none());
+}

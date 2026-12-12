@@ -1,5 +1,5 @@
-import { messagesOf, type PendingReply, type Timeline } from "@/core/timeline"
-import { isConversational, type Buffer, type Member, type Message, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { messagesOf, type Draft, type PendingReply, type Timeline } from "@/core/timeline"
+import { isConversational, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
 
 import { isCommand } from "./command"
 
@@ -71,4 +71,72 @@ export function composerPanel(
     disabled: running || text.trim() === "",
     note: phase === "ready" ? null : `${network?.name ?? "The network"} ${waitingPhases[phase]}. What you send now goes out when it is back.`,
   } as const
+}
+
+type ComposerPort = {
+  send(room: BufferId, draft: Draft): void
+  command(room: BufferId, text: string): Promise<void>
+  setConnected(network: NetworkId, connected: boolean): Promise<void>
+}
+type CommandState =
+  | { running: true; refusal: null }
+  | { running: false; refusal: string | null }
+
+const idle = { running: false, refusal: null } as const
+const editedWhileRunning = { running: true, refusal: null } as const
+
+export function createComposer(port: ComposerPort) {
+  const states = new Map<BufferId, CommandState>()
+  const listeners = new Set<() => void>()
+  const state = (room: BufferId) => states.get(room) ?? idle
+
+  function publish(room: BufferId, next: CommandState) {
+    if (next === idle) states.delete(room)
+    else states.set(room, next)
+    listeners.forEach((listener) => listener())
+  }
+
+  function edited(room: BufferId) {
+    const current = state(room)
+    if (current === idle || current === editedWhileRunning) return
+    publish(room, current.running ? editedWhileRunning : idle)
+  }
+
+  async function submit(buffer: Buffer, network: NetworkStatus | null, draft: Draft | null, clear: () => void) {
+    const room = buffer.id
+    const text = draft?.text ?? ""
+    const panel = composerPanel(buffer, network, text, state(room).running)
+    if (panel.disabled) return
+    if (panel.kind === "write") {
+      if (!draft) return
+      if (!panel.command) {
+        edited(room)
+        port.send(room, draft)
+        clear()
+        return
+      }
+    } else if (draft) return
+
+    const pending = { running: true, refusal: null } as const
+    publish(room, pending)
+    try {
+      if (panel.kind === "connect") await port.setConnected(buffer.network, true)
+      else await port.command(room, panel.kind === "rejoin" ? panel.command : text)
+    } catch (error) {
+      const refusal = error instanceof Error ? error.message : "That did not work."
+      publish(room, state(room) === pending ? { running: false, refusal } : idle)
+      return
+    }
+    const sent = draft && state(room) === pending
+    publish(room, idle)
+    if (sent) clear()
+  }
+
+  return {
+    state, edited, submit,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
 }

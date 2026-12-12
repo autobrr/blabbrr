@@ -7,7 +7,7 @@ import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
-import { changeDraft, Composer, mentionInDraft } from "../composer"
+import { Composer, createDrafts } from "../composer"
 import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
@@ -100,6 +100,7 @@ export function AppShell() {
 
 function Chat() {
   const session = useSession()
+  const [drafts] = useState(() => createDrafts(session))
   const wide = useMediaQuery("(min-width: " + String(layout.wide) + "rem)")
   const roomy = useMediaQuery("(min-width: " + String(layout.roomy) + "rem)")
   const docked = useDocked()
@@ -176,29 +177,29 @@ function Chat() {
   const reply = useCallback(
     (message: Message) => {
       if (bufferId !== undefined) {
-        changeDraft(bufferId, { replyTo: draftReply(message) })
+        drafts.change(bufferId, { replyTo: draftReply(message) })
       }
     },
-    [bufferId],
+    [bufferId, drafts],
   )
   const edit = useCallback(
     (pending: Pending) => {
       if (bufferId !== undefined && session.discard(bufferId, pending.tag)) {
-        changeDraft(bufferId, { text: pending.text, quote: pending.quote, replyTo: pending.reply ?? null })
+        drafts.change(bufferId, { text: pending.text, quote: pending.quote, replyTo: pending.reply ?? null })
       }
     },
-    [bufferId, session],
+    [bufferId, drafts, session],
   )
 
   const mention = useCallback(
     (nick: string) => {
       if (bufferId !== undefined) {
-        mentionInDraft(bufferId, nick)
+        drafts.mention(bufferId, nick)
       }
       setPanel(null)
       setPane("chat")
     },
-    [bufferId],
+    [bufferId, drafts],
   )
 
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
@@ -291,7 +292,7 @@ function Chat() {
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
           <TimelineView key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
-          <Composer members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
+          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
         </>
       ) : content.kind === "welcome" ? (
         <section className="welcome">

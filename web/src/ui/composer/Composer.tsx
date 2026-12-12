@@ -6,23 +6,20 @@ import { completeNick, completionNames, insertMention, composerPanel, draftReply
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
-import { useLookups, useSession } from "../kit"
+import { useLookups } from "../kit"
 import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { useDraft } from "./drafts"
+import { type createDrafts, useDraft } from "./drafts"
 import { MentionList } from "./MentionList"
 
-type Props = { readonly buffer: Buffer; readonly members: Members; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
+type Props = { readonly drafts: ReturnType<typeof createDrafts>; readonly buffer: Buffer; readonly members: Members; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
 
-export function Composer({ buffer, members, network, timeline }: Props) {
-  const session = useSession()
+export function Composer({ drafts, buffer, members, network, timeline }: Props) {
   const lookups = useLookups()
-  const [draft, change] = useDraft(buffer.id)
+  const { draft, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const input = useRef<HTMLTextAreaElement>(null)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
-  const [running, setRunning] = useState(false)
-  const [refusal, setRefusal] = useState<string | null>(null)
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
   const [pointed, setPointed] = useState<MentionPoint | null>(null)
@@ -68,20 +65,6 @@ export function Composer({ buffer, members, network, timeline }: Props) {
 
   const panel = composerPanel(buffer, network, draft.text, running)
 
-  const runCommand = async (text: string, act: () => Promise<void> = () => session.command(buffer.id, text)) => {
-    setRunning(true)
-    setRefusal(null)
-    try {
-      await act()
-      return true
-    } catch (error) {
-      setRefusal(error instanceof Error ? error.message : "That did not work.")
-      return false
-    } finally {
-      setRunning(false)
-    }
-  }
-
   const refused = refusal !== null && (
     <p id={`composer-refusal-${buffer.id}`} className="composer-refusal" role="alert">
       {refusal}
@@ -97,7 +80,7 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           variant="outline"
           size="sm"
           disabled={panel.disabled}
-          onClick={() => void (panel.kind === "connect" ? runCommand("", () => session.setConnected(buffer.network, true)) : runCommand(panel.command))}
+          onClick={() => void drafts.commands.submit(buffer, network, null, clear)}
         >
           {panel.action}
         </Button>
@@ -107,20 +90,10 @@ export function Composer({ buffer, members, network, timeline }: Props) {
   }
 
   const { server } = panel
-  const submit = async () => {
-    const text = draft.text
-    if (panel.disabled) {
-      return
-    }
+  const submit = () => {
+    if (panel.disabled) return
     completion.current = null
-    if (panel.command) {
-      if (await runCommand(text)) {
-        change({ text: "", replyTo: null, quote: "auto" })
-      }
-      return
-    }
-    session.send(buffer.id, { text, quote: draft.quote, replyTo: replyTo ?? undefined })
-    change({ text: "", replyTo: null, quote: "auto" })
+    void drafts.commands.submit(buffer, network, { text: draft.text, quote: draft.quote, replyTo: replyTo ?? undefined }, clear)
   }
 
   const placeCaret = (text: string, at: number) => {
@@ -171,7 +144,7 @@ export function Composer({ buffer, members, network, timeline }: Props) {
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
-      void submit()
+      submit()
     } else if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
       const field = event.currentTarget
       const names = completionNames(speakers, members.list)
@@ -199,7 +172,7 @@ export function Composer({ buffer, members, network, timeline }: Props) {
       className="composer"
       onSubmit={(event) => {
         event.preventDefault()
-        void submit()
+        submit()
       }}
     >
       {replyTo !== null && (
@@ -279,7 +252,6 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           spellCheck={!server}
           onChange={(event) => {
             completion.current = null
-            setRefusal(null)
             setCaret(event.target.selectionStart)
             if (mentionAt(event.target.value, event.target.selectionStart) === null) {
               setDismissed(null)

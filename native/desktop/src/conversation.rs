@@ -83,12 +83,15 @@ impl Window {
         content
     }
     pub fn clear_reply(&mut self) {
-        self.reply = None;
+        if self.reply.take().is_some() {
+            self.chat.edited();
+        }
         self.prefix.clear();
         self.plan_id = None;
     }
     pub fn start_reply(&mut self, id: u64, tx: &mut Tx) {
         if let Some(target) = self.chat.draft_reply(id) {
+            self.chat.edited();
             self.restore_reply(target, tx)
         }
     }
@@ -101,7 +104,10 @@ impl Window {
         let Some(target) = &self.reply else {
             return;
         };
-        self.quote = mode;
+        if self.quote != mode {
+            self.chat.edited();
+            self.quote = mode;
+        }
         self.prefix.clear();
         self.ticket += 1;
         self.plan_id = Some(self.ticket);
@@ -111,6 +117,7 @@ impl Window {
     }
     pub fn edit_pending(&mut self, p: &blabbrr_core::Pending, tx: &mut Tx) {
         self.chat.discard(&p.tag);
+        self.chat.edited();
         self.draft.replace_text(p.text.clone());
         self.clear_reply();
         self.quote = p.quote;
@@ -133,6 +140,7 @@ impl Window {
         };
         self.reset_completion();
         self.cycle = next.cycle;
+        self.chat.edited();
         self.draft.replace_text_recorded(next.text);
         self.draft.focus = next.before.len();
         self.draft.anchor = self.draft.focus;

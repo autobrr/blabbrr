@@ -60,6 +60,7 @@ import {
   appendMention,
   insertMention,
   composerPanel,
+  createComposer,
   draftReply,
   delivery,
   replyBar,
@@ -105,8 +106,7 @@ const effects: unknown[] = []
 const notifications: ChatNotification[] = []
 let streamId = 0
 const listeners = new Map<string, (event: StreamFrame) => void>()
-const commands = new Set<number>()
-let refusal: { room: number; text: string; reason: string } | undefined
+let composer: ReturnType<typeof createComposer>
 let completed: { room: number; text: string } | undefined
 let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
@@ -256,6 +256,7 @@ export function input(raw: string) {
         api, newTag, preferred: event.preferred,
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
+      composer = createComposer(session)
       pings = createPingEditor({
         read: () => api.mentionWords(),
         save: (words) => session.saveMentionWords(words),
@@ -314,8 +315,7 @@ export function input(raw: string) {
     case "open": { session.open(event.room); return; }
     case "jump": { session.jump(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
-    case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": break
-    case "edited": refusal = undefined; return
+    case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
   const state = session.getState()
   const room = state.active
@@ -332,26 +332,16 @@ export function input(raw: string) {
       session.attend(event.attending)
       if (timeline?.following !== event.following) session.follow(room, event.following)
       return
+    case "edited": composer.edited(room); return
     case "resume":
     case "send": {
       const buffer = state.buffers.find((entry) => entry.id === room)
-      if (!buffer || commands.has(room)) return
-      const text = event.op === "send" ? event.text : ""
-      const panel = composerPanel(buffer, state.networks.find((entry) => entry.id === buffer.network) ?? null, text, false)
-      refusal = undefined
-      if (event.op === "send" && panel.kind === "write" && !panel.command) {
-        session.send(room, { text, quote: event.quote, replyTo: event.reply ?? undefined })
-        return
-      }
-      if (event.op === "resume" && panel.kind === "write") return
-      commands.add(room)
-      const request = event.op === "resume" && panel.kind === "connect"
-        ? session.setConnected(buffer.network, true)
-        : session.command(room, event.op === "resume" && panel.kind === "rejoin" ? panel.command : text)
-      void request.then(
-        () => { if (event.op === "send") completed = { room, text } },
-        (error: unknown) => { refusal = { room, text, reason: failed(error) } },
-      ).finally(() => commands.delete(room))
+      if (!buffer) return
+      const network = state.networks.find((entry) => entry.id === buffer.network) ?? null
+      const draft = event.op === "send" ? { text: event.text, quote: event.quote, replyTo: event.reply ?? undefined } : null
+      void composer.submit(buffer, network, draft, () => {
+        if (draft) completed = { room, text: draft.text }
+      })
       return
     }
     case "resend": { session.resend(room, event.tag); return; }
@@ -368,7 +358,6 @@ export function drain() {
   let landing: number | undefined
   if (active !== previous?.active) {
     flash = undefined
-    refusal = undefined
   }
   if (target !== null) {
     landing = typeof target.row === "number" ? target.row : undefined
@@ -381,13 +370,14 @@ export function drain() {
   const members = roster.data?.members
   const rosterChanged = roster !== previous?.roster || networks !== previous.networks || room?.name !== previous.buffers.find((b) => b.id === previous?.active)?.name
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
+  const command = active === null ? null : composer.state(active)
   const result = JSON.stringify({
     roster: rosterChanged ? {
       state: roster.state,
       button: memberButton(room ? placeName(room, networks) : "", members?.length),
       members, invite: roster.data?.may.includes("invite"),
     } : undefined,
-    completed, running: active !== null && commands.has(active),
+    completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
     effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
@@ -568,9 +558,9 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "composer") {
     const network = networks.find((entry) => entry.id === room.network) ?? null
-    const panel = composerPanel(room, network, request.text, commands.has(room.id))
-    const error = refusal?.room === room.id && (panel.kind !== "write" || refusal.text === request.text) ? refusal.reason : null
-    return { ...panel, error, reply: request.replying ? replyBar : null }
+    const { running, refusal } = composer.state(room.id)
+    const panel = composerPanel(room, network, request.text, running)
+    return { ...panel, error: refusal, reply: request.replying ? replyBar : null }
   }
   if (request.kind === "people" || request.kind === "moderation") {
     if (request.kind === "moderation" && (request.room !== room.id || !roster.data)) return request.draft ? null : []

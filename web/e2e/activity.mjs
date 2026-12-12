@@ -168,6 +168,85 @@ const bothNetworks = {
   ],
 }
 
+function delayedCommands() {
+  let next = Promise.withResolvers()
+  return async (req, res) => {
+    if (req.url === "/advance") {
+      const finish = await next.promise
+      next = Promise.withResolvers()
+      finish()
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    let body = ""
+    for await (const chunk of req) body += chunk
+    const { text } = JSON.parse(body)
+    next.resolve(() => {
+      res.setHeader("Content-Type", "application/json")
+      if (text === "/join #locked") {
+        res.writeHead(400)
+        res.end('{"error":"Channel locked"}')
+      } else {
+        res.end('{"messages":[],"partial":false}')
+      }
+    })
+  }
+}
+
+async function draftCommands(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const send = page.locator(".composer .send")
+    const error = page.locator(".composer-refusal")
+    const to = async (name) => {
+      await page.locator(".room", { hasText: name }).first().click()
+      await page.locator(`textarea[aria-label="Message ${name}"]`).waitFor()
+    }
+    const start = async (text) => {
+      await field.fill(text)
+      await field.press("Enter")
+      await page.locator(".composer .send:disabled").waitFor()
+    }
+    await start("/join #coffee")
+    await to("spruce")
+    await field.fill("another conversation")
+    assert.ok(await send.isEnabled())
+    await to("maple")
+    assert.ok(await send.isDisabled(), "the command still owns the send button on return")
+    await field.fill("next message")
+    await advance(url)
+    await page.locator(".composer .send:enabled, .composer textarea:placeholder-shown").first().waitFor()
+    const draft = await field.inputValue()
+    assert.equal(draft, "next message")
+    await start("/join #coffee")
+    await field.press("Alt+ArrowUp")
+    await page.locator(".reply-bar").waitFor()
+    await advance(url)
+    await page.locator(".composer .send:enabled, .composer textarea:placeholder-shown").first().waitFor()
+    assert.ok(await page.locator(".reply-bar").isVisible())
+    const reply = await page.locator(".reply-bar-target span").innerText()
+    assert.equal(reply, "Line 84")
+    await field.press("Escape")
+    await start("/join #locked")
+    await advance(url)
+    const refusal = await error.innerText()
+    assert.equal(refusal, "Channel locked")
+    await to("spruce")
+    assert.equal(await field.inputValue(), "another conversation")
+    assert.ok(await error.isHidden())
+    await to("maple")
+    assert.ok(await error.isVisible())
+    assert.equal(await error.innerText(), refusal)
+    await field.fill("new draft")
+    assert.ok(await error.isHidden())
+    return { draft, reply, refusal }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function dialogKeys(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -508,6 +587,7 @@ async function measureRelay(url) {
 
 let settingsReads = 0
 let historyLines = messages
+let delayed
 let stageStream
 let failure
 const server = createServer((req, res) => {
@@ -515,6 +595,7 @@ const server = createServer((req, res) => {
   if (relay && ["/advance", "/api/events", "/api/buffers/3/messages", "/api/buffers/3/members", "/api/buffers/3/relays"].includes(path)) {
     return relay(req, res, path)
   }
+  if (delayed && req.method === "POST" && (path === "/advance" || path === "/api/buffers/3/messages")) return delayed(req, res)
   if (stageStream && (path === "/api/events" || path === "/advance")) return stageStream(path, res)
   if (path === "/api/events") {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
@@ -537,6 +618,8 @@ const server = createServer((req, res) => {
     }
     case "/api/buffers/3/members": return res.end(JSON.stringify({ members: [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
+    case "/api/messages/84/reply-plan": return res.end(JSON.stringify({ prefix: "maple: ", quoted: false }))
+    case "/api/buffers/4/messages": return res.end(JSON.stringify({ head, messages: [], hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
     case "/api/buffers/5/read":
     case "/api/buffers/6/read":
@@ -931,6 +1014,9 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  delayed = delayedCommands()
+  await run("draft_commands", draftCommands, [north])
+  delayed = undefined
   await run("dialog_keys", dialogKeys, [channel])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)

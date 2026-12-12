@@ -440,6 +440,7 @@ struct Update {
     roster: Option<Roster>,
     transcript: Option<Vec<Segment>>,
     running: bool,
+    refused: bool,
     completed: Option<Command>,
     effects: Vec<Effect>,
     notifications: Vec<Notification>,
@@ -568,6 +569,7 @@ impl Chat {
 pub struct Chat {
     model: Option<Model>,
     pub running: bool,
+    refused: bool,
     pub roster: Roster,
     connection: Option<Connection>,
     view: View,
@@ -660,7 +662,8 @@ impl Chat {
         self.apply(json!({"op":"command","room":room,"text":text}))
             .is_some()
     }
-    pub fn send(&mut self, text: &str) -> bool {
+    #[cfg(test)]
+    fn send(&mut self, text: &str) -> bool {
         self.send_reply(text, None)
     }
     pub fn send_reply(&mut self, text: &str, reply: Option<(&PendingReply, QuoteMode)>) -> bool {
@@ -671,13 +674,15 @@ impl Chat {
             (Some(target), mode)
         });
         self.apply(json!({"op":"send","text":text,"reply":target,"quote":quote}))
-            .is_some()
+            .is_some_and(|change| self.running || change.completed.is_some())
     }
     pub fn resume_conversation(&mut self) {
         self.apply(json!({"op":"resume"}));
     }
     pub fn edited(&mut self) {
-        self.apply(json!({"op":"edited"}));
+        if self.running || self.refused {
+            self.apply(json!({"op":"edited"}));
+        }
     }
     pub fn retry(&mut self, tag: &str) {
         self.apply(json!({"op":"resend","tag":tag}));
@@ -700,6 +705,7 @@ impl Chat {
             }
         };
         self.running = update.running;
+        self.refused = update.refused;
         if let Some(roster) = update.roster {
             self.roster = roster;
             self.people_cache.take();

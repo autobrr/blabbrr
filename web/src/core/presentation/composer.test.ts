@@ -1,8 +1,8 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
-import { networkPhases, type Message } from "@/protocol"
+import { buffer, networkPhases, type Message } from "@/protocol"
 
-import { composerPanel, draftReply, replyBar } from "./composer"
+import { composerPanel, createComposer, draftReply, replyBar } from "./composer"
 
 const room = { kind: "channel", name: "#harbor", closed: false } as const
 const ready = { name: "North", phase: "ready" } as const
@@ -45,4 +45,42 @@ it("keeps the message being answered without quoting its own reply prefix", () =
   expect(draftReply({ ...line, reply })).toEqual(answer)
   expect(draftReply({ ...line, reply: { ...reply, body: "yes" } })).toEqual({ ...answer, snippet: "yes" })
   expect(replyBar.choices.map((choice) => choice.mode)).toEqual(["auto", "always", "never"])
+})
+
+it("allows one command per conversation and applies its result only to the submitted draft", async () => {
+  const first = buffer.parse({ ...room, id: 3, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const second = { ...first, id: 4 }
+  const draft = { text: "/join #coffee", quote: "auto" } as const
+  const pending = Promise.withResolvers<undefined>()
+  const other = Promise.withResolvers<undefined>()
+  const command = vi.fn((id: number) => id === first.id ? pending.promise : other.promise)
+  const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
+  const clear = vi.fn()
+  const clearOther = vi.fn()
+  const a = composer.submit(first, null, draft, clear)
+  const b = composer.submit(second, null, draft, clearOther)
+  await composer.submit(first, null, draft, clear)
+  expect(command).toHaveBeenCalledTimes(2)
+  composer.edited(first.id)
+  expect(composer.state(first.id).running).toBe(true)
+  pending.reject(new Error("Too late"))
+  await a
+  expect(composer.state(first.id)).toEqual({ running: false, refusal: null })
+  expect(clear).not.toHaveBeenCalled()
+  expect(composer.state(second.id).running).toBe(true)
+  other.resolve(undefined)
+  await b
+  expect(clearOther).toHaveBeenCalledOnce()
+})
+
+it("never consumes a draft when the room needs to be joined again", async () => {
+  const closed = buffer.parse({ ...room, closed: true, id: 3, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const command = vi.fn().mockResolvedValue(undefined)
+  const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
+  const clear = vi.fn()
+  await composer.submit(closed, null, { text: "/join #other", quote: "auto" }, clear)
+  expect(command).not.toHaveBeenCalled()
+  await composer.submit(closed, null, null, clear)
+  expect(command).toHaveBeenCalledWith(closed.id, "/join #harbor")
+  expect(clear).not.toHaveBeenCalled()
 })

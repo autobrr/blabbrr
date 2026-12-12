@@ -65,6 +65,7 @@ impl Window {
     pub fn mention_member(&mut self, nick: &str, tx: &mut Tx) {
         if let Some(text) = self.chat.append_mention(&self.draft.text, nick) {
             self.reset_completion();
+            self.chat.edited();
             self.draft.replace_text_recorded(text);
             self.show(Screen::None, tx);
         }
@@ -220,17 +221,17 @@ impl Window {
                     )),
             )
             .child(f.input("dm", "Private message", false))
-            .child(
-                action("private", "Send privately").on_press(|s: &mut Window, tx: &mut Tx| {
+            .child(action("private", "Send privately").on_press(
+                move |s: &mut Window, tx: &mut Tx| {
                     let text = s.form.get("dm").trim();
                     if !text.is_empty()
                         && s.chat
-                            .send(&format!("/query {} {text}", s.form.get("nick")))
+                            .command(room, &format!("/query {} {text}", s.form.get("nick")))
                     {
                         s.show(Screen::None, tx)
                     }
-                }),
-            );
+                },
+            ));
         for choice in self.chat.member_moves(room, &nick).into_iter().flatten() {
             let target = nick.clone();
             let kind = choice.kind;
@@ -414,13 +415,16 @@ impl Window {
                     .child(f.input("join-name", "Channel name", false))
                     .child(f.input("join-key", "Channel key (optional)", true))
                     .child(action("join", "Join channel").on_press(
-                        |s: &mut Window, tx: &mut Tx| {
+                        move |s: &mut Window, tx: &mut Tx| {
                             if !s.form.get("join-name").is_empty()
-                                && s.chat.send(&format!(
-                                    "/join {} {}",
-                                    s.form.get("join-name"),
-                                    s.form.get("join-key")
-                                ))
+                                && s.chat.command(
+                                    id,
+                                    &format!(
+                                        "/join {} {}",
+                                        s.form.get("join-name"),
+                                        s.form.get("join-key")
+                                    ),
+                                )
                             {
                                 s.show(Screen::None, tx)
                             }

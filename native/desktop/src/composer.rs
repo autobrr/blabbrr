@@ -210,7 +210,6 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .fill(if disabled { panel() } else { primary() })
         .child(rune::icon(&chrome::SEND, 18.).color(if disabled { dim() } else { primary_ink() }))
         .on_press(Window::submit);
-    let has_error = panel_data.error.is_some();
     let editor = text_input(&s.draft, TextStyle::new(rem, 400.).lh(1.4 * rem))
         .key("composer")
         .label(label)
@@ -227,9 +226,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .autofocus()
         .on_edit(|s: &mut Window| &mut s.draft)
         .on_input_change(move |s: &mut Window, tx| {
-            if has_error {
-                s.chat.edited();
-            }
+            s.chat.edited();
             s.cycle = Value::Null;
             if s.mentions.dismissed.is_some()
                 && s.chat.mention_start(&s.draft.text, s.draft.focus).is_none()

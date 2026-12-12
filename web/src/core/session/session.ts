@@ -12,12 +12,11 @@ import {
   type Preferences,
   type PreferencesChange,
   type PreviewChoice,
-  type QuoteMode,
   type ReadState,
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, reduce, type Fetch, type Pending, type PendingReply, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, reduce, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -60,8 +59,6 @@ export type SessionState = {
   readonly preferencesProblem: string | null
   readonly notice: string | null
 }
-
-export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: PendingReply }
 
 export type Cancel = () => void
 

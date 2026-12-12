@@ -14,6 +14,8 @@ export type PendingStatus = "sending" | "waiting" | "sent" | "failed"
 
 export type PendingReply = { readonly to: MessageId; readonly nick: string; readonly snippet: string }
 
+export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: PendingReply }
+
 export type Pending = {
   readonly tag: string
   readonly text: string

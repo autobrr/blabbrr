@@ -1,2 +1,2 @@
 export { Composer } from "./Composer"
-export { changeDraft, mentionInDraft } from "./drafts"
+export { createDrafts } from "./drafts"
