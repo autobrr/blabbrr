@@ -1,14 +1,14 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { draftReply, layout, mentionCount, networkLocation, panelKeys, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { changeDraft, Composer, mentionInDraft } from "../composer"
-import { IconAction, keys, placeName, plural, useMediaQuery, useSession, useSessionState } from "../kit"
+import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
@@ -225,11 +225,10 @@ function Chat() {
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
-  const people = members.list?.length
+  const people = memberButton(name, members.list?.length)
   const channelsDocked = wide && docked.channels
   const peopleFit = wide && (roomy || !docked.channels)
   const peopleDocked = peopleFit && docked.people && members.state !== "none"
-  const showPeople = people === undefined ? `Show the people in ${name}` : `Show the ${plural(people, "person", "people")} in ${name}`
   const hidePeople = () => {
     docked.toggle("people")
     requestAnimationFrame(() => {
@@ -268,14 +267,14 @@ function Chat() {
         {members.state !== "none" && (
           <IconAction
             ref={peopleButton}
-            label={peopleDocked ? "Hide the people list" : showPeople}
+            label={peopleDocked ? people.hide : people.show}
             size="sm"
             className="head-people h-9"
             aria-busy={members.state === "loading"}
             onClick={() => (!wide ? setPane("end") : peopleFit ? docked.toggle("people") : setPanel({ kind: "members" }))}
           >
             <Users aria-hidden />
-            <span aria-hidden>{people ?? "–"}</span>
+            <span aria-hidden>{people.count}</span>
           </IconAction>
         )}
         <IconAction label="Search history" keys={keys(panelKeys.search)} onClick={() => openSearch({ text: "" })}>
@@ -314,7 +313,7 @@ function Chat() {
           {stage}
           {peopleDocked && (
             <aside className="people-dock" data-panel="members" aria-label={`People in ${name}`}>
-              <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} closeLabel="Hide the people list" onClose={hidePeople} onMention={mention} />
+              <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} closeLabel={people.hide} onClose={hidePeople} onMention={mention} />
             </aside>
           )}
         </>

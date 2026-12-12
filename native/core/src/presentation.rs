@@ -48,7 +48,6 @@ impl Chat {
         text: &str,
         pos: usize,
         cursor: &MentionCursor,
-        loading: bool,
         key: Option<&str>,
         plain: bool,
     ) -> Option<T> {
@@ -58,17 +57,11 @@ impl Chat {
         }
         self.query(json!({
             "kind":"mentions","text":text,"caret":before.encode_utf16().count(),
-            "loading":loading, "point":cursor.point, "dismissed":cursor.dismissed, "key":key, "plain":plain,
+            "point":cursor.point, "dismissed":cursor.dismissed, "key":key, "plain":plain,
         }))
     }
-    pub fn mentions(
-        &self,
-        text: &str,
-        pos: usize,
-        cursor: &MentionCursor,
-        loading: bool,
-    ) -> Option<MentionPanel> {
-        self.mention_query(text, pos, cursor, loading, None, true)
+    pub fn mentions(&self, text: &str, pos: usize, cursor: &MentionCursor) -> Option<MentionPanel> {
+        self.mention_query(text, pos, cursor, None, true)
     }
     pub fn mention_key(
         &self,
@@ -78,7 +71,7 @@ impl Chat {
         key: &str,
         plain: bool,
     ) -> Option<MentionAction> {
-        self.mention_query(text, pos, cursor, false, Some(key), plain)
+        self.mention_query(text, pos, cursor, Some(key), plain)
     }
     pub fn complete(
         &self,

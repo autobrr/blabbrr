@@ -258,7 +258,6 @@ pub struct View {
     pub banner: Option<String>,
     pub session_notice: Option<String>,
     pub active: Option<u64>,
-    pub roster: String,
     pub jumps: TimelineJumps,
     pub pending: Vec<Pending>,
     pub loading: bool,
@@ -390,12 +389,55 @@ pub struct Look {
     pub mono: bool,
 }
 
+#[derive(Deserialize, Default)]
+pub struct Roster {
+    pub button: MemberButton,
+    #[serde(flatten)]
+    pub state: RosterState,
+}
+
+#[derive(Deserialize, Default)]
+pub struct MemberButton {
+    pub show: String,
+    pub hide: String,
+    pub count: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum RosterState {
+    #[default]
+    None,
+    Loading,
+    Failed,
+    Ready {
+        members: Vec<Member>,
+        invite: bool,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct Member {
+    pub nick: String,
+    pub role: Option<String>,
+    pub account: Option<String>,
+    pub host: Option<String>,
+}
+
+impl Roster {
+    pub fn members(&self) -> &[Member] {
+        match &self.state {
+            RosterState::Ready { members, .. } => members,
+            _ => &[],
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Update {
     sidebar: Option<Sidebar>,
     controls: Option<Vec<Control>>,
-    #[serde(rename = "rosterChanged")]
-    roster_changed: bool,
+    roster: Option<Roster>,
     transcript: Option<Vec<Segment>>,
     running: bool,
     completed: Option<Command>,
@@ -526,6 +568,7 @@ impl Chat {
 pub struct Chat {
     model: Option<Model>,
     pub running: bool,
+    pub roster: Roster,
     connection: Option<Connection>,
     view: View,
     pub networks: Vec<Network>,
@@ -642,6 +685,9 @@ impl Chat {
     pub fn discard(&mut self, tag: &str) {
         self.apply(json!({"op":"discard","tag":tag}));
     }
+    pub fn retry_members(&mut self) {
+        self.apply(json!({"op":"retryMembers"}));
+    }
     pub fn dismiss_notice(&mut self) {
         self.apply(json!({"op":"dismiss"}));
     }
@@ -654,7 +700,8 @@ impl Chat {
             }
         };
         self.running = update.running;
-        if update.roster_changed {
+        if let Some(roster) = update.roster {
+            self.roster = roster;
             self.people_cache.take();
         }
         let preferences = update.preferences.is_some();

@@ -7,12 +7,8 @@ impl Window {
         if !self.draft.focused || self.screen != Screen::None {
             return None;
         }
-        self.chat.mentions(
-            &self.draft.text,
-            self.draft.focus,
-            &self.mentions,
-            self.roster.is_some(),
-        )
+        self.chat
+            .mentions(&self.draft.text, self.draft.focus, &self.mentions)
     }
 
     pub(super) fn steer_mention(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {

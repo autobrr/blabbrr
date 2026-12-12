@@ -188,11 +188,14 @@ async function movingPanels(url) {
     const last = page.locator('.row[data-row="m84"]')
     const gap = () => last.evaluate((row) => document.querySelector(".composer").getBoundingClientRect().top - row.getBoundingClientRect().bottom)
     const before = await gap()
+    const labels = []
     for (const target of [".head-people", ".head-people", '[aria-label="Hide the channel list"]', '[aria-label="Show the channel list"]']) {
+      if (target === ".head-people") labels.push(await page.locator(target).getAttribute("aria-label"))
       await page.locator(target).click()
       assert.ok(Math.abs((await gap()) - before) < 2, "The latest message stays above the composer")
     }
-    return { width, height }
+    assert.deepEqual(labels, ["Hide the people list", "Show the 3 people in #test"])
+    return { width, height, labels }
   } finally {
     await browser.close()
   }

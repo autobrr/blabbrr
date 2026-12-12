@@ -38,6 +38,7 @@ import {
   timelineJumps,
   buildRows,
   type Docking,
+  memberButton,
   placeName,
   mentionCount,
   searchPanel,
@@ -80,10 +81,10 @@ import {
   withoutSite,
   withSite,
 } from "@/core/presentation"
-import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
+import { createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type PendingReply } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { ChatNotification, MemberList, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+import type { ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -94,8 +95,6 @@ import { sidebar } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
-let roster: { room: number; list: MemberList } | undefined
-let lastRoster: typeof roster
 declare function newTag(): string
 
 let next = 0
@@ -179,6 +178,7 @@ type Input =
   | { op: "authenticate"; login: SignIn }
   | { op: "channel"; room: number | null }
   | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
+  | { op: "retryMembers" }
   | { op: "refreshModes" }
   | { op: "pings"; action: PingAction }
   | { op: "tick" }
@@ -238,9 +238,6 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
     } satisfies { [K in DialogMethod]: (...params: Parameters<DialogApi[K]>) => unknown }
     const data: unknown = await Reflect.apply(handlers[method], undefined, args)
-    if (method === "members" && typeof args[0] === "number" && session.getState().active === args[0]) {
-      roster = { room: args[0], list: data as MemberList }
-    }
     const value = method === "sojuNetworks" ? { networks: data } : data
     effects.push({ kind: "result", id, value })
   } catch (error) {
@@ -279,6 +276,9 @@ export function input(raw: string) {
     case "channel":
       channel?.editor.close()
       channel = event.room === null ? undefined : openChannel(event.room, session, api, (message) => { problem = message })
+      return
+    case "retryMembers":
+      session.retryMembers()
       return
     case "refreshModes":
       return void channel?.editor.refresh()
@@ -359,7 +359,7 @@ export function input(raw: string) {
 export function drain() {
   const state = session.getState()
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
-  const { active, rosters, preferences, buffers, networks } = state
+  const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
   const target = active !== null && timeline ? takeTarget(active, timeline.status, timeline.target) : null
   let landing: number | undefined
@@ -373,13 +373,18 @@ export function drain() {
     clearTimeout(flashTimer)
     if (flash !== undefined) flashTimer = setTimeout(() => { flash = undefined }, layout.flashMs)
   }
-  const rosterChanged = lastRoster !== roster || active !== previous?.active || networks !== previous.networks
   const room = buffers.find((b) => b.id === active)
   const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
-  const members = roster?.room === active ? roster.list.members : undefined
+  const members = roster.data?.members
+  const rosterChanged = roster !== previous?.roster || networks !== previous.networks || room?.name !== previous.buffers.find((b) => b.id === previous?.active)?.name
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const result = JSON.stringify({
-    rosterChanged, completed, running: active !== null && commands.has(active),
+    roster: rosterChanged ? {
+      state: roster.state,
+      button: memberButton(room ? placeName(room, networks) : "", members?.length),
+      members, invite: roster.data?.may.includes("invite"),
+    } : undefined,
+    completed, running: active !== null && commands.has(active),
     effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
@@ -396,7 +401,6 @@ export function drain() {
     view: state !== previous ? {
       auth: state.auth, active, link: state.link, synced: state.synced,
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
-      roster: active === null ? "" : rosterVersion(rosters, active),
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
@@ -407,7 +411,6 @@ export function drain() {
     } : undefined,
   })
   completed = undefined
-  lastRoster = roster
   previous = state
   problem = undefined
   return result
@@ -445,7 +448,7 @@ type QueryInput =
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendMention"; text: string; nick: string }
   | { kind: "mentionStart"; text: string; caret: number }
-  | { kind: "mentions"; text: string; caret: number; loading: boolean; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
+  | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
@@ -519,7 +522,7 @@ function answer(request: QueryInput) {
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
-  const { active, timelines, buffers, networks, preferences } = session.getState()
+  const { active, timelines, buffers, networks, preferences, roster } = session.getState()
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
@@ -565,13 +568,13 @@ function answer(request: QueryInput) {
     return { ...panel, error, reply: request.replying ? replyBar : null }
   }
   if (request.kind === "people" || request.kind === "moderation") {
-    if (request.kind === "moderation" && (request.room !== room.id || roster?.room !== room.id || room.closed)) return request.draft ? null : []
-    if (roster?.room !== room.id) return { rows: [], summary: "", searchable: false, empty: "" }
+    if (request.kind === "moderation" && (request.room !== room.id || !roster.data)) return request.draft ? null : []
+    if (!roster.data) return { rows: [], summary: "", searchable: false, empty: "" }
     const me = networks.find((n) => n.id === room.network)?.nick ?? ""
-    return request.kind === "people" ? groupPeople(roster.list, me, request.filter, room.name) : moderation(roster.list, me, room.name, request.nick, request.draft)
+    return request.kind === "people" ? groupPeople(roster.data, me, request.filter, room.name) : moderation(roster.data, me, room.name, request.nick, request.draft)
   }
   const speakers = recentSpeakers(timelines.get(room.id) ?? null)
-  const members = roster?.room === room.id ? roster.list.members : undefined
+  const members = roster.data?.members
   if (request.kind === "reply") return replyTarget(speakers, request.current, request.direction)?.id ?? null
   const { text, caret } = request
   const mention = room.kind === "server" ? null : mentionAt(text, caret)
@@ -583,7 +586,7 @@ function answer(request: QueryInput) {
   }
   if (!mention || mention.start === request.dismissed) return null
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
-  const panel = mentionPanel(room, mention, members, speakers.map((m) => m.nick), self, request.loading)
+  const panel = mentionPanel(room, mention, members, speakers.map((m) => m.nick), self, roster.state === "loading")
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected } : steerMention(panel, selected, request.key, request.plain)

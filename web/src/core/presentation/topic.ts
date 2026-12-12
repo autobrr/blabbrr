@@ -2,6 +2,11 @@ import type { Buffer, ListEntry, NetworkStatus, Topic } from "@/protocol"
 
 import { relativeDay } from "./day"
 
+export function memberButton(name: string, count: number | undefined) {
+  const people = count === undefined ? "people" : `${count} ${count === 1 ? "person" : "people"}`
+  return { show: `Show the ${people} in ${name}`, hide: "Hide the people list", count: String(count ?? "–") }
+}
+
 export function placeName(buffer: Pick<Buffer, "kind" | "name" | "network">, networks: ReadonlyArray<Pick<NetworkStatus, "id" | "name">>): string {
   return buffer.kind === "server" ? (networks.find((network) => network.id === buffer.network)?.name ?? "Server") : buffer.name
 }

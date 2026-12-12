@@ -1,16 +1,12 @@
-import { useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 
 import { nickFinder, type NickFinder } from "@/core/roster"
-import { rosterVersion } from "@/core/session"
 import type { AccountMasks, Buffer, Member, ModerationKind } from "@/protocol"
 
-import { useLookups, useSessionState, useThrottled } from "../kit"
+import { useSession, useSessionState } from "../kit"
 
-const settleMs = 1_000
 const nothing: readonly ModerationKind[] = []
 const noAccounts: AccountMasks = { ban: undefined, quiet: undefined }
-const freshMs = 30_000
 
 export type Members = {
   readonly list: readonly Member[] | undefined
@@ -20,33 +16,14 @@ export type Members = {
   readonly retry: () => void
 }
 
-function useRoster(buffer: Buffer | null): Members {
-  const lookups = useLookups()
-  const id = buffer?.kind === "channel" && !buffer.closed ? buffer.id : null
-  const version = useSessionState((state) => (id === null ? "" : rosterVersion(state.rosters, id)))
-  const current = `${id ?? ""}:${version}`
-  const settled = useThrottled(current, settleMs)
-  const key = settled.startsWith(`${id ?? ""}:`) ? settled : current
-  const query = useQuery({
-    queryKey: ["members", id, key],
-    queryFn: ({ signal }) => lookups.members(id ?? 0, signal),
-    enabled: id !== null,
-    staleTime: freshMs,
-    retry: false,
-    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === id ? previous : undefined),
-  })
-  const retry = () => void query.refetch()
-  if (id === null) {
-    return { list: undefined, may: nothing, byAccount: noAccounts, state: "none", retry }
-  }
-  if (query.data !== undefined) {
-    return { list: query.data.members, may: query.data.may, byAccount: query.data.byAccount, state: "ready", retry }
-  }
-  return { list: undefined, may: nothing, byAccount: noAccounts, state: query.isError ? "failed" : "loading", retry }
+function useRoster(): Members {
+  const { retryMembers: retry } = useSession()
+  const { state, data } = useSessionState((session) => session.roster)
+  return { list: data?.members, may: data?.may ?? nothing, byAccount: data?.byAccount ?? noAccounts, state, retry }
 }
 
 export function useMembers(buffer: Buffer | null, me: string): { members: Members; nicks: NickFinder } {
-  const members = useRoster(buffer)
+  const members = useRoster()
   const { list } = members
   const names =
     buffer?.kind === "query"

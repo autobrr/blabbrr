@@ -202,11 +202,6 @@ impl Window {
             if let Err(reason) = result {
                 self.form.error = reason;
             }
-        } else if self.roster == Some(id) {
-            self.roster = None;
-            if let Ok(data) = result {
-                self.members = data
-            }
         } else if self.plan_id == Some(id) {
             self.plan_id = None;
             if let Ok(data) = result {
@@ -229,17 +224,6 @@ impl Window {
                 }
                 Err(reason) => self.form.error = reason,
             }
-        }
-    }
-    pub fn roster(&mut self) {
-        if let Some(c) = self.chat.channel()
-            && c.kind == "channel"
-            && !c.closed
-            && self.roster.is_none()
-        {
-            self.ticket += 1;
-            self.roster = Some(self.ticket);
-            self.chat.request(self.ticket, Call::Members(c.id));
         }
     }
     pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
@@ -306,7 +290,6 @@ impl Window {
             }
             Screen::Members(_) => {
                 self.people_filter.clear();
-                self.roster();
                 tx.scroll_to_instant("people", 0., 0.);
                 tx.focus(
                     if self.chat.people("").searchable {

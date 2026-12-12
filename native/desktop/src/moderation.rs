@@ -166,7 +166,6 @@ impl Window {
             self.cancel_move(tx);
         }
         self.notices.note(string(&data["note"]), tx);
-        self.roster();
     }
 
     pub fn confirmation(

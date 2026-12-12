@@ -150,7 +150,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "members" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown): T }
 

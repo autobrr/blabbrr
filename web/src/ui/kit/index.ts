@@ -2,7 +2,7 @@ export { ActionMenu, ActionMenuButton, type Action, type Actions } from "./Actio
 export { ServicesProvider, useAlerts, useAlertsState, useLookups, useSession, useSessionState } from "./context"
 export { showFailure } from "./failure"
 export { clockTime, dayLabel, fullTime, keys, nickHue, placeName, plural, checkedDay, filterDate, sameDay } from "./format"
-export { useDebounced, useMediaQuery, useThrottled } from "./hooks"
+export { useDebounced, useMediaQuery } from "./hooks"
 export { IconAction } from "./IconAction"
 export { Panel } from "./Panel"
 export { RoleSymbol } from "./RoleSymbol"

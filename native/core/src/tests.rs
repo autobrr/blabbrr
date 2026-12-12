@@ -317,7 +317,7 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
     let text = "🦀 @itowzzz ok";
     let pos = "🦀 @itow".len();
     let mut cursor = MentionCursor::default();
-    let panel = chat.mentions(text, pos, &cursor, false).unwrap();
+    let panel = chat.mentions(text, pos, &cursor).unwrap();
     assert_eq!(panel.options.len(), 1);
     let hit = &panel.options[0];
     assert_eq!(hit.nick, "bitowl");
@@ -333,7 +333,7 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
         matches!(chat.mention_key(text,pos,&cursor,"Enter",true),Some(MentionAction::Pick{nick}) if nick=="bitowl")
     );
     cursor.dismissed = Some(3);
-    assert!(chat.mentions(text, pos, &cursor, false).is_none());
+    assert!(chat.mentions(text, pos, &cursor).is_none());
     let mention = chat
         .complete(text, pos, Some("bitowl"), &Value::Null)
         .unwrap();
@@ -420,10 +420,40 @@ fn setup_drafts_keep_unfilled_parts_and_mask_completed_keys() {
     );
 }
 
+fn in_channel() -> Chat {
+    let mut initial = snapshot(6);
+    initial["buffers"][1]["kind"] = json!("channel");
+    initial["buffers"][1]["name"] = json!("#test");
+    connected_with(initial)
+}
+
+#[test]
+fn roster_follows_changes_during_a_read_and_ignores_late_results_after_returning() {
+    let mut chat = in_channel();
+    let first = chat.http("/members");
+    chat.frame("members", json!({"buffer":3}));
+    chat.response(first, json!({"members":[{"nick":"old"}],"may":[]}));
+    let refresh = chat.http("/members");
+    chat.open(1);
+    chat.open(3);
+    let current = chat.http("/members");
+    chat.response(current, json!({"members":[{"nick":"new"}],"may":["voice"]}));
+    chat.response(refresh, json!({"members":[{"nick":"old"}],"may":["voice"]}));
+    assert_eq!(chat.roster.button.show, "Show the 1 person in #test");
+    assert_eq!(chat.roster.members()[0].nick, "new");
+    assert!(!chat.member_moves(3, "new").is_empty());
+    assert!(chat.member_moves(3, "old").is_empty());
+    assert!(
+        chat.people("new")
+            .rows
+            .iter()
+            .any(|row| row.key == "member-new")
+    );
+}
+
 #[test]
 fn member_actions_respect_standing_identity_and_available_masks() {
-    let mut chat = connected();
-    chat.request(1, Call::Members(3));
+    let mut chat = in_channel();
     let id = chat.http("/members");
     chat.response(
         id,

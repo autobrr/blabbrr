@@ -31,6 +31,7 @@ import {
   type StreamHandlers,
   type StreamStatus,
 } from "../transport"
+import { createRoster, type Roster } from "./roster"
 
 const bannerGraceMs = 1500
 const keptTimelines = 6
@@ -54,16 +55,10 @@ export type SessionState = {
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
   readonly timelines: ReadonlyMap<BufferId, Timeline>
-  readonly rosters: Rosters
+  readonly roster: Roster
   readonly preferences: Preferences
   readonly preferencesProblem: string | null
   readonly notice: string | null
-}
-
-export type Rosters = { readonly epoch: number; readonly changes: ReadonlyMap<BufferId, number> }
-
-export function rosterVersion(rosters: Rosters, buffer: BufferId): string {
-  return `${rosters.epoch}.${rosters.changes.get(buffer) ?? 0}`
 }
 
 export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: PendingReply }
@@ -79,6 +74,7 @@ export type SessionOptions = {
     | "signIn"
     | "signOut"
     | "changePassword"
+    | "members"
     | "page"
     | "send"
     | "markRead"
@@ -115,6 +111,7 @@ export type Session = {
   readonly signOut: () => Promise<void>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   readonly open: (buffer: BufferId) => void
+  readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
   readonly follow: (buffer: BufferId, following: boolean) => void
@@ -152,7 +149,7 @@ const initial: SessionState = {
   buffers: [],
   active: null,
   timelines: new Map(),
-  rosters: { epoch: 0, changes: new Map() },
+  roster: { state: "none" },
   preferences: defaultPreferences,
   preferencesProblem: null,
   notice: null,
@@ -210,11 +207,17 @@ export function createSession(options: SessionOptions): Session {
       listener()
     }
   }
+  const roster = createRoster(api.members, now, later, (value) => patch({ roster: value }))
   const set = (next: SessionState) => {
     if (next === state) {
       return
     }
-    state = next
+    if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
+      const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
+      state = { ...next, roster: next.auth === "open" ? roster.select(room, next.roster) : roster.clear() }
+    } else {
+      state = next
+    }
     if (!streaming) {
       tell()
     } else if (owed === null) {
@@ -477,6 +480,7 @@ export function createSession(options: SessionOptions): Session {
   const applyEvent = (event: StreamEvent) => {
     switch (event.type) {
       case "snapshot": {
+        roster.invalidate()
         const first = !state.synced
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
@@ -485,7 +489,6 @@ export function createSession(options: SessionOptions): Session {
           synced: true,
           networks: event.snapshot.networks,
           buffers: [...event.snapshot.buffers].sort(inSidebarOrder),
-          rosters: { epoch: state.rosters.epoch + 1, changes: new Map() },
           preferences: shown(book),
         })
         if (!event.resumed) {
@@ -515,14 +518,11 @@ export function createSession(options: SessionOptions): Session {
       case "reset":
         countedUpTo = Math.max(countedUpTo, event.head)
         applyGap(event.head)
-        patch({ rosters: { epoch: state.rosters.epoch + 1, changes: new Map() } })
+        roster.invalidate()
         return
-      case "members": {
-        const changes = new Map(state.rosters.changes)
-        changes.set(event.buffer, (changes.get(event.buffer) ?? 0) + 1)
-        patch({ rosters: { epoch: state.rosters.epoch, changes } })
+      case "members":
+        roster.invalidate(event.buffer)
         return
-      }
       case "revised":
         dispatch(event.buffer, { type: "revised", messages: event.messages })
         return
@@ -647,6 +647,7 @@ export function createSession(options: SessionOptions): Session {
       )
     },
     stop() {
+      patch({ roster: roster.clear() })
       stream?.close()
       stream = null
       for (const resend of resends.values()) {
@@ -673,6 +674,7 @@ export function createSession(options: SessionOptions): Session {
       await api.changePassword(currentPassword, newPassword)
     },
     open,
+    retryMembers: () => roster.retry(),
     warm: ensure,
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
     follow(buffer, following) {
@@ -739,6 +741,7 @@ export function createSession(options: SessionOptions): Session {
       return true
     },
     attend(next) {
+      if (next && !attending) roster.resume()
       attending = next
       if (next && state.active !== null) {
         considerRead(state.active)
@@ -852,7 +855,9 @@ export function createSession(options: SessionOptions): Session {
     },
     async moderate(buffer, action) {
       try {
-        return await api.moderate(buffer, action)
+        const result = await api.moderate(buffer, action)
+        roster.invalidate(buffer)
+        return result
       } catch (error) {
         if (refused(error)) {
           throw new Error("Sign in again to do this.", { cause: error })

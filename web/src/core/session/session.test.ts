@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Buffer, type Message, type NetworkStatus, type Page, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot } from "@/protocol"
+import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot } from "@/protocol"
 
 import { messagesOf } from "../timeline"
 import { ApiError, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
@@ -20,7 +20,7 @@ type Deferred<T> = { resolve(value: T): void; reject(error: unknown): void }
 
 type Rig = {
   session: Session
-  emit(event: StreamEvent): void
+  emit: (event: StreamEvent) => void
   link(status: "connecting" | "live" | "reconnecting"): void
   sends: Array<{ buffer: number; body: SendBody } & Deferred<SendResult>>
   reads: Array<{ buffer: number; upTo: number }>
@@ -32,8 +32,8 @@ type Rig = {
   timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
   probes: { count: number }
   log: Message[]
-  flush(): Promise<void>
-  runTimers(): void
+  flush: () => Promise<void>
+  runTimers: () => void
 }
 
 function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}): Rig {
@@ -60,6 +60,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     signIn: (signIn) => Promise.resolve({ username: signIn.username }),
     signOut: () => Promise.resolve(undefined),
     changePassword: () => Promise.resolve({ username: "silt" }),
+    members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     markRead: (target, upTo) => {
@@ -154,6 +155,86 @@ function shown(built: Rig, target = 1): number[] {
   const timeline = built.session.getState().timelines.get(target)
   return timeline === undefined ? [] : messagesOf(timeline).map((entry) => entry.id)
 }
+
+describe("channel members", () => {
+  const roster = (nick: string): MemberList => ({ members: [{ nick }], may: [], byAccount: { ban: undefined, quiet: undefined } })
+
+  async function watching() {
+    const reads: Array<Deferred<MemberList> & { id: number }> = []
+    const built = rig([], { members: (id) => new Promise<MemberList>((resolve, reject) => reads.push({ id, resolve, reject })) })
+    built.session.start()
+    await built.flush()
+    built.emit({
+      type: "snapshot",
+      resumed: false,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2), buffer(3, { kind: "query" })], head: 0, preferences: defaultPreferences },
+    })
+    return { ...built, reads, current: () => built.session.getState().roster }
+  }
+
+  it("coalesces bursts without losing the last change during a read or starving a busy channel", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    const burst = () => {
+      for (let n = 0; n < 50; n++) emit({ type: "members", buffer: 1 })
+    }
+    burst()
+    expect(reads).toHaveLength(1)
+    reads[0]?.resolve(roster("first"))
+    await flush()
+    expect(current().data).toEqual(roster("first"))
+    expect(reads).toHaveLength(2)
+    burst()
+    reads[1]?.resolve(roster("second"))
+    await flush()
+    burst()
+    expect(reads).toHaveLength(2)
+    runTimers()
+    expect(reads).toHaveLength(3)
+    reads[2]?.resolve(roster("last"))
+    await flush()
+    runTimers()
+    expect(current().data).toEqual(roster("last"))
+    expect(reads).toHaveLength(3)
+  })
+
+  it("uses fresh data on return, drops invalidated caches and ignores results after closing or signing out", async () => {
+    const { emit, reads, flush, current, session } = await watching()
+    reads[0]?.resolve(roster("first"))
+    await flush()
+    session.open(3)
+    expect(current().state).toBe("none")
+    session.open(1)
+    expect(current().data).toEqual(roster("first"))
+    session.open(2)
+    emit({ type: "members", buffer: 1 })
+    session.open(1)
+    expect(current().state).toBe("loading")
+    emit({ type: "buffer", buffer: buffer(1, { closed: true }) })
+    reads[2]?.resolve(roster("stale"))
+    await flush()
+    expect(current().state).toBe("none")
+    session.open(2)
+    await session.signOut()
+    reads[3]?.resolve(roster("gone"))
+    await flush()
+    expect(current().state).toBe("none")
+    expect(reads.map((read) => read.id)).toEqual([1, 2, 1, 2])
+  })
+
+  it("retries a failed read once even if the button is pressed twice", async () => {
+    const { reads, flush, current, session } = await watching()
+    reads[0]?.reject(new Error("offline"))
+    await flush()
+    expect(current().state).toBe("failed")
+    session.retryMembers()
+    session.retryMembers()
+    expect(current().state).toBe("loading")
+    expect(reads).toHaveLength(2)
+    reads[1]?.resolve(roster("back"))
+    await flush()
+    expect(current().data).toEqual(roster("back"))
+  })
+})
 
 describe("session", () => {
   it("waits through one continuous outage, then clears the warning immediately on recovery", async () => {

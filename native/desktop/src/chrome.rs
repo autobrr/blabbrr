@@ -275,7 +275,7 @@ pub fn sidebar(s: &Window) -> El {
         )
 }
 
-pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
+pub fn header(s: &Window, can_dock: bool, people_docked: bool, wide: bool) -> El {
     let rem = s.rem();
     let hidden = !wide || s.settings["hideChannels"] == true;
     let mentions = s.chat.sidebar.mentions;
@@ -365,14 +365,17 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
             .child(subtitle),
     );
     if c.kind == "channel" && !c.closed {
-        let count = s.members["members"]
-            .as_array()
-            .map_or_else(|| "–".to_owned(), |list| list.len().to_string());
+        let button = &s.chat.roster.button;
+        let title = if people_docked {
+            &button.hide
+        } else {
+            &button.show
+        };
         head = head.child(
-            icon_button(rem, "members", "Toggle people", &PEOPLE)
+            icon_button(rem, "members", title, &PEOPLE)
                 .w(3.375 * rem)
                 .gap(0.3 * rem)
-                .child(label(count, 0.875 * rem, 400., dim()))
+                .child(label(button.count.clone(), 0.875 * rem, 400., dim()))
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
                     if can_dock {
                         s.toggle_dock(Dock::People, tx)
@@ -448,7 +451,7 @@ pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
         )
     };
     let close = if docked {
-        "Hide the people list"
+        &s.chat.roster.button.hide
     } else {
         "Close"
     };

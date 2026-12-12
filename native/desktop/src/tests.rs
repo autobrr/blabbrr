@@ -272,7 +272,8 @@ fn chat_with_the_demo() {
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
     assert_eq!(rt.state.chat.unseen, 0);
     wait_for(&mut rt, |s| {
-        s.roster.is_none() && !s.chat.people("").rows.is_empty()
+        matches!(s.chat.roster.state, RosterState::Ready { .. })
+            && !s.chat.people("").rows.is_empty()
     });
     inspect_client(&mut rt);
 }
@@ -802,9 +803,11 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
         assert!(rt.state.overlay.is_none());
         settled(rt);
         wait_for(rt, |s| {
-            items(&s.members["members"])
+            s.chat
+                .roster
+                .members()
                 .iter()
-                .any(|m| m["nick"] == "SiteBridge" && string(&m["role"]) == role)
+                .any(|m| m.nick == "SiteBridge" && m.role.as_deref().unwrap_or_default() == role)
         });
     }
     click(rt, "close-people");
@@ -3161,14 +3164,16 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         .id;
     click(rt, &format!("room-{announce}"));
     wait_for(rt, |s| {
-        s.chat.active == Some(announce) && !s.members.is_null()
+        s.chat.active == Some(announce) && matches!(s.chat.roster.state, RosterState::Ready { .. })
     });
     rt.settle_all();
     rt.frame(0.016);
     compare_boxes(rt, &rt.elements(), &rosters["small"], 1280.);
     click(rt, &format!("room-{lounge}"));
     wait_for(rt, |s| {
-        s.chat.active == Some(lounge) && !s.members.is_null() && !s.chat.loading
+        s.chat.active == Some(lounge)
+            && matches!(s.chat.roster.state, RosterState::Ready { .. })
+            && !s.chat.loading
     });
     rt.set_viewport((720., 760.), 1.);
     rt.frame(0.016);
@@ -3235,7 +3240,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert!(rt.find("field-nick").is_some());
     click(rt, "close");
     click(rt, "members");
-    wait_for(rt, |s| !items(&s.members["members"]).is_empty());
+    wait_for(rt, |s| !s.chat.roster.members().is_empty());
     let member = "member-CopperComet";
     compare_boxes(rt, &rt.elements(), &rosters["sheet"], 1040.);
     let total_y = rt.find("people-total").unwrap().1;
@@ -3251,7 +3256,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         .into_iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some("people-total"))
         .unwrap();
-    let count = items(&rt.state.members["members"]).len();
+    let count = rt.state.chat.roster.members().len();
     assert_eq!(total.text, Some(format!("1 of {count} people")));
     click(rt, member);
     assert_eq!(rt.state.screen, Screen::None);
@@ -5112,6 +5117,17 @@ fn moving_panels() {
             ("channels", false),
             ("channels", true),
         ] {
+            if key == "members" {
+                let elements = rt.elements();
+                let button = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap();
+                assert_eq!(
+                    button.label.as_deref(),
+                    web["labels"][usize::from(compact)].as_str()
+                );
+            }
             rt.click(key);
             for frame in 0..24 {
                 rt.frame(0.016);

@@ -92,15 +92,18 @@ impl Window {
     }
     pub fn people_rows(&self, room: u64, people: std::rc::Rc<blabbrr_core::People>) -> El {
         let rem = self.rem();
-        if self.members.is_null() {
-            return if self.roster.is_some() {
-                col()
-            } else {
-                stack()
+        match self.chat.roster.state {
+            RosterState::None | RosterState::Loading => return col(),
+            RosterState::Failed => {
+                return stack()
                     .padding(rem)
                     .child(hint("The member list did not load."))
-                    .child(action("reload", "Try again").on_press(Window::roster))
-            };
+                    .child(
+                        action("reload", "Try again")
+                            .on_press(|s: &mut Window| s.chat.retry_members()),
+                    );
+            }
+            RosterState::Ready { .. } => {}
         }
         let Some(member) = people
             .rows
@@ -181,12 +184,13 @@ impl Window {
         let nick = f.get("nick").to_owned();
         let mention = nick.clone();
         let mut body = stack().child(heading(&nick));
-        if let Some(person) = items(&self.members["members"])
-            .iter()
-            .find(|v| v["nick"] == nick)
-        {
-            for key in ["role", "account", "host"] {
-                if let Some(v) = person[key].as_str() {
+        if let Some(person) = self.chat.roster.members().iter().find(|v| v.nick == nick) {
+            for (key, value) in [
+                ("role", &person.role),
+                ("account", &person.account),
+                ("host", &person.host),
+            ] {
+                if let Some(v) = value {
                     body = body.child(hint(format!("{key} · {v}")))
                 }
             }
@@ -343,9 +347,10 @@ impl Window {
                             .child(nav("modes", "Channel settings", Screen::Modes(id))),
                     );
                     if self.chat.active == Some(id)
-                        && items(&self.members["may"])
-                            .iter()
-                            .any(|kind| kind == "invite")
+                        && matches!(
+                            self.chat.roster.state,
+                            RosterState::Ready { invite: true, .. }
+                        )
                     {
                         body = body.child(
                             group()

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use blabbrr_core::{Auth, Chat, Event, Link, Message, NetworkDraft, SetupDraft, SojuLogin};
+use blabbrr_core::{
+    Auth, Chat, Event, Link, Message, NetworkDraft, RosterState, SetupDraft, SojuLogin,
+};
 use chrono::Local;
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
@@ -68,8 +70,6 @@ struct Window {
     screen: Screen,
     overlay: Option<menus::Overlay>,
     ticket: u64,
-    roster: Option<u64>,
-    members: Value,
     settings: Value,
     folded: std::collections::HashSet<u64>,
     following_sort: rune_kit_core::SortableState,
@@ -127,7 +127,6 @@ impl Window {
         let auth = self.chat.auth;
         let previous = self.chat.active;
         let synced = self.chat.synced;
-        let roster = self.chat.roster.clone();
         let Some(change) = self.chat.apply(input) else {
             return;
         };
@@ -179,8 +178,6 @@ impl Window {
         }
         if previous != self.chat.active {
             self.switch(previous, tx)
-        } else if roster != self.chat.roster {
-            self.roster()
         }
         if change.media {
             self.load_media()
@@ -234,9 +231,6 @@ impl Window {
         self.seen_divider = None;
         self.expanded.clear();
         self.copied.clear();
-        self.members = Value::Null;
-        self.roster = None;
-        self.roster();
         let anchor = self.chat.active.and_then(|id| self.anchors.remove(&id));
         if self.chat.target.is_none() {
             if !self.chat.following
@@ -571,7 +565,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .h_full()
         .min_w(0.0)
         .grow(1.0)
-        .child(chrome::header(s, can_dock, wide).key("header"))
+        .child(chrome::header(s, can_dock, people, wide).key("header"))
         .child(el().w_full().h(1.0).fill(edge()));
     if let Some(banner) = &s.chat.banner {
         main = main.child(stage::banner(banner, s.rem()));

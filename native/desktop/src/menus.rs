@@ -78,6 +78,16 @@ pub fn commands<C: Copy + std::fmt::Debug + 'static>(
 impl Window {
     pub(super) fn reconcile_menu(&mut self) {
         let stale = match &self.overlay {
+            Some(Overlay::Member { room, nick, point }) => {
+                self.chat.active != Some(*room)
+                    || !self
+                        .chat
+                        .roster
+                        .members()
+                        .iter()
+                        .any(|person| person.nick == *nick)
+                    || (point.is_none() && self.chat.member_moves(*room, nick).is_empty())
+            }
             Some(Overlay::Network { id, .. }) => self.chat.sidebar.section(*id).is_none(),
             Some(Overlay::Room { id, .. }) => {
                 !self.chat.channels.iter().any(|c| c.id == *id && !c.closed)
