@@ -120,6 +120,17 @@ impl Window {
         let palette = self.jump_list(width);
         let selected = palette.selected(&self.form.jump_choice);
         let mut list = col().key("drawer-top").w_full().px(0.25 * rem);
+        if selected == 0
+            && let Some(first) = palette.choices().next()
+            && first.key != self.form.jump_choice
+        {
+            let key = first.key.clone();
+            let room = first.room;
+            list = list.child(el().key("jump-reset").on_mount(move |s: &mut Window, tx| {
+                s.select_choice(&key, room);
+                tx.scroll_to_instant("drawer", 0., 0.);
+            }));
+        }
         let mut content = 0.;
         let mut i = 0;
         for group in palette.groups {

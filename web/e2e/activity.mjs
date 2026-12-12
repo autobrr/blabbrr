@@ -759,6 +759,63 @@ async function previewFonts(page) {
   return { start, hack, cat, accent, reopened, back }
 }
 
+async function resizingJump(url) {
+  const { browser, page } = await openHistory(url, ".people-dock .member")
+  try {
+    await page.keyboard.press("Control+k")
+    const filter = page.locator("[cmdk-input]")
+    const selected = page.locator('[cmdk-item][aria-selected="true"]')
+    const steps = []
+    const resize = async (width, keys, expected) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.waitForFunction(({ width, roomy, wide }) => {
+        const has = (key) => document.querySelector('[cmdk-item][data-value="' + key + '"]') !== null
+        return has("people") === (width >= roomy) && has("channels") === (width >= wide)
+      }, { width, roomy: layout.roomy * 16, wide: layout.wide * 16 })
+      for (const key of keys) await filter.press(key)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      assert.equal(await selected.count(), 1)
+      const id = await selected.getAttribute("id")
+      assert.ok(id)
+      assert.equal(await filter.getAttribute("aria-activedescendant"), id, "Active choice at " + width)
+      assert.equal(await page.locator("[cmdk-list]").getAttribute("aria-activedescendant"), id)
+      const key = await selected.getAttribute("data-value")
+      assert.equal(key, expected)
+      assert.ok(await filter.evaluate((field) => field === document.activeElement))
+      assert.ok(await selected.evaluate((row) => {
+        const list = row.closest("[cmdk-list]").getBoundingClientRect()
+        const rect = row.getBoundingClientRect()
+        return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+      }), key + " hidden at " + width)
+      steps.push({ width, keys, key })
+    }
+    await filter.waitFor()
+    await resize(1280, [], "goto-4")
+    await resize(1088, ["End"], "people")
+    await resize(1087, [], "goto-4")
+    await resize(1088, [], "goto-4")
+    await resize(832, ["End"], "channels")
+    await resize(831, [], "goto-4")
+    await resize(1280, [], "goto-4")
+
+    await resize(1280, ["End", "ArrowUp"], "channels")
+    await resize(831, [], "goto-4")
+    await resize(1280, [], "goto-4")
+    const list = page.locator("[cmdk-list]")
+    const options = list.locator("[cmdk-item]")
+    await list.evaluate((node) => { node.scrollTop = 24 })
+    await options.nth(1).hover()
+    await options.first().hover()
+    assert.equal(await selected.getAttribute("data-value"), "goto-4")
+    assert.equal(await list.evaluate((node) => node.scrollTop), 24, "Hover moved the first choice")
+    await filter.press("Enter")
+    await page.waitForFunction(() => localStorage.getItem("snug.lastRoom") === "4")
+    return steps
+  } finally {
+    await browser.close()
+  }
+}
+
 async function dialogKeys(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -1664,6 +1721,7 @@ try {
   await run("search_edits", searchEdits, [channel])
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("accent_choices", accentChoices, [north])
+  await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)

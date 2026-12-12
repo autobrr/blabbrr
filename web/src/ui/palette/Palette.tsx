@@ -1,5 +1,5 @@
 import { BellOff } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { jumpPlaceholder, jumpTitle, layout, paletteGroups, type Action, type Docking } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
@@ -38,12 +38,25 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
   const [query, setQuery] = useState("")
 
   const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking)
-  const byValue = new Map<string, BufferId>()
-  for (const { items } of groups) {
-    for (const item of items) {
-      if (item.target === "Room") byValue.set(item.key, item.room)
+  const choices = groups.map((group) => group.items).flat()
+  const [selected, setSelected] = useState("")
+  const current = choices.find((choice) => choice.key === selected) ?? choices[0]
+  const value = current?.key ?? ""
+  if (value !== selected) setSelected(value)
+  const room = current?.target === "Room" ? current.room : null
+  useEffect(() => {
+    if (room !== null) session.warm(room)
+  }, [session, room])
+
+  const command = useRef<HTMLDivElement>(null)
+  const previous = useRef(value)
+  useLayoutEffect(() => {
+    if (previous.current !== value && !choices.some((choice) => choice.key === previous.current)) {
+      command.current?.querySelector("[cmdk-list]")?.scrollTo(0, 0)
     }
-  }
+    previous.current = value
+  }, [choices, value])
+
   const select = {
     SearchFor: () => onSearch(query.trim()),
     Search: () => onSearch(""),
@@ -61,15 +74,12 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
 
   return (
     <Command
+      ref={command}
+      value={value}
       shouldFilter={false}
       loop
       className="rounded-none bg-transparent"
-      onValueChange={(value) => {
-        const target = byValue.get(value.toLowerCase())
-        if (target !== undefined) {
-          session.warm(target)
-        }
-      }}
+      onValueChange={setSelected}
     >
       <CommandInput value={query} onValueChange={setQuery} placeholder={jumpPlaceholder} aria-label={jumpTitle} />
       <CommandList style={{ maxHeight: `min(${String(layout.jumpMax)}rem, ${String(layout.jumpPercent)}dvh)` }}>

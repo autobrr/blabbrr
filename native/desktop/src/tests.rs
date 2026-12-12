@@ -5785,6 +5785,70 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs resizes Jump to across both dock thresholds"]
+fn resizing_jump() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    assert_eq!(items(&web).len(), 10);
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    for step in items(&web) {
+        let width = step["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        for key in items(&step["keys"]) {
+            rt.key(picker_event(string(key)));
+            rt.frame(0.016);
+        }
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(&rt, "filter");
+        let elements = rt.elements();
+        let mut selected = elements
+            .iter()
+            .filter(|e| !e.exiting && e.role == "option" && e.item_selected);
+        let row = selected.next().unwrap();
+        assert!(selected.next().is_none());
+        assert_eq!(json!(row.key), step["key"], "selection at {width}");
+        let [_, top, _, height] = elements
+            .iter()
+            .find(|e| !e.exiting && e.role == "listbox")
+            .unwrap()
+            .rect;
+        let [_, y, _, h] = row.rect;
+        assert!(
+            y >= top - 1. && y + h <= top + height + 1.,
+            "hidden selection at {width}"
+        );
+    }
+    rt.update(|_, tx| tx.scroll_to_instant("drawer", 0., 24.));
+    rt.frame(0.016);
+    let first = rt.find("goto-4").unwrap();
+    for key in ["search", "goto-4"] {
+        let [x, y, w, h] = rt
+            .elements()
+            .iter()
+            .find(|e| !e.exiting && e.role == "option" && e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        rt.pointer_move(x + w / 2., y + h / 2.);
+        rt.frame(0.016);
+        assert_eq!(rt.state.form.jump_choice, key);
+    }
+    assert_eq!(
+        rt.find("goto-4").unwrap(),
+        first,
+        "Hover moved the first choice"
+    );
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.chat.active, Some(4));
+    assert_eq!(rt.state.screen, Screen::None);
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies picker navigation and Return outside the filters"]
 fn dialog_keys() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
