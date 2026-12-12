@@ -164,7 +164,7 @@ export const catalog: Catalog = {
     {
       "id": "catppuccin-latte",
       "name": "Catppuccin Latte",
-      "description": "Port of Catppuccin Latte (catppuccin.com, MIT) via the Omarchy Catppuccin Latte theme, with a matching cool lavender dark companion palette",
+      "description": "Bright blue and cool gray",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -274,7 +274,7 @@ export const catalog: Catalog = {
     {
       "id": "ethereal",
       "name": "Ethereal",
-      "description": "Port of the Omarchy Ethereal theme (basecamp/omarchy, MIT), with a pale apricot light companion palette",
+      "description": "Indigo, peach and midnight blue",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -296,7 +296,7 @@ export const catalog: Catalog = {
     {
       "id": "everforest",
       "name": "Everforest",
-      "description": "Port of Everforest by sainnhe (github.com/sainnhe/everforest, MIT) via the Omarchy Everforest theme, with a warm paper light companion palette",
+      "description": "Soft teal, sand and slate",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -318,7 +318,7 @@ export const catalog: Catalog = {
     {
       "id": "flexoki-light",
       "name": "Flexoki Light",
-      "description": "Port of Flexoki by Steph Ango (stephango.com/flexoki, MIT) via the Omarchy Flexoki Light theme, with an ink-black dark companion palette",
+      "description": "Ink blue, ivory and black",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -340,7 +340,7 @@ export const catalog: Catalog = {
     {
       "id": "gruvbox",
       "name": "Gruvbox",
-      "description": "Port of Gruvbox by morhetz (github.com/morhetz/gruvbox, MIT) via the Omarchy Gruvbox theme, with a cream light companion palette",
+      "description": "Muted teal, butter and charcoal",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -362,7 +362,7 @@ export const catalog: Catalog = {
     {
       "id": "hackerman",
       "name": "Hackerman",
-      "description": "Port of the Omarchy Hackerman theme (basecamp/omarchy, MIT), with a cool paper light companion palette",
+      "description": "Vivid green and icy blue",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -384,7 +384,7 @@ export const catalog: Catalog = {
     {
       "id": "jade-horse",
       "name": "Jade Horse",
-      "description": "Port of the Omarchy Jade Horse theme (omacom/omarchy, MIT), with a pale celadon light companion palette",
+      "description": "Mint and deep forest green",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -406,7 +406,7 @@ export const catalog: Catalog = {
     {
       "id": "kanagawa",
       "name": "Kanagawa",
-      "description": "Port of Kanagawa by rebelot (github.com/rebelot/kanagawa.nvim, MIT) via the Omarchy Kanagawa theme, with a warm paper light companion palette",
+      "description": "Cornflower blue and parchment",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -481,7 +481,7 @@ export const catalog: Catalog = {
     {
       "id": "kanagawa-lotus",
       "name": "Kanagawa Lotus",
-      "description": "Port of Kanagawa Lotus by rebelot (github.com/rebelot/kanagawa.nvim, MIT) via the Omarchy Kanagawa Lotus theme by bjarneo, with the Kanagawa Dragon palette as the dark companion",
+      "description": "Slate blue and warm beige",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -578,7 +578,7 @@ export const catalog: Catalog = {
     {
       "id": "last-horizon",
       "name": "Last Horizon",
-      "description": "Port of the Omarchy Last Horizon theme (basecamp/omarchy, MIT), with a pale dusk light companion palette",
+      "description": "Dusty rose and soft black",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -600,7 +600,7 @@ export const catalog: Catalog = {
     {
       "id": "lumon",
       "name": "Lumon",
-      "description": "Port of the Omarchy Lumon theme (basecamp/omarchy, MIT), an all-blue palette, with a pale cool-white light companion palette",
+      "description": "Sky blue and deep blue-gray",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -622,7 +622,7 @@ export const catalog: Catalog = {
     {
       "id": "lupine",
       "name": "Lupine",
-      "description": "Port of the Omarchy Lupine theme (basecamp/omarchy, MIT), with a deep blue-violet dark companion palette",
+      "description": "Cobalt blue, white and navy",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -644,7 +644,7 @@ export const catalog: Catalog = {
     {
       "id": "matte-black",
       "name": "Matte Black",
-      "description": "Port of the Omarchy Matte Black theme (basecamp/omarchy, MIT), with a neutral grey light companion palette",
+      "description": "Amber and graphite gray",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -688,7 +688,7 @@ export const catalog: Catalog = {
     {
       "id": "miasma",
       "name": "Miasma",
-      "description": "Port of Miasma by xero (github.com/xero/miasma.nvim, CC0-1.0) via the Omarchy Miasma theme, with a warm linen light companion palette",
+      "description": "Olive, linen and charcoal",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -836,7 +836,7 @@ export const catalog: Catalog = {
     {
       "id": "osaka-jade",
       "name": "Osaka Jade",
-      "description": "Port of the Omarchy Osaka Jade theme (basecamp/omarchy, MIT), with a pale sand light companion palette",
+      "description": "Jade green and pale sand",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -896,7 +896,7 @@ export const catalog: Catalog = {
     {
       "id": "retro-82",
       "name": "Retro 82",
-      "description": "Port of the Omarchy Retro 82 theme (basecamp/omarchy, MIT), with a sunlit sand light companion palette",
+      "description": "Warm orange, cream and navy",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -918,7 +918,7 @@ export const catalog: Catalog = {
     {
       "id": "ristretto",
       "name": "Ristretto",
-      "description": "Port of Monokai Pro Ristretto via Omarchy Ristretto (basecamp/omarchy, MIT), with a warm cream light companion palette",
+      "description": "Coral and espresso brown",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -940,7 +940,7 @@ export const catalog: Catalog = {
     {
       "id": "rose-pine",
       "name": "Rosé Pine",
-      "description": "Port of Rosé Pine (rosepinetheme.com, MIT) via the Omarchy Rosé Pine theme, with a matching iris dark companion palette",
+      "description": "Aqua, ivory and deep violet",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -962,7 +962,7 @@ export const catalog: Catalog = {
     {
       "id": "solitude",
       "name": "Solitude",
-      "description": "Port of the Omarchy Solitude theme (basecamp/omarchy, MIT), a near-monochrome cool grey palette, with a quiet light companion palette",
+      "description": "Cool grays with a hint of blue",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -1176,7 +1176,7 @@ export const catalog: Catalog = {
     {
       "id": "vantablack",
       "name": "Vantablack",
-      "description": "Port of the Omarchy Vantablack theme (basecamp/omarchy, MIT), a fully neutral grey palette on pure black, with a paper white light companion palette",
+      "description": "Pure black and shades of gray",
       "scheme": "both",
       "variations": [],
       "swatch": {
@@ -1198,7 +1198,7 @@ export const catalog: Catalog = {
     {
       "id": "white",
       "name": "White",
-      "description": "Port of the Omarchy White theme (basecamp/omarchy, MIT), with a matching monochrome dark companion palette",
+      "description": "Pure white and charcoal gray",
       "scheme": "both",
       "variations": [],
       "swatch": {
