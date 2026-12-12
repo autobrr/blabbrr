@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
-import { textSizes } from "../src/core/presentation/layout.ts"
+import { layout, textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
@@ -1381,7 +1381,9 @@ try {
     if (measured.boxes["people-panel"]) Object.assign(measured.boxes, await measurePeople(".people-dock"))
     layouts.push(measured)
   }
-  for (const width of [1280, 1088, 1087, 1040, 832, 831, 720]) await measure(width, "default")
+  const wide = layout.wide * 16
+  const roomy = layout.roomy * 16
+  for (const width of [1280, roomy, roomy - 1, 1040, wide, wide - 1, 720]) await measure(width, "default")
   await page.setViewportSize({ width: 720, height: 760 })
   await page.locator(".head-people").click()
   rosters.narrow = await measurePeople('.panes[data-shown="end"] [data-pane="end"]')

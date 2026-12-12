@@ -365,7 +365,10 @@ impl Window {
         body
     }
     fn size_index(&self) -> usize {
-        self.settings["size"].as_u64().unwrap_or(1) as usize % SIZES.len()
+        self.settings["size"]
+            .as_u64()
+            .unwrap_or(layout::DEFAULT_SIZE) as usize
+            % SIZES.len()
     }
     pub fn rem(&self) -> f32 {
         SIZES[self.size_index()]

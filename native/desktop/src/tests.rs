@@ -461,13 +461,106 @@ fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &V
     }
 }
 
+fn theme_samples(web: &Value, accents: bool) -> &[Value] {
+    let mut expected = std::collections::BTreeSet::new();
+    for theme in theme::catalog() {
+        let id = theme["id"].as_str().unwrap();
+        let variations = items(&theme["variations"]);
+        let modes = theme["swatch"].as_object().unwrap();
+        assert!(!modes.is_empty(), "No color schemes for {id}");
+        for mode in modes.keys() {
+            if accents && !variations.is_empty() {
+                for variation in variations {
+                    let accent = variation["id"].as_str().unwrap();
+                    assert!(expected.insert((id, mode.as_str(), Some(accent))));
+                }
+            } else {
+                assert!(expected.insert((id, mode.as_str(), None)));
+            }
+        }
+    }
+    let samples = web.as_array().expect("Expected browser theme measurements");
+    assert!(!samples.is_empty());
+    for row in samples {
+        let key = (
+            row["id"].as_str().unwrap(),
+            row["mode"].as_str().unwrap(),
+            row["variation"].as_str(),
+        );
+        assert!(
+            expected.remove(&key),
+            "Duplicate or unexpected theme measurement {key:?}"
+        );
+    }
+    assert!(
+        expected.is_empty(),
+        "Missing theme measurements {expected:?}"
+    );
+    samples
+}
+
+fn layout_samples(web: &Value) -> &[Value] {
+    let wide = (layout::WIDE * 16.) as u64;
+    let roomy = (layout::ROOMY * 16.) as u64;
+    let mut expected = [1280, roomy, roomy - 1, 1040, wide, wide - 1, 720]
+        .map(|width| (width, 800, layout::DEFAULT_SIZE))
+        .to_vec();
+    expected.extend(
+        (0..layout::SIZES.len() as u64)
+            .filter(|&size| size != layout::DEFAULT_SIZE)
+            .map(|size| (1280, 800, size)),
+    );
+    measured_cases(web, &expected, |view| {
+        let width = view["width"].as_u64().unwrap();
+        let controls = [
+            "sidebar",
+            "conversation",
+            "people-panel",
+            "jump-to",
+            "search",
+            "mentions",
+            "active-room",
+            "add-network",
+            "appearance",
+            "settings",
+            "channels",
+            "find",
+            "pings",
+            "header",
+            "composer",
+            "send",
+        ];
+        let people = [
+            "people-filter",
+            "people-title",
+            "close-people",
+            "people-total",
+            "people",
+            "group-owner",
+            "member-CopperComet",
+        ];
+        for key in controls
+            .into_iter()
+            .chain(people.into_iter().filter(|_| width >= roomy))
+        {
+            assert!(
+                view["boxes"].get(key).is_some(),
+                "Missing {key} bounds at {width}px"
+            );
+        }
+        (
+            width,
+            view["height"].as_u64().unwrap(),
+            view["size"].as_u64().unwrap(),
+        )
+    })
+}
+
 fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
         env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
     let browser: Value = serde_json::from_slice(&std::fs::read(measured).unwrap()).unwrap();
-    let layouts = items(&browser["layouts"]);
-    assert!(!layouts.is_empty());
-    for web in layouts {
+    for web in layout_samples(&browser["layouts"]) {
         let width = web["width"].as_f64().unwrap() as f32;
         let height = web["height"].as_f64().unwrap() as f32;
         rt.state.settings["size"] = web["size"].clone();
@@ -531,8 +624,7 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
     let room = format!("room-{}", rt.state.chat.active.unwrap());
-    assert!(items(colors).len() >= theme::catalog().len());
-    for web in items(colors) {
+    for web in theme_samples(colors, true) {
         let id = web["id"].as_str().unwrap();
         rt.state.settings["theme"] = json!(id);
         rt.state.settings["light"] = json!(web["mode"] == "light");
@@ -2577,8 +2669,7 @@ fn preview_fonts(rt: &mut Runtime<Window>, web: &Value) {
 
 fn compare_fonts(rt: &mut Runtime<Window>, fonts: &Value) {
     let before = rt.state.settings.clone();
-    assert!(items(fonts).len() >= theme::catalog().len());
-    for web in items(fonts) {
+    for web in theme_samples(fonts, false) {
         let id = string(&web["id"]);
         rt.state.settings["theme"] = json!(id);
         rt.state.settings["light"] = json!(web["mode"] == "light");

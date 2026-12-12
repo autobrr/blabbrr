@@ -14,7 +14,8 @@ await writeFile(process.argv[2], bundle.output[0].code)
 const { dateFormats } = await import("../src/core/presentation/day.ts")
 const styles = Object.keys(dateFormats).map((name) => name[0].toUpperCase() + name.slice(1))
 await writeFile(resolve(process.argv[2], "../dates.rs"),
-  '#[derive(serde::Deserialize,Clone,Copy,PartialEq,Eq)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}")
+  '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq,Eq)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}\n" +
+  "#[cfg(test)] const DATE_FORMATS: &[DateFormat] = &[" + styles.map((name) => "DateFormat::" + name).join(",") + "];")
 
 const { calls } = await import("../src/native/calls.ts")
 const { quoteModes } = await import("../src/protocol/wire.ts")
@@ -152,6 +153,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...[["SEARCH", searchKeys], ["APPEARANCE", appearanceKeys]].map(([name, hints]) =>
     "pub const " + name + "_KEYS:&[(&[&str],&str)]=&[" + hints.map(({ keys, meaning }) => "(&" + JSON.stringify(keys) + "," + JSON.stringify(meaning) + ")").join(",") + "];"),
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
+  "pub const DEFAULT_SIZE:u64=" + textSizes.indexOf("default") + ";",
   "pub const SIZES:&[f32]=&[" + sizes.map((n) => n + "f32").join(",") + "];",
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
   "#[derive(serde::Serialize,serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",

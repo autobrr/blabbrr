@@ -8,6 +8,7 @@ import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, textSizes } from "../src/core/presentation/layout.ts"
 import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
+import calendar from "./calendar.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -1312,19 +1313,11 @@ async function measure(url) {
     await bottom.click()
     await bottom.waitFor({ state: "hidden" })
     assert.equal(await top.count(), 0)
-    const samples = await page.evaluate((styles) => {
-      const dates = [
-        Date.UTC(2024, 1, 29, 0, 5, 7),
-        ...Array.from({ length: 12 }, (_, month) => Date.UTC(2025, month, 8, 5, 7, 13)),
-        Date.UTC(2025, 11, 31, 22, 59, 59),
-      ]
-      return ["en-US", "en-GB", "nb-NO", "da-DK", "de-DE", "fr-FR", "ja-JP", "zh-CN", "ar-EG", "uk-UA"].flatMap((locale) =>
-        Object.entries(styles).flatMap(([style, options]) => {
-          const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
-          return dates.map((ts) => [locale, style, ts, formatter.format(ts)])
-        }),
-      )
-    }, dateFormats)
+    const samples = await page.evaluate(({ styles, locales, dates }) =>
+      locales.flatMap((locale) => Object.entries(styles).flatMap(([style, options]) => {
+        const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
+        return dates.map((date) => [locale, style, date, formatter.format(Date.parse(date))])
+      })), { styles: dateFormats, ...calendar })
     await checkNative("blabbrr-core", "dates::matches_intl", { BLABBRR_DATES: JSON.stringify(samples) })
     return { unread, marker, latest, views }
   } finally {

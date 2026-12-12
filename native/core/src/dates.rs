@@ -159,17 +159,60 @@ pub(super) fn format_date(style: String, ts: i64) -> rquickjs::Result<String> {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies the browser calendar samples"]
 fn matches_intl() {
-    let samples: Vec<(String, DateFormat, i64, String)> =
+    #[derive(Deserialize)]
+    struct Cases {
+        locales: Vec<String>,
+        dates: Vec<String>,
+    }
+    let cases: Cases =
+        serde_json::from_str(include_str!("../../../web/e2e/calendar.json")).unwrap();
+    let locales = cases
+        .locales
+        .iter()
+        .collect::<std::collections::HashSet<_>>();
+    let dates = cases
+        .dates
+        .iter()
+        .map(|date| {
+            chrono::DateTime::parse_from_rfc3339(date)
+                .unwrap()
+                .naive_utc()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        locales.len() >= 10 && locales.len() == cases.locales.len(),
+        "Missing or duplicate calendar locale"
+    );
+    assert!(
+        dates.len() >= 14
+            && dates.iter().collect::<std::collections::HashSet<_>>().len() == dates.len(),
+        "Missing or duplicate calendar date"
+    );
+    let samples: Vec<(String, DateFormat, String, String)> =
         serde_json::from_str(&std::env::var("BLABBRR_DATES").unwrap()).unwrap();
-    for (locale, style, ts, expected) in samples {
+    assert!(!samples.is_empty());
+    assert_eq!(
+        samples.len(),
+        cases.locales.len() * DATE_FORMATS.len() * cases.dates.len(),
+        "Incomplete calendar measurements"
+    );
+    let mut samples = samples.into_iter();
+    for locale in cases.locales {
         let calendar = Calendar::new(locale.parse().unwrap()).unwrap();
-        let local = chrono::DateTime::from_timestamp_millis(ts)
-            .unwrap()
-            .naive_utc();
-        assert_eq!(
-            calendar.format_local(style, local),
-            expected,
-            "{locale} {local}"
-        );
+        for &style in DATE_FORMATS {
+            for (date, &local) in cases.dates.iter().zip(&dates) {
+                let (language, format, instant, expected) = samples.next().unwrap();
+                assert_eq!(
+                    (&language, format, &instant),
+                    (&locale, style, date),
+                    "Unexpected calendar sample"
+                );
+                assert_eq!(
+                    calendar.format_local(style, local),
+                    expected,
+                    "{locale} {style:?} {date}"
+                );
+            }
+        }
     }
 }
