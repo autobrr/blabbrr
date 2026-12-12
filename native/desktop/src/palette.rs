@@ -33,12 +33,12 @@ impl Window {
             Add => self.show(Screen::Add, tx),
             Settings | Chat | Interface | Notifications => {
                 self.show(Screen::Settings, tx);
-                self.form.section = match choice.target {
+                self.choose_section(match choice.target {
                     Interface => Some(layout::Section::Interface),
                     Notifications => Some(layout::Section::Notifications),
                     Chat => Some(layout::Section::Chat),
                     _ => None,
-                };
+                });
             }
             Channels | People => {
                 let dock = if choice.target == Channels {

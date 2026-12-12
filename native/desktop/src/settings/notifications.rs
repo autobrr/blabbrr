@@ -36,7 +36,7 @@ impl Window {
                         s.persist();
                     } else {
                         let message = "Allow notifications for blabbrr in System Settings.".into();
-                        if s.form.section == Some(Section::Notifications) {
+                        if s.form.section() == Some(Section::Notifications) {
                             s.form.error = message;
                         } else {
                             s.chat.problem = message;

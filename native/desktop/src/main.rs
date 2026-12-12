@@ -101,7 +101,7 @@ impl Window {
                     match result {
                         Ok(_) => self.sign_out(),
                         Err(reason) => {
-                            if self.form.section == Some(layout::Section::Account) {
+                            if self.form.section() == Some(layout::Section::Account) {
                                 self.form.account.logout_error = reason;
                             } else {
                                 self.chat.problem = reason;

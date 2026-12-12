@@ -8,25 +8,10 @@ use layout::{SIZES, Section, TEXT_LABELS};
 pub use profile::AccountForm;
 
 impl Window {
-    fn choose_section(&mut self, section: Option<Section>) {
-        if self.form.section == section {
-            return;
-        }
-        if self.form.section == Some(Section::Notifications) {
-            self.chat.ping(blabbrr_core::PingAction::Leave);
-            self.form.fields.remove("ping-input");
-        }
-        self.form.account = AccountForm::default();
-        self.form.section = section;
-        if section == Some(Section::Notifications) {
-            self.chat.ping(blabbrr_core::PingAction::Enter);
-        }
-    }
-
     pub fn settings_drawer(&self, drawer: El, width: f32, small: bool) -> El {
         let rem = self.rem();
         let Some(panel) = self.chat.settings_panel(
-            self.form.section,
+            self.form.section(),
             !small,
             self.size_index(),
             self.settings["notifications"] == true,

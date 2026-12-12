@@ -689,6 +689,23 @@ async function dialogKeys(url) {
     await panel.waitFor({ state: "hidden" })
     await page.keyboard.press("Control+k")
     const jump = await pickerKeys(page)
+    const filter = page.locator("[cmdk-input]")
+    await filter.fill("notifications")
+    await filter.press("Enter")
+    const input = page.getByRole("textbox", { name: "Add a word or phrase that pings you" })
+    await input.fill("coffee")
+    const pingDraft = await input.inputValue()
+    assert.equal(pingDraft, "coffee")
+    const addWord = page.locator(".pings-add button")
+    assert.ok(await addWord.isEnabled())
+    await page.keyboard.press("Escape")
+    await input.waitFor({ state: "detached" })
+    await page.keyboard.press("Control+k")
+    await filter.fill("notifications")
+    await filter.press("Enter")
+    await page.locator(".pings-add input:enabled").waitFor()
+    assert.equal(await input.inputValue(), "")
+    assert.ok(await addWord.isDisabled())
     await page.keyboard.press("Escape")
     await page.getByRole("button", { name: "Add a network", exact: true }).click()
     const field = page.getByPlaceholder("Find your tracker")
@@ -698,7 +715,7 @@ async function dialogKeys(url) {
     }
     await field.press("Meta+ArrowDown")
     const trackers = await pickerKeys(page)
-    return { modes, themes, jump, trackers, fonts }
+    return { modes, themes, jump, trackers, fonts, pingDraft }
   } finally {
     await browser.close()
   }

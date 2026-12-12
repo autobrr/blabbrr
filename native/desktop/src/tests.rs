@@ -1916,7 +1916,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         rt.frame(0.016);
                     }
                     assert_eq!(rt.state.screen, Screen::Settings);
-                    assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+                    assert_eq!(rt.state.form.section(), Some(layout::Section::Networks));
                     compare_settings(rt, &view[name], width);
                 }
             }
@@ -3608,7 +3608,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
             .iter()
             .any(|el| el.key.as_deref() == Some("success-toast") && el.role == "status")
     });
-    assert_eq!(rt.state.form.section, Some(layout::Section::Account));
+    assert_eq!(rt.state.form.section(), Some(layout::Section::Account));
     assert_eq!(
         rt.find("save-password"),
         button,
@@ -3819,7 +3819,7 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
                     .any(|n| n.id == second && n.controls.stopped == stopped)
         });
         assert_eq!(rt.state.screen, Screen::Settings);
-        assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+        assert_eq!(rt.state.form.section(), Some(layout::Section::Networks));
         let label = if stopped { "Connect" } else { "Disconnect" };
         assert!(rt.elements().iter().any(|e| e.key.as_ref() == Some(&power)
             && e.label.as_deref() == Some(label)
@@ -3831,7 +3831,7 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     settled(rt);
     wait_for(rt, |s| s.chat.networks.len() == 1);
     assert_eq!(rt.state.screen, Screen::Settings);
-    assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+    assert_eq!(rt.state.form.section(), Some(layout::Section::Networks));
     click(rt, "close");
     assert_eq!(rt.state.screen, Screen::None);
 }
@@ -3855,7 +3855,7 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     let save = |rt: &mut Runtime<Window>| {
         click(rt, "save-network");
         settled(rt);
-        assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+        assert_eq!(rt.state.form.section(), Some(layout::Section::Networks));
     };
     open(rt);
     edit_click(rt, "serverPassword");
@@ -5511,6 +5511,33 @@ fn dialog_keys() {
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
     compare_picker_keys(&mut rt, &web["jump"]);
+    let notifications = |rt: &mut Runtime<Window>| {
+        replace_input(rt, "filter", "notifications");
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        wait_for_editor(rt);
+    };
+    notifications(&mut rt);
+    replace_input(&mut rt, "ping-input", "coffee");
+    assert_eq!(rt.state.form.get("ping-input"), web["pingDraft"]);
+    let add_disabled = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("ping-add"))
+            .unwrap()
+            .disabled
+    };
+    assert!(!add_disabled(&rt));
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    notifications(&mut rt);
+    assert_eq!(rt.state.form.get("ping-input"), "");
+    assert!(
+        add_disabled(&rt),
+        "Reopening Notifications kept an old draft"
+    );
     rt.key(Key::Escape.into());
     rt.frame(0.016);
     click(&mut rt, "add-network");

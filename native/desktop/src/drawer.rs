@@ -98,7 +98,7 @@ pub struct Form {
     pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
     pub picker: appearance::Picker,
-    pub section: Option<layout::Section>,
+    section: Option<layout::Section>,
     pub account: settings::AccountForm,
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
@@ -110,6 +110,10 @@ pub struct Form {
     pub busy: Option<(u64, Completion)>,
 }
 impl Form {
+    pub(super) fn section(&self) -> Option<layout::Section> {
+        self.section
+    }
+
     pub fn get(&self, key: &str) -> &str {
         self.fields.get(key).map_or("", |v| &v.text)
     }
@@ -277,17 +281,27 @@ impl Window {
             }
         }
     }
+    pub(super) fn choose_section(&mut self, section: Option<layout::Section>) {
+        if self.form.section == section {
+            return;
+        }
+        if self.form.section == Some(layout::Section::Notifications) {
+            self.chat.ping(blabbrr_core::PingAction::Leave);
+            self.form.fields.remove("ping-input");
+        }
+        self.form.account = settings::AccountForm::default();
+        self.form.section = section;
+        if section == Some(layout::Section::Notifications) {
+            self.chat.ping(blabbrr_core::PingAction::Enter);
+        }
+    }
+
     pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
         if matches!(self.screen, Screen::Members { .. }) {
             self.people_filter.clear();
         }
         if matches!(self.screen, Screen::Modes(_)) {
             self.chat.watch_channel(None);
-        }
-        if self.screen == Screen::Settings
-            && self.form.section == Some(layout::Section::Notifications)
-        {
-            self.chat.ping(blabbrr_core::PingAction::Leave);
         }
         let from_topic = matches!(self.screen, Screen::Topic(id) if self.chat.active == Some(id) && self.chat.sidebar.topic.is_some());
         self.overlay = None;
@@ -302,10 +316,11 @@ impl Window {
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_)
         );
         let screen = if returning { Screen::Settings } else { screen };
+        self.choose_section(None);
         self.screen = screen;
         self.form = Form::default();
         if returning || (networks && nested) {
-            self.form.section = Some(layout::Section::Networks);
+            self.choose_section(Some(layout::Section::Networks));
         }
         tx.instant();
         if screen != Screen::Themes {
