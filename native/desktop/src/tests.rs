@@ -257,7 +257,12 @@ fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &V
             native
                 .iter()
                 .zip(browser)
-                .all(|(a, b)| (a - b).abs() <= 1.1),
+                .enumerate()
+                .all(|(axis, (a, b))| {
+                    // The inline buttons size to the platform font.
+                    let label_width = axis == 2 && key.starts_with("network-button-");
+                    (a - b).abs() <= if label_width { 2. } else { 1.1 }
+                }),
             "{width}px: {key} is {native:?} in Rune and {browser:?} on web. Use the shared layout in web/src/core/presentation/layout.ts"
         );
     }
@@ -736,6 +741,38 @@ fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
             assert_eq!(text, string(&item["summary"]));
         }
     }
+    let cards: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("network-card-"))
+        })
+        .collect();
+    assert_eq!(cards.len(), items(&web["networks"]).len());
+    for (i, (card, expected)) in cards.iter().zip(items(&web["networks"])).enumerate() {
+        let network = &rt.state.chat.networks[i];
+        let id = network.id;
+        assert_eq!(
+            find(&format!("network-name-{id}")).text.as_deref(),
+            expected["name"].as_str()
+        );
+        // Simnet temporarily holds the preferred nick at startup.
+        let status = string(&expected["status"]);
+        let (connected, nick) = status.rsplit_once(" as ").unwrap();
+        assert!(matches!(nick, "silt" | "silt_0"));
+        assert_eq!(
+            find(&format!("connection-{id}")).text.as_deref().unwrap(),
+            format!("{connected} as {}", network.nick)
+        );
+        let actions: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&card.path) && e.role == "button")
+            .map(|e| &e.label)
+            .collect();
+        assert_eq!(json!(actions), expected["actions"]);
+    }
     for (i, control) in items(&web["controls"]).iter().enumerate() {
         let group = find(&format!("setting-{i}"));
         assert_eq!(group.label.as_deref(), control["title"].as_str());
@@ -763,7 +800,11 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
         if small {
             compare_settings(rt, &view["index"], width);
         }
-        for (title, name) in [("Chat", "chat"), ("Interface", "display")] {
+        for (title, name) in [
+            ("Chat", "chat"),
+            ("Interface", "display"),
+            ("Networks", "networks"),
+        ] {
             let key = format!("section-{title}");
             if small || title != "Chat" {
                 click(rt, &key);
@@ -808,6 +849,33 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                 }
                 click(rt, "statusMessages-grouped");
                 settled(rt);
+            }
+            if title == "Networks" {
+                let id = rt.state.chat.networks[0].id;
+                for (button, screen) in [
+                    (format!("network-button-{id}-0"), Screen::Network(id)),
+                    ("network-button-add".to_owned(), Screen::Add),
+                    (format!("network-button-{id}-2"), Screen::Remove(id)),
+                ] {
+                    click(rt, &button);
+                    assert_eq!(rt.state.screen, screen);
+                    settled(rt);
+                    if screen == Screen::Remove(id) {
+                        click(rt, "cancel");
+                    } else {
+                        if screen == Screen::Add {
+                            click(rt, "soju");
+                            assert_eq!(rt.state.screen, Screen::Soju);
+                            click(rt, "back");
+                            settled(rt);
+                        }
+                        rt.key(Key::Escape.into());
+                        rt.frame(0.016);
+                    }
+                    assert_eq!(rt.state.screen, Screen::Settings);
+                    assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+                    compare_settings(rt, &view[name], width);
+                }
             }
             if !small && title == "Interface" {
                 let nav = rt.find("section-Chat");
@@ -1505,10 +1573,6 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     previews(rt, &web["previews"]);
     click(rt, "settings");
     compare_dialog(rt, dialogs, "settings");
-    click(rt, "section-Networks");
-    for command in ["edit", "power", "remove"] {
-        assert!(rt.find(&format!("{command}-{network}")).is_some());
-    }
     click(rt, "section-Interface");
     click(rt, "close");
     click(rt, "appearance");
@@ -1739,12 +1803,35 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     click(rt, "network-action-Remove");
     assert!(rt.find("disconnect-instead").is_none());
     click(rt, "cancel");
+    assert_eq!(rt.state.screen, Screen::None);
     assert_eq!(rt.state.chat.networks.len(), 2);
-    click(rt, &options);
-    click(rt, "network-action-Remove");
+    click(rt, "settings");
+    click(rt, "section-Networks");
+    let power = format!("network-button-{second}-1");
+    for stopped in [false, true] {
+        click(rt, &power);
+        wait_for(rt, |s| {
+            s.form.switching.is_empty()
+                && s.chat
+                    .networks
+                    .iter()
+                    .any(|n| n.id == second && n.controls.stopped == stopped)
+        });
+        assert_eq!(rt.state.screen, Screen::Settings);
+        assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+        let label = if stopped { "Connect" } else { "Disconnect" };
+        assert!(rt.elements().iter().any(|e| e.key.as_ref() == Some(&power)
+            && e.label.as_deref() == Some(label)
+            && !e.disabled));
+    }
+    click(rt, &format!("network-button-{second}-2"));
     click(rt, "confirm");
     settled(rt);
     wait_for(rt, |s| s.chat.networks.len() == 1);
+    assert_eq!(rt.state.screen, Screen::Settings);
+    assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+    click(rt, "close");
+    assert_eq!(rt.state.screen, Screen::None);
 }
 
 fn import_soju(rt: &mut Runtime<Window>, web: &Value) {

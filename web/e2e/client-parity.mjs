@@ -49,7 +49,20 @@ async function measureSettings(width) {
       return { title: group.querySelector("h3").textContent, hint: group.querySelector("p").textContent, choices }
     })
     box("status-example", node.querySelector(".status-example"))
-    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls }
+    const networks = Array.from(node.querySelectorAll(".network-card"), (card) => {
+      const i = card.dataset.network
+      box("network-card-" + i, card)
+      box("network-name-" + i, card.querySelector("h3"))
+      box("network-status-" + i, card.querySelector("p"))
+      box("network-phase-" + i, card.querySelector(".phase-dot"))
+      const actions = Array.from(card.querySelectorAll("button"), (button, j) => {
+        box("network-button-" + i + "-" + j, button)
+        return button.textContent.trim()
+      })
+      return { name: card.querySelector("h3").textContent, status: card.querySelector("p").textContent, actions }
+    })
+    if (networks.length) box("network-button-add", node.querySelector(".network-settings > button"))
+    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks }
   })
   const initial = await read()
   const back = panel.getByRole("button", { name: "Back to Settings" })
@@ -93,9 +106,23 @@ async function measureSettings(width) {
     assert.deepEqual(await menu.boundingBox(), before)
   }
   await index("interface")
+  await section("networks")
+  const networks = await read()
+  assert.equal(networks.networks.length, 1)
+  for (const [action, dialog] of [["Edit", "edit-network"], ["Add a network", "setup"], ["Remove", "remove-network"]]) {
+    await panel.getByRole("button", { name: action, exact: true }).click()
+    const child = page.locator('[data-panel="' + dialog + '"]')
+    await child.waitFor({ timeout: 5000 })
+    await panel.waitFor({ state: "hidden" })
+    if (action === "Remove") await child.getByRole("button", { name: "Cancel" }).click()
+    else await page.keyboard.press("Escape")
+    await child.waitFor({ state: "hidden", timeout: 5000 })
+    await panel.locator(".network-card").waitFor({ timeout: 5000 })
+  }
+  await index("networks")
   await page.keyboard.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { width, index: initial.controls.length ? null : initial, chat, display, examples }
+  return { width, index: initial.controls.length ? null : initial, chat, display, networks, examples }
 }
 
 async function measureAppearance(width) {

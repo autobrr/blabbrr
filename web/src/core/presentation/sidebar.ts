@@ -101,13 +101,19 @@ const connectionStatus = {
   stopped: "Switched off",
 } as const
 
+const networkItem = <C extends NetworkCommand>(command: C, label: string) => ({
+  command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove",
+})
+
 export function networkControls(network: NetworkStatus) {
   const stopped = network.phase === "stopped"
   const status = connectionStatus[network.phase]
+  const power = stopped ? networkItem("connect", "Connect") : networkItem("disconnect", "Disconnect")
   return {
     stopped,
     status: network.nick === "" ? status : `${status} as ${network.nick}`,
-    power: stopped ? "Connect" : "Disconnect",
+    power,
+    actions: [networkItem("edit", "Edit"), power, networkItem("remove", "Remove")],
     title: `Remove ${network.name}?`,
     warning: `blabbrr leaves ${network.name} and deletes its channels and all their history. You cannot undo this.` +
       (stopped ? "" : " To keep the history, disconnect instead."),
@@ -118,24 +124,21 @@ export type NetworkCommand = "server" | "expand" | "collapse" | "read" | "mute" 
 
 export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean) {
   const controls = networkControls(network)
-  const item = (command: NetworkCommand, label: string) => ({
-    command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove",
-  })
   return [
     [
-      ...(server ? [item("server", "Open server messages")] : []),
-      folded ? item("expand", "Expand channels") : item("collapse", "Collapse channels"),
-      ...(unread.length ? [item("read", "Mark all as read")] : []),
-      network.muted ? item("unmute", `Unmute ${network.name}`) : item("mute", `Mute ${network.name}`),
+      ...(server ? [networkItem("server", "Open server messages")] : []),
+      folded ? networkItem("expand", "Expand channels") : networkItem("collapse", "Collapse channels"),
+      ...(unread.length ? [networkItem("read", "Mark all as read")] : []),
+      network.muted ? networkItem("unmute", `Unmute ${network.name}`) : networkItem("mute", `Mute ${network.name}`),
     ],
     [
-      ...(up === undefined ? [] : [item("up", "Move up")]),
-      ...(down === undefined ? [] : [item("down", "Move down")]),
+      ...(up === undefined ? [] : [networkItem("up", "Move up")]),
+      ...(down === undefined ? [] : [networkItem("down", "Move down")]),
     ],
     [
-      item("edit", "Edit network"),
-      item(controls.stopped ? "connect" : "disconnect", controls.power),
+      networkItem("edit", "Edit network"),
+      controls.power,
     ],
-    [item("remove", "Remove network")],
+    [networkItem("remove", "Remove network")],
   ].filter((group) => group.length > 0)
 }

@@ -688,7 +688,7 @@ impl Sidebar {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct CommandItem<C> {
     pub command: C,
     pub label: String,

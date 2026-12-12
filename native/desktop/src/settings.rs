@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::{SettingsPanel, SettingsView};
+use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
 use layout::{SIZES, Section, TEXT_LABELS};
 
 impl Window {
@@ -252,37 +252,32 @@ impl Window {
                     .child(self.local_setting("background", "Minimize on close"));
             }
             Section::Networks => {
-                for n in &self.chat.networks {
-                    let id = n.id;
-                    let stopped = n.controls.stopped;
-                    body = body.child(
-                        stack()
-                            .key(format!("settings-network-{id}"))
-                            .border(1., edge())
-                            .radius(8.)
-                            .padding(12.)
-                            .child(heading(&n.name))
-                            .child(hint(&n.controls.status))
-                            .child(
-                                group()
-                                    .flex_wrap()
-                                    .child(nav(&format!("edit-{id}"), "Edit", Screen::Network(id)))
-                                    .child(
-                                        action(&format!("power-{id}"), &n.controls.power)
-                                            .disabled(self.form.busy.is_some())
-                                            .on_press(move |s: &mut Window| {
-                                                s.fetch(Call::Connect(id, stopped), Self::store)
-                                            }),
-                                    )
-                                    .child(nav(
-                                        &format!("remove-{id}"),
-                                        "Remove",
-                                        Screen::Remove(id),
-                                    )),
-                            ),
-                    )
+                if self.chat.networks.is_empty() {
+                    body = body.child(body_text("No networks yet. Add one and blabbrr connects, signs in and joins its channels.", 0.875 * rem, 400., dim()).w_full().wrap());
+                } else {
+                    let mut cards = stack().gap(0.5 * rem);
+                    for network in &self.chat.networks {
+                        cards = cards.child(self.network_card(network));
+                    }
+                    body = body.child(cards);
                 }
-                body = body.child(nav("add", "Add a network", Screen::Add))
+                let add = network_button(
+                    "network-button-add",
+                    "Add a network",
+                    &chrome::PLUS,
+                    foreground(),
+                    rem,
+                )
+                .h(2.25 * rem)
+                .gap(0.5 * rem)
+                .px(0.75 * rem + 1.)
+                .border(1., edge())
+                .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx));
+                body = body.child(if panel.view == SettingsView::Split {
+                    row().w_full().child(add)
+                } else {
+                    add.w_full()
+                });
             }
             Section::Account => {
                 body = body
@@ -308,6 +303,74 @@ impl Window {
             }
         }
         body
+    }
+    fn network_card(&self, network: &Network) -> El {
+        let id = network.id;
+        let rem = self.rem();
+        let phase = match network.phase.as_str() {
+            "ready" => sidebar_colors().connected,
+            "stopped" => dim(),
+            _ => blue(),
+        };
+        let status = group()
+            .key(format!("network-status-{id}"))
+            .gap(0.375 * rem)
+            .child(
+                el().key(format!("network-phase-{id}"))
+                    .size(0.55 * rem, 0.55 * rem)
+                    .radius(rem)
+                    .fill(phase),
+            )
+            .child(
+                body_text(&network.controls.status, 0.8125 * rem, 400., dim())
+                    .key(format!("connection-{id}"))
+                    .min_w(0.)
+                    .grow(1.)
+                    .wrap(),
+            );
+        let info = col()
+            .w_full()
+            .px(0.5 * rem)
+            .child(
+                body_text(&network.name, rem, 700., foreground())
+                    .key(format!("network-name-{id}"))
+                    .w_full()
+                    .wrap(),
+            )
+            .child(status);
+        let mut actions = row().w_full().flex_wrap().gap(0.25 * rem);
+        for (index, item) in network.controls.actions.iter().enumerate() {
+            let command = item.command;
+            let power = matches!(
+                command,
+                NetworkCommand::Connect | NetworkCommand::Disconnect
+            );
+            let color = if item.destructive {
+                danger()
+            } else {
+                foreground()
+            };
+            actions = actions.child(
+                network_button(
+                    &format!("network-button-{id}-{index}"),
+                    &item.label,
+                    chrome::network_icon(command),
+                    color,
+                    rem,
+                )
+                .disabled(power && self.form.switching.contains_key(&id))
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.network_command(id, command, tx)),
+            );
+        }
+        stack()
+            .key(format!("network-card-{id}"))
+            .border(1., edge())
+            .radius(0.375 * rem)
+            .py(0.75 * rem + 1.)
+            .px(0.25 * rem + 1.)
+            .gap(0.375 * rem)
+            .child(info)
+            .child(actions)
     }
     fn preferences(&mut self, _: Value, _: &mut Tx) {
         self.invalidate_cards();
@@ -415,6 +478,33 @@ impl Window {
     pub fn indent(&self) -> f32 {
         (layout::GUTTER + layout::TIME + layout::NICK + 2. * layout::GAP) * self.rem()
     }
+}
+
+fn network_button(key: &str, title: &str, glyph: &'static rune::Icon, ink: Color, rem: f32) -> El {
+    row()
+        .key(key.to_owned())
+        .label(title.to_owned())
+        .role("button")
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .center()
+        .h(2. * rem)
+        .gap(0.375 * rem)
+        .px(0.625 * rem)
+        .radius(0.375 * rem)
+        .hover(hover())
+        .child(rune::icon(glyph, rem).color(ink))
+        .child(
+            text(title.to_owned())
+                .color(ink)
+                .font(
+                    TextStyle::new(0.875 * rem, 500.).tracking(if cfg!(target_os = "macos") {
+                        -0.008 * rem
+                    } else {
+                        -0.03 * rem
+                    }),
+                ),
+        )
 }
 
 fn body_text(value: &str, size: f32, weight: f32, color: Color) -> El {

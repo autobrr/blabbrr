@@ -1,9 +1,9 @@
-import { Pencil, Plug, Plus, Trash2, Unplug } from "lucide-react"
+import { Plus } from "lucide-react"
 
 import { networkControls } from "@/core/presentation"
 import type { NetworkId, NetworkStatus } from "@/protocol"
 
-import { useSessionState } from "../kit"
+import { networkIcons, useSessionState } from "../kit"
 import { Button } from "../primitives"
 import { useNetworkSwitch } from "./switch"
 
@@ -39,8 +39,9 @@ export function NetworkSettings({ onAdd, onEdit, onRemove }: Props) {
 function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkStatus; readonly onEdit: () => void; readonly onRemove: () => void }) {
   const power = useNetworkSwitch(network)
   const controls = networkControls(network)
+  const run = { edit: onEdit, connect: power.toggle, disconnect: power.toggle, remove: onRemove }
   return (
-    <article className="network-card" aria-label={network.name} data-phase={network.phase}>
+    <article className="network-card" data-network={network.id} aria-label={network.name} data-phase={network.phase}>
       <div className="network-card-name">
         <h3>{network.name}</h3>
         <p>
@@ -49,18 +50,26 @@ function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkSt
         </p>
       </div>
       <div className="network-card-actions">
-        <Button type="button" variant="ghost" size="sm" onClick={onEdit}>
-          <Pencil aria-hidden />
-          Edit
-        </Button>
-        <Button type="button" variant="ghost" size="sm" disabled={power.busy} aria-busy={power.busy} onClick={power.toggle}>
-          {power.stopped ? <Plug aria-hidden /> : <Unplug aria-hidden />}
-          {controls.power}
-        </Button>
-        <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={onRemove}>
-          <Trash2 aria-hidden />
-          Remove
-        </Button>
+        {controls.actions.map(({ command, label, destructive }) => {
+          const Icon = networkIcons[command]
+          const isPower = command === controls.power.command
+          const busy = isPower ? power.busy : undefined
+          return (
+            <Button
+              key={isPower ? "power" : command}
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={destructive ? "text-destructive" : undefined}
+              disabled={busy}
+              aria-busy={busy}
+              onClick={run[command]}
+            >
+              <Icon aria-hidden />
+              {label}
+            </Button>
+          )
+        })}
       </div>
     </article>
   )

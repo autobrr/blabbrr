@@ -36,7 +36,7 @@ impl Window {
             move |s, command, tx| s.network_command(id, command, tx),
         )
     }
-    fn network_command(&mut self, id: u64, command: NetworkCommand, tx: &mut Tx) {
+    pub(super) fn network_command(&mut self, id: u64, command: NetworkCommand, tx: &mut Tx) {
         use NetworkCommand::*;
         self.overlay = None;
         let Some(section) = self.chat.sidebar.section(id) else {
@@ -65,6 +65,16 @@ impl Window {
                 }
             }
             Edit => self.show(Screen::Network(id), tx),
+            Connect | Disconnect if self.screen == Screen::Settings => {
+                if self.form.switching.contains_key(&id) {
+                    return;
+                }
+                self.ticket += 1;
+                self.form.error.clear();
+                self.form.switching.insert(id, self.ticket);
+                self.chat
+                    .request(self.ticket, Call::Connect(id, command == Connect));
+            }
             Connect | Disconnect => self.fetch(Call::Connect(id, command == Connect), Self::finish),
             Remove => self.show(Screen::Remove(id), tx),
         }

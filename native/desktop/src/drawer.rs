@@ -90,6 +90,7 @@ pub struct Form {
     pub selected: usize,
     pub picker: appearance::Picker,
     pub section: Option<layout::Section>,
+    pub switching: HashMap<u64, u64>,
     pub example_time: i64,
     pub word_count: usize,
     words_request: Option<u64>,
@@ -173,7 +174,17 @@ impl Window {
         self.form.data = data
     }
     pub fn respond(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        if self.form.words_request == Some(id) {
+        if let Some((&network, _)) = self
+            .form
+            .switching
+            .iter()
+            .find(|&(_, &ticket)| ticket == id)
+        {
+            self.form.switching.remove(&network);
+            if let Err(reason) = result {
+                self.form.error = reason;
+            }
+        } else if self.form.words_request == Some(id) {
             self.form.words_request = None;
             if let Ok(data) = result {
                 self.form.word_count = items(&data["words"]).len();
@@ -227,8 +238,18 @@ impl Window {
         if self.form.picker.preview.is_some() {
             self.version += 1;
         }
+        let networks = self.form.section == Some(layout::Section::Networks);
+        let returning = networks && self.screen != Screen::Settings && screen == Screen::None;
+        let nested = matches!(
+            screen,
+            Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_)
+        );
+        let screen = if returning { Screen::Settings } else { screen };
         self.screen = screen;
         self.form = Form::default();
+        if returning || (networks && nested) {
+            self.form.section = Some(layout::Section::Networks);
+        }
         tx.instant();
         tx.scroll_to_instant("drawer", 0., 0.);
         match screen {
@@ -242,6 +263,9 @@ impl Window {
                 tx.focus("filter", false);
             }
             Screen::Settings => {
+                if returning {
+                    tx.focus("close", false);
+                }
                 self.form.example_time = Local::now().timestamp_millis();
                 self.ticket += 1;
                 self.form.words_request = Some(self.ticket);
@@ -274,6 +298,7 @@ impl Window {
                 self.fetch(Call::Presets, Self::store);
                 tx.focus("filter", false)
             }
+            Screen::Remove(_) => tx.focus("cancel", false),
             Screen::Network(id) => self.fetch(Call::Network(id), Self::load_network),
             Screen::Soju => {
                 self.form.set("tls", "yes");

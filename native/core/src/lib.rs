@@ -98,7 +98,7 @@ pub struct Network {
 pub struct NetworkControls {
     pub stopped: bool,
     pub status: String,
-    pub power: String,
+    pub actions: Vec<CommandItem<NetworkCommand>>,
     pub title: String,
     pub warning: String,
 }

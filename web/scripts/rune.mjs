@@ -50,7 +50,7 @@ await writeFile(resolve(process.argv[2], "../desktop.rs"), [
 
 const { paletteIcons } = await import("../src/ui/palette/icons.ts")
 const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase() + key.slice(1))
-const { networkIcons, roomIcons } = await import("../src/ui/sidebar/networkIcons.ts")
+const { networkIcons, roomIcons } = await import("../src/ui/kit/commandIcons.ts")
 const commandSets = { Network: networkIcons, Room: roomIcons }
 const commandNames = (icons) => Object.keys(icons).map((key) => key[0].toUpperCase() + key.slice(1))
 const { destinations, jumpTitle, jumpPlaceholder } = await import("../src/core/presentation/commands.ts")
