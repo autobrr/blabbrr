@@ -115,14 +115,38 @@ fn chat_with_the_demo() {
     });
     assert!(rt.state.draft.text.is_empty());
 
-    let rows = visible(&rt);
-    assert!(rows.len() > 5);
-    rt.pointer_down(490.0, rows[1].1);
-    rt.pointer_move(580.0, rows[3].1);
-    rt.pointer_up(580.0, rows[3].1);
+    rt.settle_all();
+    rt.frame(0.016);
+    let top = rt.state.timeline_top;
+    let bottom = top + rt.state.timeline_height;
+    let elements = rt.elements();
+    let mut messages: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            let [_, y, _, h] = e.rect;
+            !e.exiting
+                && e.key.as_deref().is_some_and(|key| key.starts_with("text-"))
+                && y >= top
+                && y + h <= bottom
+                && e.text.as_deref().is_some_and(|text| !text.is_empty())
+        })
+        .collect();
+    messages.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    let [first, middle, last, ..] = messages.as_slice() else {
+        panic!("need three visible messages to select across rows");
+    };
+    let [x, y, _, _] = first.rect;
+    let [end, line, width, height] = last.rect;
+    rt.pointer_down(x + 1., y + 5.);
+    rt.pointer_move(end + width - 1., line + height - 5.);
+    rt.pointer_up(end + width - 1., line + height - 5.);
     rt.frame(0.016);
     let copied = rt.selected_text().expect("drag selects a transcript");
     assert!(copied.lines().count() >= 3, "{copied:?}");
+    assert!(
+        copied.contains(middle.text.as_deref().unwrap()),
+        "{copied:?}"
+    );
 
     rt.key(KeyEvent {
         key: Key::Command('c'),
