@@ -94,9 +94,17 @@ if (lounge?.badge === true) {
 }
 
 const row = page.locator(".sidebar .network-row").first()
+await row.locator(".network-head").focus()
+await page.keyboard.press("Shift+F10")
+await menu.waitFor()
+const keyboardItems = await items(menu)
+await page.keyboard.press("Escape")
+await menu.waitFor({ state: "detached" })
 await row.click({ button: "right", position: { x: 60, y: 10 } })
 await menu.waitFor()
 const networkItems = await items(menu)
+const stableItems = (labels) => labels.filter((label) => label !== "Mark all as read")
+check(JSON.stringify(stableItems(networkItems)) === JSON.stringify(stableItems(keyboardItems)), "the network keyboard shortcut and right-click offer the same actions")
 check(
   ["Open server messages", "Collapse channels", "Mute Simnet", "Edit network", "Disconnect", "Remove network"].every((item) => networkItems.includes(item)),
   "right-clicking a network offers its server messages, folding, muting and its settings",
@@ -123,8 +131,8 @@ const dropdown = page.locator("[data-slot='dropdown-menu-content'][data-state='o
 await dropdown.waitFor()
 const sameItems = await items(dropdown)
 check(
-  JSON.stringify(sameItems.filter((item) => item !== "Mark all as read")) ===
-    JSON.stringify(networkItems.filter((item) => item !== "Mark all as read").map((item) => (item === "Mute Simnet" ? "Unmute Simnet" : item))),
+  JSON.stringify(stableItems(sameItems)) ===
+    JSON.stringify(stableItems(networkItems).map((item) => (item === "Mute Simnet" ? "Unmute Simnet" : item))),
   "the … button shows the same choices as right-clicking",
   JSON.stringify(sameItems),
 )

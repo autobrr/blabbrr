@@ -81,6 +81,18 @@ export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuPr
     <ContextMenu>
       <ContextMenuTrigger
         asChild
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return
+          if (!(event.target instanceof HTMLElement) || !event.currentTarget.contains(event.target)) return
+          event.preventDefault()
+          if (event.repeat) return
+          touched.current = false
+          const { left, bottom } = event.target.getBoundingClientRect()
+          event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+            bubbles: true, cancelable: true, button: 2, clientX: left, clientY: bottom,
+          }))
+        }}
         onPointerDown={
           holdOpens
             ? undefined
