@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest"
 
-import { searchPanel, searchPlan, type SearchStatus } from "./search"
+import { appendSearchFilter, searchTips, searchPanel, searchPlan, type SearchStatus } from "./search"
 
 const page: SearchStatus = { count: 0, empty: false, more: false, loadingMore: false, failed: false, query: null }
 
 describe("history and mentions", () => {
+  it("keeps the exact query and separates a filter from the preceding word and the next keystroke", () => {
+    for (const { example } of searchTips) {
+      for (const text of ["", "owl", "🦉", '"an owl"', "in:#help"]) {
+        for (const space of ["", " ", "   ", "\t", "\u00a0"]) {
+          const query = text + space
+          const gap = text && !space ? " " : ""
+          expect(appendSearchFilter(query, example)).toBe(query + gap + example + " ")
+        }
+      }
+    }
+  })
+
   it("omits the local scope without a room and cycles in both directions", () => {
     const noRoom = searchPlan("owl", null, "here")
     expect(noRoom.where).toBe("everywhere")

@@ -2416,6 +2416,7 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "search-action");
     ready(rt);
     compare_search(rt, &web["global"]);
+    assert_focused(rt, "filter");
     replace(rt, &format!("docker {cutoff}"));
     ready(rt);
     compare_search(rt, &web["hits"]);
@@ -2464,7 +2465,7 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "search-action");
     ready(rt);
     assert!(rt.state.form.error.is_empty() && !items(&rt.state.form.data["hits"]).is_empty());
-    click(rt, "filter");
+    assert_focused(rt, "filter");
     rt.key(Key::Tab.into());
     rt.frame(0.016);
     rt.key(Key::Escape.into());
@@ -5545,4 +5546,42 @@ fn mention_focus() {
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, case["draft"]);
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs checks typing after search edits"]
+fn search_edits() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    let finish = |rt: &mut Runtime<Window>, expected: &Value| {
+        assert_focused(rt, "filter");
+        rt.key(Key::Text("owl".into()).into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.form.get("filter"), expected);
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    for (index, edit) in items(&web["edits"]).iter().enumerate() {
+        click(&mut rt, "find");
+        let prefix = string(&edit["prefix"]);
+        if !prefix.is_empty() {
+            replace_input(&mut rt, "filter", prefix);
+        }
+        let tip = format!("tip-{}", string(&edit["example"]));
+        if index % 2 == 0 {
+            click(&mut rt, &tip);
+        } else {
+            rt.update(|_, tx| tx.focus(tip, true));
+            rt.frame(0.016);
+            rt.key(Key::Enter.into());
+            rt.frame(0.016);
+        }
+        finish(&mut rt, &edit["text"]);
+    }
+    click(&mut rt, "find");
+    click(&mut rt, "scope");
+    finish(&mut rt, &web["scoped"]);
 }

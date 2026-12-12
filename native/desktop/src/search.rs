@@ -377,9 +377,12 @@ impl Window {
                         )
                         .child(label(meaning, 0.8125 * rem, 400., dim()).min_w(0.).wrap())
                         .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            let text = s.form.get("filter").trim_end();
-                            let gap = if text.is_empty() { "" } else { " " };
-                            s.form.set("filter", format!("{text}{gap}{example} "));
+                            let Some(text) =
+                                s.chat.append_search_filter(s.form.get("filter"), example)
+                            else {
+                                return;
+                            };
+                            s.form.set("filter", text);
                             s.changed(tx);
                             tx.focus("filter", false);
                         }),

@@ -344,6 +344,57 @@ async function draftCommands(url) {
   }
 }
 
+async function searchEdits(url) {
+  const phone = await openHistory(url, ".stage-head", "meridian", { hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
+  try {
+    await phone.page.locator(".stage-head").getByRole("button", { name: "Search history", exact: true }).tap()
+    const panel = phone.page.locator('[data-panel="search"]')
+    const input = panel.getByRole("searchbox")
+    const tip = panel.locator(".search-filter").first()
+    const example = await tip.locator("code").innerText()
+    await tip.tap()
+    assert.equal(await input.inputValue(), example + " ")
+    assert.ok(!await input.evaluate((node) => node === document.activeElement), "Tapping a filter must not open the phone keyboard")
+  } finally {
+    await phone.browser.close()
+  }
+  const { browser, page } = await openHistory(url, ".stage-head")
+  try {
+    const search = page.locator('[data-panel="search"]')
+    const input = search.getByRole("searchbox")
+    const open = async () => {
+      await page.keyboard.press("Control+f")
+      await input.waitFor()
+    }
+    const type = async (expected) => {
+      assert.ok(await input.evaluate((node) => node === document.activeElement), "Search must keep accepting text")
+      await page.keyboard.type("owl")
+      const text = await input.inputValue()
+      assert.equal(text, expected + "owl")
+      await page.keyboard.press("Escape")
+      await search.waitFor({ state: "hidden" })
+      return text
+    }
+    await open()
+    const tips = search.locator(".search-filter")
+    const examples = await tips.locator("code").allTextContents()
+    assert.ok(examples.length > 1)
+    const edits = []
+    for (const [index, example] of examples.entries()) {
+      const prefix = index % 2 ? "   " : ""
+      if (prefix) await input.fill(prefix)
+      if (index % 2) await tips.nth(index).press("Enter")
+      else await tips.nth(index).click()
+      edits.push({ prefix, example, text: await type(prefix + example + " ") })
+      await open()
+    }
+    await search.locator(".search-place").first().click()
+    return { edits, scoped: await type("") }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function dialogKeys(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -1123,6 +1174,7 @@ try {
   delayed = delayedCommands()
   await run("draft_commands", draftCommands, [north])
   delayed = undefined
+  await run("search_edits", searchEdits, [channel])
   await run("dialog_keys", dialogKeys, [channel])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)

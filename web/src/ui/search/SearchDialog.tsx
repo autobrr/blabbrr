@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import { appendSearchFilter, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
@@ -56,6 +56,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const [now] = useState(() => Date.now())
   const listId = useId()
   const hintId = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const resumeTyping = () => {
+    if (fine) input.current?.focus({ preventScroll: true })
+  }
   const results = useRef<HTMLDivElement>(null)
   const settled = useDebounced(text.trim(), layout.searchDelayMs)
   const plan = searchPlan(settled, room, where)
@@ -138,6 +142,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
         <input
           {...noAutofill}
           type="text"
+          ref={input}
           role="searchbox"
           className="search-input"
           value={text}
@@ -174,7 +179,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           {tabs.map((tab) => {
             const Icon = { hash: Hash, search: Search, globe: Globe, at: AtSign }[tab.icon]
             return (
-              <ToggleGroupItem key={tab.place} value={tab.place} className="search-place">
+              <ToggleGroupItem key={tab.place} value={tab.place} className="search-place" onClick={resumeTyping}>
                 <Icon aria-hidden />
                 <span className="truncate">{tab.label}</span>
                 {tab.count > 0 && <span className="search-count">{tab.count}</span>}
@@ -207,7 +212,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
             <p>{body.text}</p>
             <div className="search-filters" style={{ "--tip-width": `${String(layout.searchTipMin)}rem` } as CSSProperties}>
               {searchTips.map((tip) => (
-                <button key={tip.example} type="button" className="search-filter" onClick={() => setText(`${text}${text === "" || text.endsWith(" ") ? "" : " "}${tip.example} `)}>
+                <button key={tip.example} type="button" className="search-filter" onClick={() => {
+                  setText(appendSearchFilter(text, tip.example))
+                  resumeTyping()
+                }}>
                   <code>{tip.example}</code>
                   <span>{tip.meaning}</span>
                 </button>
@@ -218,7 +226,11 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           <div className="search-message" role={body.action?.kind === "retry" ? "alert" : undefined}>
             <p>{body.text}</p>
             {body.action !== undefined && (
-              <Button type="button" variant="outline" onClick={() => body.action?.kind === "expand" ? choose("everywhere") : void search.refetch()}>
+              <Button type="button" variant="outline" onClick={() => {
+                resumeTyping()
+                if (body.action?.kind === "expand") choose("everywhere")
+                else void search.refetch()
+              }}>
                 {body.action.label}
                 {body.action.kind === "expand" && fine && <Kbd>Tab</Kbd>}
               </Button>

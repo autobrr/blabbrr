@@ -22,6 +22,11 @@ function filters(query: SearchQuery, place: SearchScope, format: (ts: number) =>
   ]
 }
 
+export function appendSearchFilter(text: string, example: string) {
+  const separator = text === "" || /\s$/.test(text) ? "" : " "
+  return `${text}${separator}${example} `
+}
+
 export const searchTips: ReadonlyArray<{ example: string; meaning: string }> = [
   { example: "from:zeph", meaning: "what one nick said" },
   { example: "in:#help", meaning: "one channel" },

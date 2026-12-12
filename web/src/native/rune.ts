@@ -58,6 +58,7 @@ import {
   layout,
   searchPlan,
   appendMention,
+  appendSearchFilter,
   insertMention,
   composerPanel,
   createComposer,
@@ -440,6 +441,7 @@ type QueryInput =
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "wheel"; origin: Pane; dx: number; at: number }
   | { kind: "jump"; query: string; docking: Docking | null }
+  | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
   | { kind: "mentionStart"; text: string; caret: number }
   | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
@@ -504,6 +506,7 @@ function answer(request: QueryInput) {
       modes: themeModes(theme, choice.mode, system),
     }
   }
+  if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "soju") {
     return request.networks === null

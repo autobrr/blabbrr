@@ -963,6 +963,9 @@ impl Chat {
             },
         }))
     }
+    pub fn append_search_filter(&self, text: &str, example: &str) -> Option<String> {
+        self.query(json!({"kind":"appendSearchFilter","text":text,"example":example}))
+    }
     pub fn search_plan(&self, text: &str, place: &str, step: i8) -> Search {
         self.query(json!({"kind":"search","text":text,"place":place,"move":step}))
     }
