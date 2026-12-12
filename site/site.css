@@ -94,16 +94,6 @@ header nav a, .brand, footer a, .links a, .installer a, .terminal button { min-h
   letter-spacing: -.015em;
 }
 
-.repo {
-  font-size: 15px;
-  min-height: 44px;
-  border-radius: 10px;
-  padding: 0 15px;
-  gap: 8px;
-  background: #ffffff0a;
-  border-color: #ede9ff38;
-}
-
 .primary {
   color: #160e32;
   background: #bca6ff;
@@ -203,6 +193,7 @@ h1 span {
 article svg, .pixel { stroke: none; width: 44px; height: 44px; margin-bottom: 16px; }
 h2 { font-size: clamp(22px, 1.8vw, 27px); font-weight: 630; letter-spacing: -.04em; }
 article p, .setup p { margin-top: 12px; color: #bcb8d1; line-height: 1.65; }
+article a { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
 code { color: #e2d6ff; font-size: .94em; }
 .setup {
   border-top: var(--line);
@@ -282,7 +273,8 @@ pre em { color: #95e7dc; font-style: normal; }
 .apps details[open] .chevron { transform: rotate(180deg); }
 .apps p { margin: 0 22px 16px; font-size: 15px; }
 footer { gap: 24px; padding: 36px 0; font-size: 14px; color: #bab7d1; }
-footer .brand { font-size: 21px; margin-right: auto; color: white; }
+.byline { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+footer .brand { font-size: 21px; color: white; }
 
 html:has(dialog[open]) { overflow: hidden; }
 dialog { padding: 0; border: 0; background: none; max-width: 96vw; max-height: 98dvh; }
@@ -333,10 +325,10 @@ dialog button:last-child { margin-left: 16px; }
 
 @media (max-width: 760px) {
   header { padding-top: 18px; }
-  header nav { display: none; }
+  header nav { font-size: 14px; gap: 14px; }
+  header nav a[href="#features"], header nav a[href="#install"] { display: none; }
   header .brand { font-size: 24px; }
   header .brand img { width: 30px; height: auto; }
-  .repo { font-size: 14px; padding: 0 12px; }
   .hero { padding: 54px 0 110px; }
   .landscape { background-image: url(assets/night-small.png); height: 715px; }
   .landscape::before { width: clamp(40px, 11vw, 58px); left: 84%; top: 16%; }
@@ -374,9 +366,13 @@ dialog button:last-child { margin-left: 16px; }
   .scenes a[aria-current] { background: #302747; border-color: var(--accent); }
 }
 
+@media (max-width: 520px) {
+  footer { justify-content: center; gap: 0 24px; padding-block: 24px; }
+  .byline { flex-basis: 100%; justify-content: center; }
+}
+
 @media (max-width: 380px) {
   .actions a { padding-inline: 10px; font-size: 14px; }
-  footer .brand img { display: none; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
