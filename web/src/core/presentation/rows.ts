@@ -1,15 +1,31 @@
-import { isConversational, type Message, type MessageId, type StatusMode } from "@/protocol"
+import type { Timeline } from "@/core/timeline"
+import { isConversational, type Buffer, type Message, type MessageId, type StatusMode } from "@/protocol"
 
 import { sameDay } from "./day"
 
 const groupWindowMs = 5 * 60_000
 const nearbyReplies = 3
 
+export type Activity =
+  | { readonly kind: "event" | "single"; readonly text: string }
+  | { readonly kind: "group"; readonly text: string; readonly lines: readonly { readonly id: MessageId; readonly text: string }[] }
+
 export type Row =
   | { readonly kind: "day"; readonly key: string; readonly ts: number }
-  | { readonly kind: "unread"; readonly key: string }
+  | { readonly kind: "unread"; readonly key: string; readonly text: string }
   | { readonly kind: "message"; readonly key: string; readonly message: Message; readonly lead: boolean; readonly showReply: boolean }
-  | { readonly kind: "status"; readonly key: string; readonly messages: readonly [Message, ...Message[]] }
+  | { readonly kind: "activity"; readonly key: string; readonly message: Message; readonly activity: Activity }
+
+export function timelineJumps(timeline: Pick<Timeline, "divider" | "status" | "edge" | "following" | "unseen">, kind: Buffer["kind"]) {
+  const { divider, status, edge, following, unseen } = timeline
+  const unread = status === "ready" && divider !== null && kind !== "server" ? { id: divider, text: "Jump to where you left off" } : null
+  if (status !== "ready" || (following && edge.kind === "attached")) return { unread, latest: null }
+  const mentions = unseen.mentions > 0
+  const count = mentions ? unseen.mentions : unseen.count
+  const noun = mentions ? "mention" : "message"
+  const text = count === 0 ? "Jump to latest" : `${count} new ${noun}${count === 1 ? "" : "s"}`
+  return { unread, latest: { text, mentions } }
+}
 
 const foldable = new Set<Message["kind"]>(["join", "part", "quit", "nick", "mode"])
 
@@ -19,30 +35,35 @@ export function buildRows(messages: readonly Message[], previous: Message | null
   let before = previous
   let folding: [Message, ...Message[]] | null = null
 
+  function flush() {
+    if (folding === null) return
+    const message = folding[0]
+    const activity: Activity = folding.length === 1
+      ? { kind: "single", text: statusLine(message) }
+      : { kind: "group", text: statusSummary(folding), lines: folding.map((m) => ({ id: m.id, text: statusLine(m) })) }
+    rows.push({ kind: "activity", key: `s${message.id}`, message, activity })
+    folding = null
+  }
+
   for (const message of messages) {
     const status = foldable.has(message.kind)
-    if (status && statusMode === "hidden") {
-      continue
-    }
-    if (before !== null && !sameDay(before.ts, message.ts)) {
-      rows.push({ kind: "day", key: `day-${message.id}`, ts: message.ts })
-      folding = null
-    }
-    if (divider !== null && before !== null && before.id <= divider && message.id > divider) {
-      rows.push({ kind: "unread", key: `unread-${message.id}` })
-      folding = null
-    }
+    if (status && statusMode === "hidden") continue
+    const day = before !== null && !sameDay(before.ts, message.ts)
+    const unread = divider !== null && before !== null && before.id <= divider && message.id > divider
+    if (!status || statusMode === "each" || day || unread) flush()
+    if (day) rows.push({ kind: "day", key: `day-${message.id}`, ts: message.ts })
+    if (unread) rows.push({ kind: "unread", key: `unread-${message.id}`, text: "New since you were last here" })
     if (status) {
-      if (folding === null || statusMode === "each") {
-        folding = [message]
-        rows.push({ kind: "status", key: `s${message.id}`, messages: folding })
-      } else {
-        folding.push(message)
-      }
+      if (folding === null) folding = [message]
+      else folding.push(message)
       before = message
       continue
     }
-    folding = null
+    if (!isConversational(message.kind)) {
+      rows.push({ kind: "activity", key: `m${message.id}`, message, activity: { kind: "event", text: statusLine(message) } })
+      before = message
+      continue
+    }
     const grouped =
       before !== null &&
       before.kind === "message" &&
@@ -54,11 +75,10 @@ export function buildRows(messages: readonly Message[], previous: Message | null
       rows.at(-1)?.kind === "message"
     const showReply = message.reply !== undefined && (message.reply.body !== undefined || !recent.slice(-nearbyReplies).includes(message.reply.to))
     rows.push({ kind: "message", key: `m${message.id}`, message, lead: !grouped || showReply, showReply })
-    if (isConversational(message.kind)) {
-      recent.push(message.id)
-    }
+    recent.push(message.id)
     before = message
   }
+  flush()
   return rows
 }
 
@@ -98,7 +118,7 @@ export function statusSummary(messages: readonly Message[]): string {
   return parts.join("; ")
 }
 
-export function statusLine(message: Message): string {
+function statusLine(message: Message): string {
   switch (message.kind) {
     case "join":
       return `${message.nick} joined`

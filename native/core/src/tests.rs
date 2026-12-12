@@ -242,9 +242,17 @@ fn activity_stops_at_a_new_day_and_replies_keep_styled_links() {
     events.push(message);
     chat.response(id, page(events, 6, false));
     assert_eq!(chat.rows.len(), 3);
-    assert_eq!(chat.rows[0].status.len(), 2);
-    assert_eq!(chat.rows[0].summary.as_deref(), Some("bitowl joined"));
-    assert!(chat.rows[1].day);
+    let Some(Activity::Group { text, lines }) = &chat.rows[0].activity else {
+        panic!("expected grouped joins")
+    };
+    assert_eq!(lines.len(), 2);
+    assert_eq!(text, "bitowl joined");
+    assert!(
+        chat.rows[1]
+            .day_label
+            .as_ref()
+            .is_some_and(|day| day.contains("1970"))
+    );
     let row = &chat.rows[2];
     assert!(row.lead);
     let actions = row.actions.as_ref().unwrap();

@@ -31,8 +31,7 @@ import {
   textSizes,
   textSetting,
   statusExample,
-  statusLine,
-  statusSummary,
+  timelineJumps,
   buildRows,
   type Docking,
   placeName,
@@ -375,7 +374,8 @@ export function drain() {
   const changed = timeline?.chunks !== lastTimeline?.chunks || active !== previous?.active
   const rosterChanged = lastRoster !== roster || active !== previous?.active || networks !== previous.networks
   const redraw = changed || rosterChanged || timeline?.divider !== lastTimeline?.divider || preferences.statusMessages !== previous?.preferences.statusMessages
-  const me = networks.find((n) => n.id === buffers.find((b) => b.id === active)?.network)?.nick ?? ""
+  const room = buffers.find((b) => b.id === active)
+  const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
   const members = roster?.room === active ? roster.list.members : []
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const result = JSON.stringify({
@@ -397,7 +397,7 @@ export function drain() {
     view: state !== previous ? {
       auth: state.auth, active, link: state.link, synced: state.synced,
       roster: active === null ? "" : rosterVersion(rosters, active),
-      divider: timeline?.divider,
+      jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
       historyFailed: timeline?.status === "failed" || !!timeline?.failed.older || !!timeline?.failed.newer,
@@ -478,7 +478,7 @@ function answer(request: QueryInput) {
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
           switch (row.kind) {
             case "message": return [{ nick: row.message.nick, time: clockTime(row.message.ts), text: row.message.text }]
-            case "status": return [{ nick: "", time: "", text: row.messages.length === 1 ? statusLine(row.messages[0]) : statusSummary(row.messages), folded: row.messages.length > 1 }]
+            case "activity": return [{ nick: "", time: "", text: row.activity.text, folded: row.activity.kind === "group" }]
             case "day": case "unread": return []
           }
         })

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use blabbrr_core::{Auth, Chat, Event, Link, Message, NetworkDraft, SetupDraft, SojuLogin};
-use chrono::{DateTime, Local};
+use chrono::Local;
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
     el, row, spacer, text, text_input,
@@ -9,6 +9,7 @@ use rune::{
 use std::{collections::HashMap, env};
 
 mod account;
+mod activity;
 mod appearance;
 mod channel;
 mod chrome;
@@ -54,6 +55,7 @@ struct Window {
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
     away: bool,
+    seen_divider: Option<u64>,
     anchors: HashMap<u64, (u64, f32)>,
     timeline_top: f32,
     timeline_height: f32,
@@ -230,6 +232,7 @@ impl Window {
         if let Some(target) = reply {
             self.restore_reply(target, tx)
         }
+        self.seen_divider = None;
         self.expanded.clear();
         self.copied.clear();
         self.members = Value::Null;
@@ -369,9 +372,7 @@ impl TranscriptLine {
             gap,
             ..
         } = *self;
-        let when = DateTime::from_timestamp_millis(ts)
-            .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
-            .unwrap_or_default();
+        let when = blabbrr_core::clock_time(ts);
         let time = label(when, 0.75 * rem, 400., dim()).pt(2.);
         let entry = row()
             .w_full()
@@ -577,6 +578,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             .min_h(0.)
             .w_full()
             .child(timeline(s, compact));
+        chat = s.timeline_jumps(chat);
         if let Some(panel) = suggestions {
             chat = chat.child(mentions::popup(
                 panel,

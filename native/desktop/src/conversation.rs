@@ -6,11 +6,8 @@ impl Window {
         let first = item.first;
         let m = &self.chat.lines[first];
         let id = m.id;
-        let date = |m: &Message| {
-            DateTime::from_timestamp_millis(m.ts).map(|v| v.with_timezone(&Local).date_naive())
-        };
         let room = m.buffer;
-        let mut r = col()
+        let r = col()
             .w_full()
             .on_layout_tx(move |s: &mut Window, [_, y, _, height], tx| {
                 let offset = y - s.timeline_top;
@@ -19,70 +16,11 @@ impl Window {
                 }
                 tx.live_only();
             });
-        if item.day
-            && let Some(d) = date(m)
-        {
-            r = r.child(
-                row().w_full().center().py(6.).child(hint(
-                    item.day_label
-                        .clone()
-                        .unwrap_or_else(|| d.format("%A, %B %-d").to_string()),
-                )),
-            );
-        }
-        if item.unread {
-            r = r.child(
-                group()
-                    .px(14.)
-                    .py(4.)
-                    .child(el().grow(1.).h(1.).fill(blue()))
-                    .child(label("New since you were last here", 12., 600., blue())),
-            )
-        }
-        if let Some(summary) = &item.summary {
-            let expanded = self.expanded.contains(&id);
-            r = r.child(
-                row()
-                    .w_full()
-                    .pl(if compact { 12. } else { self.indent() })
-                    .pr(14.)
-                    .py(3.)
-                    .child(
-                        label(
-                            format!("{}  {}", if expanded { "⌄" } else { "▸" }, summary),
-                            self.text_size(),
-                            400.,
-                            dim(),
-                        )
-                        .wrap()
-                        .key(format!("group-{id}"))
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |s: &mut Window| {
-                            if !s.expanded.remove(&id) {
-                                s.expanded.insert(id);
-                            }
-                            s.version += 1;
-                        }),
-                    ),
-            );
-            if !expanded {
-                return r;
-            }
-        }
-        if item.status.is_empty() {
-            return r.child(line(self, m, item, compact));
-        }
-        for status in &item.status {
-            r = r.child(
-                label(status, self.text_size(), 400., dim())
-                    .pl(if compact { 12. } else { self.indent() })
-                    .pr(14.)
-                    .py(3.)
-                    .wrap()
-                    .selectable(true),
-            );
-        }
-        r
+        let r = self.dividers(r, item, m);
+        r.child(match &item.activity {
+            Some(activity) => self.activity(m, activity, compact),
+            None => line(self, m, item, compact),
+        })
     }
     pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> El {
         let mut content = col();

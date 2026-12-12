@@ -67,6 +67,18 @@
 
 @layer base {
   :root {
+    --msg-event-size: 0.8125rem;
+    --msg-list-indent: 1.1rem;
+    --msg-divider-size: 0.75rem;
+    --msg-divider-gap: 0.75rem;
+    --msg-divider-top: 14px;
+    --msg-divider-bottom: 5px;
+    --msg-pill-size: 0.875rem;
+    --msg-pill-edge: 0.75rem;
+    --msg-pill-right: 1rem;
+    --msg-pill-gap: 0.35rem;
+    --msg-pill-start: 0.6rem;
+    --msg-pill-end: 0.8rem;
     --msg-quote-indent: 0.75rem;
     --msg-quote-opacity: 82%;
     --msg-quote-width: 3px;
@@ -1488,7 +1500,7 @@
   .row-event {
     grid-template-areas: "time body actions";
     grid-template-columns: auto minmax(0, 1fr) auto;
-    font-size: 0.8125rem;
+    font-size: var(--msg-event-size);
     color: var(--quiet-ink);
   }
 
@@ -1512,16 +1524,16 @@
   }
 
   .status-fold ul {
-    padding: 2px 0 2px 1.1rem;
+    padding: 2px 0 2px var(--msg-list-indent);
   }
 
   .day-break,
   .unread-break {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    margin: 14px var(--gutter) 5px;
-    font-size: 0.75rem;
+    gap: var(--msg-divider-gap);
+    margin: var(--msg-divider-top) var(--gutter) var(--msg-divider-bottom);
+    font-size: var(--msg-divider-size);
     font-weight: 650;
     color: var(--quiet-ink);
   }
@@ -1591,16 +1603,16 @@
 
   .pill {
     position: absolute;
-    inset-inline-end: 1rem;
+    inset-inline-end: var(--msg-pill-right);
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    padding: 0.35rem 0.8rem 0.35rem 0.6rem;
+    gap: var(--msg-pill-gap);
+    padding: var(--msg-pill-gap) var(--msg-pill-end) var(--msg-pill-gap) var(--msg-pill-start);
     border-radius: var(--radius-2xl);
     background: var(--card);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-lg);
-    font-size: 0.875rem;
+    font-size: var(--msg-pill-size);
     font-weight: 650;
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1617,11 +1629,11 @@
   }
 
   .pill-bottom {
-    inset-block-end: 0.75rem;
+    inset-block-end: var(--msg-pill-edge);
   }
 
   .pill-top {
-    inset-block-start: 0.75rem;
+    inset-block-start: var(--msg-pill-edge);
   }
 
   .pill[data-mentions] {

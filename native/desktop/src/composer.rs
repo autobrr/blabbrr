@@ -1,23 +1,6 @@
 use super::*;
 use blabbrr_core::{ComposerBody, ReplyBar};
 
-fn jump_to_latest(s: &Window, mut footer: El) -> El {
-    if s.away || s.chat.has_newer {
-        let jump = if s.chat.unseen > 0 {
-            format!("{} new · Jump to latest", s.chat.unseen)
-        } else {
-            "Jump to latest".into()
-        };
-        footer = footer.child(
-            row()
-                .w_full()
-                .justify_end()
-                .child(action("jump", &jump).on_press(Window::latest)),
-        )
-    }
-    footer
-}
-
 fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
     let spacing = if cfg!(target_os = "macos") {
         -0.016 * rem
@@ -271,7 +254,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .max_h(9. * rem)
         .grow(1.)
         .min_w(0.);
-    let mut body = jump_to_latest(s, footer(s.composer_tools()));
+    let mut body = footer(s.composer_tools());
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
         body = body.child(reply_bar(
             s,

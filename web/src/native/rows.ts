@@ -1,43 +1,40 @@
-import { relativeDay, buildRows, messageActions, relayAction, messageBody, statusLine, statusSummary } from "@/core/presentation"
+import { relativeDay, buildRows, messageActions, relayAction, messageBody, type Activity } from "@/core/presentation"
 import { nickFinder, roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
-import { isConversational, type Message, type Member, type StatusMode } from "@/protocol"
+import type { Message, Member, StatusMode } from "@/protocol"
+
+declare function dayLabel(at: number, now: number): string
 
 type NativeRow = Partial<ReturnType<typeof messageBody>> & {
   first: number
-  day: boolean
-  dayLabel?: string | null
-  unread: boolean
+  dayLabel?: string
+  unread?: string
   lead?: boolean
   author?: string
   actions?: ReturnType<typeof messageActions>
   relay?: ReturnType<typeof relayAction>
-  summary?: string
-  status?: string[]
+  activity?: Activity
 }
 
 export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly Member[], self: string) {
   const nicks = nickFinder(members.map((m) => m.nick), self)
   const rows: NativeRow[] = []
   let previous: Message | null = null
-  let day = false
-  let unread = false
+  const now = Date.now()
+  let day: string | undefined
+  let unread: string | undefined
   let base = 0
   for (const { messages } of timeline.chunks) {
     const indices = new Map(messages.map((message, i) => [message.id, base + i]))
     for (const row of buildRows(messages, previous, timeline.divider, mode)) {
-      if (row.kind === "day") { day = true; continue }
-      if (row.kind === "unread") { unread = true; continue }
-      const m = row.kind === "status" ? row.messages[0] : row.message
+      if (row.kind === "day") { day = relativeDay(row.ts, now) ?? dayLabel(row.ts, now); continue }
+      if (row.kind === "unread") { unread = row.text; continue }
+      const m = row.message
       const first = indices.get(m.id)
       if (first === undefined) throw new Error("Row outside its chunk")
-      const item: NativeRow = { first, day, unread }
-      if (day) item.dayLabel = relativeDay(m.ts, Date.now())
-      if (row.kind === "status") {
-        item.status = row.messages.map(statusLine)
-        if (row.messages.length > 1) item.summary = statusSummary(row.messages)
-      } else if (!isConversational(m.kind)) {
-        item.status = [statusLine(m)]
+      const item: NativeRow = { first, dayLabel: day, unread }
+      if (row.kind === "activity") {
+        item.activity = row.activity
       } else {
         item.lead = row.lead
         item.author = (roleMark(m.role)?.symbol ?? "") + m.nick
@@ -46,8 +43,8 @@ export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly 
         Object.assign(item, messageBody(m, row.showReply, nicks))
       }
       rows.push(item)
-      day = false
-      unread = false
+      day = undefined
+      unread = undefined
     }
     previous = messages.at(-1) ?? previous
     base += messages.length

@@ -4,9 +4,9 @@ import type { NickFinder } from "@/core/roster"
 import type { Chunk } from "@/core/timeline"
 import type { Message, MessageId, StatusMode } from "@/protocol"
 
-import { dayLabel } from "../kit"
+import { clockTime, dayLabel, fullTime } from "../kit"
 import { MessageRow } from "./MessageRow"
-import { buildRows, statusLine, statusSummary } from "@/core/presentation"
+import { buildRows } from "@/core/presentation"
 
 type Props = {
   readonly chunk: Chunk
@@ -35,24 +35,29 @@ export const ChunkView = memo(function ChunkView({ chunk, previous, divider, fla
           case "unread":
             return (
               <div key={row.key} className="unread-break" data-row={row.key} data-unread-line>
-                <span>New since you were last here</span>
+                <span>{row.text}</span>
               </div>
             )
-          case "status":
-            return row.messages.length === 1 ? (
-              <div key={row.key} className="row row-event" data-row={row.key}>
-                <p className="body">{statusLine(row.messages[0])}</p>
+          case "activity": {
+            const { activity, message } = row
+            if (activity.kind === "group") {
+              return (
+                <details key={row.key} className="row row-event status-fold" data-row={row.key}>
+                  <summary className="body">{activity.text}</summary>
+                  <ul>
+                    {activity.lines.map((line) => <li key={line.id}>{line.text}</li>)}
+                  </ul>
+                </details>
+              )
+            }
+            const timed = activity.kind === "event"
+            return (
+              <div key={row.key} className="row row-event" data-row={row.key} data-kind={timed ? message.kind : undefined}>
+                {timed && <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>{clockTime(message.ts)}</time>}
+                <p className="body">{activity.text}</p>
               </div>
-            ) : (
-              <details key={row.key} className="row row-event status-fold" data-row={row.key}>
-                <summary className="body">{statusSummary(row.messages)}</summary>
-                <ul>
-                  {row.messages.map((message) => (
-                    <li key={message.id}>{statusLine(message)}</li>
-                  ))}
-                </ul>
-              </details>
             )
+          }
           case "message":
             return (
               <MessageRow

@@ -254,7 +254,7 @@ pub struct View {
     pub synced: bool,
     pub active: Option<u64>,
     pub roster: String,
-    pub divider: Option<u64>,
+    pub jumps: TimelineJumps,
     pub pending: Vec<Pending>,
     pub loading: bool,
     pub history_failed: bool,
@@ -264,18 +264,55 @@ pub struct View {
 }
 
 #[derive(Deserialize, Default)]
+pub struct TimelineJumps {
+    pub unread: Option<UnreadJump>,
+    pub latest: Option<LatestJump>,
+}
+
+#[derive(Deserialize)]
+pub struct UnreadJump {
+    pub id: u64,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct LatestJump {
+    pub text: String,
+    pub mentions: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Activity {
+    Event {
+        text: String,
+    },
+    Single {
+        text: String,
+    },
+    Group {
+        text: String,
+        lines: Vec<ActivityLine>,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct ActivityLine {
+    pub id: u64,
+    pub text: String,
+}
+
+#[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Row {
     pub first: usize,
-    pub day: bool,
     pub day_label: Option<String>,
-    pub unread: bool,
+    pub unread: Option<String>,
     pub lead: bool,
     pub author: String,
     pub actions: Option<MessageActions>,
     pub relay: Option<RelayAction>,
-    pub summary: Option<String>,
-    pub status: Vec<String>,
+    pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
     pub links: Vec<String>,
     pub quote: bool,
@@ -351,6 +388,16 @@ pub struct Changes {
     pub preferences: bool,
 }
 
+pub fn clock_time(ts: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ts)
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 struct Model(Context);
 impl Model {
     fn new() -> Result<Self, String> {
@@ -367,12 +414,7 @@ impl Model {
                 chrono::DateTime::from_timestamp_millis(ts)
                     .map(|time| time.with_timezone(&chrono::Local))
             };
-            let clock = Function::new(ctx.clone(), move |at: i64| {
-                local(at)
-                    .map(|date| date.format("%H:%M").to_string())
-                    .unwrap_or_default()
-            })
-            .map_err(|e| e.to_string())?;
+            let clock = Function::new(ctx.clone(), clock_time).map_err(|e| e.to_string())?;
             let day = Function::new(ctx.clone(), move |at: i64, now: i64| {
                 use chrono::Datelike;
                 let Some(date) = local(at) else {

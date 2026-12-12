@@ -2,12 +2,12 @@ import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
 import { memo, useEffect, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
-import { isConversational, type Message, type MessageId } from "@/protocol"
+import type { Message, MessageId } from "@/protocol"
 
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { layout, messageActions, messageBody, messageLabels, shownOf, statusLine } from "@/core/presentation"
+import { layout, messageActions, messageBody, messageLabels, shownOf } from "@/core/presentation"
 import { messagePieces } from "./text"
 
 type Props = {
@@ -59,17 +59,6 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   }, [copied])
 
   const { context: reply, replyLabel } = messageActions(message, showReply)
-  if (!isConversational(message.kind)) {
-    return (
-      <div className="row row-event" data-row={`m${message.id}`} data-kind={message.kind}>
-        <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
-          {clockTime(message.ts)}
-        </time>
-        <p className="body">{statusLine(message)}</p>
-      </div>
-    )
-  }
-
   const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
   const setRelay = (nick: string, relay: boolean) => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Message } from "@/protocol"
 
-import { buildRows, messageActions, statusSummary } from "./rows"
+import { buildRows, messageActions, statusSummary, timelineJumps } from "./rows"
 
 const noon = new Date(2026, 4, 10, 12, 0, 0).getTime()
 
@@ -15,8 +15,9 @@ function shape(rows: ReturnType<typeof buildRows>): string[] {
     switch (row.kind) {
       case "message":
         return `${row.message.id}${row.lead ? "L" : ""}${row.showReply ? "R" : ""}`
-      case "status":
-        return `status:${row.messages.map((message) => message.id).join("+")}`
+      case "activity":
+        if (row.activity.kind === "event") return `event:${row.message.id}`
+        return "status:" + (row.activity.kind === "group" ? row.activity.lines.map((line) => line.id).join("+") : String(row.message.id))
       case "day":
       case "unread":
         return row.kind
@@ -52,7 +53,7 @@ describe("buildRows", () => {
   })
 
   it("keeps a topic change out of the fold", () => {
-    expect(shape(buildRows([line(1, { kind: "join" }), line(2, { kind: "topic" })], null, null, "grouped"))).toEqual(["status:1", "2L"])
+    expect(shape(buildRows([line(1, { kind: "join" }), line(2, { kind: "topic" })], null, null, "grouped"))).toEqual(["status:1", "event:2"])
   })
 
   it("puts the unread line before the first unseen message and only when the seen side is known", () => {
@@ -82,15 +83,26 @@ describe("buildRows with a status mode", () => {
   const busy = [line(1, { kind: "join" }), line(2, { kind: "quit" }), line(3), line(4, { kind: "nick" }), line(5, { kind: "mode" }), line(6, { kind: "kick" }), line(7)]
 
   it("gives each status line its own row when asked", () => {
-    expect(shape(buildRows(busy, null, null, "each"))).toEqual(["status:1", "status:2", "3L", "status:4", "status:5", "6L", "7L"])
+    expect(shape(buildRows(busy, null, null, "each"))).toEqual(["status:1", "status:2", "3L", "status:4", "status:5", "event:6", "7L"])
   })
 
   it("leaves out joins, leaves, nick and mode changes when they are hidden, but keeps kicks", () => {
-    expect(shape(buildRows(busy, null, null, "hidden"))).toEqual(["3L", "6L", "7L"])
+    expect(shape(buildRows(busy, null, null, "hidden"))).toEqual(["3L", "event:6", "7L"])
   })
 
   it("keeps a person's lines together when the joins between them are hidden", () => {
     expect(shape(buildRows([line(1), line(2, { kind: "join", nick: "kira" }), line(3)], null, null, "hidden"))).toEqual(["1L", "3"])
+  })
+
+  it("keeps every activity group on one side of midnight and one side of the read marker", () => {
+    for (const day of [false, true]) {
+      for (const unread of [false, true]) {
+        const messages = Array.from({ length: 4 }, (_, i) => line(i + 1, { kind: "join", ts: noon + (day && i >= 2 ? 86_400_000 : 0) }))
+        const rows = buildRows(messages, null, unread ? 2 : null, "grouped")
+        const breaks = [...(day ? ["day"] : []), ...(unread ? ["unread"] : [])]
+        expect(shape(rows)).toEqual(breaks.length ? ["status:1+2", ...breaks, "status:3+4"] : ["status:1+2+3+4"])
+      }
+    }
   })
 
   it("still marks the first unread line when the lines around the mark are hidden", () => {
@@ -121,5 +133,26 @@ describe("message controls", () => {
       })
     }
     expect(messageActions(line(6), true).context).toBeUndefined()
+  })
+})
+
+describe("timeline jumps", () => {
+  const ready = { status: "ready", divider: 7, edge: { kind: "attached" }, following: true, unseen: { count: 0, mentions: 0 } } as const
+
+  it("offers the last read line on a ready conversation and hides both actions while loading", () => {
+    expect(timelineJumps(ready, "channel")).toEqual({ unread: { id: 7, text: "Jump to where you left off" }, latest: null })
+    expect(timelineJumps(ready, "server").unread).toBeNull()
+    expect(timelineJumps({ ...ready, divider: null }, "query").unread).toBeNull()
+    for (const status of ["loading", "failed"] as const) {
+      expect(timelineJumps({ ...ready, status, following: false }, "query")).toEqual({ unread: null, latest: null })
+    }
+  })
+
+  it("prioritizes mentions over message counts and keeps a way back from detached history", () => {
+    for (const [count, mentions, text] of [[0, 0, "Jump to latest"], [1, 0, "1 new message"], [3, 0, "3 new messages"], [3, 1, "1 new mention"], [3, 2, "2 new mentions"]] as const) {
+      expect(timelineJumps({ ...ready, following: false, unseen: { count, mentions } }, "query").latest).toEqual({ text, mentions: mentions > 0 })
+    }
+    const edge = { kind: "detached", floor: null, tail: [], behind: true } as const
+    expect(timelineJumps({ ...ready, edge }, "channel").latest?.text).toBe("Jump to latest")
   })
 })

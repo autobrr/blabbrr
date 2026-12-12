@@ -1,12 +1,12 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { layout } from "@/core/presentation"
+import { layout, timelineJumps } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
 import type { Pending, Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
 
-import { plural, useSession, useSessionState } from "../kit"
+import { useSession, useSessionState } from "../kit"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
 import { currentSpeed, edgeMargin, scrollSpeed, stillSpeed, type Speed } from "./edge"
@@ -209,12 +209,11 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
-  const { chunks, unseen } = timeline
+  const { chunks } = timeline
   const empty = chunks.length === 0
   const replacing = timeline.status === "loading" && !empty
   const detached = timeline.edge.kind === "detached"
-  const showLatestPill = timeline.status === "ready" && (!timeline.following || detached)
-  const showUnreadPill = divider !== null && !unreadSeen && buffer.kind !== "server" && timeline.status === "ready"
+  const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
   return (
     <div className="timeline">
@@ -264,20 +263,16 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
           ))}
         </div>
       </div>
-      {showUnreadPill && (
-        <button type="button" className="pill pill-top" onClick={() => session.jump(bufferId, divider)}>
+      {unread !== null && !unreadSeen && (
+        <button type="button" className="pill pill-top" onClick={() => jump(unread.id)}>
           <ArrowUp size={14} aria-hidden />
-          Jump to where you left off
+          {unread.text}
         </button>
       )}
-      {showLatestPill && (
-        <button type="button" className="pill pill-bottom" data-mentions={unseen.mentions > 0 ? "" : undefined} onClick={() => session.latest(bufferId)}>
+      {latest !== null && (
+        <button type="button" className="pill pill-bottom" data-mentions={latest.mentions ? "" : undefined} onClick={() => session.latest(bufferId)}>
           <ArrowDown size={14} aria-hidden />
-          {unseen.mentions > 0
-            ? plural(unseen.mentions, "new mention", "new mentions")
-            : unseen.count > 0
-              ? plural(unseen.count, "new message", "new messages")
-              : "Jump to latest"}
+          {latest.text}
         </button>
       )}
     </div>

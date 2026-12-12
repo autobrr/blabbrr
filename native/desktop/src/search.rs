@@ -475,11 +475,10 @@ impl Window {
         let rem = self.rem();
         let id = hit["id"].as_u64().unwrap_or_default();
         let room = hit["buffer"].as_u64().unwrap_or_default();
-        let time = hit["time"].as_str().map(str::to_owned).unwrap_or_else(|| {
-            DateTime::from_timestamp_millis(hit["ts"].as_i64().unwrap_or_default())
-                .map(|d| d.with_timezone(&Local).format("%H:%M").to_string())
-                .unwrap_or_default()
-        });
+        let time = hit["time"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| blabbrr_core::clock_time(hit["ts"].as_i64().unwrap_or_default()));
         let nick = string(&hit["nick"]);
         let mut meta = group()
             .key(format!("hit-meta-{id}"))

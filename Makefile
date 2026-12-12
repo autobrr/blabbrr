@@ -69,6 +69,7 @@ rune-demo: backend web-deps
 rune-check: web
 	$(MAKE) backend
 	cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-core
+	node web/e2e/activity.mjs
 	bash native/demo.sh --fresh bash native/check.sh gate
 	bash native/demo.sh bash native/check.sh
 	bash native/demo.sh bash native/check.sh channel

@@ -3534,3 +3534,153 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
                 && e.label.as_deref() == web["busy"].as_str())
     );
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a fixed history and the browser measurements"]
+fn activity_with_history() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let history = || {
+        let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+        wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+        rt.settle_all();
+        rt.frame(0.016);
+        rt
+    };
+    let element = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing {key}, away {}, seen {:?}, jumps {:?}, {} lines",
+                    rt.state.away,
+                    rt.state.seen_divider,
+                    rt.state.chat.jumps.unread.as_ref().map(|j| j.id),
+                    rt.state.chat.lines.len()
+                )
+            })
+    };
+    let pill = |rt: &Runtime<Window>, key: &str, expected: &Value| {
+        let button = element(rt, key);
+        let [x, y, w, h] = button.rect;
+        let [left, top, width, height] = element(rt, "timeline").rect;
+        assert_eq!(button.label.as_deref(), expected["label"].as_str());
+        assert_eq!(button.role, "button");
+        assert!(button.focusable);
+        for (name, actual) in [
+            ("right", left + width - x - w),
+            (
+                "edge",
+                if key == "jump" {
+                    top + height - y - h
+                } else {
+                    y - top
+                },
+            ),
+            ("height", h),
+        ] {
+            let want = expected[name].as_f64().unwrap() as f32;
+            assert!(
+                (actual - want).abs() <= 1.1,
+                "{key} {name}: {actual} in Rune, {want} on web"
+            );
+        }
+    };
+    let mut rt = history();
+    pill(&rt, "jump-unread", &web["unread"]);
+    click(&mut rt, "jump-unread");
+    wait_for(&mut rt, |s| s.chat.flash == Some(2) && s.away);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("jump-unread").is_none());
+    pill(&rt, "jump", &web["latest"]);
+    for view in items(&web["views"]) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("group-3", true));
+        rt.frame(0.016);
+        let group = element(&rt, "group-3");
+        assert_eq!(group.expanded, Some(false));
+        assert_eq!(group.label.as_deref(), view["summary"]["text"].as_str());
+        assert!(rt.find("activity-4").is_none());
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_eq!(element(&rt, "group-3").expanded, Some(true));
+        let origin = element(&rt, "timeline").rect;
+        let day = element(&rt, "day-label-3");
+        assert_eq!(day.text.as_deref(), view["day"]["text"].as_str());
+        assert!((day.rect[0] + day.rect[2] / 2. - origin[0] - origin[2] / 2.).abs() < 1.);
+        for key in ["day-start-3", "day-end-3"] {
+            let rule = element(&rt, key);
+            assert!(rule.rect[2] > 0. && rule.rect[3] == 1.);
+            assert_eq!(rule.fill, edge());
+        }
+        let mut boxes = json!({});
+        for (key, sample) in [
+            ("group-3", &view["summary"]),
+            ("activity-3", &view["lines"][0]),
+            ("activity-4", &view["lines"][1]),
+            ("activity-5", &view["event"]),
+            ("activity-6", &view["single"]),
+            ("activity-time-5", &view["time"]),
+        ] {
+            if sample["display"] == "none" {
+                assert!(rt.find(key).is_none());
+                continue;
+            }
+            let mut rect: [f32; 4] = serde_json::from_value(sample["box"].clone()).unwrap();
+            rect[0] += origin[0];
+            rect[1] += day.rect[1];
+            boxes[key] = json!(rect);
+            if key != "group-3" {
+                let node = element(&rt, key);
+                assert_eq!(node.text.as_deref(), sample["text"].as_str());
+                let style = node.text_style.unwrap();
+                assert_eq!(style.size, sample["size"].as_f64().unwrap() as f32);
+                assert_eq!(style.weight, sample["weight"].as_f64().unwrap() as f32);
+            }
+        }
+        compare_boxes(&rt, &rt.elements(), &boxes, width);
+        if view["time"]["visibility"] == "hidden" {
+            assert_eq!(element(&rt, "activity-time-5").opacity, 0.);
+            let (x, y) = rt.find("activity-5").unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            assert_eq!(element(&rt, "activity-time-5").opacity, 1.);
+        }
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.016);
+        assert_eq!(element(&rt, "group-3").expanded, Some(false));
+    }
+    click(&mut rt, "jump");
+    wait_for(&mut rt, |s| !s.away);
+    assert!(rt.find("jump-unread").is_none());
+
+    let mut rt = history();
+    rt.update(|_, tx| tx.scroll_to_instant("timeline", 0., 0.));
+    wait_for(&mut rt, |s| s.seen_divider == Some(2));
+    rt.frame(0.016);
+    let day = element(&rt, "day-3").rect;
+    let marker = element(&rt, "unread-3").rect;
+    let label = element(&rt, "unread-label-3");
+    let rule = element(&rt, "unread-start-3");
+    assert!(rule.rect[2] > 0. && rule.rect[3] == 1.);
+    assert_eq!(rule.fill, blue());
+    let inset =
+        marker[0] + marker[2] - label.rect[0] - label.rect[2] - layout::GUTTER * rt.state.rem();
+    assert!((inset - web["marker"]["right"].as_f64().unwrap() as f32).abs() < 1.1);
+    assert_eq!(label.text.as_deref(), web["marker"]["text"].as_str());
+    for (name, actual) in [("gap", marker[1] - day[1] - day[3]), ("height", marker[3])] {
+        let want = web["marker"][name].as_f64().unwrap() as f32;
+        assert!(
+            (actual - want).abs() <= 1.1,
+            "unread {name}: {actual} in Rune, {want} on web"
+        );
+    }
+    assert!(rt.find("jump-unread").is_none());
+}
