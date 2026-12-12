@@ -42,6 +42,23 @@ Set `--push-contact` to your email address or an HTTPS contact page for push ser
 
 Select **Stay signed in on this device** for a 30-day session. Changing your password in **Settings → Account** signs out other devices. To reset it and sign out everywhere, run `./blabbrr change-password` with the same data directory as `serve`.
 
+### Linux releases
+
+Quick install and Docker Compose require the first stable release. Until then, build from source above.
+
+**Linux x86_64 and ARM64**
+
+```sh
+curl -fsSL https://blabbrr.app/install.sh | sh
+"$HOME/.local/bin/blabbrr" serve --data-dir "$HOME/.local/share/blabbrr"
+```
+
+**Docker Compose** · [compose.yaml](compose.yaml)
+
+```sh
+docker compose up -d
+```
+
 ## Add a network
 
 Choose **Add a network** in the sidebar.

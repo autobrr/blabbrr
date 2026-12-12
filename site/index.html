@@ -45,7 +45,7 @@
         <p>A self-hosted IRC client for tracker chat. Stay connected, search your history, and pick up where you left off on any device.</p>
         <div class="actions">
           <a class="button primary" href="#clients">
-            <svg aria-hidden="true"><use href="#download"/></svg>Download
+            <svg aria-hidden="true"><use href="#download"/></svg>Get the app
           </a>
           <a class="button" href="#install">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>Install server
@@ -139,15 +139,20 @@
 
         <div class="installer">
           <div class="methods" role="radiogroup" aria-label="Server installation method">
-            <label><input type="radio" name="method" value="curl" checked>Quick install</label>
+            <label><input type="radio" name="method" value="curl">Quick install</label>
             <label><input type="radio" name="method" value="compose">Docker Compose</label>
-            <label><input type="radio" name="method" value="source">Source</label>
+            <label><input type="radio" name="method" value="source" checked>Source</label>
           </div>
 
+          <p class="release-note">Quick install and Docker Compose require the first stable release.</p>
           <div id="curl" class="method">
             <div class="terminal">
-              <div><a href="https://blabbrr.app/install.sh">Linux · install.sh <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a></div>
+              <div><a href="install.sh">Linux · install.sh <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a></div>
               <pre><code><b>curl</b> -fsSL <em>https://blabbrr.app/install.sh</em> | <b>sh</b></code></pre>
+            </div>
+            <div class="terminal">
+              <div>Start the server</div>
+              <pre><code><b>"$HOME/.local/bin/blabbrr"</b> serve --data-dir "$HOME/.local/share/blabbrr"</code></pre>
             </div>
           </div>
           <div id="compose" class="method">
@@ -156,11 +161,10 @@
               <pre><code>services:
   blabbrr:
     image: <em>ghcr.io/autobrr/blabbrr:latest</em>
-    command: serve
     restart: unless-stopped
-    environment:
-      BLABBRR_LISTEN: "0.0.0.0:7478"
-      BLABBRR_DATA_DIR: /data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     ports:
       - "127.0.0.1:7478:7478"
     volumes:
@@ -199,24 +203,24 @@ volumes:
             <path fill="#d1baff" d="M7 7h2v2H7zm2 2h2v2H9zm-2 2h2v2H7zm5 0h5v2h-5z"/>
           </svg>
           <h2 id="clients-title">Get the app</h2>
-          <p>Enter your server URL in the Rust desktop client and sign in.</p>
+          <p>Open your server URL in a browser or add it to your phone’s Home Screen.</p>
         </div>
 
         <div class="apps">
-          <a href="https://github.com/autobrr/blabbrr/releases/latest/download/blabbrr-desktop-macos-arm64.dmg">
+          <div class="upcoming">
             <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">
               <path fill="currentColor" stroke="none" d="M17.1 1c.1 1.3-.5 2.7-1.3 3.6-.9 1-2.1 1.6-3.4 1.5-.1-1.3.5-2.6 1.3-3.5C14.5 1.7 16 1 17.1 1ZM21 16.9c-.5 1.3-1 2.4-1.8 3.5-1 1.4-1.9 2.6-3.3 2.6-1.3 0-1.8-.8-3.6-.8-1.7 0-2.3.8-3.6.8-1.3 0-2.3-1.2-3.3-2.7C2.7 16.5 2 11.6 3.8 8.9c1.1-1.7 2.8-2.6 4.6-2.6 1.4 0 2.8.9 3.8.9.9 0 2.6-1.1 4.3-1 1.6.1 3.1.7 4.2 2.1-3.8 2.2-3.2 7.1.3 8.6Z"/>
             </svg>
             <span>macOS<small>Apple silicon · DMG</small></span>
-            <svg class="download" aria-hidden="true"><use href="#download"/></svg>
-          </a>
-          <a href="https://github.com/autobrr/blabbrr/releases/latest/download/blabbrr-desktop-linux-x86_64.AppImage">
+            <small class="availability">Coming soon</small>
+          </div>
+          <div class="upcoming">
             <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">
               <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>
             </svg>
             <span>Linux<small>x86_64 · AppImage</small></span>
-            <svg class="download" aria-hidden="true"><use href="#download"/></svg>
-          </a>
+            <small class="availability">Coming soon</small>
+          </div>
           <details>
             <summary>
               <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">

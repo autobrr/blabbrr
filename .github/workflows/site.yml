@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - "site/**"
+      - "compose.yaml"
       - ".github/workflows/site.yml"
   push:
     branches: [main]
     paths:
       - "site/**"
+      - "compose.yaml"
       - ".github/workflows/site.yml"
 
 permissions:
@@ -34,16 +36,20 @@ jobs:
       - name: Check the packaged page
         run: |
           image=ghcr.io/autobrr/blabbrr-site:$GITHUB_SHA
-          container=$(docker run -d --network=none --read-only --cap-drop=ALL "$image")
+          container=$(docker run -d --read-only --cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1::8080 "$image")
           trap 'docker rm -f "$container"' EXIT
-          for _ in {1..10}; do
-            if docker exec "$container" wget -q --spider http://127.0.0.1:8080/; then break; fi
-            sleep 1
+          url="http://$(docker port "$container" 8080/tcp)"
+          curl -fsS --retry 8 --retry-connrefused --retry-delay 1 --max-time 5 "$url/" | cmp - site/index.html
+          for file in site/install.sh site/site.css site/site.js site/assets/* site/screenshots/showcase/*; do
+            curl -fsS --max-time 5 "$url/${file#site/}" | cmp - "$file"
           done
-          docker exec "$container" wget -qO- http://127.0.0.1:8080/ | cmp - site/index.html
-          for file in site/site.css site/site.js site/assets/* site/screenshots/showcase/*; do
-            docker exec "$container" wget -qO- "http://127.0.0.1:8080/${file#site/}" | cmp - "$file"
-          done
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { strictEqual } from 'node:assert'
+          const page = readFileSync('site/index.html', 'utf8')
+          const example = page.split('id="compose"')[1].split('<pre><code>')[1].split('</code>')[0]
+          strictEqual(example.replaceAll(/<\/?em>/g, '') + '\n', readFileSync('compose.yaml', 'utf8'))
+          JS
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         if: github.event_name == 'push'
         with:
