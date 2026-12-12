@@ -53,7 +53,7 @@ const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase()
 const { networkIcons, roomIcons } = await import("../src/ui/sidebar/networkIcons.ts")
 const commandSets = { Network: networkIcons, Room: roomIcons }
 const commandNames = (icons) => Object.keys(icons).map((key) => key[0].toUpperCase() + key.slice(1))
-const { destinations } = await import("../src/core/presentation/commands.ts")
+const { destinations, jumpTitle, jumpPlaceholder } = await import("../src/core/presentation/commands.ts")
 await writeFile(resolve(process.argv[2], "../destinations.rs"),
   Object.entries(commandSets).map(([name, icons]) =>
     '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] #[serde(rename_all="lowercase")] pub enum ' + name + "Command {" + commandNames(icons).join(",") + "}\n",
@@ -84,6 +84,8 @@ const constants = Object.entries({ ...layout, gutter: Number(gutter), transcript
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
+  "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",
+  "pub const JUMP_PLACEHOLDER:&str=" + JSON.stringify(jumpPlaceholder) + ";",
   "pub const PANEL_GAP:[f32;3]=[" + panelGap.slice(1).map((n) => n + "f32").join(",") + "];",
   "pub struct Panel {pub width:f32, pub height:Option<f32>, pub drawer:bool}",
   ...frames,

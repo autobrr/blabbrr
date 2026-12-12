@@ -303,6 +303,8 @@ fn compare_dialog(rt: &Runtime<Window>, dialogs: &Value, name: &str) {
 
 fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
     let before = rt.state.settings.clone();
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
     let room = format!("room-{}", rt.state.chat.active.unwrap());
     assert!(items(colors).len() >= theme::catalog().len());
     for web in items(colors) {
@@ -321,7 +323,18 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
                 .unwrap_or_else(|| panic!("missing {key} with {id}"))
         };
+        let (index, chosen) = elements
+            .iter()
+            .filter(|e| !e.exiting && e.role == "option")
+            .enumerate()
+            .find(|(_, e)| e.item_selected)
+            .unwrap();
         for (name, native) in [
+            ("chosen", chosen.fill),
+            (
+                "chosenText",
+                get(&format!("jump-name-{index}")).text_color.unwrap(),
+            ),
             ("brand", get("brand").text_color.unwrap()),
             ("caption", get("caption").text_color.unwrap()),
             ("sidebar", get("sidebar").fill),
@@ -342,6 +355,8 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             );
         }
     }
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     rt.state.settings = before;
     rt.state.version += 1;
 }
@@ -667,6 +682,129 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
     wait_for(rt, |s| s.chat.active == Some(lounge));
 }
 
+fn compare_jump(rt: &Runtime<Window>, web: &Value) {
+    let elements = rt.elements();
+    let field = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("filter"))
+        .unwrap();
+    assert_eq!(field.description.as_deref(), web["placeholder"].as_str());
+    assert!(field.focused);
+    let groups: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("jump-group-"))
+        })
+        .map(|e| &e.text)
+        .collect();
+    assert_eq!(json!(groups), web["groups"]);
+    let rows: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.role == "option")
+        .collect();
+    let room_count = rows
+        .iter()
+        .take_while(|row| row.key.as_deref().is_some_and(|k| k.starts_with("goto-")))
+        .count();
+    let (rooms, commands) = rows.split_at(room_count);
+    if rt.state.form.get("filter").is_empty() {
+        let mut expected: Vec<_> = rt
+            .state
+            .chat
+            .channels
+            .iter()
+            .filter(|c| !c.closed && Some(c.id) != rt.state.chat.active)
+            .collect();
+        expected.sort_by_key(|c| {
+            std::cmp::Reverse((!c.muted && c.mentions > 0, !c.muted && c.unread > 0))
+        });
+        let keys: Vec<_> = expected.iter().map(|c| format!("goto-{}", c.id)).collect();
+        assert_eq!(
+            rooms
+                .iter()
+                .map(|e| e.key.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            keys
+        );
+    } else {
+        assert_eq!(
+            json!(rooms.iter().map(|e| &e.label).collect::<Vec<_>>()),
+            web["rooms"]
+        );
+    }
+    assert_eq!(
+        json!(commands.iter().map(|e| &e.label).collect::<Vec<_>>()),
+        web["names"]
+    );
+    let active = rows.iter().find(|row| row.item_selected).unwrap();
+    assert_eq!(
+        active.key.as_deref(),
+        Some(rt.state.form.jump_choice.as_str())
+    );
+    let mut boxes = web["boxes"].clone();
+    let map = boxes.as_object_mut().unwrap();
+    for (from, to) in [
+        ("jump-group", "jump-group-0"),
+        ("jump-item", rows[0].key.as_deref().unwrap()),
+        ("jump-icon", "jump-icon-0"),
+    ] {
+        if let Some(rect) = map.remove(from) {
+            map.insert(to.to_string(), rect);
+        }
+    }
+    compare_boxes(rt, &elements, &boxes, 1040.);
+}
+
+fn inspect_jump(rt: &mut Runtime<Window>, web: &Value) {
+    compare_jump(rt, &web["initial"]);
+    click(rt, "filter");
+    rt.key(Key::Text("tracker".into()).into());
+    rt.frame(0.016);
+    let filtered = &web["filtered"];
+    compare_jump(rt, filtered);
+    let selected = |rt: &Runtime<Window>, i: usize| {
+        let elements = rt.elements();
+        let active = elements
+            .iter()
+            .find(|e| !e.exiting && e.role == "option" && e.item_selected)
+            .unwrap();
+        assert_eq!(active.label.as_deref(), filtered["names"][i].as_str());
+    };
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    selected(rt, filtered["names"].as_array().unwrap().len() - 1);
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    selected(rt, 0);
+    let (x, y) = rt.find("network").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    selected(rt, 1);
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    selected(rt, 2);
+    rt.pointer_move(1., 1.);
+    for (query, state) in [
+        (web["room"]["rooms"][0].as_str().unwrap(), "room"),
+        ("zzzxxyz", "single"),
+        ("tracker", "filtered"),
+    ] {
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.key(Key::Text(query.into()).into());
+        rt.frame(0.016);
+        compare_jump(rt, &web[state]);
+    }
+}
+
 fn compare_search(rt: &Runtime<Window>, web: &Value) {
     let elements = rt.elements();
     let find = |key: &str| {
@@ -898,9 +1036,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Jump);
     compare_dialog(rt, dialogs, "palette");
-    click(rt, "filter");
-    rt.key(Key::Text("tracker".into()).into());
-    rt.frame(0.016);
+    inspect_jump(rt, &dialogs["jump"]);
     assert!(rt.find("add").is_some());
     rt.key(Key::Enter.into());
     rt.frame(0.016);

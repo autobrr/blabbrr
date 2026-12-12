@@ -29,7 +29,7 @@ impl Screen {
     fn title(self) -> &'static str {
         match self {
             Self::Channels => "Networks and channels",
-            Self::Jump => "Jump to",
+            Self::Jump => layout::JUMP_TITLE,
             Self::Search => "Search history",
             Self::Settings => "Settings",
             Self::Themes => "Theme",
@@ -88,6 +88,7 @@ pub struct Form {
     pub(super) fields: HashMap<String, TextEdit>,
     pub data: Value,
     pub selected: usize,
+    pub jump_choice: String,
     pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
     pub loading_more: bool,
@@ -227,7 +228,10 @@ impl Window {
                     .set("place", string(&self.settings["searchPlace"]));
                 tx.focus("filter", false);
             }
-            Screen::Jump => tx.focus("filter", false),
+            Screen::Jump => {
+                self.first_choice(self.chat.palette("", None));
+                tx.focus("filter", false)
+            }
             Screen::Members(_) => {
                 self.people_filter.clear();
                 self.roster();
@@ -314,7 +318,7 @@ impl Window {
                 let [min, ratio, max] = layout::PANEL_GAP;
                 let gap = (height * ratio / 100.).clamp(min * rem, max * rem);
                 let content = match self.screen {
-                    Screen::Jump => (26. * rem).min(height * 0.6) + 2.25 * rem + 2.,
+                    Screen::Jump => height,
                     Screen::Add if !self.form.on("reveal") => 16. * rem + 2.,
                     _ => panel.height.unwrap_or(46.) * rem,
                 };
@@ -363,27 +367,23 @@ impl Window {
             return backdrop.child(self.search_drawer(drawer, w, small));
         }
         if self.screen == Screen::Jump {
-            drawer = drawer
-                .child(self.search_bar())
-                .child(el().w_full().h(1.).fill(edge()))
-        } else {
-            drawer = drawer
-                .child(
-                    group()
-                        .h(52.)
-                        .px(16.)
-                        .child(
-                            label(title, 18., 650., foreground())
-                                .key("panel-title")
-                                .truncate(),
-                        )
-                        .child(spacer())
-                        .child(chrome::close()),
-                )
-                .child(el().w_full().h(1.).fill(edge()));
+            return backdrop.child(self.palette(drawer, width, height, h, small));
         }
+        drawer = drawer
+            .child(
+                group()
+                    .h(52.)
+                    .px(16.)
+                    .child(
+                        label(title, 18., 650., foreground())
+                            .key("panel-title")
+                            .truncate(),
+                    )
+                    .child(spacer())
+                    .child(chrome::close()),
+            )
+            .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Jump => self.palette(width),
             Screen::Settings | Screen::Themes | Screen::Words | Screen::Password => {
                 self.settings_view(width)
             }
@@ -405,10 +405,7 @@ impl Window {
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
-                .child(
-                    body.key("drawer-top")
-                        .padding(if self.screen == Screen::Jump { 8. } else { 16. }),
-                ),
+                .child(body.key("drawer-top").padding(16.)),
         );
         backdrop.child(dialog)
     }

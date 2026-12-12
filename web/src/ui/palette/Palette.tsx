@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useState } from "react"
 
-import { actions, placesFor, roomBadge, type Action } from "@/core/presentation"
+import { jumpPlaceholder, jumpTitle, layout, paletteGroups, type Action, type Docking } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, Panel, useSession, useSessionState } from "../kit"
@@ -19,20 +19,12 @@ type Props = {
   readonly onAppearance: () => void
   readonly onSettings: (section: "chat" | "interface" | "notifications" | null) => void
   readonly onChannelSettings: (() => void) | null
-  readonly docking: Docking | null
-}
-
-type Side = "channels" | "people"
-
-type Docking = {
-  readonly channels: boolean
-  readonly people: boolean | null
-  readonly toggle: (side: Side) => void
+  readonly docking: (Docking & { toggle: (side: "channels" | "people") => void }) | null
 }
 
 export function Palette({ open, onClose, ...actions }: Props) {
   return (
-    <Panel open={open} onClose={onClose} name="palette" title="Jump to a channel or an action">
+    <Panel open={open} onClose={onClose} name="palette" title={jumpTitle}>
       <PaletteBody onClose={onClose} {...actions} />
     </Panel>
   )
@@ -45,9 +37,13 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
   const active = useSessionState((state) => state.active)
   const [query, setQuery] = useState("")
 
-  const places = placesFor(commandScore, buffers, networks, active, query)
-  const byValue = new Map(places.map((place) => [place.value, place.buffer.id]))
-  const choices = actions(commandScore, query, onChannelSettings !== null, docking)
+  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking)
+  const byValue = new Map<string, BufferId>()
+  for (const { items } of groups) {
+    for (const item of items) {
+      if (item.target === "Room") byValue.set(item.key, item.room)
+    }
+  }
   const select = {
     SearchFor: () => onSearch(query.trim()),
     Search: () => onSearch(""),
@@ -75,40 +71,32 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
         }
       }}
     >
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Jump to a channel, or type what to do" aria-label="Jump to a channel or an action" />
-      <CommandList className="max-h-[min(26rem,60dvh)]">
+      <CommandInput value={query} onValueChange={setQuery} placeholder={jumpPlaceholder} aria-label={jumpTitle} />
+      <CommandList style={{ maxHeight: `min(${String(layout.jumpMax)}rem, ${String(layout.jumpPercent)}dvh)` }}>
         <CommandEmpty>Nothing here has that name.</CommandEmpty>
-        {places.length > 0 && (
-          <CommandGroup heading="Go to">
-            {places.map(({ buffer, network, title, value }) => {
-              const Icon = paletteIcons[buffer.kind]
-              const badge = roomBadge(buffer)
+        {groups.map(({ heading, items }) => (
+          <CommandGroup key={heading} heading={heading}>
+            {items.map((item) => {
+              const Icon = paletteIcons[item.glyph]
+              const pick = item.target === "Room" ? () => onPick(item.room) : select[item.target]
               return (
-                <CommandItem key={buffer.id} value={value} onSelect={() => onPick(buffer.id)}>
+                <CommandItem key={item.key} value={item.key} onSelect={pick}>
                   <Icon aria-hidden />
-                  <span className="truncate">{title}</span>
-                  <span className="truncate text-xs text-muted-foreground">{network}</span>
-                  <span className="ml-auto flex shrink-0 items-center gap-2 text-xs">
-                    {buffer.muted && <BellOff aria-label="Muted" />}
-                    {badge && <span className={badge.mention ? "badge badge-mention" : "badge"} aria-label={badge.title}>{badge.label}</span>}
-                  </span>
+                  <span className="truncate">{item.title}</span>
+                  {item.target === "Room" ? (
+                    <>
+                      <span className="truncate text-xs text-muted-foreground">{item.detail}</span>
+                      <span className="ml-auto flex shrink-0 items-center gap-2 text-xs">
+                        {item.muted && <BellOff aria-label="Muted" />}
+                        {item.badge && <span className={item.badge.mention ? "badge badge-mention" : "badge"} aria-label={item.badge.title}>{item.badge.label}</span>}
+                      </span>
+                    </>
+                  ) : item.shortcut && <CommandShortcut>{keys(item.shortcut)}</CommandShortcut>}
                 </CommandItem>
               )
             })}
           </CommandGroup>
-        )}
-        <CommandGroup heading="Do">
-          {choices.map(({ key, target, title, shortcut }) => {
-            const Icon = paletteIcons[key]
-            return (
-              <CommandItem key={key} value={key} onSelect={select[target]}>
-                <Icon aria-hidden />
-                <span className="truncate">{title}</span>
-                {shortcut && <CommandShortcut>{keys(shortcut)}</CommandShortcut>}
-              </CommandItem>
-            )
-          })}
-        </CommandGroup>
+        ))}
       </CommandList>
     </Command>
   )

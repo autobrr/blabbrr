@@ -14,6 +14,58 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureJump(panel) {
+  const field = panel.getByRole("combobox")
+  const snapshot = () => panel.evaluate((node) => {
+    const boxes = {}
+    for (const [key, selector] of Object.entries({
+      "panel-frame": null, "jump-head": "[data-slot=command-input-wrapper]", drawer: "[cmdk-list]",
+      "jump-group": "[cmdk-group-heading]", "jump-item": "[cmdk-item]", "jump-icon": "[cmdk-item] svg",
+    })) {
+      const { x, y, width, height } = (selector === null ? node : node.querySelector(selector)).getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+    }
+    const names = (selector) => Array.from(node.querySelectorAll(selector), (el) => el.querySelector(".truncate").textContent)
+    const rooms = names('[cmdk-item][data-value^="goto-"]')
+    if (!node.querySelector("input").value) {
+      delete boxes["jump-item"]
+      delete boxes["jump-icon"]
+    }
+    return {
+      boxes,
+      rooms,
+      names: names('[cmdk-item]:not([data-value^="goto-"])'),
+      groups: Array.from(node.querySelectorAll("[cmdk-group-heading]"), (el) => el.textContent),
+      placeholder: node.querySelector("input").placeholder,
+    }
+  })
+  const initial = await snapshot()
+  const otherRooms = await page.locator(".app > .sidebar .room:not([aria-current=page]) .room-name").allTextContents()
+  for (const name of otherRooms) assert(initial.rooms.includes(name))
+  assert(!initial.rooms.includes(await page.locator(".stage-title h1").textContent()))
+  await field.fill("#announce")
+  await panel.getByText('Search history for "#announce"', { exact: true }).waitFor()
+  const room = await snapshot()
+  assert.deepEqual(room.rooms, ["#announce"])
+  await field.fill("tracker")
+  await panel.getByText("Add a network", { exact: true }).waitFor()
+  await panel.getByText('Search history for "tracker"', { exact: true }).waitFor()
+  const filtered = await snapshot()
+  await field.press("ArrowUp")
+  assert.equal(await panel.locator("[cmdk-item][aria-selected=true] .truncate").textContent(), filtered.names.at(-1))
+  await field.press("ArrowDown")
+  assert.equal(await panel.locator("[cmdk-item][aria-selected=true] .truncate").textContent(), filtered.names[0])
+  await panel.locator("[cmdk-item]").nth(1).hover()
+  assert.equal(await panel.locator("[cmdk-item][aria-selected=true] .truncate").textContent(), filtered.names[1])
+  await field.press("ArrowDown")
+  assert.equal(await panel.locator("[cmdk-item][aria-selected=true] .truncate").textContent(), filtered.names[2])
+  await page.mouse.move(1, 1)
+  await field.fill("zzzxxyz")
+  await panel.getByText('Search history for "zzzxxyz"', { exact: true }).waitFor()
+  const single = await snapshot()
+  return { initial, room, filtered, single }
+}
+
 async function measureSearch() {
   await page.keyboard.press("Control+f")
   const panel = page.locator('[data-panel="search"]')
@@ -276,6 +328,7 @@ try {
     if (name === "setup") await panel.getByPlaceholder("Find your tracker").waitFor()
     await panel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
     dialogs[name] = await panel.boundingBox()
+    if (name === "palette") dialogs.jump = await measureJump(panel)
     await page.keyboard.press("Escape")
     await panel.waitFor({ state: "hidden" })
   }
@@ -353,6 +406,9 @@ try {
   }
   await page.keyboard.press("Escape")
   await setup.waitFor({ state: "hidden" })
+  await page.keyboard.press("Control+k")
+  const palette = page.locator('[data-panel="palette"]')
+  await palette.locator("[cmdk-item][aria-selected=true]").waitFor()
   const colors = await page.evaluate(async (themes) => {
     const root = document.documentElement
     const probe = document.createElement("span")
@@ -383,6 +439,8 @@ try {
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
             sidebar: lab(".sidebar", "backgroundColor"), active: lab('.room[aria-current="page"]', "backgroundColor"),
             border: lab(".stage-head", "borderBottomColor"),
+            chosen: lab("[cmdk-item][aria-selected=true]", "backgroundColor"),
+            chosenText: lab("[cmdk-item][aria-selected=true] .truncate"),
           })
         }
       }
@@ -390,6 +448,8 @@ try {
     probe.remove()
     return results
   }, catalog.themes)
+  await page.keyboard.press("Escape")
+  await palette.waitFor({ state: "hidden" })
   await composer.fill("/query CopperComet Hello from Chromium")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "CopperComet")

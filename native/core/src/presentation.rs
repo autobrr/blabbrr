@@ -76,8 +76,31 @@ pub struct Choice {
     pub muted: bool,
 }
 
+#[derive(Deserialize)]
+pub struct ChoiceGroup {
+    pub heading: String,
+    pub items: Vec<Choice>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(transparent)]
+pub struct Palette {
+    pub groups: Vec<ChoiceGroup>,
+}
+
+impl Palette {
+    pub fn choices(&self) -> impl Iterator<Item = &Choice> {
+        self.groups.iter().flat_map(|group| &group.items)
+    }
+    pub fn selected(&self, key: &str) -> usize {
+        self.choices()
+            .position(|choice| choice.key == key)
+            .unwrap_or(0)
+    }
+}
+
 impl Chat {
-    pub fn choices(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Vec<Choice> {
+    pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
         let docking =
             docking.map(|(channels, people)| json!({"channels":channels,"people":people}));
         self.query(json!({"kind":"jump","query":query,"docking":docking}))

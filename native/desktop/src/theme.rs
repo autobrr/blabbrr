@@ -6,6 +6,8 @@ struct Palette {
     bg: Color,
     fg: Color,
     accent: Color,
+    selection: Color,
+    selection_ink: Color,
     danger: Color,
     danger_ink: Color,
     card: Color,
@@ -62,6 +64,12 @@ pub fn edge() -> Color {
 }
 pub fn dim() -> Color {
     THEME.get().quiet
+}
+pub fn selection() -> Color {
+    THEME.get().selection
+}
+pub fn selection_ink() -> Color {
+    THEME.get().selection_ink
 }
 pub fn tint() -> Color {
     mix(panel(), blue(), 0.20)
@@ -139,6 +147,8 @@ pub fn use_theme(settings: &Value, dark: bool) {
         danger: color("destructive"),
         danger_ink: color("destructive-foreground"),
         accent: readable("primary", 0.52, 0.72),
+        selection: color("accent"),
+        selection_ink: color("accent-foreground"),
         border: color("border"),
         quiet: readable("muted-foreground", 0.55, 0.68),
         card: color("card"),

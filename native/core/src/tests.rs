@@ -263,16 +263,44 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
 #[test]
 fn jump_offers_matching_actions_and_excludes_the_current_room() {
     let chat = connected();
-    let all = chat.choices("", Some((true, None)));
+    let palette = chat.palette("", Some((true, None)));
+    let all: Vec<_> = palette.choices().collect();
     assert!(all.iter().any(|c| c.target == Destination::Add));
     assert!(all.iter().any(|c| c.target == Destination::Channels));
     assert!(!all.iter().any(|c| c.room == Some(3)
         || c.target == Destination::People
         || c.target == Destination::Modes));
-    assert_eq!(chat.choices("stngs", None)[0].target, Destination::Settings);
-    let matches = chat.choices("dark", None);
+    assert_eq!(
+        chat.palette("stngs", None).choices().next().unwrap().target,
+        Destination::Settings
+    );
+    let palette = chat.palette("dark", None);
+    let matches: Vec<_> = palette.choices().collect();
     assert_eq!(matches[0].target, Destination::Themes);
     assert_eq!(matches.last().unwrap().target, Destination::SearchFor);
+}
+
+#[test]
+fn jump_keeps_the_selected_room_when_a_mention_changes_the_order() {
+    let mut chat = connected();
+    let mut state = snapshot(6);
+    state["buffers"].as_array_mut().unwrap().push(json!({
+        "id":4,"network":2,"kind":"channel","name":"#garden","readUpTo":0,"newest":0,"unread":0,"mentions":0
+    }));
+    chat.frame("snapshot", state);
+    let before = chat.palette("", None);
+    let first = before.choices().next().unwrap();
+    assert_eq!(first.room, Some(1));
+    let mut message = line(7);
+    message["buffer"] = json!(4);
+    chat.frame("message", message);
+    let after = chat.palette("", None);
+    assert_eq!(after.choices().next().unwrap().room, Some(4));
+    for choice in before.choices() {
+        let selected = after.choices().nth(after.selected(&choice.key)).unwrap();
+        assert_eq!(selected.key, choice.key);
+    }
+    assert_eq!(after.selected("missing"), 0);
 }
 
 #[test]

@@ -1,6 +1,9 @@
 import type { Buffer, NetworkStatus } from "@/protocol"
 
-type Score = (value: string, query: string) => number
+export type Score = (value: string, query: string) => number
+
+export const jumpTitle = "Jump to a channel or an action"
+export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
 export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Modes", "Add", "Themes", "Settings", "Notifications", "Chat", "Interface", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
@@ -62,7 +65,7 @@ export function placesFor(score: Score, buffers: readonly Buffer[], networks: re
   const places = buffers.filter((b) => b.id !== active && !b.closed).map((buffer) => {
     const network = names.get(buffer.network) ?? ""
     const title = buffer.kind === "server" ? network : buffer.name
-    return { buffer, network, title, value: "room-" + String(buffer.id) }
+    return { buffer, network, title, value: "goto-" + String(buffer.id) }
   }).sort((a, b) => urgency(b.buffer) - urgency(a.buffer))
   return rank(places, query, (p) => score(p.buffer.name + " " + p.network + " " + String(p.buffer.id), query))
 }

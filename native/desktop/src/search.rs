@@ -67,9 +67,6 @@ impl Window {
     fn changed(&mut self, tx: &mut Tx) {
         self.form.selected = 0;
         tx.scroll_to_instant("drawer", 0., 0.);
-        if self.screen != Screen::Search {
-            return;
-        }
         self.ticket += 1;
         self.form.error.clear();
         self.form.loading_more = false;
@@ -134,22 +131,7 @@ impl Window {
         }
         true
     }
-    pub fn search_bar(&self) -> El {
-        let field = self.filter("Jump to a channel, or type what to do");
-        col()
-            .w_full()
-            .child(
-                group()
-                    .h(2.25 * self.rem())
-                    .px(10.)
-                    .child(rune::icon(&chrome::FIND, 16.).color(dim()))
-                    .child(field)
-                    .child(chrome::close()),
-            )
-            .child(el().w_full().h(2.).fill(blue()))
-    }
-
-    fn filter(&self, title: &str) -> El {
+    pub(super) fn filter(&self, title: &str) -> El {
         self.form
             .input("filter", title, false)
             .fill(bg())
@@ -158,7 +140,6 @@ impl Window {
             .min_w(0.)
             .grow(1.)
             .px(0.)
-            .on_input_change(Window::changed)
     }
 
     pub fn search_drawer(&self, drawer: El, width: f32, small: bool) -> El {
@@ -187,6 +168,7 @@ impl Window {
             .child(rune::icon(&chrome::FIND, 18.).color(dim()))
             .child(
                 self.filter("Search history")
+                    .on_input_change(Window::changed)
                     .role("searchbox")
                     .placeholder(&panel.placeholder, dim())
                     .description(&panel.placeholder)

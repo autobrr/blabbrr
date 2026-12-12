@@ -1,5 +1,5 @@
 import {
-  actions,
+  paletteGroups,
   behind,
   previewOptions,
   completeNick,
@@ -32,7 +32,6 @@ import {
   isCommand,
   mentionAt,
   partValue,
-  placesFor,
   previewException,
   previewsShown,
   rankMentions,
@@ -414,12 +413,8 @@ function answer(request: QueryInput) {
   }
   const room = buffers.find((b) => b.id === active)
   if (request.kind === "jump") {
-    const places = placesFor(commandScore, buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
-      key: "goto-" + String(buffer.id), target: "Room", glyph: buffer.kind, room: buffer.id, title, detail: network, muted: buffer.muted,
-      badge: roomBadge(buffer),
-    }))
-    const choices = actions(commandScore, request.query, room?.kind === "channel" && !room.closed, request.docking)
-    return [...places, ...choices.map((action) => ({ ...action, glyph: action.key }))]
+    const channel = room?.kind === "channel" && !room.closed
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
   }
   if (!room) return null
   if (request.kind === "people" || request.kind === "moderation") {
