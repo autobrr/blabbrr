@@ -14,6 +14,64 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measurePicker(panel) {
+  const input = panel.getByRole("combobox")
+  await input.waitFor()
+  await panel.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)))
+  const list = page.getByRole("listbox")
+  assert.equal(await list.count(), 0)
+  const read = () => panel.evaluate((node) => {
+    const boxes = {}
+    function box(key, element) {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+    }
+    const picker = node.querySelector("[data-slot=command]")
+    const field = picker.querySelector("input")
+    const bar = node.querySelector(".sheet-bar")
+    box("panel-frame", node)
+    box("setup-header", node.querySelector(".sheet-head"))
+    box("panel-title", node.querySelector(".sheet-title"))
+    box("close", node.querySelector(".sheet-head button"))
+    box("tracker-label", picker.querySelector("p"))
+    box("tracker-field", field.parentElement.parentElement)
+    box("filter", field)
+    box("reveal", picker.querySelector("button"))
+    box("tracker-hint", picker.lastElementChild)
+    box("custom", bar.firstElementChild)
+    box("soju", bar.lastElementChild)
+    const texts = [node.querySelector(".sheet-title").textContent, picker.querySelector("p").textContent, field.placeholder, picker.lastElementChild.textContent]
+    for (const button of bar.children) texts.push(button.firstChild.textContent, button.lastElementChild.textContent)
+    return { boxes, texts }
+  })
+  const closed = await read()
+  await input.press("ArrowDown")
+  await list.waitFor()
+  await list.evaluate((node) => Promise.allSettled(node.parentElement.getAnimations().map((animation) => animation.finished)))
+  assert.deepEqual(await read(), closed)
+  const options = list.getByRole("option")
+  const count = await options.count()
+  assert(count > 2)
+  const overlay = await list.evaluate((node) => {
+    const box = (element) => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return [x, y, width, height]
+    }
+    const rows = node.querySelectorAll("[role=option]")
+    return { presets: box(node), "preset-1": box(rows[0]), "preset-2": box(rows[1]) }
+  })
+  await input.press("ArrowUp")
+  await page.waitForFunction(() => document.querySelector("[role=option]:last-child")?.getAttribute("aria-selected") === "true")
+  await input.press("ArrowDown")
+  await input.fill("absent-0000")
+  const empty = await list.innerText()
+  assert.equal(await options.count(), 0)
+  await input.press("Escape")
+  await list.waitFor({ state: "hidden" })
+  assert(await panel.isVisible())
+  return { ...closed, overlay, count, empty }
+}
+
 async function measureEditor(panel) {
   const submit = panel.locator("button[type=submit]")
   await submit.waitFor()
@@ -231,6 +289,7 @@ async function measureSettings(width) {
     const child = page.locator('[data-panel="' + dialog + '"]')
     await child.waitFor({ timeout: 5000 })
     await panel.waitFor({ state: "hidden" })
+    if (action === "Add a network") networks.picker = await measurePicker(child)
     if (action === "Edit") networks.editor = await measureEditor(child)
     if (action === "Remove") await child.getByRole("button", { name: "Cancel" }).click()
     else await page.keyboard.press("Escape")

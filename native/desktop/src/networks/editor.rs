@@ -1,6 +1,6 @@
 use super::*;
 use blabbrr_core::{NetworkEditor, NetworkField, NetworkForm, NetworkInvite};
-use settings::{body_text, feedback, settings_button, title};
+use settings::{body_text, feedback, settings_button};
 
 impl Form {
     fn network_draft(&self) -> NetworkDraft {
@@ -83,44 +83,7 @@ impl Window {
                 .child(chrome::close())
                 .child(hint("Network unavailable"));
         };
-        if small {
-            drawer = drawer.child(
-                row()
-                    .w_full()
-                    .h(rem + 1.)
-                    .pt(0.625 * rem + 1.)
-                    .center()
-                    .child(el().w(3. * rem).h(0.375 * rem).radius(rem).fill(edge())),
-            );
-        } else {
-            drawer = drawer.padding(1.);
-        }
-        drawer = drawer.child(
-            group()
-                .key("edit-header")
-                .h(if small {
-                    3. * rem + 1.
-                } else {
-                    3.25 * rem + 1.
-                })
-                .gap(0.5 * rem)
-                .pl(rem)
-                .pr(0.5 * rem)
-                .pb(if small { 0.25 * rem + 1. } else { 1. })
-                .child(
-                    title(&editor.title, rem)
-                        .key("panel-title")
-                        .min_w(0.)
-                        .grow(1.)
-                        .truncate(),
-                )
-                .child(chrome::close().size(2.25 * rem, 2.25 * rem))
-                .child(
-                    el().h(1.)
-                        .fill(edge())
-                        .pin(Some(0.), None, Some(0.), Some(0.)),
-                ),
-        );
+        drawer = self.network_header(drawer, "edit-header", &editor.title, small);
         let Some(form) = editor.form else {
             if self.form.busy.is_some() {
                 return drawer.child(

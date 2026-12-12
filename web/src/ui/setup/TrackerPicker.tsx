@@ -5,19 +5,18 @@ import type { Preset } from "@/protocol"
 
 import { useMediaQuery } from "../kit"
 import { cn, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverAnchor, PopoverContent } from "../primitives"
-import { trackerChoices } from "@/core/presentation"
+import { trackerPicker } from "@/core/presentation"
 
 type Props = {
   readonly trackers: readonly Preset[]
   readonly onPick: (tracker: Preset) => void
 }
 
-const label = "Your tracker"
-
 export function TrackerPicker({ trackers, onPick }: Props) {
   const fine = useMediaQuery("(hover: hover) and (pointer: fine)")
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
+  const { label, placeholder, toggle, empty, hint, choices } = trackerPicker(trackers, open, query)
   const field = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const hintId = useId()
@@ -45,7 +44,7 @@ export function TrackerPicker({ trackers, onPick }: Props) {
               ref={input}
               autoFocus={fine}
               wrapperClassName="h-full min-w-0 flex-1 border-0"
-              placeholder="Find your tracker"
+              placeholder={placeholder}
               aria-describedby={hintId}
               value={query}
               onValueChange={(text) => { setQuery(text); setOpen(true) }}
@@ -59,7 +58,7 @@ export function TrackerPicker({ trackers, onPick }: Props) {
             <button
               type="button"
               tabIndex={-1}
-              aria-label={open ? "Hide the list" : "Show the list"}
+              aria-label={toggle}
               className="grid size-8 pointer-coarse:size-11 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
               onClick={(event) => {
                 event.stopPropagation()
@@ -87,8 +86,8 @@ export function TrackerPicker({ trackers, onPick }: Props) {
           }}
         >
           <CommandList label={label} className="max-h-[min(20rem,var(--radix-popover-content-available-height))] p-1">
-            <CommandEmpty>No tracker in the list has that name.</CommandEmpty>
-            {trackerChoices(trackers, open, query).map(({ tracker }) => (
+            <CommandEmpty>{empty}</CommandEmpty>
+            {choices.map(({ tracker }) => (
               <CommandItem key={tracker.id} value={tracker.id} onSelect={() => onPick(tracker)} className="pointer-coarse:min-h-11">
                 <span className="truncate">{tracker.name}</span>
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">{tracker.network}</span>
@@ -98,7 +97,7 @@ export function TrackerPicker({ trackers, onPick }: Props) {
         </PopoverContent>
       </Popover>
       <p id={hintId} className="text-xs text-muted-foreground">
-        {trackers.length} trackers, each with its server already filled in.
+        {hint}
       </p>
     </Command>
   )

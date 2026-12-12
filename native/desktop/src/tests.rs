@@ -978,6 +978,110 @@ fn edit_click(rt: &mut Runtime<Window>, key: &str) {
     click(rt, key);
 }
 
+fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} at {width}"))
+    };
+    compare_boxes(rt, &elements, &web["boxes"], width);
+    assert!(find("filter").focused);
+    assert_eq!(
+        json!([
+            find("panel-title").text,
+            find("tracker-label").text,
+            rt.state.tracker_picker().placeholder,
+            find("tracker-hint").text,
+            find("custom").label,
+            find("custom").description,
+            find("soju").label,
+            find("soju").description,
+        ]),
+        web["texts"]
+    );
+    assert!(rt.find("presets").is_none());
+    let press = |rt: &mut Runtime<Window>, key: Key| {
+        rt.key(key.into());
+        rt.frame(0.016);
+    };
+    let selected = |rt: &Runtime<Window>, i: usize| {
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting
+                && e.key.as_ref() == Some(&format!("preset-{i}"))
+                && e.item_selected),
+            "expected selection {i} at {width}"
+        );
+    };
+    click(rt, "reveal");
+    assert!(rt.find("presets").is_some());
+    click(rt, "reveal");
+    assert!(rt.find("presets").is_none());
+    press(rt, Key::Down);
+    compare_boxes(rt, &rt.elements(), &web["boxes"], width);
+    compare_boxes(rt, &rt.elements(), &web["overlay"], width);
+    selected(rt, 1);
+    press(rt, Key::Up);
+    rt.settle_all();
+    rt.frame(0.016);
+    selected(rt, web["count"].as_u64().unwrap() as usize);
+    press(rt, Key::Down);
+    rt.settle_all();
+    rt.frame(0.016);
+    selected(rt, 1);
+    let (x, y) = rt.find("preset-2").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    selected(rt, 2);
+    let choice = rt.state.form.data["presets"][1]["id"].clone();
+    if width >= 640. {
+        click(rt, "preset-2");
+    } else {
+        press(rt, Key::Enter);
+    }
+    assert_eq!(rt.state.screen, Screen::Setup);
+    assert_eq!(rt.state.form.data["id"], choice);
+    click(rt, "back");
+    settled(rt);
+    press(rt, Key::Text("absent-0000".into()));
+    assert!(rt.find("preset-1").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("tracker-empty")
+                && e.text.as_deref() == web["empty"].as_str())
+    );
+    press(rt, Key::Escape);
+    assert_eq!(rt.state.screen, Screen::Add);
+    assert!(rt.find("presets").is_none());
+    click(rt, "filter");
+    assert!(rt.find("presets").is_some());
+    press(rt, Key::Tab);
+    assert!(rt.find("presets").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("custom") && e.focused)
+    );
+    press(rt, Key::Enter);
+    assert_eq!(rt.state.screen, Screen::Setup);
+    assert!(rt.find("field-nick").is_some());
+    rt.update(|s, tx| {
+        s.show(Screen::Add, tx);
+        let ticket = s.form.busy.unwrap().0;
+        s.respond(ticket, Err("offline".into()), tx);
+    });
+    rt.frame(0.016);
+    assert!(rt.find("filter").is_none());
+    click(rt, "tracker-retry");
+    settled(rt);
+    assert!(rt.find("filter").is_some());
+    assert!(rt.find("presets").is_none());
+}
+
 fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     rt.settle_all();
     rt.frame(0.016);
@@ -1203,6 +1307,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         click(rt, "cancel");
                     } else {
                         if screen == Screen::Add {
+                            inspect_picker(rt, &view[name]["picker"], width);
                             click(rt, "soju");
                             assert_eq!(rt.state.screen, Screen::Soju);
                             click(rt, "back");

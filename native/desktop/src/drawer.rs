@@ -84,6 +84,7 @@ pub struct Form {
     pub(super) fields: HashMap<String, TextEdit>,
     pub data: Value,
     pub selected: usize,
+    pub tracker: Option<usize>,
     pub invite_keys: Vec<usize>,
     pub picker: appearance::Picker,
     pub section: Option<layout::Section>,
@@ -291,10 +292,7 @@ impl Window {
                 self.chat.watch_channel(Some(id));
                 self.sync_modes(id, tx);
             }
-            Screen::Add => {
-                self.fetch(Call::Presets, Self::store);
-                tx.focus("filter", false)
-            }
+            Screen::Add => self.fetch(Call::Presets, Self::load_trackers),
             Screen::Remove(_) => tx.focus("cancel", false),
             Screen::Network(id) => self.fetch(Call::Network(id), Self::load_network),
             Screen::Soju => {
@@ -351,7 +349,6 @@ impl Window {
                 let gap = (height * ratio / 100.).clamp(min * rem, max * rem);
                 let content = match self.screen {
                     Screen::Jump => height,
-                    Screen::Add if !self.form.on("reveal") => 16. * rem + 2.,
                     _ => panel.height.unwrap_or(46.) * rem,
                 };
                 (
@@ -386,7 +383,6 @@ impl Window {
         let mut drawer = col()
             .key("panel-frame")
             .w(w)
-            .h(h)
             .fill(bg())
             .radius(if small { 0. } else { 9. })
             .border(if small { 0. } else { 1. }, edge())
@@ -401,6 +397,15 @@ impl Window {
             .items_center()
             .pt(top)
             .fill(Color::srgb(0).alpha(0.52));
+        if self.screen == Screen::Add {
+            let backdrop = if small {
+                backdrop.justify_end()
+            } else {
+                backdrop
+            };
+            return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
+        }
+        drawer = drawer.h(h);
         if let Screen::Network(id) = self.screen {
             return backdrop.child(self.edit_drawer(drawer, id, editor, small));
         }
@@ -428,7 +433,7 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Add | Screen::Setup | Screen::Soju | Screen::Remove(_) => self.network_view(),
+            Screen::Setup | Screen::Soju | Screen::Remove(_) => self.network_view(),
             _ => self.room_view(),
         };
         if self.overlay.is_none() && !self.form.error.is_empty() {

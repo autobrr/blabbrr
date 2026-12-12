@@ -5,7 +5,7 @@ import { build } from "vite"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Monitor, Moon, Sun, Check, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
+import { Monitor, Moon, Sun, Check, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
 const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
@@ -115,7 +115,7 @@ const icons = {
   ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   HASH: Hash, GLOBE: Globe, FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
-  CLOSE: X, PLUS: Plus, DOWN: ChevronDown, LEFT: ChevronLeft, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
+  CLOSE: X, PLUS: Plus, DOWN: ChevronDown, UP: ChevronUp, LEFT: ChevronLeft, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
   TERMINAL: SquareTerminal, OPTIONS: Ellipsis, SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
 }
 const glyphs = Object.entries(icons).map(([name, Icon]) => {

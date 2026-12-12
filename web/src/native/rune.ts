@@ -64,7 +64,7 @@ import {
   replyTarget,
   shapeOf,
   targetMemory,
-  trackerChoices,
+  trackerPicker,
   importedNetworks,
   sojuPicker,
   waiting,
@@ -465,7 +465,10 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "soju") return sojuPicker(request.networks, request.username, new Set(request.skipped))
-  if (request.kind === "trackers") return trackerChoices(request.trackers, request.open, request.query).map(({ index }) => index)
+  if (request.kind === "trackers") {
+    const picker = trackerPicker(request.trackers, request.open, request.query)
+    return { ...picker, choices: picker.choices.map(({ index }) => index) }
+  }
   if (request.kind === "parts") return inviteParts(request.fill)
   if (request.kind === "invite") {
     return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""

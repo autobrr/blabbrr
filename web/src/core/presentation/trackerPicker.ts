@@ -1,0 +1,30 @@
+import type { Preset } from "@/protocol"
+import { matchScore } from "./match"
+
+export const trackerPanel = {
+  title: "Add a network",
+  loading: "Loading the tracker list",
+  error: "The tracker list could not be loaded.",
+  retry: "Load it again",
+  soju: "Import from soju",
+  detail: "Every network at once",
+}
+
+export function trackerPicker(trackers: readonly Preset[], open: boolean, query: string) {
+  return {
+    ...trackerPanel,
+    label: "Your tracker",
+    placeholder: "Find your tracker",
+    toggle: open ? "Hide the list" : "Show the list",
+    hint: `${trackers.length} trackers, each with its server already filled in.`,
+    empty: "No tracker in the list has that name.",
+    choices: choices(trackers, open, query),
+  }
+}
+
+function choices(trackers: readonly Preset[], open: boolean, query: string) {
+  if (!open) return []
+  return trackers.map((tracker, index) => ({ tracker, index, score: matchScore(tracker.id, query, [tracker.name, tracker.network]) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+}

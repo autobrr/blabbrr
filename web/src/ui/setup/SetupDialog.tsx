@@ -6,7 +6,7 @@ import type { Preset } from "@/protocol"
 
 import { Panel, SecretInput, SheetForm, TextInput, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
-import { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue } from "@/core/presentation"
+import { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue, trackerPanel } from "@/core/presentation"
 import { SojuImport } from "./SojuImport"
 import { TrackerPicker } from "./TrackerPicker"
 
@@ -17,9 +17,9 @@ type View = { readonly kind: "catalog" } | { readonly kind: "preset"; readonly p
 function viewTitle(view: View): string {
   switch (view.kind) {
     case "catalog":
-      return "Add a network"
+      return trackerPanel.title
     case "soju":
-      return "Import from soju"
+      return trackerPanel.soju
     case "preset":
       return view.preset.address === "" ? "Add another network" : `Connect to ${view.preset.name}`
   }
@@ -29,7 +29,7 @@ type Props = { readonly open: boolean; readonly onClose: () => void }
 
 export function SetupDialog({ open, onClose }: Props) {
   return (
-    <Panel open={open} onClose={onClose} name="setup" title="Add a network">
+    <Panel open={open} onClose={onClose} name="setup" title={trackerPanel.title}>
       <SetupBody onDone={onClose} />
     </Panel>
   )
@@ -60,12 +60,12 @@ function SetupBody({ onDone }: { onDone: () => void }) {
       ) : view.kind === "soju" ? (
         <SojuImport onDone={onDone} />
       ) : catalog.isPending ? (
-        <p className="search-message">Loading the tracker list</p>
+        <p className="search-message">{trackerPanel.loading}</p>
       ) : catalog.isError ? (
         <div className="search-message" role="alert">
-          <p>The tracker list could not be loaded.</p>
+          <p>{trackerPanel.error}</p>
           <Button type="button" variant="outline" onClick={() => void catalog.refetch()}>
-            Load it again
+            {trackerPanel.retry}
           </Button>
         </div>
       ) : (
@@ -77,8 +77,8 @@ function SetupBody({ onDone }: { onDone: () => void }) {
               <span className="text-xs font-normal text-muted-foreground">{catalog.data.custom.network}</span>
             </Button>
             <Button type="button" variant="ghost" className="w-full justify-between" onClick={() => setView({ kind: "soju" })}>
-              Import from soju
-              <span className="text-xs font-normal text-muted-foreground">Every network at once</span>
+              {trackerPanel.soju}
+              <span className="text-xs font-normal text-muted-foreground">{trackerPanel.detail}</span>
             </Button>
           </div>
         </>

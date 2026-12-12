@@ -189,6 +189,22 @@ pub struct SojuRow {
     pub detail: String,
 }
 
+#[derive(Default, Deserialize)]
+pub struct TrackerPicker {
+    pub title: String,
+    pub loading: String,
+    pub error: String,
+    pub retry: String,
+    pub soju: String,
+    pub detail: String,
+    pub label: String,
+    pub placeholder: String,
+    pub toggle: String,
+    pub hint: String,
+    pub empty: String,
+    pub choices: Vec<usize>,
+}
+
 impl Chat {
     pub fn soju_picker(
         &self,
@@ -198,7 +214,7 @@ impl Chat {
     ) -> SojuPicker {
         self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped}))
     }
-    pub fn trackers(&self, list: &Value, open: bool, query: &str) -> Vec<usize> {
+    pub fn tracker_picker(&self, list: &[Value], open: bool, query: &str) -> TrackerPicker {
         self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))
     }
     pub fn parts(&self, fill: &Value) -> Vec<Part> {

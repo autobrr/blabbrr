@@ -11,6 +11,7 @@ pub use presentation::{
     NetworkField, NetworkForm, NetworkInvite, NetworkSection, Palette, PaletteGlyph, PasswordCheck,
     PasswordField, People, PingAction, PingHit, RoomCommand, RoomMute, SearchAction, SearchBody,
     SearchIcon, SearchPanel, SettingsPanel, SettingsView, Sidebar, SojuPicker, ThemeMode,
+    TrackerPicker,
 };
 mod transport;
 

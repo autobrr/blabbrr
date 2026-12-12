@@ -1,5 +1,6 @@
 use super::*;
 mod editor;
+mod picker;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::Overlay;
 use rune_kit_core::{
@@ -390,6 +391,49 @@ impl Window {
         }
         button
     }
+    fn network_header(&self, mut drawer: El, key: &'static str, name: &str, small: bool) -> El {
+        let rem = self.rem();
+        if small {
+            drawer = drawer.child(
+                row()
+                    .key("network-handle")
+                    .w_full()
+                    .h(rem + 1.)
+                    .pt(0.625 * rem + 1.)
+                    .center()
+                    .child(el().w(3. * rem).h(0.375 * rem).radius(rem).fill(edge())),
+            );
+        } else {
+            drawer = drawer.padding(1.);
+        }
+        drawer.child(
+            group()
+                .key(key)
+                .h(if small {
+                    3. * rem + 1.
+                } else {
+                    3.25 * rem + 1.
+                })
+                .gap(0.5 * rem)
+                .pl(rem)
+                .pr(0.5 * rem)
+                .pb(if small { 0.25 * rem + 1. } else { 1. })
+                .child(
+                    settings::title(name, rem)
+                        .key("panel-title")
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate(),
+                )
+                .child(chrome::close().size(2.25 * rem, 2.25 * rem))
+                .child(
+                    el().h(1.)
+                        .fill(edge())
+                        .pin(Some(0.), None, Some(0.), Some(0.)),
+                ),
+        )
+    }
+
     fn choose(&mut self, preset: Value, tx: &mut Tx) {
         self.show(Screen::Setup, tx);
         let f = &mut self.form;
@@ -414,113 +458,6 @@ impl Window {
             }
         }
         f.data = preset;
-    }
-    fn trackers(&self) -> Vec<usize> {
-        self.chat.trackers(
-            &self.form.data["presets"],
-            self.form.on("reveal"),
-            self.form.get("filter"),
-        )
-    }
-    pub fn tracker_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let open = self.form.on("reveal");
-        match ev.key {
-            Key::Escape if open => self.form.set("reveal", ""),
-            Key::Up | Key::Down | Key::Enter if !open => self.form.set("reveal", "yes"),
-            Key::Up | Key::Down | Key::Enter => {
-                let indices = self.trackers();
-                let n = indices.len();
-                if n == 0 {
-                    return true;
-                }
-                if ev.key == Key::Enter {
-                    if let Some(i) = indices.get(self.form.selected) {
-                        self.choose(self.form.data["presets"][*i].clone(), tx)
-                    }
-                } else {
-                    self.form.selected =
-                        (self.form.selected + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
-                    tx.scroll_into_view(format!("preset-{}", self.form.selected + 1));
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-    fn add_network(&self) -> El {
-        let f = &self.form;
-        let open = f.on("reveal");
-        let mut body = stack().child(heading("Your tracker")).child(
-            group()
-                .child(
-                    f.input("filter", "Find your tracker", false)
-                        .grow(1.)
-                        .min_w(0.)
-                        .on_input_change(|s: &mut Window, _: &mut Tx| {
-                            s.form.selected = 0;
-                            s.form.set("reveal", "yes");
-                        })
-                        .on_press(|s: &mut Window| s.form.set("reveal", "yes")),
-                )
-                .child(
-                    chrome::button(
-                        "reveal",
-                        if open {
-                            "Hide the list"
-                        } else {
-                            "Show the list"
-                        },
-                        &chrome::DOWN,
-                    )
-                    .on_press(|s: &mut Window, tx: &mut Tx| {
-                        s.form.flip("reveal");
-                        s.form.selected = 0;
-                        tx.focus("filter", false)
-                    }),
-                ),
-        );
-        if !f.data.is_object() {
-            return body;
-        }
-        if open {
-            let indices = self.trackers();
-            let mut list = col()
-                .key("presets")
-                .w_full()
-                .max_h(320.)
-                .scroll(ScrollSpec::default());
-            if indices.is_empty() {
-                list = list.child(hint("No tracker in the list has that name."))
-            }
-            for (i, index) in indices.into_iter().enumerate() {
-                let p = f.data["presets"][index].clone();
-                list = list.child(
-                    group()
-                        .h(32.)
-                        .px(8.)
-                        .radius(5.)
-                        .fill(if i == f.selected { tint() } else { panel() })
-                        .hover(hover())
-                        .cursor(Cursor::Pointer)
-                        .key(format!("preset-{}", i + 1))
-                        .child(label(string(&p["name"]), 14., 400., foreground()))
-                        .child(spacer())
-                        .child(hint(string(&p["network"])))
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.choose(p.clone(), tx)),
-                );
-            }
-            body = body.child(list);
-        }
-        let custom = f.data["custom"].clone();
-        body.child(hint(format!(
-            "{} trackers, each with its server already filled in.",
-            items(&f.data["presets"]).len()
-        )))
-        .child(
-            action("custom", string(&custom["name"]))
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.choose(custom.clone(), tx)),
-        )
-        .child(nav("soju", "Import from soju", Screen::Soju))
     }
     fn create(&mut self) {
         let f = &self.form;
@@ -703,7 +640,7 @@ impl Window {
             }
             Screen::Setup => self.setup_view(),
             Screen::Soju => self.soju_view(),
-            _ => self.add_network(),
+            _ => unreachable!("expected a network form"),
         }
     }
 }

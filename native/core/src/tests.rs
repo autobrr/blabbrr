@@ -306,9 +306,12 @@ fn jump_keeps_the_selected_room_when_a_mention_changes_the_order() {
 #[test]
 fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
     let chat = connected();
-    let list = json!([{"id":"pine","name":"Pîne Forest","network":"West Shore"},{"id":"hill","name":"Hill","network":"West Shore"}]);
-    assert!(chat.trackers(&list, false, "").is_empty());
-    assert_eq!(chat.trackers(&list, true, "pine sho"), [0]);
+    let list = [
+        json!({"id":"pine","name":"Pîne Forest","network":"West Shore"}),
+        json!({"id":"hill","name":"Hill","network":"West Shore"}),
+    ];
+    assert!(chat.tracker_picker(&list, false, "").choices.is_empty());
+    assert_eq!(chat.tracker_picker(&list, true, "pine sho").choices, [0]);
     let field = json!({"default":"invite  USERNAME KEY","fill":["USERNAME","KEY"]});
     assert_eq!(
         chat.invite(&field, "fox", json!({"KEY":"demo"})),
