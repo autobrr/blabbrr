@@ -268,9 +268,10 @@ fn jump_offers_matching_actions_and_excludes_the_current_room() {
     assert!(!all.iter().any(|c| c.room == Some(3)
         || c.target == Destination::People
         || c.target == Destination::Modes));
+    assert_eq!(chat.choices("stngs", None)[0].target, Destination::Settings);
     let matches = chat.choices("dark", None);
     assert_eq!(matches[0].target, Destination::Themes);
-    assert_eq!(matches[1].target, Destination::SearchFor);
+    assert_eq!(matches.last().unwrap().target, Destination::SearchFor);
 }
 
 #[test]

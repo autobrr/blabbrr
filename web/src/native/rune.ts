@@ -43,6 +43,7 @@ import type { DialogMethod } from "./calls"
 import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
 
+declare function commandScore(value: string, query: string): number
 declare function canParseUrl(url: string): boolean
 let roster: { room: number; list: MemberList } | undefined
 let lastRoster: typeof roster
@@ -353,11 +354,11 @@ function answer(request: QueryInput) {
   }
   const room = buffers.find((b) => b.id === active)
   if (request.kind === "jump") {
-    const places = placesFor(buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
+    const places = placesFor(commandScore, buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
       key: "goto-" + String(buffer.id), target: "Room", glyph: buffer.kind, room: buffer.id, title, detail: network, muted: buffer.muted,
       badge: buffer.muted ? 0 : buffer.mentions || buffer.unread,
     }))
-    const choices = actions(request.query, room?.kind === "channel" && !room.closed, request.docking)
+    const choices = actions(commandScore, request.query, room?.kind === "channel" && !room.closed, request.docking)
     return [...places, ...choices.map((action) => ({ ...action, glyph: action.key }))]
   }
   if (!room) return null

@@ -5,7 +5,7 @@ import { actions, placesFor, type Action } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, Panel, useSession, useSessionState } from "../kit"
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "../primitives"
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut, commandScore } from "../primitives"
 
 import { paletteIcons } from "./icons"
 
@@ -45,9 +45,9 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
   const active = useSessionState((state) => state.active)
   const [query, setQuery] = useState("")
 
-  const places = placesFor(buffers, networks, active, query)
+  const places = placesFor(commandScore, buffers, networks, active, query)
   const byValue = new Map(places.map((place) => [place.value, place.buffer.id]))
-  const choices = actions(query, onChannelSettings !== null, docking)
+  const choices = actions(commandScore, query, onChannelSettings !== null, docking)
   const select = {
     SearchFor: () => onSearch(query.trim()),
     Search: () => onSearch(""),

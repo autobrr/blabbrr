@@ -1,15 +1,18 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { build } from "vite"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, Users, X } from "lucide-react"
 
+const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
   configFile: false,
   logLevel: "error",
   resolve: { alias: { "@": resolve("src") } },
   build: {
+    rolldownOptions: { transform: { inject: { commandScore: [scorer, "commandScore"] } } },
     lib: { entry: resolve("src/native/rune.ts"), name: "Blabbrr", formats: ["iife"] },
     target: "esnext",
     write: false,
