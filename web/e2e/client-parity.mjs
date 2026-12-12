@@ -281,6 +281,7 @@ async function measureJump(panel) {
 }
 
 async function measureSearch() {
+  const cutoff = "before:" + new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
   await page.keyboard.press("Control+f")
   const panel = page.locator('[data-panel="search"]')
   const input = panel.getByRole("searchbox")
@@ -300,13 +301,16 @@ async function measureSearch() {
       keys: Array.from(node.querySelectorAll(".search-keys kbd"), (el) => el.textContent),
       message: node.querySelector(".search-message p, .search-tips p")?.textContent ?? null,
       button: node.querySelector(".search-message button")?.firstChild.textContent ?? null,
+      firstHit: node.querySelector(".hit")?.id.split("-").at(-1) ?? null,
       showPlace: !!node.querySelector(".hit-place"),
       more: node.querySelector(".more")?.textContent ?? null,
     }
   })
   const initial = await snapshot()
   await input.press("Tab")
-  await panel.locator(".hit").first().waitFor()
+  await input.fill(cutoff)
+  await panel.locator(".search-chips .chip").waitFor()
+  await panel.locator('.hit[aria-disabled="false"]').first().waitFor()
   const mentions = await snapshot()
   await input.press("Tab")
   await input.fill("zzzznomatchx9876543")
@@ -316,7 +320,7 @@ async function measureSearch() {
   await expand.click()
   await panel.locator(".search-message p", { hasText: /^Nothing matches\.$/ }).waitFor()
   const global = await snapshot()
-  await input.fill("docker")
+  await input.fill(`docker ${cutoff}`)
   await panel.locator(".hit mark").first().waitFor()
   await panel.locator(".more").waitFor()
   const hits = await snapshot()
@@ -340,7 +344,7 @@ async function measureSearch() {
   await input.press("Tab")
   await input.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { initial, mentions, empty, global, hits, local, failure }
+  return { cutoff, initial, mentions, empty, global, hits, local, failure }
 }
 
 async function measurePeople(selector) {

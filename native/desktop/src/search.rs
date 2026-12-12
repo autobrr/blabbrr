@@ -329,10 +329,12 @@ impl Window {
             .px(0.75 * rem)
             .child(line);
         if !panel.chips.is_empty() {
+            let size = 0.8125 * rem;
             let mut chips = row().w_full().flex_wrap().gap(0.35 * rem);
             for text in &panel.chips {
                 chips = chips.child(
-                    label(text, 0.8125 * rem, 400., blue())
+                    label(text, size, 400., blue())
+                        .font(TextStyle::new(size, 400.).lh(size * layout::LINEHEIGHT))
                         .px(0.55 * rem)
                         .py(0.1 * rem)
                         .radius(10.)

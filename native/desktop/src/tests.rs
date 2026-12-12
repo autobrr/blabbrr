@@ -1291,6 +1291,13 @@ fn compare_search(rt: &Runtime<Window>, web: &Value) {
     let first = rt.state.form.data["hits"][0]["id"]
         .as_u64()
         .unwrap_or_default();
+    if let Some(expected) = web["firstHit"].as_str() {
+        assert_eq!(
+            first.to_string(),
+            expected,
+            "Compare the same search result"
+        );
+    }
     assert_eq!(
         find(&format!("hit-place-{first}")).is_some(),
         web["showPlace"] == true
@@ -1318,28 +1325,34 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
         rt.settle_all();
         rt.frame(0.016);
     };
+    let replace = |rt: &mut Runtime<Window>, query: &str| {
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.key(Key::Text(query.into()).into());
+    };
+    let cutoff = string(&web["cutoff"]);
     rt.key(Key::Command('f').into());
     ready(rt);
     compare_search(rt, &web["initial"]);
     rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    rt.key(Key::Text(cutoff.into()).into());
     ready(rt);
     compare_search(rt, &web["mentions"]);
     rt.key(Key::Tab.into());
     rt.frame(0.016);
-    rt.key(Key::Text("zzzznomatchx9876543".into()).into());
+    replace(rt, "zzzznomatchx9876543");
     ready(rt);
     compare_search(rt, &web["empty"]);
     click(rt, "search-action");
     ready(rt);
     compare_search(rt, &web["global"]);
-    rt.key(KeyEvent {
-        key: Key::Command('a'),
-        mods: rune::Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
-    rt.key(Key::Text("docker".into()).into());
+    replace(rt, &format!("docker {cutoff}"));
     ready(rt);
     compare_search(rt, &web["hits"]);
     rt.key(Key::Down.into());
@@ -1368,14 +1381,7 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "more");
     wait_for(rt, |s| items(&s.form.data["hits"]).len() > count);
     click(rt, "filter");
-    rt.key(KeyEvent {
-        key: Key::Command('a'),
-        mods: rune::Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
-    rt.key(Key::Text("hardlinks".into()).into());
+    replace(rt, "hardlinks");
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     assert_eq!(

@@ -25,6 +25,14 @@ describe("history and mentions", () => {
     expect(searchPanel(some, "#garden", true, 3, page).body).toEqual({ kind: "message", text: "No mention of you has those words." })
   })
 
+  it("hides the previous filters when a new search fails", () => {
+    const plan = searchPlan("owl", 4, "here")
+    const query = { terms: [], words: [], excluded: [], from: ["zeph"], in: [], hasLink: false, mentions: false }
+    const chips = (failed: boolean) => searchPanel(plan, "#garden", true, 0, { ...page, query, failed }).chips
+    expect(chips(false)).toEqual(["from zeph"])
+    expect(chips(true)).toEqual([])
+  })
+
   it("offers a wider search only for a valid local query that found no matches", () => {
     const plan = searchPlan("owl", 4, "here")
     const result = (status: Partial<SearchStatus>) => searchPanel(plan, "#garden", true, 0, { ...page, ...status }).body

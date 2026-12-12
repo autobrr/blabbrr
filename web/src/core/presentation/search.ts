@@ -76,7 +76,7 @@ export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, c
   return {
     tabs,
     placeholder: where === "mentions" ? "Search the lines that mention you" : where === "here" ? `Search ${name}` : "Search every channel and chat",
-    chips: status.query === null || plan.asked === "" ? [] : filters(status.query, where),
+    chips: status.failed || status.query === null || plan.asked === "" ? [] : filters(status.query, where),
     showPlace: where !== "here",
     body: searchBody(plan, name, status),
   }
