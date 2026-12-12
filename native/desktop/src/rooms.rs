@@ -87,9 +87,13 @@ impl Window {
                     .child(action("reload", "Try again").on_press(Window::roster))
             };
         }
-        if people.rows.is_empty() {
+        let Some(member) = people
+            .rows
+            .iter()
+            .find(|row| matches!(row.content, blabbrr_core::MemberContent::Member { .. }))
+        else {
             return hint(&people.empty).padding(rem);
-        }
+        };
         let keys = people.clone();
         col()
             .w_full()
@@ -98,7 +102,7 @@ impl Window {
             .growth(rune::GrowthSpec::default())
             .virtual_rows(
                 people.rows.len(),
-                40.,
+                member.height,
                 move |_: &Window, i| keys.rows[i].key.clone().into(),
                 move |_: &Window, i| Self::member_row(room, &people.rows[i], rem),
             )
@@ -110,7 +114,7 @@ impl Window {
             MemberContent::Heading { title, count } => line
                 .items_end()
                 .gap(0.5 * rem)
-                .pb(0.375 * rem)
+                .pb(0.1875 * rem)
                 .child(label(title, 0.8125 * rem, 650., dim()))
                 .child(label(count.to_string(), 0.8125 * rem, 450., dim())),
             MemberContent::Member {
@@ -120,14 +124,19 @@ impl Window {
                 mine,
                 moderates,
             } => {
-                let mut item = line.gap(0.3 * rem).radius(0.375 * rem);
+                let mut item = line.gap(0.3 * rem).radius(radius_sm(rem));
                 if !symbol.is_empty() {
                     let color = if matches!(role.as_deref(), Some("owner" | "op" | "admin")) {
                         blue()
                     } else {
                         dim()
                     };
-                    item = item.child(label(symbol, rem, 650., color));
+                    item = item.child(
+                        rune::row()
+                            .w(1.125 * rem)
+                            .center()
+                            .child(label(symbol, rem, 650., color)),
+                    );
                 }
                 item = item.child(
                     label(nick, rem, 650., nick_color(nick))

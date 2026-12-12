@@ -2690,7 +2690,7 @@
     display: flex;
     align-items: flex-end;
     gap: 0.5rem;
-    padding: 0 0.5rem 0.375rem;
+    padding: 0 0.5rem 0.1875rem;
     font-size: 0.8125rem;
     font-weight: 650;
     color: var(--dim);
@@ -2715,6 +2715,8 @@
 
   .member > .role {
     flex: none;
+    inline-size: 1.125rem;
+    text-align: center;
   }
 
   .member-nick {
@@ -2755,8 +2757,8 @@
     display: grid;
     place-items: center;
     flex: none;
-    inline-size: 2rem;
-    block-size: 2rem;
+    aspect-ratio: 1;
+    block-size: 100%;
     border-radius: var(--radius-lg);
     color: var(--quiet-ink);
   }
@@ -2780,13 +2782,6 @@
   @media (hover: hover) and (pointer: fine) {
     .members-row:not(:hover, :focus-within) .member-menu:not([data-state="open"]) {
       opacity: 0;
-    }
-  }
-
-  @media (pointer: coarse) {
-    .member-menu {
-      inline-size: 2.75rem;
-      block-size: 2.75rem;
     }
   }
 

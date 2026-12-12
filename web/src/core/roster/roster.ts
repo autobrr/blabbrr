@@ -77,8 +77,8 @@ function summaryOf({ total, shown }: RosterView) {
 }
 
 const findFrom = 12
-export const fine = { heading: 36, member: 40 } as const
-export const coarse = { heading: 40, member: 44 } as const
+export const fine = { heading: 32, member: 28 } as const
+export const coarse = { heading: 36, member: 44 } as const
 
 type Row = { readonly kind: "heading"; readonly key: string; readonly title: string; readonly count: number } | { readonly kind: "member"; readonly key: string; readonly member: Member }
 

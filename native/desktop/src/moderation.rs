@@ -28,7 +28,7 @@ impl Window {
             &format!("Moderate {nick}"),
             &chrome::OPTIONS,
         )
-        .size(2. * rem, 2. * rem)
+        .size(height, height)
         .group_opacity(0., 1.)
         .on_press(move |s: &mut Window| {
             s.overlay = Some(Overlay::Member {

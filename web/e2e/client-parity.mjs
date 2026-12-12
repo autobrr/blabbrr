@@ -1225,6 +1225,18 @@ async function measureSearch() {
 async function measurePeople(selector) {
   const panel = page.locator(selector)
   await panel.locator(".members-row").first().waitFor()
+  const rows = await panel.locator(".member").evaluateAll((members) => members.map((member) => {
+    const box = member.getBoundingClientRect()
+    const nick = member.querySelector(".member-nick").getBoundingClientRect()
+    const more = member.parentElement.querySelector(".member-menu")?.getBoundingClientRect()
+    return {
+      height: box.height,
+      inset: member.querySelector(".role") ? nick.x - box.x : null,
+      fits: nick.top >= box.top && nick.bottom <= box.bottom && (!more || (more.top >= box.top && more.bottom <= box.bottom)),
+    }
+  }))
+  assert.ok(rows.length && rows.every((row) => row.height === 28 && row.fits), "compact member rows must contain names and moderation buttons")
+  assert.equal(new Set(rows.map((row) => row.inset).filter((x) => x !== null)).size, 1, "ranked names should line up")
   return panel.evaluate((node) => {
     const rect = (selector) => {
       const box = (selector ? node.querySelector(selector) : node)?.getBoundingClientRect()
