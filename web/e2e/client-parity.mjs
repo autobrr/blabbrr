@@ -947,7 +947,7 @@ async function measureJump(panel) {
 }
 
 async function measureSearch() {
-  const cutoff = "before:" + new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
+  const cutoff = "after:2001-01-02 before:" + new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
   await page.keyboard.press("Control+f")
   const panel = page.locator('[data-panel="search"]')
   const input = panel.getByRole("searchbox")
@@ -978,7 +978,7 @@ async function measureSearch() {
   const initial = await snapshot()
   await input.press("Tab")
   await input.fill(cutoff)
-  await panel.locator(".search-chips .chip").waitFor()
+  await panel.locator(".search-chips .chip").nth(1).waitFor()
   await panel.locator('.hit[aria-disabled="false"]').first().waitFor()
   const mentions = await snapshot()
   await input.press("Tab")
