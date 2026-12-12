@@ -5,7 +5,7 @@ import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 
 import { textSizes } from "../src/core/presentation/layout.ts"
-import { openPage } from "./browser.mjs"
+import { openPage, openSettings } from "./browser.mjs"
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -27,6 +27,39 @@ const rooms = {
   buffers: ["maple", "spruce"].map((name, i) => ({
     ...snapshot.buffers[0], id: i + 3, name, newest: i ? 103 : 0, readUpTo: i ? 103 : 0, unread: 0,
   })),
+}
+
+const choices = {
+  ...snapshot,
+  preferences: { revision: 1, neverPreview: ["example.org"] },
+  buffers: [
+    { ...snapshot.buffers[0], previews: "on" },
+    { ...rooms.buffers[1], previews: "off" },
+    { ...rooms.buffers[1], id: 5, name: "elm", previews: "on", closed: true },
+    { ...rooms.buffers[1], id: 6, name: "North", kind: "server", previews: "on" },
+  ],
+}
+
+const resets = []
+function checkResets() {
+  assert.deepEqual(resets.splice(0).sort(), ["/api/buffers/3/previews", "/api/buffers/4/previews", "/api/preferences"])
+}
+
+async function resetPreview(req, res, path) {
+  let body = ""
+  for await (const part of req) body += part
+  resets.push(path)
+  if (path === "/api/preferences") {
+    assert.equal(req.method, "PATCH")
+    assert.deepEqual(JSON.parse(body), { neverPreview: [] })
+    res.end(JSON.stringify({ revision: 2, neverPreview: [] }))
+  } else {
+    assert.equal(req.method, "PUT")
+    assert.deepEqual(JSON.parse(body), { previews: "" })
+    const buffer = choices.buffers.find(({ id }) => path === `/api/buffers/${id}/previews`)
+    assert(buffer)
+    res.end(JSON.stringify({ ...buffer, previews: undefined }))
+  }
 }
 
 function failingHistory() {
@@ -100,6 +133,9 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
+    case "/api/preferences":
+    case "/api/buffers/3/previews":
+    case "/api/buffers/4/previews": return resetPreview(req, res, path)
     case "/api/buffers/3/muted":
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
@@ -351,6 +387,51 @@ async function dropped(url) {
   }
 }
 
+async function previewChoices(url) {
+  const { browser, page } = await openHistory(url, ".room:has-text('maple')")
+  try {
+    const panel = await openSettings(page, "chat")
+    const groups = panel.locator(".preview-exceptions")
+    const expected = await groups.evaluateAll((sections) => sections.map((section) => {
+      const title = section.querySelector("h4")
+      const above = section.previousElementSibling.getBoundingClientRect().bottom
+      return {
+        title: title.textContent, gap: title.getBoundingClientRect().top - above,
+        entries: [...section.querySelectorAll("li")].map((chip) => {
+          const name = chip.querySelector("span")
+          const remove = chip.querySelector("button")
+          const icon = chip.querySelector(":scope > svg")
+          return {
+            name: name.textContent, network: name.getAttribute("title"), description: chip.querySelector(".sr-only")?.textContent,
+            choice: icon ? (icon.classList.contains("lucide-eye-off") ? "off" : "on") : null,
+            icon: icon?.getBoundingClientRect().width, height: chip.getBoundingClientRect().height,
+            size: parseFloat(getComputedStyle(name).fontSize), remove: remove.getAttribute("aria-label"),
+            help: remove.title, button: remove.getBoundingClientRect().width,
+          }
+        }),
+      }
+    }))
+    assert.deepEqual(expected.map((g) => g.entries.map((e) => [e.name, e.choice])), [[["example.org", null]], [["maple", "on"], ["spruce", "off"]]])
+    for (const { entries } of expected) {
+      for (const { remove } of entries) {
+        const button = panel.getByRole("button", { name: remove, exact: true })
+        const saved = page.waitForResponse((reply) => {
+          const path = new URL(reply.url()).pathname
+          return path === "/api/preferences" || path.endsWith("/previews")
+        })
+        await button.click()
+        assert((await saved).ok())
+        await button.waitFor({ state: "detached" })
+      }
+    }
+    assert.equal(await groups.count(), 0)
+    checkResets()
+    return expected
+  } finally {
+    await browser.close()
+  }
+}
+
 async function sessionNotice(url) {
   const { browser, page } = await openHistory(url, ".row .body")
   try {
@@ -392,6 +473,8 @@ await once(server, "listening")
 try {
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
   await run("connection_warning", dropped, [snapshot, null, snapshot])
+  await run("preview_exceptions", previewChoices, [choices])
+  checkResets()
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
   failure = failingHistory()

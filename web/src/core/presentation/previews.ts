@@ -1,4 +1,4 @@
-import type { Buffer, LinkPreview, Preferences, PreviewChoice } from "@/protocol"
+import type { Buffer, BufferId, LinkPreview, NetworkStatus, Preferences, PreviewChoice } from "@/protocol"
 
 type Chat = Pick<Buffer, "kind" | "name" | "previews">
 type Wanted = Pick<Preferences, "linkPreviews">
@@ -64,8 +64,39 @@ export function shapeOf(preview: LinkPreview): Shape {
   return { look: "thumb", width: 72, height: 72 }
 }
 
-export function previewException(buffer: Buffer) {
-  return buffer.previews !== undefined && buffer.kind !== "server" && !buffer.closed
+type Exception = {
+  readonly name: string
+  readonly remove: string
+  readonly target:
+    | { readonly kind: "site" }
+    | { readonly kind: "chat"; readonly buffer: BufferId; readonly icon: "show" | "hide"; readonly network: string; readonly description: string }
+}
+
+export function previewExceptions(sites: readonly string[], buffers: readonly Buffer[], networks: readonly NetworkStatus[]) {
+  const groups: { title: string; help: string; items: Exception[] }[] = []
+  if (sites.length > 0) {
+    groups.push({
+      title: "Sites that stay plain",
+      help: "Preview again",
+      items: sites.map((name) => ({ name, remove: `Preview ${name} again`, target: { kind: "site" } })),
+    })
+  }
+  const chats: Exception[] = []
+  for (const buffer of buffers) {
+    if (buffer.previews === undefined || buffer.kind === "server" || buffer.closed) continue
+    const shown = buffer.previews === "on"
+    chats.push({
+      name: buffer.name,
+      remove: `Let ${buffer.name} follow this setting`,
+      target: {
+        kind: "chat", buffer: buffer.id, icon: shown ? "show" : "hide",
+        network: networks.find((network) => network.id === buffer.network)?.name ?? "",
+        description: shown ? ", previews shown" : ", plain links",
+      },
+    })
+  }
+  if (chats.length > 0) groups.push({ title: "Chats with their own choice", help: "Follow this setting", items: chats })
+  return groups
 }
 
 export function hiddenSite(preferences: Preferences, preview: LinkPreview) {

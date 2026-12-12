@@ -1,7 +1,9 @@
 use super::*;
+mod chips;
 mod notifications;
 mod profile;
 use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
+use chips::*;
 use layout::{SIZES, Section, TEXT_LABELS};
 pub use profile::AccountForm;
 
@@ -185,30 +187,6 @@ impl Window {
         match section {
             Section::Chat => {
                 body = self.preference_controls(body, section, panel);
-                for c in self.chat.channels.iter().filter(|c| c.preview_exception) {
-                    let id = c.id;
-                    body = body.child(group().child(hint(&c.name)).child(spacer()).child(
-                        action(&format!("default-preview-{id}"), "Follow this setting").on_press(
-                            move |s: &mut Window| {
-                                s.fetch(Call::Previews(id, String::new()), Self::preferences)
-                            },
-                        ),
-                    ));
-                }
-                let sites = items(&self.chat.preferences["neverPreview"]);
-                if !sites.is_empty() {
-                    body = body.child(heading("Sites that stay plain"));
-                }
-                for site in sites.iter().filter_map(Value::as_str) {
-                    let host = site.to_owned();
-                    body = body.child(group().child(hint(site)).child(spacer()).child(
-                        action(&format!("restore-{site}"), "Preview again").on_press(
-                            move |s: &mut Window| {
-                                s.fetch(s.chat.preview_site(&host, false), Self::preferences)
-                            },
-                        ),
-                    ));
-                }
             }
             Section::Interface => {
                 let mut sizes = options(0, &panel.text_setting.title, rem);
@@ -377,6 +355,10 @@ impl Window {
             let mut group = setting(index, &control.title, &control.hint, rem).child(buttons);
             if control.key == "statusMessages" {
                 group = group.child(example(panel, rem));
+            } else if control.key == "linkPreviews" {
+                for exceptions in &panel.exceptions {
+                    group = group.child(preview_exceptions(exceptions, rem));
+                }
             }
             body = body.child(group);
         }

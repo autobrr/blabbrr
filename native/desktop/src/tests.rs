@@ -4131,3 +4131,85 @@ fn session_notice() {
     assert!(rt.state.chat.session_notice.is_none());
     assert_eq!(rt.state.draft.text, "still writing");
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies site and chat choices and the browser measurements"]
+fn preview_exceptions() {
+    let web: Vec<Value> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| {
+        s.chat.channels.iter().any(|c| c.name == "maple")
+    });
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Chat");
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let group = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("setting-1"))
+        .expect("link preview setting");
+    let active = || {
+        elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&group.path))
+    };
+    let regions: Vec<_> = active().filter(|e| e.role == "region").collect();
+    assert_eq!(regions.len(), web.len(), "preview exception groups");
+    let mut above = active()
+        .find(|e| e.key.as_deref() == Some("linkPreviews-true"))
+        .unwrap()
+        .rect;
+    let mut actions = vec![];
+    for (section, expected) in regions.into_iter().zip(&web) {
+        assert_eq!(section.label.as_deref(), expected["title"].as_str());
+        let contents = || active().filter(|e| e.path.starts_with(&section.path));
+        let title = contents().find(|e| e.text == section.label).unwrap().rect;
+        let gap = title[1] - above[1] - above[3];
+        assert!(
+            (gap - expected["gap"].as_f64().unwrap() as f32).abs() <= 1.,
+            "heading gap {gap} above {:?}",
+            section.label
+        );
+        let chips: Vec<_> = contents().filter(|e| e.role == "listitem").collect();
+        let entries = items(&expected["entries"]);
+        assert_eq!(chips.len(), entries.len());
+        for (chip, entry) in chips.into_iter().zip(entries) {
+            let children = || active().filter(|e| e.path.starts_with(&chip.path));
+            let name = children()
+                .find(|e| e.text.as_deref() == entry["name"].as_str())
+                .unwrap();
+            assert_eq!(name.help.as_deref(), entry["network"].as_str());
+            assert_eq!(
+                name.text_style.as_ref().unwrap().size,
+                entry["size"].as_f64().unwrap() as f32
+            );
+            assert_eq!(chip.rect[3], entry["height"].as_f64().unwrap() as f32);
+            let button = children().find(|e| e.role == "button").unwrap();
+            assert_eq!(button.label.as_deref(), entry["remove"].as_str());
+            assert_eq!(button.help.as_deref(), entry["help"].as_str());
+            assert!(button.focusable && !button.disabled);
+            assert_eq!(button.rect[2], entry["button"].as_f64().unwrap() as f32);
+            if let Some(description) = entry["description"].as_str() {
+                let label = format!("{}{description}", entry["name"].as_str().unwrap());
+                assert_eq!(chip.label.as_deref(), Some(label.as_str()));
+                let icon = children().find(|e| {
+                    e.rect[0] < name.rect[0] && e.rect[2] == entry["icon"].as_f64().unwrap() as f32
+                });
+                assert!(icon.is_some(), "missing choice icon for {label}");
+            }
+            actions.push(button.key.clone().unwrap());
+            above = chip.rect;
+        }
+    }
+    for key in actions {
+        edit_click(&mut rt, &key);
+        settled(&mut rt);
+        wait_until(&mut rt, |rt| rt.find(&key).is_none());
+    }
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "region")
+    );
+}

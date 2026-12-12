@@ -62,7 +62,7 @@ import {
   delivery,
   replyBar,
   mentionAt,
-  previewException,
+  previewExceptions,
   previewsShown,
   activeMention,
   mentionPanel,
@@ -393,7 +393,7 @@ export function drain() {
       preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
     channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
-      ...b, badge: roomBadge(b), previewException: previewException(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
+      ...b, badge: roomBadge(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
     })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
@@ -492,7 +492,8 @@ function answer(request: QueryInput) {
     const alerts = panel.shown === "notifications"
       ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: deviceAlert(request.notifications, request.requesting) }
       : null
-    return { ...panel, menu, textSetting, account, alerts, example, problem: state.preferencesProblem }
+    const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
+    return { ...panel, menu, textSetting, account, alerts, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {

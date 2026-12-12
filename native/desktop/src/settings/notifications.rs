@@ -173,24 +173,10 @@ impl Window {
 }
 
 fn word_chips(alerts: &AlertsPanel, rem: f32) -> El {
-    let mut chips = row()
-        .key("ping-list")
-        .role("list")
-        .label(&alerts.labels.list)
-        .w_full()
-        .flex_wrap()
-        .gap(0.375 * rem);
-    let chip = || {
-        row()
-            .max_w_frac(1.)
-            .role("listitem")
-            .center_y()
-            .h(2. * rem)
-            .radius(rem)
-    };
+    let mut chips = chip_list(&alerts.labels.list, rem).key("ping-list");
     for (i, nick) in alerts.nicks.iter().enumerate() {
         chips = chips.child(
-            chip()
+            chip(rem)
                 .key(format!("ping-nick-{i}"))
                 .pl(0.625 * rem)
                 .pr(0.75 * rem)
@@ -208,29 +194,15 @@ fn word_chips(alerts: &AlertsPanel, rem: f32) -> El {
     }
     for (i, entry) in alerts.words.iter().enumerate() {
         let word = entry.word.clone();
-        let remove = row()
+        let remove = remove_button(&entry.remove, rem)
             .key(format!("ping-remove-{i}"))
-            .role("button")
-            .label(&entry.remove)
-            .focusable(true)
             .disabled(!alerts.ready)
-            .cursor(Cursor::Pointer)
-            .size(1.5 * rem, 1.5 * rem)
-            .center()
-            .radius(rem)
-            .hover(hover())
-            .child(rune::icon(&chrome::CLOSE, 14.).color(dim()))
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 s.edit_pings(PingAction::Remove(&word), tx);
             });
         chips = chips.child(
-            chip()
+            removable_chip(rem)
                 .key(format!("ping-word-{i}"))
-                .min_w(0.)
-                .pl(0.75 * rem)
-                .pr(0.25 * rem)
-                .gap(0.125 * rem)
-                .fill(foreground().alpha(0.08))
                 .child(
                     label(&entry.word, 0.875 * rem, 600., foreground())
                         .key(format!("ping-text-{i}"))

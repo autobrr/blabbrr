@@ -1,10 +1,9 @@
-import { Eye, EyeOff, X } from "lucide-react"
+import { X } from "lucide-react"
 import { useId } from "react"
 
-import { previewException } from "@/core/presentation"
-import type { Buffer } from "@/protocol"
+import { previewExceptions } from "@/core/presentation"
 
-import { useSession, useSessionState } from "../kit"
+import { roomIcons, useSession, useSessionState } from "../kit"
 import { withoutSite } from "../previews"
 
 export function PreviewExceptions() {
@@ -12,49 +11,34 @@ export function PreviewExceptions() {
   const sites = useSessionState((state) => state.preferences.neverPreview)
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
-  const chosen = buffers.filter(previewException)
-  const sitesId = useId()
-  const chatsId = useId()
-  const placeOf = (buffer: Buffer) => networks.find((network) => network.id === buffer.network)?.name ?? ""
-  return (
-    <>
-      {sites.length > 0 && (
-        <section className="preview-exceptions" aria-labelledby={sitesId}>
-          <h4 id={sitesId}>Sites that stay plain</h4>
-          <ul className="word-chips">
-            {sites.map((site) => (
-              <li key={site} className="word-chip">
-                <span>{site}</span>
-                <button
-                  type="button"
-                  aria-label={`Preview ${site} again`}
-                  title="Preview again"
-                  onClick={() => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, site) })}
-                >
-                  <X size={14} aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {chosen.length > 0 && (
-        <section className="preview-exceptions" aria-labelledby={chatsId}>
-          <h4 id={chatsId}>Chats with their own choice</h4>
-          <ul className="word-chips">
-            {chosen.map((buffer) => (
-              <li key={buffer.id} className="word-chip" data-choice={buffer.previews}>
-                {buffer.previews === "on" ? <Eye size={13} aria-hidden /> : <EyeOff size={13} aria-hidden />}
-                <span title={placeOf(buffer)}>{buffer.name}</span>
-                <span className="sr-only">{buffer.previews === "on" ? ", previews shown" : ", plain links"}</span>
-                <button type="button" aria-label={`Let ${buffer.name} follow this setting`} title="Follow this setting" onClick={() => session.choosePreviews(buffer.id, undefined)}>
-                  <X size={14} aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </>
-  )
+  const id = useId()
+  return previewExceptions(sites, buffers, networks).map(({ title, help, items }, i) => (
+    <section key={title} className="preview-exceptions" aria-labelledby={`${id}-${i}`}>
+      <h4 id={`${id}-${i}`}>{title}</h4>
+      <ul className="word-chips">
+        {items.map(({ name, remove, target }) => {
+          const chat = target.kind === "chat" ? target : null
+          const Icon = chat && roomIcons[chat.icon]
+          return (
+            <li key={chat?.buffer ?? name} className="word-chip" data-choice={chat?.icon}>
+              {Icon && <Icon size={13} aria-hidden />}
+              <span title={chat?.network}>{name}</span>
+              {chat && <span className="sr-only">{chat.description}</span>}
+              <button
+                type="button"
+                aria-label={remove}
+                title={help}
+                onClick={() => {
+                  if (chat) session.choosePreviews(chat.buffer, undefined)
+                  else session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, name) })
+                }}
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  ))
 }

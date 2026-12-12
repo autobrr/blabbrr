@@ -638,7 +638,35 @@ pub enum PingAction<'a> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PreviewExceptions {
+    pub title: String,
+    pub help: String,
+    pub items: Vec<PreviewException>,
+}
+
+#[derive(Deserialize)]
+pub struct PreviewException {
+    pub name: String,
+    pub remove: String,
+    pub target: PreviewTarget,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PreviewTarget {
+    Site,
+    Chat {
+        buffer: u64,
+        icon: RoomCommand,
+        network: String,
+        description: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SettingsPanel {
+    pub exceptions: Vec<PreviewExceptions>,
     pub alerts: Option<AlertsPanel>,
     pub account: Option<AccountPanel>,
     pub view: SettingsView,

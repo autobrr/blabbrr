@@ -11,10 +11,10 @@ pub use presentation::{
     ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
     NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite,
     NetworkSection, Palette, PaletteGlyph, PasswordCheck, PasswordField, People, PingAction,
-    PingHit, PreviewCommand, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon,
-    SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput,
-    SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow,
-    ThemeMode, TrackerPicker, Unavailable,
+    PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
+    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
+    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
+    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
 };
 mod transport;
 
@@ -81,7 +81,6 @@ pub struct Channel {
     pub closed: bool,
     pub previews: String,
     pub previews_shown: bool,
-    pub preview_exception: bool,
     pub behind: bool,
     pub badge: Option<Badge>,
     pub waiting: bool,
