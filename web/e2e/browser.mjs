@@ -79,6 +79,18 @@ export async function activeWorker(page) {
   })
 }
 
+export async function savePreference(page, key, value, interact) {
+  const [saved] = await Promise.all([
+    page.waitForResponse((response) => {
+      const request = response.request()
+      return request.method() === "PATCH" && response.url().endsWith("/api/preferences") && request.postDataJSON()[key] === value
+    }),
+    interact(),
+  ])
+  assert(saved.ok(), `Saving ${key} answered ${saved.status()}`)
+  assert.equal((await saved.json())[key], value)
+}
+
 export async function withMessageActions(row, interact) {
   const page = row.page()
   const moved = row.and(page.locator(".row:not(:hover)"))

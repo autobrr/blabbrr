@@ -1,4 +1,4 @@
-import { baseUrl, openPage, writeHeaders } from "./browser.mjs"
+import { baseUrl, dismissPanel, openPage, savePreference, writeHeaders } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -44,11 +44,12 @@ await page.keyboard.press("Control+k")
 await page.keyboard.type("network icons")
 await page.getByRole("option", { name: "Show or hide network icons" }).click()
 const panel = page.locator("[data-panel='settings']")
-await panel.getByRole("radio", { name: "Names only" }).click()
-now = await row()
-check(now.mark === null && now.nameLeft === now.roomLeft, "names only takes the tiles away at once, and the names line up with the channels again", JSON.stringify(now))
-await page.keyboard.press("Escape")
-await panel.waitFor({ state: "detached" })
+await savePreference(page, "networkIcons", false, async () => {
+  await panel.getByRole("radio", { name: "Names only" }).click()
+  now = await row()
+  check(now.mark === null && now.nameLeft === now.roomLeft, "names only takes the tiles away at once, and the names line up with the channels again", JSON.stringify(now))
+  await dismissPanel(page, "settings")
+})
 await page.reload()
 await page.waitForSelector(".sidebar .network-row")
 check((await row()).mark === null, "names only is still the choice after a reload")
@@ -56,6 +57,7 @@ check((await row()).mark === null, "names only is still the choice after a reloa
 const phone = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
 await phone.page.getByRole("button", { name: "Show networks and channels" }).tap()
 await phone.page.waitForFunction(() => document.querySelector(".panes")?.dataset.shown === "start")
+await phone.page.locator(".sidebar .network-row").first().waitFor()
 check((await phone.page.locator(".sidebar .network-mark").count()) === 0, "another device follows the choice")
 await phone.browser.close()
 

@@ -1,4 +1,4 @@
-import { dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings, savePreference } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -29,7 +29,7 @@ await page.reload()
 await page.waitForSelector(".row[data-row]")
 await page.click(".room:has-text('#lounge')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
-await until(page, () => document.querySelectorAll(".timeline .status-fold").length > 0)
+await page.locator(".timeline .status-fold").first().waitFor({ state: "attached" })
 
 const foot = await page.locator(".sidebar-foot").evaluate((element) => [...element.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim()))
 check(
@@ -41,7 +41,7 @@ check(
 const second = await openPage()
 await second.page.click(".room:has-text('#lounge')")
 await second.page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
-await until(second.page, () => document.querySelectorAll(".timeline .status-fold").length > 0)
+await second.page.locator(".timeline .status-fold").first().waitFor({ state: "attached" })
 
 await page.keyboard.press("Control+Comma")
 const panel = page.locator("[data-panel='settings']")
@@ -85,20 +85,23 @@ if (shots !== null) {
   await page.screenshot({ path: `${shots}/settings-chat.png` })
 }
 
-await panel.getByRole("radio", { name: "Show each" }).click()
-const each = await example()
-check(each.status === 4 && each.folds === 0, "Show each gives every join and leave its own line in the example", JSON.stringify(each))
-check(
-  await until(page, (count) => document.querySelectorAll(".timeline .status-fold").length === 0 && document.querySelectorAll(".timeline [data-row^='s']").length > count, before.rows),
-  "the chat shows each join and leave on its own line",
-  JSON.stringify({ before, now: await statusRows(page) }),
-)
-
-await dismissPanel(page, "settings")
+await savePreference(page, "statusMessages", "each", async () => {
+  await panel.getByRole("radio", { name: "Show each" }).click()
+  const each = await example()
+  check(each.status === 4 && each.folds === 0, "Show each gives every join and leave its own line in the example", JSON.stringify(each))
+  check(
+    await until(page, (count) => document.querySelectorAll(".timeline .status-fold").length === 0 && document.querySelectorAll(".timeline [data-row^='s']").length > count, before.rows),
+    "the chat shows each join and leave on its own line",
+    JSON.stringify({ before, now: await statusRows(page) }),
+  )
+  await dismissPanel(page, "settings")
+})
 await page.reload()
-await page.waitForSelector(".row[data-row]")
-await until(page, () => document.querySelectorAll(".timeline [data-row^='s']").length > 0)
-check((await statusRows(page)).folds === 0, "the choice is still there after a reload", JSON.stringify(await statusRows(page)))
+await page.click(".room:has-text('#lounge')")
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
+await page.locator(".timeline [data-row^='s']").first().waitFor({ state: "attached" })
+const restored = await statusRows(page)
+check(restored.rows > 0 && restored.folds === 0, "the choice is still there after a reload", JSON.stringify(restored))
 
 await openSettings(page, "notifications")
 const headings = await panel.locator(".settings-section h3").allTextContents()

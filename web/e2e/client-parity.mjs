@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, measureControls, openPage, openSettings, renderedFonts, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -53,15 +53,24 @@ async function measureMessageActions() {
   await field.press("Enter")
   const mine = page.locator("article.row[data-row^='m'][data-self]", { hasText: "Checking message actions" }).last()
   await mine.locator("button.reply-context").waitFor({ timeout: 5000 })
+  const focusActions = async () => {
+    await page.keyboard.press("Tab")
+    await mine.locator("button.reply-context").focus()
+    await mine.locator("button.reply-context:focus-visible").waitFor()
+  }
   const views = []
   for (const width of [1280, 720, 390]) {
     await page.setViewportSize({ width, height: 800 })
     await page.locator((width >= 1280 ? ".app[data-wide][data-people]" : ".panes") + " .composer").waitFor()
+    await field.focus()
     await withMessageActions(mine, (row) => row.locator("button.copy").hover())
+    await focusActions()
+    await field.hover()
     views.push(await mine.evaluate((row) => {
       const origin = row.getBoundingClientRect()
       const box = (node) => {
         const { x, y, width, height } = node.getBoundingClientRect()
+        if (!width || !height) throw new Error("Missing message bounds for " + node.className)
         return [x - origin.x, y - origin.y, width, height]
       }
       const reply = row.querySelector(".reply-context")
@@ -82,8 +91,7 @@ async function measureMessageActions() {
   await page.locator(".app[data-wide][data-people] .composer").waitFor()
   const copy = mine.locator("button.copy")
   const clickCopy = async () => {
-    await page.keyboard.press("Tab")
-    await mine.locator("button.reply-context").focus()
+    await focusActions()
     await copy.click()
   }
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
@@ -1025,17 +1033,12 @@ async function measureJump(panel) {
 
 async function measureNetworkGroups() {
   const sidebar = page.locator("nav.sidebar")
-  const option = async (name) => {
+  const option = async (name, value) => {
     await page.keyboard.press("Control+,")
     const panel = page.locator('[data-panel="settings"]')
     await panel.locator('.settings-nav button[data-section="interface"]').click()
-    const [saved] = await Promise.all([
-      page.waitForResponse((res) => res.url().endsWith("/api/preferences") && res.request().method() === "PATCH"),
-      panel.getByRole("radio", { name }).click(),
-    ])
-    assert(saved.ok())
-    await page.keyboard.press("Escape")
-    await panel.waitFor({ state: "hidden" })
+    await savePreference(page, "networkClick", value, () => panel.getByRole("radio", { name }).click())
+    await dismissPanel(page, "settings")
   }
   const fold = sidebar.locator(".network-fold")
   const name = sidebar.locator(".network-head")
@@ -1051,10 +1054,10 @@ async function measureNetworkGroups() {
     return states
   }
   const separate = await toggle(fold)
-  await option("Collapses its channels")
+  await option("Collapses its channels", "fold")
   await fold.waitFor({ state: "detached" })
   const combined = await toggle(name)
-  await option("Opens server messages")
+  await option("Opens server messages", "messages")
   await fold.waitFor()
   const networkMenu = sidebar.getByRole("button", { name: "Simnet options" })
   await networkMenu.click()
