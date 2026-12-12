@@ -6,6 +6,8 @@ import {
   networkOrder,
   networkRemoved,
   networkStatus,
+  notification,
+  type ChatNotification,
   preferences,
   readState,
   resetNotice,
@@ -42,6 +44,7 @@ export type StreamEvent =
 export type StreamStatus = "connecting" | "live" | "reconnecting"
 
 export type StreamHandlers = {
+  onNotification?: (note: ChatNotification) => void
   onEvent(event: StreamEvent): void
   onStatus(status: StreamStatus): void
 }
@@ -96,7 +99,12 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
       return
     }
     const resumed = lastSeen !== null
-    const opened = platform.open(resumed ? `/api/events?after=${lastSeen}` : "/api/events")
+    const params = new URLSearchParams()
+    if (lastSeen !== null) params.set("after", String(lastSeen))
+    const notify = handlers.onNotification
+    if (notify) params.set("notifications", "1")
+    const query = params.toString()
+    const opened = platform.open(query ? `/api/events?${query}` : "/api/events")
     source = opened
     armSilenceTimer()
 
@@ -108,6 +116,7 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
         handlers.onEvent({ type: "snapshot", snapshot: value, resumed })
       }),
     )
+    if (notify) opened.addEventListener("notification", (raw) => read(notification, raw, notify))
     opened.addEventListener("message", (raw) =>
       read(message, raw, (value) => {
         lastSeen = Math.max(lastSeen ?? 0, value.id)

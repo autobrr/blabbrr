@@ -41,7 +41,7 @@ import {
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { MemberList, Message, Preset, QuoteMode } from "@/protocol"
+import type { ChatNotification, MemberList, Preset, QuoteMode } from "@/protocol"
 
 import type { DialogMethod } from "./calls"
 import { moderation, people as groupPeople } from "./members"
@@ -57,10 +57,9 @@ declare function newTag(): string
 let next = 0
 const timers = new Map<number, { due: number; run: () => void }>()
 const effects: unknown[] = []
-const incoming: Message[] = []
+const notifications: ChatNotification[] = []
 let streamId = 0
 const listeners = new Map<string, (event: StreamFrame) => void>()
-let head = 0
 const commands = new Map<number, string>()
 let completed: { room: number; text: string } | undefined
 let problem: string | undefined
@@ -73,7 +72,7 @@ const takeTarget = targetMemory()
 
 class Query {
   private pairs: [string, string][]
-  constructor(init: Record<string, string> | [string, string][]) {
+  constructor(init: Record<string, string> | [string, string][] = []) {
     this.pairs = Array.isArray(init) ? init : Object.entries(init)
   }
   set(key: string, value: string) {
@@ -191,17 +190,7 @@ export function input(raw: string) {
     case "start": {
       session = createSession({
         api, newTag, preferred: event.preferred,
-        openStream: (handlers) => openStream({
-          ...handlers,
-          onEvent(value) {
-            if (value.type === "snapshot") head = Math.max(head, value.snapshot.head)
-            if (value.type === "message" && value.message.id > head) {
-              head = value.message.id
-              incoming.push(value.message)
-            }
-            handlers.onEvent(value)
-          },
-        }, stream),
+        openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
       session.attend(false)
       if (event.restore) session.start()
@@ -295,7 +284,7 @@ export function drain() {
   }
   const result = JSON.stringify({
     rosterChanged, completed, running: active !== null && commands.has(active),
-    effects: effects.splice(0), incoming: incoming.splice(0),
+    effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     notice: problem ?? state.preferencesProblem ?? (state.notice !== previous?.notice ? state.notice : undefined),
     rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,

@@ -8,6 +8,9 @@ export const statusModes = ["grouped", "each", "hidden"] as const
 
 const id = z.number().int().nonnegative()
 
+export const notification = z.object({ title: z.string(), body: z.string(), buffer: id, message: id })
+export type ChatNotification = z.infer<typeof notification>
+
 const reply = z.object({
   to: id,
   nick: z.string(),

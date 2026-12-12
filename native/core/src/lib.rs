@@ -202,7 +202,7 @@ struct Update {
     running: bool,
     completed: Option<Command>,
     effects: Vec<Effect>,
-    incoming: Vec<Message>,
+    notifications: Vec<Notification>,
     delay: Option<u64>,
     notice: Option<String>,
     networks: Option<Vec<Network>>,
@@ -219,9 +219,17 @@ pub struct Command {
     pub room: u64,
     pub text: String,
 }
+#[derive(Deserialize)]
+pub struct Notification {
+    pub title: String,
+    pub body: String,
+    pub buffer: u64,
+    pub message: u64,
+}
+
 pub struct Changes {
     pub completed: Option<Command>,
-    pub incoming: Vec<Message>,
+    pub notifications: Vec<Notification>,
     pub media: bool,
     pub preferences: bool,
 }
@@ -449,7 +457,7 @@ impl Chat {
         }
         Some(Changes {
             completed: update.completed,
-            incoming: update.incoming,
+            notifications: update.notifications,
             media,
             preferences,
         })

@@ -116,8 +116,8 @@ impl Window {
                 self.drafts.remove(&cmd.room);
             }
         }
-        for m in change.incoming {
-            self.notify(&m);
+        for note in change.notifications {
+            self.notify(note);
         }
         if change.preferences {
             self.invalidate_cards()

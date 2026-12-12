@@ -70,12 +70,13 @@ type Note struct {
 }
 
 type Notifier struct {
-	store   Store
-	buffers Buffers
-	log     zerolog.Logger
-	keys    domain.PushKeys
-	options Options
-	queue   chan domain.Message
+	listeners sync.Map
+	store     Store
+	buffers   Buffers
+	log       zerolog.Logger
+	keys      domain.PushKeys
+	options   Options
+	queue     chan domain.Message
 }
 
 type held struct {
@@ -112,6 +113,23 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		options: options,
 		queue:   make(chan domain.Message, queueSize),
 	}, nil
+}
+
+func (n *Notifier) Listen() (<-chan Note, func()) {
+	stream := make(chan Note, queueSize)
+	n.listeners.Store(stream, struct{}{})
+	return stream, func() { n.listeners.Delete(stream) }
+}
+
+func (n *Notifier) announce(note Note) {
+	n.listeners.Range(func(key, _ any) bool {
+		select {
+		case key.(chan Note) <- note:
+		default:
+			n.log.Warn().Msg("a desktop connection fell behind and missed a notification")
+		}
+		return true
+	})
 }
 
 func (n *Notifier) PublicKey() string {
@@ -237,15 +255,17 @@ func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
 		return
 	}
-	if buffer.Muted {
+	if buffer.Muted || buffer.Closed || buffer.ReadUpTo >= message.ID {
 		return
 	}
+	note := describe(message, buffer)
+	n.announce(note)
 	devices, err := n.store.PushDevices(ctx)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not load the devices to notify")
 		return
 	}
-	payload, err := json.Marshal(describe(message, buffer))
+	payload, err := json.Marshal(note)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not encode a notification")
 		return

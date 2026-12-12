@@ -34,7 +34,7 @@ impl Chat {
     fn response(&mut self, id: u64, payload: Value) {
         self.input(json!({"op":"response","id":id,"status":200,"payload":payload}));
     }
-    fn frame(&mut self, kind: &str, value: Value) {
+    fn frame(&mut self, kind: &str, value: Value) -> Changes {
         let id = self
             .effects
             .iter()
@@ -44,7 +44,8 @@ impl Chat {
                 _ => None,
             })
             .unwrap();
-        self.input(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}));
+        self.apply(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}))
+            .expect("accepted frame")
     }
     fn ids(&self) -> Vec<u64> {
         self.lines.iter().map(|m| m.id).collect()
@@ -196,7 +197,7 @@ fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
         });
         chat.input(json!({"op":"tick"}));
         assert!(chat.effects.iter().any(
-            |e| matches!(e,Effect::Stream{path,..} if path==&format!("/api/events?after={cursor}"))
+            |e| matches!(e,Effect::Stream{path,..} if path==&format!("/api/events?after={cursor}&notifications=1"))
         ));
         chat.frame("snapshot", snapshot(head));
         if head == 72 {
@@ -375,4 +376,33 @@ fn reordering_follows_the_visible_network_group() {
     chat.frame("preferences", json!({"revision":3,"gatherMuted":false}));
     assert_eq!(chat.sidebar.section(1).unwrap().down, Some(2));
     assert_eq!(chat.network_order(1, 3), Some(vec![2, 3, 1]));
+}
+
+#[test]
+fn notifications_come_from_the_server_instead_of_each_incoming_message() {
+    let mut chat = connected();
+    assert!(
+        chat.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Stream{path,..} if path=="/api/events?notifications=1"))
+    );
+    assert!(chat.frame("message", line(7)).notifications.is_empty());
+    assert!(chat.frame("message", line(8)).notifications.is_empty());
+    let update = chat.frame(
+        "notification",
+        json!({"title":"bitowl", "body":"Line 8","buffer":3,"message":8}),
+    );
+    let [note] = update.notifications.as_slice() else {
+        panic!("missing grouped notification")
+    };
+    assert_eq!(
+        (
+            note.buffer,
+            note.message,
+            note.title.as_str(),
+            note.body.as_str()
+        ),
+        (3, 8, "bitowl", "Line 8")
+    );
+    assert!(chat.frame("message", line(8)).notifications.is_empty());
 }

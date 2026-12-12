@@ -179,70 +179,34 @@ impl Window {
             );
         col().w_full().h_full().center().fill(bg()).child(body)
     }
-    pub fn notify(&self, m: &Message) {
-        if self.demo || cfg!(test) || self.settings["notifications"] != true || m.mine {
+    pub fn notify(&self, alert: blabbrr_core::Notification) {
+        if self.demo || cfg!(test) || self.settings["notifications"] != true {
             return;
         }
-        let Some(c) = self.chat.channels.iter().find(|c| c.id == m.buffer) else {
-            return;
-        };
-        if c.muted
-            || c.closed
-            || m.id <= c.read_up_to
-            || (!m.highlight && c.kind != "query")
-            || self
-                .chat
-                .networks
-                .iter()
-                .any(|n| n.id == c.network && n.muted)
+        let room = alert.buffer;
+        if !self
+            .chat
+            .channels
+            .iter()
+            .any(|c| c.id == room && !c.muted && !c.closed && c.read_up_to < alert.message)
         {
             return;
         }
         if self.focused
             && !self.away
-            && self.chat.active == Some(c.id)
+            && self.chat.active == Some(room)
             && self.screen == Screen::None
         {
             return;
         }
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        let (session, id, room) = (self.session, m.id, c.id);
-        let note = rune_notify::Notification::new(
-            format!("room-{room}"),
-            format!("{} · {}", m.nick, c.name),
-        )
-        .body(&m.text)
-        .info("session", session.to_string())
-        .info("room", room.to_string())
-        .info("id", id.to_string())
-        .sound(self.settings["silent"] != true);
+        let note = rune_notify::Notification::new(format!("room-{room}"), alert.title)
+            .body(&alert.body)
+            .info("session", self.session.to_string())
+            .info("room", room.to_string())
+            .info("id", alert.message.to_string())
+            .sound(self.settings["silent"] != true);
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(3));
-            handle.update(move |s, _| {
-                if s.session == session
-                    && s.settings["notifications"] == true
-                    && s.chat
-                        .channels
-                        .iter()
-                        .find(|c| c.id == room)
-                        .is_some_and(|c| {
-                            s.chat
-                                .networks
-                                .iter()
-                                .any(|n| n.id == c.network && !n.muted)
-                        })
-                    && s.chat
-                        .channels
-                        .iter()
-                        .any(|c| c.id == room && !c.muted && c.read_up_to < id)
-                {
-                    std::thread::spawn(move || {
-                        rune_notify::post(&note);
-                    });
-                }
-            });
+            rune_notify::post(&note);
         });
     }
 }
