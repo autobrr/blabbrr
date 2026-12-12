@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 
 import { checkNative } from "../../native/fixtures.mjs"
 import { dateFormats } from "../src/core/presentation/day.ts"
-import { textSizes } from "../src/core/presentation/layout.ts"
+import { layout, textSizes } from "../src/core/presentation/layout.ts"
 import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import { measureNotice } from "./notices.mjs"
 
@@ -74,11 +74,16 @@ async function saveSetting(req, res, path) {
   }
 }
 
-function replyHistory() {
+function replyHistory(fail = false) {
   const lines = Array.from({ length: rooms.head }, (_, i) => ({
     ...messages[0], id: i + 1, ts: today + i, text: "Line " + (i + 1),
   }))
   lines[3].reply = { to: 3, nick: "maple", snippet: "Line 3", certainty: "explicit" }
+  if (fail) {
+    for (const id of [22, 24]) {
+      lines[id - 1].reply = { to: id - 6, nick: "maple", snippet: "Line " + (id - 6), certainty: "explicit" }
+    }
+  }
   let release
   const ready = new Promise((resolve) => { release = resolve })
   return async (req, res) => {
@@ -89,7 +94,15 @@ function replyHistory() {
       return
     }
     const older = new URL(req.url, "http://127.0.0.1").searchParams.has("before")
-    if (older) await ready
+    if (older) {
+      server.emit("paging")
+      await ready
+      if (fail) {
+        fail = false
+        res.writeHead(503)
+        return res.end('{"error":"Unavailable"}')
+      }
+    }
     res.end(JSON.stringify({ head: rooms.head, messages: older ? lines.slice(0, 3) : lines.slice(3), hasOlder: !older, hasNewer: false }))
   }
 }
@@ -1170,6 +1183,32 @@ async function measure(url) {
   }
 }
 
+async function jumpWhilePaging(url) {
+  const pending = once(server, "paging", { signal: AbortSignal.timeout(15000) })
+  const { browser, page } = await openHistory(url, '.row[data-row="m103"]')
+  try {
+    const log = page.getByRole("log")
+    const offsets = []
+    for (const id of [22, 24]) {
+      await log.evaluate((node) => { node.scrollTop = -node.scrollHeight })
+      const row = page.locator('[data-row="m' + id + '"]')
+      if (id === 22) await pending
+      else {
+        await advance(url)
+        await page.locator(".edge[role=alert]").waitFor()
+      }
+      await row.locator(".reply-context").click()
+      const landed = page.locator('[data-flash][data-row="m' + (id - 6) + '"]')
+      const offset = await landed.evaluate((node) => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+      assert.ok(Math.abs(offset - (await log.boundingBox()).height * layout.targetOffsetRatio) <= 1)
+      offsets.push(offset)
+    }
+    return offsets
+  } finally {
+    await browser.close()
+  }
+}
+
 async function retries(url) {
   const { browser, page } = await openHistory(url, ".skeleton")
   try {
@@ -1430,7 +1469,8 @@ async function sessionNotice(url) {
   }
 }
 
-async function run(test, read, steps, lines = messages) {
+async function run(test, read, steps, lines = messages, history) {
+  failure = history?.()
   historyLines = lines
   const port = server.address().port
   stageStream = steps && controlledStream(steps)
@@ -1438,7 +1478,7 @@ async function run(test, read, steps, lines = messages) {
   const layout = await read("http://127.0.0.1:" + port)
   stageStream = steps && controlledStream(steps)
   settingsReads = 0
-  if (failure) failure = failingHistory()
+  failure = history?.()
   if (relay) relay = relayHistory()
   await checkNative("blabbrr-desktop", "tests::" + test, {
     BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
@@ -1492,8 +1532,8 @@ try {
   await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
-  failure = failingHistory()
-  await run("history_retries", retries)
+  await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
+  await run("history_retries", retries, undefined, messages, failingHistory)
   for (const anchor of ["history-before", "msg-4"]) {
     failure = replyHistory()
     await checkNative("blabbrr-desktop", "tests::paging_in_the_quoted_message_keeps_the_next_line_still", {

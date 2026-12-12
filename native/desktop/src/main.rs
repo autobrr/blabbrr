@@ -193,9 +193,7 @@ impl Window {
         tx.instant();
     }
     fn land(&mut self, tx: &mut Tx) {
-        if !self.chat.loading
-            && !self.chat.history.failed()
-            && let Some(id) = self.chat.target.take()
+        if let Some(id) = self.chat.target.take()
             && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
         {
             tx.scroll_key_to(

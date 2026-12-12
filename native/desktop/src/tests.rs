@@ -4501,6 +4501,41 @@ fn activity_with_history() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs holds and then rejects the earlier page"]
+fn jump_while_paging() {
+    let offsets: [f32; 2] = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 100);
+    for (id, expected) in [22, 24].into_iter().zip(offsets) {
+        rt.update(|_, tx| tx.scroll_key_to("history-before", 0.));
+        rt.frame(0.016);
+        rt.settle_all();
+        if id == 22 {
+            wait_for(&mut rt, |s| s.chat.loading);
+        } else {
+            advance_fixture();
+            wait_until(&mut rt, |rt| rt.find("retry-before").is_some());
+        }
+        click(&mut rt, &format!("reply-context-{id}"));
+        rt.settle_all();
+        rt.frame(0.016);
+        let key = format!("line-{}-false", id - 6);
+        let top = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_ref() == Some(&key))
+            .unwrap()
+            .rect[1];
+        let actual = top - rt.state.timeline_top;
+        assert!(
+            (actual - expected).abs() <= 2.,
+            "Reply {id} landed at {actual} instead of {expected}"
+        );
+        assert!(rt.find(&format!("mark-{}", id - 6)).is_some());
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs holds the message above a reply"]
 fn paging_in_the_quoted_message_keeps_the_next_line_still() {
     let mut rt = app().headless_runtime((1040., 760.), Env::new(true, 1.));
