@@ -29,6 +29,7 @@ mod pending;
 mod rooms;
 mod search;
 mod settings;
+mod stage;
 mod theme;
 mod topic;
 use blabbrr_core::{PendingReply, QuoteMode, layout};
@@ -541,41 +542,48 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .grow(1.0)
         .child(chrome::header(s, can_dock, wide).key("header"))
         .child(el().w_full().h(1.0).fill(edge()));
-    if s.chat.channel().is_some() {
-        let suggestions = s.suggestions();
-        let expanded = suggestions
-            .as_ref()
-            .is_some_and(|panel| !panel.options.is_empty());
-        let mut chat = col()
-            .grow(1.)
-            .min_h(0.)
-            .w_full()
-            .child(timeline(s, compact));
-        chat = s.timeline_jumps(chat);
-        if let Some(panel) = suggestions {
-            chat = chat.child(mentions::popup(
-                panel,
-                transcript,
-                cx.window_size().1,
-                s.rem(),
-            ));
-        }
-        main = main
-            .child(chat)
-            .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
-            .child(composer::view(s, transcript, expanded).key("compose-area"));
-    } else {
-        let info = match s.chat.link {
-            Link::Live => "Add a network to get started",
-            _ => "Connecting…",
-        };
-        main = main.child(col().key("no-conversation").grow(1.0).center().child(label(
-            info,
-            15.0,
-            500.0,
-            dim(),
-        )));
+    if let Some(banner) = &s.chat.banner {
+        main = main.child(stage::banner(banner, s.rem()));
     }
+    main = match &s.chat.stage {
+        blabbrr_core::Stage::Conversation => {
+            let suggestions = s.suggestions();
+            let expanded = suggestions
+                .as_ref()
+                .is_some_and(|panel| !panel.options.is_empty());
+            let mut chat = col()
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .child(timeline(s, compact));
+            chat = s.timeline_jumps(chat);
+            if let Some(panel) = suggestions {
+                chat = chat.child(mentions::popup(
+                    panel,
+                    transcript,
+                    cx.window_size().1,
+                    s.rem(),
+                ));
+            }
+            main.child(chat)
+                .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
+                .child(composer::view(s, transcript, expanded).key("compose-area"))
+        }
+        blabbrr_core::Stage::Welcome {
+            title,
+            description,
+            action,
+        } => main.child(stage::welcome(
+            title,
+            description,
+            action,
+            width,
+            transcript,
+            s.rem(),
+        )),
+        blabbrr_core::Stage::Waiting => main.child(stage::blank(true)),
+        blabbrr_core::Stage::Blank => main.child(stage::blank(false)),
+    };
     let mut root = row()
         .w_full()
         .h_full()

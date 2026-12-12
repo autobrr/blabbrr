@@ -1103,7 +1103,7 @@
   }
 
   .banner {
-    padding: 0.4rem var(--gutter);
+    padding: var(--banner-pad) var(--gutter);
     background: color-mix(in oklab, var(--destructive) 16%, var(--background));
     border-block-end: 1px solid color-mix(in oklab, var(--destructive) 40%, transparent);
     font-size: 0.875rem;
@@ -1114,8 +1114,8 @@
     display: grid;
     align-content: center;
     justify-items: start;
-    gap: 0.9rem;
-    max-inline-size: 34rem;
+    gap: var(--welcome-gap);
+    max-inline-size: var(--welcome-width);
     padding: 2rem var(--gutter);
     margin-inline: auto;
   }

@@ -156,6 +156,32 @@ function shown(built: Rig, target = 1): number[] {
 }
 
 describe("session", () => {
+  it("waits through one continuous outage, then clears the warning immediately on recovery", async () => {
+    const built = rig([])
+    built.session.start()
+    await built.flush()
+    const offline = () => built.session.getState().offline
+    built.link("connecting")
+    expect(offline()).toBe(false)
+    built.link("reconnecting")
+    built.link("reconnecting")
+    expect(built.timers.filter((timer) => !timer.cancelled).map((timer) => timer.delayMs)).toEqual([1500])
+    built.runTimers()
+    expect(offline()).toBe(true)
+    built.link("reconnecting")
+    expect(offline()).toBe(true)
+    built.link("live")
+    expect(offline()).toBe(false)
+    built.link("reconnecting")
+    built.link("live")
+    built.runTimers()
+    expect(offline()).toBe(false)
+    built.link("reconnecting")
+    built.session.stop()
+    built.runTimers()
+    expect(offline()).toBe(false)
+  })
+
   it("tells the page once about a burst of lines from the stream, and has them all in its state at once", async () => {
     const built = await started([message(1)])
     built.runTimers()

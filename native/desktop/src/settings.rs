@@ -610,7 +610,7 @@ pub(super) fn action_button(key: &str, value: &str, primary: bool, rem: f32, spa
     button
 }
 
-fn button_base(key: &str, value: &str, ink: Color, rem: f32, spacing: f32) -> El {
+pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32, spacing: f32) -> El {
     row()
         .key(key.to_owned())
         .role("button")

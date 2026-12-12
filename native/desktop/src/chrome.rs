@@ -52,7 +52,7 @@ pub fn badge(value: &blabbrr_core::Badge, rem: f32) -> El {
 }
 fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {
     let size = layout::ICONBUTTON * rem;
-    button(key, title, glyph).size(size, size)
+    button(key, title, glyph).size(size, size).press_on_return()
 }
 fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) -> El {
     let ink = sidebar_colors().dim;
@@ -111,7 +111,7 @@ pub fn sidebar(s: &Window) -> El {
             rem,
         ));
     }
-    let mut list = col()
+    col()
         .w(layout::SIDEBAR * rem - 1.)
         .h_full()
         .fill(sidebar_colors().bg)
@@ -143,38 +143,28 @@ pub fn sidebar(s: &Window) -> El {
                 )
                 .child(mentions),
         )
-        .child(s.sidebar_rooms());
-    if s.chat.link != Link::Live {
-        list = list.child(
-            hint(if s.chat.link == Link::Reconnecting {
-                "Reconnecting…"
-            } else {
-                "Connecting…"
-            })
-            .key("connection-status"),
+        .child(s.sidebar_rooms())
+        .child(
+            group()
+                .key("sidebar-tools")
+                .gap(0.25 * rem)
+                .child(
+                    tool(rem, "add-network", "Add a network", &PLUS, "")
+                        .py(layout::TOOLPAD * rem + 1.)
+                        .w(0.)
+                        .grow(1.)
+                        .border(1., sidebar_colors().border)
+                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
+                )
+                .child(
+                    icon_button(rem, "appearance", "Change the theme", &PALETTE)
+                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
+                )
+                .child(
+                    icon_button(rem, "settings", "Settings", &GEAR)
+                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Settings, tx)),
+                ),
         )
-    }
-    list.child(
-        group()
-            .key("sidebar-tools")
-            .gap(0.25 * rem)
-            .child(
-                tool(rem, "add-network", "Add a network", &PLUS, "")
-                    .py(layout::TOOLPAD * rem + 1.)
-                    .w(0.)
-                    .grow(1.)
-                    .border(1., sidebar_colors().border)
-                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
-            )
-            .child(
-                icon_button(rem, "appearance", "Change the theme", &PALETTE)
-                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
-            )
-            .child(
-                icon_button(rem, "settings", "Settings", &GEAR)
-                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Settings, tx)),
-            ),
-    )
 }
 
 pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
@@ -213,11 +203,20 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
             s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
             s.persist()
         }));
+    let sidebar = &s.chat.sidebar;
+    let title = col().grow(1.).min_w(0.).gap(1.).px(0.4 * rem);
+    let name = text(sidebar.place.clone())
+        .font(TextStyle::new(1.125 * rem, 750.).lh(1.35 * rem))
+        .color(foreground())
+        .truncate();
     let Some(c) = s.chat.channel() else {
-        return head.child(heading("blabbrr"));
+        return header_actions(
+            head.child(title.child(name.key("stage-title").role("heading"))),
+            rem,
+            mentions,
+        );
     };
     let room = c.id;
-    let sidebar = &s.chat.sidebar;
     let size = 0.75 * rem;
     let mut caption = label(&sidebar.caption, size, 400., dim())
         .key("caption")
@@ -248,18 +247,12 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
         );
     }
     head = head.child(
-        col()
-            .grow(1.)
-            .min_w(0.)
-            .gap(1.)
-            .px(0.4 * rem)
+        title
             .child(
-                label(&sidebar.place, 1.125 * rem, 750., foreground())
-                    .key("details")
+                name.key("details")
                     .label("Conversation details")
                     .role("button")
                     .cursor(Cursor::Pointer)
-                    .truncate()
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Room(room), tx)),
             )
             .child(subtitle),
@@ -282,6 +275,10 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
                 }),
         );
     }
+    header_actions(head, rem, mentions)
+}
+
+fn header_actions(head: El, rem: f32, mentions: u64) -> El {
     let mut pings =
         icon_button(rem, "pings", "Show mentions of you", &AT).on_press(Window::mentions);
     if mentions > 0 {

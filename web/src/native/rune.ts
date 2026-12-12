@@ -32,6 +32,8 @@ import {
   textSetting,
   statusExample,
   historyPanel,
+  stageBanner,
+  stageContent,
   timelineJumps,
   buildRows,
   type Docking,
@@ -397,6 +399,7 @@ export function drain() {
     target: landing, flash,
     view: state !== previous ? {
       auth: state.auth, active, link: state.link, synced: state.synced,
+      stage: stageContent(state), banner: stageBanner(state),
       roster: active === null ? "" : rosterVersion(rosters, active),
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],

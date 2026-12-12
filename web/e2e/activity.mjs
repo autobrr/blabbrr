@@ -59,9 +59,37 @@ function failingHistory() {
   }
 }
 
+function controlledStream(steps) {
+  let stream
+  let frame = 0
+  const send = () => {
+    const value = steps[frame]
+    if (value) stream?.write("event: snapshot\ndata: " + JSON.stringify(value) + "\n\n")
+  }
+  return (path, res) => {
+    if (path === "/api/events") {
+      stream = res
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.flushHeaders()
+      send()
+    } else {
+      frame++
+      assert(frame < steps.length)
+      if (steps[frame] === null) {
+        stream?.end()
+        stream = undefined
+      } else send()
+      res.writeHead(204)
+      res.end()
+    }
+  }
+}
+
+let stageStream
 let failure
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0]
+  if (stageStream && (path === "/api/events" || path === "/advance")) return stageStream(path, res)
   if (path === "/api/events") {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
     res.write("event: snapshot\ndata: " + JSON.stringify(failure ? rooms : snapshot) + "\n\n")
@@ -74,6 +102,10 @@ const server = createServer((req, res) => {
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages, hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
     case "/api/buffers/3/read": return res.end(JSON.stringify({ buffer: 3, readUpTo: head, unread: 0, mentions: 0 }))
+    case "/api/search": return res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: [], empty: true }))
+    case "/api/presets": return res.end(JSON.stringify({
+      source: "fixture", presets: [], custom: { id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true, fields: [], announce: [] },
+    }))
     case "/api/mention-words": return res.end('{"words":[]}')
     default: res.writeHead(404); res.end("{}")
   }
@@ -186,10 +218,9 @@ async function retries(url) {
       }
       return views
     }
-    const advance = async () => assert.equal((await fetch(url + "/advance", { method: "POST" })).status, 204)
     const loading = await capture()
     assert.equal(Object.keys(loading[0].boxes).length, 10)
-    await advance()
+    await advance(url)
     const retry = page.locator(".edge[role=alert] button")
     await retry.waitFor()
     const failed = await capture()
@@ -199,7 +230,7 @@ async function retries(url) {
     await page.locator(".room", { hasText: "spruce" }).first().click()
     await page.locator(".edge[data-tone=busy]").nth(1).waitFor()
     const paging = await capture()
-    await advance()
+    await advance(url)
     await retry.nth(1).waitFor()
     const errors = await capture()
     await retry.last().click()
@@ -213,9 +244,114 @@ async function retries(url) {
   }
 }
 
-async function run(test, read) {
+async function advance(url) {
+  assert.equal((await fetch(url + "/advance", { method: "POST" })).status, 204)
+}
+
+async function captureStage(page) {
+  const views = []
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.locator(width === 1280 ? ".app[data-wide]" : ".panes").waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    views.push(await page.locator(".stage").evaluate((root) => {
+      const boxes = {}
+      const labels = {}
+      const styles = {}
+      const probe = document.body.appendChild(document.createElement("span"))
+      const lab = (color) => {
+        probe.style.color = "oklab(from " + color + " l a b / alpha)"
+        const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+        return [l, a, b, alpha]
+      }
+      const read = (key, selector, role) => {
+        const node = root.querySelector(selector)
+        if (!node) {
+          boxes[key] = null
+          return
+        }
+        const { x, y, width, height } = node.getBoundingClientRect()
+        boxes[key] = [x, y, width, height]
+        if (role === "empty") return
+        labels[key] = node.getAttribute("aria-label") ?? node.textContent
+        const css = getComputedStyle(node)
+        if (role === "text") styles[key] = { size: parseFloat(css.fontSize), weight: Number(css.fontWeight), ink: lab(css.color) }
+        if (role === "filled") styles[key] = { fill: lab(css.backgroundColor) }
+      }
+      read("stage-blank", ".stage-blank", "empty")
+      read("welcome-title", ".welcome h2", "text")
+      read("welcome-description", ".welcome p", "text")
+      read("welcome-add", ".welcome button", "filled")
+      read("connection-status", ".banner[role=status]", "filled")
+      read("find", '.stage-head [aria-label="Search history"]')
+      read("pings", '.stage-head [aria-label="Show mentions of you"]')
+      if (!root.querySelector(".timeline")) read("stage-title", ".stage-title h1", "text")
+      probe.remove()
+      return { width: innerWidth, boxes, labels, styles }
+    }))
+  }
+  return views
+}
+
+async function welcome(url) {
+  const { browser, page } = await openHistory(url, '.stage-blank[aria-busy=true]')
+  try {
+    await page.locator(".banner[role=status]").waitFor()
+    const waiting = await captureStage(page)
+    await advance(url)
+    const add = page.locator(".welcome button")
+    await add.waitFor()
+    assert.equal(await add.textContent(), "Add a network")
+    const intro = await captureStage(page)
+    await add.press("Enter")
+    const setup = page.locator('[data-panel="setup"]')
+    await setup.getByPlaceholder("Find your tracker").waitFor()
+    await page.keyboard.press("Escape")
+    await setup.waitFor({ state: "hidden" })
+    const search = page.locator('[data-panel="search"]')
+    for (const [label, scope] of [["Search history", "Everywhere"], ["Show mentions of you", "Mentions"]]) {
+      await page.locator(".stage-head").getByRole("button", { name: label, exact: true }).press("Enter")
+      const selected = search.locator('.search-place[data-state="on"] .truncate')
+      await selected.waitFor()
+      assert.equal(await selected.textContent(), scope)
+      assert.equal(await search.locator(".search-place").count(), 2)
+      await search.getByRole("button", { name: "Close search" }).click()
+      await search.waitFor({ state: "hidden" })
+    }
+    await advance(url)
+    await page.locator('.stage-blank[aria-busy=false]').waitFor()
+    return { waiting, intro, blank: await captureStage(page) }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function dropped(url) {
+  const { browser, page } = await openHistory(url, ".row .body")
+  try {
+    const field = page.locator(".composer textarea")
+    await field.fill("still writing")
+    const banner = page.locator(".banner[role=status]")
+    assert.equal(await banner.count(), 0)
+    await advance(url)
+    await banner.waitFor()
+    const offline = await captureStage(page)
+    assert(await page.locator(".row .body").count())
+    assert.equal(await field.inputValue(), "still writing")
+    await advance(url)
+    await banner.waitFor({ state: "detached" })
+    assert.equal(await field.inputValue(), "still writing")
+    return { offline }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function run(test, read, steps) {
   const port = server.address().port
+  stageStream = steps && controlledStream(steps)
   const layout = await read("http://127.0.0.1:" + port)
+  stageStream = steps && controlledStream(steps)
   if (failure) failure = failingHistory()
   const child = spawn("cargo", ["test", "--config", "native/runner.toml", "--locked", "--manifest-path", "native/Cargo.toml",
     "-p", "blabbrr-desktop", "tests::" + test, "--", "--exact", "--ignored"], {
@@ -229,6 +365,8 @@ async function run(test, read) {
 server.listen(0, "127.0.0.1")
 await once(server, "listening")
 try {
+  await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
+  await run("connection_warning", dropped, [snapshot, null, snapshot])
   await run("activity_with_history", measure)
   failure = failingHistory()
   await run("history_retries", retries)

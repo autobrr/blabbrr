@@ -1,14 +1,14 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { columns, draftReply, layout, mentionCount, networkLocation, unavailable } from "@/core/presentation"
+import { columns, draftReply, layout, mentionCount, networkLocation, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { changeDraft, Composer, mentionInDraft } from "../composer"
-import { IconAction, keys, placeName, plural, useHeldTrue, useMediaQuery, useSession, useSessionState } from "../kit"
+import { IconAction, keys, placeName, plural, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
@@ -37,7 +37,6 @@ type Panel =
 
 const noticeToast = "session-notice"
 
-const bannerGraceMs = 1500
 const noticeMs = 6000
 
 export function AppShell() {
@@ -98,10 +97,9 @@ function Chat() {
   const [pane, setPane] = useState<Pane>("chat")
   const [subject, setSubject] = useState<NetworkId | null>(null)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
-  const synced = useSessionState((state) => state.synced)
-  const link = useSessionState((state) => state.link)
+  const content = useSessionState(stageContent)
+  const banner = useSessionState(stageBanner)
   const notice = useSessionState((state) => state.notice)
-  const networkCount = useSessionState((state) => state.networks.length)
   const buffer = useSessionState((state) => state.buffers.find((entry) => entry.id === state.active) ?? null)
   const timeline = useSessionState((state) => (state.active === null ? null : (state.timelines.get(state.active) ?? null)))
   const network = useSessionState((state) => {
@@ -109,7 +107,6 @@ function Chat() {
     return state.networks.find((entry) => entry.id === open?.network) ?? null
   })
   const mentions = useSessionState((state) => mentionCount(state.buffers))
-  const offline = useHeldTrue(link === "reconnecting" || link === "connecting", bannerGraceMs)
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => setPanel((current) => (current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null)), [])
@@ -277,26 +274,22 @@ function Chat() {
           {mentions > 0 && <span className="dot" aria-hidden />}
         </IconAction>
       </header>
-      {offline && (
-        <p className="banner" role="status">
-          The connection to blabbrr dropped. Reconnecting. What you see stays readable.
-        </p>
-      )}
-      {buffer !== null && timeline !== null ? (
+      {banner !== null && <p className="banner" role="status">{banner}</p>}
+      {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
           <TimelineView key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
           <Composer members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
         </>
-      ) : synced && networkCount === 0 ? (
+      ) : content.kind === "welcome" ? (
         <section className="welcome">
-          <h2>Pull up a chair.</h2>
-          <p>Pick your tracker and blabbrr connects, signs in and joins its channels. It stays connected while you are away, so you come back to what you missed.</p>
+          <h2>{content.title}</h2>
+          <p>{content.description}</p>
           <Button type="button" onClick={() => setPanel({ kind: "setup" })}>
-            Add a network
+            {content.action}
           </Button>
         </section>
       ) : (
-        <div className="stage-blank" aria-busy={!synced} />
+        <div className="stage-blank" aria-busy={content.kind === "waiting"} />
       )}
     </main>
   )

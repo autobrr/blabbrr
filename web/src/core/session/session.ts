@@ -32,6 +32,7 @@ import {
   type StreamStatus,
 } from "../transport"
 
+const bannerGraceMs = 1500
 const keptTimelines = 6
 const unreadCap = 1000
 const readDelayMs = 400
@@ -47,6 +48,7 @@ export type SessionState = {
   readonly auth: Auth
   readonly username: string | null
   readonly link: Link
+  readonly offline: boolean
   readonly synced: boolean
   readonly networks: readonly NetworkStatus[]
   readonly buffers: readonly Buffer[]
@@ -144,6 +146,7 @@ const initial: SessionState = {
   auth: "checking",
   username: null,
   link: "idle",
+  offline: false,
   synced: false,
   networks: [],
   buffers: [],
@@ -254,10 +257,27 @@ export function createSession(options: SessionOptions): Session {
     )
   }
 
+  let pendingBanner: Cancel | null = null
+  const updateLink = (link: Link, auth = state.auth) => {
+    if (link === "live" || link === "idle") {
+      pendingBanner?.()
+      pendingBanner = null
+      patch({ auth, link, offline: false })
+      return
+    }
+    if (!state.offline) {
+      pendingBanner ??= later(() => {
+        pendingBanner = null
+        patch({ offline: true })
+      }, bannerGraceMs)
+    }
+    patch({ link })
+  }
+
   const lock = () => {
     stream?.close()
     stream = null
-    patch({ auth: "locked", link: "idle" })
+    updateLink("idle", "locked")
   }
 
   const dispatch = (buffer: BufferId, event: TimelineEvent) => {
@@ -525,7 +545,7 @@ export function createSession(options: SessionOptions): Session {
 
   const onStatus = (status: StreamStatus) => {
     const was = state.link
-    patch({ link: status })
+    updateLink(status)
     if (status === "live" && was !== "live") {
       for (const buffer of state.timelines.keys()) {
         dispatch(buffer, { type: "retry" })
@@ -637,7 +657,7 @@ export function createSession(options: SessionOptions): Session {
         read.cancel?.()
       }
       reads.clear()
-      patch({ link: "idle" })
+      updateLink("idle")
     },
     async setUp(credentials) {
       connect((await api.setUp(credentials)).username)

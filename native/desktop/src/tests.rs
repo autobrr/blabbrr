@@ -3685,24 +3685,25 @@ fn activity_with_history() {
     assert!(rt.find("jump-unread").is_none());
 }
 
+fn advance_fixture() {
+    use std::io::{Read, Write};
+    let port = env::var("BLABBRR_DEMO_PORT")
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket.write_all(b"POST /advance HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 204"));
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs controls the history replies and captures Chromium"]
 fn history_retries() {
-    use std::io::{Read, Write};
-    let advance = || {
-        let port = env::var("BLABBRR_DEMO_PORT")
-            .unwrap()
-            .parse::<u16>()
-            .unwrap();
-        let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        socket.write_all(b"POST /advance HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        let mut reply = String::new();
-        socket.read_to_string(&mut reply).unwrap();
-        assert!(reply.starts_with("HTTP/1.1 204"));
-    };
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
     let compare = |rt: &mut Runtime<Window>, state: &str| {
@@ -3754,7 +3755,7 @@ fn history_retries() {
     };
     wait_until(&mut rt, |rt| rt.find("placeholder-0").is_some());
     compare(&mut rt, "loading");
-    advance();
+    advance_fixture();
     wait_until(&mut rt, |rt| rt.find("retry-before").is_some());
     compare(&mut rt, "failed");
     rt.update(|_, tx| tx.focus("retry-before", true));
@@ -3765,7 +3766,7 @@ fn history_retries() {
     click(&mut rt, "room-4");
     wait_until(&mut rt, |rt| rt.find("history-after-text").is_some());
     compare(&mut rt, "paging");
-    advance();
+    advance_fixture();
     wait_until(&mut rt, |rt| {
         rt.find("retry-before").is_some() && rt.find("retry-after").is_some()
     });
@@ -3777,4 +3778,128 @@ fn history_retries() {
         [101, 102, 103]
     );
     compare(&mut rt, "ready");
+}
+
+fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
+    let views = items(&web[name]);
+    assert_eq!(views.len(), 2);
+    for view in views {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        compare_boxes(rt, &elements, &view["boxes"], width);
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{name} missing {key}"))
+        };
+        for (key, expected) in view["labels"].as_object().unwrap() {
+            let node = find(key);
+            assert_eq!(
+                node.text
+                    .as_ref()
+                    .or(node.label.as_ref())
+                    .map(String::as_str),
+                expected.as_str(),
+                "{name} {key}"
+            );
+            if matches!(key.as_str(), "find" | "pings" | "welcome-add") {
+                assert_eq!(node.role, "button");
+                assert!(node.focusable && !node.disabled);
+            }
+        }
+        for (key, style) in view["styles"].as_object().unwrap() {
+            let node = find(key);
+            if let Some(fill) = style.get("fill") {
+                compare_ink(node.fill, fill, key);
+            } else {
+                compare_ink(node.text_color.unwrap(), &style["ink"], key);
+                let font = node.text_style.as_ref().unwrap();
+                assert!(
+                    (font.size - style["size"].as_f64().unwrap() as f32).abs() < 0.01,
+                    "{key}"
+                );
+                assert_eq!(
+                    font.weight,
+                    style["weight"].as_f64().unwrap() as f32,
+                    "{key}"
+                );
+            }
+        }
+        if matches!(name, "waiting" | "blank") {
+            assert_eq!(find("stage-blank").busy, name == "waiting");
+        }
+        if matches!(name, "waiting" | "offline") {
+            assert_eq!(find("connection-status").role, "status");
+            assert_eq!(find("banner-text").text, find("connection-status").label);
+        }
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs controls first sync and measures the welcome screen"]
+fn empty_stage() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("stage-blank").is_some());
+    assert!(rt.find("connection-status").is_none());
+    wait_until(&mut rt, |rt| rt.find("connection-status").is_some());
+    compare_stage(&mut rt, &web, "waiting");
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("welcome-add").is_some());
+    compare_stage(&mut rt, &web, "intro");
+    rt.update(|_, tx| tx.focus("welcome-add", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| {
+        rt.state.screen == Screen::Add && rt.find("filter").is_some()
+    });
+    rt.key(Key::Escape.into());
+    wait_for(&mut rt, |s| s.screen == Screen::None);
+    for (key, scope) in [("find", "everywhere"), ("pings", "mentions")] {
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.016);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::Search);
+        assert_eq!(
+            rt.state
+                .chat
+                .search_plan("", rt.state.form.get("place"), 0)
+                .place,
+            scope
+        );
+        assert!(rt.find("scope").is_none());
+        assert!(rt.find("everywhere").is_some() && rt.find("mention-scope").is_some());
+        rt.key(Key::Escape.into());
+        wait_for(&mut rt, |s| s.screen == Screen::None);
+    }
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("stage-blank").is_some());
+    compare_stage(&mut rt, &web, "blank");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs drops and resumes the event stream"]
+fn connection_warning() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    rt.update(|s, _| s.draft.replace_text("still writing"));
+    assert!(rt.find("connection-status").is_none());
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("connection-status").is_some());
+    compare_stage(&mut rt, &web, "offline");
+    assert!(rt.find("timeline").is_some() && rt.find("compose-area").is_some());
+    assert_eq!(rt.state.chat.lines.len(), 84);
+    assert_eq!(rt.state.draft.text, "still writing");
+    advance_fixture();
+    wait_until(&mut rt, |rt| {
+        rt.state.chat.link == Link::Live && rt.find("connection-status").is_none()
+    });
+    assert_eq!(rt.state.draft.text, "still writing");
 }

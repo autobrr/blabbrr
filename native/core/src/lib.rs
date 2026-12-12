@@ -252,6 +252,8 @@ pub struct View {
     pub auth: Auth,
     pub link: Link,
     pub synced: bool,
+    pub stage: Stage,
+    pub banner: Option<String>,
     pub active: Option<u64>,
     pub roster: String,
     pub jumps: TimelineJumps,
@@ -261,6 +263,20 @@ pub struct View {
     pub has_newer: bool,
     pub following: bool,
     pub unseen: usize,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Stage {
+    #[default]
+    Waiting,
+    Blank,
+    Welcome {
+        title: String,
+        description: String,
+        action: String,
+    },
+    Conversation,
 }
 
 #[derive(Deserialize, Default, PartialEq)]

@@ -38,18 +38,3 @@ export function useThrottled<T>(value: T, intervalMs: number): T {
   }, [value, shown, intervalMs])
   return shown
 }
-
-export function useHeldTrue(value: boolean, delayMs: number): boolean {
-  const [held, setHeld] = useState(false)
-  useEffect(() => {
-    if (!value) {
-      return
-    }
-    const timer = setTimeout(() => setHeld(true), delayMs)
-    return () => {
-      clearTimeout(timer)
-      setHeld(false)
-    }
-  }, [value, delayMs])
-  return value && held
-}
