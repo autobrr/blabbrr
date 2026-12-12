@@ -240,22 +240,21 @@
   }
 
   .panes {
-    display: flex;
     min-inline-size: 0;
     block-size: var(--visible-height, 100dvh);
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow: clip;
+    touch-action: pan-y pinch-zoom;
     overscroll-behavior: none;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
   }
 
-  .panes[data-gliding] {
-    scroll-snap-type: none;
+  .pane-track {
+    display: flex;
+    block-size: 100%;
+    transform: translate3d(calc((var(--pane-offset, 0) - 1) * var(--pane-width)), 0, 0);
   }
 
-  .panes::-webkit-scrollbar {
-    display: none;
+  .pane-track:dir(rtl) {
+    transform: translate3d(calc((1 - var(--pane-offset, 0)) * var(--pane-width)), 0, 0);
   }
 
   .pane-side {
@@ -269,20 +268,10 @@
     outline: none;
   }
 
-  .pane-side[data-pane="start"] {
-    scroll-snap-align: start;
-  }
-
   .pane-side[data-pane="end"] {
-    scroll-snap-align: end;
     padding-block-end: var(--bottom-inset);
     background: var(--background);
     border-inline-start: 1px solid var(--border);
-  }
-
-  .panes[data-from="start"] [data-pane="end"],
-  .panes[data-from="end"] [data-pane="start"] {
-    scroll-snap-align: none;
   }
 
   .pane-side[data-pane="start"] .sidebar {
@@ -294,8 +283,6 @@
     flex: none;
     inline-size: 100%;
     block-size: 100%;
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
   }
 
   .pane-chat-body {
@@ -313,40 +300,6 @@
 
   .panes:is([data-landing="start"], [data-landing="end"]) .panes-scrim {
     pointer-events: auto;
-  }
-
-  @supports (animation-timeline: scroll()) {
-    .panes {
-      scroll-timeline: --panes inline;
-    }
-
-    .panes-scrim {
-      animation: panes-dim-start linear both;
-      animation-timeline: --panes;
-    }
-
-    .panes[data-strip="both"] .panes-scrim {
-      animation-name: panes-dim-both;
-    }
-  }
-
-  @keyframes panes-dim-start {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-
-  @keyframes panes-dim-both {
-    from,
-    to {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0;
-    }
   }
 
   .icon-button {

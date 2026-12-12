@@ -1,49 +1,32 @@
 import { describe, expect, it } from "vitest"
 
-import { dimming, nearest, settled, share } from "./settle"
+import { drag, nearest, release } from "./settle"
 
-const port = { left: 0, right: 390 }
-
-describe("which side panel is in view", () => {
-  it("measures how much of a panel the screen shows", () => {
-    expect(share({ left: -304, right: 0 }, port)).toBe(0)
-    expect(share({ left: -152, right: 152 }, port)).toBe(0.5)
-    expect(share({ left: 0, right: 304 }, port)).toBe(1)
-    expect(share({ left: 390, right: 694 }, port)).toBe(0)
-    expect(share({ left: 238, right: 542 }, port)).toBe(0.5)
+describe("a swipe can move at most one panel", () => {
+  it("keeps the chat between the channels and members, even during a long swipe or a flick", () => {
+    for (const offset of [-5, -1, -0.7, -0.5, 0, 0.5, 0.7, 1, 5]) {
+      expect(drag("start", offset, true)).toBeGreaterThanOrEqual(0)
+      expect(drag("end", offset, true)).toBeLessThanOrEqual(0)
+      for (const speed of [-1, 0, 1]) {
+        expect(release("start", offset, speed, true)).not.toBe("end")
+        expect(release("end", offset, speed, true)).not.toBe("start")
+      }
+    }
   })
 
-  it("counts a missing or empty panel as out of view", () => {
-    expect(share(null, port)).toBe(0)
-    expect(share({ left: 10, right: 10 }, port)).toBe(0)
+  it("allows the next swipe from chat to open either side", () => {
+    expect(release("chat", 0.6, 0, true)).toBe("start")
+    expect(release("chat", -0.6, 0, true)).toBe("end")
+    expect(release("chat", -0.2, -0.004, true)).toBe("end")
+    expect(release("chat", 0.2, 0.004, true)).toBe("start")
+    expect(release("chat", 0.2, 0, true)).toBe("chat")
+    expect(nearest(0.5)).toBe("chat")
+    expect(nearest(-0.5)).toBe("chat")
   })
 
-  it("settles on a panel only once it is all but fully in view", () => {
-    expect(settled({ start: 1, end: 0 })).toBe("start")
-    expect(settled({ start: 0.985, end: 0 })).toBe("start")
-    expect(settled({ start: 0, end: 1 })).toBe("end")
-    expect(settled({ start: 0, end: 0 })).toBe("chat")
-    expect(settled({ start: 0.01, end: 0 })).toBe("chat")
-  })
-
-  it("settles nowhere while a panel is on its way in or out", () => {
-    expect(settled({ start: 0.5, end: 0 })).toBeNull()
-    expect(settled({ start: 0, end: 0.97 })).toBeNull()
-    expect(settled({ start: 0.03, end: 0 })).toBeNull()
-  })
-
-  it("counts a touch as starting on the panel that fills most of its width", () => {
-    expect(nearest({ start: 1, end: 0 })).toBe("start")
-    expect(nearest({ start: 0.6, end: 0 })).toBe("start")
-    expect(nearest({ start: 0.5, end: 0 })).toBe("chat")
-    expect(nearest({ start: 0.2, end: 0 })).toBe("chat")
-    expect(nearest({ start: 0, end: 0.7 })).toBe("end")
-    expect(nearest({ start: 0, end: 0 })).toBe("chat")
-  })
-
-  it("dims the chat as far as a panel has come in", () => {
-    expect(dimming({ start: 0, end: 0 })).toBe(0)
-    expect(dimming({ start: 0.4, end: 0 })).toBe(0.4)
-    expect(dimming({ start: 0, end: 0.7 })).toBe(0.7)
+  it("never reveals empty space without a member list", () => {
+    expect(drag("chat", -0.8, false)).toBe(0)
+    expect(release("chat", -0.7, -0.1, false)).toBe("chat")
+    expect(release("chat", 0.7, 0, false)).toBe("start")
   })
 })

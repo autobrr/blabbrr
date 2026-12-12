@@ -29,12 +29,12 @@ export async function signIn(context, url = baseUrl) {
   }
 }
 
-export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, signedIn = true } = {}) {
-  const executablePath = candidates.find((candidate) => existsSync(candidate))
+export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, signedIn = true, engine = chromium } = {}) {
+  const executablePath = engine === chromium ? candidates.find((candidate) => existsSync(candidate)) : process.env.BLABBRR_WEBKIT ?? engine.executablePath()
   if (executablePath === undefined) {
     throw new Error("no Chromium found: set BLABBRR_CHROMIUM to a Chromium or Chrome binary")
   }
-  const browser = await chromium.launch({ executablePath })
+  const browser = await engine.launch({ executablePath })
   const context = await browser.newContext({ viewport, colorScheme: "dark", serviceWorkers: "block", ...options })
   if (signedIn) {
     await signIn(context, url)

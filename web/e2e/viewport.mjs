@@ -1,22 +1,36 @@
 import assert from "node:assert/strict"
 
+import { webkit } from "playwright-core"
+
 import { baseUrl, openPage } from "./browser.mjs"
 
+const useWebKit = process.argv.includes("--webkit")
 const width = 440
 const height = 956
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const { browser, context, page } = await openPage({ width, height }, { hasTouch: true, isMobile: true }, {
+  engine: useWebKit ? webkit : undefined,
   prepare: async (context) => {
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
   },
 })
-const cdp = await context.newCDPSession(page)
-const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 440 }] })
+const cdp = useWebKit ? null : await context.newCDPSession(page)
+async function touch(type, x) {
+  if (cdp) {
+    await cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 440 }] })
+    return
+  }
+  await page.locator(".pane-chat").evaluate(async (chat, { type, x }) => {
+    await new Promise(requestAnimationFrame)
+    const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true })
+    chat.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 440 }] }))
+  }, { type, x })
+}
 
-async function returnToChat(side) {
+async function returnToChat(side, lateScroll = false) {
   const left = side === "start"
-  await page.waitForFunction(() => document.querySelector(".panes:not([data-gliding]) .pane-chat")?.getBoundingClientRect().left === 0)
+  await page.waitForFunction(() => document.querySelector(".panes[data-shown='chat'] .pane-chat")?.getBoundingClientRect().left === 0, null, { timeout: 4_000 })
   const from = left ? 54 : width - 54
   await touch("touchStart", from)
   for (let i = 1; i <= 10; i++) {
@@ -25,7 +39,7 @@ async function returnToChat(side) {
   await touch("touchEnd")
   await page.waitForFunction((side) => document.querySelector(".panes").dataset.shown === side, side, { timeout: 4_000 })
 
-  await page.evaluate(() => {
+  await page.evaluate(({ side, lateScroll }) => {
     const box = document.querySelector(".panes")
     const chat = document.querySelector(".pane-chat")
     window.motion = []
@@ -33,21 +47,23 @@ async function returnToChat(side) {
       const samples = window.motion
       const sample = () => {
         const { left } = chat.getBoundingClientRect()
-        samples.push({ left: Math.round(left), scroll: Math.round(box.scrollLeft), offset: Math.round(left + box.scrollLeft) })
-        if (samples.length < 32) requestAnimationFrame(sample)
+        const right = box.querySelector('[data-pane="start"]').getBoundingClientRect().right
+        samples.push({ left: Math.round(left), seam: Math.round(left - right), shown: box.dataset.shown })
+        if (lateScroll && samples.length === 28) box.scrollTo({ left: side === "end" ? 0 : box.scrollWidth, behavior: "instant" })
+        if (samples.length < 54) requestAnimationFrame(sample)
       }
       sample()
     }, { once: true })
-  })
+  }, { side, lateScroll })
   await page.touchscreen.tap(left ? width - 22 : 22, 410)
-  await page.waitForFunction(() => window.motion.length === 32, null, { timeout: 4_000 })
+  await page.waitForFunction(() => window.motion.length === 54, null, { timeout: 4_000 })
   const samples = await page.evaluate(() => window.motion)
   const xs = samples.map(({ left }) => left)
-  console.log(side, xs.join(","), "origin", [...new Set(samples.map(({ offset }) => offset))])
+  console.log(side, lateScroll ? "late scroll" : "tap", xs.join(","))
   assert.equal(xs.at(-1), 0)
   assert(xs.some((x) => Math.abs(x) > 1 && Math.abs(x) < Math.abs(xs[0]) - 2), "a tap slides back through intermediate positions")
   assert(xs.every((x, i) => (left ? x : -x) >= -1 && (i === 0 || Math.abs(x) <= Math.abs(xs[i - 1]) + 1)), "chat never reverses direction or passes the center")
-  assert(samples.every(({ offset }) => Math.abs(offset - samples[0].offset) <= 1), "the chat stays attached to the horizontal scroll position")
+  assert(samples.every(({ seam, shown }) => Math.abs(seam) <= 1 && (shown === side || shown === "chat")), "the panels stay together and the opposite panel never opens")
   assert.equal(await page.locator(".panes").getAttribute("data-shown"), "chat")
 }
 
@@ -85,7 +101,7 @@ try {
   await page.locator(".room:has-text('#help')").tap()
   await page.waitForFunction(() => document.querySelector(".panes").dataset.shown === "chat" && document.querySelector(".stage-title h1").textContent === "#help")
   const failures = []
-  for (const check of [() => returnToChat("start"), () => returnToChat("end"), keyboard]) {
+  for (const check of [() => returnToChat("start"), () => returnToChat("end"), keyboard, () => returnToChat("end", true), () => returnToChat("start", true)]) {
     try {
       await check()
     } catch (error) {

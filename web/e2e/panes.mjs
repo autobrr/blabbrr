@@ -118,10 +118,10 @@ now = await settle()
 check(now.shown === "chat" && now.chat.left === 0, "a tap on the dimmed chat goes back to it", `${JSON.stringify(scrimTap)} ${JSON.stringify(now)}`)
 check(now.dim === 0 && now.chatInert === false, "back on the chat, the dim is gone and the chat takes input again", `dim ${now.dim}`)
 
-const resting = now.left
+const resting = now.chat.left
 await swipe(60, { steps: 20, gap: 30 })
 now = await settle()
-check(now.shown === "chat" && now.left === resting, "a short drag springs back to the chat", JSON.stringify(now))
+check(now.shown === "chat" && now.chat.left === resting, "a short drag springs back to the chat", JSON.stringify(now))
 
 await swipe(-260)
 now = await settle()
@@ -331,7 +331,7 @@ now = await settle()
 await page.waitForTimeout(1_200)
 const topAfter = await page.evaluate(() => document.querySelector("[data-probe]")?.scrollTop ?? null)
 check(
-  topBefore !== null && topAfter !== topBefore && now.shown === "chat" && now.left === resting,
+  topBefore !== null && topAfter !== topBefore && now.shown === "chat" && now.chat.left === resting,
   "a swipe up or down scrolls the chat and leaves the panes alone",
   `${topBefore} to ${topAfter}, ${JSON.stringify(now)}`,
 )
@@ -361,10 +361,10 @@ check(now.shown === "chat" && now.title === otherName, "picking a channel goes b
 
 const noPeople = await page.evaluate(() => document.querySelector(".pane-side[data-pane='end']") === null)
 if (noPeople) {
-  const before = (await state()).left
+  const before = (await state()).chat.left
   await swipe(-260)
   now = await settle()
-  check(now.shown === "chat" && now.left === before, "where there is no people list, a swipe to the left does nothing", JSON.stringify(now))
+  check(now.shown === "chat" && now.chat.left === before, "where there is no people list, a swipe to the left does nothing", JSON.stringify(now))
 }
 await swipe(260)
 await shownAs("start")
@@ -445,10 +445,23 @@ await page.keyboard.press("Escape")
 now = await settle()
 check(now.shown === "chat" && now.chat.left === 0, "Escape right after opening the channels turns them back before they arrive", JSON.stringify(now))
 
+await drag(-190, { x: 300 })
+await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] })
+now = await settle()
+check(now.shown === "chat" && aligned(now), "a cancelled gesture returns to the chat", JSON.stringify(now))
+
+await page.mouse.move(200, 390)
+await page.mouse.wheel(330, 0)
+await shownAs("end")
+await page.mouse.wheel(-330, 0)
+await page.mouse.wheel(-330, 0)
+now = await settle()
+check(now.shown === "chat" && aligned(now), "one trackpad gesture and its momentum stop at chat", JSON.stringify(now))
+
 const layout = () =>
   page.evaluate(() => {
     const panes = document.querySelector(".panes")
-    const sides = [...panes.children].map((child) => {
+    const sides = [...panes.querySelectorAll("[data-pane]")].map((child) => {
       const rect = child.getBoundingClientRect()
       return `${child.getAttribute("data-pane")} ${Math.round(rect.left)}+${Math.round(rect.width)} ${getComputedStyle(child).display}`
     })

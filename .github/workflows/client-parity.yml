@@ -41,4 +41,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
       - run: make web-deps
       - run: pnpm --dir web exec playwright-core install --with-deps chromium --no-shell
+      - if: runner.os == 'macOS'
+        run: pnpm --dir web exec playwright-core install webkit
       - run: make parity
+        env:
+          BLABBRR_TEST_WEBKIT: ${{ runner.os == 'macOS' && '1' || '0' }}
