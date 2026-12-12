@@ -3,10 +3,13 @@ import type { Session } from "@/core/session"
 import type { Api } from "@/core/transport"
 import type { BufferId } from "@/protocol"
 
+import { entryCredit } from "./topic"
+
 type Input = { base: string; text: string }
 export type ChannelDrafts = Partial<Record<"topic" | "key" | "limit", Input>>
 
 export function openChannel(room: BufferId, session: Session, api: Api, notice: (message: string) => void) {
+  const now = Date.now()
   const editor = channelSettings.editor(() => api.channelSettings(room), (action) => session.moderate(room, action), notice)
   void editor.refresh()
   return {
@@ -39,7 +42,7 @@ export function openChannel(room: BufferId, session: Session, api: Api, notice: 
             return { ...field, ...input, ...channelSettings.fieldEdit(field, input.text), ...status(field.kind) }
           }),
           lists: modes.lists.map((list) => ({
-            ...list, entries: list.entries.map((entry) => ({ ...entry, ...status(entry.slot) })),
+            ...list, entries: list.entries.map((entry) => ({ ...entry, credit: entryCredit(entry, now), ...status(entry.slot) })),
           })),
         },
         waiting: channelSettings.waiting,

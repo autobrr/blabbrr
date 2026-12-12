@@ -250,24 +250,8 @@ impl Window {
                     .wrap()
                     .selectable(true),
             );
-            let mut credit = item
-                .by
-                .filter(|by| !by.is_empty())
-                .map(|by| format!(" by {by}"))
-                .unwrap_or_default();
-            if let Some(date) = item
-                .at
-                .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
-            {
-                credit.push_str(
-                    &date
-                        .with_timezone(&Local)
-                        .format(" on %e %B at %H:%M")
-                        .to_string(),
-                );
-            }
-            if !credit.is_empty() {
-                info = info.child(hint(format!("Set{credit}")));
+            if !item.credit.is_empty() {
+                info = info.child(hint(item.credit));
             }
             let mut line = group().child(info);
             if let Some(remove) = item.remove {

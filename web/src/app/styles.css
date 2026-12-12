@@ -1017,7 +1017,7 @@
   }
 
   .stage-title p[data-phase="ready"] .stage-where:has(+ .topic-sep) {
-    max-inline-size: 45%;
+    max-inline-size: var(--caption-limit);
   }
 
   .stage-title p:not([data-phase="ready"]) .stage-phase {
@@ -1086,7 +1086,7 @@
   }
 
   .topic-dialog {
-    max-block-size: min(40rem, calc(var(--visible-height, 100dvh) - 2rem));
+    max-block-size: min(var(--topic-height), calc(var(--visible-height, 100dvh) - 2rem));
     grid-template-rows: auto minmax(0, 1fr);
   }
 

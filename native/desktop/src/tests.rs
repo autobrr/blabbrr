@@ -588,6 +588,85 @@ fn inspect_modes(rt: &mut Runtime<Window>, room: u64) {
     assert_eq!(rt.state.screen, Screen::Modes(room));
 }
 
+fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
+    let lounge = rt.state.chat.active.unwrap();
+    let network = rt.state.chat.network().unwrap().id;
+    for name in ["lounge", "server"] {
+        if name == "server" {
+            click(rt, &format!("network-{network}"));
+            wait_for(rt, |s| {
+                s.chat.sidebar.topic.as_ref().is_some_and(|t| t.motd)
+            });
+        }
+        let expected = &web[name];
+        click(rt, "topic-line");
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        for (key, field) in [
+            ("topic-line", "line"),
+            ("topic-title", "title"),
+            ("topic-full", "text"),
+        ] {
+            assert_eq!(
+                find(key).text.as_deref(),
+                expected[field].as_str(),
+                "{name} {field}"
+            );
+        }
+        let credit = find("topic-credit").text.as_deref().unwrap();
+        let (source, time) = credit.rsplit_once(" at ").unwrap();
+        assert_eq!(
+            source,
+            expected["credit"]
+                .as_str()
+                .unwrap()
+                .rsplit_once(" at ")
+                .unwrap()
+                .0
+        );
+        assert!(chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok());
+        let height = find("topic-full").text_style.as_ref().unwrap().line_height;
+        assert!((height - expected["lineHeight"].as_f64().unwrap() as f32).abs() < 0.1);
+        let topic = rt.state.chat.sidebar.topic.as_ref().unwrap();
+        let bold: Vec<_> = topic
+            .pieces
+            .iter()
+            .filter(|p| p.look["bold"] == true)
+            .map(|p| &p.text)
+            .collect();
+        assert_eq!(json!(bold), expected["bold"]);
+        assert_eq!(json!(topic.links), expected["links"]);
+        for link in &topic.links {
+            rt.find_by_role("link", link).expect("topic link");
+        }
+        compare_dialog(rt, expected, "dialog");
+        if let Some(label) = expected["edit"].as_str() {
+            rt.find_by_role("button", label).unwrap();
+            click(rt, "topic-settings");
+            wait_until(rt, |rt| rt.find("moderated").is_some());
+            assert_eq!(rt.state.screen, Screen::Modes(lounge));
+            click(rt, "close");
+        } else {
+            assert!(rt.find("topic-settings").is_none());
+            rt.key(Key::Escape.into());
+            wait_until(rt, |rt| {
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("topic-line") && e.focused)
+            });
+        }
+    }
+    click(rt, &format!("room-{lounge}"));
+    wait_for(rt, |s| s.chat.active == Some(lounge));
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -599,6 +678,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
     inspect_conversations(rt, &web["conversations"]);
+    inspect_topics(rt, &web["conversations"]["topics"]);
     let announce = rt
         .state
         .chat

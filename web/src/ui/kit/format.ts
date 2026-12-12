@@ -1,6 +1,5 @@
 import { sameDay, relativeDay } from "@/core/presentation"
-import type { Buffer, NetworkStatus } from "@/protocol"
-export { sameDay } from "@/core/presentation"
+export { placeName, sameDay } from "@/core/presentation"
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
 const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" })
@@ -46,8 +45,4 @@ const applePlatform = /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function keys(letter: string): string {
   return applePlatform ? `⌘${letter}` : `Ctrl ${letter}`
-}
-
-export function placeName(buffer: Pick<Buffer, "kind" | "name" | "network">, networks: ReadonlyArray<Pick<NetworkStatus, "id" | "name">>): string {
-  return buffer.kind === "server" ? (networks.find((network) => network.id === buffer.network)?.name ?? "Server") : buffer.name
 }

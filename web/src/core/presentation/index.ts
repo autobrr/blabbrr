@@ -1,3 +1,4 @@
+export { placeName, topicFormat, topicSettings, motdHint } from "./topic"
 export * as channelSettings from "./channelSettings"
 export { channelTitle, topicEditor } from "./channel"
 export { isCommand } from "./command"

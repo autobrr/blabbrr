@@ -87,20 +87,6 @@ impl Window {
     pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> El {
         let mut content = col().gap(3.);
         let room = m.buffer;
-        let action = m.kind == "action";
-        let mut body = if action {
-            format!("{} ", item.author)
-        } else {
-            String::new()
-        };
-        let mut pos = body.len();
-        let mut spans = Vec::new();
-        if action {
-            let mut name = rune::Span::new(0, pos);
-            name.weight = Some(700.);
-            spans.push(name);
-        }
-        body.extend(item.pieces.iter().map(|p| p.text.as_str()));
         if let Some(reply) = &m.reply
             && item.show_reply
         {
@@ -117,61 +103,20 @@ impl Window {
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx)),
             );
         }
-        let mut text = label(
-            &body,
-            size,
-            400.,
-            if item.quote || action || m.kind == "notice" {
-                dim()
-            } else {
-                foreground()
-            },
+        let action = m.kind == "action";
+        let ink = if item.quote || action || m.kind == "notice" {
+            dim()
+        } else {
+            foreground()
+        };
+        let text = rich_text(
+            &item.pieces,
+            &item.links,
+            action.then_some(item.author.as_str()),
+            TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
+            ink,
         )
-        .key(format!("text-{}", m.id))
-        .font(TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()))
-        .w_full()
-        .wrap()
-        .selectable(true);
-        for piece in &item.pieces {
-            let part = &piece.look;
-            let end = pos + piece.text.len();
-            if let Some(link) = item.links.get(piece.link as usize) {
-                text = text.link(rune::Link::new(pos..end, link.as_str()))
-            }
-            let mut span = rune::Span::new(pos, end);
-            span.color = theme::parse(string(&part["fg"]));
-            if let Some(nick) = piece.nick["name"].as_str() {
-                span.color = Some(if piece.nick["self"] == true {
-                    foreground()
-                } else {
-                    nick_color(nick)
-                });
-                span.weight = Some(600.);
-            }
-            span.bg = theme::parse(string(&part["bg"]));
-            if part["reverse"] == true {
-                (span.color, span.bg) = (
-                    Some(span.bg.unwrap_or_else(bg)),
-                    Some(span.color.unwrap_or_else(foreground)),
-                )
-            }
-            span.italic = action || part["italic"] == true;
-            span.mono = part["mono"] == true;
-            if part["bold"] == true {
-                span.weight = Some(700.)
-            }
-            if part["underline"] == true {
-                span.underline = Some(span.color.unwrap_or_else(foreground))
-            }
-            if part["strike"] == true {
-                text = text.strike(pos, end, span.color)
-            }
-            spans.push(span);
-            pos = end;
-        }
-        text = text.spans(spans).on_link(|_: &mut Window, url, tx| {
-            let _ = tx.open_url(url);
-        });
+        .key(format!("text-{}", m.id));
         content = content.child(text);
         if let Some(card) = self.card(m, item, size) {
             content = content.child(card)
@@ -387,4 +332,68 @@ impl Window {
         }
         true
     }
+}
+
+pub fn rich_text(
+    pieces: &[blabbrr_core::Piece],
+    links: &[String],
+    author: Option<&str>,
+    font: TextStyle,
+    ink: Color,
+) -> El {
+    let mut body = author.map(|name| format!("{name} ")).unwrap_or_default();
+    let mut pos = body.len();
+    let mut spans = Vec::new();
+    if author.is_some() {
+        let mut name = rune::Span::new(0, pos);
+        name.weight = Some(700.);
+        spans.push(name);
+    }
+    body.extend(pieces.iter().map(|p| p.text.as_str()));
+    let mut text = text(body)
+        .font(font)
+        .color(ink)
+        .w_full()
+        .wrap()
+        .selectable(true);
+    for piece in pieces {
+        let part = &piece.look;
+        let end = pos + piece.text.len();
+        if let Some(link) = links.get(piece.link as usize) {
+            text = text.link(rune::Link::new(pos..end, link.as_str()))
+        }
+        let mut span = rune::Span::new(pos, end);
+        span.color = theme::parse(string(&part["fg"]));
+        if let Some(nick) = piece.nick["name"].as_str() {
+            span.color = Some(if piece.nick["self"] == true {
+                foreground()
+            } else {
+                nick_color(nick)
+            });
+            span.weight = Some(600.);
+        }
+        span.bg = theme::parse(string(&part["bg"]));
+        if part["reverse"] == true {
+            (span.color, span.bg) = (
+                Some(span.bg.unwrap_or_else(bg)),
+                Some(span.color.unwrap_or_else(foreground)),
+            )
+        }
+        span.italic = author.is_some() || part["italic"] == true;
+        span.mono = part["mono"] == true;
+        if part["bold"] == true {
+            span.weight = Some(700.)
+        }
+        if part["underline"] == true {
+            span.underline = Some(span.color.unwrap_or_else(foreground))
+        }
+        if part["strike"] == true {
+            text = text.strike(pos, end, span.color)
+        }
+        spans.push(span);
+        pos = end;
+    }
+    text.spans(spans).on_link(|_: &mut Window, url, tx| {
+        let _ = tx.open_url(url);
+    })
 }

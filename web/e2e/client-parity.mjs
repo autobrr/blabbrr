@@ -77,6 +77,43 @@ try {
   await channel.getByRole("button", { name: "Close" }).click()
   await channel.waitFor({ state: "hidden" })
   assert.equal(await page.locator(".stage-title h1").textContent(), "#lounge")
+  const readTopic = async () => {
+    const trigger = page.locator(".stage-title .topic-line")
+    await trigger.click()
+    const dialog = page.locator('[data-panel="topic"]')
+    await dialog.waitFor()
+    await dialog.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
+    const content = await dialog.evaluate((node) => {
+      const body = node.querySelector(".topic-full")
+      return {
+        title: node.querySelector('[data-slot="dialog-title"]').textContent,
+        credit: node.querySelector('[data-slot="dialog-description"]')?.textContent ?? "",
+        text: body.textContent,
+        links: Array.from(body.querySelectorAll("a"), (a) => a.href),
+        bold: Array.from(body.querySelectorAll("[data-bold]"), (span) => span.textContent),
+        edit: node.querySelector(".topic-actions button")?.textContent ?? null,
+        lineHeight: Number.parseFloat(getComputedStyle(body).lineHeight),
+      }
+    })
+    return { ...content, line: await trigger.textContent(), dialog: await dialog.boundingBox() }
+  }
+  const lounge = await readTopic()
+  assert.deepEqual(lounge.bold, ["No spoilers"])
+  assert.deepEqual(lounge.links, ["https://simnet.test/rules"])
+  await page.locator(".topic-actions button").click()
+  await channel.locator(".channel-switches").waitFor()
+  assert.equal(await channel.locator(".sheet-title").textContent(), "#lounge settings")
+  await page.keyboard.press("Escape")
+  await channel.waitFor({ state: "hidden" })
+  await page.locator(".sidebar .network-head").first().click()
+  await page.locator(".stage-title .topic-line", { hasText: "Message of the day" }).waitFor()
+  const server = await readTopic()
+  assert.equal(server.edit, null)
+  assert(server.text.includes("\n\n"))
+  await page.keyboard.press("Escape")
+  await page.locator('[data-panel="topic"]').waitFor({ state: "hidden" })
+  await page.waitForFunction(() => document.activeElement?.matches(".topic-line"))
+  conversations.topics = { lounge, server }
   const rosters = {}
   await page.click(".room:has-text('#announce')")
   await page.locator(".people-dock .sheet-title", { hasText: "#announce" }).waitFor()

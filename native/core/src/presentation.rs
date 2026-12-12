@@ -354,8 +354,7 @@ pub struct ModeEntry {
     pub slot: String,
     pub label: String,
     pub mask: String,
-    pub by: Option<String>,
-    pub at: Option<String>,
+    pub credit: String,
     pub remove: Option<Value>,
     #[serde(flatten)]
     pub status: ModeStatus,
@@ -447,6 +446,8 @@ pub struct Sidebar {
     pub quiet: Vec<NetworkSection>,
     pub mentions: u64,
     pub caption: String,
+    pub place: String,
+    pub topic: Option<Topic>,
 }
 
 #[derive(Deserialize)]

@@ -6,6 +6,7 @@ publish = false
 links = "blabbrr_client"
 
 [dependencies]
+chrono = "0.4"
 rquickjs = { version = "0.15", features = ["parallel"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "cookies", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

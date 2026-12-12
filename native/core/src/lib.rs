@@ -53,7 +53,6 @@ pub struct Channel {
     pub id: u64,
     pub network: u64,
     pub name: String,
-    pub topic: Option<Topic>,
     pub kind: String,
     pub newest: u64,
     pub read_up_to: u64,
@@ -70,8 +69,14 @@ pub struct Channel {
 }
 #[derive(Deserialize, Debug)]
 pub struct Topic {
-    pub text: String,
-    pub by: Option<String>,
+    pub title: String,
+    pub line: String,
+    pub credit: String,
+    pub tooltip: String,
+    pub edit: Option<String>,
+    pub motd: bool,
+    pub pieces: Vec<Piece>,
+    pub links: Vec<String>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -195,7 +200,7 @@ pub struct Row {
     pub quote: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 pub struct Piece {
     pub text: String,
     pub nick: Value,
@@ -256,6 +261,35 @@ impl Model {
                 .map_err(|e| e.to_string())?;
             ctx.globals()
                 .set("canParseUrl", parse)
+                .map_err(|e| e.to_string())?;
+            let local = |ts: i64| {
+                chrono::DateTime::from_timestamp_millis(ts)
+                    .map(|time| time.with_timezone(&chrono::Local))
+            };
+            let clock = Function::new(ctx.clone(), move |at: i64| {
+                local(at)
+                    .map(|date| date.format("%H:%M").to_string())
+                    .unwrap_or_default()
+            })
+            .map_err(|e| e.to_string())?;
+            let day = Function::new(ctx.clone(), move |at: i64, now: i64| {
+                use chrono::Datelike;
+                let Some(date) = local(at) else {
+                    return String::new();
+                };
+                let format = if local(now).is_some_and(|today| today.year() == date.year()) {
+                    "%A, %-d %B"
+                } else {
+                    "%-d %B %Y"
+                };
+                date.format(format).to_string()
+            })
+            .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("clockTime", clock)
+                .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("dayLabel", day)
                 .map_err(|e| e.to_string())?;
             let tag = Function::new(ctx.clone(), || Uuid::new_v4().to_string())
                 .map_err(|e| e.to_string())?;

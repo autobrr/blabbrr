@@ -17,6 +17,7 @@ pub enum Screen {
     Network(u64),
     Remove(u64),
     Room(u64),
+    Topic(u64),
     Members(u64),
     Person(u64),
     Modes(u64),
@@ -39,6 +40,7 @@ impl Screen {
             Self::Network(_) => "Network settings",
             Self::Remove(_) => "Remove network?",
             Self::Room(_) => "Conversation",
+            Self::Topic(_) => "Topic",
             Self::Members(_) => "Members",
             Self::Person(_) => "Member",
             Self::Modes(_) => "Channel settings",
@@ -208,6 +210,7 @@ impl Window {
         if matches!(self.screen, Screen::Modes(_)) {
             self.chat.watch_channel(None);
         }
+        let from_topic = matches!(self.screen, Screen::Topic(id) if self.chat.active == Some(id) && self.chat.sidebar.topic.is_some());
         self.overlay = None;
         self.screen = screen;
         self.form = Form::default();
@@ -215,7 +218,7 @@ impl Window {
         tx.scroll_to_instant("drawer", 0., 0.);
         match screen {
             Screen::None => {
-                tx.focus("composer", false);
+                tx.focus(if from_topic { "topic-line" } else { "composer" }, false);
                 self.read()
             }
             Screen::Search => {
@@ -237,6 +240,7 @@ impl Window {
                     false,
                 )
             }
+            Screen::Topic(_) => tx.focus("close", false),
             Screen::Modes(id) => {
                 self.chat.watch_channel(Some(id));
                 self.sync_modes(id, tx);
@@ -264,6 +268,11 @@ impl Window {
         }
     }
     pub fn dialog(&self, width: f32, height: f32) -> El {
+        if let Screen::Topic(room) = self.screen
+            && let Some(topic) = &self.chat.sidebar.topic
+        {
+            return self.topic_dialog(room, topic, width, height);
+        }
         if self.screen == Screen::Channels {
             return chrome::sidebar(self)
                 .key("channels-panel")

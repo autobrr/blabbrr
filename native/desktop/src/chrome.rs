@@ -217,38 +217,52 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
         return head.child(heading("blabbrr"));
     };
     let room = c.id;
-    let network = s.chat.network().map_or("", |n| n.name.as_str());
-    let caption = &s.chat.sidebar.caption;
-    let topic = c
-        .topic
-        .as_ref()
-        .map_or_else(|| caption.to_owned(), |t| format!("{caption} · {}", t.text));
+    let sidebar = &s.chat.sidebar;
+    let size = 0.75 * rem;
+    let mut caption = label(&sidebar.caption, size, 400., dim())
+        .key("caption")
+        .truncate();
+    if sidebar.topic.is_some() && s.chat.network().is_some_and(|n| n.phase == "ready") {
+        caption = caption.max_w_frac(layout::CAPTIONLIMIT);
+    }
+    let mut subtitle = row()
+        .min_w(0.)
+        .w_full()
+        .center_y()
+        .gap(0.35 * size)
+        .child(caption);
+    if let Some(topic) = &sidebar.topic {
+        subtitle = subtitle.child(label("·", size, 400., dim())).child(
+            label(&topic.line, size, 400., dim())
+                .key("topic-line")
+                .role("button")
+                .label(&topic.line)
+                .help(&topic.tooltip)
+                .min_w(0.)
+                .truncate()
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .hover(hover())
+                .radius(4.)
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Topic(room), tx)),
+        );
+    }
     head = head.child(
         col()
             .grow(1.)
             .min_w(0.)
             .gap(1.)
             .px(0.4 * rem)
-            .key("details")
-            .label("Conversation details")
-            .role("button")
-            .cursor(Cursor::Pointer)
             .child(
-                label(
-                    if c.kind == "server" { network } else { &c.name },
-                    1.125 * rem,
-                    750.,
-                    foreground(),
-                )
-                .truncate(),
-            )
-            .child(
-                label(&topic, 0.75 * rem, 400., dim())
-                    .key("caption")
+                label(&sidebar.place, 1.125 * rem, 750., foreground())
+                    .key("details")
+                    .label("Conversation details")
+                    .role("button")
+                    .cursor(Cursor::Pointer)
                     .truncate()
-                    .help_when_truncated(&topic),
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Room(room), tx)),
             )
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Room(room), tx)),
+            .child(subtitle),
     );
     if s.chat.history_failed {
         head = head.child(

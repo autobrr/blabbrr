@@ -331,11 +331,10 @@ impl Window {
                         },
                     ))
                 }
-                if let Some(t) = &c.topic {
-                    body = body.child(hint(&t.text).selectable(true));
-                    if let Some(by) = &t.by {
-                        body = body.child(hint(format!("Set by {by}")))
-                    }
+                if self.chat.active == Some(id)
+                    && let Some(topic) = &self.chat.sidebar.topic
+                {
+                    body = body.child(nav("read-topic", &topic.title, Screen::Topic(id)));
                 }
                 if c.kind == "channel" {
                     body = body.child(

@@ -21,6 +21,7 @@ mod palette;
 mod rooms;
 mod settings;
 mod theme;
+mod topic;
 use blabbrr_core::layout;
 use drawer::*;
 use serde_json::{Value, json};
@@ -109,6 +110,11 @@ impl Window {
         let Some(change) = self.chat.apply(input) else {
             return;
         };
+        if let Screen::Topic(room) = self.screen
+            && (self.chat.active != Some(room) || self.chat.sidebar.topic.is_none())
+        {
+            self.show(Screen::None, tx);
+        }
         if let Screen::Modes(room) = self.screen {
             self.sync_modes(room, tx);
         }
