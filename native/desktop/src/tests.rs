@@ -240,9 +240,13 @@ fn settled(rt: &mut Runtime<Window>) {
 }
 
 fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &Value, width: f32) {
-    let active = format!("room-{}", rt.state.chat.active.unwrap());
+    let active = rt.state.chat.active.map(|id| format!("room-{id}"));
     for (key, expected) in boxes.as_object().unwrap() {
-        let key = if key == "active-room" { &active } else { key };
+        let key = if key == "active-room" {
+            active.as_ref().expect("chat layout needs an active room")
+        } else {
+            key
+        };
         let rect = elements
             .iter()
             .find(|e| !e.exiting && e.key.as_ref() == Some(key))
@@ -2831,7 +2835,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
             .any(|el| el.key.as_deref() == Some("password-input-0") && el.focused)
     );
     click(rt, "logout");
-    wait_for(rt, |s| !s.connected);
+    wait_for(rt, |s| s.chat.auth == Auth::Locked);
     assert!(rt.state.chat.lines.is_empty());
     assert!(rt.state.drafts.is_empty());
     click(rt, "password");
@@ -2840,7 +2844,10 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert!(rt.state.form.get("password") == password);
     rt.key(Key::Enter.into());
     rt.frame(0.016);
-    assert!(rt.state.connected, "Return must submit the sign-in form");
+    assert!(
+        rt.state.signing_in || rt.state.chat.auth == Auth::Open,
+        "Return must submit the sign-in form"
+    );
     wait_for(rt, |s| {
         s.chat.link == Link::Live && !s.chat.lines.is_empty()
     });
@@ -3256,5 +3263,135 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
         !rt.elements()
             .iter()
             .any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("card-")))
+    );
+}
+
+#[test]
+#[ignore = "make rune-check starts an empty local server"]
+fn account_with_the_demo() {
+    let web: Value = serde_json::from_str(
+        &std::fs::read_to_string(env::var("BLABBRR_WEB_LAYOUT").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let server = env::var("BLABBRR_URL").unwrap();
+    assert!(server.starts_with("http://127.0.0.1:"));
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.state.settings = json!({"theme":"meridian", "light":false});
+    rt.frame(0.016);
+    assert!(rt.find("password").is_none());
+    replace_input(&mut rt, "server", "invalid");
+    click(&mut rt, "login");
+    assert!(!rt.state.form.error.is_empty());
+    assert_eq!(rt.state.chat.auth, Auth::Server);
+    replace_input(&mut rt, "server", &server);
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Setup);
+    inspect_gate(&mut rt, &web["setup"], true);
+    wait_for(&mut rt, |s| s.chat.synced);
+    assert!(rt.state.form.get("again").is_empty());
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Account");
+    edit_click(&mut rt, "logout");
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    click(&mut rt, "change-server");
+    assert!(rt.find("password").is_none());
+    assert!(rt.state.form.get("username").is_empty());
+    click(&mut rt, "login");
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    inspect_gate(&mut rt, &web["login"], false);
+    wait_for(&mut rt, |s| s.chat.synced);
+    assert!(rt.state.form.get("password").is_empty());
+    assert_eq!(rt.state.settings["remember"], false);
+}
+
+fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
+    let views = web["views"].as_array().unwrap();
+    assert_eq!(views.len(), 3);
+    for view in views {
+        let width = view["width"].as_f64().unwrap() as f32;
+        let height = view["height"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, height), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} at {width}"))
+        };
+        compare_boxes(rt, &elements, &view["boxes"], width);
+        assert_eq!(find("gate-brand").text.as_deref(), view["brand"].as_str());
+        assert_eq!(find("gate-title").text.as_deref(), view["title"].as_str());
+        assert_eq!(find("login").label.as_deref(), view["action"].as_str());
+        assert!(find("username").focused);
+        for field in items(&view["fields"]) {
+            let name = field["key"].as_str().unwrap();
+            assert_eq!(
+                find(&format!("{name}-label")).text.as_deref(),
+                field["label"].as_str()
+            );
+            if let Some(note) = field["note"].as_str() {
+                assert_eq!(find(&format!("{name}-hint")).text.as_deref(), Some(note));
+            }
+        }
+        if setup {
+            assert!(rt.find("remember").is_none());
+            assert_eq!(find("gate-hint").text.as_deref(), view["hint"].as_str());
+        } else {
+            assert!(rt.find("again").is_none());
+            assert_eq!(find("remember").label.as_deref(), view["remember"].as_str());
+            assert_eq!(rt.state.form.on("remember"), view["checked"] == "true");
+        }
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    let reject = |rt: &mut Runtime<Window>, i: usize| {
+        click(rt, "login");
+        let error = &web["errors"][i];
+        assert!(!rt.state.signing_in);
+        assert_eq!(rt.state.form.error, error["reason"].as_str().unwrap());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.focused && e.key.as_deref() == error["field"].as_str())
+        );
+    };
+    reject(rt, 0);
+    replace_input(rt, "username", "demo");
+    reject(rt, 1);
+    if setup {
+        replace_input(rt, "password", &"🦀".repeat(7));
+        reject(rt, 2);
+        replace_input(rt, "password", "abcdefgh");
+        reject(rt, 3);
+        replace_input(rt, "again", "12345678");
+        reject(rt, 4);
+        replace_input(rt, "again", "abcdefgh");
+    } else {
+        click(rt, "remember");
+        assert!(!rt.state.form.on("remember"));
+        replace_input(rt, "password", "refused");
+        click(rt, "login");
+        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+        assert_eq!(rt.state.chat.auth, Auth::Locked);
+        assert!(rt.state.form.error.contains("wrong username or password"));
+        assert_eq!(rt.state.form.get("username"), "demo");
+        replace_input(rt, "password", "abcdefgh");
+    }
+    for field in items(&views[0]["fields"]) {
+        let key = field["key"].as_str().unwrap();
+        assert_eq!(rt.state.form.fields[key].is_secure(), field["secret"]);
+    }
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert!(rt.state.signing_in);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("login")
+                && e.disabled
+                && e.label.as_deref() == web["busy"].as_str())
     );
 }

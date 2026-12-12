@@ -6,14 +6,15 @@ include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
-    ComposerPanel, Control, Destination, Edit, MemberContent, MemberRow, MentionAction,
-    MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus,
-    ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft,
-    NetworkEditor, NetworkField, NetworkForm, NetworkInvite, NetworkSection, Palette, PaletteGlyph,
-    PasswordCheck, PasswordField, People, PingAction, PingHit, ReplyBar, RoomCommand, RoomMute,
-    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
-    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
-    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker,
+    ComposerPanel, Control, Destination, Edit, GateField, GatePanel, GateProblem, MemberContent,
+    MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField,
+    ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
+    NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite,
+    NetworkSection, Palette, PaletteGlyph, PasswordCheck, PasswordField, People, PingAction,
+    PingHit, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel,
+    SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel,
+    SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, ThemeMode,
+    TrackerPicker, Unavailable,
 };
 mod transport;
 
@@ -137,6 +138,19 @@ pub enum Picture {
     Preview(String),
 }
 
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Auth {
+    #[default]
+    #[serde(skip)]
+    Server,
+    Checking,
+    Setup,
+    Locked,
+    Unreachable,
+    Open,
+}
+
 pub enum Event {
     Input(Value),
     LoginFailed(String),
@@ -235,6 +249,7 @@ enum Effect {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
+    pub auth: Auth,
     pub link: Link,
     pub synced: bool,
     pub active: Option<u64>,
@@ -428,6 +443,10 @@ impl Chat {
         Ok(Self {
             model: Some(Model::new()?),
             connection: Some(Connection::connect(login, notify)?),
+            view: View {
+                auth: Auth::Checking,
+                ..View::default()
+            },
             ..Self::default()
         })
     }

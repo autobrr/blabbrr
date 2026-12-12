@@ -1225,3 +1225,93 @@ impl Chat {
         self.query(json!({"kind":"whole","draft":draft,"key":key}))
     }
 }
+
+#[derive(Deserialize, Debug)]
+pub struct GatePanel {
+    pub title: String,
+    pub hint: Option<String>,
+    pub fields: Vec<GateInput>,
+    pub remember: Option<String>,
+    pub action: String,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GateInput {
+    pub name: GateField,
+    pub label: String,
+    pub hint: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum GateField {
+    Username,
+    Password,
+    Again,
+}
+
+impl GateField {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Username => "username",
+            Self::Password => "password",
+            Self::Again => "again",
+        }
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GateProblem {
+    pub field: GateField,
+    pub reason: String,
+}
+
+impl Default for GateProblem {
+    fn default() -> Self {
+        Self {
+            field: GateField::Username,
+            reason: "That did not work. Try again.".into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Unavailable {
+    pub message: String,
+    pub retry: String,
+}
+
+impl Chat {
+    pub fn gate_panel(&self, checking: bool) -> Option<GatePanel> {
+        self.query(json!({"kind":"gate","checking":checking}))
+    }
+
+    pub fn unavailable(&self) -> Option<Unavailable> {
+        self.query(json!({"kind":"unavailable"}))
+    }
+
+    pub(crate) fn check_gate(
+        &self,
+        username: &str,
+        password: &str,
+        again: &str,
+    ) -> Result<(), GateProblem> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Check {
+            Valid,
+            Invalid(GateProblem),
+        }
+        let checked: Option<Check> = self.query(json!({
+            "kind":"gateProblem",
+            "lengths": { "username":username.chars().count(), "password":password.chars().count(), "again":again.chars().count() },
+            "same": password == again,
+        }));
+        match checked {
+            Some(Check::Valid) => Ok(()),
+            Some(Check::Invalid(error)) => Err(error),
+            None => Err(GateProblem::default()),
+        }
+    }
+}

@@ -61,7 +61,7 @@ fn connected_with(initial: Value) -> Chat {
         model: Some(Model::new().unwrap()),
         ..Default::default()
     };
-    chat.input(json!({"op":"start","restore":true,"preferred":3}));
+    chat.input(json!({"op":"start","preferred":3}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
     chat.frame("snapshot", initial);
@@ -633,4 +633,103 @@ fn resume_connects_the_network_once_without_submitting_a_draft() {
     let panel = chat.composer("draft", false).unwrap();
     assert!(matches!(panel.body, ComposerBody::Write { .. }));
     assert!(!panel.disabled);
+}
+
+#[test]
+fn the_server_selects_the_form_before_submission() {
+    for setup in [true, false] {
+        let mut chat = Chat {
+            model: Some(Model::new().unwrap()),
+            ..Default::default()
+        };
+        chat.input(json!({"op":"start","preferred":null}));
+        assert_eq!(chat.auth, Auth::Checking);
+        let me = chat.http("/auth/me");
+        chat.input(json!({"op":"response","id":me,"status":401,"payload":null}));
+        let check = chat.http("/auth/check-setup");
+        chat.response(check, json!({"setupRequired":setup}));
+        assert_eq!(chat.auth, if setup { Auth::Setup } else { Auth::Locked });
+        let panel = chat.gate_panel(false).unwrap();
+        assert_eq!(panel.remember.is_none(), setup);
+        assert!(!panel.disabled);
+        assert!(chat.gate_panel(true).unwrap().disabled);
+        let short = "🦀".repeat(7);
+        if setup {
+            assert_eq!(
+                chat.authenticate("demo", &short, &short, None)
+                    .unwrap_err()
+                    .field,
+                GateField::Password
+            );
+            assert_eq!(
+                chat.authenticate("demo", "abcdefgh", "abcdEfgh", None)
+                    .unwrap_err()
+                    .field,
+                GateField::Again
+            );
+        }
+        assert_eq!(
+            chat.authenticate("   ", "abcdefgh", "abcdefgh", None)
+                .unwrap_err()
+                .field,
+            GateField::Username
+        );
+        assert!(
+            !chat
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::Http { .. }))
+        );
+        let password = if setup { "  test  " } else { " x " };
+        chat.authenticate(" demo ", password, if setup { password } else { "" }, None)
+            .unwrap();
+        let request = chat
+            .effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Http {
+                    path,
+                    body: Some(body),
+                    ..
+                } => Some((path, body)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            request.0,
+            if setup {
+                "/api/auth/setup"
+            } else {
+                "/api/auth/login"
+            }
+        );
+        assert_eq!(request.1["username"], "demo");
+        assert!(request.1["password"] == password);
+        assert_eq!(request.1.get("rememberMe").is_none(), setup);
+        assert!(request.1.get("again").is_none());
+    }
+}
+
+#[test]
+fn unreachable_servers_do_not_offer_login_or_setup() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":null}));
+    let me = chat.http("/auth/me");
+    chat.input(json!({"op":"response","id":me,"status":503,"payload":null}));
+    assert_eq!(chat.auth, Auth::Unreachable);
+    assert!(chat.gate_panel(false).is_none());
+    assert_eq!(chat.unavailable().unwrap().retry, "Try again");
+    assert!(
+        chat.authenticate("demo", "abcdefgh", "abcdefgh", None)
+            .is_err()
+    );
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { .. }))
+    );
 }

@@ -5,6 +5,12 @@ export BLABBRR_URL="http://127.0.0.1:${BLABBRR_DEMO_PORT:?}"
 export BLABBRR_E2E_USER=demo
 export BLABBRR_E2E_PASSWORD="${BLABBRR_DEMO_PASSWORD:?}"
 case ${1:-} in
+    gate)
+        export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/gate.json"
+        node web/e2e/gate.mjs > "$BLABBRR_WEB_LAYOUT"
+        unset BLABBRR_DEMO_PASSWORD
+        exec cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::account_with_the_demo -- --exact --ignored
+        ;;
     panes|networks) exec node "web/e2e/$1.mjs" ;;
     channel|pings)
         export BLABBRR_SIM="127.0.0.1:${BLABBRR_SIM_PORT:?}"

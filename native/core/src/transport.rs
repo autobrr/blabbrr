@@ -1,4 +1,4 @@
-use crate::{Effect, Event};
+use crate::{Auth, Chat, Effect, Event, GateProblem};
 use reqwest::{
     Url,
     blocking::{Client, Response},
@@ -20,11 +20,7 @@ pub trait SessionStore: Send + Sync {
 
 pub struct Login {
     pub server: String,
-    pub username: String,
-    pub password: String,
-    pub setup: bool,
     pub store: Option<Arc<dyn SessionStore>>,
-    pub restore: bool,
     pub preferred: Option<u64>,
 }
 
@@ -61,6 +57,31 @@ fn save(jar: &Jar, api: &str, store: &dyn SessionStore, notify: &Notify) {
     }
 }
 
+impl Chat {
+    pub fn authenticate(
+        &mut self,
+        username: &str,
+        password: &str,
+        again: &str,
+        store: Option<Arc<dyn SessionStore>>,
+    ) -> Result<(), GateProblem> {
+        let username = username.trim();
+        if !matches!(self.auth, Auth::Setup | Auth::Locked) {
+            return Err(GateProblem::default());
+        }
+        self.check_gate(username, password, again)?;
+        let remember = store.is_some();
+        if let Some(connection) = self.connection.as_mut() {
+            connection.store = store;
+        }
+        self.apply(json!({"op":"authenticate", "login":{
+            "username":username, "password":password, "rememberMe":remember
+        }}))
+        .ok_or_else(GateProblem::default)?;
+        Ok(())
+    }
+}
+
 impl Connection {
     pub fn connect(
         login: Login,
@@ -91,24 +112,15 @@ impl Connection {
         };
         let target = Arc::downgrade(&connection.notify);
         thread::spawn(move || {
-            if login.restore {
-                if let Some(cookie) = login.store.as_ref().and_then(|s| s.load(&api)) {
-                    let url = Url::parse(&format!("{api}/events")).expect("validated URL");
-                    for pair in cookie.split("; ") {
-                        jar.add_cookie_str(&format!("{pair}; Path=/"), &url)
-                    }
-                } else {
-                    if let Some(notify) = target.upgrade() {
-                        notify(Event::LoginFailed("Sign in again".into()));
-                    }
-                    return;
+            if let Some(cookie) = login.store.as_ref().and_then(|s| s.load(&api)) {
+                let url = Url::parse(&format!("{api}/events")).expect("validated URL");
+                for pair in cookie.split("; ") {
+                    jar.add_cookie_str(&format!("{pair}; Path=/"), &url)
                 }
             }
             if let Some(notify) = target.upgrade() {
                 notify(Event::Input(
-                    json!({"op":"start", "restore":login.restore,"setup":login.setup,
-                    "preferred":login.preferred,
-                    "login":{"username":login.username,"password":login.password,"rememberMe":login.store.is_some()}}),
+                    json!({"op":"start", "preferred":login.preferred}),
                 ));
             }
         });

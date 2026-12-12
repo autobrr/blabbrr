@@ -61,7 +61,7 @@ impl Window {
             s.form.set("server", format!("http://127.0.0.1:{port}"));
             s.form.set("username", "demo");
             s.form.set("password", password);
-            s.login(false);
+            s.check_server();
         } else if !cfg!(test) {
             s.settings = config()
                 .and_then(|p| fs::read(p).ok())
@@ -70,9 +70,8 @@ impl Window {
                 .unwrap_or(json!({}));
             s.form.set("server", string(&s.settings["server"]));
             s.form.set("username", string(&s.settings["username"]));
-            if s.settings["remember"] == true {
-                s.form.set("remember", "yes");
-                s.login(true);
+            if !s.form.get("server").is_empty() {
+                s.check_server();
             }
         }
         s
@@ -92,27 +91,27 @@ impl Window {
         self.form
             .set("username", string(&self.settings["username"]));
         self.persist();
+        self.check_server();
     }
-    pub fn login(&mut self, restore: bool) {
-        if self.connected {
+
+    fn session_store(&self, remember: bool) -> Option<Arc<dyn SessionStore>> {
+        (remember && !self.demo && !cfg!(test)).then(|| Arc::new(Keyring) as Arc<dyn SessionStore>)
+    }
+
+    pub(super) fn check_server(&mut self) {
+        if !matches!(self.chat.auth, Auth::Server | Auth::Unreachable) {
             return;
         }
         let server = self.form.get("server").trim().to_owned();
-        let username = self.form.get("username").trim().to_owned();
-        let remember = self.form.on("remember") && !self.demo && !cfg!(test);
+        let known = self.settings["server"] == server;
         let login = Login {
             server: server.clone(),
-            username: username.clone(),
-            password: self.form.get("password").into(),
-            setup: self.form.on("setup"),
-            restore,
-            preferred: if self.settings["server"] == server && self.settings["username"] == username
-            {
+            preferred: if known {
                 self.settings["active"].as_u64()
             } else {
                 None
             },
-            store: remember.then(|| Arc::new(Keyring) as Arc<dyn SessionStore>),
+            store: self.session_store(known && self.settings["remember"] == true),
         };
         self.session += 1;
         let session = self.session;
@@ -125,60 +124,74 @@ impl Window {
             })
         }) {
             Ok(chat) => {
+                self.chat = chat;
+                self.form.set("server", server);
+                self.form.error.clear();
+            }
+            Err(e) => self.form.error = e,
+        }
+    }
+
+    pub(super) fn auth_changed(&mut self, previous: Auth, tx: &mut Tx) {
+        if previous == Auth::Open {
+            self.sign_out();
+            return;
+        }
+        match self.chat.auth {
+            Auth::Setup | Auth::Locked => {
+                self.form.set("remember", "yes");
+                if self.demo && !self.form.get("password").is_empty() {
+                    self.submit_gate(tx);
+                } else {
+                    tx.focus("username", false);
+                }
+            }
+            Auth::Open => {
+                let server = self.form.get("server");
+                let username = self.form.get("username").trim();
                 if self.settings["server"] != server || self.settings["username"] != username {
                     self.settings["folded"] = json!([]);
                     self.settings["active"] = Value::Null;
                 }
                 self.settings["server"] = json!(server);
                 self.settings["username"] = json!(username);
-                self.settings["remember"] = json!(remember);
-                self.connected = true;
-                self.chat = chat;
-                self.form.set("password", "");
+                if self.signing_in {
+                    self.settings["remember"] = json!(self.form.on("remember"));
+                }
+                self.signing_in = false;
+                self.form = Form::default();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn submit_gate(&mut self, tx: &mut Tx) {
+        if self.signing_in {
+            return;
+        }
+        if matches!(self.chat.auth, Auth::Server | Auth::Unreachable) {
+            self.check_server();
+            return;
+        }
+        let store = self.session_store(self.form.on("remember"));
+        match self.chat.authenticate(
+            self.form.get("username"),
+            self.form.get("password"),
+            self.form.get("again"),
+            store,
+        ) {
+            Ok(()) => {
+                self.signing_in = true;
                 self.form.error.clear();
             }
-            Err(e) => self.form.error = e,
+            Err(error) => {
+                self.form.error = error.reason;
+                tx.focus(error.field.key(), false);
+                tx.scroll_into_view(error.field.key());
+            }
         }
     }
-    pub fn account(&self) -> El {
-        let setup = self.form.on("setup");
-        let mut body = col()
-            .w(354.)
-            .gap(14.)
-            .padding(24.)
-            .radius(14.)
-            .fill(panel())
-            .border(1., edge())
-            .child(label("blabbrr", 26., 750., foreground()))
-            .child(self.form.field("server", "Server URL", false))
-            .child(self.form.field("username", "Username", false))
-            .child(
-                self.form
-                    .input("password", "Password", true)
-                    .on_submit(|s: &mut Window, _: &mut Tx| s.login(false)),
-            )
-            .child(self.form.toggle("remember", "Stay signed in"));
-        if !self.form.error.is_empty() {
-            body = body.child(hint(&self.form.error))
-        }
-        body = body
-            .child(
-                action("login", if setup { "Create account" } else { "Sign in" })
-                    .on_press(|s: &mut Window| s.login(false)),
-            )
-            .child(
-                action(
-                    "setup",
-                    if setup {
-                        "Back to sign in"
-                    } else {
-                        "Set up a new server"
-                    },
-                )
-                .on_press(|s: &mut Window| s.form.flip("setup")),
-            );
-        col().w_full().h_full().center().fill(bg()).child(body)
-    }
+
     pub fn notify(&self, alert: blabbrr_core::Notification) {
         if self.demo || cfg!(test) || self.settings["notifications"] != true {
             return;

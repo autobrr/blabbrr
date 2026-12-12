@@ -29,9 +29,15 @@ if curl --noproxy '*' -s --max-time 1 "http://$address/api/auth/check-setup" >/d
 fi
 
 password=$(openssl rand -hex 20)
-printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
+seed=250000
+if [[ ${1:-} == --fresh ]]; then
+    shift
+    seed=5000
+else
+    printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
+fi
 ./blabbrr demo --data-dir "$data" --listen "$address" --base-url / --secure-cookies=false \
-    --sim-listen "127.0.0.1:$sim_port" --seed 250000 &
+    --sim-listen "127.0.0.1:$sim_port" --seed "$seed" &
 server=$!
 
 for ((attempt=0; attempt<300; attempt++)); do

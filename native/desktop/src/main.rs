@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use blabbrr_core::{Chat, Event, Link, Message, NetworkDraft, SetupDraft, SojuLogin};
+use blabbrr_core::{Auth, Chat, Event, Link, Message, NetworkDraft, SetupDraft, SojuLogin};
 use chrono::{DateTime, Local};
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
@@ -15,6 +15,7 @@ mod chrome;
 mod composer;
 mod conversation;
 mod drawer;
+mod gate;
 mod media;
 mod mentions;
 mod menus;
@@ -40,7 +41,7 @@ struct Window {
     chat: Chat,
     media: media::Media,
     handle: Option<rune::AppHandle<Window>>,
-    connected: bool,
+    signing_in: bool,
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
@@ -104,8 +105,12 @@ impl Window {
                 return;
             }
             Event::LoginFailed(reason) => {
-                self.sign_out();
+                if self.chat.auth == Auth::Open {
+                    self.sign_out();
+                }
+                self.signing_in = false;
                 self.form.error = reason;
+                tx.scroll_into_view("gate-feedback");
                 return;
             }
             Event::Notice(reason) => {
@@ -114,12 +119,19 @@ impl Window {
             }
             Event::Input(input) => input,
         };
+        let auth = self.chat.auth;
         let previous = self.chat.active;
         let synced = self.chat.synced;
         let roster = self.chat.roster.clone();
         let Some(change) = self.chat.apply(input) else {
             return;
         };
+        if auth != self.chat.auth {
+            self.auth_changed(auth, tx);
+        }
+        if self.chat.auth != Auth::Open {
+            return;
+        }
         if let Screen::Remove(id) = self.screen
             && !self.chat.networks.iter().any(|network| network.id == id)
         {
@@ -531,8 +543,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         })
         .flatten();
     theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
-    if !s.connected {
-        return s.account();
+    if s.chat.auth != Auth::Open {
+        return s.gate(cx.window_size());
     }
     let width = cx.window_size().0;
     let drawer = s.screen != Screen::None;
@@ -632,7 +644,7 @@ fn app() -> App<Window> {
         ..rune::Chrome::DEFAULT
     });
     let app = app.on_close_request(|s: &mut Window, tx: &mut Tx| {
-        if s.connected && s.settings["background"] == true {
+        if s.chat.auth == Auth::Open && s.settings["background"] == true {
             s.focused = false;
             tx.minimize();
             rune::CloseResponse::Defer

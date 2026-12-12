@@ -15,6 +15,9 @@ import {
   networkEditor,
   networkSetup,
   checkPassword,
+  gatePanel,
+  gateProblem,
+  unavailable,
   createPingEditor,
   deviceAlert,
   isWordList,
@@ -171,7 +174,8 @@ const api = createApi({
 })
 
 type Input =
-  | { op: "start"; login: SignIn; restore: boolean; setup: boolean; preferred: number | null }
+  | { op: "start"; preferred: number | null }
+  | { op: "authenticate"; login: SignIn }
   | { op: "channel"; room: number | null }
   | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
   | { op: "refreshModes" }
@@ -257,11 +261,15 @@ export function input(raw: string) {
         preview: (words) => api.previewMentions(words),
       })
       session.attend(false)
-      if (event.restore) session.start()
-      else {
-        const login = event.setup ? session.setUp(event.login) : session.signIn(event.login)
-        login.catch((error: unknown) => effects.push({ kind: "refused", error: failed(error) }))
-      }
+      session.start()
+      return
+    }
+    case "authenticate": {
+      const mode = session.getState().auth
+      if (mode !== "locked" && mode !== "setup") return
+      const { username, password } = event.login
+      const login = mode === "setup" ? session.setUp({ username, password }) : session.signIn(event.login)
+      login.catch((error: unknown) => effects.push({ kind: "refused", error: failed(error) }))
       return
     }
     case "pings":
@@ -370,9 +378,6 @@ export function drain() {
   const me = networks.find((n) => n.id === buffers.find((b) => b.id === active)?.network)?.nick ?? ""
   const members = roster?.room === active ? roster.list.members : []
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
-  if (state.auth !== previous?.auth && ["unreachable", "locked", "setup"].includes(state.auth)) {
-    effects.push({ kind: "refused", error: state.auth === "unreachable" ? "Couldn’t reach the server" : "Sign in again" })
-  }
   const result = JSON.stringify({
     rosterChanged, completed, running: active !== null && commands.has(active),
     effects: effects.splice(0), notifications: notifications.splice(0),
@@ -390,7 +395,7 @@ export function drain() {
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
     view: state !== previous ? {
-      active, link: state.link, synced: state.synced,
+      auth: state.auth, active, link: state.link, synced: state.synced,
       roster: active === null ? "" : rosterVersion(rosters, active),
       divider: timeline?.divider,
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
@@ -415,6 +420,9 @@ type QueryInput =
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
   | { kind: "isWordList"; text: string }
+  | { kind: "gate"; checking: boolean }
+  | { kind: "gateProblem"; lengths: Parameters<typeof gateProblem>[1]; same: boolean }
+  | { kind: "unavailable" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
   | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; notifications: boolean; requesting: boolean; now: number }
   | { kind: "themes"; query: string }
@@ -451,6 +459,14 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "pingDraft") return pings.get().draft
   if (request.kind === "isWordList") return isWordList(request.text)
+  if (request.kind === "unavailable") return unavailable
+  if (request.kind === "gate" || request.kind === "gateProblem") {
+    const mode = session.getState().auth
+    if (mode !== "locked" && mode !== "setup") return null
+    if (request.kind === "gate") return gatePanel(mode, request.checking)
+    const problem = gateProblem(mode, request.lengths, request.same)
+    return problem ? { invalid: problem } : "valid"
+  }
   if (request.kind === "checkPassword") return checkPassword(request.lengths, request.same)
   if (request.kind === "settings") {
     const state = session.getState()

@@ -1,11 +1,11 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { columns, draftReply, layout, mentionCount, networkLocation } from "@/core/presentation"
+import { columns, draftReply, layout, mentionCount, networkLocation, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
-import { Login, Setup } from "../account"
+import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { changeDraft, Composer, mentionInDraft } from "../composer"
 import { IconAction, keys, placeName, plural, useHeldTrue, useMediaQuery, useSession, useSessionState } from "../kit"
@@ -66,17 +66,16 @@ export function AppShell() {
     case "checking":
       return <main className="gate" aria-busy="true" />
     case "setup":
-      return <Setup />
     case "locked":
-      return <Login />
+      return <Gate key={auth} mode={auth} />
     case "unreachable":
       return (
         <main className="gate">
           <div className="gate-card" role="alert">
             <p className="brand">blabbrr</p>
-            <p>The server did not answer.</p>
+            <p>{unavailable.message}</p>
             <Button type="button" onClick={() => session.start()}>
-              Try again
+              {unavailable.retry}
             </Button>
           </div>
         </main>

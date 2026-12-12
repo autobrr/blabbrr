@@ -176,28 +176,11 @@ impl Window {
         let rem = self.rem();
         let show = format!("show-{key}");
         let revealed = self.form.fields.get(key).is_some_and(TextEdit::is_revealed);
-        let empty = TextEdit::default();
-        let field = key.to_owned();
-        let mut input = text_input(
-            self.form.fields.get(key).unwrap_or(&empty),
-            TextStyle::new(if small { rem.max(16.) } else { 0.875 * rem }, 400.),
-        )
-        .single_line()
-        .key(key.to_owned())
-        .label(name.to_owned())
-        .placeholder(placeholder.to_owned(), dim())
-        .disabled(disabled)
-        .w_full()
-        .h(2.25 * rem)
-        .px(0.75 * rem + 1.)
-        .py(0.5 * rem)
-        .radius(0.375 * rem)
-        .color(foreground())
-        .fill(panel())
-        .border(1., edge())
-        .focus_border(blue())
-        .on_edit(move |s: &mut Window| s.form.fields.entry(field.clone()).or_default())
-        .on_submit(Self::submit_network);
+        let mut input = self
+            .form_input(key, name, small)
+            .placeholder(placeholder.to_owned(), dim())
+            .disabled(disabled)
+            .on_submit(Self::submit_network);
         if self.screen == Screen::Setup {
             let field = key.to_owned();
             input = input.on_input_change(move |s: &mut Window, _| s.update_setup(&field));
@@ -225,7 +208,7 @@ impl Window {
         )
     }
 
-    pub(super) fn check_mark(&self, on: bool) -> El {
+    pub(crate) fn check_mark(&self, on: bool) -> El {
         let rem = self.rem();
         let mut check = row()
             .size(rem, rem)

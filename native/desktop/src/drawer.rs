@@ -116,14 +116,6 @@ impl Form {
     pub fn flip(&mut self, key: &str) {
         self.set(key, if self.on(key) { "" } else { "yes" })
     }
-    pub fn toggle(&self, key: &str, title: &str) -> El {
-        let key = key.to_owned();
-        action(
-            &key,
-            &format!("{}  {title}", if self.on(&key) { "✓" } else { "○" }),
-        )
-        .on_press(move |s: &mut Window| s.form.flip(&key))
-    }
     pub fn input(&self, key: &str, title: &str, secret: bool) -> El {
         let empty = TextEdit::default();
         let mut input = text_input(
@@ -149,16 +141,31 @@ impl Form {
         let key = key.to_owned();
         input.on_edit(move |s: &mut Window| s.form.fields.entry(key.clone()).or_default())
     }
-    pub fn field(&self, key: &str, title: &str, secret: bool) -> El {
-        col()
-            .w_full()
-            .gap(4.)
-            .child(hint(title))
-            .child(self.input(key, title, secret))
-    }
 }
 
 impl Window {
+    pub fn form_input(&self, key: &str, name: &str, small: bool) -> El {
+        let rem = self.rem();
+        let empty = TextEdit::default();
+        let field = key.to_owned();
+        text_input(
+            self.form.fields.get(key).unwrap_or(&empty),
+            TextStyle::new(if small { rem.max(16.) } else { 0.875 * rem }, 400.),
+        )
+        .single_line()
+        .key(key.to_owned())
+        .label(name.to_owned())
+        .w_full()
+        .h(2.25 * rem)
+        .px(0.75 * rem + 1.)
+        .py(0.5 * rem)
+        .radius(0.375 * rem)
+        .color(foreground())
+        .fill(panel())
+        .border(1., edge())
+        .focus_border(blue())
+        .on_edit(move |s: &mut Window| s.form.fields.entry(field.clone()).or_default())
+    }
     pub fn fetch(&mut self, call: impl Into<blabbrr_core::Call>, then: Callback) {
         self.start_request(call, Completion::Then(then));
     }

@@ -86,7 +86,9 @@ const gutter = css.match(/--gutter: ([\d.]+)rem;/)?.[1]
 if (!gutter) throw new Error("Set --gutter in web/src/app/styles.css in rem")
 const replyWide = css.match(/@container composer \(min-width: ([\d.]+)rem\)/)?.[1]
 if (!replyWide) throw new Error("Set the composer container breakpoint in web/src/app/styles.css in rem")
-const constants = Object.entries({ ...layout, replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
+const gateWidth = css.match(/\.gate-card\s*\{[^}]*inline-size: min\(([\d.]+)rem, 100%\)/)?.[1]
+if (!gateWidth) throw new Error("Set the gate card width in web/src/app/styles.css in rem")
+const constants = Object.entries({ ...layout, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
