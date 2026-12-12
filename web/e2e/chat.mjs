@@ -32,7 +32,10 @@ await frames(5)
 const bufferId = await page.evaluate(() => Number(localStorage.getItem("snug.lastRoom")))
 const newest = async () => (await page.evaluate(async (buffer) => (await fetch(`/api/buffers/${buffer}/messages?limit=1`)).json(), bufferId)).messages[0]
 
-const pickedKey = await page.locator(".row[data-row^='m']:not([data-self])").nth(-14).getAttribute("data-row")
+const direct = page.locator(".row[data-row^='m']:not([data-self])", {
+  hasNot: page.locator(".nick", { hasText: "SiteBridge" }),
+})
+const pickedKey = await direct.nth(-14).getAttribute("data-row")
 const targetRow = page.locator(`.row[data-row='${pickedKey}']`)
 const targetNick = await targetRow.evaluate((row) => {
   const nick = row.querySelector(".nick").cloneNode(true)
