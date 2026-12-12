@@ -4,7 +4,7 @@ import { Fragment, useState } from "react"
 
 import type { Preset } from "@/protocol"
 
-import { Panel, SheetForm, useLookups, useSession } from "../kit"
+import { checkedDay, Panel, SheetForm, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 import { networkSetup, trackerPanel } from "@/core/presentation"
 import { SetupField } from "./SetupField"
@@ -178,9 +178,4 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
 
 function pageName(address: string): string {
   return URL.canParse(address) ? new URL(address).host : address
-}
-
-function checkedDay(day: string): string {
-  const date = new Date(`${day}T12:00:00`)
-  return Number.isNaN(date.getTime()) ? day : date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
 }

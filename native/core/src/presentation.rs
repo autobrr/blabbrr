@@ -525,7 +525,7 @@ pub struct TextSetting {
 #[derive(Deserialize)]
 pub struct ExampleLine {
     pub nick: String,
-    pub time: String,
+    pub ts: i64,
     pub text: String,
     #[serde(default)]
     pub folded: bool,
@@ -1240,11 +1240,7 @@ impl Chat {
         self.query(json!({"kind":"initialSetup", "preset":preset}))
     }
     pub fn setup_panel(&self, draft: &SetupDraft, saving: bool) -> Option<SetupPanel> {
-        let day = draft.preset["checked"].as_str().unwrap_or_default();
-        let checked = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-            .map(|date| date.format("%b %-d, %Y").to_string())
-            .unwrap_or_else(|_| day.to_owned());
-        self.query(json!({"kind":"setup","draft":draft,"saving":saving,"checked":checked}))
+        self.query(json!({"kind":"setup","draft":draft,"saving":saving}))
     }
     pub fn setup_command(&self, draft: &SetupDraft, key: &str) -> Option<SetupCommand> {
         self.query(json!({"kind":"whole","draft":draft,"key":key}))

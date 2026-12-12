@@ -330,7 +330,11 @@ impl Window {
             .child(line);
         if !panel.chips.is_empty() {
             let size = 0.8125 * rem;
-            let mut chips = row().w_full().flex_wrap().gap(0.35 * rem);
+            let mut chips = row()
+                .key("search-chips")
+                .w_full()
+                .flex_wrap()
+                .gap(0.35 * rem);
             for text in &panel.chips {
                 chips = chips.child(
                     label(text, size, 400., blue())
@@ -502,7 +506,7 @@ impl Window {
         }
         meta = meta
             .child(spacer())
-            .child(label(time, 0.75 * rem, 400., dim()));
+            .child(label(time, 0.75 * rem, 400., dim()).key(format!("hit-time-{id}")));
         let mut pos = 0;
         let mut spans = Vec::new();
         for segment in items(&hit["segments"]) {

@@ -1,8 +1,7 @@
 import { motdHint, shownText, topicFormat, topicSettings } from "@/core/presentation"
 import type { Buffer } from "@/protocol"
 
-declare function clockTime(at: number): string
-declare function dayLabel(at: number, now: number): string
+import { clockTime, dayLabel } from "./calendar"
 
 const { entryCredit, topicView } = topicFormat(clockTime, dayLabel)
 export { entryCredit }

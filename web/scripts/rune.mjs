@@ -21,6 +21,11 @@ const [bundle] = await build({
 })
 await writeFile(process.argv[2], bundle.output[0].code)
 
+const { dateFormats } = await import("../src/core/presentation/day.ts")
+const styles = Object.keys(dateFormats).map((name) => name[0].toUpperCase() + name.slice(1))
+await writeFile(resolve(process.argv[2], "../dates.rs"),
+  '#[derive(serde::Deserialize)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}")
+
 const { calls } = await import("../src/native/calls.ts")
 const { quoteModes } = await import("../src/protocol/wire.ts")
 const variants = []

@@ -10,15 +10,15 @@ export function searchPlan(text: string, room: BufferId | null, wanted: string, 
   return { places, where, asked, blank: text.trim() === "", inside: where === "here" ? room : null }
 }
 
-export function filters(query: SearchQuery, place: SearchScope): string[] {
+function filters(query: SearchQuery, place: SearchScope, format: (ts: number) => string): string[] {
   return [
     ...query.from.map((nick) => `from ${nick}`),
     ...query.in.map((name) => `in ${name}`),
     ...query.excluded.map((term) => `without "${term}"`),
     ...(query.hasLink ? ["with a link"] : []),
     ...(query.mentions && place !== "mentions" ? ["mentions you"] : []),
-    ...(query.after === undefined ? [] : [`after ${new Date(query.after).toLocaleDateString()}`]),
-    ...(query.before === undefined ? [] : [`before ${new Date(query.before).toLocaleDateString()}`]),
+    ...(query.after === undefined ? [] : [`after ${format(query.after)}`]),
+    ...(query.before === undefined ? [] : [`before ${format(query.before)}`]),
   ]
 }
 
@@ -66,7 +66,7 @@ function searchBody(plan: ReturnType<typeof searchPlan>, name: string, status: S
   return { kind: "message", text: "Nothing matches." }
 }
 
-export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, channel: boolean, waiting: number, status: SearchStatus) {
+export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, channel: boolean, waiting: number, format: (ts: number) => string, status: SearchStatus) {
   const { where } = plan
   const tabs = plan.places.map((place) => {
     if (place === "here") return { place, label: channel ? name.replace(/^#/, "") : name, icon: channel ? "hash" : "search", count: 0 } as const
@@ -76,7 +76,7 @@ export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, c
   return {
     tabs,
     placeholder: where === "mentions" ? "Search the lines that mention you" : where === "here" ? `Search ${name}` : "Search every channel and chat",
-    chips: status.failed || status.query === null || plan.asked === "" ? [] : filters(status.query, where),
+    chips: status.failed || status.query === null || plan.asked === "" ? [] : filters(status.query, where, format),
     showPlace: where !== "here",
     body: searchBody(plan, name, status),
   }

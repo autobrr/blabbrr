@@ -5,7 +5,7 @@ import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type 
 import { searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
-import { clockTime, dayLabel, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
+import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
 import { Button, DialogClose, Kbd, ToggleGroup, ToggleGroupItem } from "../primitives"
 
 export type SearchRequest = { readonly text: string; readonly scope?: SearchScope }
@@ -78,7 +78,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const first = pages[0]
   const terms = first?.query.terms ?? []
   const words = first?.query.words ?? []
-  const { tabs, placeholder, chips, showPlace, body } = searchPanel(plan, here, scope?.kind === "channel", waiting, {
+  const { tabs, placeholder, chips, showPlace, body } = searchPanel(plan, here, scope?.kind === "channel", waiting, filterDate, {
     failed: search.isError,
     count: first === undefined ? null : hits.length,
     empty: first?.empty ?? false,

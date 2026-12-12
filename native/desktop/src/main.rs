@@ -349,6 +349,10 @@ struct TranscriptLine {
     gap: f32,
 }
 
+fn timestamp(ts: i64, rem: f32) -> El {
+    label(blabbrr_core::clock_time(ts), 0.75 * rem, 400., dim()).help(blabbrr_core::full_time(ts))
+}
+
 impl TranscriptLine {
     fn new(s: &Window, compact: bool, lead: bool) -> Self {
         let rem = s.rem();
@@ -367,7 +371,7 @@ impl TranscriptLine {
         }
     }
 
-    fn render(&self, ts: i64, author: El, body: El) -> El {
+    fn render(&self, time: El, author: El, body: El) -> El {
         let Self {
             compact,
             lead,
@@ -375,13 +379,12 @@ impl TranscriptLine {
             gap,
             ..
         } = *self;
-        let when = blabbrr_core::clock_time(ts);
         let baseline = match (cfg!(target_os = "macos"), compact, rem) {
             (false, true, 16. | 18.) | (true, true, 15.) | (true, false, 16.) => 2.,
             _ => 1.,
         };
         let leading = (self.size * layout::LINEHEIGHT).round();
-        let time = label(when, 0.75 * rem, 400., dim())
+        let time = time
             .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
             .mt(baseline);
         let entry = row()
@@ -461,7 +464,11 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .key(format!("body-{id}"))
         .min_w(0.);
     let mut entry = layout
-        .render(m.ts, author, body)
+        .render(
+            timestamp(m.ts, rem).key(format!("message-time-{id}")),
+            author,
+            body,
+        )
         .key(format!("line-{id}-{compact}"))
         .hover_group()
         .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))

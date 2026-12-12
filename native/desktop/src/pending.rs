@@ -97,7 +97,13 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     if let Some(note) = note(p, layout.rem) {
         body = body.child(note.key(format!("pending-status-{tag}")));
     }
-    let mut row = layout.render(p.ts, author, body);
+    let time = label(
+        blabbrr_core::clock_time(p.ts),
+        0.75 * layout.rem,
+        400.,
+        dim(),
+    );
+    let mut row = layout.render(time, author, body);
     if matches!(p.delivery, Delivery::Failed { .. }) {
         row = row.child(
             el().key(format!("pending-marker-{tag}"))

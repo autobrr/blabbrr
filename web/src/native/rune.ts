@@ -53,7 +53,6 @@ import {
   roomBadge,
   roomMenu,
   layout,
-  relativeDay,
   searchPlan,
   appendMention,
   insertMention,
@@ -87,13 +86,12 @@ import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type St
 import type { ChatNotification, MemberList, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
+import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
 import { sidebar } from "./sidebar"
 
-declare function dayLabel(at: number, now: number): string
-declare function clockTime(at: number): string
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
 let roster: { room: number; list: MemberList } | undefined
@@ -220,7 +218,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
           ...result,
           hits: result.hits.map((hit) => ({
             ...hit,
-            dayLabel: relativeDay(hit.ts, now) ?? dayLabel(hit.ts, now),
+            dayLabel: dayLabel(hit.ts, now),
             time: clockTime(hit.ts),
             place: names.get(hit.buffer) ?? "another channel",
             segments: highlight(hit.text, terms, words),
@@ -445,7 +443,7 @@ type QueryInput =
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
   | { kind: "initialSetup"; preset: Preset }
-  | { kind: "setup"; draft: networkSetup.Draft; saving: boolean; checked: string }
+  | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendMention"; text: string; nick: string }
@@ -482,8 +480,8 @@ function answer(request: QueryInput) {
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
           switch (row.kind) {
-            case "message": return [{ nick: row.message.nick, time: clockTime(row.message.ts), text: row.message.text }]
-            case "activity": return [{ nick: "", time: "", text: row.activity.text, folded: row.activity.kind === "group" }]
+            case "message": return [{ nick: row.message.nick, ts: row.message.ts, text: row.message.text }]
+            case "activity": return [{ nick: "", ts: row.message.ts, text: row.activity.text, folded: row.activity.kind === "group" }]
             case "day": case "unread": return []
           }
         })
@@ -521,7 +519,7 @@ function answer(request: QueryInput) {
     return { ...picker, choices: picker.choices.map(({ index }) => index) }
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
-  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, () => request.checked)
+  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
   const { active, timelines, buffers, networks, preferences } = session.getState()
   if (request.kind === "networkMenu") {
@@ -534,7 +532,7 @@ function answer(request: QueryInput) {
     const room = buffers.find((entry) => entry.id === active)
     const plan = searchPlan(request.text, room?.id ?? null, request.place)
     const name = room ? placeName(room, networks) : ""
-    return { where: plan.where, ...searchPanel(plan, name, room?.kind === "channel", mentionCount(buffers), request.status) }
+    return { where: plan.where, ...searchPanel(plan, name, room?.kind === "channel", mentionCount(buffers), filterDate, request.status) }
   }
   if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
   if (request.kind === "site") {

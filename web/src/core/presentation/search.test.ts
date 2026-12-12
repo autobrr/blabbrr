@@ -9,7 +9,7 @@ describe("history and mentions", () => {
     const noRoom = searchPlan("owl", null, "here")
     expect(noRoom.where).toBe("everywhere")
     expect(noRoom.inside).toBeNull()
-    expect(searchPanel(noRoom, "", false, 2, page).tabs.map((tab) => tab.label)).toEqual(["Everywhere", "Mentions"])
+    expect(searchPanel(noRoom, "", false, 2, String, page).tabs.map((tab) => tab.label)).toEqual(["Everywhere", "Mentions"])
     expect(searchPlan("", null, "everywhere", -1).where).toBe("mentions")
     expect(searchPlan("", 4, "mentions", 1).where).toBe("here")
   })
@@ -19,23 +19,30 @@ describe("history and mentions", () => {
     const some = searchPlan("  owl ", 4, "mentions")
     expect(all.asked).toBe("is:mention")
     expect(some.asked).toBe("is:mention owl")
-    const view = searchPanel(all, "#garden", true, 3, page)
+    const view = searchPanel(all, "#garden", true, 3, String, page)
     expect(view.tabs.at(-1)?.count).toBe(3)
     expect(view.body).toEqual({ kind: "message", text: "No one has mentioned you yet." })
-    expect(searchPanel(some, "#garden", true, 3, page).body).toEqual({ kind: "message", text: "No mention of you has those words." })
+    expect(searchPanel(some, "#garden", true, 3, String, page).body).toEqual({ kind: "message", text: "No mention of you has those words." })
+  })
+
+  it("formats both date filters with the client calendar", () => {
+    const plan = searchPlan("owl", 4, "here")
+    const query = { terms: [], words: [], excluded: [], from: [], in: [], hasLink: false, mentions: false, after: 0, before: 42 }
+    const view = searchPanel(plan, "#garden", true, 0, (ts) => `day ${ts}`, { ...page, query })
+    expect(view.chips).toEqual(["after day 0", "before day 42"])
   })
 
   it("hides the previous filters when a new search fails", () => {
     const plan = searchPlan("owl", 4, "here")
     const query = { terms: [], words: [], excluded: [], from: ["zeph"], in: [], hasLink: false, mentions: false }
-    const chips = (failed: boolean) => searchPanel(plan, "#garden", true, 0, { ...page, query, failed }).chips
+    const chips = (failed: boolean) => searchPanel(plan, "#garden", true, 0, String, { ...page, query, failed }).chips
     expect(chips(false)).toEqual(["from zeph"])
     expect(chips(true)).toEqual([])
   })
 
   it("offers a wider search only for a valid local query that found no matches", () => {
     const plan = searchPlan("owl", 4, "here")
-    const result = (status: Partial<SearchStatus>) => searchPanel(plan, "#garden", true, 0, { ...page, ...status }).body
+    const result = (status: Partial<SearchStatus>) => searchPanel(plan, "#garden", true, 0, String, { ...page, ...status }).body
     expect(plan.inside).toBe(4)
     expect(result({ count: null })).toEqual({ kind: "message", text: "Searching" })
     expect(result({ empty: true })).toEqual({ kind: "message", text: "Add a word to look for, or a filter such as from:nick." })

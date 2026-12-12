@@ -535,7 +535,12 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
                             .center_y()
                             .gap(0.5 * rem)
                             .child(body_text(&line.nick, size, 700., nick_color(&line.nick)))
-                            .child(body_text(&line.time, 0.75 * rem, 400., dim())),
+                            .child(
+                                timestamp(line.ts, rem).font(
+                                    TextStyle::new(0.75 * rem, 400.)
+                                        .lh(0.75 * rem * layout::LINEHEIGHT),
+                                ),
+                            ),
                     )
                     .child(
                         body_text(&line.text, size, 400., foreground())

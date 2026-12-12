@@ -1969,10 +1969,34 @@ fn compare_search(rt: &Runtime<Window>, web: &Value) {
         find("more").and_then(|e| e.label.as_deref()),
         web["more"].as_str()
     );
+    let filters: Vec<_> = find("search-chips")
+        .into_iter()
+        .flat_map(|chips| {
+            elements
+                .iter()
+                .filter(move |e| !e.exiting && e.path.starts_with(&chips.path))
+                .filter_map(|e| e.text.as_deref())
+        })
+        .collect();
+    assert_eq!(json!(filters), web["filters"]);
     let first = rt.state.form.data["hits"][0]["id"]
         .as_u64()
         .unwrap_or_default();
     if let Some(expected) = web["firstHit"].as_str() {
+        assert_eq!(
+            find(&format!("hit-time-{first}")).unwrap().text.as_deref(),
+            web["time"].as_str()
+        );
+        let day = elements
+            .iter()
+            .find(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("search-day-"))
+            })
+            .unwrap();
+        assert_eq!(day.label.as_deref(), web["day"].as_str());
         assert_eq!(
             first.to_string(),
             expected,
@@ -3757,6 +3781,30 @@ fn activity_with_history() {
         rt.frame(0.016);
         assert_eq!(element(&rt, "group-3").expanded, Some(true));
         let origin = element(&rt, "timeline").rect;
+        assert_eq!(
+            element(&rt, "day-label-9").text.as_deref(),
+            view["today"].as_str()
+        );
+        for time in items(&view["times"]) {
+            let id = time["id"].as_str().unwrap();
+            let kind = if id == "5" { "activity" } else { "message" };
+            let key = format!("{kind}-time-{id}");
+            if time["display"] == "none" {
+                assert!(rt.find(&key).is_none(), "hidden timestamp {key}");
+                continue;
+            }
+            let stamp = element(&rt, &key);
+            assert_eq!(
+                stamp.text.as_deref(),
+                time["text"].as_str(),
+                "clock for {key}"
+            );
+            assert_eq!(
+                stamp.help.as_deref(),
+                time["title"].as_str(),
+                "full timestamp for {key}"
+            );
+        }
         let day = element(&rt, "day-label-3");
         assert_eq!(day.text.as_deref(), view["day"]["text"].as_str());
         assert!((day.rect[0] + day.rect[2] / 2. - origin[0] - origin[2] / 2.).abs() < 1.);

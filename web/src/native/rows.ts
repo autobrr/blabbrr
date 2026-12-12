@@ -1,9 +1,8 @@
-import { relativeDay, buildRows, messageActions, relayAction, messageBody, type Activity } from "@/core/presentation"
+import { buildRows, messageActions, relayAction, messageBody, type Activity } from "@/core/presentation"
 import { nickFinder, roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
 import type { Message, Member, StatusMode } from "@/protocol"
-
-declare function dayLabel(at: number, now: number): string
+import { dayLabel } from "./calendar"
 
 type NativeRow = Partial<ReturnType<typeof messageBody>> & {
   first: number
@@ -27,7 +26,7 @@ export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly 
   for (const { messages } of timeline.chunks) {
     const indices = new Map(messages.map((message, i) => [message.id, base + i]))
     for (const row of buildRows(messages, previous, timeline.divider, mode)) {
-      if (row.kind === "day") { day = relativeDay(row.ts, now) ?? dayLabel(row.ts, now); continue }
+      if (row.kind === "day") { day = dayLabel(row.ts, now); continue }
       if (row.kind === "unread") { unread = row.text; continue }
       const m = row.message
       const first = indices.get(m.id)

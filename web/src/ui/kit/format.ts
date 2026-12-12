@@ -1,33 +1,15 @@
-import { sameDay, relativeDay } from "@/core/presentation"
+import { calendar, dateFormats, type DateFormat } from "@/core/presentation"
 export { placeName, sameDay } from "@/core/presentation"
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" })
-const dayWithYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" })
-const shortDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" })
-const full = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "medium" })
-
-export function clockTime(ts: number): string {
-  return clock.format(ts)
-}
-
-export function fullTime(ts: number): string {
-  return full.format(ts)
-}
-
-export function dayLabel(ts: number, now: number): string {
-  const relative = relativeDay(ts, now)
-  if (relative !== null) return relative
-  return new Date(ts).getFullYear() === new Date(now).getFullYear() ? day.format(ts) : dayWithYear.format(ts)
-}
-
-export function resultTime(ts: number, now: number): string {
-  if (sameDay(ts, now)) {
-    return clock.format(ts)
+const dates = new Map<DateFormat, Intl.DateTimeFormat>()
+export const { clockTime, fullTime, dayLabel, filterDate, checkedDay } = calendar((style, ts) => {
+  let formatter = dates.get(style)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, dateFormats[style])
+    dates.set(style, formatter)
   }
-  const date = new Date(ts).getFullYear() === new Date(now).getFullYear() ? shortDay.format(ts) : dayWithYear.format(ts)
-  return `${date}, ${clock.format(ts)}`
-}
+  return formatter.format(ts)
+})
 
 export function nickHue(nick: string): number {
   let hash = 0

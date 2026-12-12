@@ -133,9 +133,8 @@ impl Window {
             Activity::Event { text } | Activity::Single { text } => {
                 let mut entry = row().w_full().hover_group().pr(gutter + gap);
                 if !compact && matches!(activity, Activity::Event { .. }) {
-                    let when = blabbrr_core::clock_time(message.ts);
                     entry = entry.child(
-                        label(when, 0.75 * rem, 400., dim())
+                        timestamp(message.ts, rem)
                             .key(format!("activity-time-{id}"))
                             .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
                             .group_opacity(0., 1.)

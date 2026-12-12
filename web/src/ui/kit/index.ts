@@ -1,7 +1,7 @@
 export { ActionMenu, ActionMenuButton, type Action, type Actions } from "./ActionMenu"
 export { ServicesProvider, useAlerts, useAlertsState, useLookups, useSession, useSessionState } from "./context"
 export { showFailure } from "./failure"
-export { clockTime, dayLabel, fullTime, keys, nickHue, placeName, plural, resultTime, sameDay } from "./format"
+export { clockTime, dayLabel, fullTime, keys, nickHue, placeName, plural, checkedDay, filterDate, sameDay } from "./format"
 export { useDebounced, useMediaQuery, useThrottled } from "./hooks"
 export { IconAction } from "./IconAction"
 export { Panel } from "./Panel"

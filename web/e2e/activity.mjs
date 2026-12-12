@@ -4,14 +4,16 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 
+import { dateFormats } from "../src/core/presentation/day.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { openPage, openSettings } from "./browser.mjs"
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
+const midnight = new Date(2024, 0, 1).getTime()
 const messages = Array.from({ length: 84 }, (_, i) => ({
   id: i + 1, buffer: 3, nick: "maple", kind: "message", text: "Line " + (i + 1),
-  ts: today + i * 1000 - (i < 2 ? 86400000 : 0),
+  ts: i < 8 ? midnight + (i - 2) * 1000 : today + i * 1000,
 }))
 Object.assign(messages[2], { kind: "join", text: "" })
 Object.assign(messages[3], { kind: "part", nick: "elm", text: "lunch" })
@@ -214,7 +216,11 @@ async function measure(url) {
           const style = getComputedStyle(node)
           return { box: [rect.left - left, rect.top - origin.top, rect.width, rect.height], text: node.textContent, size: parseFloat(style.fontSize), weight: Number(style.fontWeight), visibility: style.visibility, display: style.display }
         }
-        return { width: innerWidth, day: row(root.querySelector(".day-break span")),
+        const times = ["m7", "m8", "m9", "m5"].map((id) => {
+          const node = root.querySelector(`[data-row="${id}"] time`)
+          return { id: id.slice(1), text: node.textContent, title: node.title, display: getComputedStyle(node).display }
+        })
+        return { width: innerWidth, times, today: root.querySelector('[data-row="day-9"] span').textContent, day: row(root.querySelector(".day-break span")),
           summary: row(root.querySelector("summary")), lines: Array.from(root.querySelectorAll("details li"), row),
           event: row(root.querySelector("[data-kind=topic] .body")), time: row(root.querySelector("[data-kind=topic] time")), single: row(root.querySelector('[data-row="s6"] .body')) }
       }))
@@ -224,6 +230,16 @@ async function measure(url) {
     await bottom.click()
     await bottom.waitFor({ state: "hidden" })
     assert.equal(await top.count(), 0)
+    const samples = await page.evaluate((styles) => {
+      const dates = [Date.UTC(2024, 1, 29, 0, 5, 7), Date.UTC(2025, 2, 8, 5, 7, 13), Date.UTC(2025, 11, 31, 22, 59, 59)]
+      return ["en-US", "en-GB", "nb-NO", "fr-FR", "zh-CN"].flatMap((locale) =>
+        Object.entries(styles).flatMap(([style, options]) => {
+          const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
+          return dates.map((ts) => [locale, style, ts, formatter.format(ts)])
+        }),
+      )
+    }, dateFormats)
+    await checkNative("blabbrr-core", "dates::matches_intl", { BLABBRR_DATES: JSON.stringify(samples) })
     return { unread, marker, latest, views }
   } finally {
     await browser.close()
@@ -496,10 +512,17 @@ async function run(test, read, steps) {
   const layout = await read("http://127.0.0.1:" + port)
   stageStream = steps && controlledStream(steps)
   if (failure) failure = failingHistory()
-  const child = spawn("cargo", ["test", "--config", "native/runner.toml", "--locked", "--manifest-path", "native/Cargo.toml",
-    "-p", "blabbrr-desktop", "tests::" + test, "--", "--exact", "--ignored"], {
+  await checkNative("blabbrr-desktop", "tests::" + test, {
+    BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
+  })
+}
+
+async function checkNative(crate, test, env) {
+  const runner = crate === "blabbrr-desktop" ? ["--config", "native/runner.toml"] : []
+  const child = spawn("cargo", ["test", ...runner, "--locked", "--manifest-path", "native/Cargo.toml",
+    "-p", crate, test, "--", "--exact", "--ignored"], {
     stdio: "inherit",
-    env: { ...process.env, BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout) },
+    env: { ...process.env, ...env },
   })
   const [status] = await once(child, "exit")
   assert.equal(status, 0, test)

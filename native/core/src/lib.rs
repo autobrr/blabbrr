@@ -3,6 +3,8 @@ pub mod layout {
     pub const THEMES: &str = include_str!(concat!(env!("OUT_DIR"), "/themes.json"));
 }
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
+mod dates;
+pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
@@ -429,16 +431,6 @@ pub struct Changes {
     pub preferences: bool,
 }
 
-pub fn clock_time(ts: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ts)
-        .map(|time| {
-            time.with_timezone(&chrono::Local)
-                .format("%H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 struct Model(Context);
 impl Model {
     fn new() -> Result<Self, String> {
@@ -451,29 +443,10 @@ impl Model {
             ctx.globals()
                 .set("canParseUrl", parse)
                 .map_err(|e| e.to_string())?;
-            let local = |ts: i64| {
-                chrono::DateTime::from_timestamp_millis(ts)
-                    .map(|time| time.with_timezone(&chrono::Local))
-            };
-            let clock = Function::new(ctx.clone(), clock_time).map_err(|e| e.to_string())?;
-            let day = Function::new(ctx.clone(), move |at: i64, now: i64| {
-                use chrono::Datelike;
-                let Some(date) = local(at) else {
-                    return String::new();
-                };
-                let format = if local(now).is_some_and(|today| today.year() == date.year()) {
-                    "%A, %-d %B"
-                } else {
-                    "%-d %B %Y"
-                };
-                date.format(format).to_string()
-            })
-            .map_err(|e| e.to_string())?;
+            let format_date =
+                Function::new(ctx.clone(), dates::format_date).map_err(|e| e.to_string())?;
             ctx.globals()
-                .set("clockTime", clock)
-                .map_err(|e| e.to_string())?;
-            ctx.globals()
-                .set("dayLabel", day)
+                .set("formatDate", format_date)
                 .map_err(|e| e.to_string())?;
             let tag = Function::new(ctx.clone(), || Uuid::new_v4().to_string())
                 .map_err(|e| e.to_string())?;
