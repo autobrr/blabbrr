@@ -28,15 +28,33 @@ async function touch(type, x) {
   }, { type, x })
 }
 
-async function returnToChat(side, lateScroll = false) {
+async function swipeOpen(side, steps) {
   const left = side === "start"
   await page.waitForFunction(() => document.querySelector(".panes[data-shown='chat'] .pane-chat")?.getBoundingClientRect().left === 0, null, { timeout: 4_000 })
   const from = left ? 54 : width - 54
   await touch("touchStart", from)
-  for (let i = 1; i <= 10; i++) {
+  for (let i = 1; i <= steps; i++) {
     await touch("touchMove", from + (left ? 30 : -30) * i)
   }
   await touch("touchEnd")
+}
+
+async function interruptOpening(side) {
+  await swipeOpen(side, 8)
+  await page.waitForFunction((side) => document.querySelector(".panes").dataset.landing === side, side, { timeout: 4_000 })
+  await page.touchscreen.tap(side === "end" ? 22 : width - 22, 410)
+  await page.waitForFunction(() => {
+    const { shown, landing } = document.querySelector(".panes").dataset
+    return shown === "chat" && landing === "chat" && document.querySelector(".pane-chat").getBoundingClientRect().left === 0
+  }, null, { timeout: 4_000 })
+  assert.equal(await page.locator(".composer textarea").inputValue(), "unsent draft")
+  assert.equal(await page.locator(".stage-title h1").textContent(), "#help")
+  console.log(side, "early tap returned to the same chat with the draft intact")
+}
+
+async function returnToChat(side, lateScroll = false) {
+  const left = side === "start"
+  await swipeOpen(side, 10)
   await page.waitForFunction((side) => document.querySelector(".panes").dataset.shown === side, side, { timeout: 4_000 })
 
   await page.evaluate(({ side, lateScroll }) => {
@@ -101,11 +119,19 @@ try {
   await page.locator(".room:has-text('#help')").tap()
   await page.waitForFunction(() => document.querySelector(".panes").dataset.shown === "chat" && document.querySelector(".stage-title h1").textContent === "#help")
   const failures = []
-  for (const check of [() => returnToChat("start"), () => returnToChat("end"), keyboard, () => returnToChat("end", true), () => returnToChat("start", true)]) {
+  for (const check of [
+    () => returnToChat("start"),
+    () => returnToChat("end"),
+    keyboard,
+    () => interruptOpening("end"),
+    () => interruptOpening("start"),
+    () => returnToChat("end", true),
+    () => returnToChat("start", true),
+  ]) {
     try {
       await check()
     } catch (error) {
-      failures.push(error.message)
+      failures.push(`${check.toString()} — ${error.message}`)
     }
   }
   assert.deepEqual(failures, [])
