@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { draftReply, layout, mentionCount, networkLocation, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { draftReply, layout, mentionCount, networkLocation, panelKeys, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -131,14 +131,14 @@ function Chat() {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
         return
       }
-      const key = event.key.toLowerCase()
-      if (key === "k") {
+      const key = event.key.toUpperCase()
+      if (key === panelKeys.jump) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "palette" ? null : { kind: "palette" }))
-      } else if (key === "f" && !searching) {
+      } else if (key === panelKeys.search && !searching) {
         event.preventDefault()
         openSearch({ text: "" })
-      } else if (key === ",") {
+      } else if (key === panelKeys.settings) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "settings" ? null : { kind: "settings", section: null }))
       }
@@ -278,7 +278,7 @@ function Chat() {
             <span aria-hidden>{people ?? "–"}</span>
           </IconAction>
         )}
-        <IconAction label="Search history" keys={keys("F")} onClick={() => openSearch({ text: "" })}>
+        <IconAction label="Search history" keys={keys(panelKeys.search)} onClick={() => openSearch({ text: "" })}>
           <Search aria-hidden />
         </IconAction>
         <IconAction label="Show mentions of you" onClick={showMentions}>

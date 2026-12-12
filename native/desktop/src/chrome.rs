@@ -54,7 +54,7 @@ fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {
     let size = layout::ICONBUTTON * rem;
     button(key, title, glyph).size(size, size).press_on_return()
 }
-fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) -> El {
+fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: Option<char>) -> El {
     let ink = sidebar_colors().dim;
     let mut item = group()
         .key(key.to_owned())
@@ -79,10 +79,10 @@ fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) ->
                 .min_w(0.)
                 .truncate(),
         );
-    if !binding.is_empty() {
+    if let Some(binding) = binding {
         item = item.child(
             label(
-                shortcut(binding),
+                shortcut(&binding.to_string()),
                 0.6875 * rem,
                 400.,
                 sidebar_colors().quiet,
@@ -119,7 +119,7 @@ pub fn sidebar(s: &Window) -> El {
     let inset = layout::SIDEINSET * rem;
     let title_size = layout::BRANDSIZE * rem;
     let count = s.chat.sidebar.mentions;
-    let mut mentions = tool(rem, "mentions", "Mentions", &AT, "").on_press(Window::mentions);
+    let mut mentions = tool(rem, "mentions", "Mentions", &AT, None).on_press(Window::mentions);
     if count > 0 {
         mentions = mentions.child(badge(
             &blabbrr_core::Badge {
@@ -155,12 +155,18 @@ pub fn sidebar(s: &Window) -> El {
             col()
                 .gap(2.)
                 .child(
-                    tool(rem, "jump-to", "Jump to", &ARROW, "K")
+                    tool(rem, "jump-to", "Jump to", &ARROW, Some(layout::JUMP_KEY))
                         .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Jump, tx)),
                 )
                 .child(
-                    tool(rem, "search", "Search history", &FIND, "F")
-                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
+                    tool(
+                        rem,
+                        "search",
+                        "Search history",
+                        &FIND,
+                        Some(layout::SEARCH_KEY),
+                    )
+                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
                 )
                 .child(mentions),
         )
@@ -170,7 +176,7 @@ pub fn sidebar(s: &Window) -> El {
                 .key("sidebar-tools")
                 .gap(0.25 * rem)
                 .child(
-                    tool(rem, "add-network", "Add a network", &PLUS, "")
+                    tool(rem, "add-network", "Add a network", &PLUS, None)
                         .py(layout::TOOLPAD * rem + 1.)
                         .w(0.)
                         .grow(1.)

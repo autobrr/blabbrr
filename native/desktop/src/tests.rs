@@ -58,6 +58,51 @@ fn chat_with_the_demo() {
     );
     let mut rt = app().headless_runtime((1040.0, 760.0), Env::new(true, 1.0));
     wait_for(&mut rt, |s| s.chat.synced);
+    for (key, screen) in [
+        ('k', Screen::Jump),
+        ('f', Screen::Search),
+        (',', Screen::Settings),
+    ] {
+        rt.update(|_, tx| tx.blur());
+        rt.frame(0.016);
+        assert!(!rt.elements().iter().any(|el| el.focused));
+        for (alt, shift) in [(true, false), (false, true)] {
+            rt.key(KeyEvent {
+                key: Key::Command(key),
+                mods: rune::Mods {
+                    cmd: true,
+                    alt,
+                    shift,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.016);
+            assert_eq!(rt.state.screen, Screen::None);
+        }
+        rt.key(Key::Command(key).into());
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.screen, screen,
+            "Shortcut {key} before clicking a room"
+        );
+        if screen != Screen::Settings {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.focused && e.key.as_deref() == Some("filter"))
+            );
+        }
+        rt.key(
+            if screen == Screen::Search {
+                Key::Escape
+            } else {
+                Key::Command(key)
+            }
+            .into(),
+        );
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::None);
+    }
     assert_eq!(
         rt.chrome_insets(),
         rune::ChromeInsets::default(),
@@ -91,6 +136,14 @@ fn chat_with_the_demo() {
     rt.click("composer");
     rt.key(Key::Text("Hei 🦀 世界".into()).into());
     rt.frame(0.016);
+    for (key, target) in [('k', Screen::Jump), ('f', Screen::Search)] {
+        assert!(rt.state.draft.focused);
+        rt.key(Key::Command(key).into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, target);
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+    }
     assert_eq!(rt.state.draft.text, "Hei 🦀 世界");
     rt.click(&format!("room-{help}"));
     wait_for(&mut rt, |s| {
@@ -3793,6 +3846,11 @@ fn account_with_the_demo() {
     rt.state.settings = json!({"theme":"meridian", "light":false});
     rt.frame(0.016);
     assert!(rt.find("password").is_none());
+    for key in ['k', 'f', ','] {
+        rt.key(Key::Command(key).into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.screen, Screen::None);
+    }
     replace_input(&mut rt, "server", "invalid");
     click(&mut rt, "login");
     assert!(!rt.state.form.error.is_empty());

@@ -1152,6 +1152,15 @@ async function measurePeople(selector) {
 }
 
 try {
+  await page.locator(".room").first().waitFor()
+  for (const [key, name] of [["k", "palette"], ["f", "search"], [",", "settings"]]) {
+    await page.evaluate(() => document.activeElement.blur())
+    await page.keyboard.press("Control+" + key)
+    const panel = page.locator(`[data-panel="${name}"]`)
+    await panel.waitFor()
+    await page.keyboard.press(name === "search" ? "Escape" : "Control+" + key)
+    await panel.waitFor({ state: "hidden" })
+  }
   await page.click(".room:has-text('#lounge')")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge" && document.documentElement.dataset.theme === "meridian")
   const member = page.locator('.people-dock button[title="Mention CopperComet"]')

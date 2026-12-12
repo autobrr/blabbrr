@@ -1,4 +1,4 @@
-import { groupLabels, waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { panelKeys, groupLabels, waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -217,12 +217,12 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
         <button type="button" className="tool" onClick={onJump}>
           <CornerDownRight size={15} aria-hidden />
           <span>Jump to</span>
-          <kbd>{keys("K")}</kbd>
+          <kbd>{keys(panelKeys.jump)}</kbd>
         </button>
         <button type="button" className="tool" onClick={onSearch}>
           <Search size={15} aria-hidden />
           <span>Search history</span>
-          <kbd>{keys("F")}</kbd>
+          <kbd>{keys(panelKeys.search)}</kbd>
         </button>
         <button type="button" className="tool" onClick={onMentions}>
           <AtSign size={15} aria-hidden />
@@ -269,7 +269,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
         <IconAction label="Change the theme" onClick={onAppearance}>
           <Palette aria-hidden />
         </IconAction>
-        <IconAction label="Settings" keys={keys(",")} onClick={onSettings}>
+        <IconAction label="Settings" keys={keys(panelKeys.settings)} onClick={onSettings}>
           <Settings aria-hidden />
         </IconAction>
       </div>

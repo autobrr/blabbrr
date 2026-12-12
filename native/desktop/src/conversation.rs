@@ -140,6 +140,30 @@ impl Window {
         tx.focus("composer", false);
         true
     }
+    pub(super) fn panel_shortcut(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Key::Command(key) = ev.key else {
+            return false;
+        };
+        if self.chat.auth != Auth::Open || self.overlay.is_some() || ev.mods.alt || ev.mods.shift {
+            return false;
+        }
+        let target = match key.to_ascii_uppercase() {
+            layout::JUMP_KEY => Screen::Jump,
+            layout::SEARCH_KEY if self.screen != Screen::Search => Screen::Search,
+            layout::SETTINGS_KEY => Screen::Settings,
+            _ => return false,
+        };
+        self.show(
+            if self.screen == target {
+                Screen::None
+            } else {
+                target
+            },
+            tx,
+        );
+        true
+    }
+
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
         if self.overlay.is_some() {
             return false;
@@ -160,23 +184,6 @@ impl Window {
             return true;
         }
         match ev.key {
-            Key::Command('f') if self.screen != Screen::Search => self.show(Screen::Search, tx),
-            Key::Command('k') => self.show(
-                if self.screen == Screen::Jump {
-                    Screen::None
-                } else {
-                    Screen::Jump
-                },
-                tx,
-            ),
-            Key::Command(',') => self.show(
-                if self.screen == Screen::Settings {
-                    Screen::None
-                } else {
-                    Screen::Settings
-                },
-                tx,
-            ),
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             Key::Escape if self.reply.is_some() => self.clear_reply(),
             _ if self.screen != Screen::None => return false,

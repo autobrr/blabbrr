@@ -630,6 +630,7 @@ fn app() -> App<Window> {
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })
+    .on_key_capture(Window::panel_shortcut)
     .chrome(rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT

@@ -2,6 +2,7 @@ import type { Buffer, NetworkStatus } from "@/protocol"
 
 export type Score = (value: string, query: string) => number
 
+export const panelKeys = { jump: "K", search: "F", settings: "," } as const
 export const jumpTitle = "Jump to a channel or an action"
 export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
@@ -26,12 +27,12 @@ function toggle<K extends "channels" | "people">(target: "Channels" | "People", 
 
 function entries(channel: boolean, docking: Docking | null) {
   return [
-    entry("Search", "search", "Search history", "search history", "F"),
+    entry("Search", "search", "Search history", "search history", panelKeys.search),
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
     entry("Add", "add", "Add a network", "add a network tracker"),
     entry("Themes", "appearance", "Change the theme", "appearance theme colours light dark"),
-    entry("Settings", "settings", "Settings", "settings preferences options", ","),
+    entry("Settings", "settings", "Settings", "settings preferences options", panelKeys.settings),
     entry("Notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
     entry("Chat", "status", "Show or hide joins and leaves", "joins leaves quits status messages hide"),
     entry("Interface", "size", "Change the text size", "text size font bigger smaller larger zoom"),

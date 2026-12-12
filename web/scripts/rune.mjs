@@ -49,7 +49,7 @@ const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase()
 const { networkIcons, previewIcons, roomIcons } = await import("../src/ui/kit/commandIcons.ts")
 const commandSets = { Network: networkIcons, Room: roomIcons, Preview: previewIcons }
 const commandNames = (icons) => Object.keys(icons).map((key) => key[0].toUpperCase() + key.slice(1))
-const { destinations, jumpTitle, jumpPlaceholder } = await import("../src/core/presentation/commands.ts")
+const { destinations, jumpTitle, jumpPlaceholder, panelKeys } = await import("../src/core/presentation/commands.ts")
 await writeFile(resolve(process.argv[2], "../destinations.rs"),
   Object.entries(commandSets).map(([name, icons]) =>
     '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] #[serde(rename_all="lowercase")] pub enum ' + name + "Command {" + commandNames(icons).join(",") + "}\n",
@@ -87,6 +87,7 @@ const constants = Object.entries({ ...layout, ...messageStyles, gateWidth: Numbe
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
+  ...Object.entries(panelKeys).map(([panel, key]) => "pub const " + panel.toUpperCase() + "_KEY:char='" + key + "';"),
   ...Object.entries(groupLabels).map(([key, text]) => "pub const GROUP_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",

@@ -16,7 +16,7 @@ export { appendMention, insertMention, mentionAt, activeMention, mentionPanel, s
 export { delivery } from "./pending"
 export { composerPanel, draftReply, replyBar, recentSpeakers, replyTarget, completionNames } from "./composer"
 export { paletteGroups } from "./palette"
-export { jumpTitle, jumpPlaceholder, type Action, type Docking } from "./commands"
+export { panelKeys, jumpTitle, jumpPlaceholder, type Action, type Docking } from "./commands"
 export { matchScore } from "./match"
 export * as networkSetup from "./networkSetup"
 export { trackerPanel, trackerPicker } from "./trackerPicker"
