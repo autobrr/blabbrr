@@ -631,7 +631,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if channels {
         root = root
             .child(chrome::sidebar(s).key("sidebar"))
-            .child(el().w(1.).h_full().fill(edge()))
+            .child(el().w(1.).h_full().fill(sidebar_colors().border))
     }
     root = root.child(main.key("conversation"));
     if people {

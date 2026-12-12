@@ -287,9 +287,55 @@ fn compare_dialog(rt: &Runtime<Window>, dialogs: &Value, name: &str) {
     }
 }
 
+fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
+    let before = rt.state.settings.clone();
+    let room = format!("room-{}", rt.state.chat.active.unwrap());
+    assert!(items(colors).len() >= theme::catalog().len());
+    for web in items(colors) {
+        let id = web["id"].as_str().unwrap();
+        rt.state.settings["theme"] = json!(id);
+        rt.state.settings["light"] = json!(web["mode"] == "light");
+        rt.state.settings["variations"][id] = web["variation"].clone();
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let get = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} with {id}"))
+        };
+        for (name, native) in [
+            ("brand", get("brand").text_color.unwrap()),
+            ("caption", get("caption").text_color.unwrap()),
+            ("sidebar", get("sidebar").fill),
+            ("active", get(&room).fill),
+            ("border", get("composer-border").fill),
+        ] {
+            let [l, a, b]: [f32; 3] = serde_json::from_value(web[name].clone()).unwrap();
+            let browser = Color::from_oklab([l, a, b, 1.]).to_oklab();
+            let actual = native.to_oklab();
+            assert!(
+                actual
+                    .iter()
+                    .zip(browser)
+                    .all(|(x, y)| (x - y).abs() < 0.002),
+                "{id} {} {}: {name} is {actual:?} in Rune, {browser:?} in Chromium. Use the theme CSS colors.",
+                web["mode"],
+                web["variation"]
+            );
+        }
+    }
+    rt.state.settings = before;
+    rt.state.version += 1;
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
+    compare_colors(rt, &web["colors"]);
     rt.state.settings["size"] = Value::Null;
     rt.state.version += 1;
     rt.set_viewport((720., 760.), 1.);

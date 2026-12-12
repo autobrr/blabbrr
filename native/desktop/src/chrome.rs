@@ -55,7 +55,7 @@ fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {
     button(key, title, glyph).size(size, size)
 }
 fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) -> El {
-    let ink = mix(panel(), foreground(), 0.84);
+    let ink = sidebar_colors().dim;
     let mut item = group()
         .key(key.to_owned())
         .role("button")
@@ -81,11 +81,16 @@ fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) ->
         );
     if !binding.is_empty() {
         item = item.child(
-            label(shortcut(binding), 0.6875 * rem, 400., dim())
-                .border(1., edge())
-                .px(0.3 * rem)
-                .py(0.125 * rem)
-                .radius(4.),
+            label(
+                shortcut(binding),
+                0.6875 * rem,
+                400.,
+                sidebar_colors().quiet,
+            )
+            .border(1., sidebar_colors().border)
+            .px(0.3 * rem)
+            .py(0.125 * rem)
+            .radius(4.),
         )
     }
     item
@@ -109,19 +114,20 @@ pub fn sidebar(s: &Window) -> El {
     let mut list = col()
         .w(layout::SIDEBAR * rem - 1.)
         .h_full()
-        .fill(panel())
+        .fill(sidebar_colors().bg)
         .px(inset)
         .pt(rem)
         .pb(inset)
         .gap(layout::SIDEGAP * rem)
         .child(
             text("blabbrr")
+                .key("brand")
                 .font(
                     TextStyle::new(title_size, 800.)
                         .lh(title_size)
                         .tracking(-0.02 * title_size),
                 )
-                .color(mix(blue(), foreground(), 0.5))
+                .color(sidebar_colors().brand)
                 .px(0.5 * rem),
         )
         .child(
@@ -164,7 +170,7 @@ pub fn sidebar(s: &Window) -> El {
                     .py(layout::TOOLPAD * rem + 1.)
                     .w(0.)
                     .grow(1.)
-                    .border(1., edge())
+                    .border(1., sidebar_colors().border)
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
             )
             .child(
@@ -245,6 +251,7 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
             )
             .child(
                 label(&topic, 0.75 * rem, 400., dim())
+                    .key("caption")
                     .truncate()
                     .help_when_truncated(&topic),
             )

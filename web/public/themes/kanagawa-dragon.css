@@ -69,7 +69,6 @@
         --variation-purple: oklch(0.638 0.087 301.7);
         --variation-grayish: oklch(0.547 0.0122 100.99);
         --variation-orange: oklch(0.7907 0.1351 51.14);
-        --variation-color: var(--variation-blueish);
         --background: oklch(0.2025 0.0032 17.4210);
         --foreground: oklch(0.8316 0.0070 145.5120);
         --card: oklch(0.2264 0.0059 91.6162);
@@ -127,7 +126,6 @@
     --variation-purple: oklch(0.638 0.087 301.7);
     --variation-grayish: oklch(0.547 0.0122 100.99);
     --variation-orange: oklch(0.7907 0.1351 51.14);
-    --variation-color: var(--variation-blueish);
     --background: oklch(0.2025 0.0032 17.4210);
     --foreground: oklch(0.8316 0.0070 145.5120);
     --card: oklch(0.2264 0.0059 91.6162);

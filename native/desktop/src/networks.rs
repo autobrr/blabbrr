@@ -66,10 +66,10 @@ impl Window {
                     .radius(7.)
                     .child(
                         rune::icon(if open { &chrome::DOWN } else { &chrome::RIGHT }, rem)
-                            .color(dim()),
+                            .color(sidebar_colors().quiet),
                     )
-                    .child(rune::icon(&chrome::MUTE, 13.).color(dim()))
-                    .child(label("Muted", 0.875 * rem, 700., dim()))
+                    .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet))
+                    .child(label("Muted", 0.875 * rem, 700., sidebar_colors().quiet))
                     .child(hint(sidebar.quiet.len().to_string()))
                     .on_press(|s: &mut Window| {
                         s.settings["showMuted"] = json!(s.settings["showMuted"] != true);
@@ -121,7 +121,7 @@ impl Window {
                             },
                             rem,
                         )
-                        .color(dim()),
+                        .color(sidebar_colors().quiet),
                     )
                     .on_press(move |s: &mut Window| s.fold_network(id)),
             );
@@ -149,7 +149,7 @@ impl Window {
                 }
             });
         if selected && !folding {
-            name = name.fill(hover());
+            name = name.fill(sidebar_colors().active);
         }
         if !n.detail.is_empty() {
             name = name.help(n.detail.clone());
@@ -161,14 +161,14 @@ impl Window {
                     .size(rem, rem)
                     .center()
                     .radius(0.25 * rem)
-                    .fill(mix(panel(), ink, 0.18))
+                    .fill(mix(sidebar_colors().bg, ink, 0.18))
                     .child(label(&n.initial, 0.625 * rem, 650., ink))
             }));
         }
         let color = if n.phase == "ready" && self.chat.link == Link::Live {
-            Color::srgb(0x38d480)
+            sidebar_colors().connected
         } else {
-            dim()
+            sidebar_colors().quiet
         };
         name = name
             .child(
@@ -176,7 +176,11 @@ impl Window {
                     &n.name,
                     0.875 * rem,
                     700.,
-                    if n.muted { dim() } else { foreground() },
+                    if n.muted {
+                        sidebar_colors().quiet
+                    } else {
+                        sidebar_colors().fg
+                    },
                 )
                 .min_w(0.)
                 .truncate(),
@@ -192,7 +196,7 @@ impl Window {
         if n.muted {
             name = name
                 .child(spacer())
-                .child(rune::icon(&chrome::MUTE, 13.).color(dim()));
+                .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet));
         }
         header = header.child(name);
         if folding && let Some(room) = server {
@@ -205,7 +209,7 @@ impl Window {
             .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
             .on_press(move |s: &mut Window, tx: &mut Tx| s.open(room, tx));
             if selected {
-                button = button.fill(hover());
+                button = button.fill(sidebar_colors().active);
             } else if !waiting {
                 button = button.group_opacity(0., 1.);
             }
@@ -281,7 +285,11 @@ impl Window {
             .pl(1.875 * rem)
             .pr(0.5 * rem)
             .radius(7.)
-            .fill(if selected { hover() } else { panel() })
+            .fill(if selected {
+                sidebar_colors().active
+            } else {
+                sidebar_colors().bg
+            })
             .hover(hover())
             .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx))
             .child(
@@ -289,12 +297,14 @@ impl Window {
                     name,
                     rem,
                     if c.waiting { 700. } else { 400. },
-                    if selected || c.waiting {
-                        foreground()
-                    } else if c.muted {
-                        dim()
+                    if c.muted {
+                        sidebar_colors().quiet
+                    } else if c.waiting {
+                        sidebar_colors().fg
+                    } else if selected {
+                        sidebar_colors().active_fg
                     } else {
-                        mix(panel(), foreground(), 0.84)
+                        sidebar_colors().dim
                     },
                 )
                 .min_w(0.)
@@ -302,7 +312,7 @@ impl Window {
                 .truncate(),
             );
         if c.muted {
-            button = button.child(rune::icon(&chrome::MUTE, 14.).color(dim()))
+            button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
         } else if let Some(badge) = &c.badge {
             button = button.child(chrome::badge(badge, rem))
         }

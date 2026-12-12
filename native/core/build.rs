@@ -3,7 +3,14 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo::metadata=bindings={}", out.display());
-    for input in ["src", "scripts/rune.mjs", "package.json", "pnpm-lock.yaml"] {
+    for input in [
+        "src",
+        "public/themes",
+        "scripts/themes/compile.mjs",
+        "scripts/rune.mjs",
+        "package.json",
+        "pnpm-lock.yaml",
+    ] {
         println!("cargo:rerun-if-changed=../../web/{input}");
     }
     let status = Command::new("node")

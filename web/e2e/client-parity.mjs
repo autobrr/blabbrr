@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 
+import { catalog } from "../src/ui/theme/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, openPage, openSettings } from "./browser.mjs"
 
@@ -117,7 +118,44 @@ try {
   }
   await toggle("Hide link previews")
   await page.locator(".link-preview").first().waitFor({ state: "hidden" })
-  console.log(JSON.stringify({ layouts, dialogs, previews }))
+  const colors = await page.evaluate(async (themes) => {
+    const root = document.documentElement
+    const probe = document.createElement("span")
+    document.body.appendChild(probe)
+    const lab = (selector, property = "color") => {
+      const node = document.querySelector(selector)
+      for (const motion of node.getAnimations()) if (motion instanceof CSSTransition) motion.finish()
+      const color = getComputedStyle(node)[property]
+      probe.style.color = `oklab(from ${color} l a b)`
+      const value = getComputedStyle(probe).color
+      if (!value.startsWith("oklab(")) throw new Error(`Cannot measure ${selector} ${property} in Oklab: ${value}`)
+      return value.slice(6, -1).split(" ").map(Number)
+    }
+    const results = []
+    for (const { id, swatch, variations } of themes) {
+      for (const mode of Object.keys(swatch)) {
+        for (const variant of variations.length ? variations : [null]) {
+          const variation = variant?.id
+          const newValue = JSON.stringify({ theme: id, mode, variations: { [id]: variation } })
+          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+          const until = performance.now() + 5000
+          while (root.dataset.theme !== id || root.dataset.variation !== variation || document.querySelector('meta[name="color-scheme"]').content !== mode) {
+            if (performance.now() > until) throw new Error(`Could not apply ${id} in ${mode} mode`)
+            await new Promise(requestAnimationFrame)
+          }
+          results.push({
+            id, mode, variation,
+            brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
+            sidebar: lab(".sidebar", "backgroundColor"), active: lab('.room[aria-current="page"]', "backgroundColor"),
+            border: lab(".stage-head", "borderBottomColor"),
+          })
+        }
+      }
+    }
+    probe.remove()
+    return results
+  }, catalog.themes)
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors }))
 } finally {
   await browser.close()
 }

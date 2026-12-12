@@ -149,6 +149,8 @@ export function compileTheme({ file, css, scope }) {
     sheet.append(rule(selector, light))
   }
   if (scheme === "both") {
+    // The dark selector outranks [data-variation]. Keep the default on the base rule.
+    if (variations.length > 0) dark.delete("--variation-color")
     const media = postcss.atRule({ name: "media", params: "(prefers-color-scheme: dark)" })
     media.append(rule(`${selector}${lightOverride}`, dark))
     sheet.append(media)
@@ -232,4 +234,27 @@ function resolve(palette, name) {
     value = palette.get(reference[1])
   }
   return undefined
+}
+
+export function renderedPalettes(theme, file, css) {
+  const sheet = postcss.parse(css, { from: file })
+  const base = new Map()
+  const dark = new Map()
+  sheet.walkRules((rule) => {
+    if (rule.selector.includes("[data-variation=")) return
+    const values = rule.parent.type === "atrule" || rule.selector.includes(":has(") ? dark : base
+    rule.walkDecls(/^--/, ({ prop, value }) => values.set(prop, value.trim()))
+  })
+  return Object.fromEntries(Object.keys(theme.swatch).map((mode) => {
+    const values = mode === "light" ? base : new Map([...base, ...dark])
+    if (theme.variations.length > 0) values.set("--variation-color", "variation")
+    const colors = requiredVariables.map((name) => {
+      const color = resolve(values, name)
+      if (!color || !/^(?:#[a-fA-F0-9]{6}|oklch\([.\d]+ [.\d]+ [.\d]+\)|variation)$/.test(color)) {
+        throw new Error(`${file}: add support for ${name} (${String(color)}) in native/desktop/src/theme.rs`)
+      }
+      return [name.slice(2), color]
+    })
+    return [mode, Object.fromEntries(colors)]
+  }))
 }

@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "vite"
+import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
@@ -86,7 +87,12 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "#[derive(serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
   "pub const SECTIONS:&[(Section,&str)]=&[" + sectionNames.map((s) => '(Section::' + s + ',"' + s + '")').join(",") + "];",
 ].join("\n"))
-await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(catalog.themes))
+const themes = await Promise.all(catalog.themes.map(async (theme) => {
+  const file = theme.href ? "public/" + theme.href : "src/app/default-theme.css"
+  const colors = renderedPalettes(theme, file, await readFile(file, "utf8"))
+  return { ...theme, colors }
+}))
+await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(themes))
 
 const icons = {
   ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),

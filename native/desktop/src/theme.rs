@@ -1,15 +1,33 @@
 use super::*;
 use std::{cell::Cell, sync::OnceLock};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Palette {
     bg: Color,
     fg: Color,
     accent: Color,
-    side: Color,
+    card: Color,
+    quiet: Color,
+    border: Color,
+    side: SidebarColors,
+}
+#[derive(Clone, Copy, Default)]
+pub struct SidebarColors {
+    pub bg: Color,
+    pub fg: Color,
+    pub active: Color,
+    pub active_fg: Color,
+    pub border: Color,
+    pub brand: Color,
+    pub quiet: Color,
+    pub dim: Color,
+    pub connected: Color,
 }
 thread_local! {
-    static THEME:Cell<Palette>=Cell::new(Palette{bg:Color::srgb(0x101010),fg:Color::srgb(0xe8e8e8),accent:Color::srgb(0x80aaff),side:Color::srgb(0x171717)});
+    static THEME: Cell<Palette> = Cell::new(Palette::default());
+}
+pub fn sidebar_colors() -> SidebarColors {
+    THEME.get().side
 }
 pub fn bg() -> Color {
     THEME.get().bg
@@ -21,7 +39,7 @@ pub fn blue() -> Color {
     THEME.get().accent
 }
 pub fn panel() -> Color {
-    THEME.get().side
+    THEME.get().card
 }
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let a = a.to_oklab();
@@ -32,10 +50,10 @@ pub fn hover() -> Color {
     mix(panel(), foreground(), 0.08)
 }
 pub fn edge() -> Color {
-    mix(bg(), foreground(), 0.14)
+    THEME.get().border
 }
 pub fn dim() -> Color {
-    mix(bg(), foreground(), 0.74)
+    THEME.get().quiet
 }
 pub fn tint() -> Color {
     mix(panel(), blue(), 0.20)
@@ -81,19 +99,49 @@ pub fn use_theme(settings: &Value, dark: bool) {
     let theme = selected(settings);
     let id = string(&theme["id"]);
     let mode = scheme(theme);
-    let colors = &theme["swatch"][mode];
+    let colors = &theme["colors"][mode];
     let variations = items(&theme["variations"]);
     let choice = variations
         .iter()
         .find(|v| v["id"] == settings["variations"][id])
         .or_else(|| variations.first());
-    let color = |key: &str| parse(string(&colors[key])).unwrap_or(Color::srgb(0x808080));
+    let color = |key: &str| {
+        let value = string(&colors[key]);
+        let raw = if value == "variation" {
+            string(&choice.expect("theme variation")[mode])
+        } else {
+            value
+        };
+        parse(raw).unwrap_or_else(|| panic!("invalid {mode} theme color {id} {key}: {raw}"))
+    };
+    let readable = |key: &str, light: f32, dark: f32| {
+        let mut lab = color(key).to_oklab();
+        lab[0] = if mode == "light" {
+            lab[0].min(light)
+        } else {
+            lab[0].max(dark)
+        };
+        Color::from_oklab(lab)
+    };
+    let side = color("sidebar");
+    let ink = color("sidebar-foreground");
     THEME.set(Palette {
         bg: color("background"),
         fg: color("foreground"),
-        accent: choice
-            .and_then(|v| parse(string(&v[mode])))
-            .unwrap_or_else(|| color("primary")),
-        side: color("sidebar"),
+        accent: readable("primary", 0.52, 0.72),
+        border: color("border"),
+        quiet: readable("muted-foreground", 0.55, 0.68),
+        card: color("card"),
+        side: SidebarColors {
+            bg: side,
+            fg: ink,
+            active: color("sidebar-accent"),
+            active_fg: color("sidebar-accent-foreground"),
+            border: color("sidebar-border"),
+            brand: mix(color("sidebar-primary"), ink, 0.5),
+            quiet: mix(side, ink, 0.74),
+            dim: mix(side, ink, 0.84),
+            connected: color("success"),
+        },
     });
 }
