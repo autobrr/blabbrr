@@ -1024,13 +1024,19 @@ async function measureRelay(url) {
     const result = []
     for (const nick of ["Bridge", "ivy"]) {
       await author.filter({ hasText: nick }).waitFor()
+      await author.click()
+      assert.equal(await page.getByRole("dialog").count(), 0)
+      assert.equal(await page.getByRole("menu").count(), 0)
+      const buttons = await page.locator('[data-row="m84"] .row-actions button').evaluateAll((rows) => rows.map((row) => row.title))
+      assert.equal(buttons.length, 2)
       await author.click({ button: "right" })
       await menu.waitFor()
-      result.push(await menu.evaluate((entry) => ({
+      result.push(await menu.evaluate((entry, buttons) => ({
+        actions: [...buttons, entry.textContent],
         label: entry.textContent,
         height: entry.getBoundingClientRect().height,
         icon: entry.querySelector("svg").getBoundingClientRect().width,
-      })))
+      }), buttons))
       await menu.click()
       await menu.waitFor({ state: "detached" })
     }

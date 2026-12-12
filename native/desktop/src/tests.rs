@@ -4712,6 +4712,30 @@ fn change_relay_on_author() {
         assert!(rt.find("relay-action").is_some());
     };
     for (i, expected) in items(&web).iter().enumerate() {
+        click(&mut rt, "author-84");
+        assert_eq!(
+            rt.state.screen,
+            Screen::None,
+            "Author clicks must leave chat open"
+        );
+        assert!(rt.state.overlay.is_none());
+        let (x, y) = rt.find("body-84").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let body = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("drawer-top"))
+            .unwrap();
+        let labels: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.role == "button" && e.path.starts_with(&body.path))
+            .map(|e| e.label.as_deref().unwrap())
+            .collect();
+        assert_eq!(json!(labels), expected["actions"], "Message actions differ");
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
         open_menu(&mut rt);
         let elements = rt.elements();
         let action = elements

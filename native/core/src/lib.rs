@@ -427,8 +427,6 @@ pub enum RosterState {
 pub struct Member {
     pub nick: String,
     pub role: Option<String>,
-    pub account: Option<String>,
-    pub host: Option<String>,
 }
 
 impl Roster {

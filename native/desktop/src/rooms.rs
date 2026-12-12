@@ -53,15 +53,6 @@ impl Window {
             self.fetch(Call::Preview(room, url.into()), Self::store);
         }
     }
-    fn person(&mut self, room: u64, nick: &str, tx: &mut Tx) {
-        self.show(Screen::Person(room), tx);
-        self.form.set("nick", nick);
-    }
-    pub fn person_from_message(&mut self, id: u64, tx: &mut Tx) {
-        if let Some(m) = self.chat.lines.iter().find(|m| m.id == id) {
-            self.person(m.buffer, &m.nick.clone(), tx)
-        }
-    }
     pub fn mention_member(&mut self, nick: &str, tx: &mut Tx) {
         if let Some(text) = self.chat.append_mention(&self.draft.text, nick) {
             self.reset_completion();
@@ -183,60 +174,6 @@ impl Window {
             }
         }
     }
-    fn member(&self, room: u64) -> El {
-        let f = &self.form;
-        let nick = f.get("nick").to_owned();
-        let mention = nick.clone();
-        let mut body = stack().child(heading(&nick));
-        if let Some(person) = self.chat.roster.members().iter().find(|v| v.nick == nick) {
-            for (key, value) in [
-                ("role", &person.role),
-                ("account", &person.account),
-                ("host", &person.host),
-            ] {
-                if let Some(v) = value {
-                    body = body.child(hint(format!("{key} · {v}")))
-                }
-            }
-        }
-        body = body
-            .child(
-                group()
-                    .child(action("mention", "Mention").on_press(
-                        move |s: &mut Window, tx: &mut Tx| s.mention_member(&mention, tx),
-                    ))
-                    .child(action("from", "Search messages").on_press(
-                        |s: &mut Window, tx: &mut Tx| {
-                            let query = format!("from:{}", s.form.get("nick"));
-                            s.show(Screen::Search, tx);
-                            s.form.set("filter", query);
-                            s.search(false)
-                        },
-                    )),
-            )
-            .child(f.input("dm", "Private message", false))
-            .child(action("private", "Send privately").on_press(
-                move |s: &mut Window, tx: &mut Tx| {
-                    let text = s.form.get("dm").trim();
-                    if !text.is_empty()
-                        && s.chat
-                            .command(room, &format!("/query {} {text}", s.form.get("nick")))
-                    {
-                        s.show(Screen::None, tx)
-                    }
-                },
-            ));
-        for choice in self.chat.member_moves(room, &nick).into_iter().flatten() {
-            let target = nick.clone();
-            let kind = choice.kind;
-            body = body.child(action(&kind, &choice.label).on_press(
-                move |s: &mut Window, tx: &mut Tx| {
-                    s.choose_move(room, &target, &kind, tx);
-                },
-            ));
-        }
-        body
-    }
     fn message_actions(&self, id: u64) -> El {
         let Some(m) = self.chat.lines.iter().find(|m| m.id == id) else {
             return stack();
@@ -256,11 +193,7 @@ impl Window {
                         s.copy_message(id, tx);
                         s.show(Screen::None, tx)
                     },
-                ))
-                .child(
-                    action("person", "Member")
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx)),
-                ),
+                )),
         );
         let Some(row) = self
             .chat
@@ -291,7 +224,6 @@ impl Window {
     pub fn room_view(&self, sides: layout::SidePanels) -> El {
         let f = &self.form;
         match self.screen {
-            Screen::Person(room) => self.member(room),
             Screen::Modes(room) => self.modes(room),
             Screen::Message(id) => self.message_actions(id),
             Screen::Preview(room) => {

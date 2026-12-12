@@ -439,14 +439,11 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let rem = layout.rem;
     let mut author = row().min_w(0.);
     if item.lead && m.kind != "action" {
-        let open = move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx);
         if let Some(mark) = &item.mark {
             author = author.child(
                 role_label(mark, size)
                     .key(format!("author-role-{id}"))
-                    .selectable(true)
-                    .cursor(Cursor::Pointer)
-                    .on_press(open),
+                    .selectable(true),
             );
         }
         author = author.child(
@@ -461,8 +458,6 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
                 },
             )
             .key(format!("author-{id}"))
-            .cursor(Cursor::Pointer)
-            .on_press(open)
             .truncate()
             .help_when_truncated(&m.nick)
             .selectable(true),
