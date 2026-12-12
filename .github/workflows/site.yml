@@ -27,6 +27,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Version the stylesheet and script URLs
+        working-directory: site
+        run: |
+          for file in site.css site.js; do
+            version=$(sha256sum "$file" | cut -c1-16)
+            sed -i "s|\"$file\"|\"$file?v=$version\"|g" index.html
+            grep -Fq "\"$file?v=$version\"" index.html
+          done
       - name: Build site image
         run: |
           docker build --network=none -t ghcr.io/autobrr/blabbrr-site:"$GITHUB_SHA" \
