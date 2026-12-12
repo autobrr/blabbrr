@@ -14,6 +14,61 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureComposer() {
+  const field = page.locator(".composer textarea")
+  const bar = page.locator(".reply-bar")
+  const snapshot = () => page.locator(".composer").evaluate((node) => {
+    const boxes = {}
+    const box = (key, el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+    }
+    const field = node.querySelector("textarea")
+    const send = node.querySelector(".send")
+    box("composer", field)
+    box("send", send)
+    const bar = node.querySelector(".reply-bar")
+    const choices = []
+    if (bar) {
+      box("reply-bar", bar)
+      box("reply-main", bar.querySelector(".reply-bar-main"))
+      box("cancel-reply", bar.querySelector(".icon-button"))
+      box("quote-options", bar.querySelector(".reply-bar-quote"))
+      for (const item of bar.querySelectorAll('[role="radio"]')) {
+        box("quote-option-" + choices.length, item)
+        choices.push([item.textContent, item.title, item.getAttribute("aria-checked") === "true"])
+      }
+    }
+    return { width: innerWidth, boxes, label: field.getAttribute("aria-label"), placeholder: field.placeholder, action: send.getAttribute("aria-label"), disabled: send.disabled, choices }
+  })
+  await field.fill("")
+  const blank = await snapshot()
+  assert(blank.disabled)
+  await field.fill("a reply")
+  await field.press("Alt+ArrowUp")
+  await bar.locator(".reply-bar-plan code").waitFor({ timeout: 4000 })
+  const views = []
+  for (const width of [1280, 604, 603, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    views.push(await snapshot())
+  }
+  const modes = []
+  for (const name of ["Name only", "Quote", "Auto"]) {
+    await bar.getByRole("radio", { name, exact: true }).click()
+    await bar.locator(".reply-bar-plan code").waitFor({ timeout: 4000 })
+    modes.push((await snapshot()).choices)
+  }
+  await bar.getByRole("button", { name: "Stop replying" }).click()
+  assert.equal(await field.inputValue(), "a reply")
+  const lines = []
+  for (const count of [2, 4, 8]) {
+    await field.fill(Array(count).fill("line").join("\n"))
+    lines.push({ count, ...(await snapshot()) })
+  }
+  await field.fill("")
+  await page.setViewportSize({ width: 1280, height: 800 })
+  return { blank, views, modes, lines }
+}
 async function measureSoju(panel) {
   const capture = () => panel.evaluate((node) => {
     const boxes = {}
@@ -811,6 +866,7 @@ try {
   rosters.small = await measurePeople(".people-dock")
   await page.click(".room:has-text('#lounge')")
   await member.waitFor()
+  const compose = await measureComposer()
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
@@ -1034,7 +1090,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
+  console.log(JSON.stringify({ compose, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }

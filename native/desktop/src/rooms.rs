@@ -218,7 +218,7 @@ impl Window {
             group()
                 .child(
                     action("reply", "Reply")
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, "auto", tx)),
+                        .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, tx)),
                 )
                 .child(
                     action("copy", "Copy").on_press(move |s: &mut Window, tx: &mut Tx| {

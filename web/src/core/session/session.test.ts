@@ -221,7 +221,7 @@ describe("session", () => {
 
   it("shows a sent line at once and swaps it for the echo from the stream", async () => {
     const built = await started([message(1)])
-    built.session.send(1, { text: "  hello there  ", quote: "auto", replyTo: message(1) })
+    built.session.send(1, { text: "  hello there  ", quote: "auto", replyTo: { to: 1, nick: "zeph", snippet: "line 1" } })
     const pending = built.session.getState().timelines.get(1)?.pending
     expect(pending).toEqual([{ tag: "tag-1", text: "hello there", ts: 42, status: "sending", quote: "auto", reply: { to: 1, nick: "zeph", snippet: "line 1" }, error: undefined }])
     expect(built.sends[0]?.body).toEqual({ text: "hello there", clientTag: "tag-1", replyTo: 1, quote: "auto" })

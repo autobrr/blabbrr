@@ -5,14 +5,14 @@ pub mod layout {
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
-    AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, Control,
-    Destination, Edit, MemberContent, MemberRow, ModeField, ModeList, ModeStatus, ModeToggle,
-    ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor,
-    NetworkField, NetworkForm, NetworkInvite, NetworkSection, Palette, PaletteGlyph, PasswordCheck,
-    PasswordField, People, PingAction, PingHit, RoomCommand, RoomMute, SearchAction, SearchBody,
-    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, ThemeMode, TrackerPicker,
+    AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
+    ComposerPanel, Control, Destination, Edit, MemberContent, MemberRow, ModeField, ModeList,
+    ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand,
+    NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite, NetworkSection, Palette,
+    PaletteGlyph, PasswordCheck, PasswordField, People, PingAction, PingHit, ReplyBar, RoomCommand,
+    RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView,
+    SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar,
+    SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker,
 };
 mod transport;
 
@@ -145,13 +145,15 @@ pub struct Pending {
     pub text: String,
     pub status: String,
     pub tag: String,
-    pub quote: String,
+    pub quote: QuoteMode,
     pub reply: Option<PendingReply>,
     pub error: Option<String>,
 }
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, serde::Serialize, Debug, Clone)]
 pub struct PendingReply {
     pub to: u64,
+    pub nick: String,
+    pub snippet: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -435,17 +437,21 @@ impl Chat {
     pub fn send(&mut self, text: &str) -> bool {
         self.send_reply(text, None)
     }
-    pub fn send_reply(&mut self, text: &str, reply: Option<(u64, String)>) -> bool {
-        if self.running
-            || self.active.is_none()
-            || text.trim().is_empty()
-            || self.link != Link::Live
-        {
+    pub fn send_reply(&mut self, text: &str, reply: Option<(&PendingReply, QuoteMode)>) -> bool {
+        if self.running || self.active.is_none() || text.trim().is_empty() {
             return false;
         }
-        let (id, quote) = reply.map_or((None, "auto".into()), |(id, q)| (Some(id), q));
-        self.apply(json!({"op":"send","text":text,"reply":id,"quote":quote}))
+        let (target, quote) = reply.map_or((None, QuoteMode::Auto), |(target, mode)| {
+            (Some(target), mode)
+        });
+        self.apply(json!({"op":"send","text":text,"reply":target,"quote":quote}))
             .is_some()
+    }
+    pub fn resume_conversation(&mut self) {
+        self.apply(json!({"op":"resume"}));
+    }
+    pub fn edited(&mut self) {
+        self.apply(json!({"op":"edited"}));
     }
     pub fn retry(&mut self, tag: &str) {
         self.apply(json!({"op":"resend","tag":tag}));

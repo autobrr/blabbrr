@@ -1,9 +1,10 @@
 import { useCallback, useSyncExternalStore } from "react"
 
 import { appendMention } from "@/core/presentation"
-import type { BufferId, Message, QuoteMode } from "@/protocol"
+import type { PendingReply } from "@/core/timeline"
+import type { BufferId, QuoteMode } from "@/protocol"
 
-export type DraftState = { readonly text: string; readonly replyTo: Message | null; readonly quote: QuoteMode }
+export type DraftState = { readonly text: string; readonly replyTo: PendingReply | null; readonly quote: QuoteMode }
 
 const blank: DraftState = { text: "", replyTo: null, quote: "auto" }
 const drafts = new Map<BufferId, DraftState>()

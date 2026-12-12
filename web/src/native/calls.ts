@@ -1,5 +1,6 @@
 import type { networkEditor, networkSetup } from "@/core/presentation"
 import type { Api, SojuLogin } from "@/core/transport"
+import type { QuoteMode } from "@/protocol"
 
 export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
@@ -9,6 +10,7 @@ export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
 type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [number | null] ? "Option<u64>"
   : [T] extends [boolean] ? "bool"
+  : [T] extends [QuoteMode] ? "QuoteMode"
   : [T] extends [string | undefined] ? "String"
   : [T] extends [readonly number[]] ? "Vec<u64>"
   : [T] extends [readonly string[]] ? "Vec<String>"
@@ -31,7 +33,7 @@ export const calls = {
   choosePreviews: ["Previews", "u64", "String"],
   linkPreview: ["Preview", "u64", "String"],
   setRelay: ["Relay", "u64", "String", "bool"],
-  replyPlan: ["Reply", "u64", "String"],
+  replyPlan: ["Reply", "u64", "QuoteMode"],
   search: ["Search", "String", "Option<u64>", "Option<u64>"],
   presets: ["Presets"],
   addNetwork: ["Create", "SetupDraft"],

@@ -126,26 +126,38 @@ impl Window {
     }
     pub fn clear_reply(&mut self) {
         self.reply = None;
-        self.quote.clear();
         self.prefix.clear();
         self.plan_id = None;
     }
-    pub fn start_reply(&mut self, id: u64, quote: &str, tx: &mut Tx) {
-        self.clear_reply();
-        self.reply = Some(id);
-        self.quote = quote.into();
+    pub fn start_reply(&mut self, id: u64, tx: &mut Tx) {
+        if let Some(target) = self.chat.draft_reply(id) {
+            self.restore_reply(target, tx)
+        }
+    }
+    pub fn restore_reply(&mut self, target: PendingReply, tx: &mut Tx) {
+        self.reply = Some(target);
+        self.set_quote(self.quote, tx);
+        self.show(Screen::None, tx);
+    }
+    pub fn set_quote(&mut self, mode: QuoteMode, tx: &mut Tx) {
+        let Some(target) = &self.reply else {
+            return;
+        };
+        self.quote = mode;
+        self.prefix.clear();
         self.ticket += 1;
         self.plan_id = Some(self.ticket);
         self.chat
-            .request(self.ticket, Call::Reply(id, quote.into()));
-        self.show(Screen::None, tx);
+            .request(self.ticket, Call::Reply(target.to, self.quote));
+        tx.focus("composer", false);
     }
     pub fn edit_pending(&mut self, p: &blabbrr_core::Pending, tx: &mut Tx) {
         self.chat.discard(&p.tag);
         self.draft.replace_text(p.text.clone());
         self.clear_reply();
+        self.quote = p.quote;
         if let Some(reply) = &p.reply {
-            self.start_reply(reply.to, &p.quote, tx)
+            self.restore_reply(reply.clone(), tx)
         }
         self.chat.dismiss();
     }
@@ -185,32 +197,6 @@ impl Window {
                 body.child(group().child(hint(&self.chat.notice).grow(1.)).child(
                     action("dismiss", "Dismiss").on_press(|s: &mut Window| s.chat.dismiss()),
                 ))
-        }
-        if let Some(id) = self.reply {
-            let mut bar = group();
-            if let Some(m) = self.chat.lines.iter().find(|m| m.id == id) {
-                bar = bar.child(
-                    label(format!("↳ {}   {}", m.nick, m.text), 13., 500., blue())
-                        .grow(1.)
-                        .min_w(0.)
-                        .truncate(),
-                );
-            }
-            let next = match self.quote.as_str() {
-                "auto" => "always",
-                "always" => "never",
-                _ => "auto",
-            };
-            bar = bar
-                .child(
-                    action("quote", &format!("Quote · {}", self.quote))
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, next, tx)),
-                )
-                .child(action("cancel-reply", "Cancel").on_press(Window::clear_reply));
-            body = body.child(bar);
-            if !self.prefix.is_empty() {
-                body = body.child(hint(&self.prefix))
-            }
         }
         let matches = self.candidates();
         if !matches.is_empty() {
@@ -302,9 +288,12 @@ impl Window {
             _ if self.screen != Screen::None => return false,
             Key::Tab if self.draft.focused && !ev.mods.shift => return self.complete(None, tx),
             Key::Up | Key::Down if ev.mods.alt && self.draft.focused => {
-                if let Some(id) = self.chat.reply_target(self.reply, ev.key == Key::Up) {
-                    self.start_reply(id, "auto", tx)
-                } else {
+                if let Some(id) = self
+                    .chat
+                    .reply_target(self.reply.as_ref().map(|r| r.to), ev.key == Key::Up)
+                {
+                    self.start_reply(id, tx)
+                } else if ev.key == Key::Down {
                     self.clear_reply()
                 }
             }

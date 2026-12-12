@@ -22,6 +22,7 @@ const [bundle] = await build({
 await writeFile(process.argv[2], bundle.output[0].code)
 
 const { calls } = await import("../src/native/calls.ts")
+const { quoteModes } = await import("../src/protocol/wire.ts")
 const variants = []
 const arms = []
 const bindings = []
@@ -34,6 +35,8 @@ for (const [method, [name, ...types]] of Object.entries(calls)) {
   arms.push("Self::" + name + tuple(args) + ' => ("' + method + '", json!([' + args.join(",") + "]))")
 }
 await writeFile(resolve(process.argv[2], "../calls.rs"), [
+  '#[derive(serde::Deserialize,serde::Serialize,Clone,Copy,Debug,PartialEq,Default)] #[serde(rename_all="lowercase")] pub enum QuoteMode {' +
+    quoteModes.map((mode) => (mode === "auto" ? "#[default] " : "") + mode[0].toUpperCase() + mode.slice(1)).join(",") + "}",
   "pub enum Call {" + variants.join(",\n") + "}",
   "impl Call { fn input(self, id:u64) -> Value {",
   "let (method, args) = match self {" + arms.join(",\n") + "};",
@@ -81,7 +84,9 @@ const frames = Object.entries(panels).map(([key, { width, height, drawer }]) =>
 const sectionNames = sections.map((s) => s.title)
 const gutter = css.match(/--gutter: ([\d.]+)rem;/)?.[1]
 if (!gutter) throw new Error("Set --gutter in web/src/app/styles.css in rem")
-const constants = Object.entries({ ...layout, gutter: Number(gutter), transcript: Number(timeline) })
+const replyWide = css.match(/@container composer \(min-width: ([\d.]+)rem\)/)?.[1]
+if (!replyWide) throw new Error("Set the composer container breakpoint in web/src/app/styles.css in rem")
+const constants = Object.entries({ ...layout, replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,

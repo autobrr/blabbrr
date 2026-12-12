@@ -17,7 +17,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, reduce, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, reduce, type Fetch, type Pending, type PendingReply, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -64,7 +64,7 @@ export function rosterVersion(rosters: Rosters, buffer: BufferId): string {
   return `${rosters.epoch}.${rosters.changes.get(buffer) ?? 0}`
 }
 
-export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: Message }
+export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: PendingReply }
 
 export type Cancel = () => void
 
@@ -672,14 +672,13 @@ export function createSession(options: SessionOptions): Session {
       }
       ensure(buffer)
       dispatch(buffer, { type: "latest" })
-      const reply = draft.replyTo
       const pending: Pending = {
         tag: newTag(),
         text,
         ts: now(),
         status: "sending",
         quote: draft.quote,
-        reply: reply === undefined ? undefined : { to: reply.id, nick: reply.nick, snippet: reply.reply?.body ?? reply.text },
+        reply: draft.replyTo,
       }
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)

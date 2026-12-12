@@ -53,6 +53,10 @@ impl Chat {
 }
 
 fn connected() -> Chat {
+    connected_with(snapshot(6))
+}
+
+fn connected_with(initial: Value) -> Chat {
     let mut chat = Chat {
         model: Some(Model::new().unwrap()),
         ..Default::default()
@@ -60,7 +64,7 @@ fn connected() -> Chat {
     chat.input(json!({"op":"start","restore":true,"preferred":3}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
-    chat.frame("snapshot", snapshot(6));
+    chat.frame("snapshot", initial);
     assert_eq!(chat.active, Some(3), "{}", chat.notice);
     chat
 }
@@ -496,4 +500,68 @@ fn notifications_come_from_the_server_instead_of_each_incoming_message() {
         (3, 8, "bitowl", "Line 8")
     );
     assert!(chat.frame("message", line(8)).notifications.is_empty());
+}
+
+#[test]
+fn a_reply_keeps_its_target_when_it_leaves_the_window() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![line(4)], 6, false));
+    let target = chat.draft_reply(4).unwrap();
+    chat.jump(3, Some(150));
+    let newer = chat.http("around=150");
+    chat.response(newer, page(vec![line(150)], 150, false));
+    assert!(chat.draft_reply(4).is_none());
+    chat.frame("error", Value::Null);
+    assert_ne!(chat.link, Link::Live);
+    assert!(chat.send_reply("answer", Some((&target, QuoteMode::Never))));
+    let queued = &chat.pending[0];
+    assert_eq!(queued.quote, QuoteMode::Never);
+    let reply = queued.reply.as_ref().unwrap();
+    assert_eq!(reply.to, 4);
+    assert_eq!(reply.nick, "bitowl");
+    assert_eq!(reply.snippet, "Line 4");
+    assert!(chat.effects.iter().any(|e|matches!(e,Effect::Http{body:Some(body),..} if body["replyTo"]==4 && body["quote"]=="never")));
+}
+
+#[test]
+fn a_refused_command_keeps_the_draft_and_clears_the_error_on_edit() {
+    let mut chat = connected();
+    chat.http("/messages?");
+    let command = "/join #locked";
+    assert!(chat.send(command));
+    assert!(chat.composer(command, false).unwrap().disabled);
+    assert!(!chat.send(command));
+    let request = chat.http("/messages");
+    chat.input(
+        json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
+    );
+    let composer = chat.composer(command, false).unwrap();
+    assert!(!composer.disabled);
+    assert_eq!(composer.error.as_deref(), Some("channel locked"));
+    chat.edited();
+    assert!(chat.composer(command, false).unwrap().error.is_none());
+}
+
+#[test]
+fn resume_connects_the_network_once_without_submitting_a_draft() {
+    let mut initial = snapshot(6);
+    initial["networks"][1]["phase"] = json!("stopped");
+    let mut chat = connected_with(initial);
+    chat.http("/messages?");
+    assert!(matches!(
+        chat.composer("draft", false).unwrap().body,
+        ComposerBody::Connect
+    ));
+    chat.resume_conversation();
+    assert!(chat.composer("draft", false).unwrap().disabled);
+    chat.resume_conversation();
+    let request = chat.http("/networks/2/connected");
+    assert!(!chat.effects.iter().any(|effect|matches!(effect,Effect::Http{path,..} if path.ends_with("/connected") || path.ends_with("/messages"))));
+    let mut network = snapshot(7)["networks"][1].clone();
+    network["revision"] = json!(2);
+    chat.response(request, network);
+    let panel = chat.composer("draft", false).unwrap();
+    assert!(matches!(panel.body, ComposerBody::Write { .. }));
+    assert!(!panel.disabled);
 }

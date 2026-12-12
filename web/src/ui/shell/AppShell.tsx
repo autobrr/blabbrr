@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { columns, layout, mentionCount, networkLocation } from "@/core/presentation"
+import { columns, draftReply, layout, mentionCount, networkLocation } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -168,7 +168,7 @@ function Chat() {
   const reply = useCallback(
     (message: Message) => {
       if (bufferId !== undefined) {
-        changeDraft(bufferId, { replyTo: message })
+        changeDraft(bufferId, { replyTo: draftReply(message) })
       }
     },
     [bufferId],
@@ -176,7 +176,7 @@ function Chat() {
   const edit = useCallback(
     (pending: Pending) => {
       if (bufferId !== undefined) {
-        changeDraft(bufferId, { text: pending.text, quote: pending.quote })
+        changeDraft(bufferId, { text: pending.text, quote: pending.quote, replyTo: pending.reply ?? null })
         session.discard(bufferId, pending.tag)
       }
     },

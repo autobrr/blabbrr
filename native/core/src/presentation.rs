@@ -55,8 +55,59 @@ impl Chat {
     ) -> Option<Edit> {
         self.query(json!({"kind":"complete","text":text,"caret":text[..pos].encode_utf16().count(),"nick":nick,"previous":previous}))
     }
+    pub fn draft_reply(&self, id: u64) -> Option<PendingReply> {
+        self.query(json!({"kind":"draftReply","id":id}))
+    }
     pub fn reply_target(&self, current: Option<u64>, up: bool) -> Option<u64> {
         self.query(json!({"kind":"reply","direction":if up{-1}else{1},"current":current}))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ComposerPanel {
+    pub note: Option<String>,
+    pub error: Option<String>,
+    pub action: String,
+    pub disabled: bool,
+    #[serde(flatten)]
+    pub body: ComposerBody,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ComposerBody {
+    Connect,
+    Rejoin,
+    Write {
+        label: String,
+        placeholder: String,
+        hint: String,
+        reply: Option<Box<ReplyBar>>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyBar {
+    pub target: String,
+    pub before: String,
+    pub after: String,
+    pub label: String,
+    pub cancel: String,
+    pub cancel_hint: String,
+    pub choices: Vec<QuoteChoice>,
+}
+
+#[derive(Deserialize)]
+pub struct QuoteChoice {
+    pub mode: QuoteMode,
+    pub label: String,
+    pub hint: String,
+}
+
+impl Chat {
+    pub fn composer(&self, text: &str, replying: bool) -> Option<ComposerPanel> {
+        self.query(json!({"kind":"composer","text":text,"replying":replying}))
     }
 }
 

@@ -12,6 +12,7 @@ mod account;
 mod appearance;
 mod channel;
 mod chrome;
+mod composer;
 mod conversation;
 mod drawer;
 mod media;
@@ -24,7 +25,7 @@ mod search;
 mod settings;
 mod theme;
 mod topic;
-use blabbrr_core::layout;
+use blabbrr_core::{PendingReply, QuoteMode, layout};
 use drawer::*;
 use serde_json::{Value, json};
 use theme::*;
@@ -47,7 +48,7 @@ struct Window {
     pointed: usize,
     dismissed: Option<String>,
     people_filter: TextEdit,
-    drafts: HashMap<u64, (TextEdit, Option<u64>, String)>,
+    drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
     away: bool,
     anchors: HashMap<u64, (u64, f32)>,
     timeline_top: f32,
@@ -64,8 +65,8 @@ struct Window {
     folded: std::collections::HashSet<u64>,
     following_sort: rune_kit_core::SortableState,
     quiet_sort: rune_kit_core::SortableState,
-    reply: Option<u64>,
-    quote: String,
+    reply: Option<PendingReply>,
+    quote: QuoteMode,
     prefix: String,
     plan_id: Option<u64>,
     expanded: std::collections::HashSet<u64>,
@@ -138,6 +139,7 @@ impl Window {
             if previous == Some(cmd.room) && self.draft.text == cmd.text {
                 self.draft.clear();
                 self.clear_reply();
+                self.quote = QuoteMode::Auto;
             } else if self
                 .drafts
                 .get(&cmd.room)
@@ -209,8 +211,9 @@ impl Window {
         tx.scroll_to_instant("people", 0., 0.);
         self.away = false;
         self.clear_reply();
-        if let Some(id) = reply {
-            self.start_reply(id, &quote, tx)
+        self.quote = quote;
+        if let Some(target) = reply {
+            self.restore_reply(target, tx)
         }
         self.expanded.clear();
         self.members = Value::Null;
@@ -258,11 +261,12 @@ impl Window {
     fn submit(&mut self, tx: &mut Tx) {
         if self.chat.send_reply(
             &self.draft.text,
-            self.reply.map(|id| (id, self.quote.clone())),
+            self.reply.as_ref().map(|target| (target, self.quote)),
         ) && !self.chat.running
         {
             self.draft.clear();
             self.clear_reply();
+            self.quote = QuoteMode::Auto;
             self.latest(tx);
         }
         tx.focus("composer", false);
@@ -410,7 +414,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             .child(
                 chrome::button(&format!("fast-reply-{id}"), "Reply", &chrome::REPLY)
                     .size(1.9 * rem, 1.9 * rem)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, "auto", tx)),
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, tx)),
             )
             .child(
                 chrome::button(&format!("copy-{id}"), "Copy message text", &chrome::COPY)
@@ -469,136 +473,6 @@ fn timeline(s: &Window, compact: bool) -> El {
         .child(rows)
 }
 
-fn composer(s: &Window) -> El {
-    let Some(channel) = s.chat.channel() else {
-        return col();
-    };
-    let name = &channel.name;
-    let id = channel.id;
-    let network = channel.network;
-    if s.chat.network().is_some_and(|n| n.phase == "stopped") {
-        return group().padding(12.).child(hint("Disconnected")).child(
-            action("connect", "Connect").on_press(move |s: &mut Window| {
-                s.fetch(Call::Connect(network, true), Window::finish)
-            }),
-        );
-    }
-    if channel.closed {
-        let command = format!("/join {name}");
-        return group()
-            .padding(12.)
-            .child(hint(format!("You left {name}.")))
-            .child(
-                action("rejoin", "Join again").on_press(move |s: &mut Window| {
-                    s.chat.command(id, &command);
-                }),
-            );
-    }
-    let placeholder = if channel.kind == "server" {
-        "Type a command, like /join".to_owned()
-    } else {
-        format!("Message {name}")
-    };
-    let enabled = !s.chat.running && s.chat.link == Link::Live && !s.draft.text.trim().is_empty();
-    let rem = s.rem();
-    let mut send = chrome::button("send", "Send", &chrome::SEND)
-        .size(2.75 * rem, 2.75 * rem)
-        .radius(12.)
-        .fill(if enabled { blue() } else { panel() });
-    if enabled {
-        send = send.on_press(Window::submit);
-    } else {
-        send = send.disabled(true).opacity(0.8);
-    }
-    let editor = text_input(&s.draft, TextStyle::new(rem, 400.))
-        .key("composer")
-        .label("Message")
-        .placeholder(placeholder, dim())
-        .color(foreground())
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(2.75 * rem)
-        .py(0.70 * rem)
-        .px(0.80 * rem)
-        .radius(12.)
-        .fill(panel())
-        .border(1.0, edge())
-        .focus_border(blue())
-        .autofocus()
-        .on_edit(|s: &mut Window| {
-            s.reset_completion();
-            &mut s.draft
-        })
-        .on_submit(Window::submit);
-    let editor = rune::auto_grow(editor, 1, 7).grow(1.).min_w(0.);
-    let mut footer = s
-        .composer_tools()
-        .w_full()
-        .gap(rem * 0.5)
-        .px(layout::GUTTER * rem)
-        .pt(0.5 * rem)
-        .pb(0.6 * rem);
-    for p in &s.chat.pending {
-        let status = match p.status.as_str() {
-            "failed" => p.error.as_deref().unwrap_or("Send unconfirmed"),
-            "waiting" => "Waiting to retry…",
-            "sent" => "Sent",
-            _ => "Sending…",
-        };
-        let mut pending = row()
-            .key(format!("pending-{}", p.tag))
-            .w_full()
-            .center_y()
-            .gap(10.)
-            .child(
-                label(format!("{status}  {}", p.text), 13., 450., dim())
-                    .grow(1.)
-                    .truncate(),
-            );
-        if p.status == "failed" || p.status == "waiting" {
-            let edit = p.clone();
-            let retry = p.tag.clone();
-            let discard = p.tag.clone();
-            pending = pending
-                .child(
-                    action(&format!("edit-{}", p.tag), "Edit")
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.edit_pending(&edit, tx)),
-                )
-                .child(
-                    action(&format!("retry-{}", p.tag), "Retry")
-                        .on_press(move |s: &mut Window| s.chat.retry(&retry)),
-                )
-                .child(
-                    action(&format!("discard-{}", p.tag), "Discard")
-                        .on_press(move |s: &mut Window| s.chat.discard(&discard)),
-                );
-        }
-        footer = footer.child(pending);
-    }
-    if s.away || s.chat.has_newer {
-        let jump = if s.chat.unseen > 0 {
-            format!("{} new · Jump to latest", s.chat.unseen)
-        } else {
-            "Jump to latest".into()
-        };
-        footer = footer.child(
-            row()
-                .w_full()
-                .justify_end()
-                .child(action("jump", &jump).on_press(Window::latest)),
-        )
-    }
-    footer.child(
-        row()
-            .key("compose-row")
-            .w_full()
-            .center_y()
-            .gap(rem * 0.5)
-            .child(editor)
-            .child(send),
-    )
-}
-
 fn can_dock(width: f32, channels: bool) -> bool {
     width >= layout::ROOMY || (!channels && width >= layout::WIDE)
 }
@@ -639,7 +513,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         main = main
             .child(timeline(s, compact))
             .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
-            .child(composer(s).key("compose-area"));
+            .child(composer::view(s, transcript).key("compose-area"));
     } else {
         let info = match s.chat.link {
             Link::Live => "Add a network to get started",

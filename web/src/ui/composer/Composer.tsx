@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, SendHorizontal, X } from "lucide-react"
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
-import { completeNick, completionNames, insertMention, isCommand, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
-import { type Buffer, type Member, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { type Buffer, type Member, type NetworkStatus } from "@/protocol"
 
 import { useLookups, useSession } from "../kit"
 import type { Members } from "../members"
@@ -13,19 +13,6 @@ import { useDraft } from "./drafts"
 import { MentionList } from "./MentionList"
 
 type Props = { readonly buffer: Buffer; readonly members: Members; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
-
-const quoteChoices: ReadonlyArray<{ mode: QuoteMode; label: string; hint: string }> = [
-  { mode: "auto", label: "Auto", hint: "Quote only when the message is far up" },
-  { mode: "always", label: "Quote", hint: "Always include a short quote" },
-  { mode: "never", label: "Name only", hint: "Only put the nick in front" },
-]
-
-const waitingPhases = {
-  connecting: "is connecting",
-  authenticating: "is signing in",
-  joining: "is joining channels",
-  waiting: "is reconnecting",
-} as const
 
 export function Composer({ buffer, members, network, timeline }: Props) {
   const session = useSession()
@@ -44,8 +31,8 @@ export function Composer({ buffer, members, network, timeline }: Props) {
   const replyTo = draft.replyTo
 
   const plan = useQuery({
-    queryKey: ["reply-plan", replyTo?.id, draft.quote],
-    queryFn: ({ signal }) => lookups.replyPlan(replyTo?.id ?? 0, draft.quote, signal),
+    queryKey: ["reply-plan", replyTo?.to, draft.quote],
+    queryFn: ({ signal }) => lookups.replyPlan(replyTo?.to ?? 0, draft.quote, signal),
     enabled: replyTo !== null,
     staleTime: 15_000,
     retry: false,
@@ -87,11 +74,7 @@ export function Composer({ buffer, members, network, timeline }: Props) {
     }
   }, [buffer.id])
 
-  const phase = network?.phase ?? "connecting"
-  const stopped = phase === "stopped"
-  const waiting = phase === "ready" || phase === "stopped" ? null : waitingPhases[phase]
-  const server = buffer.kind === "server"
-  const networkName = network?.name ?? "This network"
+  const panel = composerPanel(buffer, network, draft.text, running)
 
   const runCommand = async (text: string, act: () => Promise<void> = () => session.command(buffer.id, text)) => {
     setRunning(true)
@@ -113,31 +96,32 @@ export function Composer({ buffer, members, network, timeline }: Props) {
     </p>
   )
 
-  if (stopped || buffer.closed) {
+  if (panel.kind !== "write") {
     return (
       <div className="composer-off">
-        <p className="composer-note">{stopped ? `${networkName} is disconnected.` : `You left ${buffer.name}.`}</p>
+        <p className="composer-note">{panel.note}</p>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          disabled={running}
-          onClick={() => void (stopped ? runCommand("", () => session.setConnected(buffer.network, true)) : runCommand(`/join ${buffer.name}`))}
+          disabled={panel.disabled}
+          onClick={() => void (panel.kind === "connect" ? runCommand("", () => session.setConnected(buffer.network, true)) : runCommand(panel.command))}
         >
-          {stopped ? "Connect" : "Join again"}
+          {panel.action}
         </Button>
         {refused}
       </div>
     )
   }
 
+  const { server } = panel
   const submit = async () => {
     const text = draft.text
-    if (text.trim() === "" || running) {
+    if (panel.disabled) {
       return
     }
     completion.current = null
-    if (server || isCommand(text)) {
+    if (panel.command) {
       if (await runCommand(text)) {
         change({ text: "", replyTo: null, quote: "auto" })
       }
@@ -193,8 +177,8 @@ export function Composer({ buffer, members, network, timeline }: Props) {
   }
 
   const stepReply = (direction: -1 | 1) => {
-    const next = replyTarget(speakers, replyTo?.id ?? null, direction)
-    if (next !== undefined) change({ replyTo: next })
+    const next = replyTarget(speakers, replyTo?.to ?? null, direction)
+    if (next !== undefined) change({ replyTo: next === null ? null : draftReply(next) })
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -243,15 +227,15 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           <CornerDownRight size={15} aria-hidden />
           <div className="reply-bar-main">
             <p className="reply-bar-target">
-              Replying to <strong>{replyTo.nick}</strong>
-              <span>{replyTo.reply?.body ?? replyTo.text}</span>
+              {replyBar.target} <strong>{replyTo.nick}</strong>
+              <span>{replyTo.snippet}</span>
             </p>
             <p className="reply-bar-plan" aria-live="polite">
               {plan.data === undefined ? (
                 " "
               ) : (
                 <>
-                  The channel sees <code>{plan.data.prefix}</code> before your text.
+                  {replyBar.before} <code>{plan.data.prefix}</code> {replyBar.after}
                 </>
               )}
             </p>
@@ -261,22 +245,22 @@ export function Composer({ buffer, members, network, timeline }: Props) {
             variant="outline"
             size="sm"
             className="reply-bar-quote"
-            aria-label="How to point at the message"
+            aria-label={replyBar.label}
             value={draft.quote}
             onValueChange={(mode) => {
-              const choice = quoteChoices.find((option) => option.mode === mode)
+              const choice = replyBar.choices.find((option) => option.mode === mode)
               if (choice !== undefined) {
                 change({ quote: choice.mode })
               }
             }}
           >
-            {quoteChoices.map((choice) => (
+            {replyBar.choices.map((choice) => (
               <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint}>
                 {choice.label}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <button type="button" className="icon-button" aria-label="Stop replying" title="Stop replying (Esc)" onClick={() => change({ replyTo: null })}>
+          <button type="button" className="icon-button" aria-label={replyBar.cancel} title={replyBar.cancelHint} onClick={() => change({ replyTo: null })}>
             <X size={16} aria-hidden />
           </button>
         </div>
@@ -297,8 +281,8 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           ref={input}
           rows={1}
           value={draft.text}
-          placeholder={server ? "Type a command, like /join" : `Message ${buffer.name}`}
-          aria-label={server ? `Command for ${networkName}` : `Message ${buffer.name}`}
+          placeholder={panel.placeholder}
+          aria-label={panel.label}
           aria-invalid={refusal !== null}
           aria-describedby={refusal !== null ? `composer-refusal-${buffer.id}` : undefined}
           role={server ? undefined : "combobox"}
@@ -332,14 +316,14 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           onBlur={() => setFocused(false)}
           onKeyDown={onKeyDown}
         />
-        <button type="submit" className="send" disabled={running || draft.text.trim() === ""} aria-label={server ? "Run command" : "Send message"} title="Send (Enter)">
+        <button type="submit" className="send" disabled={panel.disabled} aria-label={panel.action} title={panel.hint}>
           <SendHorizontal size={18} aria-hidden />
         </button>
       </div>
       {refused}
-      {waiting !== null && (
+      {panel.note !== null && (
         <p className="composer-note" role="status">
-          {network?.name ?? "The network"} {waiting}. What you send now goes out when it is back.
+          {panel.note}
         </p>
       )}
     </form>

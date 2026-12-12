@@ -2080,6 +2080,97 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     assert_eq!(rt.state.screen, Screen::None);
 }
 
+fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
+    let width = expected["width"].as_f64().unwrap() as f32;
+    rt.set_viewport((width, 800.), 1.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{width}: missing {key}"))
+    };
+    let mut boxes = expected["boxes"].clone();
+    if expected["count"].is_number() {
+        boxes["composer-scroll"] = boxes.as_object_mut().unwrap().remove("composer").unwrap();
+    }
+    compare_boxes(rt, &elements, &boxes, width);
+    assert_eq!(
+        find("composer").label.as_deref(),
+        expected["label"].as_str()
+    );
+    assert_eq!(find("send").label.as_deref(), expected["action"].as_str());
+    assert_eq!(find("send").disabled, expected["disabled"]);
+    let panel = rt
+        .state
+        .chat
+        .composer(&rt.state.draft.text, rt.state.reply.is_some())
+        .unwrap();
+    let blabbrr_core::ComposerBody::Write { placeholder, .. } = panel.body else {
+        panic!("expected a writable channel")
+    };
+    assert_eq!(placeholder, expected["placeholder"]);
+    for (i, choice) in items(&expected["choices"]).iter().enumerate() {
+        let option = find(&format!("quote-option-{i}"));
+        assert_eq!(option.role, "radio");
+        assert_eq!(option.label.as_deref(), choice[0].as_str());
+        assert_eq!(option.help.as_deref(), choice[1].as_str());
+        assert_eq!(
+            option.fill,
+            if choice[2] == true { selection() } else { bg() }
+        );
+    }
+}
+
+fn inspect_composer(rt: &mut Runtime<Window>, web: &Value) {
+    compare_composer(rt, &web["blank"]);
+    click(rt, "composer");
+    rt.key(Key::Text("a reply".into()).into());
+    rt.key(KeyEvent {
+        key: Key::Up,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    wait_for(rt, |s| s.reply.is_some() && s.plan_id.is_none());
+    assert!(!rt.state.prefix.is_empty());
+    for view in items(&web["views"]) {
+        compare_composer(rt, view);
+    }
+    for (i, name) in [QuoteMode::Never, QuoteMode::Always, QuoteMode::Auto]
+        .into_iter()
+        .enumerate()
+    {
+        let mut expected = web["views"][3].clone();
+        expected["choices"] = web["modes"][i].clone();
+        let selected = items(&expected["choices"])
+            .iter()
+            .position(|c| c[2] == true)
+            .unwrap();
+        click(rt, &format!("quote-option-{selected}"));
+        wait_for(rt, |s| s.plan_id.is_none());
+        assert_eq!(rt.state.quote, name);
+        compare_composer(rt, &expected);
+    }
+    click(rt, "cancel-reply");
+    assert!(rt.state.reply.is_none());
+    assert_eq!(rt.state.draft.text, "a reply");
+    for view in items(&web["lines"]) {
+        let count = view["count"].as_u64().unwrap() as usize;
+        rt.state.draft.replace_text(vec!["line"; count].join("\n"));
+        compare_composer(rt, view);
+    }
+    rt.state.draft.clear();
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -2090,6 +2181,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
+    inspect_composer(rt, &web["compose"]);
     inspect_settings(rt, &web["settingsViews"]);
     inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);
@@ -2258,9 +2350,9 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     click(rt, "reply");
     wait_for(rt, |s| s.plan_id.is_none());
-    assert_eq!(rt.state.reply, Some(id));
-    click(rt, "quote");
-    assert_eq!(rt.state.quote, "always");
+    assert_eq!(rt.state.reply.as_ref().map(|r| r.to), Some(id));
+    click(rt, "quote-option-1");
+    assert_eq!(rt.state.quote, QuoteMode::Always);
     let other = rt
         .state
         .chat
@@ -2270,10 +2362,10 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         .unwrap()
         .id;
     click(rt, &format!("room-{other}"));
-    assert_eq!(rt.state.reply, None);
+    assert!(rt.state.reply.is_none());
     click(rt, &format!("room-{room}"));
-    assert_eq!(rt.state.reply, Some(id));
-    assert_eq!(rt.state.quote, "always");
+    assert_eq!(rt.state.reply.as_ref().map(|r| r.to), Some(id));
+    assert_eq!(rt.state.quote, QuoteMode::Always);
     click(rt, "cancel-reply");
     if rt.find("jump").is_some() {
         click(rt, "jump")

@@ -6,6 +6,8 @@ struct Palette {
     bg: Color,
     fg: Color,
     accent: Color,
+    primary: Color,
+    primary_ink: Color,
     selection: Color,
     selection_ink: Color,
     danger: Color,
@@ -38,6 +40,12 @@ pub fn bg() -> Color {
 }
 pub fn foreground() -> Color {
     THEME.get().fg
+}
+pub fn primary() -> Color {
+    THEME.get().primary
+}
+pub fn primary_ink() -> Color {
+    THEME.get().primary_ink
 }
 pub fn blue() -> Color {
     THEME.get().accent
@@ -148,6 +156,8 @@ pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core:
         fg: color("foreground"),
         danger: color("destructive"),
         danger_ink: color("destructive-foreground"),
+        primary: color("primary"),
+        primary_ink: color("primary-foreground"),
         accent: readable("primary", 0.52, 0.72),
         selection: color("accent"),
         selection_ink: color("accent-foreground"),

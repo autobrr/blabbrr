@@ -51,7 +51,9 @@ import {
   searchPlan,
   appendMention,
   insertMention,
-  isCommand,
+  composerPanel,
+  draftReply,
+  replyBar,
   mentionAt,
   previewException,
   previewsShown,
@@ -70,7 +72,7 @@ import {
   withSite,
 } from "@/core/presentation"
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
-import { messagesOf, type Timeline } from "@/core/timeline"
+import { messagesOf, type PendingReply, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import type { ChatNotification, MemberList, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
@@ -94,7 +96,8 @@ const effects: unknown[] = []
 const notifications: ChatNotification[] = []
 let streamId = 0
 const listeners = new Map<string, (event: StreamFrame) => void>()
-const commands = new Map<number, string>()
+const commands = new Set<number>()
+let refusal: { room: number; text: string; reason: string } | undefined
 let completed: { room: number; text: string } | undefined
 let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
@@ -180,7 +183,8 @@ type Input =
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "read"; following: boolean; attending: boolean }
-  | { op: "send"; text: string; reply: number | null; quote: QuoteMode }
+  | { op: "resume" | "edited" }
+  | { op: "send"; text: string; reply: PendingReply | null; quote: QuoteMode }
   | { op: "discard" | "resend"; tag: string }
 
 function failed(error: unknown): string {
@@ -294,7 +298,8 @@ export function input(raw: string) {
     case "open": { session.open(event.room); return; }
     case "jump": { session.jump(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
-    case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": break
+    case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": break
+    case "edited": refusal = undefined; return
   }
   const state = session.getState()
   const room = state.active
@@ -311,17 +316,26 @@ export function input(raw: string) {
       session.attend(event.attending)
       if (timeline?.following !== event.following) session.follow(room, event.following)
       return
+    case "resume":
     case "send": {
-      if (isCommand(event.text) || state.buffers.find((b) => b.id === room)?.kind === "server") {
-        commands.set(room, event.text)
-        void session.command(room, event.text).then(
-          () => { completed = { room, text: event.text } },
-          (error: unknown) => { problem = failed(error) },
-        ).finally(() => commands.delete(room))
+      const buffer = state.buffers.find((entry) => entry.id === room)
+      if (!buffer || commands.has(room)) return
+      const text = event.op === "send" ? event.text : ""
+      const panel = composerPanel(buffer, state.networks.find((entry) => entry.id === buffer.network) ?? null, text, false)
+      refusal = undefined
+      if (event.op === "send" && panel.kind === "write" && !panel.command) {
+        session.send(room, { text, quote: event.quote, replyTo: event.reply ?? undefined })
         return
       }
-      const replyTo = event.reply !== null && timeline ? messagesOf(timeline).find((m) => m.id === event.reply) : undefined
-      session.send(room, { text: event.text, quote: event.quote, replyTo })
+      if (event.op === "resume" && panel.kind === "write") return
+      commands.add(room)
+      const request = event.op === "resume" && panel.kind === "connect"
+        ? session.setConnected(buffer.network, true)
+        : session.command(room, event.op === "resume" && panel.kind === "rejoin" ? panel.command : text)
+      void request.then(
+        () => { if (event.op === "send") completed = { room, text } },
+        (error: unknown) => { refusal = { room, text, reason: failed(error) } },
+      ).finally(() => commands.delete(room))
       return
     }
     case "resend": { session.resend(room, event.tag); return; }
@@ -336,7 +350,10 @@ export function drain() {
   const timeline = active === null ? undefined : state.timelines.get(active)
   const target = active !== null && timeline ? takeTarget(active, timeline.status, timeline.target) : null
   let landing: number | undefined
-  if (active !== previous?.active) flash = undefined
+  if (active !== previous?.active) {
+    flash = undefined
+    refusal = undefined
+  }
   if (target !== null) {
     landing = typeof target.row === "number" ? target.row : undefined
     flash = landing
@@ -389,6 +406,8 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "draftReply"; id: number }
+  | { kind: "composer"; text: string; replying: boolean }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
   | { kind: "isWordList"; text: string }
@@ -510,6 +529,17 @@ function answer(request: QueryInput) {
     return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
   }
   if (!room) return null
+  if (request.kind === "draftReply") {
+    const timeline = timelines.get(room.id)
+    const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
+    return message ? draftReply(message) : null
+  }
+  if (request.kind === "composer") {
+    const network = networks.find((entry) => entry.id === room.network) ?? null
+    const panel = composerPanel(room, network, request.text, commands.has(room.id))
+    const error = refusal?.room === room.id && (panel.kind !== "write" || refusal.text === request.text) ? refusal.reason : null
+    return { ...panel, error, reply: request.replying ? replyBar : null }
+  }
   if (request.kind === "people" || request.kind === "moderation") {
     if (request.kind === "moderation" && (request.room !== room.id || roster?.room !== room.id || room.closed)) return request.draft ? null : []
     if (roster?.room !== room.id) return { rows: [], summary: "", searchable: false, empty: "" }
