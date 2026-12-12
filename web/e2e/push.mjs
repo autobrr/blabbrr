@@ -1,5 +1,7 @@
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto"
 
+import { activeWorker } from "./browser.mjs"
+
 function stubPushManager(device) {
   const storeKey = "e2e.push.serverKey"
   const fromBase64Url = (text) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0))
@@ -88,20 +90,66 @@ export async function workerOf(context, page, origin) {
   })
   await cdp.send("ServiceWorker.enable")
   const { registrationId } = await registration
+  const { script } = await activeWorker(page)
+  const worker = context.serviceWorkers().find((entry) => entry.url() === script)
+  if (!worker) throw new Error("the controlling service worker cannot be reached")
+
+  async function deliver(type, dispatch) {
+    let timer
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("The worker did not finish " + type)), 5000)
+    })
+    try {
+      await Promise.race([dispatch(), timeout])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function push(data) {
+    const delivery = await worker.evaluateHandle(() => {
+      const pending = Promise.withResolvers()
+      const work = []
+      const extend = PushEvent.prototype.waitUntil
+      PushEvent.prototype.waitUntil = function (task) {
+        extend.call(this, task)
+        work.push(task)
+      }
+      self.addEventListener("push", () => {
+        delete PushEvent.prototype.waitUntil
+        if (!work.length) pending.reject(new Error("The worker did not handle push"))
+        else pending.resolve(Promise.all(work))
+      }, { once: true })
+      return { done: pending.promise }
+    })
+    try {
+      await cdp.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data })
+      await delivery.evaluate(({ done }) => done)
+    } finally {
+      await delivery.dispose()
+    }
+  }
+
+  function tap() {
+    return worker.evaluate(async () => {
+      const [notification] = await self.registration.getNotifications()
+      if (!notification) throw new Error("No notification to tap")
+      const event = new NotificationEvent("notificationclick", { notification })
+      const work = []
+      event.waitUntil = (task) => { work.push(task) }
+      self.dispatchEvent(event)
+      if (!work.length) throw new Error("The worker did not handle notificationclick")
+      await Promise.all(work)
+    })
+  }
+
   return {
-    push: (data) => cdp.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data }),
+    push: (data) => deliver("push", () => push(data)),
+    tap: () => deliver("notificationclick", tap),
     shown: () =>
       page.evaluate(async () => {
-        const ready = await navigator.serviceWorker.ready
-        const deadline = Date.now() + 5000
-        while (Date.now() < deadline) {
-          const [first] = await ready.getNotifications()
-          if (first !== undefined) {
-            return { title: first.title, body: first.body, tag: first.tag, data: first.data }
-          }
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
-        return null
+        const [first] = await (await navigator.serviceWorker.ready).getNotifications()
+        return first ? { title: first.title, body: first.body, tag: first.tag, data: first.data } : null
       }),
     left: () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).length),
     dismiss: () =>
@@ -110,15 +158,5 @@ export async function workerOf(context, page, origin) {
           note.close()
         }
       }),
-    async tap() {
-      const worker = context.serviceWorkers()[0]
-      if (worker === undefined) {
-        throw new Error("the service worker cannot be reached")
-      }
-      await worker.evaluate(async () => {
-        const [first] = await self.registration.getNotifications()
-        self.dispatchEvent(new NotificationEvent("notificationclick", { notification: first }))
-      })
-    },
   }
 }
