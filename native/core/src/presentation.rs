@@ -62,6 +62,7 @@ include!(concat!(env!("OUT_DIR"), "/destinations.rs"));
 #[derive(Deserialize, Clone)]
 pub struct Choice {
     pub target: Destination,
+    pub glyph: PaletteGlyph,
     pub room: Option<u64>,
     pub key: String,
     pub title: String,

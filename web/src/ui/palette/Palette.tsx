@@ -1,29 +1,13 @@
-import {
-  ALargeSmall,
-  AtSign,
-  Bell,
-  BellOff,
-  Hash,
-  ImageIcon,
-  MessageCircle,
-  MessagesSquare,
-  MousePointerClick,
-  PanelLeft,
-  Palette as PaletteIcon,
-  Plus,
-  Search,
-  Server,
-  Settings,
-  SlidersHorizontal,
-  Users,
-} from "lucide-react"
+import { BellOff } from "lucide-react"
 import { useState } from "react"
 
 import { actions, placesFor, type Action } from "@/core/presentation"
-import type { Buffer, BufferId } from "@/protocol"
+import type { BufferId } from "@/protocol"
 
 import { keys, Panel, useSession, useSessionState } from "../kit"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "../primitives"
+
+import { paletteIcons } from "./icons"
 
 type Props = {
   readonly open: boolean
@@ -46,20 +30,12 @@ type Docking = {
   readonly toggle: (side: Side) => void
 }
 
-const kindIcons = { channel: Hash, query: MessageCircle, server: Server } as const satisfies Record<Buffer["kind"], typeof Hash>
-
 export function Palette({ open, onClose, ...actions }: Props) {
   return (
     <Panel open={open} onClose={onClose} name="palette" title="Jump to a channel or an action">
       <PaletteBody onClose={onClose} {...actions} />
     </Panel>
   )
-}
-
-const icons: Record<string, typeof Hash> = {
-  search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
-  appearance: PaletteIcon, settings: Settings, notifications: Bell, status: MessagesSquare,
-  size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, channels: PanelLeft, people: Users,
 }
 
 function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
@@ -105,7 +81,7 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
         {places.length > 0 && (
           <CommandGroup heading="Go to">
             {places.map(({ buffer, network, title, value }) => {
-              const Icon = kindIcons[buffer.kind]
+              const Icon = paletteIcons[buffer.kind]
               return (
                 <CommandItem key={buffer.id} value={value} onSelect={() => onPick(buffer.id)}>
                   <Icon aria-hidden />
@@ -123,7 +99,7 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
         )}
         <CommandGroup heading="Do">
           {choices.map(({ key, target, title, shortcut }) => {
-            const Icon = icons[key] ?? Settings
+            const Icon = paletteIcons[key]
             return (
               <CommandItem key={key} value={key} onSelect={select[target]}>
                 <Icon aria-hidden />

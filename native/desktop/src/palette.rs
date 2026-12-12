@@ -91,18 +91,6 @@ impl Window {
             } else if i == 0 {
                 list = list.child(heading("Go to").px(8.))
             }
-            let glyph = match c.target {
-                Room => &chrome::ARROW,
-                SearchFor | Search => &chrome::FIND,
-                Mentions => &chrome::AT,
-                Add => &chrome::PLUS,
-                Themes => &chrome::PALETTE,
-                People => &chrome::PEOPLE,
-                Channels | Interface => &chrome::PANEL,
-                Chat => &chrome::REPLY,
-                Notifications => &chrome::AT,
-                Modes | Settings => &chrome::GEAR,
-            };
             let mut item = group()
                 .key(c.key.clone())
                 .h(36.)
@@ -115,14 +103,14 @@ impl Window {
                 })
                 .hover(hover())
                 .cursor(Cursor::Pointer)
-                .child(rune::icon(glyph, 16.).color(dim()))
+                .child(rune::icon(chrome::palette_icon(c.glyph), 16.).color(dim()))
                 .child(label(&c.title, 15., 500., foreground()).truncate());
             if let Some(detail) = &c.detail {
                 item = item.child(hint(detail))
             }
             item = item.child(spacer());
             if let Some(key) = &c.shortcut {
-                item = item.child(hint(format!("Ctrl {key}")))
+                item = item.child(hint(chrome::shortcut(key)))
             }
             if c.muted {
                 item = item.child(rune::icon(&chrome::MUTE, 14.).color(dim()))

@@ -44,9 +44,12 @@ await writeFile(resolve(process.argv[2], "../desktop.rs"), [
   "} } }",
 ].join("\n"))
 
+const { paletteIcons } = await import("../src/ui/palette/icons.ts")
+const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase() + key.slice(1))
 const { destinations } = await import("../src/core/presentation/commands.ts")
 await writeFile(resolve(process.argv[2], "../destinations.rs"),
-  "#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] pub enum Destination {" + destinations.join(",") + "}")
+  "#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] pub enum Destination {" + destinations.join(",") + "}\n" +
+  '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
 const { catalog } = await import("../src/ui/theme/catalog.gen.ts")
 const { panels, layout, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
@@ -83,6 +86,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
 await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(catalog.themes))
 
 const icons = {
+  ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
   CLOSE: X, PLUS: Plus, DOWN: ChevronDown, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
@@ -94,4 +98,7 @@ const glyphs = Object.entries(icons).map(([name, Icon]) => {
   if (!body.startsWith("<g ")) throw new Error("Update the Lucide icon conversion in web/scripts/rune.mjs for " + name)
   return 'pub static ' + name + ':Icon=Icon{name:"' + name + '",view:24.,body:r#"' + body + '"#};'
 })
+glyphs.push("pub fn palette_icon(glyph: blabbrr_core::PaletteGlyph) -> &'static Icon { match glyph {",
+  ...paletteNames.map((name) => "blabbrr_core::PaletteGlyph::" + name + " => &JUMP_" + name.toUpperCase() + ","),
+  "} }")
 await writeFile(resolve(process.argv[2], "../icons.rs"), glyphs.join("\n"))

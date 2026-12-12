@@ -1,0 +1,29 @@
+import {
+  ALargeSmall,
+  AtSign,
+  Bell,
+  BellOff,
+  Hash,
+  ImageIcon,
+  MessageCircle,
+  MessagesSquare,
+  MousePointerClick,
+  PanelLeft,
+  Palette as PaletteIcon,
+  Plus,
+  Search,
+  Server,
+  Settings,
+  SlidersHorizontal,
+  Users,
+} from "lucide-react"
+
+import type { Action } from "@/core/presentation"
+import type { Buffer } from "@/protocol"
+
+export const paletteIcons = {
+  channel: Hash, query: MessageCircle, server: Server,
+  search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
+  appearance: PaletteIcon, settings: Settings, notifications: Bell, status: MessagesSquare,
+  size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, channels: PanelLeft, people: Users,
+} satisfies Record<Buffer["kind"] | Action["key"], typeof Hash>

@@ -21,7 +21,14 @@ pub fn close() -> El {
     button("close", "Close", &CLOSE)
         .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
 }
-fn tool(key: &str, name: &str, glyph: &'static Icon, shortcut: &str) -> El {
+pub fn shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl {key}")
+    }
+}
+fn tool(key: &str, name: &str, glyph: &'static Icon, binding: &str) -> El {
     let ink = mix(panel(), foreground(), 0.84);
     let mut item = group()
         .key(key.to_owned())
@@ -36,12 +43,8 @@ fn tool(key: &str, name: &str, glyph: &'static Icon, shortcut: &str) -> El {
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 15.).color(ink))
         .child(label(name, 15., 400., ink));
-    if !shortcut.is_empty() {
-        let key = if cfg!(target_os = "macos") {
-            format!("⌘{shortcut}")
-        } else {
-            format!("Ctrl {shortcut}")
-        };
+    if !binding.is_empty() {
+        let key = shortcut(binding);
         item = item.child(spacer()).child(
             label(key, 11., 400., dim())
                 .border(1., edge())

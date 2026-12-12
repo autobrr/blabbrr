@@ -5,30 +5,39 @@ import { matchScore } from "./match.ts"
 export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Modes", "Add", "Themes", "Settings", "Notifications", "Chat", "Interface", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
 export type Docking = { channels: boolean; people: boolean | null }
-export type Action = { target: Exclude<Destination, "Room">; key: string; title: string; shortcut?: string }
+export type Action = {
+  target: Exclude<Destination, "Room">
+  key: ReturnType<typeof entries>[number]["key"] | "history"
+  title: string
+  shortcut?: string
+}
+
+function entry<K extends string>(target: Exclude<Destination, "Room">, key: K, title: string, keywords = "", shortcut?: string) {
+  return { target, key, title, keywords, shortcut }
+}
+
+function entries(channel: boolean, docking: Docking | null) {
+  return [
+    entry("Search", "search", "Search history", "", "F"),
+    entry("Mentions", "mentions", "Show mentions of you"),
+    channel ? entry("Modes", "modes", "Channel settings", "modes topic key limit bans quiets invite only moderated") : null,
+    entry("Add", "add", "Add a network", "tracker"),
+    entry("Themes", "appearance", "Change the theme", "appearance colours light dark"),
+    entry("Settings", "settings", "Settings", "preferences options", ","),
+    entry("Notifications", "notifications", "Notifications and what pings you", "words highlights phone push alerts"),
+    entry("Chat", "status", "Show or hide joins and leaves", "quits status messages"),
+    entry("Interface", "size", "Change the text size", "font bigger smaller larger zoom"),
+    entry("Interface", "muted", "Choose where muted networks go", "gather end hide group"),
+    entry("Interface", "network", "Choose what clicking a network’s name does", "collapse fold server messages"),
+    entry("Interface", "icons", "Show or hide network icons", "favicons website logos names only"),
+    docking ? entry("Channels", "channels", (docking.channels ? "Hide" : "Show") + " the channel list", "sidebar networks panel") : null,
+    docking && docking.people !== null ? entry("People", "people", (docking.people ? "Hide" : "Show") + " the people list", "members nicks users panel") : null,
+  ].filter((item) => item !== null)
+}
 
 export function actions(query: string, channel: boolean, docking: Docking | null): Action[] {
   const wanted = query.trim()
-  const items: (Action & { keywords: string })[] = []
-  function add(target: Action["target"], key: string, title: string, keywords = "", shortcut?: string) {
-    items.push({ target, key, title, keywords, shortcut })
-  }
-  add("Search", "search", "Search history", "", "F")
-  add("Mentions", "mentions", "Show mentions of you")
-  if (channel) add("Modes", "modes", "Channel settings", "modes topic key limit bans quiets invite only moderated")
-  add("Add", "add", "Add a network", "tracker")
-  add("Themes", "appearance", "Change the theme", "appearance colours light dark")
-  add("Settings", "settings", "Settings", "preferences options", ",")
-  add("Notifications", "notifications", "Notifications and what pings you", "words highlights phone push alerts")
-  add("Chat", "status", "Show or hide joins and leaves", "quits status messages")
-  add("Interface", "size", "Change the text size", "font bigger smaller larger zoom")
-  add("Interface", "muted", "Choose where muted networks go", "gather end hide group")
-  add("Interface", "network", "Choose what clicking a network’s name does", "collapse fold server messages")
-  add("Interface", "icons", "Show or hide network icons", "favicons website logos names only")
-  if (docking !== null) {
-    add("Channels", "channels", (docking.channels ? "Hide" : "Show") + " the channel list", "sidebar networks panel")
-    if (docking.people !== null) add("People", "people", (docking.people ? "Hide" : "Show") + " the people list", "members nicks users panel")
-  }
+  const items = entries(channel, docking)
   const ranked: Action[] = rank(items, wanted, (item) => matchScore(item.title, wanted, [item.keywords]))
   if (wanted) ranked.push({ target: "SearchFor", key: "history", title: 'Search history for "' + wanted + '"' })
   return ranked

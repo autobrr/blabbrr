@@ -4,7 +4,9 @@ pub mod layout {
 }
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
-pub use presentation::{Choice, Control, Destination, Edit, MemberContent, MemberRow};
+pub use presentation::{
+    Choice, Control, Destination, Edit, MemberContent, MemberRow, PaletteGlyph,
+};
 mod transport;
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};

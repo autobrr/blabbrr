@@ -354,10 +354,11 @@ function answer(request: QueryInput) {
   const room = buffers.find((b) => b.id === active)
   if (request.kind === "jump") {
     const places = placesFor(buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
-      key: "goto-" + String(buffer.id), target: "Room", room: buffer.id, title, detail: network, muted: buffer.muted,
+      key: "goto-" + String(buffer.id), target: "Room", glyph: buffer.kind, room: buffer.id, title, detail: network, muted: buffer.muted,
       badge: buffer.muted ? 0 : buffer.mentions || buffer.unread,
     }))
-    return [...places, ...actions(request.query, room?.kind === "channel" && !room.closed, request.docking)]
+    const choices = actions(request.query, room?.kind === "channel" && !room.closed, request.docking)
+    return [...places, ...choices.map((action) => ({ ...action, glyph: action.key }))]
   }
   if (!room) return null
   if (request.kind === "people" || request.kind === "moderation") {
