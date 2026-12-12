@@ -2,6 +2,11 @@ use super::*;
 use blabbrr_core::ModerationDraft;
 use rune_kit_core::{Kit, Menu, MenuItem, PopupRowMetrics};
 
+pub struct NetworkContext {
+    pub point: rune::PointerPress,
+    pub trigger: String,
+}
+
 pub enum Overlay {
     Relay {
         id: u64,
@@ -11,7 +16,7 @@ pub enum Overlay {
     },
     Network {
         id: u64,
-        point: Option<rune::PointerPress>,
+        context: Option<NetworkContext>,
     },
     Room {
         id: u64,
@@ -180,8 +185,8 @@ impl Window {
                     move |s, command, tx| s.room_command(id, command, tx),
                 )
             }
-            Some(Overlay::Network { id, point }) => {
-                self.network_menu(menu(format!("manage-{id}")), *id, *point)
+            Some(Overlay::Network { id, context }) => {
+                self.network_menu(menu(format!("manage-{id}")), *id, context.as_ref())
             }
         };
         let rem = self.rem();

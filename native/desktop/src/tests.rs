@@ -666,6 +666,17 @@ fn assert_focused(rt: &Runtime<Window>, key: &str) {
     assert_eq!(active.and_then(|e| e.key.as_deref()), Some(key));
 }
 
+fn keyboard_menu(rt: &mut Runtime<Window>) {
+    rt.key(KeyEvent {
+        key: Key::Function(10),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+}
+
 fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     click(rt, "members");
     click(rt, "people-filter");
@@ -683,14 +694,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     assert!(rt.state.overlay.is_none());
     assert!(matches!(rt.state.screen, Screen::Members(_)));
     rt.pointer_move(100., 240.);
-    rt.key(KeyEvent {
-        key: Key::Function(10),
-        mods: rune::Mods {
-            shift: true,
-            ..Default::default()
-        },
-    });
-    rt.frame(0.016);
+    keyboard_menu(rt);
     assert!(rt.find("mention").is_some());
     assert!(rt.find("move-ban").is_some());
     rt.key(Key::Escape.into());
@@ -4493,6 +4497,15 @@ fn sidebar_read_network() {
     wait_until(&mut rt, |rt| rt.find("network-2").is_some());
     rt.state.settings["theme"] = json!("darcula");
     rt.state.version += 1;
+    let actions = |rt: &Runtime<Window>, prefix: &str| {
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(prefix)))
+            .map(|e| e.label)
+            .collect();
+        json!(labels)
+    };
     let open = |rt: &mut Runtime<Window>| {
         rt.settle_all();
         rt.frame(0.016);
@@ -4501,19 +4514,39 @@ fn sidebar_read_network() {
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(0.016);
-        let labels: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| {
-                !e.exiting
-                    && e.key
-                        .as_deref()
-                        .is_some_and(|k| k.starts_with("network-action-"))
-            })
-            .map(|e| e.label)
-            .collect();
-        json!(labels)
+        actions(rt, "network-action-")
     };
+    rt.pointer_move(900., 650.);
+    for key in ["room-5", "network-2", "fold-2"] {
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(&rt, key);
+        if key == "network-2" {
+            let elements = rt.elements();
+            for (name, field) in [("network-grip-2", "grip"), ("manage-2-trigger", "options")] {
+                let el = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(name))
+                    .unwrap();
+                assert_eq!(
+                    Some(f64::from(el.opacity)),
+                    web["focused"][field].as_f64(),
+                    "{name}"
+                );
+            }
+        }
+        keyboard_menu(&mut rt);
+        if key == "room-5" {
+            assert_eq!(actions(&rt, "room-action-"), web["roomActions"]);
+        } else {
+            assert_eq!(actions(&rt, "network-action-"), web["before"]);
+        }
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+        assert_focused(&rt, key);
+    }
     assert_eq!(open(&mut rt), web["before"]);
     compare_network_menu_style(&mut rt, &web["style"]);
     click(&mut rt, "network-action-Read");

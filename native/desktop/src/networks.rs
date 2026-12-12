@@ -6,7 +6,7 @@ pub(super) use removal::Removal;
 mod setup;
 mod soju;
 use blabbrr_core::{NetworkCommand, NetworkSection};
-use menus::Overlay;
+use menus::{NetworkContext, Overlay};
 use rune_kit_core::{
     Kit, Menu, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
 };
@@ -28,11 +28,11 @@ impl Window {
             self.chat.request(self.ticket, Call::Order(order));
         }
     }
-    pub fn network_menu(&self, mut menu: Menu, id: u64, point: Option<rune::PointerPress>) -> Menu {
-        if let Some(point) = point {
+    pub fn network_menu(&self, mut menu: Menu, id: u64, context: Option<&NetworkContext>) -> Menu {
+        if let Some(context) = context {
             menu = menu
-                .at(point.x, point.y)
-                .focus_return(format!("network-{id}"));
+                .at(context.point.x, context.point.y)
+                .focus_return(&context.trigger);
         } else {
             menu = menu
                 .placement(rune_kit_core::Placement::BottomEnd)
@@ -209,16 +209,29 @@ impl Window {
             )
             .color(sidebar_colors().quiet)
             .group_opacity(if lifted { 1. } else { 0. }, 1.);
+        let row_key = format!("network-row-{id}");
+        let scope = row_key.clone();
         let mut header = group()
-            .key(format!("network-row-{id}"))
-            .on_secondary_press(move |s: &mut Window, point, _| {
+            .key(row_key.clone())
+            .on_secondary_press(move |s: &mut Window, point, tx| {
+                let trigger = tx
+                    .focused()
+                    .filter(|_| tx.focus_within(&scope))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        if folding || server.is_some() {
+                            format!("network-{id}")
+                        } else {
+                            format!("fold-{id}")
+                        }
+                    });
                 s.overlay = Some(Overlay::Network {
                     id,
-                    point: Some(point),
+                    context: Some(NetworkContext { point, trigger }),
                 })
             })
             .h(layout::SIDEROW * rem)
-            .hover_group()
+            .hover_group_pointer()
             .child(grip)
             .gap(0.125 * rem);
         let arrow = rune::icon(
@@ -335,7 +348,9 @@ impl Window {
             if selected {
                 button = button.fill(sidebar_colors().active);
             } else if !waiting {
-                button = button.group_opacity(0., 1.);
+                button = button
+                    .group_focus_within(row_key.clone())
+                    .group_opacity(0., 1.);
             }
             if waiting {
                 button = button.child(chrome::dot(rem));
@@ -349,11 +364,11 @@ impl Window {
         )
         .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
         .radius(radius_lg(rem))
-        .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, point: None }));
+        .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, context: None }));
         actions.push(if open {
             options.fill(hover())
         } else {
-            options.group_opacity(0., 1.)
+            options.group_focus_within(row_key).group_opacity(0., 1.)
         });
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {

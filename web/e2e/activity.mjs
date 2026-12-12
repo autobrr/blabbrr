@@ -164,6 +164,7 @@ const bothNetworks = {
   buffers: [...north.buffers,
     { ...snapshot.buffers[0], id: 5, network: 2, name: "cedar" },
     { ...snapshot.buffers[0], id: 6, network: 2, name: "elm", muted: true },
+    { ...snapshot.buffers[0], id: 7, network: 2, name: "South", kind: "server", readUpTo: 0, newest: 0, unread: 0 },
   ],
 }
 
@@ -182,7 +183,30 @@ async function readNetwork(url) {
       await entries.first().waitFor({ state: "detached" })
     }
     await page.evaluate(() => document.fonts.ready)
+    const keyboardMenu = async (control) => {
+      await control.focus()
+      await page.keyboard.press("Shift+F10")
+      await entries.first().waitFor()
+      const labels = await entries.allTextContents()
+      await page.keyboard.press("Escape")
+      await entries.first().waitFor({ state: "detached" })
+      await control.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+      return labels
+    }
+    const room = page.locator(".sidebar .room", { hasText: "cedar" })
+    const roomActions = await keyboardMenu(room)
+    const south = row("South")
+    const header = south.locator(".network-head")
+    await header.focus()
+    const focused = await south.evaluate((node) => ({
+      grip: Number(getComputedStyle(node.querySelector(".network-grip")).opacity),
+      options: Number(getComputedStyle(node.querySelector(".network-menu")).opacity),
+    }))
+    assert.deepEqual(focused, { grip: 0, options: 1 })
+    const keyboard = await keyboardMenu(header)
+    assert.deepEqual(await keyboardMenu(south.locator(".network-fold")), keyboard)
     const before = await menu("South")
+    assert.deepEqual(keyboard, before)
     await entries.first().hover()
     const style = await entries.first().evaluate((item) => {
       const menu = item.closest('[role="menu"]')
@@ -207,7 +231,6 @@ async function readNetwork(url) {
     const after = await menu("South")
     assert.deepEqual(after, before.filter((text) => text !== "Mark all as read"))
     await choose("Collapse channels")
-    const room = page.locator(".sidebar .room", { hasText: "cedar" })
     await room.waitFor({ state: "hidden" })
     const folded = await menu("South")
     await choose("Expand channels")
@@ -219,7 +242,7 @@ async function readNetwork(url) {
     await advance(url)
     await row("South").waitFor({ state: "detached" })
     await entries.first().waitFor({ state: "detached" })
-    return { before, after, folded, style }
+    return { before, after, folded, style, focused, roomActions }
   } finally {
     await browser.close()
   }
