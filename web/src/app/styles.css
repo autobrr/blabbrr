@@ -2,6 +2,12 @@
 @import "tw-animate-css";
 @import "./default-theme.css" layer(base);
 
+@property --pane-offset {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 @custom-variant dark {
   &:where(:root[data-scheme="dark"] *) {
     @slot;

@@ -57,6 +57,9 @@ async function returnToChat(side, lateScroll = false) {
   await swipeOpen(side, 10)
   await page.waitForFunction((side) => document.querySelector(".panes").dataset.shown === side, side, { timeout: 4_000 })
 
+  const inherited = await page.locator(".pane-track > *").evaluateAll((panes) =>
+    panes.some((pane) => Number(getComputedStyle(pane).getPropertyValue("--pane-offset")) !== 0))
+
   await page.evaluate(({ side, lateScroll }) => {
     const box = document.querySelector(".panes")
     const chat = document.querySelector(".pane-chat")
@@ -78,6 +81,7 @@ async function returnToChat(side, lateScroll = false) {
   const samples = await page.evaluate(() => window.motion)
   const xs = samples.map(({ left }) => left)
   console.log(side, lateScroll ? "late scroll" : "tap", xs.join(","))
+  assert(!inherited, "keep --pane-offset on the sliding track so each frame leaves chat, channels and members alone")
   assert.equal(xs.at(-1), 0)
   assert(xs.some((x) => Math.abs(x) > 1 && Math.abs(x) < Math.abs(xs[0]) - 2), "a tap slides back through intermediate positions")
   assert(xs.every((x, i) => (left ? x : -x) >= -1 && (i === 0 || Math.abs(x) <= Math.abs(xs[i - 1]) + 1)), "chat never reverses direction or passes the center")
