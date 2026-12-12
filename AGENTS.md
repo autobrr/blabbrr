@@ -17,3 +17,4 @@ Cargo builds the TypeScript client into the Rust binary. Rune draws the desktop 
 | Let the server decide which alerts to send. | Go tests compare grouped web push and desktop alerts, including read cancellation and stream opt-in. Rust tests cover reconnects and the macOS bundle. Test system permissions, banners and clicks separately. |
 | Use the shared draft edit when clicking a member or choosing Mention. | Chromium checks empty and existing drafts. Rune exercises the member list, the secondary menu, composer focus and trailing whitespace. |
 | Use single-line form inputs for credentials and keep the multiline composer separate. | The macOS and Linux simulator tests paste a disposable password, press Return and wait for the signed-in chat to reconnect. |
+| Keep macOS window buttons in the native title bar. | The macOS chat test checks that the window controls take no space inside the client. |

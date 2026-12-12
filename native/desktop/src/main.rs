@@ -651,7 +651,11 @@ fn app() -> App<Window> {
         (1140., 760.),
         Window::default,
         view,
-    ));
+    ))
+    .chrome(rune::Chrome {
+        full_size_content: false,
+        ..rune::Chrome::DEFAULT
+    });
     let app = app.on_close_request(|s: &mut Window, tx: &mut Tx| {
         if s.connected && s.settings["background"] == true {
             s.focused = false;

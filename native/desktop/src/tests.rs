@@ -58,6 +58,11 @@ fn chat_with_the_demo() {
     );
     let mut rt = app().headless_runtime((1040.0, 760.0), Env::new(true, 1.0));
     wait_for(&mut rt, |s| s.chat.synced);
+    assert_eq!(
+        rt.chrome_insets(),
+        rune::ChromeInsets::default(),
+        "Window controls must stay outside the chat layout"
+    );
     let lounge = rt
         .state
         .chat
