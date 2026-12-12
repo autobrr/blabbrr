@@ -25,6 +25,11 @@ const until = async (page, test, limit = 5_000) => {
   }
   return false
 }
+const waitForTopic = (page) => page.waitForFunction(
+  () => document.querySelector("[data-panel='topic']:focus-within")?.getAnimations().length === 0,
+  null,
+  { timeout: 3_000 },
+)
 const line = (page) => page.evaluate(() => document.querySelector(".stage-title .topic-line")?.textContent ?? null)
 const openRoom = async (page, name) => {
   await page.click(`.room:has-text('${name}')`)
@@ -65,7 +70,7 @@ await shot(page, "tooltip")
 
 await page.locator(".stage-title .topic-line").click()
 const dialog = page.locator("[data-panel='topic']")
-await dialog.waitFor({ timeout: 3_000 })
+await waitForTopic(page)
 const shown = await dialog.evaluate((panel) => ({
   title: panel.querySelector("h2")?.textContent,
   credit: panel.querySelector("p[id]")?.textContent,
@@ -83,7 +88,8 @@ check(shown.link === "https://simnet.test/rules" && shown.opensAside === "_blank
 await shot(page, "dialog")
 await page.keyboard.press("Escape")
 await dialog.waitFor({ state: "detached" })
-check(await page.evaluate(() => document.activeElement?.classList.contains("topic-line") === true), "closing the dialog puts focus back on the topic")
+await page.locator(".stage-title .topic-line:focus").waitFor({ timeout: 3_000 })
+check(true, "closing the dialog puts focus back on the topic")
 
 const serverButton = page.locator(".sidebar .network-server").first()
 if ((await serverButton.count()) > 0) {
@@ -94,7 +100,7 @@ if ((await serverButton.count()) > 0) {
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "Simnet")
 check(await until(page, async () => (await line(page)) === "Message of the day"), "the server messages show the message of the day in the header", String(await line(page)))
 await page.locator(".stage-title .topic-line").click()
-await dialog.waitFor({ timeout: 3_000 })
+await waitForTopic(page)
 const motd = await dialog.evaluate((panel) => {
   const full = panel.querySelector(".topic-full")
   const style = getComputedStyle(full)
@@ -151,8 +157,7 @@ const phoneFit = await phone.page.evaluate(() => {
 check(phoneFit.right <= phoneFit.width && !phoneFit.spills && phoneFit.height >= 24, "on a phone the topic fits the header and is tall enough to tap", JSON.stringify(phoneFit))
 await phone.page.locator(".stage-title .topic-line").tap()
 const phoneDialog = phone.page.locator("[data-panel='topic']")
-const phoneShown = await phoneDialog
-  .waitFor({ state: "visible", timeout: 3_000 })
+const phoneShown = await waitForTopic(phone.page)
   .then(() => true)
   .catch(() => false)
 check(phoneShown, "on a phone a tap on the topic opens it in full")

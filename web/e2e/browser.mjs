@@ -72,12 +72,11 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
 }
 
 export async function activeWorker(page) {
-  const worker = await page.waitForFunction(async () => {
-    const registration = await navigator.serviceWorker.getRegistration()
-    if (registration?.active?.state !== "activated") return false
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated", null, { timeout: 15_000 })
+  return page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready
     return { scope: registration.scope, script: registration.active.scriptURL }
-  }, null, { timeout: 15_000 })
-  return worker.jsonValue()
+  })
 }
 
 export async function openSettings(page, section = null) {
