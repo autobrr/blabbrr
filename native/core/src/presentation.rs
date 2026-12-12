@@ -88,7 +88,32 @@ pub struct Part {
     pub secret: bool,
 }
 
+#[derive(Deserialize, Default)]
+pub struct SojuPicker {
+    pub rows: Vec<SojuRow>,
+    pub names: Vec<String>,
+    pub hint: String,
+    pub action: String,
+}
+
+#[derive(Deserialize)]
+pub struct SojuRow {
+    pub name: String,
+    pub host: String,
+    pub checked: bool,
+    pub added: bool,
+    pub detail: String,
+}
+
 impl Chat {
+    pub fn soju_picker(
+        &self,
+        networks: &Value,
+        username: &str,
+        skipped: &std::collections::HashSet<String>,
+    ) -> SojuPicker {
+        self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped}))
+    }
     pub fn trackers(&self, list: &Value, open: bool, query: &str) -> Vec<usize> {
         self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))
     }

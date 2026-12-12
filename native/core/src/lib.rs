@@ -6,7 +6,7 @@ include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
     Badge, Choice, Control, Destination, Edit, MemberContent, MemberRow, MuteTarget,
-    NetworkSection, PaletteGlyph, RoomMute, Sidebar,
+    NetworkSection, PaletteGlyph, RoomMute, Sidebar, SojuPicker,
 };
 mod transport;
 

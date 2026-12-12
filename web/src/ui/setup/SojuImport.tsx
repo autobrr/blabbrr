@@ -1,9 +1,10 @@
 import { useId, useState } from "react"
 
+import { importedNetworks, sojuPicker } from "@/core/presentation"
 import type { SojuLogin } from "@/core/transport"
 import type { SojuNetwork } from "@/protocol"
 
-import { plural, SecretInput, SheetForm, TextInput, useLookups, useSession } from "../kit"
+import { SecretInput, SheetForm, TextInput, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label, toast } from "../primitives"
 
 type Work = { readonly kind: "idle" } | { readonly kind: "working" } | { readonly kind: "failed"; readonly reason: string }
@@ -79,18 +80,18 @@ type PickerProps = { readonly login: SojuLogin; readonly networks: readonly Soju
 
 function SojuPicker({ login, networks, onBack, onDone }: PickerProps) {
   const session = useSession()
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(networks.filter((network) => !network.added).map((network) => network.name)))
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set())
   const [work, setWork] = useState<Work>(idle)
-  const fresh = networks.filter((network) => !network.added)
+  const { rows, names, hint, action } = sojuPicker(networks, login.username, skipped)
 
   const run = async () => {
-    if (work.kind === "working" || picked.size === 0) {
+    if (work.kind === "working" || names.length === 0) {
       return
     }
     setWork({ kind: "working" })
     try {
-      const count = await session.importSoju(login, [...picked])
-      toast(`Imported ${plural(count, "network", "networks")}`)
+      const count = await session.importSoju(login, names)
+      toast(importedNetworks(count))
       onDone()
     } catch (error) {
       setWork({ kind: "failed", reason: reasonOf(error, "The networks could not be imported.") })
@@ -98,13 +99,13 @@ function SojuPicker({ login, networks, onBack, onDone }: PickerProps) {
   }
 
   const toggle = (name: string, on: boolean) => {
-    const next = new Set(picked)
-    if (on) {
+    const next = new Set(skipped)
+    if (!on) {
       next.add(name)
     } else {
       next.delete(name)
     }
-    setPicked(next)
+    setSkipped(next)
   }
 
   return (
@@ -112,30 +113,20 @@ function SojuPicker({ login, networks, onBack, onDone }: PickerProps) {
       onSubmit={() => void run()}
       error={work.kind === "failed" ? work.reason : null}
       actions={
-        <Button type="submit" disabled={work.kind === "working" || picked.size === 0}>
-          {work.kind === "working" ? "Importing" : `Import ${plural(picked.size, "network", "networks")}`}
+        <Button type="submit" disabled={work.kind === "working" || names.length === 0}>
+          {work.kind === "working" ? "Importing" : action}
         </Button>
       }
     >
-      <p className="setup-hint">
-        {networks.length === 0
-          ? "soju has no networks for this user yet."
-          : fresh.length === 0
-            ? "blabbrr already has every network that soju has."
-            : `soju has ${plural(networks.length, "network", "networks")}. blabbrr signs in to each one you pick as ${login.username.trim()}/network@blabbrr.`}
-      </p>
+      <p className="setup-hint">{hint}</p>
       <ul className="soju-list" aria-label="Networks in soju">
-        {networks.map((network) => (
+        {rows.map((network) => (
           <li key={network.name}>
             <label className="soju-network" data-added={network.added ? "" : undefined}>
-              <Checkbox checked={network.added || picked.has(network.name)} disabled={network.added} onCheckedChange={(checked) => toggle(network.name, checked === true)} />
+              <Checkbox checked={network.checked} disabled={network.added} onCheckedChange={(checked) => toggle(network.name, checked === true)} />
               <span className="soju-name">{network.name}</span>
               <span className="soju-detail">{network.host}</span>
-              {network.added ? (
-                <span className="soju-detail">Already in blabbrr</span>
-              ) : (
-                network.state !== "connected" && <span className="soju-detail">soju is not connected to it right now</span>
-              )}
+              {network.detail && <span className="soju-detail">{network.detail}</span>}
             </label>
           </li>
         ))}

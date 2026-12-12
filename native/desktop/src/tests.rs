@@ -584,6 +584,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     });
     assert!(rt.state.form.get("password").is_empty());
     reorder_networks(rt);
+    import_soju(rt, &web["soju"]);
 }
 
 fn reorder_networks(rt: &mut Runtime<Window>) {
@@ -631,6 +632,75 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     rt.update(move |s, _| s.fetch(Call::Remove(second), Window::finish));
     settled(rt);
     wait_for(rt, |s| s.chat.networks.len() == 1);
+}
+
+fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
+    fn discover(rt: &mut Runtime<Window>) {
+        click(rt, "add-network");
+        settled(rt);
+        click(rt, "soju");
+        assert!(rt.state.form.on("tls"));
+        click(rt, "tls");
+        let port = env::var("BLABBRR_SIM_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        for (key, value) in [
+            ("address", format!("127.0.0.1:{port}")),
+            ("username", "silt".into()),
+            ("password", "correct horse".into()),
+        ] {
+            click(rt, key);
+            rt.key(Key::Text(value).into());
+            rt.frame(0.016);
+        }
+        click(rt, "discover");
+        settled(rt);
+        assert!(rt.find("password").is_none());
+    }
+    discover(rt);
+    assert_eq!(items(web).len(), 3);
+    for (step, key) in [None, Some("soju-Harbor"), Some("soju-Lantern")]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(key) = key {
+            click(rt, key);
+        }
+        let button = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("import"))
+            .unwrap();
+        assert_eq!(button.label.as_deref(), web[step]["label"].as_str());
+        assert_eq!(button.disabled, web[step]["disabled"]);
+    }
+    click(rt, "soju-Lantern");
+    click(rt, "import");
+    settled(rt);
+    assert_eq!(rt.state.screen, Screen::None);
+    wait_for(rt, |s| {
+        s.chat
+            .networks
+            .iter()
+            .any(|n| n.name == "Lantern" && n.phase == "ready")
+    });
+    assert!(!rt.state.chat.networks.iter().any(|n| n.name == "Harbor"));
+    discover(rt);
+    let elements = rt.elements();
+    assert!(
+        elements
+            .iter()
+            .any(|e| e.key.as_deref() == Some("soju-Lantern") && e.disabled)
+    );
+    assert!(
+        elements
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Import 1 network"))
+    );
+    click(rt, "another-login");
+    assert!(rt.find("password").is_some());
+    click(rt, "close");
 }
 
 fn previews(rt: &mut Runtime<Window>, cards: &Value) {

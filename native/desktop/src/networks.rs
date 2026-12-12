@@ -660,43 +660,71 @@ impl Window {
         body.child(f.field("channels", "Channels", false))
             .child(action("create", "Add network").on_press(Window::create))
     }
+    fn soju_login(&self) -> Value {
+        let f = &self.form;
+        json!({"address":f.get("address").trim(),"tls":f.on("tls"),"username":f.get("username").trim(),"password":f.get("password")})
+    }
     fn soju_view(&self) -> El {
         let f = &self.form;
-        let mut body = stack()
-            .child(nav("back", "Back", Screen::Add))
-            .child(f.field("address", "soju address", false))
-            .child(f.toggle("tls", "TLS"))
-            .child(f.field("username", "Username", false))
-            .child(f.field("password", "Password", true))
-            .child(action("discover", "Find networks").on_press(|s: &mut Window| s.soju(false)));
-        for (i, n) in items(&f.data["networks"]).iter().enumerate() {
-            let name = string(&n["name"]);
-            body = body.child(if n["added"] == true {
-                hint(format!("{name} · Already added"))
-            } else {
-                f.toggle(&format!("choice-{i}"), name)
-            })
+        let busy = f.busy.is_some();
+        let mut body = stack().child(nav("back", "Back", Screen::Add));
+        if !f.data["networks"].is_array() {
+            return body
+                .child(hint("blabbrr signs in to each network through soju, so the channels and the history stay in soju."))
+                .child(f.field("address", "Server", false))
+                .child(hint("The address and port that soju listens on."))
+                .child(f.toggle("tls", "Use an encrypted connection (TLS)"))
+                .child(f.field("username", "Username", false))
+                .child(hint("Your soju username alone, without a network after it."))
+                .child(f.field("password", "Password", true))
+                .child(action("discover", if busy { "Asking soju" } else { "Find networks" })
+                    .disabled(busy || ["address", "username", "password"].iter().any(|key| f.get(key).is_empty()))
+                    .on_press(|s: &mut Window| s.fetch(Call::Soju(s.soju_login()), Self::store)));
         }
-        if f.data.is_object() {
-            body = body
-                .child(action("import", "Import selected").on_press(|s: &mut Window| s.soju(true)))
+        let picker = self
+            .chat
+            .soju_picker(&f.data["networks"], f.get("username"), &f.skipped);
+        body = body.child(hint(picker.hint));
+        for network in picker.rows {
+            let name = network.name;
+            let mark = if network.checked { "✓" } else { "○" };
+            body = body.child(
+                group()
+                    .child(
+                        action(&format!("soju-{name}"), &format!("{mark}  {name}"))
+                            .disabled(busy || network.added)
+                            .on_press(move |s: &mut Window| {
+                                if !s.form.skipped.remove(&name) {
+                                    s.form.skipped.insert(name.clone());
+                                }
+                            }),
+                    )
+                    .child(hint(network.host)),
+            );
+            if !network.detail.is_empty() {
+                body = body.child(hint(network.detail));
+            }
         }
-        body
-    }
-    fn soju(&mut self, import: bool) {
-        let f = &self.form;
-        let data = json!({"address":f.get("address"),"tls":f.on("tls"),"username":f.get("username"),"password":f.get("password")});
-        if import {
-            let names = items(&f.data["networks"])
-                .iter()
-                .enumerate()
-                .filter(|(i, n)| n["added"] != true && f.on(&format!("choice-{i}")))
-                .map(|(_, n)| string(&n["name"]).to_owned())
-                .collect();
-            self.fetch(Call::Import(data, names), Self::finish)
-        } else {
-            self.fetch(Call::Soju(data), Self::store)
-        }
+        body.child(
+            action("another-login", "Use another soju login")
+                .disabled(busy)
+                .on_press(|s: &mut Window, tx: &mut Tx| {
+                    s.form.data = Value::Null;
+                    s.form.error.clear();
+                    s.form.skipped.clear();
+                    tx.focus("address", false);
+                }),
+        )
+        .child(
+            action("import", if busy { "Importing" } else { &picker.action })
+                .disabled(busy || picker.names.is_empty())
+                .on_press(move |s: &mut Window| {
+                    s.fetch(
+                        Call::Import(s.soju_login(), picker.names.clone()),
+                        Self::finish,
+                    )
+                }),
+        )
     }
     pub fn network_view(&self) -> El {
         match self.screen {

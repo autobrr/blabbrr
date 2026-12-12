@@ -34,6 +34,8 @@ import {
   shapeOf,
   targetMemory,
   trackerChoices,
+  importedNetworks,
+  sojuPicker,
   waiting,
   withoutSite,
   withSite,
@@ -41,7 +43,7 @@ import {
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { ChatNotification, MemberList, Preset, QuoteMode } from "@/protocol"
+import type { ChatNotification, MemberList, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
 import type { DialogMethod } from "./calls"
 import { moderation, people as groupPeople } from "./members"
@@ -169,6 +171,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         if (!room || !previewsShown(preferences, room) || hiddenSite(preferences, preview)) return null
         return { ...preview, shape: shapeOf(preview) }
       },
+      importSoju: async (login, names) => ({ note: importedNetworks(await session.importSoju(login, names)) }),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
@@ -326,6 +329,7 @@ type QueryInput =
   | { kind: "roomMute"; id: number }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; nick: string; reach: Reach }
+  | { kind: "soju"; networks: SojuNetwork[]; username: string; skipped: string[] }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
   | { kind: "parts"; fill: string[] }
   | { kind: "invite"; fill: string[]; template: string; typed: Record<string, string>; nick: string }
@@ -335,6 +339,7 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "soju") return sojuPicker(request.networks, request.username, new Set(request.skipped))
   if (request.kind === "trackers") return trackerChoices(request.trackers, request.open, request.query).map(({ index }) => index)
   if (request.kind === "parts") return inviteParts(request.fill)
   if (request.kind === "invite") {

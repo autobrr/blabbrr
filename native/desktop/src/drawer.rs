@@ -86,6 +86,7 @@ pub struct Form {
     pub(super) fields: HashMap<String, TextEdit>,
     pub data: Value,
     pub selected: usize,
+    pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
     pub error: String,
     pub busy: Option<(u64, Callback)>,
@@ -219,7 +220,10 @@ impl Window {
                 tx.focus("filter", false)
             }
             Screen::Network(id) => self.fetch(Call::Network(id), Self::load_network),
-            Screen::Soju => self.form.set("tls", "yes"),
+            Screen::Soju => {
+                self.form.set("tls", "yes");
+                tx.focus("address", false);
+            }
             Screen::Words => self.fetch(Call::Words, |s, v, _| {
                 s.form.set(
                     "words",

@@ -118,6 +118,29 @@ try {
   }
   await toggle("Hide link previews")
   await page.locator(".link-preview").first().waitFor({ state: "hidden" })
+  const port = process.env.BLABBRR_SIM_PORT
+  assert.match(port, /^\d+$/)
+  await page.getByRole("button", { name: "Add a network", exact: true }).click()
+  const setup = page.locator('[data-panel="setup"]')
+  await setup.getByRole("button", { name: /^Import from soju/ }).click()
+  await setup.getByLabel("Server", { exact: true }).fill(`127.0.0.1:${port}`)
+  await setup.getByText("Use an encrypted connection (TLS)").click()
+  await setup.getByLabel("Username", { exact: true }).fill("silt")
+  await setup.getByLabel("Password", { exact: true }).fill("correct horse")
+  await setup.getByRole("button", { name: "Find networks" }).click()
+  const choices = setup.getByRole("list", { name: "Networks in soju" })
+  await choices.waitFor()
+  const soju = []
+  for (const [index, label] of [[null, "Import 2 networks"], [0, "Import 1 network"], [1, "Import 0 networks"]]) {
+    if (index !== null) await choices.getByRole("checkbox").nth(index).click()
+    const button = setup.getByRole("button", { name: label, exact: true })
+    await button.waitFor()
+    const disabled = await button.isDisabled()
+    assert.equal(disabled, index === 1)
+    soju.push({ label, disabled })
+  }
+  await page.keyboard.press("Escape")
+  await setup.waitFor({ state: "hidden" })
   const colors = await page.evaluate(async (themes) => {
     const root = document.documentElement
     const probe = document.createElement("span")
@@ -155,7 +178,7 @@ try {
     probe.remove()
     return results
   }, catalog.themes)
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors }))
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju }))
 } finally {
   await browser.close()
 }
