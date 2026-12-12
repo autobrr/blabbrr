@@ -637,10 +637,10 @@ async function measureRemoval(panel) {
       return element.textContent
     }
     measure("remove-network", node)
-    const title = measure("remove-title", node.querySelector("[data-slot=alert-dialog-title]"))
-    const warning = measure("remove-warning", node.querySelector("[data-slot=alert-dialog-description]"))
+    const title = measure("alert-title", node.querySelector("[data-slot=alert-dialog-title]"))
+    const warning = measure("alert-warning", node.querySelector("[data-slot=alert-dialog-description]"))
     const failure = node.querySelector("[role=alert]")
-    const error = failure && measure("remove-error", failure)
+    const error = failure && measure("alert-error", failure)
     const keys = ["cancel", "disconnect-instead", "confirm"]
     const buttons = Array.from(node.querySelectorAll("button"), (button, i) => ({
       label: measure(keys[i], button), disabled: button.disabled,

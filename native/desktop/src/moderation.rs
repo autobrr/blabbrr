@@ -176,153 +176,119 @@ impl Window {
     ) -> El {
         let rem = self.rem();
         let busy = self.form.busy.is_some();
-        let mut dialog = col()
-            .key("moderate")
-            .role("alertdialog")
-            .w((28. * rem).min(width - 2. * rem))
-            .max_h(height - 2. * rem)
-            .radius(12.)
-            .fill(bg())
-            .border(1., edge())
-            .modal_tx(false, Self::cancel_move)
-            .on_escape(Self::cancel_move);
-        let mut content = stack()
-            .gap(rem)
-            .padding(1.5 * rem)
-            .scroll(ScrollSpec::default());
-        let mut footer = group().justify_end().child(
-            action("cancel-move", "Cancel")
-                .border(1., edge())
-                .disabled(busy)
-                .on_press(Self::cancel_move),
+        let cancel = settings::settings_button("cancel-move", "Cancel", false, rem)
+            .on_press(Self::cancel_move);
+        let Some(prompt) = prompt else {
+            return self
+                .alert_dialog(
+                    "moderate",
+                    [width, height],
+                    "This action is no longer available.",
+                    "",
+                    Self::cancel_move,
+                )
+                .finish(cancel, None, None);
+        };
+        let mut dialog = self.alert_dialog(
+            "moderate",
+            [width, height],
+            &prompt.title,
+            &prompt.about,
+            Self::cancel_move,
         );
-        if let Some(prompt) = prompt {
-            dialog = dialog.label(prompt.title.clone());
-            content = content.child(
-                stack()
-                    .gap(6.)
-                    .child(
-                        label(prompt.title, 1.125 * rem, 600., foreground())
-                            .key("move-title")
-                            .wrap(),
-                    )
-                    .child(hint(prompt.about)),
-            );
-            if let Some(scope) = prompt.scope {
-                let mut options = chrome::radios("moderation-scope", &scope.label)
-                    .w_full()
-                    .center_y()
-                    .gap(6.)
-                    .flex_wrap();
-                let count = scope.choices.len();
-                for (i, choice) in scope.choices.into_iter().enumerate() {
-                    let value = choice.value;
-                    let active = value == scope.reach;
-                    options = options.child(
-                        chrome::Segment::Moderation
-                            .render(
-                                &format!("reach-{value}"),
-                                &choice.label,
-                                active,
-                                rem,
-                                i,
-                                count,
-                            )
-                            .opacity(if choice.enabled { 1. } else { 0.5 })
-                            .disabled(busy || !choice.enabled)
-                            .on_press(move |s: &mut Window| {
-                                if let Some(Overlay::Confirm { draft, .. }) = &mut s.overlay {
-                                    draft.reach = Some(value.clone());
-                                }
-                            }),
-                    );
-                }
-                let mut target = stack()
-                    .gap(6.)
-                    .child(heading(scope.label))
-                    .child(options)
-                    .child(
-                        label(scope.mask.unwrap_or(scope.unknown), 13., 450., foreground())
-                            .key("move-mask")
-                            .wrap(),
-                    );
-                if let Some(note) = scope.note {
-                    target = target.child(hint(note));
-                }
-                content = content.child(target);
-            }
-            if let Some(reason) = prompt.reason {
-                content = content.child(
-                    stack().gap(6.).child(heading(&reason.label)).child(
-                        self.form
-                            .input("reason", &reason.placeholder, false)
-                            .label(reason.label)
-                            .input_budget(rune::InputBudget::utf16_user(reason.limit))
-                            .disabled(busy)
-                            .on_submit(Self::submit_move),
-                    ),
-                );
-            }
-            if let Some(kick) = prompt.kick {
-                let checked = kick.checked;
-                content = content.child(
-                    group()
-                        .key("kick-too")
-                        .focusable(true)
-                        .role("checkbox")
-                        .label(kick.label.clone())
-                        .checked(checked)
-                        .cursor(Cursor::Pointer)
-                        .disabled(busy)
-                        .child(
-                            row()
-                                .size(16., 16.)
-                                .center()
-                                .radius(4.)
-                                .border(1., edge())
-                                .fill(if checked { blue() } else { bg() })
-                                .child(
-                                    label(if checked { "✓" } else { "" }, 13., 650., bg())
-                                        .key("kick-check"),
-                                ),
+        if let Some(scope) = prompt.scope {
+            let mut options = chrome::radios("moderation-scope", &scope.label)
+                .w_full()
+                .center_y()
+                .gap(0.375 * rem)
+                .flex_wrap();
+            let count = scope.choices.len();
+            for (i, choice) in scope.choices.into_iter().enumerate() {
+                let value = choice.value;
+                let active = value == scope.reach;
+                options = options.child(
+                    chrome::Segment::Moderation
+                        .render(
+                            &format!("reach-{value}"),
+                            &choice.label,
+                            active,
+                            rem,
+                            i,
+                            count,
                         )
-                        .child(label(kick.label, 14., 500., foreground()).wrap())
+                        .opacity(if choice.enabled { 1. } else { 0.5 })
+                        .disabled(busy || !choice.enabled)
                         .on_press(move |s: &mut Window| {
                             if let Some(Overlay::Confirm { draft, .. }) = &mut s.overlay {
-                                draft.kick = Some(!checked);
+                                draft.reach = Some(value.clone());
                             }
                         }),
                 );
             }
-            let title = if busy { prompt.acting } else { prompt.act };
-            footer = footer.child(
-                row()
-                    .key("submit-move")
-                    .role("button")
-                    .label(title.clone())
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .h(32.)
-                    .px(12.)
-                    .center()
-                    .radius(7.)
-                    .fill(danger())
-                    .hover(mix(danger(), foreground(), 0.1))
-                    .child(label(title, 14., 550., danger_ink()))
-                    .disabled(busy || prompt.request.is_none())
-                    .on_press(Self::submit_move),
+            let mono = scope.mask.is_some();
+            let size = if mono { 0.8125 } else { 0.7 } * rem;
+            let font = TextStyle::new(size, 400.).lh(size * layout::LINEHEIGHT);
+            let mut target = stack()
+                .gap(0.25 * rem)
+                .child(settings::body_text(
+                    &scope.label,
+                    0.875 * rem,
+                    650.,
+                    foreground(),
+                ))
+                .child(options)
+                .child(
+                    text(scope.mask.unwrap_or(scope.unknown))
+                        .key("move-mask")
+                        .w_full()
+                        .wrap()
+                        .color(if mono { foreground() } else { dim() })
+                        .font(if mono { font.mono() } else { font }),
+                );
+            if let Some(note) = scope.note {
+                target = target.child(
+                    settings::body_text(&note, 0.7 * rem, 400., dim())
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            dialog = dialog.field(target);
+        }
+        if let Some(reason) = prompt.reason {
+            let small = dialog.small();
+            dialog = dialog.field(
+                stack()
+                    .gap(0.25 * rem)
+                    .child(
+                        label(&reason.label, 0.875 * rem, 500., foreground())
+                            .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem)),
+                    )
+                    .child(
+                        self.form_input("reason", &reason.label, small)
+                            .placeholder(reason.placeholder, dim())
+                            .input_budget(rune::InputBudget::utf16_user(reason.limit))
+                            .disabled(busy)
+                            .on_submit(Self::submit_move),
+                    ),
             );
-        } else {
-            content = content.child(hint("This action is no longer available."));
         }
-        if !self.form.error.is_empty() {
-            content = content.child(hint(&self.form.error).color(danger()));
+        if let Some(kick) = prompt.kick {
+            let checked = kick.checked;
+            dialog = dialog.field(
+                self.form_check("kick-too", &kick.label, checked)
+                    .disabled(busy)
+                    .on_press(move |s: &mut Window| {
+                        if let Some(Overlay::Confirm { draft, .. }) = &mut s.overlay {
+                            draft.kick = Some(!checked);
+                        }
+                    }),
+            );
         }
-        col()
-            .key("moderate-backdrop")
-            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-            .center()
-            .fill(Color::srgb(0).alpha(0.52))
-            .child(dialog.child(content.child(footer)))
+        let title = if busy { prompt.acting } else { prompt.act };
+        let dark = scheme(selected(&self.settings)) == "dark";
+        let submit = settings::destructive_button("submit-move", &title, rem, dark)
+            .disabled(prompt.request.is_none())
+            .on_press(Self::submit_move);
+        dialog.finish(cancel, None, Some(submit))
     }
 }

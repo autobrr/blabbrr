@@ -118,7 +118,7 @@ impl Window {
                     body = body.child(match field {
                         SojuField::Input(input) => self.setup_input(input, small, busy),
                         SojuField::Check { key, label } => self
-                            .network_check(&key, &label, self.form.on(&key))
+                            .form_check(&key, &label, self.form.on(&key))
                             .disabled(busy)
                             .on_press(move |s: &mut Window| s.form.flip(&key)),
                     });

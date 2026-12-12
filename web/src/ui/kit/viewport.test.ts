@@ -113,12 +113,19 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
   })
 
   it("reveals fields inside a scrolling form without scrolling the page or the horizontal panes", () => {
-    for (const [tag, attributes] of [["input", {}], ["textarea", {}], ["div", { contenteditable: "true" }]] as const) {
+    for (const [tag, attributes, container] of [
+      ["input", {}, { className: "sheet-body" }],
+      ["input", {}, { className: "gate" }],
+      ["input", {}, { slot: "alert-dialog-content" }],
+      ["textarea", {}, { className: "sheet-body" }],
+      ["div", { contenteditable: "true" }, { className: "sheet-body" }],
+    ] as const) {
       const { viewport, reveals, focus, host } = phone(844)
       followVisibleHeight(host)
       const field = focus(tag, attributes)
       const form = document.createElement("div")
-      form.className = "sheet-body"
+      if ("slot" in container) form.dataset.slot = container.slot
+      else form.className = container.className
       form.append(field)
       form.getBoundingClientRect = () => new DOMRect(0, 100, 400, 300)
       field.getBoundingClientRect = () => new DOMRect(0, 460, 100, 40)

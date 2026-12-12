@@ -27,10 +27,7 @@ impl Window {
             Some((_, Completion::Removal(action))) => Some(action),
             _ => None,
         };
-        let busy = pending.is_some();
         let rem = self.rem();
-        let small = width < layout::SPLIT * 16.;
-        let available = width - 2. * rem;
         let dismiss = |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx);
         let cancel =
             settings::settings_button("cancel", &prompt.cancel, false, rem).on_press(dismiss);
@@ -51,68 +48,13 @@ impl Window {
         let dark = scheme(selected(&self.settings)) == "dark";
         let remove = settings::destructive_button("confirm", label, rem, dark)
             .on_press(|s: &mut Window| s.submit_removal(Removal::Remove));
-        let buttons = [Some(cancel), disconnect, Some(remove)];
-        let count = buttons.iter().flatten().count();
-        let mut footer = if small {
-            col().h((count as f32 * 2.75 - 0.5) * rem)
-        } else {
-            row().justify_end().gap(0.5 * rem)
-        }
-        .w_full();
-        for (i, mut button) in buttons.into_iter().flatten().enumerate() {
-            if small {
-                // The web footer stacks from the bottom while Tab still starts at Cancel.
-                button = button.pin(Some(0.), None, Some(0.), Some(i as f32 * 2.75 * rem));
-            }
-            footer = footer.child(button.disabled(busy).opacity(if busy { 0.5 } else { 1. }));
-        }
-        let paragraph = |key: &str, value: &str, ink| {
-            text(value.to_owned())
-                .key(key.to_owned())
-                .w_full()
-                .wrap()
-                .color(ink)
-                .font(TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem))
-        };
-        let mut body = col()
-            .w_full()
-            .gap(rem)
-            .padding(1.5 * rem + 1.)
-            .scroll(ScrollSpec::default())
-            .child(
-                text(prompt.title.clone())
-                    .key("remove-title")
-                    .w_full()
-                    .wrap()
-                    .color(foreground())
-                    .font(TextStyle::new(1.125 * rem, 600.).lh(1.75 * rem)),
-            )
-            .child(paragraph("remove-warning", &prompt.warning, dim()));
-        if !self.form.error.is_empty() {
-            body = body.child(paragraph("remove-error", &self.form.error, danger()).role("alert"));
-        }
-        let dialog = col()
-            .key("remove-network")
-            .role("alertdialog")
-            .label(prompt.title.clone())
-            .description(prompt.warning.clone())
-            .w(if small {
-                available
-            } else {
-                available.min(28. * rem)
-            })
-            .max_h(height - 2. * rem)
-            .radius(0.5 * rem)
-            .fill(bg())
-            .border(1., edge())
-            .modal_tx(false, dismiss)
-            .on_escape(dismiss)
-            .child(body.child(footer));
-        col()
-            .key("backdrop")
-            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-            .center()
-            .fill(Color::srgb(0).alpha(0.5))
-            .child(dialog)
+        self.alert_dialog(
+            "remove-network",
+            [width, height],
+            &prompt.title,
+            &prompt.warning,
+            dismiss,
+        )
+        .finish(cancel, disconnect, Some(remove))
     }
 }

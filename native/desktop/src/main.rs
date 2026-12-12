@@ -16,6 +16,7 @@ mod appearance;
 mod channel;
 mod chrome;
 mod composer;
+mod confirmation;
 mod conversation;
 mod drawer;
 mod gate;

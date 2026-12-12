@@ -757,7 +757,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
         let rect = find("moderate").expect("confirmation dialog").rect;
         assert_eq!(rect[2], expected["width"].as_f64().unwrap() as f32);
         assert!(rect[1] > 0. && rect[1] + rect[3] < 760., "{rect:?}");
-        assert_eq!(text("move-title"), expected["title"].as_str());
+        assert_eq!(text("alert-title"), expected["title"].as_str());
         assert_eq!(text("move-mask"), expected["mask"].as_str());
         assert_eq!(find("reason").is_some(), !expected["reason"].is_null());
         assert_eq!(find("kick-too").is_some(), !expected["kick"].is_null());
@@ -771,7 +771,10 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
             );
         }
         if kind == "Ban" {
-            assert_eq!(text("kick-check") == Some("✓"), expected["kick"] == "true");
+            assert_eq!(
+                find("mark-kick-too").unwrap().fill == blue(),
+                expected["kick"] == "true"
+            );
             if let Some(account) = find("reach-account") {
                 assert!(account.disabled);
             }
@@ -785,11 +788,12 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
                 );
             }
             click(rt, "kick-too");
+            rt.settle_all();
+            rt.frame(0.016);
             assert!(
                 rt.elements()
                     .iter()
-                    .any(|e| e.key.as_deref() == Some("kick-check")
-                        && e.text.as_deref() != Some("✓"))
+                    .any(|e| e.key.as_deref() == Some("mark-kick-too") && e.fill == bg())
             );
             click(rt, "cancel-move");
         } else {
@@ -1583,11 +1587,11 @@ fn inspect_removal(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         };
         assert_eq!(find("remove-network").role, "alertdialog");
         assert_eq!(
-            find("remove-title").text.as_deref(),
+            find("alert-title").text.as_deref(),
             expected["title"].as_str()
         );
         assert_eq!(
-            find("remove-warning").text.as_deref(),
+            find("alert-warning").text.as_deref(),
             expected["warning"].as_str()
         );
         assert_eq!(
@@ -1595,7 +1599,7 @@ fn inspect_removal(rt: &mut Runtime<Window>, web: &Value, width: f32) {
                 .iter()
                 .find(|e| !e.exiting
                     && e.role == "alert"
-                    && e.key.as_deref() == Some("remove-error"))
+                    && e.key.as_deref() == Some("alert-error"))
                 .and_then(|e| e.text.as_deref()),
             expected["error"].as_str()
         );
@@ -5667,6 +5671,51 @@ fn choice_keys() {
     assert!(rt.elements().iter().any(
         |e| e.key.as_deref() == Some("move-mask") && e.text.as_deref() == web["mask"].as_str()
     ));
+    replace_input(&mut rt, "reason", "a reason 🦀");
+    for view in items(&web["views"]) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        compare_boxes(&rt, &elements, &view["boxes"], width);
+        assert_eq!(rt.state.form.get("reason"), "a reason 🦀");
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.key.as_deref() == Some("move-mask")
+                    && e.text.as_deref() == web["mask"].as_str())
+        );
+    }
+    rt.set_viewport((390., 280.), 1.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let bounds = &web["bounds"];
+    compare_boxes(
+        &rt,
+        &rt.elements(),
+        &json!({"moderate":[bounds["x"],bounds["y"],bounds["width"],bounds["height"]]}),
+        390.,
+    );
+    for key in ["reason", "kick-too", "cancel-move"] {
+        if key != "reason" {
+            rt.key(Key::Tab.into());
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+        }
+        assert_focused(&rt, key);
+        let rect = rt.elements().into_iter().find(|e| e.focused).unwrap().rect;
+        assert!(
+            rect[1] >= 16. && rect[1] + rect[3] <= 264.,
+            "{key} outside dialog: {rect:?}"
+        );
+    }
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert!(rt.state.overlay.is_none());
 }
 
 #[test]

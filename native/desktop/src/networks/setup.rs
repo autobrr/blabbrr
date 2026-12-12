@@ -153,7 +153,7 @@ impl Window {
                     .setup
                     .as_ref()
                     .is_some_and(|draft| key.checked(draft));
-                self.network_check(key.name(), &label, on)
+                self.form_check(key.name(), &label, on)
                     .on_press(move |s: &mut Window| {
                         if let Some(draft) = &mut s.form.setup {
                             key.toggle(draft);

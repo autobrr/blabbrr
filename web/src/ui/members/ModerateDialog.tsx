@@ -1,6 +1,6 @@
 import { useId, useState, type SubmitEvent } from "react"
 
-import type { AccountMasks, BufferId, Member } from "@/protocol"
+import type { AccountMasks, Buffer, BufferId, Member } from "@/protocol"
 
 import { TextInput, useSession } from "../kit"
 import {
@@ -24,7 +24,20 @@ export type Asking = { readonly kind: Asked; readonly member: Member }
 
 type Props = { readonly asking: Asking | null; readonly buffer: BufferId; readonly channel: string; readonly byAccount: AccountMasks; readonly onClose: () => void }
 
-export function ModerateDialog({ asking, buffer, channel, byAccount, onClose }: Props) {
+export function useModeration(buffer: Buffer | null, channel: string, byAccount: AccountMasks) {
+  const [pending, setPending] = useState<(Asking & { readonly buffer: BufferId }) | null>(null)
+  const asking = pending?.buffer === buffer?.id ? pending : null
+  if (pending !== asking) setPending(null)
+
+  return {
+    onAsk: (question: Asking) => {
+      if (buffer) setPending({ ...question, buffer: buffer.id })
+    },
+    dialog: buffer && <ModerateDialog key={buffer.id} asking={asking} buffer={buffer.id} channel={channel} byAccount={byAccount} onClose={() => setPending(null)} />,
+  }
+}
+
+function ModerateDialog({ asking, buffer, channel, byAccount, onClose }: Props) {
   const focus = useReturnFocus()
   return (
     <AlertDialog open={asking !== null} onOpenChange={(next) => !next && onClose()}>
@@ -92,7 +105,8 @@ function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
           <span id={`${formId}-reach`}>{scope.label}</span>
           <ToggleGroup
             type="single"
-            className="moderate-reach"
+            className="moderate-reach w-full"
+            spacing={1.5}
             aria-labelledby={`${formId}-reach`}
             value={scope.reach}
             onValueChange={(next) => {

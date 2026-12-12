@@ -16,7 +16,7 @@ export const keyboardHeightProperty = "--keyboard-height"
 const typedIn = "input, textarea, [contenteditable]:not([contenteditable='false'])"
 
 function revealField(field: Element) {
-  const container = field.closest(".sheet-body, .gate")
+  const container = field.closest(".sheet-body, .gate, [data-slot='alert-dialog-content']")
   if (!container) return
   const bounds = container.getBoundingClientRect()
   const input = field.getBoundingClientRect()

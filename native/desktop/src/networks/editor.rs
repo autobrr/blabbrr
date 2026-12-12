@@ -206,39 +206,6 @@ impl Window {
         )
     }
 
-    pub(crate) fn check_mark(&self, on: bool) -> El {
-        let rem = self.rem();
-        let mut check = row()
-            .size(rem, rem)
-            .center()
-            .radius(0.25 * rem)
-            .border(1., edge())
-            .fill(if on { blue() } else { bg() });
-        if on {
-            check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
-        }
-        check
-    }
-
-    pub(super) fn network_check(&self, key: &str, label: &str, on: bool) -> El {
-        let rem = self.rem();
-        group()
-            .key(key.to_owned())
-            .gap(0.6 * rem)
-            .role("checkbox")
-            .checked(on)
-            .label(label)
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .child(self.check_mark(on))
-            .child(
-                body_text(label, 0.875 * rem, 500., foreground())
-                    .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
-                    .min_w(0.)
-                    .wrap(),
-            )
-    }
-
     fn edit_fields(&self, form: NetworkForm, small: bool) -> El {
         let rem = self.rem();
         let mut body = stack()
@@ -256,7 +223,7 @@ impl Window {
             let (key, name, help, placeholder, secret, disabled, toggle) = match field {
                 NetworkField::Check { key, label } => {
                     body = body.child(
-                        self.network_check(&key, &label, self.form.on(&key))
+                        self.form_check(&key, &label, self.form.on(&key))
                             .on_press(move |s: &mut Window| s.form.flip(&key)),
                     );
                     continue;

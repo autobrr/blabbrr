@@ -449,7 +449,48 @@ async function choiceKeys(url) {
     await chooseNext(prompt)
     const mask = await page.locator(".moderate-mask").innerText()
     assert.equal(mask, "*!*@chat.example.test")
-    return { draft, mask, scope, quotes }
+    const reason = prompt.getByRole("textbox")
+    await reason.fill("a reason 🦀")
+    const views = []
+    for (const width of [1280, 640, 639, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.evaluate(() => document.fonts.ready)
+      assert.ok(await prompt.isVisible(), "The confirmation must survive a change of member panel")
+      assert.equal(await reason.inputValue(), "a reason 🦀")
+      assert.equal(await prompt.locator(".moderate-mask").innerText(), mask)
+      views.push(await prompt.evaluate((panel) => {
+        const box = (selector) => {
+          const { x, y, width, height } = (selector ? panel.querySelector(selector) : panel).getBoundingClientRect()
+          return [x, y, width, height]
+        }
+        return {
+          width: innerWidth,
+          boxes: {
+            moderate: box(), "alert-title": box("h2"), "alert-warning": box("p"),
+            "moderation-scope": box(".moderate-reach"), "move-mask": box("small"),
+            reason: box("input"), "kick-too": box(".form-check"),
+            "cancel-move": box("[data-slot=alert-dialog-footer] button:first-child"), "submit-move": box("[type=submit]"),
+          },
+        }
+      }))
+    }
+    await page.setViewportSize({ width: 390, height: 280 })
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--visible-height").trim() === "280px", null, { timeout: 3000 })
+    const bounds = await prompt.boundingBox()
+    assert.deepEqual(bounds, { x: 16, y: 16, width: 358, height: 248 })
+    assert.ok(await reason.evaluate((field) => {
+      const rect = field.getBoundingClientRect()
+      return field.matches(":focus") && rect.top >= 16 && rect.bottom <= 264
+    }), "Keep the focused reason visible above the keyboard")
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Tab")
+    const cancel = prompt.getByRole("button", { name: "Cancel" })
+    await cancel.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+    const button = await cancel.boundingBox()
+    assert.ok(button.y >= bounds.y && button.y + button.height <= bounds.y + bounds.height)
+    await page.keyboard.press("Enter")
+    await prompt.waitFor({ state: "hidden", timeout: 3000 })
+    return { draft, mask, scope, quotes, views, bounds }
   } finally {
     await browser.close()
   }

@@ -9,7 +9,7 @@ import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
 import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
-import { MembersList, MembersPanel, useMembers } from "../members"
+import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
 import { Panes, type Pane } from "../panes"
@@ -229,6 +229,8 @@ function Chat() {
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
+  const moderation = useModeration(buffer, name, members.byAccount)
+  const memberProps = { buffer, members, name, me: network?.nick ?? "", onMention: mention, onAsk: moderation.onAsk }
   const people = memberButton(name, members.list?.length)
   if (panel?.kind === "members" && sides.people !== "Sheet") setPanel(null)
   if (pane !== "chat" && (wide || (pane === "end" && sides.people === "Absent"))) setPane("chat")
@@ -316,7 +318,7 @@ function Chat() {
           {stage}
           {peopleDocked && (
             <aside className="people-dock" data-panel="members" aria-label={`People in ${name}`}>
-              <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} closeLabel={people.hide} onClose={hidePeople} onMention={mention} />
+              <MembersList key={buffer?.id ?? 0} {...memberProps} closeLabel={people.hide} onClose={hidePeople} />
             </aside>
           )}
         </>
@@ -327,7 +329,7 @@ function Chat() {
           onShown={setPane}
           start={sidebar}
           startLabel="Networks and channels"
-          end={sides.people !== "Pane" ? null : <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} onClose={() => setPane("chat")} onMention={mention} />}
+          end={sides.people !== "Pane" ? null : <MembersList key={buffer?.id ?? 0} {...memberProps} onClose={() => setPane("chat")} />}
           endLabel={`People in ${name}`}
         >
           {stage}
@@ -366,7 +368,8 @@ function Chat() {
         }}
       />
       <ChannelSettings buffer={panel?.kind === "channel" ? panel.buffer : null} onClose={close} />
-      <MembersPanel returnTarget={drafts.takeFocus} members={members} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
+      <MembersPanel returnTarget={drafts.takeFocus} {...memberProps} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} />
+      {moderation.dialog}
     </div>
   )
 }

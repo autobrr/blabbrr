@@ -134,8 +134,13 @@ impl Segment {
     ) -> El {
         let unit = layout::SPACING * rem;
         let radius = radius_md(rem);
-        let left = if i == 0 { radius } else { 0. };
-        let right = if i + 1 == count { radius } else { 0. };
+        let separate = matches!(self, Self::Moderation);
+        let left = if separate || i == 0 { radius } else { 0. };
+        let right = if separate || i + 1 == count {
+            radius
+        } else {
+            0.
+        };
         let search = matches!(self, Self::Search(_));
         let ink = if active {
             selection_ink()

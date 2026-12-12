@@ -33,9 +33,11 @@ const problems = [
 ]
 const desktop = resolve("../native/desktop/src")
 for (const file of globSync("**/*.rs", { cwd: desktop })) {
-  if (file === "chrome.rs") continue
   const code = readFileSync(resolve(desktop, file), "utf8")
-  if (/\.role\s*\(\s*"radio(group)?"/.test(code)) {
+  if (file !== "confirmation.rs" && /\.role\s*\(\s*"alertdialog"/.test(code)) {
+    problems.push(file + " must use Window::alert_dialog to keep the actions and focused field visible in short windows")
+  }
+  if (file !== "chrome.rs" && /\.role\s*\(\s*"radio(group)?"/.test(code)) {
     problems.push(file + " must use chrome::radios and chrome::radio so arrow keys move focus without changing the selection")
   }
 }
