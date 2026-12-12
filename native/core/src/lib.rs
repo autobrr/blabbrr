@@ -257,10 +257,35 @@ pub struct View {
     pub jumps: TimelineJumps,
     pub pending: Vec<Pending>,
     pub loading: bool,
-    pub history_failed: bool,
+    pub history: HistoryPanel,
     pub has_newer: bool,
     pub following: bool,
     pub unseen: usize,
+}
+
+#[derive(Deserialize, Default, PartialEq)]
+pub struct HistoryPanel {
+    pub before: Option<HistoryEdge>,
+    pub after: Option<HistoryEdge>,
+    pub settling: bool,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum HistoryEdge {
+    Skeleton { widths: Vec<u8> },
+    Empty { text: String },
+    Quiet { text: String },
+    Busy { text: String },
+    Error { text: String, action: String },
+}
+
+impl HistoryPanel {
+    pub fn failed(&self) -> bool {
+        [&self.before, &self.after]
+            .into_iter()
+            .any(|edge| matches!(edge, Some(HistoryEdge::Error { .. })))
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -610,7 +635,7 @@ impl Chat {
             if self.active != view.active {
                 self.target = None;
             }
-            if self.pending != view.pending {
+            if self.pending != view.pending || self.history != view.history {
                 self.row_version += 1;
             }
             self.view = view;

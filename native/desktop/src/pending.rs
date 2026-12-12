@@ -23,22 +23,11 @@ fn note(p: &Pending, rem: f32) -> Option<El> {
         Delivery::Sending { note } | Delivery::Waiting { note } => (note, &[][..], "status", dim()),
         Delivery::Failed { note, actions } => (note, actions.as_slice(), "alert", danger_ink()),
     };
-    let size = 0.8125 * rem;
-    let style = |weight| {
-        let spacing = match (cfg!(target_os = "macos"), weight > 500.) {
-            (true, true) => 0.008,
-            (true, false) => -0.008,
-            (false, true) => -0.004,
-            (false, false) => -0.024,
-        };
-        TextStyle::new(size, weight)
-            .lh((size * layout::LINEHEIGHT).round())
-            .tracking(spacing * rem)
-    };
+    let style = |weight| history::note_style(rem, weight);
     let mut bar = row()
         .w_full()
         .flex_wrap()
-        .gaps(0.25 * rem, 0.75 * rem)
+        .gaps(0.25 * rem, layout::MSGEDGEGAP * rem)
         .child(
             text(message.clone())
                 .font(style(400.))

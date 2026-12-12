@@ -264,12 +264,6 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
             )
             .child(subtitle),
     );
-    if s.chat.history_failed {
-        head = head.child(
-            action("retry-history", "Retry history")
-                .on_press(|s: &mut Window| s.chat.retry_history()),
-        )
-    }
     if c.kind == "channel" && !c.closed {
         let count = s.members["members"]
             .as_array()

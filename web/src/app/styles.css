@@ -67,6 +67,14 @@
 
 @layer base {
   :root {
+    --msg-edge-gap: 0.75rem;
+    --msg-edge-pad: 18px;
+    --msg-edge-size: 0.8125rem;
+    --msg-empty-pad: 2rem;
+    --msg-skeleton-pad: 1rem;
+    --msg-skeleton-gap: 0.7rem;
+    --msg-skeleton-height: 0.85rem;
+    --msg-settling: 0.45;
     --msg-event-size: 0.8125rem;
     --msg-list-indent: 1.1rem;
     --msg-divider-size: 0.75rem;
@@ -1153,7 +1161,7 @@
   }
 
   .content[data-settling] {
-    opacity: 0.45;
+    opacity: var(--msg-settling);
   }
 
   .chunk {
@@ -1292,8 +1300,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.25rem 0.75rem;
-    font-size: 0.8125rem;
+    gap: 0.25rem var(--msg-edge-gap);
+    font-size: var(--msg-edge-size);
     color: var(--quiet-ink);
   }
 
@@ -1558,9 +1566,9 @@
   .edge {
     display: flex;
     justify-content: center;
-    gap: 0.75rem;
-    padding: 18px var(--gutter);
-    font-size: 0.8125rem;
+    gap: var(--msg-edge-gap);
+    padding: var(--msg-edge-pad) var(--gutter);
+    font-size: var(--msg-edge-size);
     color: var(--quiet-ink);
   }
 
@@ -1582,21 +1590,21 @@
   }
 
   .timeline-empty {
-    padding: 2rem var(--gutter);
+    padding: var(--msg-empty-pad) var(--gutter);
     color: var(--quiet-ink);
     text-align: center;
   }
 
   .skeleton {
     display: grid;
-    gap: 0.7rem;
-    padding: 1rem var(--gutter);
+    gap: var(--msg-skeleton-gap);
+    padding: var(--msg-skeleton-pad) var(--gutter);
     opacity: 0;
     animation: appear 200ms ease-out 220ms forwards;
   }
 
   .skeleton span {
-    block-size: 0.85rem;
+    block-size: var(--msg-skeleton-height);
     border-radius: var(--radius-sm);
     background: var(--hover);
   }

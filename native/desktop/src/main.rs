@@ -17,6 +17,7 @@ mod composer;
 mod conversation;
 mod drawer;
 mod gate;
+mod history;
 mod media;
 mod mentions;
 mod menus;
@@ -192,7 +193,7 @@ impl Window {
     }
     fn land(&mut self, tx: &mut Tx) {
         if !self.chat.loading
-            && !self.chat.history_failed
+            && !self.chat.history.failed()
             && let Some(id) = self.chat.target.take()
             && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
         {
@@ -373,7 +374,14 @@ impl TranscriptLine {
             ..
         } = *self;
         let when = blabbrr_core::clock_time(ts);
-        let time = label(when, 0.75 * rem, 400., dim()).pt(2.);
+        let baseline = match (cfg!(target_os = "macos"), compact, rem) {
+            (false, true, 16. | 18.) | (true, true, 15.) | (true, false, 16.) => 2.,
+            _ => 1.,
+        };
+        let leading = (self.size * layout::LINEHEIGHT).round();
+        let time = label(when, 0.75 * rem, 400., dim())
+            .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
+            .mt(baseline);
         let entry = row()
             .w_full()
             .pl(layout::GUTTER * rem)
@@ -390,8 +398,6 @@ impl TranscriptLine {
         if compact {
             let mut block = col().key("compact-line").grow(1.).min_w(0.);
             if lead {
-                let leading = (rem * layout::LINEHEIGHT).round();
-                let baseline = if cfg!(target_os = "macos") { 1. } else { 2. };
                 block = block.child(
                     row()
                         .h(leading + baseline)
@@ -410,7 +416,7 @@ impl TranscriptLine {
             entry
                 .child(time.w(layout::TIME * rem))
                 .child(author.w(layout::NICK * rem).justify_end())
-                .child(body.grow(1.))
+                .child(body.grow(1.).self_start())
         }
     }
 }
@@ -474,39 +480,6 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
 }
 
 fn timeline(s: &Window, compact: bool) -> El {
-    let rows = col()
-        .key("messages")
-        .w_full()
-        .pt(12.)
-        .pb(10.)
-        .selection_group(true)
-        .growth(rune::GrowthSpec::default())
-        .virtual_rows(
-            s.chat.rows.len() + s.chat.pending.len(),
-            30.0,
-            |s: &Window, i| match s.chat.rows.get(i) {
-                Some(row) => format!("msg-{}", s.chat.lines[row.first].id).into(),
-                None => format!("pending-{}", s.chat.pending[i - s.chat.rows.len()].tag).into(),
-            },
-            move |s: &Window, i| {
-                if i < s.chat.rows.len() {
-                    s.render_row(i, compact)
-                } else {
-                    pending::view(s, &s.chat.pending[i - s.chat.rows.len()], compact)
-                }
-            },
-        )
-        .virtual_rows_version((s.version + s.chat.row_version()) * 2 + u64::from(compact))
-        .virtual_rows_append_only()
-        .on_visible_rows(|s: &mut Window, range| {
-            s.media.visible = range.clone();
-            s.load_media();
-            if range.is_empty() || s.chat.history_failed {
-                return false;
-            }
-            s.chat
-                .near(range.start < 15, range.end + 8 >= s.chat.rows.len())
-        });
     col()
         .key("timeline")
         .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
@@ -529,7 +502,7 @@ fn timeline(s: &Window, compact: bool) -> El {
             }
             changed
         })
-        .child(rows)
+        .child(history::content(s, compact))
 }
 
 fn can_dock(width: f32, channels: bool) -> bool {

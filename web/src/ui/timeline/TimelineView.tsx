@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { layout, timelineJumps } from "@/core/presentation"
+import { historyPanel, layout, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
 import type { Pending, Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
@@ -210,31 +210,15 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
   const { chunks } = timeline
-  const empty = chunks.length === 0
-  const replacing = timeline.status === "loading" && !empty
-  const detached = timeline.edge.kind === "detached"
+  const { before, after, settling } = historyPanel(timeline, name)
+  const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
   return (
     <div className="timeline">
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
-        <div ref={content} className="content" data-settling={replacing ? "" : undefined}>
-          {timeline.status === "loading" && empty && <Skeleton />}
-          {timeline.status === "failed" && (
-            <Edge tone="error" text="This conversation could not be loaded." action="Try again" onAction={() => session.retry(bufferId)} />
-          )}
-          {timeline.status === "ready" && empty && timeline.pending.length === 0 && <p className="timeline-empty">Nothing has been said here yet.</p>}
-          {!empty && timeline.status !== "failed" && (
-            <>
-              {timeline.failed.older ? (
-                <Edge tone="error" text="Earlier messages could not be loaded." action="Try again" onAction={() => session.retry(bufferId)} />
-              ) : timeline.hasOlder ? (
-                <Edge tone="busy" text="Loading earlier messages" />
-              ) : (
-                <Edge tone="quiet" text={`This is where ${name} begins.`} />
-              )}
-            </>
-          )}
+        <div ref={content} className="content" data-settling={settling ? "" : undefined}>
+          <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
             {chunks.map((chunk, index) => (
               <ChunkView
@@ -251,13 +235,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
               />
             ))}
           </BeforeCommit>
-          {detached && !empty && timeline.status === "ready" && (
-            timeline.failed.newer ? (
-              <Edge tone="error" text="Newer messages could not be loaded." action="Try again" onAction={() => session.retry(bufferId)} />
-            ) : (
-              <Edge tone="busy" text="Loading newer messages" />
-            )
-          )}
+          <Edge edge={after} retry={retry} />
           {timeline.pending.map((pending) => (
             <PendingRow key={pending.tag} pending={pending} nick={nick} onResend={resend} onEdit={onEdit} onDiscard={discard} />
           ))}
@@ -279,27 +257,22 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   )
 }
 
-function Edge({ tone, text, action, onAction }: { tone: "busy" | "quiet" | "error"; text: string; action?: string; onAction?: () => void }) {
+function Edge({ edge, retry }: { edge: HistoryEdge | null; retry: () => void }) {
+  if (edge === null) return null
+  if (edge.kind === "skeleton") {
+    return (
+      <div className="skeleton" aria-hidden>
+        {edge.widths.map((width, index) => (
+          <span key={index} style={{ inlineSize: `${width}%` }} />
+        ))}
+      </div>
+    )
+  }
+  if (edge.kind === "empty") return <p className="timeline-empty">{edge.text}</p>
   return (
-    <div className="edge" data-tone={tone} role={tone === "error" ? "alert" : undefined}>
-      <span>{text}</span>
-      {action !== undefined && (
-        <button type="button" onClick={onAction}>
-          {action}
-        </button>
-      )}
-    </div>
-  )
-}
-
-const skeletonWidths = [62, 38, 81, 45, 70, 28, 56, 74, 33, 60]
-
-function Skeleton() {
-  return (
-    <div className="skeleton" aria-hidden>
-      {skeletonWidths.map((width, index) => (
-        <span key={index} style={{ inlineSize: `${width}%` }} />
-      ))}
+    <div className="edge" data-tone={edge.kind} role={edge.kind === "error" ? "alert" : undefined}>
+      <span>{edge.text}</span>
+      {edge.kind === "error" && <button type="button" onClick={retry}>{edge.action}</button>}
     </div>
   )
 }

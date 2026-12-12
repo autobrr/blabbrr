@@ -27,7 +27,7 @@ fn wait_until(rt: &mut Runtime<Window>, condition: impl Fn(&Runtime<Window>) -> 
             rt.state.chat.link,
             rt.state.chat.lines.len(),
             rt.state.chat.loading,
-            rt.state.chat.history_failed,
+            rt.state.chat.history.failed(),
             rt.state.chat.notice,
             rt.state.form.error
         );
@@ -3683,4 +3683,98 @@ fn activity_with_history() {
         );
     }
     assert!(rt.find("jump-unread").is_none());
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs controls the history replies and captures Chromium"]
+fn history_retries() {
+    use std::io::{Read, Write};
+    let advance = || {
+        let port = env::var("BLABBRR_DEMO_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        socket.write_all(b"POST /advance HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 204"));
+    };
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let compare = |rt: &mut Runtime<Window>, state: &str| {
+        for view in items(&web[state]) {
+            let width = view["width"].as_f64().unwrap() as f32;
+            rt.state.settings["size"] = view["size"].clone();
+            rt.state.version += 1;
+            rt.set_viewport((width, 800.), 1.);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            let elements = rt.elements();
+            let find = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{state} missing {key}"))
+            };
+            let [left, top, _, height] = find("timeline").rect;
+            let mut boxes = view["boxes"].clone();
+            for rect in boxes.as_object_mut().unwrap().values_mut() {
+                let [x, y, w, h]: [f32; 4] = serde_json::from_value(rect.clone()).unwrap();
+                *rect = json!([x + left, y + top + height, w, h]);
+            }
+            compare_boxes(rt, &elements, &boxes, width);
+            for (key, label) in view["labels"].as_object().unwrap() {
+                let node = find(key);
+                assert_eq!(node.text.as_deref(), label.as_str(), "{state} {key}");
+                if let Some(side) = key.strip_prefix("retry-") {
+                    assert_eq!(node.role, "button");
+                    assert!(node.focusable);
+                    assert_eq!(find(&format!("history-{side}")).role, "alert");
+                }
+            }
+            for key in [
+                "history-empty",
+                "history-after",
+                "retry-after",
+                "retry-before",
+                "placeholder-0",
+            ] {
+                assert_eq!(
+                    rt.find(key).is_some(),
+                    view["labels"].get(key).is_some() || boxes.get(key).is_some(),
+                    "{state} {key}"
+                );
+            }
+        }
+    };
+    wait_until(&mut rt, |rt| rt.find("placeholder-0").is_some());
+    compare(&mut rt, "loading");
+    advance();
+    wait_until(&mut rt, |rt| rt.find("retry-before").is_some());
+    compare(&mut rt, "failed");
+    rt.update(|_, tx| tx.focus("retry-before", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("history-empty").is_some());
+    compare(&mut rt, "empty");
+    click(&mut rt, "room-4");
+    wait_until(&mut rt, |rt| rt.find("history-after-text").is_some());
+    compare(&mut rt, "paging");
+    advance();
+    wait_until(&mut rt, |rt| {
+        rt.find("retry-before").is_some() && rt.find("retry-after").is_some()
+    });
+    compare(&mut rt, "errors");
+    click(&mut rt, "retry-after");
+    wait_for(&mut rt, |s| s.chat.lines.len() == 3);
+    assert_eq!(
+        rt.state.chat.lines.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [101, 102, 103]
+    );
+    compare(&mut rt, "ready");
 }
