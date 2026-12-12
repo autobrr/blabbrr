@@ -25,6 +25,16 @@ export function previewsShown(preferences: Wanted, chat: Chat | undefined): bool
   }
 }
 
+type PreviewState = {
+  readonly preferences: Wanted
+  readonly savedPreferences: Wanted
+  readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
+}
+
+export function canLoadPreviews(state: PreviewState, room: Buffer | undefined): boolean {
+  return room !== undefined && !state.pendingPreviews.has(room.id) && previewsShown(state.preferences, room) && previewsShown(state.savedPreferences, room)
+}
+
 export function choiceFor(preferences: Wanted, chat: Chat, shown: boolean): PreviewChoice {
   if (shown === usualFor(preferences, chat)) {
     return undefined

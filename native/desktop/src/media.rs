@@ -187,8 +187,15 @@ impl Window {
         self.media.requests.remove(&id)
     }
     pub fn save_card(&mut self, key: (u64, String), data: Value) {
-        self.media.cards.insert(key, data);
-        self.version += 1;
+        if self
+            .chat
+            .channels
+            .iter()
+            .any(|room| room.id == key.0 && room.previews_shown)
+        {
+            self.media.cards.insert(key, data);
+            self.version += 1;
+        }
         self.load_media()
     }
     pub fn invalidate_cards(&mut self) {
@@ -363,4 +370,19 @@ impl Window {
                 .pixels_fit(p, rune::SurfaceFit::Fit),
         )
     }
+}
+
+#[test]
+fn a_late_preview_after_hiding_does_not_block_undo() {
+    let mut window = Window::default();
+    let key = (3, "https://example.invalid/card".to_owned());
+    window.chat.channels.push(blabbrr_core::Channel {
+        id: 3,
+        ..Default::default()
+    });
+    window.save_card(key.clone(), Value::Null);
+    assert!(!window.media.cards.contains_key(&key));
+    window.chat.channels[0].previews_shown = true;
+    window.save_card(key.clone(), Value::Null);
+    assert!(window.media.cards.contains_key(&key));
 }

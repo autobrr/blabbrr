@@ -5,7 +5,7 @@ import type { BufferId, LinkPreview as Preview } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, previewIcons, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { hiddenSite, previewMenuLabel, previewOptions, previewsShown, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
+import { canLoadPreviews, hiddenSite, previewMenuLabel, previewOptions, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
@@ -15,8 +15,8 @@ type Props = { readonly buffer: BufferId; readonly link: string }
 
 export function LinkPreview({ buffer, link }: Props) {
   const shown = useSessionState((state) =>
-    previewsShown(
-      state.preferences,
+    canLoadPreviews(
+      state,
       state.buffers.find((entry) => entry.id === buffer),
     ),
   )

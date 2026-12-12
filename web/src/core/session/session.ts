@@ -56,6 +56,8 @@ export type SessionState = {
   readonly timelines: ReadonlyMap<BufferId, Timeline>
   readonly roster: Roster
   readonly preferences: Preferences
+  readonly savedPreferences: Preferences
+  readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
   readonly preferencesProblem: string | null
   readonly notice: string | null
 }
@@ -149,6 +151,8 @@ const initial: SessionState = {
   timelines: new Map(),
   roster: { state: "none" },
   preferences: defaultPreferences,
+  savedPreferences: defaultPreferences,
+  pendingPreviews: new Map(),
   preferencesProblem: null,
   notice: null,
 }
@@ -230,10 +234,9 @@ export function createSession(options: SessionOptions): Session {
   const patch = (change: Partial<SessionState>) => set({ ...state, ...change })
 
   const bufferOf = (id: BufferId) => state.buffers.find((buffer) => buffer.id === id)
+  const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
   const muteTurns = new Map<string, number>()
   let muteTurn = 0
-  const previewTurns = new Map<BufferId, number>()
-  let previewTurn = 0
   let orderTurn = 0
   let ordering = 0
   let confirmedOrder: readonly NetworkId[] = []
@@ -251,7 +254,7 @@ export function createSession(options: SessionOptions): Session {
 
   const settle = (step: Step) => {
     book = step.book
-    patch({ preferences: shown(book), preferencesProblem: book.problem })
+    patch({ preferences: shown(book), savedPreferences: book.saved, preferencesProblem: book.problem })
     const change = step.send
     if (change === null) {
       return
@@ -267,7 +270,16 @@ export function createSession(options: SessionOptions): Session {
     if (link === "live" || link === "idle") {
       pendingBanner?.()
       pendingBanner = null
-      patch({ ...account, link, offline: false })
+      if (link === "idle" && previewSaves.size) {
+        const buffers = state.buffers.map((buffer) => {
+          const save = previewSaves.get(buffer.id)
+          return save ? { ...buffer, previews: save.saved } : buffer
+        })
+        previewSaves.clear()
+        patch({ ...account, link, offline: false, pendingPreviews: new Map(), buffers })
+      } else {
+        patch({ ...account, link, offline: false })
+      }
       return
     }
     if (!state.offline) {
@@ -418,9 +430,17 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const withPendingChoice = (buffer: Buffer) => {
+    const save = previewSaves.get(buffer.id)
+    if (!save) return buffer
+    save.saved = buffer.previews
+    if (buffer.previews === save.requested) save.confirmed = true
+    return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
+  }
+
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
-    patch({ buffers: upserted(state.buffers, buffer).sort(inSidebarOrder) })
+    patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
     if (opening === buffer.id && !buffer.closed) {
       opening = null
       open(buffer.id)
@@ -490,8 +510,9 @@ export function createSession(options: SessionOptions): Session {
         patch({
           synced: true,
           networks: event.snapshot.networks,
-          buffers: [...event.snapshot.buffers].sort(inSidebarOrder),
+          buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
+          savedPreferences: book.saved,
         })
         if (!event.resumed) {
           applyGap(event.snapshot.head)
@@ -803,28 +824,33 @@ export function createSession(options: SessionOptions): Session {
       if (known === undefined || known.previews === choice) {
         return
       }
-      const turn = ++previewTurn
-      previewTurns.set(buffer, turn)
       const chosen = (previews: PreviewChoice) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
-      patch({ buffers: chosen(choice) })
-      api.choosePreviews(buffer, choice).then(
-        () => {
-          if (previewTurns.get(buffer) === turn) {
-            previewTurns.delete(buffer)
-          }
-        },
-        (error: unknown) => {
-          const signedOut = refused(error)
-          if (previewTurns.get(buffer) !== turn) {
-            return
-          }
-          previewTurns.delete(buffer)
-          patch({
-            buffers: chosen(known.previews),
-            notice: signedOut ? "Sign in again to change link previews." : `Link previews in ${known.name} did not change. Check the connection and try again.`,
-          })
-        },
-      )
+      const pending = state.pendingPreviews.has(buffer)
+      patch({ buffers: chosen(choice), pendingPreviews: new Map(state.pendingPreviews).set(buffer, choice) })
+      if (pending) return
+
+      const save = async (requested: PreviewChoice, saved: PreviewChoice) => {
+        const result = { requested, saved, confirmed: false }
+        previewSaves.set(buffer, result)
+        const failure = await api.choosePreviews(buffer, requested).then(() => null, (error: unknown) => ({ error }))
+        if (previewSaves.get(buffer) !== result) return
+        if (failure && refused(failure.error)) return
+        previewSaves.delete(buffer)
+        if (!failure && !result.confirmed) result.saved = requested
+        const latest = state.pendingPreviews.get(buffer)
+        if (latest !== requested && state.auth === "open" && bufferOf(buffer)) {
+          void save(latest, result.saved)
+          return
+        }
+        const pendingPreviews = new Map(state.pendingPreviews)
+        pendingPreviews.delete(buffer)
+        patch({
+          pendingPreviews,
+          buffers: result.saved === latest ? state.buffers : chosen(result.saved),
+          notice: failure && !result.confirmed ? `Link previews in ${known.name} did not change. Check the connection and try again.` : state.notice,
+        })
+      }
+      void save(choice, known.previews)
     },
     orderNetworks(order) {
       const next = arranged(state.networks, order)

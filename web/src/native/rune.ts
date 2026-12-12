@@ -67,7 +67,7 @@ import {
   replyBar,
   mentionAt,
   previewExceptions,
-  previewsShown,
+  canLoadPreviews,
   activeMention,
   mentionPanel,
   steerMention,
@@ -232,9 +232,9 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       },
       linkPreview: async (id, url) => {
         const preview = await api.linkPreview(id, url)
-        const { preferences, buffers } = session.getState()
-        const room = buffers.find((buffer) => buffer.id === id)
-        if (!room || !previewsShown(preferences, room) || hiddenSite(preferences, preview)) return null
+        const state = session.getState()
+        const room = state.buffers.find((buffer) => buffer.id === id)
+        if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
       importSoju: async (login, names) => ({ note: importedNetworks(await session.importSoju(login, names)) }),
@@ -387,8 +387,8 @@ export function drain() {
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
       preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
-    channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
-      ...b, badge: roomBadge(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
+    channels: buffers !== previous?.buffers || preferences !== previous.preferences || state.pendingPreviews !== previous.pendingPreviews ? buffers.map((b) => ({
+      ...b, badge: roomBadge(b), behind: behind(b), waiting: waiting(b), previewsShown: canLoadPreviews(state, b),
     })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,

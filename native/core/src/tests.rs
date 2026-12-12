@@ -538,6 +538,31 @@ fn reading_another_room_keeps_the_current_conversation_open() {
 }
 
 #[test]
+fn link_cards_wait_for_permission_even_while_the_switch_shows_the_new_choice() {
+    let mut chat = connected();
+    chat.request(8, Call::Preferences(json!({"linkPreviews":true})));
+    let id = chat.http("/preferences");
+    assert_eq!(chat.preferences["linkPreviews"], true);
+    assert!(!chat.channel().unwrap().previews_shown);
+    chat.response(id, json!({"revision":3,"linkPreviews":true}));
+    assert!(chat.channel().unwrap().previews_shown);
+    chat.request(9, Call::Preferences(json!({"linkPreviews":false})));
+    assert!(!chat.channel().unwrap().previews_shown);
+}
+
+#[test]
+fn link_cards_wait_for_the_room_choice_to_save() {
+    let mut chat = connected();
+    chat.request(8, Call::Previews(3, "on".into()));
+    let id = chat.http("/buffers/3/previews");
+    assert!(!chat.channel().unwrap().previews_shown);
+    let mut room = snapshot(6)["buffers"][1].clone();
+    room["previews"] = json!("on");
+    chat.response(id, room);
+    assert!(chat.channel().unwrap().previews_shown);
+}
+
+#[test]
 fn a_preview_in_flight_respects_a_new_site_exclusion() {
     let mut chat = connected();
     let url = "https://example.invalid/photo";
