@@ -8,7 +8,7 @@ function cargo(crate, ...args) {
   return ["cargo", "test", ...runner, "--locked", "--manifest-path", "native/Cargo.toml", "-p", crate, ...args]
 }
 
-async function run([program, ...args], env, read) {
+export async function run([program, ...args], env, read) {
   const child = spawn(program, args, { stdio: ["inherit", "pipe", "inherit"], env: { ...process.env, ...env } })
   const lines = createInterface({ input: child.stdout })
   lines.on("line", read)

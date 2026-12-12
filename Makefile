@@ -70,11 +70,7 @@ rune-check: web
 	$(MAKE) backend
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
 	node native/parity.mjs
-	bash native/demo.sh bash native/check.sh channel
-	bash native/demo.sh bash native/check.sh panes
-	bash native/demo.sh bash native/check.sh pings
-	bash native/demo.sh bash native/check.sh networks
-	bash native/demo.sh bash native/check.sh menus
+	node native/browser.mjs
 
 parity: web-deps
 	cd web && node scripts/lint/presentation.mjs

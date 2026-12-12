@@ -10,6 +10,16 @@ for port in "$BLABBRR_DEMO_PORT" "$sim_port"; do
     fi
 done
 address=127.0.0.1:$BLABBRR_DEMO_PORT
+base=/
+demo=(./blabbrr demo)
+if [[ ${1:-} == --account ]]; then
+    shift
+    base=/irc/blabbrr/
+elif [[ ${1:-} == --quiet ]]; then
+    shift
+    demo+=(--talk-every 1h)
+fi
+export BLABBRR_URL="http://$address$base"
 cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/blabbrr
 mkdir -p "$cache"
 data=$(mktemp -d "$cache/rune-demo.XXXXXXXX")
@@ -23,20 +33,22 @@ trap '
 ' EXIT
 trap 'exit 130' INT TERM
 
-if curl --noproxy '*' -s --max-time 1 "http://$address/api/auth/check-setup" >/dev/null; then
+if curl --noproxy '*' -s --max-time 1 "${BLABBRR_URL}api/auth/check-setup" >/dev/null; then
     echo "Port $BLABBRR_DEMO_PORT is in use. Set BLABBRR_DEMO_PORT to a free port." >&2
     exit 1
 fi
 
 password=$(openssl rand -hex 20)
 seed=250000
-if [[ ${1:-} == --fresh ]]; then
+if [[ $base != / ]]; then
+    seed=5000
+elif [[ ${1:-} == --fresh ]]; then
     shift
     seed=5000
 else
     printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
 fi
-./blabbrr demo --data-dir "$data" --listen "$address" --base-url / --secure-cookies=false \
+"${demo[@]}" --data-dir "$data" --listen "$address" --base-url "$base" --secure-cookies=false \
     --sim-listen "127.0.0.1:$sim_port" --seed "$seed" &
 server=$!
 
@@ -45,7 +57,7 @@ for ((attempt=0; attempt<300; attempt++)); do
         echo "The demo server stopped during startup." >&2
         exit 1
     fi
-    if curl --noproxy '*' -fs --max-time 1 "http://$address/api/auth/check-setup" >/dev/null; then
+    if curl --noproxy '*' -fs --max-time 1 "${BLABBRR_URL}api/auth/check-setup" >/dev/null; then
         BLABBRR_DEMO_DIR="$data" BLABBRR_SIM_PORT=$sim_port BLABBRR_DEMO_PASSWORD=$password "$@"
         exit 0
     fi

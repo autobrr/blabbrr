@@ -1,4 +1,4 @@
-import { openPage, owner } from "./browser.mjs"
+import { activeWorker, openPage, owner } from "./browser.mjs"
 
 const site = process.env.BLABBRR_ACCOUNT_URL ?? "http://127.0.0.1:7481/irc/blabbrr/"
 const base = new URL(site).pathname
@@ -8,11 +8,11 @@ const check = (ok, label, detail = "") => {
   failed ||= !ok
 }
 
-const outside = await fetch(new URL("/", site))
+const outside = await fetch(new URL("/", site), { redirect: "error" })
 check(outside.status === 404 && (await outside.text()).includes(`blabbrr is served at ${base}`), `the root of the host says blabbrr is served at ${base}`, String(outside.status))
 const bare = await fetch(new URL(base.replace(/\/$/, ""), site), { redirect: "manual" })
 check(bare.status === 301 && bare.headers.get("location") === base, `${base.replace(/\/$/, "")} sends the browser on to ${base}`, `${bare.status} ${bare.headers.get("location")}`)
-const fresh = await (await fetch(new URL("api/auth/check-setup", site))).json()
+const fresh = await (await fetch(new URL("api/auth/check-setup", site), { redirect: "error" })).json()
 if (!fresh.setupRequired) {
   console.log(`the blabbrr at ${site} already has an account; start it on an empty data folder`)
   process.exit(1)
@@ -45,12 +45,9 @@ await page.waitForSelector(".row[data-row]", { timeout: 15_000 })
 check(true, "creating the account opens the chat")
 
 const cookie = (await first.context.cookies()).find((entry) => entry.name === "snug_user_session")
-check(cookie !== undefined && cookie.path === base && cookie.httpOnly && cookie.sameSite === "Lax" && cookie.expires > Date.now() / 1000, `the session cookie is snug_user_session, kept, HttpOnly, SameSite=Lax and only sent under ${base}`, JSON.stringify(cookie))
+check(cookie !== undefined && cookie.path === base && cookie.httpOnly && cookie.sameSite === "Lax" && cookie.expires > Date.now() / 1000, `the session cookie is snug_user_session, kept, HttpOnly, SameSite=Lax and only sent under ${base}`, JSON.stringify(cookie, ["path", "httpOnly", "sameSite", "expires"]))
 
-const worker = await page.evaluate(async () => {
-  const registration = await navigator.serviceWorker.ready
-  return { scope: registration.scope, script: registration.active?.scriptURL ?? "" }
-})
+const worker = await activeWorker(page)
 check(worker.scope === new URL(base, site).href && worker.script === new URL("sw.js", site).href, `the offline worker is installed for ${base} alone`, JSON.stringify(worker))
 const manifest = await page.evaluate(async () => {
   const link = document.querySelector("link[rel='manifest']")
@@ -78,7 +75,7 @@ await second.page.getByLabel("Stay signed in on this device").click()
 await second.page.getByRole("button", { name: "Sign in" }).click()
 await second.page.waitForSelector(".row[data-row]", { timeout: 15_000 })
 const phoneCookie = (await second.context.cookies()).find((entry) => entry.name === "snug_user_session")
-check(phoneCookie !== undefined && phoneCookie.expires === -1, "without Stay signed in, the cookie ends with the browser", JSON.stringify(phoneCookie))
+check(phoneCookie !== undefined && phoneCookie.expires === -1, "without Stay signed in, the cookie ends with the browser", JSON.stringify(phoneCookie, ["expires"]))
 
 await page.getByRole("button", { name: "Settings", exact: true }).click()
 const panel = page.locator("[data-panel='settings']")

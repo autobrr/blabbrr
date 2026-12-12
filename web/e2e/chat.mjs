@@ -57,15 +57,20 @@ const said = `that worked for me too, thanks ${Date.now().toString(36)}`
 await page.keyboard.type(said)
 const typed = await page.evaluate(
   (said) =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
       const box = document.querySelector(".scroller")
       const seen = new MutationObserver(() => {
         const mine = [...box.querySelectorAll(".row[data-self]")].at(-1)
         if (mine?.textContent.includes(said)) {
+          clearTimeout(deadline)
           seen.disconnect()
           resolve(performance.now() - started)
         }
       })
+      const deadline = setTimeout(() => {
+        seen.disconnect()
+        reject(new Error("Enter did not add a sent message"))
+      }, 5000)
       seen.observe(box, { childList: true, subtree: true })
       const started = performance.now()
       document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))

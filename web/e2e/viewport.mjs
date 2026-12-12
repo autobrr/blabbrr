@@ -142,3 +142,4 @@ try {
 } finally {
   await browser.close()
 }
+console.log(`viewport${browser.browserType() === webkit ? " --webkit" : ""} check passed`)
