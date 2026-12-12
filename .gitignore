@@ -1,6 +1,7 @@
 /blabbrr
 /data/
 /demo-data-PROTOTYPE-wipe-me/
+/dist/
 /web/node_modules/
 /web/dist/*
 !/web/dist/.gitkeep
@@ -9,5 +10,3 @@
 *.db
 *.db-shm
 *.db-wal
-
-/dist/
