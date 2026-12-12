@@ -8,6 +8,7 @@ if [[ ${1:-} == channel ]]; then
     export BLABBRR_SIM="127.0.0.1:${BLABBRR_SIM_PORT:?}"
     exec node web/e2e/channel.mjs
 fi
+node web/e2e/viewport.mjs
 node web/e2e/order.mjs
 (cd web && pnpm exec vitest run src/native/native.test.ts)
 BLABBRR_WEB_LAYOUT=$(node web/e2e/client-parity.mjs)

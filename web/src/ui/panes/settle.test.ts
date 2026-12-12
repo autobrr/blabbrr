@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { dimming, nearest, settled, share, strip, type Pane } from "./settle"
+import { dimming, nearest, settled, share } from "./settle"
 
 const port = { left: 0, right: 390 }
 
@@ -45,33 +45,5 @@ describe("which side panel is in view", () => {
     expect(dimming({ start: 0, end: 0 })).toBe(0)
     expect(dimming({ start: 0.4, end: 0 })).toBe(0.4)
     expect(dimming({ start: 0, end: 0.7 })).toBe(0.7)
-  })
-})
-
-describe("which panels sit beside the chat", () => {
-  const at = (shown: Pane, held: Pane, hasEnd = true) => strip({ shown, held, hasEnd })
-
-  it("keeps both side panels in reach while the chat is at rest", () => {
-    expect(at("chat", "chat")).toBe("both")
-    expect(at("chat", "chat", false)).toBe("start")
-  })
-
-  it("keeps the people out of reach while the channels are open, so a swipe back stops at the chat", () => {
-    expect(at("start", "start")).toBe("start")
-    expect(at("chat", "start")).toBe("start")
-  })
-
-  it("keeps the channels out of reach while the people are open, so a swipe back stops at the chat", () => {
-    expect(at("end", "end")).toBe("end")
-    expect(at("chat", "end")).toBe("end")
-  })
-
-  it("brings back a panel that a button asks for", () => {
-    expect(at("start", "end")).toBe("both")
-    expect(at("end", "start")).toBe("both")
-  })
-
-  it("brings the channels back when the people panel goes away", () => {
-    expect(at("chat", "end", false)).toBe("start")
   })
 })

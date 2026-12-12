@@ -280,9 +280,9 @@
     border-inline-start: 1px solid var(--border);
   }
 
-  .panes[data-strip="start"] .pane-side[data-pane="end"],
-  .panes[data-strip="end"] .pane-side[data-pane="start"] {
-    display: none;
+  .panes[data-from="start"] [data-pane="end"],
+  .panes[data-from="end"] [data-pane="start"] {
+    scroll-snap-align: none;
   }
 
   .pane-side[data-pane="start"] .sidebar {
@@ -327,19 +327,6 @@
 
     .panes[data-strip="both"] .panes-scrim {
       animation-name: panes-dim-both;
-    }
-
-    .panes[data-strip="end"] .panes-scrim {
-      animation-name: panes-dim-end;
-    }
-  }
-
-  @keyframes panes-dim-end {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
     }
   }
 
