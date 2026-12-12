@@ -1,12 +1,10 @@
 import { existsSync } from "node:fs"
-import { homedir } from "node:os"
-import path from "node:path"
 
 import { chromium } from "playwright-core"
 
 const candidates = [
   process.env.BLABBRR_CHROMIUM,
-  path.join(homedir(), ".cache/ms-playwright/chromium-1254/chrome-linux64/chrome"),
+  chromium.executablePath(),
   "/usr/bin/chromium",
   "/usr/bin/google-chrome",
 ].filter((candidate) => candidate !== undefined && candidate !== "")
