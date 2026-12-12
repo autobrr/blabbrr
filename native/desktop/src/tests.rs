@@ -152,16 +152,29 @@ fn chat_with_the_demo() {
             .count(),
         1
     );
-    click(&mut rt, &format!("room-{help}"));
-    click(&mut rt, &format!("room-{lounge}"));
-    let after_switch = rt
-        .find(&anchor)
-        .expect("anchor after returning to the room")
-        .1;
-    assert!(
-        (after_switch - y).abs() <= 1.0,
-        "switching rooms moved {anchor} from {y} to {after_switch}"
-    );
+    for position in [None, Some(160.)] {
+        if let Some(offset) = position {
+            rt.update(|_, tx| tx.scroll_key_to(&anchor, offset));
+            rt.frame(0.016);
+        }
+        let expected = if position.is_none() {
+            y
+        } else {
+            rt.find(&anchor).unwrap().1
+        };
+        click(&mut rt, &format!("room-{help}"));
+        click(&mut rt, &format!("room-{lounge}"));
+        rt.settle_all();
+        rt.frame(0.016);
+        let after = rt
+            .find(&anchor)
+            .expect("anchor after returning to the room")
+            .1;
+        assert!(
+            (after - expected).abs() <= 1.0,
+            "switching rooms moved {anchor} from {expected} to {after}"
+        );
+    }
     rt.click("jump");
     wait_for(&mut rt, |s| !s.away);
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));

@@ -428,7 +428,9 @@ fn timeline(s: &Window, compact: bool) -> El {
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .scroll(ScrollSpec { stick_bottom: true })
+        .scroll(ScrollSpec {
+            stick_bottom: !s.away,
+        })
         .scroll_anchor()
         .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), |s: &mut Window, away| {
             let changed = s.away != away;
