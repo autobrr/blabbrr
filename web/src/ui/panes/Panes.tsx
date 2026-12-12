@@ -102,7 +102,6 @@ export function Panes({ shown, onShown, start, startLabel, end, endLabel, childr
             className="panes-scrim"
             aria-label="Back to the chat"
             inert={landing === "chat"}
-            onClick={() => report.current("chat")}
           />
         </div>
         {end !== null && (

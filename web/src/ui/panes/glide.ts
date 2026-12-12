@@ -40,7 +40,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     scrim.style.opacity = String(Math.abs(value))
   }
 
-  function move(pane: Pane, animate = true) {
+  function move(pane: Pane, animate = true, started = performance.now()) {
     cancelAnimationFrame(frame)
     target = pane
     const from = offset
@@ -54,7 +54,6 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       finish()
       return
     }
-    const started = performance.now()
     const tick = (now: number) => {
       const t = Math.max(0, (now - started) / glideMs)
       if (t >= 1) {
@@ -134,6 +133,13 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     swipe = null
   }
 
+  function back(event: MouseEvent) {
+    if (target === "chat") return
+    swipe = null
+    move("chat", true, Math.min(event.timeStamp, performance.now()))
+    choose("chat")
+  }
+
   function wheel(event: WheelEvent) {
     if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY) || swipe) return
     if (event.cancelable) event.preventDefault()
@@ -148,6 +154,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     }
   }
 
+  scrim.addEventListener("click", back)
   track.addEventListener("touchstart", down, { passive: true })
   track.addEventListener("touchmove", slide, { passive: false })
   track.addEventListener("touchend", up, { passive: true })
@@ -157,6 +164,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   function destroy() {
     cancelAnimationFrame(frame)
     clearTimeout(wheelIdle)
+    scrim.removeEventListener("click", back)
     track.removeEventListener("touchstart", down)
     track.removeEventListener("touchmove", slide)
     track.removeEventListener("touchend", up)
