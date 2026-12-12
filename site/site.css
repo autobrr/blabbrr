@@ -24,6 +24,7 @@ body {
 h1, h2, h3, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
 button { background: none; border: 0; cursor: pointer; color: inherit; font: inherit; }
+a, button, summary, label, input { touch-action: manipulation; }
 a, button { transition: background-color .18s, color .18s, transform .18s; }
 :focus-visible { outline: 3px solid #f7c1ff; outline-offset: 3px; }
 svg { height: 1.25em; width: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
@@ -73,10 +74,12 @@ svg { height: 1.25em; width: 1.25em; fill: none; stroke: currentColor; stroke-wi
 
 header, footer, main { width: min(86%, 1220px); margin: auto; }
 header, footer, nav, .brand, .actions, .button { display: flex; align-items: center; }
-header { padding-top: 30px; justify-content: space-between; }
+header { padding-top: 30px; justify-content: space-between; gap: 8px; }
+header, header nav, footer, .actions, .methods { flex-wrap: wrap; }
 .brand { gap: .38em; font-size: 29px; font-weight: 700; letter-spacing: -.04em; }
-header nav { gap: 38px; font-size: 15px; font-weight: 530; color: #e3e1f7; }
-header nav a:hover, footer a:hover, .setup a:hover { color: var(--accent); }
+header nav { justify-content: center; gap: 0 clamp(14px, 3vw, 38px); font-size: 15px; font-weight: 530; color: #e3e1f7; }
+header nav a { display: grid; place-items: center; min-width: 44px; }
+header nav a, .brand, footer a, .links a, .installer a, .terminal button { min-height: 44px; }
 
 .button {
   justify-content: center;
@@ -93,7 +96,7 @@ header nav a:hover, footer a:hover, .setup a:hover { color: var(--accent); }
 
 .repo {
   font-size: 15px;
-  min-height: 42px;
+  min-height: 44px;
   border-radius: 10px;
   padding: 0 15px;
   gap: 8px;
@@ -107,10 +110,6 @@ header nav a:hover, footer a:hover, .setup a:hover { color: var(--accent); }
   border-color: #dbcfff;
   box-shadow: inset 0 1px 1px #fff4, 0 4px 18px #4b249457;
 }
-
-.button:hover { background-color: #332852; transform: translateY(-2px); }
-.primary:hover { background-color: #d4c3ff; }
-.button:active, button:active { transform: translateY(1px); }
 
 .hero {
   padding: clamp(64px, 5.8vw, 107px) 0 clamp(48px, 4.5vw, 82px);
@@ -172,6 +171,7 @@ h1 span {
 
 .scenes a {
   display: grid;
+  overflow-wrap: anywhere;
   gap: 10px;
   text-align: center;
   font-size: 14px;
@@ -189,13 +189,8 @@ h1 span {
   transition: opacity .2s;
 }
 
-.scenes a[aria-current], .scenes a:hover { color: var(--accent); }
-.scenes a[aria-current] img { outline: 2px solid var(--accent); outline-offset: 3px; }
-.scenes a[aria-current] img, .scenes a:hover img { opacity: 1; }
-
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .scenes a:hover { transform: translateY(-2px); }
-}
+.scenes a[aria-current] { color: var(--accent); }
+.scenes a[aria-current] img { outline: 2px solid var(--accent); outline-offset: 3px; opacity: 1; }
 
 .terminal button, .links a, .installer a, footer a {
   display: inline-flex;
@@ -217,7 +212,7 @@ code { color: #e2d6ff; font-size: .94em; }
   background: radial-gradient(ellipse at 75% 50%, #281f482e, transparent 65%);
 }
 .setup h2 { font-size: clamp(34px, 3.5vw, 50px); letter-spacing: -.045em; line-height: 1.1; }
-.setup p { max-width: 40em; }
+.setup p { max-width: 40em; overflow-wrap: anywhere; }
 .setup > div:first-child p { max-width: 32ch; }
 .links { display: flex; gap: 4px 24px; flex-wrap: wrap; margin-top: 16px; }
 .links a { padding: 6px 0; color: #ddd8f2; }
@@ -236,7 +231,6 @@ code { color: #e2d6ff; font-size: .94em; }
   font-weight: 560;
 }
 .methods input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.methods label:hover { color: white; background: #ffffff09; }
 .methods label:has(:checked) { color: #dfd3ff; background: #322652; }
 .methods label:has(:focus-visible) { outline: 2px solid var(--accent); }
 .installer:has(:checked) .method { display: none; }
@@ -257,8 +251,6 @@ code { color: #e2d6ff; font-size: .94em; }
   color: #d6d2ec;
 }
 .terminal button { color: var(--accent); border-radius: 8px; font-size: 14px; padding: 10px; }
-.terminal button:hover { background: #ffffff0d; }
-.terminal button:active { transform: translateY(1px); }
 .terminal button[data-copied] { color: #99f4d4; }
 pre { margin: 0; line-height: 1.7; padding: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 pre code { font-size: clamp(14px, 1.15vw, 16px); }
@@ -269,7 +261,7 @@ pre em { color: #95e7dc; font-style: normal; }
 .installer .release-note { margin: 0 0 16px; color: #e2d6ff; }
 .installer:has([value=source]:checked) .release-note { display: none; }
 #clients { border-bottom: var(--line); }
-.apps { display: grid; gap: 10px; }
+.apps { display: grid; gap: 10px; overflow-wrap: anywhere; }
 .apps .upcoming, .apps details { background: #18162c; border: var(--line); border-radius: 15px; }
 .apps .upcoming, .apps summary {
   display: flex;
@@ -284,7 +276,6 @@ pre em { color: #95e7dc; font-style: normal; }
 .apps .upcoming { cursor: default; }
 .apps .availability { color: var(--accent); text-align: right; }
 .apps summary::-webkit-details-marker { display: none; }
-.apps details:has(summary:hover) { background: #24203e; border-color: #aa89ff80; }
 .apps small { display: block; color: #bab5d0; font-size: 14px; font-weight: 440; }
 .apps .platform { width: 28px; height: 28px; stroke-width: 1.65; }
 .availability, .chevron { margin-left: auto; color: var(--accent); }
@@ -307,10 +298,25 @@ dialog button {
   border: var(--line);
   border-radius: 50%;
 }
-dialog button:hover { background: #493e62; }
 dialog button:last-child { margin-left: 16px; }
 .browse { display: flex; justify-content: center; align-items: center; margin-top: 12px; }
-.browse span { width: 8em; text-align: center; }
+.browse span { width: 8em; min-width: 0; overflow-wrap: anywhere; text-align: center; }
+.browse button { flex-shrink: 0; }
+
+@media (hover: hover) {
+  header nav a:hover, footer a:hover, .setup a:hover, .scenes a:hover { color: var(--accent); }
+  .button:hover { background-color: #332852; }
+  .primary:hover { background-color: #d4c3ff; }
+  .scenes a:hover img { opacity: 1; }
+  :where(.methods label):hover { color: white; background: #ffffff09; }
+  .terminal button:hover { background: #ffffff0d; }
+  .apps details:has(summary:hover) { background: #24203e; border-color: #aa89ff80; }
+  dialog button:hover { background: #493e62; }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .button:hover, .scenes a:hover { transform: translateY(-2px); }
+}
 
 @media (max-width: 1050px) {
   header, footer, main { width: 90%; }
@@ -330,7 +336,7 @@ dialog button:last-child { margin-left: 16px; }
   header nav { display: none; }
   header .brand { font-size: 24px; }
   header .brand img { width: 30px; height: auto; }
-  .repo { font-size: 14px; padding: 0 12px; min-height: 39px; }
+  .repo { font-size: 14px; padding: 0 12px; }
   .hero { padding: 54px 0 110px; }
   .landscape { background-image: url(assets/night-small.png); height: 715px; }
   .landscape::before { width: clamp(40px, 11vw, 58px); left: 84%; top: 16%; }
@@ -375,6 +381,7 @@ dialog button:last-child { margin-left: 16px; }
 
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
+  .button:active, button:active { transform: translateY(1px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
