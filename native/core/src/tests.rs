@@ -312,12 +312,31 @@ fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
     ];
     assert!(chat.tracker_picker(&list, false, "").choices.is_empty());
     assert_eq!(chat.tracker_picker(&list, true, "pine sho").choices, [0]);
-    let field = json!({"default":"invite  USERNAME KEY","fill":["USERNAME","KEY"]});
+}
+
+#[test]
+fn setup_drafts_keep_unfilled_parts_and_mask_completed_keys() {
+    let chat = connected();
+    let preset = json!({"id":"example","name":"Example","tls":true,"chat":["#test"],"address":"irc.example.test:6697","announce":[],
+        "fields":[{"name":"invite_command","label":"Invite","secret":true,"required":true,"default":"invite  USERNAME KEY","fill":["USERNAME","KEY"]}]});
+    let mut draft = chat.initial_setup(&preset).unwrap();
+    draft.fields.insert("field-nick".into(), "fox".into());
+    let panel = chat.setup_panel(&draft, false).unwrap();
+    assert_eq!(panel.invalid.unwrap().field, "token-KEY");
+    draft.fields.insert("token-KEY".into(), "demo".into());
+    let panel = chat.setup_panel(&draft, false).unwrap();
+    assert!(panel.invalid.is_none());
+    let SetupControl::Invite { preview, .. } = &panel.main[1] else {
+        panic!("invite")
+    };
     assert_eq!(
-        chat.invite(&field, "fox", json!({"KEY":"demo"})),
+        preview.iter().map(|s| s.text.as_str()).collect::<String>(),
+        "invite  fox ••••••"
+    );
+    assert_eq!(
+        chat.setup_command(&draft, "invite_command").unwrap().value,
         "invite  fox demo"
     );
-    assert!(chat.invite(&field, "fox", json!({})).is_empty());
 }
 
 #[test]

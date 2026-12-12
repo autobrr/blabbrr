@@ -1,6 +1,7 @@
 use super::*;
 mod editor;
 mod picker;
+mod setup;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::Overlay;
 use rune_kit_core::{
@@ -391,7 +392,14 @@ impl Window {
         }
         button
     }
-    fn network_header(&self, mut drawer: El, key: &'static str, name: &str, small: bool) -> El {
+    fn network_header(
+        &self,
+        mut drawer: El,
+        key: &'static str,
+        name: &str,
+        small: bool,
+        back: Option<&str>,
+    ) -> El {
         let rem = self.rem();
         if small {
             drawer = drawer.child(
@@ -418,6 +426,12 @@ impl Window {
                 .pl(rem)
                 .pr(0.5 * rem)
                 .pb(if small { 0.25 * rem + 1. } else { 1. })
+                .children(back.map(|label| {
+                    chrome::button("back", label, &chrome::BACK)
+                        .size(2.25 * rem, 2.25 * rem)
+                        .press_on_return()
+                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx))
+                }))
                 .child(
                     settings::title(name, rem)
                         .key("panel-title")
@@ -434,114 +448,6 @@ impl Window {
         )
     }
 
-    fn choose(&mut self, preset: Value, tx: &mut Tx) {
-        self.show(Screen::Setup, tx);
-        let f = &mut self.form;
-        f.set("address", string(&preset["address"]));
-        if preset["tls"] == true {
-            f.set("tls", "yes")
-        }
-        f.set(
-            "channels",
-            items(&preset["chat"])
-                .iter()
-                .map(string)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        for field in items(&preset["fields"]) {
-            if items(&field["fill"]).is_empty() {
-                f.set(
-                    &format!("field-{}", string(&field["name"])),
-                    string(&field["default"]),
-                )
-            }
-        }
-        f.data = preset;
-    }
-    fn create(&mut self) {
-        let f = &self.form;
-        let mut values = json!({});
-        for field in items(&f.data["fields"]) {
-            let name = string(&field["name"]);
-            if name == "announce_invite" && !f.on("announce") {
-                continue;
-            }
-            let fill = items(&field["fill"]);
-            let mut value = f.get(&format!("field-{name}")).to_owned();
-            if !fill.is_empty() && value.is_empty() {
-                let mut typed = json!({});
-                for token in fill.iter().map(string) {
-                    let key = format!("token-{token}");
-                    if f.fields.contains_key(&key) {
-                        typed[token] = json!(f.get(&key))
-                    }
-                }
-                value = self.chat.invite(field, f.get("field-nick"), typed);
-            }
-            if value.is_empty() && field["required"] == true {
-                self.form.error = format!("{} is required", string(&field["label"]));
-                return;
-            }
-            if !value.is_empty() {
-                values[name] = json!(value)
-            }
-        }
-        let data = json!({"preset":f.data["id"],"values":values,"channels":f.get("channels").split(|c:char|c==','||c.is_whitespace()).filter(|v|!v.is_empty()).collect::<Vec<_>>(),"joinAnnounce":f.on("announce"),"address":f.get("address"),"tls":f.on("tls")});
-        self.fetch(Call::Create(data), Self::finish)
-    }
-    fn setup_view(&self) -> El {
-        let f = &self.form;
-        let p = &f.data;
-        let mut body = stack()
-            .child(nav("back", "Back", Screen::Add))
-            .child(heading(string(&p["name"])))
-            .child(f.field("address", "Server address", false))
-            .child(f.toggle("tls", "TLS"));
-        if !items(&p["announce"]).is_empty() {
-            body = body.child(f.toggle("announce", "Join announce channels"))
-        }
-        if p["keyPage"].is_string() {
-            body = body.child(link("key-page", "Find your IRC key", string(&p["keyPage"])))
-        }
-        let mut tokens = std::collections::HashSet::new();
-        for field in items(&p["fields"]) {
-            let name = string(&field["name"]);
-            if name == "announce_invite" && !f.on("announce") {
-                continue;
-            }
-            let fill = items(&field["fill"]);
-            if !fill.is_empty() {
-                for part in self.chat.parts(&field["fill"]) {
-                    if tokens.insert(part.token.clone()) {
-                        body = body.child(f.field(
-                            &format!("token-{}", part.token),
-                            &part.label,
-                            part.secret,
-                        ))
-                    }
-                }
-            }
-            let title = string(&field["label"]);
-            body = body.child(f.field(
-                &format!("field-{name}"),
-                &if fill.is_empty() {
-                    format!(
-                        "{title}{}",
-                        if field["required"] == true { " *" } else { "" }
-                    )
-                } else {
-                    format!("{title} · override")
-                },
-                field["secret"] == true || !fill.is_empty(),
-            ));
-            if field["help"].is_string() {
-                body = body.child(hint(string(&field["help"])))
-            }
-        }
-        body.child(f.field("channels", "Channels", false))
-            .child(action("create", "Add network").on_press(Window::create))
-    }
     fn soju_login(&self) -> Value {
         let f = &self.form;
         json!({"address":f.get("address").trim(),"tls":f.on("tls"),"username":f.get("username").trim(),"password":f.get("password")})
@@ -638,7 +544,6 @@ impl Window {
                         ),
                     ))
             }
-            Screen::Setup => self.setup_view(),
             Screen::Soju => self.soju_view(),
             _ => unreachable!("expected a network form"),
         }

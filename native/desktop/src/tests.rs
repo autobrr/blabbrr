@@ -271,7 +271,7 @@ fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &V
 fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
         env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
-    let browser: Value = serde_json::from_str(&measured).unwrap();
+    let browser: Value = serde_json::from_slice(&std::fs::read(measured).unwrap()).unwrap();
     let layouts = items(&browser["layouts"]);
     assert!(!layouts.is_empty());
     for web in layouts {
@@ -1043,7 +1043,7 @@ fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         press(rt, Key::Enter);
     }
     assert_eq!(rt.state.screen, Screen::Setup);
-    assert_eq!(rt.state.form.data["id"], choice);
+    assert_eq!(rt.state.form.setup.as_ref().unwrap().preset["id"], choice);
     click(rt, "back");
     settled(rt);
     press(rt, Key::Text("absent-0000".into()));
@@ -1069,6 +1069,7 @@ fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     press(rt, Key::Enter);
     assert_eq!(rt.state.screen, Screen::Setup);
     assert!(rt.find("field-nick").is_some());
+    inspect_setup(rt, web, width);
     rt.update(|s, tx| {
         s.show(Screen::Add, tx);
         let ticket = s.form.busy.unwrap().0;
@@ -1080,6 +1081,132 @@ fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     settled(rt);
     assert!(rt.find("filter").is_some());
     assert!(rt.find("presets").is_none());
+}
+
+fn compare_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    use blabbrr_core::SetupControl;
+    rt.update(|_, tx| tx.scroll_to_instant("drawer", 0., 0.));
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} at {width}"))
+    };
+    let mut boxes = web["boxes"].clone();
+    let coords = boxes.as_object_mut().unwrap();
+    let panel = rt.state.setup_panel().unwrap();
+    assert_eq!(find("panel-title").text.as_deref(), web["title"].as_str());
+    assert_eq!(find("setup-hint").text.as_deref(), web["hint"].as_str());
+    assert_eq!(find("create").label.as_deref(), web["action"].as_str());
+    let mut inputs = Vec::new();
+    for control in panel
+        .main
+        .into_iter()
+        .chain(panel.more.into_iter().filter(|_| rt.state.form.on("more")))
+    {
+        match control {
+            SetupControl::Input(input) => inputs.push(input),
+            SetupControl::Invite {
+                inputs: parts, key, ..
+            } => {
+                assert_eq!(
+                    find(&format!("command-{key}")).text.as_deref(),
+                    web["preview"].as_str()
+                );
+                inputs.extend(parts);
+            }
+            SetupControl::Check { key, .. } => {
+                find(key.name());
+            }
+        }
+    }
+    assert_eq!(inputs.len(), items(&web["fields"]).len());
+    for (i, input) in inputs.iter().enumerate() {
+        let key = &input.key;
+        let label = format!("setup-label-{key}");
+        assert_eq!(
+            json!([
+                find(&label).text,
+                input.placeholder,
+                input.required,
+                input.secret,
+                rt.state.form.get(key),
+                input.hint.as_deref().unwrap_or_default()
+            ]),
+            web["fields"][i]
+        );
+        assert_eq!(rt.find(&format!("show-{key}")).is_some(), input.secret);
+        let bounds = coords.remove(&format!("setup-input-{i}")).unwrap();
+        coords.insert(key.clone(), bounds);
+        let bounds = coords.remove(&format!("setup-label-{i}")).unwrap();
+        coords.insert(label, bounds);
+    }
+    compare_boxes(rt, &elements, &boxes, width);
+}
+
+fn inspect_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    assert!(rt.find("field-auth.account").is_none());
+    compare_setup(rt, &web["custom"], width);
+    click(rt, "more");
+    compare_setup(rt, &web["more"], width);
+    click(rt, "back");
+    settled(rt);
+    rt.key(Key::Text("Redacted".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Setup);
+    compare_setup(rt, &web["preset"], width);
+    let fill = |rt: &mut Runtime<Window>, key: &str, value: &str| {
+        edit_click(rt, key);
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.key(Key::Text(value.into()).into());
+        rt.frame(0.016);
+    };
+    fill(rt, "field-nick", "silt");
+    assert_eq!(rt.state.form.get("token-USERNAME"), "silt");
+    fill(rt, "token-USERNAME", "other");
+    fill(rt, "field-nick", "renamed");
+    assert_eq!(rt.state.form.get("token-USERNAME"), "other");
+    fill(rt, "token-IRCKEY", "example-key");
+    assert!(rt.state.form.fields["token-IRCKEY"].is_secure());
+    assert!(rt.find("address").is_none());
+    edit_click(rt, "more");
+    assert!(rt.find("address").is_some());
+    assert!(rt.find("command-announce_invite").is_none());
+    edit_click(rt, "joinAnnounce");
+    let previews = |rt: &Runtime<Window>| {
+        let elements = rt.elements();
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|e| e.key.as_deref() == Some("token-IRCKEY"))
+                .count(),
+            1
+        );
+        for (i, name) in ["invite_command", "announce_invite"].iter().enumerate() {
+            let key = format!("command-{name}");
+            let command = elements
+                .iter()
+                .find(|e| e.key.as_ref() == Some(&key))
+                .unwrap();
+            assert_eq!(command.text.as_deref(), web["previews"][i].as_str());
+        }
+    };
+    previews(rt);
+    edit_click(rt, "start-whole-invite_command");
+    assert_eq!(rt.state.form.get("whole-invite_command"), web["command"]);
+    edit_click(rt, "parts-whole-invite_command");
+    previews(rt);
 }
 
 fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
@@ -2128,15 +2255,19 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let first = rt.state.chat.networks[0].id;
     let address = listener.local_addr().unwrap().to_string();
-    rt.update(move |s, _| {
-        s.fetch(
-            Call::Create(json!({
-                "preset": "custom", "address": address, "tls": false, "channels": [],
-                "values": {"nick": "order"}
-            })),
-            Window::finish,
-        );
-    });
+    rt.update(|s, tx| s.show(Screen::Add, tx));
+    settled(rt);
+    click(rt, "custom");
+    click(rt, "create");
+    assert!(!rt.state.form.error.is_empty());
+    click(rt, "address");
+    rt.key(Key::Text(address).into());
+    rt.frame(0.016);
+    click(rt, "tls");
+    click(rt, "field-nick");
+    rt.key(Key::Text("order".into()).into());
+    rt.frame(0.016);
+    click(rt, "create");
     settled(rt);
     wait_for(rt, |s| s.chat.networks.len() == 2);
     let second = rt.state.chat.networks[1].id;

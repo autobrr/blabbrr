@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use blabbrr_core::{Chat, Event, Link, Message, NetworkDraft};
+use blabbrr_core::{Chat, Event, Link, Message, NetworkDraft, SetupDraft};
 use chrono::{DateTime, Local};
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,

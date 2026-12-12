@@ -17,6 +17,6 @@ if [[ ${BLABBRR_TEST_WEBKIT:-0} == 1 ]]; then
 fi
 node web/e2e/order.mjs
 (cd web && pnpm exec vitest run src/native/native.test.ts)
-BLABBRR_WEB_LAYOUT=$(node web/e2e/client-parity.mjs)
-export BLABBRR_WEB_LAYOUT
+export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/layout.json"
+node web/e2e/client-parity.mjs > "$BLABBRR_WEB_LAYOUT"
 cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::chat_with_the_demo -- --exact --ignored

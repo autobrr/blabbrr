@@ -40,7 +40,7 @@ for ((attempt=0; attempt<300; attempt++)); do
         exit 1
     fi
     if curl --noproxy '*' -fs --max-time 1 "http://$address/api/auth/check-setup" >/dev/null; then
-        BLABBRR_SIM_PORT=$sim_port BLABBRR_DEMO_PASSWORD=$password "$@"
+        BLABBRR_DEMO_DIR="$data" BLABBRR_SIM_PORT=$sim_port BLABBRR_DEMO_PASSWORD=$password "$@"
         exit 0
     fi
     sleep 0.1

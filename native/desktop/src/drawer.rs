@@ -85,6 +85,7 @@ pub struct Form {
     pub data: Value,
     pub selected: usize,
     pub tracker: Option<usize>,
+    pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
     pub picker: appearance::Picker,
     pub section: Option<layout::Section>,
@@ -405,6 +406,10 @@ impl Window {
             };
             return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
         }
+        if self.screen == Screen::Setup {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.setup_drawer(drawer, small));
+        }
         drawer = drawer.h(h);
         if let Screen::Network(id) = self.screen {
             return backdrop.child(self.edit_drawer(drawer, id, editor, small));
@@ -433,7 +438,7 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Setup | Screen::Soju | Screen::Remove(_) => self.network_view(),
+            Screen::Soju | Screen::Remove(_) => self.network_view(),
             _ => self.room_view(),
         };
         if self.overlay.is_none() && !self.form.error.is_empty() {

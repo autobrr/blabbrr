@@ -60,6 +60,7 @@ impl Window {
             "setup-header",
             &picker.title,
             small,
+            None,
         );
         if self.form.busy.is_some() {
             return drawer.child(

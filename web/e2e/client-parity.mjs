@@ -69,7 +69,68 @@ async function measurePicker(panel) {
   await input.press("Escape")
   await list.waitFor({ state: "hidden" })
   assert(await panel.isVisible())
-  return { ...closed, overlay, count, empty }
+  await panel.getByRole("button", { name: /Another network/ }).click()
+  const custom = await measureSetup(panel)
+  await panel.locator("summary").click()
+  const more = await measureSetup(panel)
+  await panel.getByRole("button", { name: "Back to the tracker list" }).click()
+  await input.fill("Redacted")
+  await list.getByRole("option", { name: /^Redacted/ }).first().click()
+  const preset = await measureSetup(panel)
+  await panel.getByLabel("Nick", { exact: true }).fill("silt")
+  const username = panel.getByLabel("Site username", { exact: true })
+  assert.equal(await username.inputValue(), "silt")
+  await username.fill("other")
+  await panel.getByLabel("Nick", { exact: true }).fill("renamed")
+  await panel.getByLabel("IRC key", { exact: true }).fill("example-key")
+  await panel.locator("summary").click()
+  await panel.getByText(/Also join #red-announce/).click()
+  const previews = await panel.locator(".invite-preview code").allTextContents()
+  assert.equal(previews.length, 2)
+  assert(previews.every((text) => text.includes("other") && text.includes("••••••") && !text.includes("example-key")))
+  assert.equal(await panel.getByLabel("IRC key", { exact: true }).count(), 1)
+  await panel.getByRole("button", { name: "Type the whole command instead" }).first().click()
+  const command = await panel.getByLabel("Invite command", { exact: true }).inputValue()
+  assert(command.includes("other example-key"))
+  await panel.getByRole("button", { name: "Fill in the parts instead" }).click()
+  assert.deepEqual(await panel.locator(".invite-preview code").allTextContents(), previews)
+  await panel.getByRole("button", { name: "Back to the tracker list" }).click()
+  await input.waitFor()
+  return { ...closed, overlay, count, empty, custom, more, preset, previews, command }
+}
+
+async function measureSetup(panel) {
+  await panel.locator(".sheet-form").waitFor()
+  return panel.evaluate((node) => {
+    const boxes = {}
+    const read = (selector) => node.querySelector(selector)
+    const box = (key, element) => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+    }
+    read(".sheet-body").scrollTop = 0
+    box("panel-frame", node)
+    for (const [key, selector] of Object.entries({
+      "setup-header": ".sheet-head", "panel-title": ".sheet-title", back: ".sheet-head button:first-child", close: ".sheet-head button:last-child",
+      drawer: ".sheet-body", "setup-hint": ".setup-hint", "setup-footer": ".sheet-foot", create: "button[type=submit]", more: "summary", tls: ".form-check",
+    })) {
+      const element = read(selector)
+      if (!element.closest("details:not([open])") || key === "more") box(key, element)
+    }
+    const fields = Array.from(node.querySelectorAll(".form-field:not(.invite)")).filter((field) => !field.closest("details:not([open])")).map((field, i) => {
+      const input = field.querySelector("input")
+      const label = field.querySelector("label")
+      box("setup-label-" + i, label)
+      box("setup-input-" + i, input)
+      return [label.textContent, input.placeholder, input.required, input.hasAttribute("data-masked"), input.value, field.querySelector("small")?.textContent ?? ""]
+    })
+    const preview = read(".invite-preview code")
+    if (preview) box("preview-invite_command", preview)
+    return {
+      boxes, fields, title: read(".sheet-title").textContent, hint: read(".setup-hint").textContent,
+      action: read("button[type=submit]").textContent, preview: preview?.textContent,
+    }
+  })
 }
 
 async function measureEditor(panel) {

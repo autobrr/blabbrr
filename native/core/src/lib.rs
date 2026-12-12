@@ -10,8 +10,8 @@ pub use presentation::{
     ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor,
     NetworkField, NetworkForm, NetworkInvite, NetworkSection, Palette, PaletteGlyph, PasswordCheck,
     PasswordField, People, PingAction, PingHit, RoomCommand, RoomMute, SearchAction, SearchBody,
-    SearchIcon, SearchPanel, SettingsPanel, SettingsView, Sidebar, SojuPicker, ThemeMode,
-    TrackerPicker,
+    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
+    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuPicker, ThemeMode, TrackerPicker,
 };
 mod transport;
 

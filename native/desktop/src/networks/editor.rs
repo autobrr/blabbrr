@@ -51,6 +51,14 @@ impl Window {
         )
     }
 
+    fn submit_network(&mut self, tx: &mut Tx) {
+        if self.screen == Screen::Setup {
+            self.create(tx);
+        } else {
+            self.save_network(tx);
+        }
+    }
+
     fn save_network(&mut self, tx: &mut Tx) {
         let Screen::Network(id) = self.screen else {
             return;
@@ -83,7 +91,7 @@ impl Window {
                 .child(chrome::close())
                 .child(hint("Network unavailable"));
         };
-        drawer = self.network_header(drawer, "edit-header", &editor.title, small);
+        drawer = self.network_header(drawer, "edit-header", &editor.title, small, None);
         let Some(form) = editor.form else {
             if self.form.busy.is_some() {
                 return drawer.child(
@@ -104,8 +112,22 @@ impl Window {
                     ),
             );
         };
+        let save =
+            settings_button("save-network", &form.action, true, rem).on_press(Self::save_network);
+        self.network_form(drawer, self.edit_fields(form, small), save, "edit", small)
+    }
+
+    pub(super) fn network_form(
+        &self,
+        drawer: El,
+        fields: El,
+        save: El,
+        prefix: &str,
+        small: bool,
+    ) -> El {
+        let rem = self.rem();
         let mut footer = stack()
-            .key("edit-footer")
+            .key(format!("{prefix}-footer"))
             .px(rem)
             .pt(0.75 * rem + 1.)
             .pb(0.75 * rem)
@@ -116,30 +138,28 @@ impl Window {
                     .pin(Some(0.), Some(0.), Some(0.), None),
             );
         if !self.form.error.is_empty() {
-            footer = footer.child(feedback("edit-error", &self.form.error, rem));
+            footer = footer.child(feedback(&format!("{prefix}-error"), &self.form.error, rem));
         }
-        let save = settings_button("save-network", &form.action, true, rem)
-            .disabled(self.form.busy.is_some())
-            .on_press(Self::save_network);
+        let save = save.disabled(self.form.busy.is_some()).press_on_return();
         footer = footer.child(if small {
             save.w_full()
         } else {
             group().justify_end().child(save)
         });
-        drawer
-            .child(
-                col()
-                    .key("drawer")
-                    .w_full()
-                    .min_h(0.)
-                    .grow(1.)
-                    .scroll(ScrollSpec::default())
-                    .child(self.edit_fields(form, small)),
-            )
-            .child(footer)
+        let mut body = col()
+            .key("drawer")
+            .w_full()
+            .min_h(0.)
+            .shrink()
+            .scroll(ScrollSpec::default())
+            .child(fields);
+        if small || self.screen != Screen::Setup {
+            body = body.grow(1.);
+        }
+        drawer.child(body).child(footer)
     }
 
-    fn edit_input(
+    pub(super) fn network_input(
         &self,
         key: &str,
         name: &str,
@@ -172,7 +192,11 @@ impl Window {
         .border(1., edge())
         .focus_border(blue())
         .on_edit(move |s: &mut Window| s.form.fields.entry(field.clone()).or_default())
-        .on_submit(Self::save_network);
+        .on_submit(Self::submit_network);
+        if self.screen == Screen::Setup {
+            let field = key.to_owned();
+            input = input.on_input_change(move |s: &mut Window, _| s.update_setup(&field));
+        }
         if !secret {
             return input;
         }
@@ -196,6 +220,35 @@ impl Window {
         )
     }
 
+    pub(super) fn network_check(&self, key: &str, label: &str, on: bool) -> El {
+        let rem = self.rem();
+
+        let mut check = row()
+            .size(rem, rem)
+            .center()
+            .radius(0.25 * rem)
+            .border(1., edge())
+            .fill(if on { blue() } else { bg() });
+        if on {
+            check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
+        }
+        group()
+            .key(key.to_owned())
+            .gap(0.6 * rem)
+            .role("checkbox")
+            .checked(on)
+            .label(label)
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .child(check)
+            .child(
+                body_text(label, 0.875 * rem, 500., foreground())
+                    .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
+                    .min_w(0.)
+                    .wrap(),
+            )
+    }
+
     fn edit_fields(&self, form: NetworkForm, small: bool) -> El {
         let rem = self.rem();
         let mut body = stack()
@@ -212,30 +265,8 @@ impl Window {
         for field in form.fields {
             let (key, name, help, placeholder, secret, disabled, toggle) = match field {
                 NetworkField::Check { key, label } => {
-                    let on = self.form.on(&key);
-                    let mut check = row()
-                        .size(rem, rem)
-                        .center()
-                        .radius(0.25 * rem)
-                        .border(1., edge())
-                        .fill(if on { blue() } else { bg() });
-                    if on {
-                        check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
-                    }
                     body = body.child(
-                        group()
-                            .key(key.clone())
-                            .gap(0.6 * rem)
-                            .role("checkbox")
-                            .checked(on)
-                            .label(&label)
-                            .focusable(true)
-                            .cursor(Cursor::Pointer)
-                            .child(check)
-                            .child(
-                                body_text(&label, 0.875 * rem, 500., foreground())
-                                    .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem)),
-                            )
+                        self.network_check(&key, &label, self.form.on(&key))
                             .on_press(move |s: &mut Window| s.form.flip(&key)),
                     );
                     continue;
@@ -260,7 +291,7 @@ impl Window {
                             group()
                                 .key(format!("invite-row-{i}"))
                                 .gap(0.25 * rem)
-                                .child(self.edit_input(&key, &row.label, "", true, false, small))
+                                .child(self.network_input(&key, &row.label, "", true, false, small))
                                 .child(
                                     chrome::button(
                                         &format!("remove-invite-{i}"),
@@ -322,7 +353,7 @@ impl Window {
                             tx.focus(target.clone(), false)
                         }),
                 )
-                .child(self.edit_input(&key, &name, &placeholder, secret, disabled, small));
+                .child(self.network_input(&key, &name, &placeholder, secret, disabled, small));
             if let Some(help) = help {
                 group_box = group_box.child(help_text(&help, rem))
             }
@@ -346,7 +377,7 @@ impl Window {
 fn help_text(value: &str, rem: f32) -> El {
     body_text(value, 0.7 * rem, 400., dim()).w_full().wrap()
 }
-fn edit_link(key: &str, name: &str, plus: bool, rem: f32) -> El {
+pub(super) fn edit_link(key: &str, name: &str, plus: bool, rem: f32) -> El {
     let mut button = row()
         .key(key.to_owned())
         .role("button")

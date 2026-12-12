@@ -1,7 +1,8 @@
-import type { networkEditor } from "@/core/presentation"
+import type { networkEditor, networkSetup } from "@/core/presentation"
 import type { Api } from "@/core/transport"
 
-export type DialogApi = Omit<Api, "editNetwork"> & {
+export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
+  addNetwork: (draft: networkSetup.Draft) => Promise<void>
   editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
 }
 
@@ -11,6 +12,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [string | undefined] ? "String"
   : [T] extends [readonly number[]] ? "Vec<u64>"
   : [T] extends [readonly string[]] ? "Vec<String>"
+  : [T] extends [networkSetup.Draft] ? "SetupDraft"
   : [T] extends [networkEditor.Draft] ? "NetworkDraft"
   : "Value"
 
@@ -31,7 +33,7 @@ export const calls = {
   replyPlan: ["Reply", "u64", "String"],
   search: ["Search", "String", "Option<u64>", "Option<u64>"],
   presets: ["Presets"],
-  addNetwork: ["Create", "Value"],
+  addNetwork: ["Create", "SetupDraft"],
   networkSettings: ["Network", "u64"],
   editNetwork: ["Edit", "u64", "NetworkDraft"],
   setConnected: ["Connect", "u64", "bool"],

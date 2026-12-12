@@ -13,6 +13,7 @@ import {
   controlsFor,
   accountPanel,
   networkEditor,
+  networkSetup,
   checkPassword,
   createPingEditor,
   deviceAlert,
@@ -50,12 +51,8 @@ import {
   searchPlan,
   appendMention,
   insertMention,
-  inviteCommand,
-  inviteParts,
-  inviteSegments,
   isCommand,
   mentionAt,
-  partValue,
   previewException,
   previewsShown,
   rankMentions,
@@ -195,6 +192,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
+      addNetwork: (draft) => session.addNetwork(networkSetup.request(draft)),
       editNetwork: (id, draft) => session.editNetwork(id, networkEditor.change(draft)),
       search: async (text, scope, before) => {
         const result = await api.search(text, scope, before)
@@ -409,8 +407,9 @@ type QueryInput =
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
   | { kind: "soju"; networks: SojuNetwork[]; username: string; skipped: string[] }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
-  | { kind: "parts"; fill: string[] }
-  | { kind: "invite"; fill: string[]; template: string; typed: Record<string, string>; nick: string }
+  | { kind: "initialSetup"; preset: Preset }
+  | { kind: "setup"; draft: networkSetup.Draft; saving: boolean; checked: string }
+  | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendMention"; text: string; nick: string }
   | { kind: "mentions"; text: string; caret: number }
@@ -469,10 +468,9 @@ function answer(request: QueryInput) {
     const picker = trackerPicker(request.trackers, request.open, request.query)
     return { ...picker, choices: picker.choices.map(({ index }) => index) }
   }
-  if (request.kind === "parts") return inviteParts(request.fill)
-  if (request.kind === "invite") {
-    return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""
-  }
+  if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
+  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, () => request.checked)
+  if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
   const { active, timelines, buffers, networks, preferences } = session.getState()
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)

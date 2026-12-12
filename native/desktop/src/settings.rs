@@ -576,31 +576,37 @@ pub(super) fn feedback(key: &str, value: &str, rem: f32) -> El {
 }
 
 pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
+    let spacing = if cfg!(target_os = "macos") {
+        -0.012 * rem
+    } else {
+        -0.03 * rem
+    };
+    action_button(key, value, primary, rem, spacing)
+}
+
+pub(super) fn action_button(key: &str, value: &str, primary: bool, rem: f32, spacing: f32) -> El {
     let ink = if primary { bg() } else { foreground() };
-    let mut button =
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .label(value.to_owned())
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .h(2.25 * rem)
-            .px(rem)
-            .center()
-            .radius(0.375 * rem)
-            .fill(if primary { blue() } else { panel() })
-            .hover(if primary {
-                mix(blue(), foreground(), 0.14)
-            } else {
-                hover()
-            })
-            .child(text(value.to_owned()).color(ink).font(
-                TextStyle::new(0.875 * rem, 500.).tracking(if cfg!(target_os = "macos") {
-                    -0.012 * rem
-                } else {
-                    -0.03 * rem
-                }),
-            ));
+    let mut button = row()
+        .key(key.to_owned())
+        .role("button")
+        .label(value.to_owned())
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .h(2.25 * rem)
+        .px(rem)
+        .center()
+        .radius(0.375 * rem)
+        .fill(if primary { blue() } else { panel() })
+        .hover(if primary {
+            mix(blue(), foreground(), 0.14)
+        } else {
+            hover()
+        })
+        .child(
+            text(value.to_owned())
+                .color(ink)
+                .font(TextStyle::new(0.875 * rem, 500.).tracking(spacing)),
+        );
     if !primary {
         button = button.px(rem + 1.).border(1., edge());
     }

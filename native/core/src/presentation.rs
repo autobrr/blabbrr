@@ -165,13 +165,6 @@ impl Chat {
     }
 }
 
-#[derive(Deserialize)]
-pub struct Part {
-    pub token: String,
-    pub label: String,
-    pub secret: bool,
-}
-
 #[derive(Deserialize, Default)]
 pub struct SojuPicker {
     pub rows: Vec<SojuRow>,
@@ -216,12 +209,6 @@ impl Chat {
     }
     pub fn tracker_picker(&self, list: &[Value], open: bool, query: &str) -> TrackerPicker {
         self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))
-    }
-    pub fn parts(&self, fill: &Value) -> Vec<Part> {
-        self.query(json!({"kind":"parts","fill":fill}))
-    }
-    pub fn invite(&self, field: &Value, nick: &str, typed: Value) -> String {
-        self.query(json!({"kind":"invite","template":field["default"].as_str().unwrap_or_default(),"fill":field["fill"],"typed":typed,"nick":nick}))
     }
 }
 
@@ -946,5 +933,127 @@ impl Chat {
             }
         }
         self.query(json!({"kind":"networkEditor", "name":name,"settings":settings,"draft":draft,"saving":saving}))
+    }
+}
+
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupDraft {
+    pub preset: Value,
+    pub fields: std::collections::HashMap<String, String>,
+    pub tls: bool,
+    pub join_announce: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SetupPanel {
+    pub title: String,
+    pub back: String,
+    pub summary: String,
+    pub action: String,
+    pub hint: String,
+    pub main: Vec<SetupControl>,
+    pub more: Vec<SetupControl>,
+    pub invalid: Option<MissingField>,
+}
+
+#[derive(Deserialize)]
+pub struct SetupInput {
+    pub key: String,
+    pub label: String,
+    pub secret: bool,
+    pub required: bool,
+    pub fallback: String,
+    pub placeholder: String,
+    pub hint: Option<String>,
+    pub link: Option<String>,
+    pub parts: Option<String>,
+}
+
+impl SetupInput {
+    pub fn link_host(&self) -> Option<String> {
+        let address = self.link.as_ref()?;
+        Some(
+            reqwest::Url::parse(address)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .unwrap_or_else(|| address.clone()),
+        )
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetupSegment {
+    pub text: String,
+    pub marked: bool,
+    pub empty: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SetupControl {
+    Input(SetupInput),
+    Check {
+        key: SetupSwitch,
+        label: String,
+    },
+    Invite {
+        key: String,
+        label: String,
+        hint: Option<String>,
+        preview: Vec<SetupSegment>,
+        inputs: Vec<SetupInput>,
+        whole: String,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SetupSwitch {
+    Tls,
+    JoinAnnounce,
+}
+
+impl SetupSwitch {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tls => "tls",
+            Self::JoinAnnounce => "joinAnnounce",
+        }
+    }
+    pub fn checked(self, draft: &SetupDraft) -> bool {
+        match self {
+            Self::Tls => draft.tls,
+            Self::JoinAnnounce => draft.join_announce,
+        }
+    }
+    pub fn toggle(self, draft: &mut SetupDraft) {
+        let value = match self {
+            Self::Tls => &mut draft.tls,
+            Self::JoinAnnounce => &mut draft.join_announce,
+        };
+        *value = !*value;
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetupCommand {
+    pub key: String,
+    pub value: String,
+}
+
+impl Chat {
+    pub fn initial_setup(&self, preset: &Value) -> Option<SetupDraft> {
+        self.query(json!({"kind":"initialSetup", "preset":preset}))
+    }
+    pub fn setup_panel(&self, draft: &SetupDraft, saving: bool) -> Option<SetupPanel> {
+        let day = draft.preset["checked"].as_str().unwrap_or_default();
+        let checked = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+            .map(|date| date.format("%b %-d, %Y").to_string())
+            .unwrap_or_else(|_| day.to_owned());
+        self.query(json!({"kind":"setup","draft":draft,"saving":saving,"checked":checked}))
+    }
+    pub fn setup_command(&self, draft: &SetupDraft, key: &str) -> Option<SetupCommand> {
+        self.query(json!({"kind":"whole","draft":draft,"key":key}))
     }
 }
