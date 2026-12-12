@@ -18,14 +18,14 @@ fn page(messages: Vec<Value>, head: u64, newer: bool) -> Value {
 
 impl Chat {
     fn input(&mut self, input: Value) {
-        assert!(self.apply(input).is_some(), "{}", self.notice);
+        assert!(self.apply(input).is_some(), "{}", self.problem);
     }
     fn http(&mut self, path: &str) -> u64 {
         let i = self
             .effects
             .iter()
             .position(|e| matches!(e,Effect::Http{path:p,..} if p.contains(path)))
-            .unwrap_or_else(|| panic!("missing {path}: {:?} {}", self.effects, self.notice));
+            .unwrap_or_else(|| panic!("missing {path}: {:?} {}", self.effects, self.problem));
         let Effect::Http { id, .. } = self.effects.remove(i) else {
             unreachable!()
         };
@@ -65,7 +65,7 @@ fn connected_with(initial: Value) -> Chat {
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
     chat.frame("snapshot", initial);
-    assert_eq!(chat.active, Some(3), "{}", chat.notice);
+    assert_eq!(chat.active, Some(3), "{}", chat.problem);
     chat
 }
 

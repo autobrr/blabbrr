@@ -87,17 +87,17 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
         onError={() => setBroken(true)}
       />
     )
-  const { site, room } = previewOptions({ linkPreviews }, chat, preview.site)
+  const { site, room, undo } = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
     session.changePreferences({ neverPreview: withSite(before, preview.site) })
     toast(site.notice, {
-      action: { label: "Undo", onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
+      action: { label: undo, onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
     })
   }
   const hideHere = () => {
     session.choosePreviews(buffer, room.choice)
-    toast(room.notice, { action: { label: "Undo", onClick: () => session.choosePreviews(buffer, room.before) } })
+    toast(room.notice, { action: { label: undo, onClick: () => session.choosePreviews(buffer, room.before) } })
   }
   const actions: Actions = [
     [

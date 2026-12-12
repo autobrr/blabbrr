@@ -74,6 +74,7 @@ export function hiddenSite(preferences: Preferences, preview: LinkPreview) {
 
 export function previewOptions(preferences: Wanted, chat: Chat, site: string) {
   return {
+    undo: "Undo",
     site: { label: `Never preview ${site}`, notice: `Links to ${site} stay plain now` },
     room: {
       label: `Hide link previews in ${chat.name}`,

@@ -180,7 +180,7 @@ impl Window {
     }
     pub fn finish(&mut self, data: Value, tx: &mut Tx) {
         self.show(Screen::None, tx);
-        self.chat.notice = string(&data["note"]).to_owned();
+        self.notices.note(string(&data["note"]), tx);
     }
     pub fn store(&mut self, data: Value, _: &mut Tx) {
         self.form.data = data
@@ -222,7 +222,7 @@ impl Window {
                     if self.overlay.is_none()
                         && matches!(self.screen, Screen::None | Screen::Members(_)) =>
                 {
-                    self.chat.notice = reason
+                    self.chat.problem = reason
                 }
                 Err(reason) => self.form.error = reason,
             }

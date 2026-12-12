@@ -39,7 +39,7 @@ impl Window {
                         if s.form.section == Some(Section::Notifications) {
                             s.form.error = message;
                         } else {
-                            s.chat.notice = message;
+                            s.chat.problem = message;
                         }
                     }
                 });

@@ -385,7 +385,7 @@ export function drain() {
     rosterChanged, completed, running: active !== null && commands.has(active),
     effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
-    notice: problem ?? state.preferencesProblem ?? (state.notice !== previous?.notice ? state.notice : undefined),
+    problem: problem ?? (state.preferencesProblem !== previous?.preferencesProblem ? state.preferencesProblem : undefined),
     rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
@@ -399,7 +399,7 @@ export function drain() {
     target: landing, flash,
     view: state !== previous ? {
       auth: state.auth, active, link: state.link, synced: state.synced,
-      stage: stageContent(state), banner: stageBanner(state),
+      stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
       roster: active === null ? "" : rosterVersion(rosters, active),
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],

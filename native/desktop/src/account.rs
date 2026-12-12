@@ -42,7 +42,7 @@ impl Window {
             .and_then(|_| fs::rename(tmp, path))
             .is_err()
         {
-            self.chat.notice = "Couldn’t save settings".into()
+            self.chat.problem = "Couldn’t save settings".into()
         }
     }
     pub fn initialize(handle: rune::AppHandle<Self>) -> Self {

@@ -254,7 +254,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .max_h(9. * rem)
         .grow(1.)
         .min_w(0.);
-    let mut body = footer(s.composer_tools());
+    let mut body = footer(col());
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
         body = body.child(reply_bar(
             s,

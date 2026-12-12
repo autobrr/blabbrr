@@ -5,7 +5,7 @@ import { build } from "vite"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Monitor, Moon, Sun, Check, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
+import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
 const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
@@ -117,6 +117,7 @@ await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(theme
 
 const { memberIcons } = await import("../src/ui/members/icons.ts")
 const icons = {
+  SUCCESS: CircleCheck, ERROR: OctagonX,
   SYSTEM: Monitor, LIGHT: Sun, DARK: Moon, CHECK: Check, EYE: Eye, EYE_OFF: EyeOff,
   ...Object.fromEntries(Object.entries(commandSets).flatMap(([group, set]) =>
     Object.entries(set).map(([name, icon]) => [group.toUpperCase() + "_" + name.toUpperCase(), icon]),

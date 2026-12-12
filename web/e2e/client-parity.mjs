@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, openPage, openSettings } from "./browser.mjs"
+import { measureNotice } from "./notices.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
@@ -1263,6 +1264,8 @@ try {
       return { link: node.href, look: node.parentElement.dataset.look, width, height, image: image && [image.width, image.height], title: node.querySelector(".link-preview-title")?.textContent }
     }))
     if (look === "wide") {
+      const notices = []
+      previews.at(-1).notices = notices
       for (const [action, notice] of [
         ["Never preview example.com", "Links to example.com stay plain now"],
         ["Hide link previews in #help", "Link previews are off in #help"],
@@ -1271,7 +1274,9 @@ try {
         await page.getByRole("button", { name: "Options for the preview of example.com" }).last().click()
         await page.getByRole("menuitem", { name: action, exact: true }).click()
         await card.waitFor({ state: "hidden" })
-        await page.locator("[data-sonner-toast]", { hasText: notice }).getByRole("button", { name: "Undo" }).click()
+        const toast = page.locator("[data-sonner-toast]", { hasText: notice })
+        notices.push(await measureNotice(toast))
+        await toast.getByRole("button", { name: "Undo" }).click()
         await card.waitFor()
       }
     }

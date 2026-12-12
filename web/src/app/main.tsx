@@ -9,8 +9,8 @@ import { createAlerts } from "@/core/alerts"
 import { createSession } from "@/core/session"
 import { browserStreamPlatform, createApi, openStream, siteRoot } from "@/core/transport"
 import { followVisibleHeight, ServicesProvider } from "@/ui/kit"
-import { Toaster, TooltipProvider } from "@/ui/primitives"
-import { AppShell } from "@/ui/shell"
+import { TooltipProvider } from "@/ui/primitives"
+import { AppNotices, AppShell } from "@/ui/shell"
 import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
 
 import { browserPushPort, followNotifications, openTarget } from "./push"
@@ -59,7 +59,7 @@ createRoot(root).render(
         <ThemeProvider controller={theme}>
           <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
             <AppShell />
-            <Toaster position="top-center" />
+            <AppNotices />
           </TooltipProvider>
         </ThemeProvider>
       </ServicesProvider>

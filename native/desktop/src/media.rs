@@ -2,6 +2,7 @@ use super::*;
 use blabbrr_core::Picture;
 use rune::Pixels;
 
+#[derive(Clone)]
 pub enum Undo {
     Site(String),
     Room(u64, String),
@@ -9,7 +10,6 @@ pub enum Undo {
 
 #[derive(Default)]
 pub struct Media {
-    undo: Option<(String, Undo)>,
     photos: HashMap<Picture, Option<Pixels>>,
     inflight: usize,
     cards: HashMap<(u64, String), Value>,
@@ -37,10 +37,11 @@ impl Window {
         &mut self,
         change: impl Into<blabbrr_core::Call>,
         notice: String,
+        label: String,
         undo: Undo,
         tx: &mut Tx,
     ) {
-        self.media.undo = Some((notice, undo));
+        self.notices.preview(notice, label, undo, tx);
         self.apply_preview(change, tx);
     }
     fn apply_preview(&mut self, change: impl Into<blabbrr_core::Call>, tx: &mut Tx) {
@@ -50,31 +51,11 @@ impl Window {
         self.load_media();
         self.show(Screen::None, tx);
     }
-    pub fn preview_notice(&self) -> Option<El> {
-        let (notice, _) = self.media.undo.as_ref()?;
-        Some(
-            group()
-                .child(hint(notice).grow(1.))
-                .child(
-                    action("undo-preview", "Undo").on_press(|s: &mut Window, tx: &mut Tx| {
-                        if let Some((_, undo)) = s.media.undo.take() {
-                            match undo {
-                                Undo::Site(host) => {
-                                    s.apply_preview(s.chat.preview_site(&host, false), tx)
-                                }
-                                Undo::Room(room, before) => {
-                                    s.apply_preview(Call::Previews(room, before), tx)
-                                }
-                            }
-                        }
-                    }),
-                )
-                .child(
-                    action("dismiss-preview", "Dismiss").on_press(|s: &mut Window| {
-                        s.media.undo = None;
-                    }),
-                ),
-        )
+    pub(super) fn undo_preview(&mut self, undo: Undo, tx: &mut Tx) {
+        match undo {
+            Undo::Site(host) => self.apply_preview(self.chat.preview_site(&host, false), tx),
+            Undo::Room(room, before) => self.apply_preview(Call::Previews(room, before), tx),
+        }
     }
     fn fetch_photo(&mut self, key: Picture) {
         if self.media.photos.contains_key(&key) || self.media.inflight >= 3 {

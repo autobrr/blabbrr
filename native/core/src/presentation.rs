@@ -825,6 +825,7 @@ pub struct RoomMute {
 
 #[derive(Deserialize)]
 pub struct PreviewOptions {
+    pub undo: String,
     pub site: PreviewAction,
     pub room: PreviewAction,
 }

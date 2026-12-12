@@ -15,6 +15,7 @@ struct Palette {
     danger_ink: Color,
     card: Color,
     popover: Color,
+    popover_ink: Color,
     quiet: Color,
     border: Color,
     side: SidebarColors,
@@ -63,6 +64,9 @@ pub fn danger_ink() -> Color {
 }
 pub fn popover() -> Color {
     THEME.get().popover
+}
+pub fn popover_ink() -> Color {
+    THEME.get().popover_ink
 }
 pub fn panel() -> Color {
     THEME.get().card
@@ -174,6 +178,7 @@ pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core:
         quiet: readable("muted-foreground", 0.55, 0.68),
         card: color("card"),
         popover: color("popover"),
+        popover_ink: color("popover-foreground"),
         side: SidebarColors {
             bg: side,
             fg: ink,

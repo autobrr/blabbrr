@@ -32,7 +32,7 @@ impl Window {
                     self.ticket,
                     Call::Previews(id, menu.preview.choice.unwrap_or_default()),
                 );
-                self.chat.notice = menu.preview.notice;
+                self.notices.note(&menu.preview.notice, tx);
                 self.version += 1;
                 self.load_media();
             }
@@ -272,6 +272,7 @@ impl Window {
                     && let Some(options) = self.chat.preview_options(room, site)
                 {
                     let host = site.to_owned();
+                    let undo_label = options.undo.clone();
                     body = body
                         .child(action("hide-site", &options.site.label).on_press(
                             move |s: &mut Window, tx: &mut Tx| {
@@ -279,6 +280,7 @@ impl Window {
                                 s.change_preview(
                                     change,
                                     options.site.notice.clone(),
+                                    undo_label.clone(),
                                     media::Undo::Site(host.clone()),
                                     tx,
                                 )
@@ -294,7 +296,13 @@ impl Window {
                                     room,
                                     options.room.before.clone().unwrap_or_default(),
                                 );
-                                s.change_preview(change, options.room.notice.clone(), undo, tx)
+                                s.change_preview(
+                                    change,
+                                    options.room.notice.clone(),
+                                    options.undo.clone(),
+                                    undo,
+                                    tx,
+                                )
                             },
                         ));
                 }

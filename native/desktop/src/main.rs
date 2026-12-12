@@ -24,6 +24,7 @@ mod menus;
 mod message;
 mod moderation;
 mod networks;
+mod notices;
 mod palette;
 mod pending;
 mod rooms;
@@ -49,7 +50,7 @@ struct Window {
     session: u64,
     signing_out: Option<u64>,
     requesting_notifications: bool,
-    success: Option<chrome::Success>,
+    notices: notices::Notices,
     copied: HashMap<u64, f64>,
     draft: TextEdit,
     cycle: Value,
@@ -97,7 +98,7 @@ impl Window {
                             if self.form.section == Some(layout::Section::Account) {
                                 self.form.account.logout_error = reason;
                             } else {
-                                self.chat.notice = reason;
+                                self.chat.problem = reason;
                             }
                         }
                     }
@@ -118,7 +119,7 @@ impl Window {
                 return;
             }
             Event::Notice(reason) => {
-                self.chat.notice = reason;
+                self.chat.problem = reason;
                 return;
             }
             Event::Input(input) => input,
@@ -607,8 +608,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     } else if drawer {
         root = root.child(s.dialog(width, cx.window_size().1))
     }
-    if let Some(success) = &s.success {
-        root = root.child(success.view(width, s.rem()));
+    if let Some(region) = s.notices.view(width, s.rem()) {
+        root = root.child(region);
     }
     s.overlay_layer(root, width, cx.window_size().1)
 }
@@ -618,7 +619,7 @@ fn app() -> App<Window> {
         poll: Some(|s: &mut Window, now, tx| {
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
-            s.poll_success(now, tx) || preview || copied
+            s.poll_notices(now, tx) || preview || copied
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })

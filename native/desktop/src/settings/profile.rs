@@ -36,7 +36,7 @@ impl Window {
         match result {
             Ok(_) => {
                 let message = success.clone();
-                self.show_success(message, tx);
+                self.notices.success(message, tx);
                 self.form.account = AccountForm::default();
             }
             Err(reason) => {

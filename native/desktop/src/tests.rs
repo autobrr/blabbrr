@@ -28,7 +28,7 @@ fn wait_until(rt: &mut Runtime<Window>, condition: impl Fn(&Runtime<Window>) -> 
             rt.state.chat.lines.len(),
             rt.state.chat.loading,
             rt.state.chat.history.failed(),
-            rt.state.chat.notice,
+            rt.state.chat.problem,
             rt.state.form.error
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -479,10 +479,15 @@ fn inspect_conversations(rt: &mut Runtime<Window>, web: &Value) {
         });
         assert_eq!(rt.state.chat.active, active);
         assert!(!rt.state.chat.channel().unwrap().previews_shown);
-        if rt.find("dismiss").is_some() {
-            click(rt, "dismiss");
-        }
+        assert!(rt.find("toast-region").is_some());
     }
+    rt.pointer_move(2., 2.);
+    rt.frame(0.016);
+    rt.frame(4.1);
+    assert!(
+        rt.find("toast-region").is_none(),
+        "preview notices expire before opening the topic"
+    );
 }
 
 fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
@@ -2888,7 +2893,23 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         "unmute the network from its room"
     );
     wait_for(rt, |s| !s.chat.channel().unwrap().muted);
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    let help = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.name == "#help")
+        .unwrap()
+        .id;
+    click(rt, &format!("room-{help}"));
+    wait_for(rt, |s| s.chat.active == Some(help) && !s.chat.loading);
     previews(rt, &web["previews"]);
+    click(rt, &format!("room-{room}"));
+    wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    rt.set_viewport((1040., 760.), 1.);
+    rt.frame(0.016);
     click(rt, "settings");
     compare_dialog(rt, dialogs, "settings");
     click(rt, "section-Interface");
@@ -3379,7 +3400,9 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
             }
         }
         if web["look"] == "wide" {
-            for action in ["hide-site", "hide-here"] {
+            let notices = items(&web["notices"]);
+            assert_eq!(notices.len(), 2);
+            for (action, expected) in ["hide-site", "hide-here"].into_iter().zip(notices) {
                 let menu = format!("card-menu-{id}");
                 let (x, y) = rt.find(&menu).expect("preview menu");
                 rt.pointer_move(x, y);
@@ -3387,7 +3410,9 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
                 click(rt, &menu);
                 click(rt, action);
                 wait_until(rt, |rt| rt.find(&key).is_none());
+                compare_notice(rt, "preview", expected);
                 click(rt, "undo-preview");
+                assert!(rt.find("undo-preview").is_none());
                 wait_until(rt, |rt| rt.find(&image).is_some());
             }
         }
@@ -3901,5 +3926,86 @@ fn connection_warning() {
     wait_until(&mut rt, |rt| {
         rt.state.chat.link == Link::Live && rt.find("connection-status").is_none()
     });
+    assert_eq!(rt.state.draft.text, "still writing");
+}
+
+fn compare_notice(rt: &Runtime<Window>, kind: &str, web: &Value) {
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let card = format!("{kind}-toast");
+    let title = format!("{kind}-message");
+    let mut boxes = json!({&card: web["box"], &title: web["title"]});
+    if !web["action"].is_null() {
+        let button = find("undo-preview");
+        assert_eq!(button.label.as_deref(), web["action"]["label"].as_str());
+        assert!(button.focusable && !button.disabled && button.role == "button");
+        boxes["undo-preview"] = web["action"]["box"].clone();
+    }
+    compare_boxes(rt, &elements, &boxes, web["width"].as_f64().unwrap() as f32);
+    let toast = find(&card);
+    let text = find(&title);
+    assert_eq!(toast.role, "status");
+    assert_eq!(toast.label.as_deref(), web["message"].as_str());
+    assert_eq!(text.text, toast.label);
+    let font = text.text_style.as_ref().unwrap();
+    assert_eq!(font.size, web["size"].as_f64().unwrap() as f32);
+    assert_eq!(font.weight, web["weight"].as_f64().unwrap() as f32);
+    compare_ink(toast.fill, &web["fill"], &card);
+    compare_ink(text.text_color.unwrap(), &web["ink"], &title);
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs refuses to mute a conversation"]
+fn session_notice() {
+    let views: Vec<Value> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    rt.update(|s, _| s.draft.replace_text("still writing"));
+    rt.frame(0.016);
+    let composer = rt.find("compose-area").unwrap();
+    let fail = |rt: &mut Runtime<Window>| {
+        room_menu(rt, 3);
+        click(rt, "room-action-Mute");
+        wait_until(rt, |rt| rt.find("session-toast").is_some());
+    };
+    fail(&mut rt);
+    assert_eq!(rt.find("compose-area"), Some(composer));
+    for view in &views {
+        rt.set_viewport((view["width"].as_f64().unwrap() as f32, 800.), 1.);
+        rt.frame(0.016);
+        compare_notice(&rt, "session", view);
+    }
+    rt.frame(5.6);
+    let (x, y) = rt
+        .find("session-toast")
+        .expect("session warning lasts six seconds");
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.frame(2.);
+    assert!(rt.find("session-toast").is_some(), "hover pauses expiry");
+    rt.pointer_move(2., 2.);
+    rt.frame(0.016);
+    rt.frame(0.5);
+    assert!(rt.find("session-toast").is_none());
+    assert!(rt.state.chat.session_notice.is_none());
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    fail(&mut rt);
+    let (x, y) = rt.find("session-toast").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 50.);
+    rt.pointer_up(x, y - 50.);
+    rt.frame(0.016);
+    assert!(
+        rt.find("session-toast").is_none(),
+        "swipe up dismisses a repeated warning"
+    );
+    assert!(rt.state.chat.session_notice.is_none());
     assert_eq!(rt.state.draft.text, "still writing");
 }

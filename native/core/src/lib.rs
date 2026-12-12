@@ -254,6 +254,7 @@ pub struct View {
     pub synced: bool,
     pub stage: Stage,
     pub banner: Option<String>,
+    pub session_notice: Option<String>,
     pub active: Option<u64>,
     pub roster: String,
     pub jumps: TimelineJumps,
@@ -399,7 +400,7 @@ struct Update {
     effects: Vec<Effect>,
     notifications: Vec<Notification>,
     delay: Option<u64>,
-    notice: Option<String>,
+    problem: Option<String>,
     networks: Option<Vec<Network>>,
     channels: Option<Vec<Channel>>,
     preferences: Option<Value>,
@@ -522,7 +523,7 @@ pub struct Chat {
     pub controls: Vec<Control>,
     pub lines: Vec<Message>,
     pub rows: Vec<Row>,
-    pub notice: String,
+    pub problem: String,
     pub target: Option<u64>,
     pub flash: Option<u64>,
     row_version: u64,
@@ -629,15 +630,14 @@ impl Chat {
     pub fn discard(&mut self, tag: &str) {
         self.apply(json!({"op":"discard","tag":tag}));
     }
-    pub fn dismiss(&mut self) {
-        self.notice.clear();
+    pub fn dismiss_notice(&mut self) {
         self.apply(json!({"op":"dismiss"}));
     }
     pub fn apply(&mut self, event: Value) -> Option<Changes> {
         let update = match self.model.as_ref()?.dispatch(&event) {
             Ok(update) => update,
             Err(error) => {
-                self.notice = format!("Client error: {error}");
+                self.problem = format!("Client error: {error}");
                 return None;
             }
         };
@@ -679,8 +679,8 @@ impl Chat {
             self.rows = rows;
             self.row_version += 1;
         }
-        if let Some(notice) = update.notice {
-            self.notice = notice;
+        if let Some(problem) = update.problem {
+            self.problem = problem;
         }
         if self.flash != update.flash {
             self.flash = update.flash;

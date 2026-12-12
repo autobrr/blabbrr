@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { openPage } from "./browser.mjs"
+import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
 const messages = Array.from({ length: 84 }, (_, i) => ({
@@ -99,6 +100,9 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
+    case "/api/buffers/3/muted":
+      res.writeHead(503)
+      return res.end('{"error":"Unavailable"}')
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages, hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
     case "/api/buffers/3/read": return res.end(JSON.stringify({ buffer: 3, readUpTo: head, unread: 0, mentions: 0 }))
@@ -347,6 +351,27 @@ async function dropped(url) {
   }
 }
 
+async function sessionNotice(url) {
+  const { browser, page } = await openHistory(url, ".row .body")
+  try {
+    const field = page.locator(".composer textarea")
+    await field.fill("still writing")
+    const before = await field.boundingBox()
+    await page.locator(".room", { hasText: "maple" }).first().click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Mute maple", exact: true }).click()
+    const toast = page.locator("[data-sonner-toast]")
+    await toast.waitFor()
+    assert.deepEqual(await field.boundingBox(), before)
+    assert.equal(await field.inputValue(), "still writing")
+    const desktop = await measureNotice(toast)
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.locator(".panes").waitFor()
+    return [desktop, await measureNotice(toast)]
+  } finally {
+    await browser.close()
+  }
+}
+
 async function run(test, read, steps) {
   const port = server.address().port
   stageStream = steps && controlledStream(steps)
@@ -367,6 +392,7 @@ await once(server, "listening")
 try {
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
   await run("connection_warning", dropped, [snapshot, null, snapshot])
+  await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
   failure = failingHistory()
   await run("history_retries", retries)

@@ -120,7 +120,6 @@ impl Window {
         } else {
             tx.focus("composer", false);
         }
-        self.chat.dismiss();
     }
     pub fn reset_completion(&mut self) {
         self.cycle = Value::Null;
@@ -140,19 +139,6 @@ impl Window {
         self.draft.anchor = self.draft.focus;
         tx.focus("composer", false);
         true
-    }
-    pub fn composer_tools(&self) -> El {
-        let mut body = col();
-        if let Some(bar) = self.preview_notice() {
-            body = body.child(bar)
-        }
-        if !self.chat.notice.is_empty() {
-            body =
-                body.child(group().child(hint(&self.chat.notice).grow(1.)).child(
-                    action("dismiss", "Dismiss").on_press(|s: &mut Window| s.chat.dismiss()),
-                ))
-        }
-        body
     }
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
         if self.overlay.is_some() {

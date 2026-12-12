@@ -159,7 +159,7 @@ impl Window {
         if matches!(self.overlay, Some(Overlay::Confirm { .. })) {
             self.cancel_move(tx);
         }
-        self.chat.notice = string(&data["note"]).into();
+        self.notices.note(string(&data["note"]), tx);
         self.roster();
     }
 

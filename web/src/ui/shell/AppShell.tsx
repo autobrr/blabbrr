@@ -13,7 +13,7 @@ import { MembersList, MembersPanel, useMembers } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
 import { Panes, type Pane } from "../panes"
-import { Button, toast } from "../primitives"
+import { Button, toast, Toaster } from "../primitives"
 import { SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
@@ -37,7 +37,18 @@ type Panel =
 
 const noticeToast = "session-notice"
 
-const noticeMs = 6000
+export function AppNotices() {
+  return (
+    <Toaster
+      position="top-center"
+      duration={layout.toastMs}
+      toastOptions={{ actionButtonStyle: { minWidth: layout.toastActionMinWidth } }}
+      gap={layout.toastGap}
+      offset={layout.toastOffset}
+      mobileOffset={layout.toastMobileOffset}
+    />
+  )
+}
 
 export function AppShell() {
   const session = useSession()
@@ -141,7 +152,7 @@ function Chat() {
       return
     }
     const seen = () => session.dismissNotice()
-    toast(notice, { id: noticeToast, duration: noticeMs, onDismiss: seen, onAutoClose: seen })
+    toast(notice, { id: noticeToast, duration: layout.sessionNoticeMs, onDismiss: seen, onAutoClose: seen })
   }, [notice, session])
 
   const pick = useCallback(
