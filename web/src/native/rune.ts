@@ -63,6 +63,7 @@ import {
   targetMemory,
   trackerPicker,
   importedNetworks,
+  sojuLogin,
   sojuPicker,
   waiting,
   withoutSite,
@@ -405,7 +406,7 @@ type QueryInput =
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
-  | { kind: "soju"; networks: SojuNetwork[]; username: string; skipped: string[] }
+  | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean; checked: string }
@@ -463,7 +464,11 @@ function answer(request: QueryInput) {
     }
   }
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
-  if (request.kind === "soju") return sojuPicker(request.networks, request.username, new Set(request.skipped))
+  if (request.kind === "soju") {
+    return request.networks === null
+      ? sojuLogin(request.working)
+      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working)
+  }
   if (request.kind === "trackers") {
     const picker = trackerPicker(request.trackers, request.open, request.query)
     return { ...picker, choices: picker.choices.map(({ index }) => index) }

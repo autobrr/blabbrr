@@ -165,12 +165,45 @@ impl Chat {
     }
 }
 
-#[derive(Deserialize, Default)]
-pub struct SojuPicker {
-    pub rows: Vec<SojuRow>,
-    pub names: Vec<String>,
+#[derive(serde::Serialize)]
+pub struct SojuLogin {
+    pub address: String,
+    pub username: String,
+    pub password: String,
+    pub tls: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SojuPanel {
+    pub title: String,
+    pub back: String,
     pub hint: String,
     pub action: String,
+    pub disabled: bool,
+    #[serde(flatten)]
+    pub body: SojuBody,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SojuBody {
+    Login {
+        fields: Vec<SojuField>,
+        tls: bool,
+    },
+    Picker {
+        list: String,
+        rows: Vec<SojuRow>,
+        names: Vec<String>,
+        another: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SojuField {
+    Input(SetupInput),
+    Check { key: String, label: String },
 }
 
 #[derive(Deserialize)]
@@ -199,13 +232,14 @@ pub struct TrackerPicker {
 }
 
 impl Chat {
-    pub fn soju_picker(
+    pub fn soju_panel(
         &self,
         networks: &Value,
         username: &str,
         skipped: &std::collections::HashSet<String>,
-    ) -> SojuPicker {
-        self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped}))
+        working: bool,
+    ) -> Option<SojuPanel> {
+        self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped,"working":working}))
     }
     pub fn tracker_picker(&self, list: &[Value], open: bool, query: &str) -> TrackerPicker {
         self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))

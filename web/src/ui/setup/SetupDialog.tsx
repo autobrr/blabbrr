@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft, X } from "lucide-react"
-import { Fragment, useId, useState } from "react"
+import { Fragment, useState } from "react"
 
 import type { Preset } from "@/protocol"
 
-import { Panel, SecretInput, SheetForm, TextInput, useLookups, useSession } from "../kit"
+import { Panel, SheetForm, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 import { networkSetup, trackerPanel } from "@/core/presentation"
+import { SetupField } from "./SetupField"
 import { SojuImport } from "./SojuImport"
 import { TrackerPicker } from "./TrackerPicker"
 
@@ -89,7 +90,6 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   const session = useSession()
   const [draft, setDraft] = useState(() => networkSetup.initial(preset))
   const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string }>({ kind: "idle" })
-  const formId = useId()
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
@@ -101,14 +101,9 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   }
 
   function input(field: networkSetup.Input) {
-    const { key, label, required, placeholder, link, hint, parts } = field
-    const id = formId + "-" + key
-    const Component = field.secret ? SecretInput : TextInput
+    const { key, link, parts } = field
     return (
-      <div key={key} className="form-field">
-        <Label htmlFor={id}>{label}</Label>
-        <Component id={id} required={required} placeholder={placeholder} value={draft.fields[key] ?? field.fallback} onChange={(event) => write(key, event.target.value)} />
-        {hint !== undefined && <small>{hint}</small>}
+      <SetupField key={key} field={field} value={draft.fields[key] ?? field.fallback} onChange={(value) => write(key, value)}>
         {link !== undefined && (
           <small>
             Find it on{" "}
@@ -123,7 +118,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
             {parts}
           </Button>
         )}
-      </div>
+      </SetupField>
     )
   }
 

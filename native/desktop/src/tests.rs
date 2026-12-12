@@ -1147,6 +1147,125 @@ fn compare_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     compare_boxes(rt, &elements, &boxes, width);
 }
 
+fn replace_input(rt: &mut Runtime<Window>, key: &str, value: &str) {
+    edit_click(rt, key);
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.key(Key::Text(value.into()).into());
+    rt.frame(0.016);
+}
+
+fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
+    use blabbrr_core::{SojuBody, SojuField};
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} at {width}"))
+    };
+    assert_eq!(
+        find("panel-title").text.as_deref(),
+        expected["title"].as_str()
+    );
+    assert_eq!(find("soju-hint").text.as_deref(), expected["hint"].as_str());
+    let action = match rt.state.soju_panel().unwrap().body {
+        SojuBody::Login { fields, .. } => {
+            let mut i = 0;
+            for field in fields {
+                let SojuField::Input(input) = field else {
+                    continue;
+                };
+                let want = &expected["fields"][i];
+                assert_eq!(
+                    find(&format!("setup-label-{}", input.key)).text.as_deref(),
+                    want["label"].as_str()
+                );
+                assert_eq!(input.placeholder, want["placeholder"]);
+                assert_eq!(input.secret, want["secret"]);
+                assert_eq!(input.hint.as_deref(), want["hint"].as_str());
+                i += 1;
+            }
+            assert_eq!(i, items(&expected["fields"]).len());
+            "discover"
+        }
+        SojuBody::Picker { rows, list, .. } => {
+            assert_eq!(find("soju-list").label.as_deref(), Some(list.as_str()));
+            assert_eq!(rows.len(), items(&expected["rows"]).len());
+            for (row, want) in rows.iter().zip(items(&expected["rows"])) {
+                let name = &row.name;
+                let option = find(&format!("soju-{name}"));
+                assert_eq!(option.role, "checkbox");
+                assert_eq!(option.label.as_deref(), want["name"].as_str());
+                assert_eq!(row.checked, want["checked"]);
+                assert_eq!(
+                    find(&format!("host-{name}")).text.as_deref(),
+                    want["detail"][0].as_str()
+                );
+                if let Some(detail) = want["detail"][1].as_str() {
+                    assert_eq!(
+                        find(&format!("detail-{name}")).text.as_deref(),
+                        Some(detail)
+                    );
+                }
+            }
+            "import"
+        }
+    };
+    assert_eq!(find(action).label.as_deref(), expected["action"].as_str());
+    assert_eq!(find(action).disabled, expected["disabled"]);
+    compare_boxes(rt, &elements, &expected["boxes"], width);
+}
+
+fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    compare_soju(rt, &web["login"], width);
+    assert!(rt.state.form.on("tls"));
+    click(rt, "discover");
+    assert!(rt.state.form.busy.is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("address"))
+    );
+    click(rt, "tls");
+    let port = env::var("BLABBRR_SIM_PORT")
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    let address = format!("127.0.0.1:{port}");
+    replace_input(rt, "address", &address);
+    replace_input(rt, "username", "silt");
+    if let Some(error) = web["login"]["error"].as_str() {
+        replace_input(rt, "password", "wrong horse");
+        rt.key(Key::Enter.into());
+        wait_for(rt, |s| !s.form.error.is_empty());
+        assert_eq!(rt.state.form.error, error);
+        assert!(rt.find("soju-error").is_some());
+    }
+    replace_input(rt, "password", "correct horse");
+    assert!(!rt.state.form.fields["password"].is_revealed());
+    click(rt, "show-password");
+    assert!(rt.state.form.fields["password"].is_revealed());
+    click(rt, "discover");
+    settled(rt);
+    compare_soju(rt, &web["picker"], width);
+    click(rt, "soju-Harbor");
+    click(rt, "another-login");
+    assert_eq!(rt.state.form.get("address"), address);
+    assert_eq!(rt.state.form.get("username"), "silt");
+    assert!(!rt.state.form.on("tls"));
+    assert!(!rt.state.form.fields["password"].is_revealed());
+    assert!(!rt.state.form.get("password").is_empty());
+    assert!(rt.state.form.skipped.is_empty());
+}
+
 fn inspect_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     assert!(rt.find("field-auth.account").is_none());
     compare_setup(rt, &web["custom"], width);
@@ -1160,24 +1279,12 @@ fn inspect_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Setup);
     compare_setup(rt, &web["preset"], width);
-    let fill = |rt: &mut Runtime<Window>, key: &str, value: &str| {
-        edit_click(rt, key);
-        rt.key(KeyEvent {
-            key: Key::Command('a'),
-            mods: rune::Mods {
-                cmd: true,
-                ..Default::default()
-            },
-        });
-        rt.key(Key::Text(value.into()).into());
-        rt.frame(0.016);
-    };
-    fill(rt, "field-nick", "silt");
+    replace_input(rt, "field-nick", "silt");
     assert_eq!(rt.state.form.get("token-USERNAME"), "silt");
-    fill(rt, "token-USERNAME", "other");
-    fill(rt, "field-nick", "renamed");
+    replace_input(rt, "token-USERNAME", "other");
+    replace_input(rt, "field-nick", "renamed");
     assert_eq!(rt.state.form.get("token-USERNAME"), "other");
-    fill(rt, "token-IRCKEY", "example-key");
+    replace_input(rt, "token-IRCKEY", "example-key");
     assert!(rt.state.form.fields["token-IRCKEY"].is_secure());
     assert!(rt.find("address").is_none());
     edit_click(rt, "more");
@@ -1509,6 +1616,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                             inspect_picker(rt, &view[name]["picker"], width);
                             click(rt, "soju");
                             assert_eq!(rt.state.screen, Screen::Soju);
+                            inspect_soju(rt, &view[name]["picker"]["soju"], width);
                             click(rt, "back");
                             settled(rt);
                         }

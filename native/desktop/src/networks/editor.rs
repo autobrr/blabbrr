@@ -52,10 +52,10 @@ impl Window {
     }
 
     fn submit_network(&mut self, tx: &mut Tx) {
-        if self.screen == Screen::Setup {
-            self.create(tx);
-        } else {
-            self.save_network(tx);
+        match self.screen {
+            Screen::Setup => self.create(tx),
+            Screen::Soju => self.submit_soju(tx),
+            _ => self.save_network(tx),
         }
     }
 
@@ -140,7 +140,12 @@ impl Window {
         if !self.form.error.is_empty() {
             footer = footer.child(feedback(&format!("{prefix}-error"), &self.form.error, rem));
         }
-        let save = save.disabled(self.form.busy.is_some()).press_on_return();
+        let save = if self.form.busy.is_some() {
+            save.disabled(true)
+        } else {
+            save
+        }
+        .press_on_return();
         footer = footer.child(if small {
             save.w_full()
         } else {
@@ -153,7 +158,7 @@ impl Window {
             .shrink()
             .scroll(ScrollSpec::default())
             .child(fields);
-        if small || self.screen != Screen::Setup {
+        if small || matches!(self.screen, Screen::Network(_)) {
             body = body.grow(1.);
         }
         drawer.child(body).child(footer)
@@ -220,9 +225,8 @@ impl Window {
         )
     }
 
-    pub(super) fn network_check(&self, key: &str, label: &str, on: bool) -> El {
+    pub(super) fn check_mark(&self, on: bool) -> El {
         let rem = self.rem();
-
         let mut check = row()
             .size(rem, rem)
             .center()
@@ -232,6 +236,11 @@ impl Window {
         if on {
             check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
         }
+        check
+    }
+
+    pub(super) fn network_check(&self, key: &str, label: &str, on: bool) -> El {
+        let rem = self.rem();
         group()
             .key(key.to_owned())
             .gap(0.6 * rem)
@@ -240,7 +249,7 @@ impl Window {
             .label(label)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .child(check)
+            .child(self.check_mark(on))
             .child(
                 body_text(label, 0.875 * rem, 500., foreground())
                     .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))

@@ -14,6 +14,81 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureSoju(panel) {
+  const capture = () => panel.evaluate((node) => {
+    const boxes = {}
+    const box = (key, el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+      return el.textContent
+    }
+    const read = (selector) => node.querySelector(selector)
+    const login = !read(".soju-list")
+    const submit = read("button[type=submit]")
+    const action = box(login ? "discover" : "import", submit)
+    box("panel-frame", node)
+    box("soju-header", read(".sheet-head"))
+    box("back", read(".sheet-head button:first-child"))
+    box("close", read(".sheet-head button:last-child"))
+    box("drawer", read(".sheet-body"))
+    box("soju-footer", read(".sheet-foot"))
+    const title = box("panel-title", read(".sheet-title"))
+    const hint = box("soju-hint", read(".setup-hint"))
+    const fields = Array.from(node.querySelectorAll(".form-field"), (field, index) => {
+      const key = ["address", "username", "password"][index]
+      const input = field.querySelector("input")
+      box(key, input)
+      const label = box("setup-label-" + key, field.querySelector("label"))
+      return { label, placeholder: input.placeholder, secret: input.hasAttribute("data-masked"), hint: field.querySelector("small")?.textContent }
+    })
+    if (login) {
+      box("show-password", read(".form-field button"))
+      box("tls", read(".form-check"))
+    } else {
+      box("soju-list", read(".soju-list"))
+      box("another-login", read(".soju-list + button"))
+    }
+    const rows = Array.from(node.querySelectorAll(".soju-network"), (row) => {
+      const name = row.querySelector(".soju-name").textContent
+      box("soju-" + name, row)
+      box("check-" + name, row.querySelector("button"))
+      return { name, checked: row.querySelector("button").getAttribute("aria-checked") === "true", detail: Array.from(row.querySelectorAll(".soju-detail"), (el) => el.textContent) }
+    })
+    return { boxes, title, hint, fields, rows, action, disabled: submit.disabled }
+  })
+  const server = panel.getByLabel("Server", { exact: true })
+  await server.waitFor()
+  const login = await capture()
+  const discover = panel.getByRole("button", { name: "Find networks" })
+  await discover.click()
+  assert(await server.evaluate((node) => node === document.activeElement))
+  const port = process.env.BLABBRR_SIM_PORT
+  assert.match(port, /^\d+$/)
+  await server.fill("127.0.0.1:" + port)
+  await panel.getByText("Use an encrypted connection (TLS)").click()
+  await panel.getByLabel("Username", { exact: true }).fill("silt")
+  const password = panel.getByLabel("Password", { exact: true })
+  if (page.viewportSize().width === 1280) {
+    await password.fill("wrong horse")
+    await password.press("Enter")
+    const error = panel.locator(".form-error[data-shown]")
+    await error.waitFor({ timeout: 8000 })
+    login.error = await error.textContent()
+    assert.equal(login.error, "soju did not accept that username and password")
+  }
+  await password.fill("correct horse")
+  await panel.getByRole("button", { name: "Show", exact: true }).click()
+  assert.equal(await password.getAttribute("data-masked"), null)
+  await discover.click()
+  await panel.getByRole("list", { name: "Networks in soju" }).waitFor({ timeout: 4000 })
+  const picker = await capture()
+  await panel.getByRole("button", { name: "Use another soju login" }).click()
+  assert.equal(await server.inputValue(), "127.0.0.1:" + port)
+  assert.equal(await password.getAttribute("data-masked"), "")
+  assert.equal(await panel.getByRole("checkbox").isChecked(), false)
+  return { login, picker }
+}
+
 async function measurePicker(panel) {
   const input = panel.getByRole("combobox")
   await input.waitFor()
@@ -96,7 +171,11 @@ async function measurePicker(panel) {
   assert.deepEqual(await panel.locator(".invite-preview code").allTextContents(), previews)
   await panel.getByRole("button", { name: "Back to the tracker list" }).click()
   await input.waitFor()
-  return { ...closed, overlay, count, empty, custom, more, preset, previews, command }
+  await panel.getByRole("button", { name: /^Import from soju/ }).click()
+  const soju = await measureSoju(panel)
+  await panel.getByRole("button", { name: "Back to the tracker list" }).click()
+  await input.waitFor()
+  return { ...closed, overlay, count, empty, custom, more, preset, previews, command, soju }
 }
 
 async function measureSetup(panel) {

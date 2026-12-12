@@ -4,6 +4,7 @@ mod picker;
 mod removal;
 pub(super) use removal::Removal;
 mod setup;
+mod soju;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::Overlay;
 use rune_kit_core::{
@@ -447,73 +448,6 @@ impl Window {
                         .fill(edge())
                         .pin(Some(0.), None, Some(0.), Some(0.)),
                 ),
-        )
-    }
-
-    fn soju_login(&self) -> Value {
-        let f = &self.form;
-        json!({"address":f.get("address").trim(),"tls":f.on("tls"),"username":f.get("username").trim(),"password":f.get("password")})
-    }
-    pub(super) fn soju_view(&self) -> El {
-        let f = &self.form;
-        let busy = f.busy.is_some();
-        let mut body = stack().child(nav("back", "Back", Screen::Add));
-        if !f.data["networks"].is_array() {
-            return body
-                .child(hint("blabbrr signs in to each network through soju, so the channels and the history stay in soju."))
-                .child(f.field("address", "Server", false))
-                .child(hint("The address and port that soju listens on."))
-                .child(f.toggle("tls", "Use an encrypted connection (TLS)"))
-                .child(f.field("username", "Username", false))
-                .child(hint("Your soju username alone, without a network after it."))
-                .child(f.field("password", "Password", true))
-                .child(action("discover", if busy { "Asking soju" } else { "Find networks" })
-                    .disabled(busy || ["address", "username", "password"].iter().any(|key| f.get(key).is_empty()))
-                    .on_press(|s: &mut Window| s.fetch(Call::Soju(s.soju_login()), Self::store)));
-        }
-        let picker = self
-            .chat
-            .soju_picker(&f.data["networks"], f.get("username"), &f.skipped);
-        body = body.child(hint(picker.hint));
-        for network in picker.rows {
-            let name = network.name;
-            let mark = if network.checked { "✓" } else { "○" };
-            body = body.child(
-                group()
-                    .child(
-                        action(&format!("soju-{name}"), &format!("{mark}  {name}"))
-                            .disabled(busy || network.added)
-                            .on_press(move |s: &mut Window| {
-                                if !s.form.skipped.remove(&name) {
-                                    s.form.skipped.insert(name.clone());
-                                }
-                            }),
-                    )
-                    .child(hint(network.host)),
-            );
-            if !network.detail.is_empty() {
-                body = body.child(hint(network.detail));
-            }
-        }
-        body.child(
-            action("another-login", "Use another soju login")
-                .disabled(busy)
-                .on_press(|s: &mut Window, tx: &mut Tx| {
-                    s.form.data = Value::Null;
-                    s.form.error.clear();
-                    s.form.skipped.clear();
-                    tx.focus("address", false);
-                }),
-        )
-        .child(
-            action("import", if busy { "Importing" } else { &picker.action })
-                .disabled(busy || picker.names.is_empty())
-                .on_press(move |s: &mut Window| {
-                    s.fetch(
-                        Call::Import(s.soju_login(), picker.names.clone()),
-                        Self::finish,
-                    )
-                }),
         )
     }
 }

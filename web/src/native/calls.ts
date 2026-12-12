@@ -1,5 +1,5 @@
 import type { networkEditor, networkSetup } from "@/core/presentation"
-import type { Api } from "@/core/transport"
+import type { Api, SojuLogin } from "@/core/transport"
 
 export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
@@ -12,6 +12,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [string | undefined] ? "String"
   : [T] extends [readonly number[]] ? "Vec<u64>"
   : [T] extends [readonly string[]] ? "Vec<String>"
+  : [T] extends [SojuLogin] ? "SojuLogin"
   : [T] extends [networkSetup.Draft] ? "SetupDraft"
   : [T] extends [networkEditor.Draft] ? "NetworkDraft"
   : "Value"
@@ -40,7 +41,7 @@ export const calls = {
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],
   removeNetwork: ["Remove", "u64"],
-  sojuNetworks: ["Soju", "Value"],
-  importSoju: ["Import", "Value", "Vec<String>"],
+  sojuNetworks: ["Soju", "SojuLogin"],
+  importSoju: ["Import", "SojuLogin", "Vec<String>"],
   changePreferences: ["Preferences", "Value"],
 } satisfies { [K in DialogMethod]: [string, ...Args<Parameters<DialogApi[K]>>] }

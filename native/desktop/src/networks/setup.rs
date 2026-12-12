@@ -158,7 +158,7 @@ impl Window {
     fn setup_control(&self, field: SetupControl, small: bool) -> El {
         let rem = self.rem();
         match field {
-            SetupControl::Input(field) => self.setup_input(field, small),
+            SetupControl::Input(field) => self.setup_input(field, small, false),
             SetupControl::Check { key, label } => {
                 let on = self
                     .form
@@ -192,7 +192,7 @@ impl Window {
                 }
                 group_box = group_box.child(command_preview(&key, preview, rem));
                 for input in inputs {
-                    group_box = group_box.child(self.setup_input(input, small));
+                    group_box = group_box.child(self.setup_input(input, small, false));
                 }
                 group_box.child(
                     group().child(
@@ -205,7 +205,7 @@ impl Window {
         }
     }
 
-    fn setup_input(&self, field: SetupInput, small: bool) -> El {
+    pub(super) fn setup_input(&self, field: SetupInput, small: bool, disabled: bool) -> El {
         let rem = self.rem();
         let key = field.key.clone();
         let target = key.clone();
@@ -225,7 +225,7 @@ impl Window {
                 &field.label,
                 &field.placeholder,
                 field.secret,
-                false,
+                disabled,
                 small,
             ));
         if let Some(hint) = &field.hint {

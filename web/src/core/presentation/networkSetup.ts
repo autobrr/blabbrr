@@ -87,7 +87,7 @@ export function title(preset: Preset) {
   return preset.address === "" ? "Add another network" : `Connect to ${preset.name}`
 }
 
-function input(key: string, label: string, required: boolean, secret = false, placeholder = ""): Input {
+export function input<K extends string>(key: K, label: string, required: boolean, secret = false, placeholder = ""): Input & { key: K } {
   return { kind: "input", key, label, required, secret, placeholder, fallback: "" }
 }
 

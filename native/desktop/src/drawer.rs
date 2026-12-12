@@ -32,7 +32,6 @@ impl Screen {
             Self::Settings => "Settings",
             Self::Themes => layout::THEME_TITLE,
             Self::Add | Self::Setup => "Add a network",
-            Self::Soju => "Import from soju",
             Self::Network(_) => "Network settings",
             Self::Room(_) => "Conversation",
             Self::Topic(_) => "Topic",
@@ -42,7 +41,7 @@ impl Screen {
             Self::Message(_) => "Message",
             Self::Preview(_) => "Link preview",
             Self::Leave(_) => "Leave conversation?",
-            Self::Remove(_) | Self::None => "",
+            Self::Soju | Self::Remove(_) | Self::None => "",
         }
     }
 }
@@ -314,10 +313,7 @@ impl Window {
             Screen::Add => self.fetch(Call::Presets, Self::load_trackers),
             Screen::Remove(_) => tx.focus("cancel", false),
             Screen::Network(id) => self.fetch(Call::Network(id), Self::load_network),
-            Screen::Soju => {
-                self.form.set("tls", "yes");
-                tx.focus("address", false);
-            }
+            Screen::Soju => self.open_soju(tx),
             _ => {}
         }
     }
@@ -427,9 +423,13 @@ impl Window {
             };
             return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
         }
-        if self.screen == Screen::Setup {
+        if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
-            return backdrop.child(self.setup_drawer(drawer, small));
+            return backdrop.child(if self.screen == Screen::Soju {
+                self.soju_drawer(drawer, small)
+            } else {
+                self.setup_drawer(drawer, small)
+            });
         }
         drawer = drawer.h(h);
         if let Screen::Network(id) = self.screen {
@@ -458,10 +458,7 @@ impl Window {
                     .child(chrome::close()),
             )
             .child(el().w_full().h(1.).fill(edge()));
-        let body = match self.screen {
-            Screen::Soju => self.soju_view(),
-            _ => self.room_view(),
-        };
+        let body = self.room_view();
         if self.overlay.is_none() && !self.form.error.is_empty() {
             drawer = drawer.child(hint(&self.form.error).padding(12.))
         }
