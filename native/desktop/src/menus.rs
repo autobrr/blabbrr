@@ -188,17 +188,22 @@ impl Window {
         let mut kit =
             Kit::neutral(scheme(selected(&self.settings)) == "dark").with_text_scale(rem / 14.);
         kit.ty.ui_compact = TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem);
+        kit.radius.md = radius_md(rem);
+        kit.radius.sm = radius_sm(rem);
         kit.metrics.popup_row = Some(PopupRowMetrics {
             height: 2.25 * rem,
             ..PopupRowMetrics::kit(&kit)
         });
         kit.c.text_base = popover_ink();
-        kit.c.icon_base = dim();
+        kit.c.icon_base = popover_ink();
+        kit.c.border_muted = edge();
         kit.c.danger.fg = danger();
-        kit.c.hover = hover();
+        kit.c.hover = selection();
         let mut layer = Vec::new();
+        let inset = 0.25 * rem;
         menu.min_width(10. * rem)
-            .padding(0.25 * rem + 1.)
+            .padding(inset + 1.)
+            .separator_spacing(inset, inset)
             .build_overlay(&kit, &mut layer);
         root.children(layer)
     }

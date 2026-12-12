@@ -168,7 +168,7 @@ const bothNetworks = {
 }
 
 async function readNetwork(url) {
-  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
     const row = (name) => page.locator(".sidebar .network-row", { hasText: name })
     const entries = page.getByRole("menuitem")
@@ -181,7 +181,28 @@ async function readNetwork(url) {
       await page.getByRole("menuitem", { name: label, exact: true }).click()
       await entries.first().waitFor({ state: "detached" })
     }
+    await page.evaluate(() => document.fonts.ready)
     const before = await menu("South")
+    await entries.first().hover()
+    const style = await entries.first().evaluate((item) => {
+      const menu = item.closest('[role="menu"]')
+      const probe = document.body.appendChild(document.createElement("span"))
+      const lab = (color) => {
+        probe.style.color = "oklab(from " + color + " l a b / alpha)"
+        const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+        return [l, a, b, alpha]
+      }
+      const style = {
+        height: menu.getBoundingClientRect().height,
+        radius: parseFloat(getComputedStyle(menu).borderRadius),
+        rowRadius: parseFloat(getComputedStyle(item).borderRadius),
+        divider: lab(getComputedStyle(menu.querySelector('[role="separator"]')).backgroundColor),
+        icon: lab(getComputedStyle(item.nextElementSibling.querySelector("svg")).color),
+        highlight: lab(getComputedStyle(item).backgroundColor),
+      }
+      probe.remove()
+      return style
+    })
     await choose("Mark all as read")
     const after = await menu("South")
     assert.deepEqual(after, before.filter((text) => text !== "Mark all as read"))
@@ -198,7 +219,7 @@ async function readNetwork(url) {
     await advance(url)
     await row("South").waitFor({ state: "detached" })
     await entries.first().waitFor({ state: "detached" })
-    return { before, after, folded }
+    return { before, after, folded, style }
   } finally {
     await browser.close()
   }
@@ -301,7 +322,7 @@ const server = createServer((req, res) => {
   }
 })
 
-function openHistory(url, ready) {
+function openHistory(url, ready, theme = "meridian") {
   return openPage(undefined, { reducedMotion: "reduce" }, {
     url, signedIn: false, ready,
     prepare: async (context) => {
@@ -312,7 +333,7 @@ function openHistory(url, ready) {
         const asset = request.pathname === "/" ? "/index.html" : request.pathname
         return route.fulfill({ path: fileURLToPath(new URL("../dist" + asset, import.meta.url)) })
       })
-      await context.addInitScript(() => localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })))
+      await context.addInitScript((theme) => localStorage.setItem("snug.theme", JSON.stringify({ theme, mode: "dark", variations: {} })), theme)
     },
   })
 }

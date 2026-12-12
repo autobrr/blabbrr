@@ -4382,12 +4382,67 @@ fn paging_in_the_quoted_message_keeps_the_next_line_still() {
     );
 }
 
+fn compare_network_menu_style(rt: &mut Runtime<Window>, style: &Value) {
+    let (x, y) = rt.find("network-action-Collapse").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let node = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let menu = node("manage-2-menu");
+    let row = node("network-action-Collapse");
+    let read = node("network-action-Read");
+    let icon = elements
+        .iter()
+        .find(|e| e.path.starts_with(&read.path) && e.key.as_deref() == Some("icon"))
+        .unwrap();
+    for (key, value) in [
+        ("height", menu.rect[3]),
+        ("radius", menu.radius),
+        ("rowRadius", row.radius),
+    ] {
+        let expected = style[key].as_f64().unwrap() as f32;
+        assert!(
+            (value - expected).abs() < 0.1,
+            "menu {key}: Rune {value}, web {expected}"
+        );
+    }
+    let divider = elements
+        .iter()
+        .find(|e| {
+            e.path.starts_with(&menu.path) && e.key.as_deref().is_some_and(|k| k.starts_with("sep"))
+        })
+        .unwrap();
+    compare_ink(divider.fill, &style["divider"], "menu divider");
+    compare_ink(icon.text_color.unwrap(), &style["icon"], "menu icon");
+    let expected = Color::from_oklab(serde_json::from_value(style["highlight"].clone()).unwrap())
+        .premul_srgb(1.);
+    assert!(
+        rt.instances().iter().any(
+            |p| p.rect.iter().zip(row.rect).all(|(a, b)| (a - b).abs() < 1.)
+                && p.fill
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() < 0.002)
+        ),
+        "menu highlight {expected:?}"
+    );
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies two networks and captures their menus"]
 fn sidebar_read_network() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
     wait_until(&mut rt, |rt| rt.find("network-2").is_some());
+    rt.state.settings["theme"] = json!("darcula");
+    rt.state.version += 1;
     let open = |rt: &mut Runtime<Window>| {
         rt.settle_all();
         rt.frame(0.016);
@@ -4410,6 +4465,7 @@ fn sidebar_read_network() {
         json!(labels)
     };
     assert_eq!(open(&mut rt), web["before"]);
+    compare_network_menu_style(&mut rt, &web["style"]);
     click(&mut rt, "network-action-Read");
     assert_eq!(rt.state.chat.active, Some(3));
     assert_eq!(rt.state.chat.sidebar.section(1).unwrap().unread, vec![4]);
