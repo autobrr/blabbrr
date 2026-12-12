@@ -108,7 +108,13 @@ impl Window {
                             .color(dim())
                             .group_color(foreground()),
                     )
-                    .child(body(text).min_w(0.).grow(1.).group_color(foreground()))
+                    .child(
+                        body(text)
+                            .selectable(true)
+                            .min_w(0.)
+                            .grow(1.)
+                            .group_color(foreground()),
+                    )
                     .on_press(move |s: &mut Window| {
                         if !s.expanded.remove(&id) {
                             s.expanded.insert(id);

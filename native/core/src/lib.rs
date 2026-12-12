@@ -481,6 +481,7 @@ pub struct Changes {
     pub preferences: bool,
 }
 
+#[derive(Clone)]
 struct Model(Context);
 impl Model {
     fn new() -> Result<Self, String> {

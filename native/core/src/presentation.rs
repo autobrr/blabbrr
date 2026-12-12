@@ -23,10 +23,25 @@ impl Chat {
     }
 
     fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
-        let Some(model) = &self.model else {
-            return T::default();
-        };
-        let output = model.0.with(|ctx| {
+        self.model
+            .as_ref()
+            .map(|model| model.query(request))
+            .unwrap_or_default()
+    }
+
+    pub fn transcript_copy(&self) -> impl Fn(&[(&str, &str)]) -> Option<String> + use<> {
+        let model = self.model.clone();
+        move |parts| {
+            model
+                .as_ref()?
+                .query(json!({"kind":"copySelection","parts":parts}))
+        }
+    }
+}
+
+impl Model {
+    fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
+        let output = self.0.with(|ctx| {
             let module: Object = ctx
                 .globals()
                 .get("Blabbrr")
@@ -47,6 +62,9 @@ impl Chat {
             }
         }
     }
+}
+
+impl Chat {
     pub fn append_mention(&self, text: &str, nick: &str) -> Option<String> {
         self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
     }

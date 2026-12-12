@@ -111,12 +111,25 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
         + s.chat.pending.len()
         + usize::from(history.before.is_some())
         + usize::from(history.after.is_some());
+    let copy = s.chat.transcript_copy();
     let rows = col()
         .key("messages")
         .w_full()
         .pt(12.)
         .pb(10.)
         .selection_group(true)
+        .selection_copy(move |selection| {
+            let parts: Vec<_> = selection
+                .texts()
+                .iter()
+                .filter(|part| part.is_selected())
+                .map(|part| (part.key().unwrap_or_default(), part.text()))
+                .collect();
+            if parts.len() < 2 {
+                return None;
+            }
+            copy(&parts)
+        })
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             count,

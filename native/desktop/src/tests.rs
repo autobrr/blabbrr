@@ -210,7 +210,12 @@ fn chat_with_the_demo() {
     });
     rt.frame(0.016);
     let write = rt.take_copy_request().expect("copy the transcript");
-    assert_eq!(write.content().text(), copied);
+    let transcript = write.content().text();
+    assert!(transcript.lines().count() >= 3, "{transcript:?}");
+    assert!(
+        transcript.contains(middle.text.as_deref().unwrap()),
+        "{transcript:?}"
+    );
 
     let first = rt.state.chat.lines.first().unwrap().id;
     for _ in 0..8 {
@@ -5644,5 +5649,58 @@ fn reply_keys() {
         rt.key(Key::Tab.into());
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, *expected);
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies selected chat lines"]
+fn copy_selection() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1440., 900.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    for case in items(&web) {
+        let width = case["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 900.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        for (name, start, last, end, backwards) in [
+            ("selection", 0, "text-84", 7, false),
+            ("partial", 2, "text-84", 4, true),
+            ("single", 2, "text-79", 4, false),
+        ] {
+            let elements = rt.elements();
+            let point = |key: &str, offset| {
+                let [left, top, width, height] = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect;
+                let y = top + height / 2.;
+                let x = (1..width as usize)
+                    .map(|delta| left + delta as f32)
+                    .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
+                    .unwrap();
+                (x, y)
+            };
+            let from = point("text-79", start);
+            let to = point(last, end);
+            let (down, up) = if backwards { (to, from) } else { (from, to) };
+            rt.pointer_down(down.0, down.1);
+            rt.pointer_move(up.0, up.1);
+            rt.pointer_up(up.0, up.1);
+            rt.frame(0.016);
+            assert_eq!(rt.selection().unwrap().backward(), backwards);
+            rt.key(KeyEvent {
+                key: Key::Command('c'),
+                mods: rune::Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.016);
+            let write = rt.take_copy_request().unwrap();
+            assert_eq!(write.content().text(), case[name], "{name} at {width}");
+        }
     }
 }

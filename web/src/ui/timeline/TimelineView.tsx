@@ -12,6 +12,7 @@ import { ChunkView } from "./ChunkView"
 import { currentSpeed, edgeMargin, scrollSpeed, stillSpeed, type Speed } from "./edge"
 import { scrollMemory, type Anchor } from "./memory"
 import { PendingRow } from "./PendingRow"
+import { copySelection } from "./selection"
 
 type Props = {
   readonly buffer: Buffer
@@ -217,7 +218,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   return (
     <div className="timeline">
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
-        <div ref={content} className="content" data-settling={settling ? "" : undefined}>
+        <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
             {chunks.map((chunk, index) => (

@@ -95,6 +95,7 @@ import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
 import { createTranscript } from "./rows"
+import { copySelection } from "./selection"
 import { sidebar } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
@@ -411,6 +412,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
   | { kind: "composer"; text: string; replying: boolean }
   | { kind: "initialNetwork"; settings: NetworkSettings }
@@ -449,6 +451,7 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "copySelection") return copySelection(request.parts)
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
   if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
   if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)

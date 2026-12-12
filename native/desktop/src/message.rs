@@ -114,6 +114,17 @@ pub(super) fn context(nick: &str, snippet: &str, rem: f32, addressed: bool) -> E
         .gap(0.35 * rem)
         .child(rule)
         .child(rune::icon(&chrome::ARROW, 13.).color(blue()).shrink_by(0.))
-        .child(caption(nick, 700.).shrink_by(0.))
-        .child(caption(snippet, 400.).shrink().truncate())
+        .child(
+            caption(nick, 700.)
+                .key("reply-nick")
+                .selectable(true)
+                .shrink_by(0.),
+        )
+        .child(
+            caption(snippet, 400.)
+                .key("reply-snippet")
+                .selectable(true)
+                .shrink()
+                .truncate(),
+        )
 }

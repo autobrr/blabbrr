@@ -484,6 +484,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             author = author.child(
                 label(format!("via {via}"), 0.75 * rem, 500., dim())
                     .key(format!("via-{id}"))
+                    .selectable(true)
                     .ml(0.4 * rem)
                     .pt(3.)
                     .truncate(),
@@ -496,7 +497,9 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .min_w(0.);
     let mut entry = layout
         .render(
-            timestamp(m.ts, rem).key(format!("message-time-{id}")),
+            timestamp(m.ts, rem)
+                .key(format!("message-time-{id}"))
+                .selectable(item.lead),
             author,
             body,
         )

@@ -66,6 +66,7 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     let author = row().min_w(0.).child(
         label(&p.nick, size, 700., foreground())
             .key(format!("pending-nick-{tag}"))
+            .selectable(true)
             .truncate(),
     );
     let mut body = col().key(format!("pending-body-{tag}")).min_w(0.);
@@ -102,6 +103,7 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
         400.,
         dim(),
     );
+    let time = time.key(format!("pending-time-{tag}")).selectable(true);
     let mut row = layout.render(time, author, body);
     if matches!(p.delivery, Delivery::Failed { .. }) {
         row = row.child(

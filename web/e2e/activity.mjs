@@ -344,6 +344,53 @@ async function draftCommands(url) {
   }
 }
 
+async function copySelection(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const results = []
+    for (const width of [1440, 1140]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate(() => document.fonts.ready)
+      const copy = async (mode) => {
+        const expected = await page.evaluate((mode) => {
+          const backward = mode === "partial"
+          const single = mode === "single"
+          const row = (id) => document.querySelector(`[data-row="m${id}"]`)
+          const start = row(79).querySelector(".text").firstChild
+          const end = single ? start : row(84).querySelector(".text").lastChild
+          const from = mode === "selection" ? 0 : 2
+          const to = mode === "selection" ? end.length : 4
+          const sel = window.getSelection()
+          if (backward) sel.setBaseAndExtent(end, to, start, from)
+          else sel.setBaseAndExtent(start, from, end, to)
+          document.addEventListener("copy", (event) => {
+            document.body.dataset.copied = event.defaultPrevented ? event.clipboardData.getData("text/plain") : sel.toString()
+            event.preventDefault()
+          }, { once: true })
+          if (single) return "ne"
+          const time = row(80).querySelector("time").innerText
+          return [
+            start.textContent.slice(from), time + "\t@pine via bridge\t🦀 海 hello", "Line 81",
+            time + "\t+oak waves", time + "\telm\tmaple Line 7\tLine 83", end.textContent.slice(0, to),
+          ].join("\n")
+        }, mode)
+        await page.keyboard.press("ControlOrMeta+c")
+        const copied = await page.evaluate(() => {
+          const value = document.body.dataset.copied
+          delete document.body.dataset.copied
+          return value
+        })
+        assert.equal(copied, expected)
+        return copied
+      }
+      results.push({ width, selection: await copy("selection"), partial: await copy("partial"), single: await copy("single") })
+    }
+    return results
+  } finally {
+    await browser.close()
+  }
+}
+
 async function replyKeys(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -1220,6 +1267,12 @@ try {
   await run("draft_commands", draftCommands, [north])
   delayed = undefined
   roster = Array.from({ length: 16 }, (_, i) => ({ nick: "guest" + i }))
+  const excerpt = messages.map((m) => m.id < 79 ? m : { ...m, nick: "elm" })
+  Object.assign(excerpt[79], { nick: "pine", role: "op", via: "bridge", text: "🦀 海 hello" })
+  Object.assign(excerpt[80], { nick: "pine", role: "op", via: "bridge" })
+  Object.assign(excerpt[81], { nick: "oak", role: "voice", kind: "action", text: "waves" })
+  excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
+  await run("copy_selection", copySelection, [channel], excerpt)
   await run("reply_keys", replyKeys, [channel])
   roster = undefined
   await run("search_edits", searchEdits, [channel])
