@@ -1,10 +1,52 @@
 use super::*;
+use blabbrr_core::{MuteTarget, RoomCommand, RoomMute};
 
 fn allowed(data: &Value, kind: &str) -> bool {
     items(&data["may"]).iter().any(|v| v == kind)
 }
 
 impl Window {
+    fn mute_room(&mut self, mute: &RoomMute) {
+        let call = match mute.target {
+            MuteTarget::Network(network) => Call::Mute(network, mute.muted),
+            MuteTarget::Buffer(room) => Call::MuteRoom(room, mute.muted),
+        };
+        self.fetch(call, Self::finish)
+    }
+
+    pub fn room_command(&mut self, id: u64, command: RoomCommand, tx: &mut Tx) {
+        self.overlay = None;
+        let Some(menu) = self.chat.room_menu(id) else {
+            return;
+        };
+        if !menu
+            .groups
+            .iter()
+            .flatten()
+            .any(|entry| entry.command == command)
+        {
+            return;
+        }
+        match command {
+            RoomCommand::Read => self.chat.mark_read(&[id]),
+            RoomCommand::Mute | RoomCommand::Unmute => self.mute_room(&menu.mute),
+            RoomCommand::Hide | RoomCommand::Show => {
+                self.ticket += 1;
+                self.chat.request(
+                    self.ticket,
+                    Call::Previews(id, menu.preview.choice.unwrap_or_default()),
+                );
+                self.chat.notice = menu.preview.notice;
+                self.version += 1;
+                self.load_media();
+            }
+            RoomCommand::Settings => self.show(Screen::Modes(id), tx),
+            RoomCommand::Leave => {
+                self.chat.command(id, "/part");
+            }
+        }
+    }
+
     pub fn preview(&mut self, room: u64, url: &str, tx: &mut Tx) {
         self.show(Screen::Preview(room), tx);
         self.form.set("url", url);
@@ -168,13 +210,13 @@ impl Window {
         body
     }
     pub fn load_modes(&mut self, data: Value, _: &mut Tx) {
-        self.form.set(
-            "topic",
-            self.chat
-                .channel()
-                .and_then(|c| c.topic.as_ref())
-                .map_or("", |v| &v.text),
-        );
+        let Screen::Modes(room) = self.screen else {
+            return;
+        };
+        if let Some(topic) = self.chat.channel_topic(room, &data, None) {
+            self.form.set("topic", topic.current);
+            self.form.set("channel-title", topic.title);
+        }
         self.form.set(
             "limit",
             data["settings"]["limit"]
@@ -185,15 +227,67 @@ impl Window {
         self.form.set("key", string(&data["settings"]["key"]));
         self.form.data = data;
     }
+    fn save_topic(&mut self) {
+        let Screen::Modes(room) = self.screen else {
+            return;
+        };
+        if let Some(request) = self
+            .chat
+            .channel_topic(room, &self.form.data, Some(self.form.get("topic")))
+            .and_then(|v| v.request)
+        {
+            self.fetch(Call::Moderate(room, request), |s, result, _| {
+                s.chat.notice = string(&result["note"]).to_owned();
+            });
+        }
+    }
+
     fn modes(&self, room: u64) -> El {
         let f = &self.form;
         let vals = &f.data["settings"];
         let mut body = stack();
+        if !vals.is_object() {
+            return body;
+        }
+        if let Some(topic) = self.chat.channel_topic(room, &f.data, Some(f.get("topic"))) {
+            body = body.child(heading("Topic"));
+            if topic.locked {
+                let text = if topic.current.is_empty() {
+                    topic.placeholder
+                } else {
+                    topic.current
+                };
+                body = body
+                    .child(
+                        label(text, 14., 400., foreground())
+                            .wrap()
+                            .selectable(true)
+                            .key("locked-topic")
+                            .w_full()
+                            .padding(10.)
+                            .border(1., edge())
+                            .radius(7.),
+                    )
+                    .child(hint(topic.hint));
+            } else {
+                body = body
+                    .child(
+                        f.input("topic", &topic.placeholder, false)
+                            .label("Topic")
+                            .disabled(f.busy.is_some())
+                            .on_submit(|s: &mut Window, _| s.save_topic()),
+                    )
+                    .child(
+                        action("apply-topic", &topic.action)
+                            .disabled(f.busy.is_some() || topic.request.is_none())
+                            .on_press(Self::save_topic),
+                    );
+            }
+        }
         if let Some(note) = vals["note"].as_str() {
             body = body.child(hint(note))
         }
         for (kind, title) in [
-            ("topic", "Topic"),
             ("invite", "Invite"),
             ("key", "Channel key"),
             ("limit", "User limit"),
@@ -213,9 +307,7 @@ impl Window {
                         data["nick"] = json!(value)
                     } else {
                         data["text"] = json!(value);
-                        if kind != "topic" {
-                            data["on"] = json!(!value.is_empty())
-                        }
+                        data["on"] = json!(!value.is_empty());
                         if kind == "key" && value.is_empty() {
                             data["text"] = s.form.data["settings"]["key"].clone()
                         }
@@ -416,16 +508,11 @@ impl Window {
                             .child(nav("modes", "Channel settings", Screen::Modes(id))),
                     )
                 }
-                if let Some(mute) = self.chat.room_mute(id) {
-                    body =
-                        body.child(action("mute", &mute.label).on_press(move |s: &mut Window| {
-                            use blabbrr_core::MuteTarget;
-                            let call = match mute.target {
-                                MuteTarget::Network(network) => Call::Mute(network, mute.muted),
-                                MuteTarget::Buffer(room) => Call::MuteRoom(room, mute.muted),
-                            };
-                            s.fetch(call, Self::finish)
-                        }));
+                if let Some(menu) = self.chat.room_menu(id) {
+                    body = body.child(
+                        action("mute", &menu.mute.label)
+                            .on_press(move |s: &mut Window| s.mute_room(&menu.mute)),
+                    );
                 }
                 if c.kind != "server" {
                     let mut options = group();

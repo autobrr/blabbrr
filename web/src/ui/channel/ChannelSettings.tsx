@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { X } from "lucide-react"
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type SubmitEvent } from "react"
 
+import { channelTitle, topicEditor } from "@/core/presentation"
 import type { BufferId, ChannelList, ChannelSettings as Reading, Moderation, ModerationKind } from "@/protocol"
 
 import { Panel, TextInput, useLookups, useSession, useSessionState, useThrottled } from "../kit"
@@ -17,7 +18,7 @@ const nothing: readonly ModerationKind[] = []
 
 export function ChannelSettings({ buffer, onClose }: Props) {
   const name = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer && entry.kind === "channel")?.name ?? "")
-  const title = `${name} settings`
+  const title = channelTitle(name)
   return (
     <Panel open={buffer !== null && name !== ""} onClose={onClose} name="channel" title={title}>
       <header className="sheet-head">
@@ -93,10 +94,9 @@ function Body({ id }: { readonly id: BufferId }) {
 
   const may = read.data?.may ?? nothing
   const settings = read.data === undefined ? null : shown(read.data.settings, changes)
-  const topicLocked = settings !== null && settings.topicLock && !may.includes("topicLock")
   return (
     <div className="sheet-body channel-settings">
-      <TopicField current={topic} locked={topicLocked} change={changes.get("topic")} act={act} />
+      <TopicField current={topic} topicLock={settings?.topicLock ?? false} may={may} change={changes.get("topic")} act={act} />
       {read.isPending && (
         <div className="skeleton" role="status" aria-label="Asking the server how the channel is set">
           <span />
@@ -139,14 +139,15 @@ const stateOf = (change: Change | undefined) => ({
   "data-landed": change?.state === "landed" ? "" : undefined,
 })
 
-function TopicField({ current, locked, change, act }: { readonly current: string; readonly locked: boolean; readonly change: Change | undefined; readonly act: Act }) {
+function TopicField({ current, topicLock, may, change, act }: { readonly current: string; readonly topicLock: boolean; readonly may: readonly ModerationKind[]; readonly change: Change | undefined; readonly act: Act }) {
   const headingId = useId()
   const [draft, setDraft] = useDraft(current)
+  const { locked, hint, placeholder, action, request } = topicEditor(current, draft, topicLock, may)
   const sending = change?.state === "sending"
   const save = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault()
-    if (!locked && !sending && draft.trim() !== current.trim()) {
-      act("topic", { kind: "topic", text: draft.trim() })
+    if (!sending && request !== null) {
+      act("topic", request)
     }
   }
   const enter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -164,16 +165,16 @@ function TopicField({ current, locked, change, act }: { readonly current: string
         value={draft}
         rows={2}
         readOnly={locked || sending}
-        placeholder={locked ? "No topic." : "What the channel is about."}
+        placeholder={placeholder}
         onChange={(event) => setDraft(event.target.value.replace(/[\r\n]+/g, " "))}
         onKeyDown={enter}
       />
       {locked ? (
-        <p className="settings-hint">The topic is locked. Only channel operators can change it.</p>
+        <p className="settings-hint">{hint}</p>
       ) : (
         <div className="channel-actions">
-          <Button type="submit" size="sm" disabled={sending || draft.trim() === current.trim()}>
-            {sending ? "Saving…" : draft.trim() === "" && current !== "" ? "Clear the topic" : "Save the topic"}
+          <Button type="submit" size="sm" disabled={sending || request === null}>
+            {sending ? "Saving…" : action}
           </Button>
         </div>
       )}

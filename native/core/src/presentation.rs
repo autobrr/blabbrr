@@ -274,6 +274,30 @@ pub enum MuteTarget {
 }
 
 #[derive(Deserialize)]
+pub struct ChannelTopic {
+    pub title: String,
+    pub current: String,
+    pub locked: bool,
+    pub hint: String,
+    pub placeholder: String,
+    pub action: String,
+    pub request: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub struct RoomMenu {
+    pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
+    pub mute: RoomMute,
+    pub preview: RoomPreview,
+}
+
+#[derive(Deserialize)]
+pub struct RoomPreview {
+    pub choice: Option<String>,
+    pub notice: String,
+}
+
+#[derive(Deserialize)]
 pub struct RoomMute {
     pub label: String,
     pub target: MuteTarget,
@@ -295,8 +319,16 @@ pub struct PreviewAction {
 }
 
 impl Chat {
-    pub fn room_mute(&self, room: u64) -> Option<RoomMute> {
-        self.query(json!({"kind":"roomMute","id":room}))
+    pub fn channel_topic(
+        &self,
+        room: u64,
+        reading: &Value,
+        draft: Option<&str>,
+    ) -> Option<ChannelTopic> {
+        self.query(json!({"kind":"channelTopic","id":room,"draft":draft,"topicLock":reading["settings"]["topicLock"],"may":reading["may"]}))
+    }
+    pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
+        self.query(json!({"kind":"roomMenu","id":room}))
     }
     pub fn preview_site(&self, site: &str, hide: bool) -> Call {
         Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))
@@ -367,14 +399,14 @@ impl Sidebar {
 }
 
 #[derive(Deserialize)]
-pub struct NetworkAction {
-    pub command: NetworkCommand,
+pub struct CommandItem<C> {
+    pub command: C,
     pub label: String,
     pub destructive: bool,
 }
 
 impl Chat {
-    pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<NetworkAction>> {
+    pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {

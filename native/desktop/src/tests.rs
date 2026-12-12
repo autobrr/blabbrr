@@ -346,6 +346,74 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
     rt.state.version += 1;
 }
 
+fn room_menu(rt: &mut Runtime<Window>, id: u64) -> Value {
+    let (x, y) = rt
+        .find(&format!("room-{id}"))
+        .expect("sidebar conversation");
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    let actions: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("room-action-") && k != "room-action-Read")
+        })
+        .map(|e| e.label)
+        .collect();
+    json!(actions)
+}
+
+fn inspect_conversations(rt: &mut Runtime<Window>, web: &Value) {
+    let active = rt.state.chat.active;
+    let help = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.name == "#help")
+        .unwrap()
+        .id;
+    assert_ne!(active, Some(help));
+    assert_eq!(room_menu(rt, help), web["channel"]);
+    click(rt, "room-action-Settings");
+    settled(rt);
+    compare_dialog(rt, web, "dialog");
+    assert_eq!(rt.state.screen, Screen::Modes(help));
+    assert_eq!(rt.state.chat.active, active);
+    let elements = rt.elements();
+    let text = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text.as_deref())
+    };
+    assert_eq!(text("panel-title"), web["title"].as_str());
+    assert_eq!(text("locked-topic"), web["topic"].as_str());
+    assert_eq!(rt.find("apply-topic").is_none(), web["locked"] == true);
+    click(rt, "close");
+    for (choice, enabled) in [("Show", true), ("Hide", false)] {
+        room_menu(rt, help);
+        click(rt, &format!("room-action-{choice}"));
+        wait_for(rt, |s| {
+            s.chat
+                .channels
+                .iter()
+                .any(|c| c.id == help && c.previews_shown == enabled)
+        });
+        assert_eq!(rt.state.chat.active, active);
+        assert!(!rt.state.chat.channel().unwrap().previews_shown);
+        if rt.find("dismiss").is_some() {
+            click(rt, "dismiss");
+        }
+    }
+}
+
 fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     click(rt, "members");
     click(rt, "people-filter");
@@ -456,6 +524,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
+    inspect_conversations(rt, &web["conversations"]);
     let announce = rt
         .state
         .chat
@@ -677,8 +746,14 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "network-action-Mute");
     settled(rt);
     wait_for(rt, |s| s.chat.network().unwrap().muted);
-    click(rt, "details");
-    click(rt, "mute");
+    room_menu(rt, room);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("room-action-Unmute")
+                && e.label.as_deref() == Some("Unmute Simnet"))
+    );
+    click(rt, "room-action-Unmute");
     settled(rt);
     assert!(
         !rt.state.chat.network().unwrap().muted,
@@ -740,6 +815,21 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         s.chat.channel().is_some_and(|c| c.kind == "query")
             && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
     });
+    let query = rt.state.chat.active.unwrap();
+    assert_eq!(room_menu(rt, query), web["conversations"]["query"]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.overlay.is_none());
+    assert_eq!(rt.state.chat.active, Some(query));
+    room_menu(rt, announce);
+    click(rt, "room-action-Leave");
+    wait_for(rt, |s| {
+        !s.chat
+            .channels
+            .iter()
+            .any(|c| c.id == announce && !c.closed)
+    });
+    assert_eq!(rt.state.chat.active, Some(query));
     click(rt, "settings");
     click(rt, "section-Account");
     click(rt, "logout");

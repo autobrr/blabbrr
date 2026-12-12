@@ -1,5 +1,6 @@
-import type { Buffer, BufferId, NetworkId, NetworkStatus } from "@/protocol"
+import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
 import { groupNetworks } from "./groups"
+import { choiceFor, previewsShown } from "./previews"
 
 export const behind = (buffer: Buffer) => buffer.mentions > 0 || buffer.unread > 0
 
@@ -9,11 +10,35 @@ export function mentionCount(buffers: readonly Buffer[]) {
   return buffers.reduce((sum, room) => sum + (room.muted ? 0 : room.mentions), 0)
 }
 
-export function roomMute(buffer: Buffer, network: NetworkStatus) {
+function roomMute(buffer: Buffer, network: NetworkStatus) {
   if (network.muted) {
     return { label: `Unmute ${network.name}`, target: { network: network.id }, muted: false }
   }
   return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
+}
+
+export type RoomCommand = "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave"
+
+export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">) {
+  const mute = roomMute(buffer, network)
+  const shown = previewsShown(preferences, buffer)
+  const preview = {
+    choice: choiceFor(preferences, buffer, !shown),
+    notice: shown ? `Links in ${buffer.name} stay plain now` : `Links in ${buffer.name} show a preview now`,
+  }
+  const item = (command: RoomCommand, label: string) => ({
+    command, label, destructive: command === "leave", opensDialog: command === "settings",
+  })
+  const groups = [
+    [
+      ...(behind(buffer) ? [item("read", "Mark as read")] : []),
+      item(mute.muted ? "mute" : "unmute", mute.label),
+      ...(buffer.kind === "server" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
+    ],
+    buffer.kind === "channel" && !buffer.closed ? [item("settings", "Channel settings")] : [],
+    buffer.kind === "channel" ? [item("leave", `Leave ${buffer.name}`)] : [],
+  ].filter((group) => group.length > 0)
+  return { groups, mute, preview }
 }
 
 export function roomBadge(buffer: Buffer) {

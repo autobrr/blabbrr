@@ -5,9 +5,9 @@ pub mod layout {
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
-    Badge, Choice, Control, Destination, Edit, MemberContent, MemberRow, ModerationDraft,
-    ModerationPrompt, MuteTarget, NetworkCommand, NetworkSection, PaletteGlyph, People, RoomMute,
-    Sidebar, SojuPicker,
+    Badge, Choice, CommandItem, Control, Destination, Edit, MemberContent, MemberRow,
+    ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkSection, PaletteGlyph,
+    People, RoomCommand, RoomMute, Sidebar, SojuPicker,
 };
 mod transport;
 
@@ -350,6 +350,9 @@ impl Chat {
     }
     pub fn mark_read(&mut self, rooms: &[u64]) {
         self.apply(json!({"op":"mark","rooms":rooms}));
+    }
+    pub fn warm(&mut self, id: u64) {
+        self.apply(json!({"op":"warm","room":id}));
     }
     pub fn open(&mut self, id: u64) {
         self.apply(json!({"op":"open","room":id}));

@@ -13,10 +13,12 @@ import {
   initialOf,
   networkOrder,
   networkMenu,
+  topicEditor,
+  channelTitle,
   networkControls,
   sidebarFor,
   roomBadge,
-  roomMute,
+  roomMenu,
   layout,
   relativeDay,
   searchPlan,
@@ -47,7 +49,7 @@ import {
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { ChatNotification, MemberList, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+import type { ChatNotification, MemberList, ModerationKind, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
 import type { DialogMethod } from "./calls"
 import { moderation, people as groupPeople } from "./members"
@@ -141,7 +143,7 @@ type Input =
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "mark"; rooms: number[] }
-  | { op: "open"; room: number }
+  | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
@@ -229,6 +231,7 @@ export function input(raw: string) {
     case "mark":
       for (const room of event.rooms) session.markRead(room)
       return
+    case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
     case "jump": { session.jump(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
@@ -331,7 +334,8 @@ type QueryInput =
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
-  | { kind: "roomMute"; id: number }
+  | { kind: "roomMenu"; id: number }
+  | { kind: "channelTopic"; id: number; draft: string | null; topicLock: boolean; may: ModerationKind[] }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
   | { kind: "soju"; networks: SojuNetwork[]; username: string; skipped: string[] }
@@ -364,10 +368,16 @@ function answer(request: QueryInput) {
     const change = request.hide ? withSite : withoutSite
     return { neverPreview: change(preferences.neverPreview, request.site) }
   }
-  if (request.kind === "roomMute") {
+  if (request.kind === "channelTopic") {
+    const room = buffers.find((entry) => entry.id === request.id && entry.kind === "channel" && !entry.closed)
+    if (!room) return null
+    const current = room.topic?.text ?? ""
+    return { title: channelTitle(room.name), current, ...topicEditor(current, request.draft ?? current, request.topicLock, request.may) }
+  }
+  if (request.kind === "roomMenu") {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
-    return room && network ? roomMute(room, network) : null
+    return room && network ? roomMenu(room, network, preferences) : null
   }
   if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)

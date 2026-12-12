@@ -2,8 +2,7 @@ use super::*;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::Overlay;
 use rune_kit_core::{
-    Kit, Menu, MenuItem, SortableItem, SortableKeyboardMode, SortableList,
-    sortable::watch_scroll_viewport,
+    Kit, Menu, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
 };
 
 const FOLLOWING: &str = "following-networks";
@@ -29,27 +28,13 @@ impl Window {
                 .at(point.x, point.y)
                 .focus_return(format!("network-{id}"));
         }
-        for (i, group) in self
-            .chat
-            .network_menu(id, self.folded.contains(&id))
-            .into_iter()
-            .enumerate()
-        {
-            if i != 0 {
-                menu = menu.separator();
-            }
-            for action in group {
-                let command = action.command;
-                menu = menu.item(
-                    MenuItem::new(action.label)
-                        .key(format!("network-action-{command:?}"))
-                        .icon(chrome::network_icon(command))
-                        .danger(action.destructive)
-                        .on_select_tx(move |s: &mut Window, tx| s.network_command(id, command, tx)),
-                );
-            }
-        }
-        menu
+        menus::commands(
+            menu,
+            "network",
+            self.chat.network_menu(id, self.folded.contains(&id)),
+            chrome::network_icon,
+            move |s, command, tx| s.network_command(id, command, tx),
+        )
     }
     fn network_command(&mut self, id: u64, command: NetworkCommand, tx: &mut Tx) {
         use NetworkCommand::*;
@@ -344,7 +329,15 @@ impl Window {
         let name = &c.name;
         let mut button = group()
             .key(format!("room-{id}"))
-            .on_secondary_press(move |s: &mut Window, _, tx: &mut Tx| s.show(Screen::Room(id), tx))
+            .on_hover(move |s: &mut Window| s.chat.warm(id))
+            .on_focus_change(move |s: &mut Window, focused, _| {
+                if focused {
+                    s.chat.warm(id)
+                }
+            })
+            .on_secondary_press(move |s: &mut Window, point, _| {
+                s.overlay = Some(Overlay::Room { id, point })
+            })
             .role("button")
             .label(name.to_owned())
             .focusable(true)

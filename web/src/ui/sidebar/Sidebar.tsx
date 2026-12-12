@@ -1,33 +1,26 @@
-import { behind, waiting, mentionCount, roomBadge, roomMute, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
   AtSign,
-  Bell,
   BellOff,
-  CheckCheck,
   ChevronDown,
   CornerDownRight,
-  Eye,
-  EyeOff,
   GripVertical,
-  LogOut,
   Palette,
   Plus,
   Search,
   Settings,
-  SlidersHorizontal,
   SquareTerminal,
 } from "lucide-react"
 import { useId, type ReactNode } from "react"
 
 import type { Buffer, BufferId, NetworkId, NetworkStatus } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, IconAction, keys, useSession, useSessionState, type Action, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, IconAction, keys, useSession, useSessionState, type Actions } from "../kit"
 import { useNetworkSwitch } from "../networks"
-import { choiceFor, previewsShown } from "../previews"
 import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
 import { useFolds, useMutedOpen } from "./folds"
-import { networkIcons } from "./networkIcons"
+import { networkIcons, roomIcons } from "./networkIcons"
 import { NetworkMark } from "./NetworkMark"
 
 type Props = {
@@ -72,30 +65,24 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
       toast.error(error instanceof Error ? error.message : `${buffer.name} was not left.`)
     })
   }
-  const previewAction = (buffer: Buffer): Action => {
-    const shown = previewsShown({ linkPreviews }, buffer)
-    return {
-      label: shown ? "Hide link previews" : "Show link previews",
-      icon: shown ? EyeOff : Eye,
-      run: () => {
-        session.choosePreviews(buffer.id, choiceFor({ linkPreviews }, buffer, !shown))
-        toast(shown ? `Links in ${buffer.name} stay plain now` : `Links in ${buffer.name} show a preview now`)
-      },
+  const roomActions = (buffer: Buffer, network: NetworkStatus): Actions => {
+    const { groups, mute, preview } = roomMenu(buffer, network, { linkPreviews })
+    const toggleMute = () => session.mute(mute.target, mute.muted)
+    const togglePreviews = () => {
+      session.choosePreviews(buffer.id, preview.choice)
+      toast(preview.notice)
     }
+    const run: Record<RoomCommand, () => void> = {
+      read: () => session.markRead(buffer.id),
+      mute: toggleMute,
+      unmute: toggleMute,
+      show: togglePreviews,
+      hide: togglePreviews,
+      settings: () => onChannelSettings(buffer.id),
+      leave: () => leave(buffer),
+    }
+    return groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   }
-  const muteAction = (buffer: Buffer, network: NetworkStatus): Action => {
-    const { label, target, muted } = roomMute(buffer, network)
-    return { label, icon: muted ? BellOff : Bell, run: () => session.mute(target, muted) }
-  }
-  const roomActions = (buffer: Buffer, network: NetworkStatus): Actions => [
-    [
-      ...(behind(buffer) ? [{ label: "Mark as read", icon: CheckCheck, run: () => session.markRead(buffer.id) }] : []),
-      muteAction(buffer, network),
-      ...(buffer.kind === "server" ? [] : [previewAction(buffer)]),
-    ],
-    buffer.kind === "channel" && !buffer.closed ? [{ label: "Channel settings", icon: SlidersHorizontal, opensDialog: true, run: () => onChannelSettings(buffer.id) }] : [],
-    buffer.kind === "channel" ? [{ label: `Leave ${buffer.name}`, icon: LogOut, destructive: true, run: () => leave(buffer) }] : [],
-  ]
   const room = (shut: boolean, { network, pinned }: NetworkSection) => (buffer: Buffer) => {
     const tucked = shut && !pinned.has(buffer.id)
     const badge = roomBadge(buffer)

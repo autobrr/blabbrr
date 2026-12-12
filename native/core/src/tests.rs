@@ -340,6 +340,29 @@ fn member_actions_respect_standing_identity_and_available_masks() {
 }
 
 #[test]
+fn warming_a_second_room_loads_history_once_without_selecting_it() {
+    let mut chat = connected();
+    let first = chat.http("/messages?");
+    chat.response(first, page(vec![line(4)], 6, false));
+    chat.warm(1);
+    let next = chat.http("/buffers/1/messages?");
+    chat.warm(1);
+    let mut other = line(5);
+    other["buffer"] = json!(1);
+    chat.response(next, page(vec![other], 6, false));
+    assert_eq!(chat.active, Some(3));
+    assert_eq!(chat.ids(), [4]);
+    chat.open(1);
+    assert_eq!(chat.ids(), [5]);
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e,Effect::Http{path,..} if path.contains("/buffers/1/messages?")))
+    );
+}
+
+#[test]
 fn reading_another_room_keeps_the_current_conversation_open() {
     let mut chat = connected();
     chat.frame("message", line(7));

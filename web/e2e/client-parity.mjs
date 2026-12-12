@@ -51,6 +51,27 @@ try {
   await entries.filter({ hasText: "Collapse channels" }).click()
   await page.locator(".sidebar .network-row").first().click({ button: "right" })
   await entries.filter({ hasText: "Expand channels" }).click()
+  const conversations = {}
+  const menuFor = async (name) => {
+    await page.locator(".sidebar .room", { hasText: name }).first().click({ button: "right" })
+    await entries.first().waitFor()
+    return (await entries.allTextContents()).filter((label) => label !== "Mark as read")
+  }
+  conversations.channel = await menuFor("#help")
+  await entries.filter({ hasText: "Channel settings" }).click()
+  const channel = page.locator('[data-panel="channel"]')
+  await channel.locator(".channel-switches").waitFor()
+  await channel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
+  conversations.dialog = await channel.boundingBox()
+  conversations.title = await channel.locator(".sheet-title").textContent()
+  const topic = channel.getByRole("textbox", { name: "Topic" })
+  conversations.topic = await topic.inputValue()
+  conversations.locked = !(await topic.isEditable())
+  assert.equal(conversations.locked, true)
+  assert.equal(conversations.topic, "Ask here, wait for an answer.")
+  await channel.getByRole("button", { name: "Close" }).click()
+  await channel.waitFor({ state: "hidden" })
+  assert.equal(await page.locator(".stage-title h1").textContent(), "#lounge")
   const rosters = {}
   await page.click(".room:has-text('#announce')")
   await page.locator(".people-dock .sheet-title", { hasText: "#announce" }).waitFor()
@@ -263,7 +284,13 @@ try {
     probe.remove()
     return results
   }, catalog.themes)
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks }))
+  await composer.fill("/query CopperComet Hello from Chromium")
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "CopperComet")
+  conversations.query = await menuFor("CopperComet")
+  await page.keyboard.press("Escape")
+  await page.click(".room:has-text('#lounge')")
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations }))
 } finally {
   await browser.close()
 }

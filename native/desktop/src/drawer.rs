@@ -318,6 +318,13 @@ impl Window {
             let h = content.min(height - 40.);
             ((34. * rem).min(width - 2. * rem), h, (height - h) * 0.5)
         };
+        let title = if matches!(self.screen, Screen::Modes(_))
+            && !self.form.get("channel-title").is_empty()
+        {
+            self.form.get("channel-title")
+        } else {
+            self.screen.title()
+        };
         let mut drawer = col()
             .key("panel-frame")
             .w(w)
@@ -327,7 +334,7 @@ impl Window {
             .border(if small { 0. } else { 1. }, edge())
             .role("dialog")
             .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
-            .label(self.screen.title())
+            .label(title.to_owned())
             .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
             .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
         if matches!(self.screen, Screen::Jump | Screen::Search) {
@@ -340,7 +347,11 @@ impl Window {
                     group()
                         .h(52.)
                         .px(16.)
-                        .child(label(self.screen.title(), 18., 650., foreground()))
+                        .child(
+                            label(title, 18., 650., foreground())
+                                .key("panel-title")
+                                .truncate(),
+                        )
                         .child(spacer())
                         .child(chrome::close()),
                 )

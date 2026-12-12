@@ -108,6 +108,11 @@ impl Window {
         let Some(change) = self.chat.apply(input) else {
             return;
         };
+        if let Some(menus::Overlay::Room { id, .. }) = self.overlay
+            && !self.chat.channels.iter().any(|c| c.id == id && !c.closed)
+        {
+            self.overlay = None;
+        }
         if let Some(cmd) = change.completed {
             if previous == Some(cmd.room) && self.draft.text == cmd.text {
                 self.draft.clear();

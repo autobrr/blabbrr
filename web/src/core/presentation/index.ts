@@ -1,3 +1,4 @@
+export { channelTitle, topicEditor } from "./channel"
 export { isCommand } from "./command"
 export { sameDay, startOfDay, relativeDay } from "./day"
 export { buildRows, statusLine, statusSummary } from "./rows"
@@ -12,7 +13,7 @@ export { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue } fr
 export { trackerChoices } from "./match"
 export { movesFor, maskFor, moderationPrompt, type ModerationDraft, type Move, type Asked, type Reach } from "./moderation"
 export { hiddenSite, previewOptions, previewException, choiceFor, previewsShown, quietByName, usualFor, withoutSite, withSite, shapeOf } from "./previews"
-export { behind, waiting, initialOf, mentionCount, roomBadge, roomMute, networkLocation, sidebarFor, networkMenu, networkControls, type NetworkCommand, type NetworkSection } from "./sidebar"
+export { behind, waiting, initialOf, mentionCount, roomBadge, roomMenu, type RoomCommand, networkLocation, sidebarFor, networkMenu, networkControls, type NetworkCommand, type NetworkSection } from "./sidebar"
 export { placed, networkOrder } from "./groups"
 export { moved, stepped } from "./order"
 export { panels, layout, columns, sections, textSizes, textLabels, type TextSize } from "./layout"
