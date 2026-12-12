@@ -1114,10 +1114,11 @@ func TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory(t *testing
 	desktop.next(t, "snapshot")
 	browser.next(t, "snapshot")
 
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
+	done := make(chan struct{})
+	var runErr error
 	go func() {
-		done <- started.notifier.Run(ctx, func(ctx context.Context) (push.Feed, error) {
+		defer close(done)
+		runErr = started.notifier.Run(t.Context(), func(ctx context.Context) (push.Feed, error) {
 			_, feed, err := started.chat.Watch(ctx)
 			if err == nil {
 				started.irc.Say("zeph", "#lounge", "reader: hello")
@@ -1125,12 +1126,16 @@ func TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory(t *testing
 			return feed, err
 		})
 	}()
-	defer func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+	t.Cleanup(func() {
+		select {
+		case <-done:
+			if runErr != nil {
+				t.Error(runErr)
+			}
+		case <-time.After(waitLimit):
+			t.Error("notifier did not stop after cancellation")
 		}
-	}()
+	})
 	browser.lineIDs(t, "reader: hello")
 	ids := desktop.lineIDs(t, "reader: hello")
 	event := desktop.next(t, "notification")
