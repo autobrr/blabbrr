@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 
 import { paintKey, paintStored } from "./boot"
-import type { Catalog, Theme } from "./catalog"
-import { catalog } from "./catalog.gen"
+import { catalog, type Catalog, type Theme } from "@/core/presentation"
 import { choiceKey, createThemeController, readChoice, resolveTarget, type Choice, type Mode } from "./controller"
 
 const swatch = { background: "#fff", foreground: "#000", primary: "#00f", sidebar: "#eee" }

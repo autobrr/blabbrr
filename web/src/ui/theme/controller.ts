@@ -1,13 +1,8 @@
-import { paintKey, type Paint } from "./boot"
-import type { Catalog, Scheme, Theme } from "./catalog"
+import { paintKey } from "./boot"
+import { resolveTarget, type Catalog, type Choice, type Mode, type Scheme, type Theme } from "@/core/presentation"
 
-export type Mode = "system" | Scheme
-
-export type Choice = {
-  readonly theme: string
-  readonly mode: Mode
-  readonly variations: Readonly<Record<string, string>>
-}
+export type { Choice, Mode } from "@/core/presentation"
+export { resolveTarget } from "@/core/presentation"
 
 export type ThemeState = {
   readonly choice: Choice
@@ -39,23 +34,6 @@ export type ThemeEnvironment = {
 export const choiceKey = "snug.theme"
 
 const defaultSheetTimeoutMs = 8000
-
-type Target = { readonly theme: Theme; readonly scheme: Scheme; readonly variation: string | null; readonly paint: Paint }
-
-export function resolveTarget(catalog: Catalog, choice: Choice, previewing: string | null, systemDark: boolean): Target {
-  const fallback = catalog.themes[0]
-  const wanted = previewing ?? choice.theme
-  const theme = catalog.themes.find((entry) => entry.id === wanted) ?? fallback
-  const pinned = theme.scheme === "both" ? (choice.mode === "system" ? null : choice.mode) : theme.scheme
-  const stored = choice.variations[theme.id]
-  const variation = theme.variations.find((entry) => entry.id === stored)?.id ?? theme.variations[0]?.id ?? null
-  return {
-    theme,
-    scheme: pinned ?? (systemDark ? "dark" : "light"),
-    variation,
-    paint: { theme: theme.id, sheet: theme.href !== null, variation, scheme: pinned ?? "light dark" },
-  }
-}
 
 export function readChoice(catalog: Catalog, stored: string | null): Choice {
   const fallback: Choice = { theme: catalog.themes[0].id, mode: "system", variations: {} }
@@ -177,7 +155,7 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     return pending
   }
 
-  function paint(target: Target): void {
+  function paint(target: ReturnType<typeof resolveTarget>): void {
     const root = doc.documentElement
     root.dataset.theme = target.paint.theme
     if (target.paint.variation === null) {

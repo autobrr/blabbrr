@@ -1,12 +1,5 @@
 export const paintKey = "snug.paint"
 
-export type Paint = {
-  readonly theme: string
-  readonly sheet: boolean
-  readonly variation: string | null
-  readonly scheme: "light dark" | "light" | "dark"
-}
-
 export function paintStored(doc: Document, stored: string | null): void {
   if (stored === null) {
     return

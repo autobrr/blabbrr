@@ -5,7 +5,7 @@ import { build } from "vite"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
+import { Monitor, Moon, Sun, Check, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
 const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
@@ -61,7 +61,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
   "#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] pub enum Destination {" + destinations.join(",") + "}\n" +
   '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
-const { catalog } = await import("../src/ui/theme/catalog.gen.ts")
+const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
 const { panels, layout, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
@@ -72,6 +72,7 @@ const sizes = textSizes.map((size) => {
   if (!scale) throw new Error("Set the " + size + " text scale in web/src/app/styles.css")
   return 16 * Number(scale) / 100
 })
+const { appearance, appearanceKeys } = await import("../src/core/presentation/appearance.ts")
 const { searchTips, searchKeys } = await import("../src/core/presentation/search.ts")
 const panelGap = css.match(/--panel-gap: clamp\(([\d.]+)rem, ([\d.]+)dvh, ([\d.]+)rem\)/)
 if (!panelGap) throw new Error("Keep --panel-gap in web/src/app/styles.css in clamp(rem, dvh, rem) form")
@@ -89,7 +90,9 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const PANEL_GAP:[f32;3]=[" + panelGap.slice(1).map((n) => n + "f32").join(",") + "];",
   "pub struct Panel {pub width:f32, pub height:Option<f32>, pub drawer:bool}",
   ...frames,
-  "pub const SEARCH_KEYS:&[(&[&str],&str)]=&[" + searchKeys.map(({ keys, meaning }) => "(&" + JSON.stringify(keys) + "," + JSON.stringify(meaning) + ")").join(",") + "];",
+  ...Object.entries(appearance).map(([key, text]) => "pub const THEME_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
+  ...[["SEARCH", searchKeys], ["APPEARANCE", appearanceKeys]].map(([name, hints]) =>
+    "pub const " + name + "_KEYS:&[(&[&str],&str)]=&[" + hints.map(({ keys, meaning }) => "(&" + JSON.stringify(keys) + "," + JSON.stringify(meaning) + ")").join(",") + "];"),
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
   "pub const SIZES:&[f32]=&[" + sizes.map((n) => n + "f32").join(",") + "];",
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
@@ -105,6 +108,7 @@ await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(theme
 
 const { memberIcons } = await import("../src/ui/members/icons.ts")
 const icons = {
+  SYSTEM: Monitor, LIGHT: Sun, DARK: Moon, CHECK: Check,
   ...Object.fromEntries(Object.entries(commandSets).flatMap(([group, set]) =>
     Object.entries(set).map(([name, icon]) => [group.toUpperCase() + "_" + name.toUpperCase(), icon]),
   )),

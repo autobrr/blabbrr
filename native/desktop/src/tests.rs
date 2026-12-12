@@ -706,6 +706,152 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
     wait_for(rt, |s| s.chat.active == Some(lounge));
 }
 
+fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
+    let saved = rt.state.settings.clone();
+    let border = |rt: &Runtime<Window>| {
+        rt.elements()
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("composer-border"))
+            .unwrap()
+            .fill
+            .to_oklab()
+    };
+    let query = |rt: &mut Runtime<Window>, text: &str| {
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.key(Key::Text(text.into()).into());
+        rt.frame(0.016);
+    };
+    let ids = |rt: &Runtime<Window>, prefix: &str| {
+        json!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.key.as_deref()?.strip_prefix(prefix))
+                .collect::<Vec<_>>()
+        )
+    };
+    assert_eq!(items(measured).len(), 2);
+    for (width, web) in [1280., 720.].into_iter().zip(items(measured)) {
+        rt.state.settings["theme"] = json!("meridian");
+        rt.state.settings["light"] = json!(false);
+        rt.state.version += 1;
+        rt.set_viewport((width, 800.), 1.);
+        rt.update(|s, tx| s.show(Screen::Themes, tx));
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        compare_boxes(rt, &elements, &web["boxes"], width);
+        let kept = border(rt);
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        assert!(find("filter").focused);
+        assert_eq!(find("filter").label.as_deref(), web["placeholder"].as_str());
+        for name in ["title", "intro"] {
+            assert_eq!(
+                find(&format!("appearance-{name}")).text.as_deref(),
+                web[name].as_str()
+            );
+        }
+        assert_eq!(ids(rt, "theme-"), web["ids"]);
+        let selected = find(&format!("theme-{}", string(&web["chosen"])));
+        assert!(selected.item_selected);
+        assert!(elements.iter().any(|e|e.path.starts_with(&selected.path)&&e.label.as_deref()==Some("In use")));
+        let footer = find("appearance-footer");
+        let keys: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&footer.path))
+            .filter_map(|e| e.text.as_deref())
+            .filter(|t| {
+                layout::APPEARANCE_KEYS
+                    .iter()
+                    .any(|(keys, _)| keys.contains(t))
+            })
+            .collect();
+        assert_eq!(json!(keys), web["keys"]);
+        query(rt, "zzzxxyy");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == web["empty"].as_str())
+        );
+        query(rt, "ka");
+        assert_eq!(ids(rt, "theme-"), web["matches"]);
+        rt.key(Key::Down.into());
+        rt.frame(0.016);
+        assert!(rt.state.form.picker.preview.is_none());
+        rt.frame(0.125);
+        assert_eq!(rt.state.form.picker.preview, web["matches"][1].as_str());
+        let (x, y) = rt.find("theme-hackerman").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("theme-hackerman") && e.item_selected),
+            "pointer at {x} {y}, drawer {:?}",
+            rt.find("drawer")
+        );
+        rt.frame(0.125);
+        assert_eq!(rt.state.form.picker.preview, Some("hackerman"));
+        rt.pointer_move(1., 1.);
+        query(rt, "napster");
+        rt.frame(0.125);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("dark") && e.disabled)
+        );
+        query(rt, "catppuccin");
+        rt.frame(0.125);
+        assert_eq!(ids(rt, "variation-"), web["accents"]);
+        assert_ne!(border(rt), kept, "the chat should use the preview colours");
+        for (key, name) in [("theme-catppuccin", "row"), ("swatch-catppuccin", "swatch")] {
+            let rect = &web[name];
+            compare_boxes(
+                rt,
+                &rt.elements(),
+                &json!({(key):[rect["x"],rect["y"],rect["width"],rect["height"]]}),
+                width,
+            );
+        }
+        assert_eq!(rt.state.settings["theme"], web["chosen"]);
+        rt.key(Key::Escape.into());
+        rt.frame(0.125);
+        assert_eq!(rt.state.screen, Screen::None);
+        assert_eq!(rt.state.settings["theme"], web["chosen"]);
+        assert_eq!(border(rt), kept, "Escape restores the chat colours");
+        assert!(rt.state.form.picker.preview.is_none());
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    click(rt, "appearance");
+    query(rt, "catppuccin");
+    rt.frame(0.125);
+    click(rt, "variation-peach");
+    assert_eq!(rt.state.settings["theme"], "catppuccin");
+    assert_eq!(rt.state.settings["variations"]["catppuccin"], "peach");
+    click(rt, "filter");
+    query(rt, "ka");
+    rt.key(Key::Enter.into());
+    rt.frame(0.125);
+    assert_eq!(rt.state.screen, Screen::None);
+    assert_eq!(rt.state.settings["theme"], measured[0]["matches"][0]);
+    rt.state.settings = saved;
+    rt.state.version += 1;
+    rt.frame(0.016);
+}
+
 fn compare_jump(rt: &Runtime<Window>, web: &Value) {
     let elements = rt.elements();
     let field = elements
@@ -992,6 +1138,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
+    inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);
     inspect_conversations(rt, &web["conversations"]);
     inspect_topics(rt, &web["conversations"]["topics"]);
@@ -1235,10 +1382,13 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         assert!(rt.find(&format!("{command}-{network}")).is_some());
     }
     click(rt, "section-Interface");
-    click(rt, "themes");
+    click(rt, "close");
+    click(rt, "appearance");
     click(rt, "light");
     assert_eq!(rt.state.settings["light"], true);
-    click(rt, "back");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    click(rt, "settings");
     click(rt, "statusMessages-each");
     settled(rt);
     assert_eq!(rt.state.chat.preferences["statusMessages"], "each");

@@ -110,11 +110,13 @@ pub fn parse(value: &str) -> Option<Color> {
         parts.next()?.ok()?,
     ))
 }
-pub fn use_theme(settings: &Value, dark: bool) {
+pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core::Appearance>) {
     LIGHT.set(settings["light"].as_bool().unwrap_or(!dark));
-    let theme = selected(settings);
+    let theme = appearance
+        .and_then(|panel| catalog().iter().find(|t| t["id"] == panel.shown))
+        .unwrap_or_else(|| selected(settings));
     let id = string(&theme["id"]);
-    let mode = scheme(theme);
+    let mode = appearance.map_or_else(|| scheme(theme), |panel| panel.scheme.as_str());
     let colors = &theme["colors"][mode];
     let variations = items(&theme["variations"]);
     let choice = variations

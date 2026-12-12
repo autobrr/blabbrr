@@ -1,4 +1,9 @@
 import {
+  catalog,
+  matchingThemes,
+  resolveTarget,
+  themeModes,
+  type Choice,
   paletteGroups,
   behind,
   previewOptions,
@@ -60,7 +65,7 @@ import { sidebar } from "./sidebar"
 
 declare function dayLabel(at: number, now: number): string
 declare function clockTime(at: number): string
-declare function commandScore(value: string, query: string): number
+declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
 let roster: { room: number; list: MemberList } | undefined
 let lastRoster: typeof roster
@@ -355,6 +360,8 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "themes"; query: string }
+  | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
   | { kind: "order"; id: number; over: number }
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
@@ -376,6 +383,21 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
+  if (request.kind === "appearance") {
+    const { choice, preview, dark } = request
+    const chosen = resolveTarget(catalog, choice, null, dark)
+    const { theme, scheme, variation } = resolveTarget(catalog, choice, preview, dark)
+    const system = dark ? "dark" : "light"
+    return {
+      chosen: chosen.theme.id,
+      shown: theme.id,
+      scheme,
+      variation,
+      swatch: choice.mode === "system" ? system : choice.mode,
+      modes: themeModes(theme, choice.mode, system),
+    }
+  }
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "soju") return sojuPicker(request.networks, request.username, new Set(request.skipped))
   if (request.kind === "trackers") return trackerChoices(request.trackers, request.open, request.query).map(({ index }) => index)

@@ -248,6 +248,9 @@ impl Window {
         if self.screen == Screen::Add && self.tracker_key(ev, tx) {
             return true;
         }
+        if self.screen == Screen::Themes && self.appearance_key(ev, tx) {
+            return true;
+        }
         if self.screen == Screen::Jump && self.palette_key(ev, tx, width) {
             return true;
         }

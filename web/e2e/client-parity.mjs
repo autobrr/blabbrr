@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { catalog } from "../src/ui/theme/catalog.gen.ts"
+import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, openPage, openSettings } from "./browser.mjs"
 
@@ -14,6 +14,64 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureAppearance(width) {
+  await page.setViewportSize({ width, height: 800 })
+  const open = async () => {
+    if (width < 832) await page.getByRole("button", { name: "Show networks and channels" }).click()
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    await panel.locator("[cmdk-item][data-selected=true]").waitFor()
+    await panel.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)))
+  }
+  const panel = page.locator('[data-panel="appearance"]')
+  const field = panel.getByRole("combobox")
+  const current = () => page.evaluate(() => document.documentElement.dataset.theme)
+  const preview = (id) => page.waitForFunction((id) => document.documentElement.dataset.theme === id, id, { timeout: 5000 })
+  const close = async () => {
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "hidden" })
+  }
+  const before = await current()
+  await open()
+  const measured = await panel.evaluate((node) => {
+    const boxes = {}
+    for (const [name, selector] of Object.entries({
+      "panel-frame": null, "appearance-header": "[data-slot=sheet-header]", "appearance-title": "h2",
+      "appearance-intro": "p", "appearance-modes": "[data-slot=toggle-group]", "appearance-search": "[data-slot=command-input-wrapper]",
+      "drawer": "[cmdk-list]", "appearance-footer": "p:has(kbd)",
+    })) {
+      const { x, y, width, height } = (selector === null ? node : node.querySelector(selector)).getBoundingClientRect()
+      boxes[name] = [x, y, width, height]
+    }
+    return {
+      boxes, placeholder: node.querySelector("input").placeholder,
+      title: node.querySelector("h2").textContent, intro: node.querySelector("p").textContent,
+      keys: Array.from(node.querySelectorAll("kbd"), (el) => el.textContent),
+      ids: Array.from(node.querySelectorAll("[cmdk-item]"), (el) => el.dataset.value),
+      chosen: node.querySelector('[aria-label="In use"]').closest("[cmdk-item]").dataset.value,
+    }
+  })
+  assert.equal(measured.chosen, before)
+  await field.fill("zzzxxyy")
+  measured.empty = await panel.locator("[cmdk-empty]").textContent()
+  await field.fill("ka")
+  await panel.locator("[cmdk-item]").first().waitFor()
+  measured.matches = await panel.locator("[cmdk-item]").evaluateAll((items) => items.map((item) => item.dataset.value))
+  await field.press("ArrowDown")
+  await preview(measured.matches[1])
+  await field.fill("napster")
+  await preview("napster")
+  assert(await panel.locator("[data-slot=toggle-group-item]").filter({ hasText: /^Dark$/ }).isDisabled())
+  await field.fill("catppuccin")
+  await preview("catppuccin")
+  const row = panel.locator('[cmdk-item][data-value="catppuccin"]')
+  measured.swatch = await row.locator(":scope > span").first().boundingBox()
+  measured.row = await row.boundingBox()
+  measured.accents = await panel.locator('[aria-label^="Accent colour"] button').evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))
+  await close()
+  await preview(before)
+  return measured
+}
+
 async function measureJump(panel) {
   const field = panel.getByRole("combobox")
   const snapshot = () => panel.evaluate((node) => {
@@ -167,6 +225,9 @@ try {
   await page.locator(".sidebar .network-row").first().click({ button: "right" })
   await entries.filter({ hasText: "Expand channels" }).click()
   const search = await measureSearch()
+  const appearance = [await measureAppearance(1280), await measureAppearance(720)]
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator(".app > .sidebar").waitFor()
   const conversations = {}
   const menuFor = async (name) => {
     await page.locator(".sidebar .room", { hasText: name }).first().click({ button: "right" })
@@ -456,7 +517,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search }))
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance }))
 } finally {
   await browser.close()
 }

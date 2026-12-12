@@ -38,7 +38,6 @@ impl Window {
     pub fn settings_view(&self, width: f32) -> El {
         let mut body = stack();
         match self.screen {
-            Screen::Themes => return self.themes(),
             Screen::Words => return self.mention_words(),
             Screen::Password => return self.password(),
             _ => {}
@@ -131,10 +130,7 @@ impl Window {
                             }),
                     )
                 }
-                body = body
-                    .child(nav("themes", "Theme", Screen::Themes))
-                    .child(heading("Text size"))
-                    .child(sizes);
+                body = body.child(heading("Text size")).child(sizes);
                 body = self
                     .preference_controls(body, section)
                     .child(self.local_setting("hideChannels", "Hide the channel list"))
@@ -244,87 +240,6 @@ impl Window {
                 .child(heading(&control.title))
                 .child(hint(&control.hint))
                 .child(options);
-        }
-        body
-    }
-    fn themes(&self) -> El {
-        let mut modes = group();
-        for (key, title, value) in [
-            ("system", "System", Value::Null),
-            ("light", "Light", json!(true)),
-            ("dark", "Dark", json!(false)),
-        ] {
-            modes = modes.child(
-                action(key, title)
-                    .fill(if self.settings["light"] == value {
-                        tint()
-                    } else {
-                        panel()
-                    })
-                    .on_press(move |s: &mut Window| {
-                        s.settings["light"] = value.clone();
-                        s.version += 1;
-                        s.persist();
-                    }),
-            );
-        }
-        let mut body = stack()
-            .child(nav("back", "Settings", Screen::Settings))
-            .child(modes);
-        for theme in theme::catalog() {
-            let id = string(&theme["id"]);
-            let name = string(&theme["name"]);
-            let selected = theme::selected(&self.settings)["id"] == id;
-            let colors = &theme["swatch"][theme::scheme(theme)];
-            let mut choice = group()
-                .key(format!("theme-{id}"))
-                .h(36.)
-                .px(10.)
-                .radius(8.)
-                .hover(hover())
-                .cursor(Cursor::Pointer)
-                .child(label(
-                    name,
-                    14.,
-                    550.,
-                    if selected { blue() } else { foreground() },
-                ))
-                .child(spacer());
-            for key in ["background", "foreground", "primary"] {
-                if let Some(color) = theme::parse(string(&colors[key])) {
-                    choice = choice.child(el().size(16., 16.).radius(8.).fill(color))
-                }
-            }
-            body = body.child(choice.on_press(move |s: &mut Window| {
-                s.settings["theme"] = json!(id);
-                s.version += 1;
-                s.persist()
-            }));
-            if selected {
-                let mut swatches = group();
-                for v in items(&theme["variations"]) {
-                    let variation = string(&v["id"]);
-                    if let Some(color) = theme::parse(string(&v[theme::scheme(theme)])) {
-                        swatches = swatches.child(
-                            el().key(format!("variation-{variation}"))
-                                .label(variation.to_owned())
-                                .role("button")
-                                .cursor(Cursor::Pointer)
-                                .size(21., 21.)
-                                .radius(11.)
-                                .fill(color)
-                                .on_press(move |s: &mut Window| {
-                                    s.settings["variations"][id] = json!(variation);
-                                    s.version += 1;
-                                    s.persist();
-                                }),
-                        );
-                    }
-                }
-                if !items(&theme["variations"]).is_empty() {
-                    body = body.child(swatches)
-                }
-            }
         }
         body
     }

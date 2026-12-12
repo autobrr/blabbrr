@@ -23,7 +23,7 @@ export const modules = {
   "core/alerts": { imports: [], packages: [] },
   "core/roster": { imports: ["protocol"], packages: [] },
   "ui/primitives": { imports: [], packages: components },
-  "ui/theme": { imports: ["ui/primitives"], packages: screen },
+  "ui/theme": { imports: ["ui/primitives", "core/presentation"], packages: screen },
   "ui/kit": { imports: ["core/presentation", "protocol", "core/transport", "core/session", "core/alerts", "core/roster", "ui/primitives"], packages: screen },
   "ui/previews": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/timeline": { imports: ["core/presentation", "protocol", "core/timeline", "core/roster", "ui/kit", "ui/previews"], packages: screen },

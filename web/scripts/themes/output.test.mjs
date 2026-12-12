@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom"
 import { describe, expect, test } from "vitest"
 
 import { bootScript, paintKey } from "../../src/ui/theme/boot.ts"
-import { catalog } from "../../src/ui/theme/catalog.gen.ts"
+import { catalog } from "../../src/core/presentation/catalog.gen.ts"
 import { hostedFonts } from "./compile.mjs"
 
 const web = path.resolve(import.meta.dirname, "..", "..")

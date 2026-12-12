@@ -1,3 +1,6 @@
+export { catalog } from "./catalog.gen"
+export type { Catalog, Scheme, Theme } from "./catalog"
+export { appearance, appearanceKeys, matchingThemes, resolveTarget, themeModes, type Choice, type Mode } from "./appearance"
 export { placeName, topicFormat, topicSettings, motdHint } from "./topic"
 export * as channelSettings from "./channelSettings"
 export { channelTitle, topicEditor } from "./channel"

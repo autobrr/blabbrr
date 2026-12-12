@@ -1,20 +1,15 @@
 import { Monitor, Moon, Sun } from "lucide-react"
 
 import { cn, ToggleGroup, ToggleGroupItem } from "../primitives"
-import type { Scheme, Theme } from "./catalog"
+import { appearance, themeModes, type Scheme, type Theme } from "@/core/presentation"
 import { useThemeController, useThemeState } from "./context"
-import type { Mode } from "./controller"
 
-const modes: ReadonlyArray<{ id: Mode; label: string; icon: typeof Sun }> = [
-  { id: "system", label: "System", icon: Monitor },
-  { id: "light", label: "Light", icon: Sun },
-  { id: "dark", label: "Dark", icon: Moon },
-]
+const icons = { system: Monitor, light: Sun, dark: Moon }
 
 export function SchemeChoice({ className }: { readonly className?: string }) {
   const controller = useThemeController()
   const state = useThemeState()
-  const single = state.shown.scheme === "both" ? null : state.shown.scheme
+  const modes = themeModes(state.shown, state.choice.mode, state.system)
   return (
     <ToggleGroup
       type="single"
@@ -22,31 +17,34 @@ export function SchemeChoice({ className }: { readonly className?: string }) {
       size="sm"
       className={cn("w-full", className)}
       aria-label="Light or dark"
-      value={single ?? state.choice.mode}
-      disabled={single !== null}
+      value={modes.selected}
+      disabled={modes.locked}
       onValueChange={(mode) => {
         if (mode === "system" || mode === "light" || mode === "dark") {
           controller.choose({ mode })
         }
       }}
     >
-      {modes.map(({ id, label, icon: Icon }) => (
-        <ToggleGroupItem key={id} value={id} className={cn("gap-1.5", id === "system" ? "flex-[1.5]" : "flex-1")}>
-          <Icon aria-hidden />
-          {id === "system" ? `System (${state.system})` : label}
-        </ToggleGroupItem>
-      ))}
+      {modes.buttons.map(({ id, label }) => {
+        const Icon = icons[id]
+        return (
+          <ToggleGroupItem key={id} value={id} className={cn("gap-1.5", id === "system" ? "flex-[1.5]" : "flex-1")}>
+            <Icon aria-hidden />
+            {label}
+          </ToggleGroupItem>
+        )
+      })}
     </ToggleGroup>
   )
 }
 
 export function ThemeDetails({ className }: { readonly className?: string }) {
   const state = useThemeState()
-  const single = state.shown.scheme === "both" ? null : state.shown.scheme
+  const modes = themeModes(state.shown, state.choice.mode, state.system)
   return (
     <div className={cn("flex h-9 items-center gap-3 overflow-x-auto overflow-y-hidden px-0.5", className)}>
-      {state.shown.variations.length > 0 ? <AccentChoice /> : <p className="truncate text-xs text-muted-foreground">One accent colour</p>}
-      {single !== null && <p className="ml-auto shrink-0 text-xs text-muted-foreground">{single === "dark" ? "Dark only" : "Light only"}</p>}
+      {state.shown.variations.length > 0 ? <AccentChoice /> : <p className="truncate text-xs text-muted-foreground">{appearance.singleAccent}</p>}
+      {modes.locked && <p className="ml-auto shrink-0 text-xs text-muted-foreground">{modes.restriction}</p>}
     </div>
   )
 }

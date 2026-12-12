@@ -9,6 +9,7 @@ use rune::{
 use std::{collections::HashMap, env};
 
 mod account;
+mod appearance;
 mod channel;
 mod chrome;
 mod conversation;
@@ -600,7 +601,13 @@ fn can_dock(width: f32, channels: bool) -> bool {
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
-    theme::use_theme(&s.settings, cx.system_dark());
+    let appearance = (s.screen == Screen::Themes)
+        .then(|| {
+            s.chat
+                .appearance(&s.settings, s.form.picker.preview, cx.system_dark())
+        })
+        .flatten();
+    theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
     if !s.connected {
         return s.account();
     }
@@ -660,19 +667,19 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if people && let Some(room) = s.chat.active {
         root = root.child(chrome::people(s, room, chrome::PeoplePanel::Dock))
     }
-    if drawer {
+    if let Some(panel) = appearance {
+        root = root.child(s.appearance_panel(&panel, width, cx.window_size().1))
+    } else if drawer {
         root = root.child(s.dialog(width, cx.window_size().1))
     }
     s.overlay_layer(root, width, cx.window_size().1)
 }
 
 fn app() -> App<Window> {
-    let app = App::new(AppSpec::new(
-        "blabbrr",
-        (1140., 760.),
-        Window::default,
-        view,
-    ))
+    let app = App::new(AppSpec {
+        poll: Some(Window::poll_preview),
+        ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
+    })
     .chrome(rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT

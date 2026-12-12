@@ -32,7 +32,7 @@ impl Screen {
             Self::Jump => layout::JUMP_TITLE,
             Self::Search => "Search history",
             Self::Settings => "Settings",
-            Self::Themes => "Theme",
+            Self::Themes => layout::THEME_TITLE,
             Self::Words => "Mention words",
             Self::Password => "Change password",
             Self::Add | Self::Setup => "Add a network",
@@ -88,6 +88,7 @@ pub struct Form {
     pub(super) fields: HashMap<String, TextEdit>,
     pub data: Value,
     pub selected: usize,
+    pub picker: appearance::Picker,
     pub jump_choice: String,
     pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
@@ -214,6 +215,9 @@ impl Window {
         }
         let from_topic = matches!(self.screen, Screen::Topic(id) if self.chat.active == Some(id) && self.chat.sidebar.topic.is_some());
         self.overlay = None;
+        if self.form.picker.preview.is_some() {
+            self.version += 1;
+        }
         self.screen = screen;
         self.form = Form::default();
         tx.instant();
@@ -228,6 +232,7 @@ impl Window {
                     .set("place", string(&self.settings["searchPlace"]));
                 tx.focus("filter", false);
             }
+            Screen::Themes => self.open_picker(tx),
             Screen::Jump => {
                 self.first_choice(self.chat.palette("", None));
                 tx.focus("filter", false)
@@ -384,9 +389,7 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Settings | Screen::Themes | Screen::Words | Screen::Password => {
-                self.settings_view(width)
-            }
+            Screen::Settings | Screen::Words | Screen::Password => self.settings_view(width),
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_) => {
                 self.network_view()
             }
@@ -409,4 +412,36 @@ impl Window {
         );
         backdrop.child(dialog)
     }
+}
+
+pub fn key_hints(key: &str, hints: &[(&[&str], &str)], rem: f32, height: f32) -> El {
+    let mut footer = group()
+        .key(key)
+        .gap(0.375 * rem)
+        .h(height + 1.)
+        .px(rem)
+        .pt(1.)
+        .child(
+            el().h(1.)
+                .fill(edge())
+                .pin(Some(0.), Some(0.), None, Some(0.)),
+        );
+    for &(keys, meaning) in hints {
+        for key in keys {
+            footer = footer.child(keycap(key, rem));
+        }
+        footer = footer.child(label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
+    }
+    footer
+}
+
+pub fn keycap(name: &str, rem: f32) -> El {
+    row()
+        .center()
+        .min_w(1.25 * rem)
+        .h(1.25 * rem)
+        .px(0.25 * rem)
+        .radius(4.)
+        .border(1., edge())
+        .child(label(name, 0.75 * rem, 500., dim()))
 }

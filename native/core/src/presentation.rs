@@ -62,6 +62,64 @@ impl Chat {
 
 include!(concat!(env!("OUT_DIR"), "/destinations.rs"));
 
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Deserialize)]
+pub struct ModeButton {
+    pub id: ThemeMode,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+pub struct ThemeModes {
+    pub selected: ThemeMode,
+    pub locked: bool,
+    pub restriction: Option<String>,
+    pub buttons: Vec<ModeButton>,
+}
+
+#[derive(Deserialize)]
+pub struct Appearance {
+    pub chosen: String,
+    pub shown: String,
+    pub scheme: String,
+    pub swatch: String,
+    pub variation: Option<String>,
+    pub modes: ThemeModes,
+}
+
+impl Chat {
+    pub fn themes(&self, query: &str) -> Vec<String> {
+        self.query(json!({"kind":"themes","query":query}))
+    }
+
+    pub fn appearance(
+        &self,
+        settings: &Value,
+        preview: Option<&str>,
+        dark: bool,
+    ) -> Option<Appearance> {
+        let mode = match settings["light"].as_bool() {
+            Some(true) => "light",
+            Some(false) => "dark",
+            None => "system",
+        };
+        self.query(json!({
+            "kind":"appearance", "dark":dark, "preview":preview,
+            "choice": {
+                "mode":mode, "theme":settings["theme"].as_str().unwrap_or_default(),
+                "variations":settings["variations"].as_object().cloned().unwrap_or_default()
+            }
+        }))
+    }
+}
+
 #[derive(Deserialize, Clone)]
 pub struct Choice {
     pub target: Destination,

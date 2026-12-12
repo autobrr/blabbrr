@@ -244,23 +244,7 @@ impl Window {
                     .pb(0.5 * rem)
                     .child(content),
             );
-        let mut footer = group()
-            .key("search-keys")
-            .gap(0.375 * rem)
-            .h(2.35 * rem + 1.)
-            .px(rem)
-            .pt(1.)
-            .child(
-                el().h(1.)
-                    .fill(edge())
-                    .pin(Some(0.), Some(0.), None, Some(0.)),
-            );
-        for &(keys, meaning) in layout::SEARCH_KEYS {
-            for key in keys {
-                footer = footer.child(keycap(key, rem));
-            }
-            footer = footer.child(label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
-        }
+        let footer = key_hints("search-keys", layout::SEARCH_KEYS, rem, 2.35 * rem);
         drawer
             .padding(border)
             .child(header)
@@ -556,17 +540,6 @@ impl Window {
             )
             .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx))
     }
-}
-
-fn keycap(name: &str, rem: f32) -> El {
-    row()
-        .center()
-        .min_w(1.25 * rem)
-        .h(1.25 * rem)
-        .px(0.25 * rem)
-        .radius(4.)
-        .border(1., edge())
-        .child(label(name, 0.75 * rem, 500., dim()))
 }
 
 fn rule(color: Color, height: f32) -> El {

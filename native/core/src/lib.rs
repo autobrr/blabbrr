@@ -5,10 +5,11 @@ pub mod layout {
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
-    Badge, ChannelPanel, Choice, CommandItem, Control, Destination, Edit, MemberContent, MemberRow,
-    ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
-    NetworkCommand, NetworkSection, Palette, PaletteGlyph, People, RoomCommand, RoomMute,
-    SearchAction, SearchBody, SearchIcon, SearchPanel, Sidebar, SojuPicker,
+    Appearance, Badge, ChannelPanel, Choice, CommandItem, Control, Destination, Edit,
+    MemberContent, MemberRow, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft,
+    ModerationPrompt, MuteTarget, NetworkCommand, NetworkSection, Palette, PaletteGlyph, People,
+    RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, Sidebar, SojuPicker,
+    ThemeMode,
 };
 mod transport;
 
