@@ -669,8 +669,11 @@ try {
   rosters.sheet = await measurePeople('[data-panel="members"]')
   await sheet.getByRole("searchbox").fill("copper")
   await sheet.locator(".members-total", { hasText: "1 of " }).waitFor()
-  const total = await page.locator(".head-people span").textContent()
-  assert.equal(await sheet.locator(".members-total").textContent(), `1 of ${total} people`)
+  const { total, summary } = await sheet.evaluate((node) => ({
+    total: document.querySelector(".head-people span").textContent,
+    summary: node.querySelector(".members-total").textContent,
+  }))
+  assert.equal(summary, `1 of ${total} people`)
   assert.equal(await sheet.locator('[aria-label="Moderate CopperComet"]').count(), 0)
   await sheet.getByRole("searchbox").fill("SiteBridge")
   const trigger = sheet.getByRole("button", { name: "Moderate SiteBridge" })

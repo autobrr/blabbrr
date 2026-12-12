@@ -7,12 +7,12 @@ import type { Timeline } from "@/core/timeline"
 import { type Buffer, type Member, type NetworkStatus, type QuoteMode } from "@/protocol"
 
 import { useLookups, useSession } from "../kit"
-import { useMembers } from "../members"
+import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { useDraft } from "./drafts"
 import { MentionList } from "./MentionList"
 
-type Props = { readonly buffer: Buffer; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
+type Props = { readonly buffer: Buffer; readonly members: Members; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
 
 const quoteChoices: ReadonlyArray<{ mode: QuoteMode; label: string; hint: string }> = [
   { mode: "auto", label: "Auto", hint: "Quote only when the message is far up" },
@@ -27,7 +27,7 @@ const waitingPhases = {
   waiting: "is reconnecting",
 } as const
 
-export function Composer({ buffer, network, timeline }: Props) {
+export function Composer({ buffer, members, network, timeline }: Props) {
   const session = useSession()
   const lookups = useLookups()
   const [draft, change] = useDraft(buffer.id)
@@ -43,7 +43,6 @@ export function Composer({ buffer, network, timeline }: Props) {
   const mentionListId = useId()
   const replyTo = draft.replyTo
 
-  const members = useMembers(buffer)
   const plan = useQuery({
     queryKey: ["reply-plan", replyTo?.id, draft.quote],
     queryFn: ({ signal }) => lookups.replyPlan(replyTo?.id ?? 0, draft.quote, signal),

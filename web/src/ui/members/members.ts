@@ -20,7 +20,7 @@ export type Members = {
   readonly retry: () => void
 }
 
-export function useMembers(buffer: Buffer | null): Members {
+function useRoster(buffer: Buffer | null): Members {
   const lookups = useLookups()
   const id = buffer?.kind === "channel" && !buffer.closed ? buffer.id : null
   const version = useSessionState((state) => (id === null ? "" : rosterVersion(state.rosters, id)))
@@ -45,8 +45,9 @@ export function useMembers(buffer: Buffer | null): Members {
   return { list: undefined, may: nothing, byAccount: noAccounts, state: query.isError ? "failed" : "loading", retry }
 }
 
-export function useNickFinder(buffer: Buffer | null, me: string): NickFinder {
-  const { list } = useMembers(buffer)
+export function useMembers(buffer: Buffer | null, me: string): { members: Members; nicks: NickFinder } {
+  const members = useRoster(buffer)
+  const { list } = members
   const names =
     buffer?.kind === "query"
       ? buffer.name
@@ -54,5 +55,6 @@ export function useNickFinder(buffer: Buffer | null, me: string): NickFinder {
           .map((member) => member.nick)
           .sort()
           .join(" ")
-  return useMemo(() => nickFinder(names === "" ? [] : names.split(" "), me), [names, me])
+  const nicks = useMemo(() => nickFinder(names === "" ? [] : names.split(" "), me), [names, me])
+  return { members, nicks }
 }

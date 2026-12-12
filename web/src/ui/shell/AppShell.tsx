@@ -9,7 +9,7 @@ import { Login, Setup } from "../account"
 import { ChannelSettings } from "../channel"
 import { changeDraft, Composer, mentionInDraft } from "../composer"
 import { IconAction, keys, placeName, plural, useHeldTrue, useMediaQuery, useSession, useSessionState } from "../kit"
-import { MembersList, MembersPanel, useMembers, useNickFinder } from "../members"
+import { MembersList, MembersPanel, useMembers } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
 import { Panes, type Pane } from "../panes"
@@ -111,8 +111,7 @@ function Chat() {
   })
   const mentions = useSessionState((state) => mentionCount(state.buffers))
   const offline = useHeldTrue(link === "reconnecting" || link === "connecting", bannerGraceMs)
-  const members = useMembers(buffer)
-  const nicks = useNickFinder(buffer, network?.nick ?? "")
+  const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => setPanel((current) => (current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null)), [])
   const openSettings = useCallback((section: SettingsSection | null) => setPanel({ kind: "settings", section }), [])
@@ -288,7 +287,7 @@ function Chat() {
       {buffer !== null && timeline !== null ? (
         <>
           <TimelineView key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
-          <Composer key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
+          <Composer members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
         </>
       ) : synced && networkCount === 0 ? (
         <section className="welcome">
@@ -312,7 +311,7 @@ function Chat() {
           {stage}
           {peopleDocked && (
             <aside className="people-dock" data-panel="members" aria-label={`People in ${name}`}>
-              <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} closeLabel="Hide the people list" onClose={hidePeople} onMention={mention} />
+              <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} closeLabel="Hide the people list" onClose={hidePeople} onMention={mention} />
             </aside>
           )}
         </>
@@ -322,7 +321,7 @@ function Chat() {
           onShown={setPane}
           start={sidebar}
           startLabel="Networks and channels"
-          end={members.state === "none" ? null : <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} onClose={() => setPane("chat")} onMention={mention} />}
+          end={members.state === "none" ? null : <MembersList members={members} key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} onClose={() => setPane("chat")} onMention={mention} />}
           endLabel={`People in ${name}`}
         >
           {stage}
@@ -361,7 +360,7 @@ function Chat() {
         }}
       />
       <ChannelSettings buffer={panel?.kind === "channel" ? panel.buffer : null} onClose={close} />
-      <MembersPanel open={wide && !peopleDocked && panel?.kind === "members" && members.state !== "none"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
+      <MembersPanel members={members} open={wide && !peopleDocked && panel?.kind === "members" && members.state !== "none"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
     </div>
   )
 }

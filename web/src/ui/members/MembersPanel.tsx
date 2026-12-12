@@ -8,7 +8,7 @@ import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
 import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
 import { memberIcons } from "./icons"
-import { useMembers } from "./members"
+import type { Members } from "./members"
 import { ModerateDialog, type Asking } from "./ModerateDialog"
 import { layout, movesFor, type Move } from "@/core/presentation"
 
@@ -16,6 +16,7 @@ type Props = {
   readonly open: boolean
   readonly onClose: () => void
   readonly buffer: Buffer | null
+  readonly members: Members
   readonly name: string
   readonly me: string
   readonly onMention: (nick: string) => void
@@ -23,13 +24,13 @@ type Props = {
 
 const overscan = 15
 
-export function MembersPanel({ open, onClose, buffer, name, me, onMention }: Props) {
+export function MembersPanel({ open, onClose, buffer, members, name, me, onMention }: Props) {
   const focus = useReturnFocus()
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} style={{ width: `min(${String(layout.peopleSheet)}rem, 100vw)` }} className="gap-0 p-0 sm:max-w-none">
         <SheetTitle className="sr-only">People in {name}</SheetTitle>
-        <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={me} onClose={onClose} onMention={onMention} />
+        <MembersList key={buffer?.id ?? 0} buffer={buffer} members={members} name={name} me={me} onClose={onClose} onMention={onMention} />
       </SheetContent>
     </Sheet>
   )
@@ -60,8 +61,7 @@ function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[
   }
 }
 
-export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, onMention }: Omit<Props, "open"> & { readonly closeLabel?: string }) {
-  const members = useMembers(buffer)
+export function MembersList({ buffer, members, name, me, closeLabel = "Close", onClose, onMention }: Omit<Props, "open"> & { readonly closeLabel?: string }) {
   const [asking, setAsking] = useState<Asking | null>(null)
   const mine = members.list?.find((member) => sameNick(member.nick, me))?.role
   const actionsFor = useMemberActions(buffer?.id ?? null, members.may, mine, onMention, setAsking)
