@@ -102,6 +102,10 @@ export type SojuLogin = {
   password: string
 }
 
+function sojuCredentials(login: SojuLogin): SojuLogin {
+  return { ...login, address: login.address.trim(), username: login.username.trim() }
+}
+
 export type Credentials = { readonly username: string; readonly password: string }
 
 export type SignIn = Credentials & { readonly rememberMe: boolean }
@@ -270,8 +274,8 @@ export function createApi(options: ApiOptions = {}): Api {
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
-    sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: login, signal, timeoutMs: 20_000 })).networks,
-    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...login, names }, timeoutMs: 60_000 })).networks,
+    sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
+    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
     pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),
