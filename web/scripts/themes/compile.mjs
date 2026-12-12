@@ -149,7 +149,6 @@ export function compileTheme({ file, css, scope }) {
     sheet.append(rule(selector, light))
   }
   if (scheme === "both") {
-    // The dark selector outranks [data-variation]. Keep the default on the base rule.
     if (variations.length > 0) dark.delete("--variation-color")
     const media = postcss.atRule({ name: "media", params: "(prefers-color-scheme: dark)" })
     media.append(rule(`${selector}${lightOverride}`, dark))
