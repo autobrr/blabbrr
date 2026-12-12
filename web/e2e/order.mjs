@@ -155,6 +155,7 @@ check(
   JSON.stringify(await order(page)),
 )
 
+await page.locator("[data-slot='context-menu-content']").waitFor({ state: "detached" })
 await page.route("**/api/networks/order", (route) => route.abort())
 const kept = await order(page)
 await page.locator(".sidebar .network-slot", { hasText: "127.0.0.2" }).locator(".network-head").focus()

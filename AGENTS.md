@@ -18,4 +18,4 @@ Cargo builds the TypeScript client into the Rust binary. Rune draws the desktop 
 | Use the shared draft edit when clicking a member or choosing Mention. | Chromium checks empty and existing drafts. Rune exercises the member list, the secondary menu, composer focus and trailing whitespace. |
 | Use single-line form inputs for credentials and keep the multiline composer separate. | The macOS and Linux simulator tests paste a disposable password, press Return and wait for the signed-in chat to reconnect. |
 | Keep macOS window buttons in the native title bar. | The macOS chat test checks that the window controls take no space inside the client. |
-| Preview network moves within each sidebar group and save the shared order only on drop. | The Rune simulator measures both rows during a drag, checks Escape and drop, and distinguishes clicks from drags using the web threshold. |
+| Preview network moves within each sidebar group and save the shared order only on drop. | `make parity` checks the lift and neighboring rows before release in Chromium and Rune. Rune also checks Escape, drop and the web threshold for distinguishing clicks from drags. |
