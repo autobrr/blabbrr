@@ -1,4 +1,5 @@
 import { openPage } from "./browser.mjs"
+import { ircVisitor } from "./visitor.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -75,6 +76,12 @@ await room("#help").click({ button: "right" })
 await menu.getByRole("menuitem", { name: "Unmute #help" }).click()
 check(await until(async () => (await named("#help"))?.muted === false), "unmuting a channel brings it back")
 
+const guest = ircVisitor("MapleGuest")
+await guest.ready
+guest.send("JOIN #lounge")
+guest.send("PRIVMSG #lounge :Good morning")
+await until(async () => (await named("#lounge"))?.badge === true)
+guest.close()
 const lounge = await named("#lounge")
 if (lounge?.badge === true) {
   await room("#lounge").click({ button: "right" })

@@ -76,6 +76,7 @@ rune-check: web
 	bash native/demo.sh bash native/check.sh panes
 	bash native/demo.sh bash native/check.sh pings
 	bash native/demo.sh bash native/check.sh networks
+	bash native/demo.sh bash native/check.sh menus
 
 parity: web-deps
 	cd web && node scripts/lint/presentation.mjs

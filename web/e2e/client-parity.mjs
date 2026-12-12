@@ -1459,6 +1459,7 @@ try {
       await moderate.getByRole("button", { name: "Cancel" }).click()
     } else await page.keyboard.press("Escape")
     await moderate.waitFor({ state: "hidden" })
+    await trigger.and(page.locator(":focus")).waitFor({ timeout: 3000 })
     assert.equal(await sheet.getByRole("searchbox").inputValue(), "SiteBridge")
   }
   await sheet.locator(".sheet-head button").click()

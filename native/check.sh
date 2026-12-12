@@ -12,7 +12,7 @@ case ${1:-} in
         exec cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::account_with_the_demo -- --exact --ignored
         ;;
     panes|networks) exec node "web/e2e/$1.mjs" ;;
-    channel|pings)
+    channel|pings|menus)
         export BLABBRR_SIM="127.0.0.1:${BLABBRR_SIM_PORT:?}"
         exec node "web/e2e/$1.mjs"
         ;;
