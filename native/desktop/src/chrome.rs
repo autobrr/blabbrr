@@ -52,7 +52,7 @@ pub fn badge(value: &blabbrr_core::Badge, rem: f32) -> El {
 }
 fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {
     let size = layout::ICONBUTTON * rem;
-    button(key, title, glyph).size(size, size).press_on_return()
+    button(key, title, glyph).size(size, size)
 }
 fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: Option<char>) -> El {
     let ink = sidebar_colors().dim;
@@ -453,15 +453,8 @@ pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
     } else {
         "Close"
     };
-    head = head.child(icon_button(rem, "close-people", close, &CLOSE).on_press(
-        move |s: &mut Window, tx: &mut Tx| {
-            if docked {
-                s.toggle_people()
-            } else {
-                s.show(Screen::None, tx)
-            }
-        },
-    ));
+    head =
+        head.child(icon_button(rem, "close-people", close, &CLOSE).on_press(Window::close_people));
     let summary = label(&people.summary, 0.8125 * rem, 400., dim())
         .key("people-total")
         .role("status")

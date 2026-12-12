@@ -99,7 +99,6 @@ impl Window {
                     .label(text.clone())
                     .expanded(open)
                     .focusable(true)
-                    .press_on_return()
                     .cursor(Cursor::Pointer)
                     .w_full()
                     .hover_group()
@@ -176,7 +175,6 @@ impl Window {
                 .role("button")
                 .label(title.to_owned())
                 .focusable(true)
-                .press_on_return()
                 .cursor(Cursor::Pointer)
                 .pin(
                     None,

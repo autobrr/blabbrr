@@ -57,7 +57,6 @@ pub(super) fn welcome(
             .child(
                 settings::button_base("welcome-add", action, primary_ink(), rem)
                     .self_start()
-                    .press_on_return()
                     .fill(primary())
                     .hover(primary().alpha(0.9))
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),

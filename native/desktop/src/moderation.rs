@@ -5,6 +5,7 @@ use rune_kit_core::{Menu, MenuItem};
 
 impl Window {
     pub fn member_actions(
+        &self,
         room: u64,
         nick: String,
         button: El,
@@ -23,13 +24,14 @@ impl Window {
         if !moderates {
             return mention;
         }
+        let open = matches!(&self.overlay, Some(Overlay::Member { room: id, nick: target, point: None }) if *id == room && target == &nick);
         let more = chrome::button(
             &format!("moderate-{nick}-trigger"),
             &format!("Moderate {nick}"),
             &chrome::OPTIONS,
         )
         .size(height, height)
-        .group_opacity(0., 1.)
+        .radius(radius_lg(rem))
         .on_press(move |s: &mut Window| {
             s.overlay = Some(Overlay::Member {
                 room,
@@ -42,7 +44,11 @@ impl Window {
             .gap(0.125 * rem)
             .hover_group()
             .child(mention.min_w(0.).grow(1.))
-            .child(more)
+            .child(if open {
+                more.fill(hover())
+            } else {
+                more.group_opacity(0., 1.)
+            })
     }
 
     pub fn member_menu(

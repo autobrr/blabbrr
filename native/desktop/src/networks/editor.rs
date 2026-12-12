@@ -143,8 +143,7 @@ impl Window {
             save.disabled(true)
         } else {
             save
-        }
-        .press_on_return();
+        };
         footer = footer.child(if small {
             save.w_full()
         } else {

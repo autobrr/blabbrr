@@ -311,7 +311,6 @@ impl Window {
         .size(side, side)
         .radius(0.55 * rem - 4.)
         .pin(None, Some(inset), Some(inset), None)
-        .press_on_return()
         .on_key(move |s: &mut Window, event, _| {
             if event.key != Key::Down || event.mods != rune::Mods::default() {
                 return false;
@@ -339,7 +338,6 @@ impl Window {
                 .child(
                     card.key(format!("card-{id}"))
                         .hover_group_pointer()
-                        .press_on_return()
                         .cursor(Cursor::Pointer)
                         .role("link")
                         .label(link.clone())

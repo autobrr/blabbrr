@@ -68,7 +68,6 @@ fn edge_view(edge: &HistoryEdge, side: &str, rem: f32) -> El {
             .role("button")
             .label(action.clone())
             .focusable(true)
-            .press_on_return()
             .cursor(Cursor::Pointer)
             .on_press(|s: &mut Window| s.chat.retry_history()),
     )

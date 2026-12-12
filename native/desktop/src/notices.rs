@@ -171,7 +171,6 @@ impl Notices {
                     .label(label.clone())
                     .role("button")
                     .focusable(true)
-                    .press_on_return()
                     .cursor(Cursor::Pointer)
                     .min_w(layout::TOASTACTIONMINWIDTH)
                     .px(8.)

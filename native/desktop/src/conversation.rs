@@ -38,7 +38,6 @@ impl Window {
             .label(format!("{} {}", reply.nick, reply.snippet))
             .help(&reply.hint)
             .focusable(true)
-            .press_on_return()
             .cursor(Cursor::Pointer)
             .hover(hover())
             .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx));

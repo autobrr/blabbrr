@@ -531,6 +531,7 @@ fn can_dock(width: f32, channels: bool) -> bool {
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    cx.press_on_return();
     let appearance = (s.screen == Screen::Themes)
         .then(|| {
             s.chat

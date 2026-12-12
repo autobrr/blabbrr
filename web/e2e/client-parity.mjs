@@ -1438,6 +1438,22 @@ try {
   const trigger = sheet.getByRole("button", { name: "Moderate SiteBridge" })
   const actions = page.locator('[role="menu"][data-state="open"] [role="menuitem"]')
   const moderate = page.locator('[data-panel="moderate"]')
+  const nick = sheet.locator('button[title="Mention SiteBridge"]')
+  await trigger.waitFor()
+  await nick.focus()
+  await page.keyboard.press("Shift+F10")
+  await actions.first().waitFor()
+  assert.equal(await actions.first().textContent(), "Mention")
+  await page.keyboard.press("Escape")
+  await nick.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+  await page.keyboard.press("Tab")
+  await trigger.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+  await page.keyboard.press("Enter")
+  await actions.first().waitFor()
+  await page.mouse.move(100, 240)
+  assert.equal(await sheet.locator(".member-menu[data-state=open]").evaluate((button) => getComputedStyle(button).opacity), "1")
+  await page.keyboard.press("Escape")
+  await trigger.and(page.locator(":focus")).waitFor({ timeout: 3000 })
   rosters.prompts = {}
   for (const kind of ["Ban", "Quiet", "Kick"]) {
     await trigger.click()
@@ -1464,6 +1480,7 @@ try {
   }
   await sheet.locator(".sheet-head button").click()
   await sheet.waitFor({ state: "hidden" })
+  await page.locator(".head-people:focus").waitFor({ timeout: 3000 })
   for (const [name, shortcut] of [["settings", "Control+,"], ["search", "Control+f"], ["palette", "Control+k"], ["setup", null]]) {
     if (shortcut) await page.keyboard.press(shortcut)
     else await page.getByRole("button", { name: "Add a network", exact: true }).click()

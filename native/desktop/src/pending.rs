@@ -53,7 +53,6 @@ fn note(p: &Pending, rem: f32) -> Option<El> {
                 .label(action.label.clone())
                 .cursor(Cursor::Pointer)
                 .focusable(true)
-                .press_on_return()
                 .on_press(move |s: &mut Window, tx: &mut Tx| run(s, &tag, command, tx)),
         );
     }

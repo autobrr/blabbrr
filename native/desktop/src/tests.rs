@@ -659,6 +659,13 @@ fn inspect_conversations(rt: &mut Runtime<Window>, web: &Value) {
     );
 }
 
+#[track_caller]
+fn assert_focused(rt: &Runtime<Window>, key: &str) {
+    let elements = rt.elements();
+    let active = elements.iter().find(|e| !e.exiting && e.focused);
+    assert_eq!(active.and_then(|e| e.key.as_deref()), Some(key));
+}
+
 fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     click(rt, "members");
     click(rt, "people-filter");
@@ -675,6 +682,45 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     rt.frame(0.016);
     assert!(rt.state.overlay.is_none());
     assert!(matches!(rt.state.screen, Screen::Members(_)));
+    rt.pointer_move(100., 240.);
+    rt.key(KeyEvent {
+        key: Key::Function(10),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.find("mention").is_some());
+    assert!(rt.find("move-ban").is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.label.as_deref() == Some("Mention SiteBridge"))
+    );
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_focused(rt, trigger);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert!(
+        rt.find("move-ban").is_some(),
+        "Enter on the focused moderation button should open its menu"
+    );
+    assert!(rt.find("mention").is_none());
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some(trigger) && el.opacity == 1.),
+        "The open menu's trigger should remain visible"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_focused(rt, trigger);
     for kind in ["Ban", "Quiet", "Kick"] {
         let (x, y) = rt.find(trigger).expect("operator menu");
         rt.pointer_move(x, y);
@@ -742,6 +788,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
         }
         assert!(rt.state.overlay.is_none());
         assert!(matches!(rt.state.screen, Screen::Members(_)));
+        assert_focused(rt, trigger);
         assert_eq!(rt.state.people_filter.text, "SiteBridge");
         assert!(rt.state.form.busy.is_none());
     }
@@ -757,6 +804,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
         });
     }
     click(rt, "close-people");
+    assert_focused(rt, "members");
 }
 
 fn inspect_modes(rt: &mut Runtime<Window>, room: u64) {
@@ -3204,6 +3252,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, member);
     assert_eq!(rt.state.screen, Screen::None);
     assert_eq!(rt.state.draft.text, "CopperComet: ");
+    assert_focused(rt, "composer");
     rt.key(Key::Text("hey 🦀    ".into()).into());
     rt.frame(0.016);
     click(rt, "members");
@@ -3424,6 +3473,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert!(rt.find("people-filter").is_some());
     click(rt, "close-people");
     assert!(rt.find("people-filter").is_none());
+    assert_focused(rt, "members");
     click(rt, "channels");
     click(rt, "composer");
     rt.key(Key::Text("/query CopperComet Hello from Rune".into()).into());

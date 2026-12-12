@@ -147,7 +147,6 @@ impl Window {
                 }
                 let back = editor::edit_link("another-login", &another, false, rem)
                     .disabled(busy)
-                    .press_on_return()
                     .on_press(Self::another_login);
                 body = body.child(options).child(group().child(back));
                 "import"

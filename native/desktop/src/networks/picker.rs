@@ -78,7 +78,6 @@ impl Window {
                     .child(feedback("tracker-error", &picker.error, rem))
                     .child(
                         settings_button("tracker-retry", &picker.retry, false, rem)
-                            .press_on_return()
                             .on_press(|s: &mut Window| s.fetch(Call::Presets, Self::load_trackers)),
                     ),
             );
@@ -277,7 +276,6 @@ fn shortcut(key: &str, name: &str, detail: &str, rem: f32) -> El {
         .label(name)
         .description(detail)
         .focusable(true)
-        .press_on_return()
         .h(2.25 * rem)
         .px(rem)
         .radius(0.375 * rem)

@@ -350,8 +350,8 @@ impl Window {
             let panel = chrome::people(self, room, chrome::PeoplePanel::Overlay(width))
                 .role("dialog")
                 .label(self.screen.title())
-                .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
-                .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
+                .modal_tx(true, Self::close_people)
+                .on_escape(Self::close_people);
             return row()
                 .key("backdrop")
                 .pin(Some(0.), Some(0.), Some(0.), Some(0.))

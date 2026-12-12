@@ -474,7 +474,6 @@ impl Window {
                 .children(back.map(|label| {
                     chrome::button("back", label, &chrome::BACK)
                         .size(2.25 * rem, 2.25 * rem)
-                        .press_on_return()
                         .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx))
                 }))
                 .child(

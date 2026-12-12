@@ -69,6 +69,14 @@ impl Window {
             self.show(Screen::None, tx);
         }
     }
+    pub fn close_people(&mut self, tx: &mut Tx) {
+        if matches!(self.screen, Screen::Members(_)) {
+            self.show(Screen::None, tx);
+        } else {
+            self.toggle_people();
+        }
+        tx.focus("members", false);
+    }
     pub fn toggle_people(&mut self) {
         self.people_filter.clear();
         self.settings["hidePeople"] = json!(self.settings["hidePeople"] != true);
@@ -104,10 +112,10 @@ impl Window {
                 people.rows.len(),
                 member.height,
                 move |_: &Window, i| keys.rows[i].key.clone().into(),
-                move |_: &Window, i| Self::member_row(room, &people.rows[i], rem),
+                move |s: &Window, i| s.member_row(room, &people.rows[i], rem),
             )
     }
-    fn member_row(room: u64, row: &blabbrr_core::MemberRow, rem: f32) -> El {
+    fn member_row(&self, room: u64, row: &blabbrr_core::MemberRow, rem: f32) -> El {
         use blabbrr_core::MemberContent;
         let line = group().h(row.height).px(0.5 * rem);
         match &row.content {
@@ -157,7 +165,7 @@ impl Window {
                     .label(format!("Mention {nick}"))
                     .focusable(true)
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.mention_member(&nick, tx));
-                Self::member_actions(room, target, button, *moderates, rem, row.height)
+                self.member_actions(room, target, button, *moderates, rem, row.height)
             }
         }
     }

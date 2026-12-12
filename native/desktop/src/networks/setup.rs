@@ -115,7 +115,6 @@ impl Window {
             .role("button")
             .label(&panel.summary)
             .focusable(true)
-            .press_on_return()
             .expanded(more)
             .cursor(Cursor::Pointer)
             .gap(0.)
@@ -186,7 +185,6 @@ impl Window {
                 group_box.child(
                     group().child(
                         edit_link(&format!("start-whole-{key}"), &whole, false, rem)
-                            .press_on_return()
                             .on_press(move |s: &mut Window| s.switch_command(&key, true)),
                     ),
                 )
@@ -245,7 +243,6 @@ impl Window {
             body = body.child(
                 group().child(
                     edit_link(&format!("parts-{key}"), &parts, false, rem)
-                        .press_on_return()
                         .on_press(move |s: &mut Window| s.switch_command(&key, false)),
                 ),
             );
