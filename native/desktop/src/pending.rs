@@ -71,29 +71,6 @@ fn note(p: &Pending, rem: f32) -> Option<El> {
     Some(bar)
 }
 
-fn reply_context(reply: &PendingReply, tag: &str, rem: f32) -> El {
-    let size = 0.8125 * rem;
-    col().w_full().py(2.).child(
-        row()
-            .w_full()
-            .key(format!("pending-reply-{tag}"))
-            .h((size * layout::LINEHEIGHT).round() + 2.)
-            .fill(mix(bg(), foreground(), 0.04))
-            .radius(4.)
-            .center_y()
-            .pr(0.5 * rem)
-            .gap(0.35 * rem)
-            .child(el().w(2.).h_full().fill(blue()))
-            .child(rune::icon(&chrome::ARROW, 13.).color(blue()))
-            .child(label(&reply.nick, size, 650., foreground()).truncate())
-            .child(
-                label(&reply.snippet, size, 400., dim())
-                    .min_w(0.)
-                    .truncate(),
-            ),
-    )
-}
-
 pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     let layout = TranscriptLine::new(s, compact, true);
     let size = layout.size;
@@ -105,7 +82,13 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     );
     let mut body = col().key(format!("pending-body-{tag}")).min_w(0.);
     if let Some(reply) = &p.reply {
-        body = body.child(reply_context(reply, tag, layout.rem));
+        body = body.child(
+            col().w_full().py(2.).child(
+                message::context(&reply.nick, &reply.snippet, layout.rem, false)
+                    .key(format!("pending-reply-{tag}"))
+                    .w_full(),
+            ),
+        );
     }
     let muted = matches!(
         p.delivery,
@@ -134,5 +117,5 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
                 .fill(danger_ink()),
         );
     }
-    row
+    col().w_full().child(row)
 }

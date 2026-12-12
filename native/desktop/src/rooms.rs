@@ -213,57 +213,48 @@ impl Window {
         let mut body = stack()
             .child(heading(&m.nick))
             .child(hint(&m.text).selectable(true));
-        let text = m.text.clone();
         body = body.child(
             group()
                 .child(
-                    action("reply", "Reply")
+                    action("reply", layout::MESSAGE_REPLY)
                         .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, tx)),
                 )
-                .child(
-                    action("copy", "Copy").on_press(move |s: &mut Window, tx: &mut Tx| {
-                        tx.copy(&text);
+                .child(action("copy", layout::MESSAGE_IDLE).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.copy_message(id, tx);
                         s.show(Screen::None, tx)
-                    }),
-                )
+                    },
+                ))
                 .child(
                     action("person", "Member")
                         .on_press(move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx)),
                 ),
         );
-        for (i, url) in self
+        let Some(row) = self
             .chat
             .rows
             .iter()
-            .find(|r| self.chat.lines[r.first].id == m.id)
-            .into_iter()
-            .flat_map(|r| &r.links)
-            .enumerate()
-        {
+            .find(|r| self.chat.lines[r.first].id == id)
+        else {
+            return body;
+        };
+        for (i, url) in row.links.iter().enumerate() {
             let link = url.to_owned();
             body = body.child(
                 action(&format!("preview-{i}"), "View link")
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.preview(room, &link, tx)),
-            )
+            );
         }
-        let relay = m.via.is_none();
-        let nick = m.via.as_ref().unwrap_or(&m.nick).clone();
-        body.child(
-            action(
-                "relay",
-                &format!(
-                    "{} {nick}",
-                    if relay {
-                        "Read relayed messages from"
-                    } else {
-                        "Stop reading relays from"
-                    }
-                ),
-            )
-            .on_press(move |s: &mut Window| {
-                s.fetch(Call::Relay(room, nick.clone(), relay), Self::finish)
-            }),
-        )
+        if let Some(action_data) = &row.relay {
+            let nick = action_data.nick.clone();
+            let enable = action_data.enable;
+            body = body.child(action("relay", &action_data.label).on_press(
+                move |s: &mut Window| {
+                    s.fetch(Call::Relay(room, nick.clone(), enable), Self::finish)
+                },
+            ));
+        }
+        body
     }
     pub fn room_view(&self) -> El {
         let f = &self.form;

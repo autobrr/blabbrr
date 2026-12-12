@@ -246,10 +246,51 @@ fn activity_stops_at_a_new_day_and_replies_keep_styled_links() {
     assert_eq!(chat.rows[0].summary.as_deref(), Some("bitowl joined"));
     assert!(chat.rows[1].day);
     let row = &chat.rows[2];
-    assert!(row.show_reply && row.lead);
+    assert!(row.lead);
+    let actions = row.actions.as_ref().unwrap();
+    let reply = actions.context.as_ref().unwrap();
+    assert_eq!(reply.to, 1);
+    assert_eq!(reply.snippet, "question");
+    assert_eq!(reply.hint, "Jump to the message this replies to");
     assert_eq!(row.links, ["https://example.org/a"]);
     assert_eq!(row.pieces[0].text, "see ");
     assert_eq!(row.pieces[0].look["bold"], true);
+}
+
+#[test]
+fn only_relay_candidates_and_existing_relays_get_a_relay_action() {
+    let mut chat = connected();
+    let id = chat.http("/messages?");
+    let mut lines: Vec<_> = (1..=6).map(line).collect();
+    lines[1]["text"] = json!("[ivy] hi");
+    lines[2]["via"] = json!("bridge");
+    lines[3]["text"] = json!("[ivy] hi");
+    lines[3]["self"] = json!(true);
+    lines[4]["kind"] = json!("notice");
+    lines[4]["text"] = json!("[ivy] hi");
+    lines[5]["reply"] = json!({"to":1,"nick":"fox","snippet":"a question","certainty":"addressed"});
+    chat.response(id, page(lines, 6, false));
+    let add = chat.rows[1].relay.as_ref().unwrap();
+    assert!(add.enable);
+    assert_eq!(add.nick, "bitowl");
+    let remove = chat.rows[2].relay.as_ref().unwrap();
+    assert!(!remove.enable);
+    assert_eq!(remove.nick, "bridge");
+    for i in [0, 3, 4, 5] {
+        assert!(chat.rows[i].relay.is_none());
+    }
+    let context = chat.rows[5]
+        .actions
+        .as_ref()
+        .unwrap()
+        .context
+        .as_ref()
+        .unwrap();
+    assert_eq!(context.certainty, "addressed");
+    assert_eq!(
+        context.hint,
+        "Probably a reply to this message. Jump to it."
+    );
 }
 
 #[test]

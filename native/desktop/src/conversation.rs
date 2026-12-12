@@ -85,23 +85,26 @@ impl Window {
         r
     }
     pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> El {
-        let mut content = col().gap(3.);
-        let room = m.buffer;
-        if let Some(reply) = &m.reply
-            && item.show_reply
-        {
+        let mut content = col();
+        if let Some(reply) = item.actions.as_ref().and_then(|a| a.context.as_ref()) {
+            let room = m.buffer;
             let id = reply.to;
-            content = content.child(
-                label(
-                    format!("↳ {}   {}", reply.nick, reply.snippet),
-                    12.,
-                    500.,
-                    blue(),
-                )
-                .truncate()
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx)),
-            );
+            let button = message::context(
+                &reply.nick,
+                &reply.snippet,
+                self.rem(),
+                reply.certainty == "addressed",
+            )
+            .key(format!("reply-context-{}", m.id))
+            .role("button")
+            .label(format!("{} {}", reply.nick, reply.snippet))
+            .help(&reply.hint)
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .hover(hover())
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx));
+            content = content.child(row().w_full().py(2.).child(button));
         }
         let action = m.kind == "action";
         let ink = if item.quote || action || m.kind == "notice" {
@@ -116,10 +119,11 @@ impl Window {
             TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
             ink,
         )
+        .w_full()
         .key(format!("text-{}", m.id));
         content = content.child(text);
         if let Some(card) = self.card(m, item, size) {
-            content = content.child(card)
+            content = content.child(card.mt(3.))
         }
 
         content

@@ -38,18 +38,31 @@ pub struct Message {
     pub highlight: bool,
     #[serde(default, rename = "self")]
     pub mine: bool,
-    pub reply: Option<Reply>,
     pub via: Option<String>,
     pub role: Option<String>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
-pub struct Reply {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageActions {
+    pub reply_label: String,
+    pub context: Option<ReplyContext>,
+}
+
+#[derive(Deserialize)]
+pub struct ReplyContext {
     pub to: u64,
     pub nick: String,
     pub snippet: String,
-    pub body: Option<String>,
+    pub hint: String,
     pub certainty: String,
+}
+
+#[derive(Deserialize)]
+pub struct RelayAction {
+    pub nick: String,
+    pub enable: bool,
+    pub label: String,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -244,7 +257,8 @@ pub struct Row {
     pub unread: bool,
     pub lead: bool,
     pub author: String,
-    pub show_reply: bool,
+    pub actions: Option<MessageActions>,
+    pub relay: Option<RelayAction>,
     pub summary: Option<String>,
     pub status: Vec<String>,
     pub pieces: Vec<Piece>,

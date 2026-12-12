@@ -18,6 +18,7 @@ mod drawer;
 mod media;
 mod mentions;
 mod menus;
+mod message;
 mod moderation;
 mod networks;
 mod palette;
@@ -45,6 +46,7 @@ struct Window {
     signing_out: Option<u64>,
     requesting_notifications: bool,
     success: Option<chrome::Success>,
+    copied: HashMap<u64, f64>,
     draft: TextEdit,
     cycle: Value,
     mentions: blabbrr_core::MentionCursor,
@@ -217,6 +219,7 @@ impl Window {
             self.restore_reply(target, tx)
         }
         self.expanded.clear();
+        self.copied.clear();
         self.members = Value::Null;
         self.roster = None;
         self.roster();
@@ -362,19 +365,27 @@ impl TranscriptLine {
             .w_full()
             .pl(layout::GUTTER * rem)
             .pr(layout::GUTTER * rem + gap)
-            .pt(if !lead {
-                1.
+            .mt(if !lead {
+                0.
             } else if compact {
-                10.
+                9.
             } else {
-                4.
+                3.
             })
-            .pb(1.)
+            .py(1.)
             .gap(gap);
         if compact {
             let mut block = col().key("compact-line").grow(1.).min_w(0.);
             if lead {
-                block = block.child(row().gap(gap).child(author).child(time));
+                let leading = (rem * layout::LINEHEIGHT).round();
+                let baseline = if cfg!(target_os = "macos") { 1. } else { 2. };
+                block = block.child(
+                    row()
+                        .h(leading + baseline)
+                        .gap(gap)
+                        .child(author)
+                        .child(time),
+                );
             }
             entry.child(block.child(body.w_full()))
         } else {
@@ -436,28 +447,17 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .hover(hover());
     if m.highlight || s.chat.flash == Some(id) {
         entry = entry.fill(tint());
+        entry = entry.child(
+            el().key(format!("mark-{id}"))
+                .pin(Some(0.), Some(0.), None, Some(0.))
+                .w(3.)
+                .fill(blue()),
+        );
     }
-    let original = m.text.clone();
-    entry.child(
-        row()
-            .pin(None, Some(-0.7 * rem), Some(layout::GUTTER * rem), None)
-            .group_opacity(0., 1.)
-            .padding(2.)
-            .gap(1.)
-            .border(1., edge())
-            .radius(8.)
-            .fill(panel())
-            .child(
-                chrome::button(&format!("fast-reply-{id}"), "Reply", &chrome::REPLY)
-                    .size(1.9 * rem, 1.9 * rem)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.start_reply(id, tx)),
-            )
-            .child(
-                chrome::button(&format!("copy-{id}"), "Copy message text", &chrome::COPY)
-                    .size(1.9 * rem, 1.9 * rem)
-                    .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(&original)),
-            ),
-    )
+    if let Some(actions) = &item.actions {
+        entry = entry.child(message::buttons(s, m, actions, rem));
+    }
+    entry
 }
 
 fn timeline(s: &Window, compact: bool) -> El {
@@ -622,7 +622,8 @@ fn app() -> App<Window> {
     let app = App::new(AppSpec {
         poll: Some(|s: &mut Window, now, tx| {
             let preview = s.poll_preview(now, tx);
-            s.poll_success(now, tx) || preview
+            let copied = s.poll_copies(now, tx);
+            s.poll_success(now, tx) || preview || copied
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })

@@ -7,7 +7,7 @@ import type { Message, MessageId } from "@/protocol"
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { firstLink, quoteCut, shownOf, statusLine } from "@/core/presentation"
+import { firstLink, layout, messageActions, messageLabels, quoteCut, shownOf, statusLine } from "@/core/presentation"
 import { messageText } from "./text"
 
 type Props = {
@@ -19,8 +19,6 @@ type Props = {
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
 }
-
-const copiedMs = 1400
 
 function sameNames(before: Props, after: Props): boolean {
   if (before.nicks === after.nicks) {
@@ -56,14 +54,14 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     if (!copied) {
       return
     }
-    const timer = setTimeout(() => setCopied(false), copiedMs)
+    const timer = setTimeout(() => setCopied(false), layout.copiedMs)
     return () => clearTimeout(timer)
   }, [copied])
 
   const said = shownOf(message, showReply)
   const cut = quoteCut(said)
   const text = said.slice(cut)
-  const reply = showReply ? message.reply : undefined
+  const { context: reply, replyLabel } = messageActions(message, showReply)
   const conversational = message.kind === "message" || message.kind === "action" || message.kind === "notice"
   const link = conversational ? firstLink(text) : null
 
@@ -116,7 +114,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
             type="button"
             className="reply-context"
             data-certainty={reply.certainty}
-            title={reply.certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to"}
+            title={reply.hint}
             onClick={() => onJump(reply.to)}
           >
             <CornerDownRight size={13} aria-hidden />
@@ -136,10 +134,10 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
       <div className="row-actions">
-        <button type="button" tabIndex={-1} aria-label={`Reply to ${message.nick}`} title="Reply" onClick={() => onReply(message)}>
+        <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
           <Reply size={15} aria-hidden />
         </button>
-        <button type="button" tabIndex={-1} className="copy" aria-label="Copy message text" title={copied ? "Copied" : "Copy text"} onClick={copy}>
+        <button type="button" tabIndex={-1} className="copy" aria-label={messageLabels.copy} title={copied ? messageLabels.copied : messageLabels.idle} onClick={copy}>
           {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
         </button>
       </div>

@@ -65,7 +65,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
   '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
 const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
-const { panels, layout, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
+const { panels, layout, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
 if (!timeline) throw new Error("Set the timeline container breakpoint in web/src/app/styles.css in rem")
@@ -90,6 +90,7 @@ const constants = Object.entries({ ...layout, replyWide: Number(replyWide), gutt
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
+  ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",
   "pub const JUMP_PLACEHOLDER:&str=" + JSON.stringify(jumpPlaceholder) + ";",
   "pub const PANEL_GAP:[f32;3]=[" + panelGap.slice(1).map((n) => n + "f32").join(",") + "];",

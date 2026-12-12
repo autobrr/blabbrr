@@ -43,10 +43,26 @@ export const layout = {
   searchTipMin: 15,
   searchDelayMs: 90,
   flashMs: 1800,
+  copiedMs: 1400,
+  actionSize: 1.9,
+  actionOffset: 0.7,
+  actionFadeMs: 120,
+  actionHoldMs: 200,
   targetOffsetRatio: 0.3,
 } as const
 
+export const messageLabels = {
+  reply: "Reply",
+  copy: "Copy message text",
+  idle: "Copy text",
+  copied: "Copied",
+} as const
+
 export const columns = {
+  "--action-size": String(layout.actionSize) + "rem",
+  "--action-offset": String(-layout.actionOffset) + "rem",
+  "--action-fade": String(layout.actionFadeMs) + "ms",
+  "--action-hold": String(layout.actionHoldMs) + "ms",
   "--side-inset": String(layout.sideInset) + "rem",
   "--side-gap": String(layout.sideGap) + "rem",
   "--brand-size": String(layout.brandSize) + "rem",

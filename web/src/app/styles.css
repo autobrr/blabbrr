@@ -1389,7 +1389,7 @@
 
   .row-actions {
     position: absolute;
-    inset-block-start: -0.7rem;
+    inset-block-start: var(--action-offset);
     inset-inline-end: var(--gutter);
     display: flex;
     gap: 1px;
@@ -1401,8 +1401,8 @@
     display: none;
     opacity: 0;
     transition:
-      opacity 120ms ease-out 200ms,
-      display 0s linear 320ms;
+      opacity var(--action-fade) ease-out var(--action-hold),
+      display 0s linear calc(var(--action-fade) + var(--action-hold));
     transition-behavior: allow-discrete;
     z-index: 1;
   }
@@ -1424,8 +1424,8 @@
   .row-actions button {
     display: grid;
     place-items: center;
-    inline-size: 1.9rem;
-    block-size: 1.9rem;
+    inline-size: var(--action-size);
+    block-size: var(--action-size);
     border-radius: var(--radius-md);
     color: var(--dim);
   }

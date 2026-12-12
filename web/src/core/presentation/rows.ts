@@ -124,3 +124,24 @@ export function statusLine(message: Message): string {
       return message.kind satisfies never
   }
 }
+
+const relayedLook = /^(?:\[[^\]\s]{1,32}\] +(?:<[^>\s]{1,32}> +)?|<[^>\s]{1,32}> +|\([^)\s]{1,32}\) +)\S/
+
+export function relayAction(message: Message) {
+  if (message.via !== undefined) {
+    return { nick: message.via, enable: false, label: `${message.via} is not a relay` }
+  }
+  if (message.kind !== "message" || message.self || !relayedLook.test(message.text)) return null
+  return { nick: message.nick, enable: true, label: `Treat ${message.nick} as a relay` }
+}
+
+export function messageActions(message: Message, showReply: boolean) {
+  const reply = showReply ? message.reply : undefined
+  return {
+    replyLabel: `Reply to ${message.nick}`,
+    context: reply && {
+      to: reply.to, nick: reply.nick, snippet: reply.snippet, certainty: reply.certainty,
+      hint: reply.certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to",
+    },
+  }
+}

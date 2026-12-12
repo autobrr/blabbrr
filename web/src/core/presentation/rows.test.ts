@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Message } from "@/protocol"
 
-import { buildRows, statusSummary } from "./rows"
+import { buildRows, messageActions, statusSummary } from "./rows"
 
 const noon = new Date(2026, 4, 10, 12, 0, 0).getTime()
 
@@ -107,5 +107,19 @@ describe("statusSummary", () => {
 
   it("is empty for no messages", () => {
     expect(statusSummary([])).toBe("")
+  })
+})
+
+describe("message controls", () => {
+  it("labels the author and only links replies that have a visible preview", () => {
+    for (const certainty of ["addressed", "explicit", "quoted", "tagged"] as const) {
+      const reply = { to: 4, nick: "silt", snippet: "earlier", certainty }
+      const message = line(6, { reply })
+      expect(messageActions(message, false)).toEqual({ replyLabel: "Reply to zeph", context: undefined })
+      expect(messageActions(message, true).context).toEqual({
+        ...reply, hint: certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to",
+      })
+    }
+    expect(messageActions(line(6), true).context).toBeUndefined()
   })
 })

@@ -2378,6 +2378,122 @@ fn inspect_suggestions(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
 }
 
+fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
+    let send = |rt: &mut Runtime<Window>, text: &str| {
+        let previous = rt.state.chat.lines.last().unwrap().id;
+        replace_input(rt, "composer", text);
+        rt.key(Key::Enter.into());
+        let matches = |m: &Message| m.id > previous && m.mine && m.text.ends_with(text);
+        wait_for(rt, |s| {
+            s.chat.pending.is_empty() && s.chat.lines.iter().any(&matches)
+        });
+        rt.state
+            .chat
+            .lines
+            .iter()
+            .rev()
+            .find(|m| matches(m))
+            .unwrap()
+            .id
+    };
+    let original = send(rt, "A short original");
+    click(rt, &format!("fast-reply-{original}"));
+    wait_for(rt, |s| s.reply.is_some() && s.plan_id.is_none());
+    click(rt, "quote-option-1");
+    wait_for(rt, |s| s.plan_id.is_none());
+    assert_eq!(rt.state.quote, QuoteMode::Always);
+    let id = send(rt, "Checking message actions");
+    let raw = rt
+        .state
+        .chat
+        .lines
+        .iter()
+        .find(|m| m.id == id)
+        .unwrap()
+        .text
+        .clone();
+    let reply = format!("reply-context-{id}");
+    let copy = format!("copy-{id}");
+    let views = web.as_array().unwrap();
+    assert_eq!(views.len(), 3);
+    for view in views {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find(&format!("body-{id}")).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} at {width}px"))
+        };
+        let origin = find(&format!("line-{id}-{}", width < 1280.)).rect;
+        let mut boxes = json!({});
+        for (key, bounds) in [
+            ("message-actions", &view["actions"]),
+            ("reply-context", &view["reply"]),
+            ("text", &view["text"]),
+            ("fast-reply", &view["buttons"][0]["box"]),
+            ("copy", &view["buttons"][1]["box"]),
+        ] {
+            let mut b: [f32; 4] = serde_json::from_value(bounds.clone()).unwrap();
+            b[0] += origin[0];
+            b[1] += origin[1];
+            boxes[format!("{key}-{id}")] = json!(b);
+        }
+        compare_boxes(rt, &elements, &boxes, width);
+        assert_eq!(find(&reply).role, "button");
+        assert_eq!(find(&reply).help.as_deref(), view["help"].as_str());
+        for (i, key) in ["fast-reply", "copy"].iter().enumerate() {
+            let button = find(&format!("{key}-{id}"));
+            assert_eq!(button.role, "button");
+            assert_eq!(
+                button.label.as_deref(),
+                view["buttons"][i]["label"].as_str()
+            );
+            assert_eq!(button.help.as_deref(), view["buttons"][i]["title"].as_str());
+        }
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let hint = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_ref() == Some(&copy))
+            .unwrap()
+            .help
+            .unwrap()
+    };
+    for result in [Ok(()), Err(rune::CopyError::Failed("denied".into()))] {
+        click(rt, &copy);
+        let write = rt.take_copy_request().expect("copy the raw reply");
+        assert_eq!(write.content().text(), raw);
+        assert_eq!(hint(rt), "Copy text");
+        let accepted = result.is_ok();
+        assert!(rt.complete_copy(write.id().unwrap(), result));
+        rt.frame(0.016);
+        assert_eq!(hint(rt), if accepted { "Copied" } else { "Copy text" });
+        for _ in 0..16 {
+            rt.frame(0.1);
+        }
+        assert_eq!(hint(rt), "Copy text");
+    }
+    click(rt, &reply);
+    wait_for(rt, |s| s.chat.flash == Some(original));
+    if rt.find("jump").is_some() {
+        click(rt, "jump")
+    }
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -2391,6 +2507,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     inspect_composer(rt, &web["compose"]);
     inspect_pending(rt, &web["pending"]);
     inspect_suggestions(rt, &web["suggestions"]);
+    inspect_message_actions(rt, &web["messageActions"]);
     inspect_settings(rt, &web["settingsViews"]);
     inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);

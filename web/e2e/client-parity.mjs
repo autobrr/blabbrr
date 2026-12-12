@@ -14,6 +14,69 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureMessageActions() {
+  const field = page.locator(".composer textarea")
+  await field.fill("A short original")
+  await field.press("Enter")
+  const target = page.locator("article.row[data-row^='m'][data-self]").filter({ has: page.locator(".text", { hasText: "A short original" }) }).last()
+  await target.hover()
+  await target.locator(".row-actions button").first().click()
+  await page.locator(".reply-bar").getByRole("radio", { name: "Quote", exact: true }).click()
+  await page.locator(".reply-bar-plan code").waitFor({ timeout: 5000 })
+  await field.fill("Checking message actions")
+  await field.press("Enter")
+  const mine = page.locator("article.row[data-row^='m'][data-self]", { hasText: "Checking message actions" }).last()
+  await mine.locator("button.reply-context").waitFor({ timeout: 5000 })
+  const views = []
+  for (const width of [1280, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.locator((width >= 1280 ? ".app[data-wide][data-people]" : ".panes") + " .composer").waitFor()
+    await mine.hover()
+    await mine.locator("button.copy").waitFor()
+    views.push(await mine.evaluate((row) => {
+      const origin = row.getBoundingClientRect()
+      const box = (node) => {
+        const { x, y, width, height } = node.getBoundingClientRect()
+        return [x - origin.x, y - origin.y, width, height]
+      }
+      const reply = row.querySelector(".reply-context")
+      const buttons = row.querySelector(".row-actions")
+      return {
+        width: innerWidth,
+        actions: box(buttons),
+        reply: box(reply),
+        help: reply.title,
+        text: box(row.querySelector(".text")),
+        buttons: Array.from(buttons.querySelectorAll("button"), (b) => ({
+          box: box(b), label: b.getAttribute("aria-label"), title: b.title,
+        })),
+      }
+    }))
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator(".app[data-wide][data-people] .composer").waitFor()
+  await mine.hover()
+  const copy = mine.locator("button.copy")
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text) => { window.copiedMessage = text } },
+  }))
+  await copy.click()
+  await mine.locator('button[title="Copied"]').waitFor({ timeout: 1200 })
+  const copied = await page.evaluate(() => window.copiedMessage)
+  assert.ok(copied.includes("A short original"))
+  assert.ok(copied.endsWith("Checking message actions"))
+  await mine.locator('button[title="Copy text"]').waitFor({ timeout: 3000 })
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("denied") } })
+  await copy.click()
+  assert.equal(await copy.getAttribute("title"), "Copy text")
+  await page.evaluate(() => { delete navigator.clipboard })
+  await mine.locator("button.reply-context").click()
+  await page.waitForSelector(`[data-flash][data-row="${await target.getAttribute("data-row")}"]`, { timeout: 3000 })
+  if (await page.locator(".pill-bottom").isVisible()) await page.locator(".pill-bottom").click()
+  return views
+}
+
 async function measureMentions() {
   const field = page.locator(".composer textarea")
   const popup = page.locator(".composer .mentions")
@@ -990,6 +1053,7 @@ try {
   const compose = await measureComposer()
   const pending = await measurePending()
   const suggestions = await measureMentions()
+  const messageActions = await measureMessageActions()
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
@@ -1213,7 +1277,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ compose, pending, suggestions, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
+  console.log(JSON.stringify({ compose, pending, suggestions, messageActions, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }
