@@ -393,6 +393,10 @@ impl TranscriptLine {
         }
     }
 
+    fn style(&self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size, weight).lh((self.size * layout::LINEHEIGHT).round())
+    }
+
     fn render(&self, time: El, author: El, body: El) -> El {
         let Self {
             compact,
@@ -401,14 +405,7 @@ impl TranscriptLine {
             gap,
             ..
         } = *self;
-        let baseline = match (cfg!(target_os = "macos"), compact, rem) {
-            (false, true, 16. | 18.) | (true, true, 15.) | (true, false, 16.) => 2.,
-            _ => 1.,
-        };
-        let leading = (self.size * layout::LINEHEIGHT).round();
-        let time = time
-            .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
-            .mt(baseline);
+        let time = time.font(self.style(0.75 * rem, 400.));
         let entry = row()
             .w_full()
             .pl(layout::GUTTER * rem)
@@ -425,16 +422,15 @@ impl TranscriptLine {
         if compact {
             let mut block = col().key("compact-line").grow(1.).min_w(0.);
             if lead {
-                block = block.child(
-                    row()
-                        .h(leading + baseline)
-                        .gap(gap)
-                        .child(author)
-                        .child(time),
-                );
+                block = block.child(row().items_baseline().gap(gap).child(author).child(time));
             }
             entry.child(block.child(body.w_full()))
         } else {
+            let time = time.mt(if cfg!(target_os = "macos") && rem == 16. {
+                2.
+            } else {
+                1.
+            });
             let time = if lead {
                 time
             } else {
@@ -454,12 +450,14 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let size = layout.size;
     let rem = layout.rem;
     let mut author = row().min_w(0.);
-    if item.lead && m.kind != "action" {
+    let action = m.kind == "action";
+    if item.lead && (compact || !action) {
         if let Some(mark) = &item.mark {
             author = author.child(
                 role_label(mark, size)
+                    .font(layout.style(size, 650.))
                     .key(format!("author-role-{id}"))
-                    .selectable(true),
+                    .selectable(!action),
             );
         }
         author = author.child(
@@ -473,12 +471,15 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
                     nick_color(&m.nick)
                 },
             )
+            .font(layout.style(size, 700.))
             .key(format!("author-{id}"))
             .truncate()
             .help_when_truncated(&m.nick)
-            .selectable(true),
+            .selectable(!action),
         );
-        if item.relay.is_some() {
+        if action {
+            author = author.inert().opacity(0.);
+        } else if item.relay.is_some() {
             author = author.on_secondary_press(move |s: &mut Window, point, _| {
                 if let Some((room, action)) = s.relay_target(id) {
                     s.overlay = Some(menus::Overlay::Relay {
@@ -494,7 +495,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             author = author.child(
                 label(format!("via {via}"), 0.75 * rem, 500., dim())
                     .key(format!("via-{id}"))
-                    .selectable(true)
+                    .selectable(!action)
                     .ml(0.4 * rem)
                     .pt(3.)
                     .truncate(),

@@ -265,7 +265,12 @@ async function roleMarks(url) {
           const member = document.querySelector(`.people-dock .member[title="Mention ${nick}"]`)
           const via = name.querySelector(".via")
           const relay = via && { text: via.innerText, gap: parseFloat(getComputedStyle(via).marginInlineStart), ink: ink(via) }
-          return { id, nick, name: ink(name), relay, author: mark(name), action: mark(action), member: mark(member) }
+          const offset = (node) => {
+            const row = node.closest(".row")
+            return row.querySelector(".body").getBoundingClientRect().top - row.getBoundingClientRect().top
+          }
+          return { id, nick, name: ink(name), relay, author: mark(name), action: mark(action), member: mark(member),
+            messageTop: offset(name), actionTop: offset(action) }
         })
         probe.remove()
         return result
@@ -1449,7 +1454,9 @@ async function retries(url) {
               const button = edge.querySelector("button")
               if (button) labels["retry-" + side] = button.textContent
             }
-            return { width: innerWidth, size, boxes, labels }
+            const first = root.querySelector('[data-row="m101"]')
+            const timestampOffset = first && box(first.querySelector("time"))[1] - box(first.querySelector(".nick"))[1]
+            return { width: innerWidth, size, boxes, labels, timestampOffset }
           }, textSizes.indexOf(size)))
         }
       }

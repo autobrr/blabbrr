@@ -65,6 +65,7 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     let tag = &p.tag;
     let author = row().min_w(0.).child(
         label(&p.nick, size, 700., foreground())
+            .font(layout.style(size, 700.))
             .key(format!("pending-nick-{tag}"))
             .selectable(true)
             .truncate(),

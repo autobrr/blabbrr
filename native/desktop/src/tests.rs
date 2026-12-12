@@ -5196,7 +5196,18 @@ fn history_retries() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     let compare = |rt: &mut Runtime<Window>, state: &str| {
-        for view in items(&web[state]) {
+        let views = if state == "ready" {
+            let expected = [390, 1280]
+                .into_iter()
+                .flat_map(|width| (0..layout::SIZES.len() as u64).map(move |size| (width, size)))
+                .collect::<Vec<_>>();
+            measured_cases(&web[state], &expected, |v| {
+                (v["width"].as_u64().unwrap(), v["size"].as_u64().unwrap())
+            })
+        } else {
+            at_widths(&web[state], &[390, 1280])
+        };
+        for view in views {
             let width = view["width"].as_f64().unwrap() as f32;
             rt.state.settings["size"] = view["size"].clone();
             rt.state.version += 1;
@@ -5216,6 +5227,15 @@ fn history_retries() {
             for rect in boxes.as_object_mut().unwrap().values_mut() {
                 let [x, y, w, h]: [f32; 4] = serde_json::from_value(rect.clone()).unwrap();
                 *rect = json!([x + left, y + top + height, w, h]);
+            }
+            if state == "ready" && width == 390. {
+                let offset = find("message-time-101").rect[1] - find("author-101").rect[1];
+                let expected = view["timestampOffset"].as_f64().unwrap() as f32;
+                assert!(
+                    (offset - expected).abs() < 0.1,
+                    "timestamp offset {offset} vs {expected} at size {}",
+                    view["size"]
+                );
             }
             compare_boxes(rt, &elements, &boxes, width);
             for (key, label) in view["labels"].as_object().unwrap() {
@@ -6192,6 +6212,17 @@ fn role_marks() {
                 );
             }
             let action_id = id + 6;
+            if width == 1140. {
+                for (line, field) in [(id, "messageTop"), (action_id, "actionTop")] {
+                    let top = find(&format!("body-{line}")).unwrap().rect[1]
+                        - find(&format!("line-{line}-true")).unwrap().rect[1];
+                    let expected = row[field].as_f64().unwrap() as f32;
+                    assert!(
+                        (top - expected).abs() < 0.1,
+                        "{field} {line}: {top} vs {expected}"
+                    );
+                }
+            }
             let action = find(&format!("text-{action_id}")).unwrap();
             let symbol = row["action"]["symbol"].as_str().unwrap_or("");
             let prefix = format!("{symbol}{nick} ");
