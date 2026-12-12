@@ -2338,6 +2338,79 @@ fn compare_search(rt: &Runtime<Window>, web: &Value) {
     compare_boxes(rt, &elements, &boxes, 1280.);
 }
 
+fn platform_family(name: &Value) -> &str {
+    match string(name) {
+        ".SF NS" => "System Font",
+        family => family,
+    }
+}
+
+fn preview_fonts(rt: &mut Runtime<Window>, web: &Value) {
+    let sample = |rt: &mut Runtime<Window>, id: &str, state: &str| {
+        replace_input(rt, "filter", id);
+        rt.frame(0.125);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let expected = &web[state];
+        let area = &expected["bounds"];
+        compare_boxes(
+            rt,
+            &elements,
+            &json!({"drawer": [area["x"], area["y"], area["width"], area["height"]]}),
+            1280.,
+        );
+        let panel = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("panel-frame"))
+            .unwrap();
+        let texts = elements.iter().filter(|e| {
+            !e.exiting
+                && e.path.starts_with(&panel.path)
+                && e.text.as_ref().is_some_and(|t| !t.is_empty())
+        });
+        assert!(texts.clone().any(|e| e.text.as_deref() == Some(id)));
+        for e in texts {
+            let face = e.text_style.as_ref().unwrap().family.as_deref().unwrap();
+            assert_eq!(
+                face,
+                platform_family(&expected["picker"]),
+                "{state} {:?}",
+                e.text
+            );
+        }
+        let line = elements
+            .iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("Line 84"))
+            .unwrap();
+        let face = line.text_style.as_ref().unwrap().family.as_deref().unwrap();
+        assert_eq!(
+            face,
+            platform_family(&expected["chat"]),
+            "chat during {state}"
+        );
+    };
+    rt.state.settings["theme"] = json!("meridian");
+    rt.state.settings["light"] = json!(false);
+    rt.state.version += 1;
+    rt.frame(0.016);
+    click(rt, "appearance");
+    sample(rt, "meridian", "start");
+    sample(rt, "hackerman", "hack");
+    sample(rt, "catppuccin", "cat");
+    click(rt, "variation-peach");
+    sample(rt, "catppuccin", "accent");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    click(rt, "appearance");
+    sample(rt, "catppuccin", "reopened");
+    sample(rt, "meridian", "back");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+    assert_eq!(rt.state.settings["theme"], "meridian");
+}
+
 fn compare_fonts(rt: &mut Runtime<Window>, fonts: &Value) {
     let before = rt.state.settings.clone();
     assert!(items(fonts).len() >= theme::catalog().len());
@@ -2361,10 +2434,7 @@ fn compare_fonts(rt: &mut Runtime<Window>, fonts: &Value) {
             .unwrap();
         for (slot, text) in [("body", body), ("mono", mono)] {
             let face = text.text_style.as_ref().unwrap().family.as_deref().unwrap();
-            let expected = match string(&web[slot]) {
-                ".SF NS" => "System Font",
-                name => name,
-            };
+            let expected = platform_family(&web[slot]);
             assert_eq!(face, expected, "{id} {} {slot}", web["mode"]);
         }
     }
@@ -5415,6 +5485,7 @@ fn dialog_keys() {
     );
     activate(&mut rt, "close");
     assert_eq!(rt.state.screen, Screen::None, "Return must close Search");
+    preview_fonts(&mut rt, &web["fonts"]);
     click(&mut rt, "appearance");
     let saved = rt.state.settings["theme"].clone();
     compare_picker_keys(&mut rt, &web["themes"]);

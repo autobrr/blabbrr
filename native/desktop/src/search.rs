@@ -221,7 +221,7 @@ impl Window {
                             }
                         });
                     if !retry {
-                        item = item.child(keycap("Tab", rem));
+                        item = item.child(keycap(Typeface::default(), "Tab", rem));
                     }
                     message = message.child(item);
                 }
@@ -243,7 +243,13 @@ impl Window {
                     .pb(0.5 * rem)
                     .child(content),
             );
-        let footer = key_hints("search-keys", layout::SEARCH_KEYS, rem, 2.35 * rem);
+        let footer = key_hints(
+            Typeface::default(),
+            "search-keys",
+            layout::SEARCH_KEYS,
+            rem,
+            2.35 * rem,
+        );
         drawer
             .padding(border)
             .child(header)
@@ -299,7 +305,7 @@ impl Window {
                 row()
                     .center_y()
                     .gap(0.35 * rem)
-                    .child(keycap("Tab", rem).key("tab-hint"))
+                    .child(keycap(Typeface::default(), "Tab", rem).key("tab-hint"))
                     .child(label("switches", 0.75 * rem, 400., dim())),
             );
         }

@@ -291,9 +291,7 @@ impl Window {
     }
 }
 fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
-    text(value.into())
-        .font(TextStyle::new(size, weight))
-        .color(color)
+    Typeface::default().label(value, size, weight, color)
 }
 
 fn action(key: &str, title: &str) -> El {

@@ -609,7 +609,13 @@ impl Window {
     }
 }
 
-pub fn key_hints(key: &str, hints: &[(&[&str], &str)], rem: f32, height: f32) -> El {
+pub(super) fn key_hints(
+    font: Typeface,
+    key: &str,
+    hints: &[(&[&str], &str)],
+    rem: f32,
+    height: f32,
+) -> El {
     let mut footer = group()
         .key(key)
         .gap(0.375 * rem)
@@ -619,14 +625,14 @@ pub fn key_hints(key: &str, hints: &[(&[&str], &str)], rem: f32, height: f32) ->
         .border_sides(TOP_DIVIDER, edge());
     for &(keys, meaning) in hints {
         for key in keys {
-            footer = footer.child(keycap(key, rem));
+            footer = footer.child(keycap(font, key, rem));
         }
-        footer = footer.child(label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
+        footer = footer.child(font.label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
     }
     footer
 }
 
-pub fn keycap(name: &str, rem: f32) -> El {
+pub(super) fn keycap(font: Typeface, name: &str, rem: f32) -> El {
     let unit = layout::SPACING * rem;
     row()
         .center()
@@ -638,7 +644,10 @@ pub fn keycap(name: &str, rem: f32) -> El {
         .border(1., edge())
         .child(
             text(name.to_owned())
-                .font(TextStyle::new(layout::TEXTXS * rem, layout::MEDIUM).lh(4. * unit))
+                .font(
+                    font.style(layout::TEXTXS * rem, layout::MEDIUM)
+                        .lh(4. * unit),
+                )
                 .color(dim()),
         )
 }

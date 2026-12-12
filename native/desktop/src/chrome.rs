@@ -116,7 +116,7 @@ pub fn radio(key: &str, name: &str, active: bool) -> El {
 
 pub enum Segment {
     Search(&'static Icon),
-    Scheme(&'static Icon),
+    Scheme(&'static Icon, Typeface),
     Preference,
     Quote,
     Moderation,
@@ -174,14 +174,14 @@ impl Segment {
                 muted()
             });
         let start = if i == 0 { 1. } else { 0. };
-        if matches!(self, Self::Scheme(_) | Self::Preference | Self::Quote) {
+        if matches!(self, Self::Scheme(..) | Self::Preference | Self::Quote) {
             item = item.border_sides([1., 1., 1., start], input_edge());
         }
-        if matches!(self, Self::Scheme(_) | Self::Preference) {
+        if matches!(self, Self::Scheme(..) | Self::Preference) {
             item = item.w(0.).grow(1.);
         }
         match self {
-            Self::Search(glyph) | Self::Scheme(glyph) => {
+            Self::Search(glyph) | Self::Scheme(glyph, _) => {
                 item = item
                     .px(3. * unit)
                     .gap(if search { 2. * unit } else { 1.5 * unit })
@@ -196,9 +196,16 @@ impl Segment {
                     .border(1., if active { ring() } else { edge() });
             }
         }
+        let font = match self {
+            Self::Scheme(_, font) => font,
+            _ => Typeface::default(),
+        };
         item.child(
             text(name.to_owned())
-                .font(TextStyle::new(layout::TEXTSM * rem, layout::MEDIUM).lh(5. * unit))
+                .font(
+                    font.style(layout::TEXTSM * rem, layout::MEDIUM)
+                        .lh(5. * unit),
+                )
                 .color(ink)
                 .group_color(hover_ink)
                 .min_w(0.)

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, measureControls, openPage, openSettings } from "./browser.mjs"
+import { baseUrl, measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -1081,16 +1081,7 @@ async function measureNetworkGroups() {
 }
 
 async function measureFonts() {
-  const session = await page.context().newCDPSession(page)
-  await session.send("DOM.enable")
-  await session.send("CSS.enable")
-  const { root } = await session.send("DOM.getDocument")
-  const family = async (selector) => {
-    const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector })
-    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId })
-    assert.ok(fonts.length, "No font rendered in " + selector)
-    return fonts[0].familyName
-  }
+  const { family, close } = await renderedFonts(page)
   const result = []
   for (const { id, swatch } of catalog.themes) {
     for (const mode of Object.keys(swatch)) {
@@ -1114,7 +1105,7 @@ async function measureFonts() {
   })
   await page.waitForFunction(() => document.documentElement.dataset.theme === "meridian" &&
     document.querySelector('meta[name="color-scheme"]').content === "dark")
-  await session.detach()
+  await close()
   return result
 }
 

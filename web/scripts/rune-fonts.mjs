@@ -41,7 +41,7 @@ export async function embedFonts(output) {
   ].join("\n"))
 
   const mac = process.env.CARGO_CFG_TARGET_OS === "macos"
-  const sans = mac ? "system-ui" : "Liberation Sans"
+  const sans = mac ? "System Font" : "Liberation Sans"
   const mono = mac ? "Menlo" : "Liberation Mono"
   const platform = { "-apple-system": sans, "ui-sans-serif": sans, "ui-monospace": mono }
   if (!mac) Object.assign(platform, { Arial: sans, "Courier New": mono })

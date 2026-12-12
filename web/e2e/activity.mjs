@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { checkNative } from "../../native/fixtures.mjs"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
-import { measureControls, openPage, openSettings } from "./browser.mjs"
+import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -618,6 +618,48 @@ async function pickerKeys(page) {
   return steps
 }
 
+async function previewFonts(page) {
+  const fonts = await renderedFonts(page)
+  const panel = page.locator('[data-panel="appearance"]')
+  const field = panel.getByRole("combobox")
+  const open = () => page.getByRole("button", { name: "Change the theme" }).click()
+  const sample = async (id) => {
+    await field.fill(id)
+    await page.waitForFunction((id) => document.documentElement.dataset.theme === id, id)
+    await page.evaluate(() => document.fonts.ready)
+    return {
+      chat: await fonts.family('.row[data-row="m84"] .text'),
+      picker: await fonts.family('[cmdk-item][data-selected="true"] .truncate'),
+      bounds: await panel.locator("[cmdk-list]").boundingBox(),
+    }
+  }
+  await open()
+  const start = await sample("meridian")
+  const hack = await sample("hackerman")
+  const cat = await sample("catppuccin")
+  await panel.getByRole("radio", { name: "peach", exact: true }).click()
+  const accent = await sample("catppuccin")
+  await page.keyboard.press("Escape")
+  await panel.waitFor({ state: "hidden" })
+  await open()
+  const reopened = await sample("catppuccin")
+  const back = await sample("meridian")
+  await field.press("Enter")
+  await panel.waitFor({ state: "hidden" })
+  await fonts.close()
+  assert.equal(start.chat, start.picker)
+  assert.notEqual(hack.chat, start.chat)
+  assert.notEqual(cat.chat, start.chat)
+  for (const view of [hack, cat, accent]) {
+    assert.equal(view.picker, start.picker)
+    assert.deepEqual(view.bounds, start.bounds)
+  }
+  assert.equal(reopened.picker, cat.chat)
+  assert.equal(back.picker, cat.chat)
+  assert.equal(back.chat, start.chat)
+  return { start, hack, cat, accent, reopened, back }
+}
+
 async function dialogKeys(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -630,6 +672,7 @@ async function dialogKeys(url) {
     assert.equal(await scope.innerText(), initial)
     await close.press("Enter")
     await search.waitFor({ state: "hidden" })
+    const fonts = await previewFonts(page)
     const panel = page.locator('[data-panel="appearance"]')
     await page.getByRole("button", { name: "Change the theme" }).click()
     await panel.getByRole("combobox").waitFor()
@@ -655,7 +698,7 @@ async function dialogKeys(url) {
     }
     await field.press("Meta+ArrowDown")
     const trackers = await pickerKeys(page)
-    return { modes, themes, jump, trackers }
+    return { modes, themes, jump, trackers, fonts }
   } finally {
     await browser.close()
   }

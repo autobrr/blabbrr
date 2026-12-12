@@ -138,6 +138,34 @@ pub fn scheme(theme: &Value) -> &'static str {
         "dark"
     }
 }
+#[derive(Clone, Copy, Default)]
+pub(super) struct Typeface(rune::Family);
+
+impl Typeface {
+    pub(super) fn selected(settings: &Value) -> Self {
+        let theme = selected(settings);
+        Self(rune::Family::Named(string(
+            &theme["colors"][scheme(theme)]["sans"],
+        )))
+    }
+
+    pub(super) fn style(self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size, weight).family(self.0)
+    }
+
+    pub(super) fn label(
+        self,
+        value: impl Into<String>,
+        size: f32,
+        weight: f32,
+        color: Color,
+    ) -> El {
+        text(value.into())
+            .font(self.style(size, weight))
+            .color(color)
+    }
+}
+
 pub fn parse(value: &str) -> Option<Color> {
     if let Some(hex) = value.strip_prefix('#') {
         return u32::from_str_radix(hex, 16).ok().map(Color::srgb);

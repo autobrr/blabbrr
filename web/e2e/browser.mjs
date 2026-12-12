@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 
 import { chromium } from "playwright-core"
@@ -14,6 +15,20 @@ export const baseUrl = process.env.BLABBRR_URL ?? "http://127.0.0.1:7478/"
 export const owner = { username: process.env.BLABBRR_E2E_USER ?? "e2e", password: process.env.BLABBRR_E2E_PASSWORD ?? "correct horse battery" }
 
 export const writeHeaders = { "Content-Type": "application/json", "X-Requested-With": "blabbrr-e2e" }
+
+export async function renderedFonts(page) {
+  const session = await page.context().newCDPSession(page)
+  await session.send("DOM.enable")
+  await session.send("CSS.enable")
+  const { root } = await session.send("DOM.getDocument")
+  const family = async (selector) => {
+    const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector })
+    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId })
+    assert.ok(fonts.length, "No font rendered in " + selector)
+    return fonts[0].familyName
+  }
+  return { family, close: () => session.detach() }
+}
 
 export async function signIn(context, url = baseUrl) {
   const site = new URL(".", url)
