@@ -51,8 +51,8 @@ describe("the member list", () => {
   })
 
   it("marks each role with the symbol IRC uses and a name for it", () => {
-    expect(roleMark("op")).toEqual({ symbol: "@", title: "Operator" })
-    expect(roleMark("voice")).toEqual({ symbol: "+", title: "Voiced" })
+    expect(roleMark("op")).toEqual({ symbol: "@", title: "Operator", accent: true })
+    expect(roleMark("voice")).toEqual({ symbol: "+", title: "Voiced", accent: false })
     expect(roleMark("owner")?.symbol).toBe("~")
     expect(roleMark(undefined)).toBeNull()
   })

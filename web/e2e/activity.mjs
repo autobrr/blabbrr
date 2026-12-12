@@ -168,6 +168,57 @@ const bothNetworks = {
   ],
 }
 
+const ranked = ["owner", "admin", "op", "halfop", "voice", undefined].map((role, i) => ({
+  nick: ["ash", "birch", "fir", "maple", "spruce", "pine"][i], role,
+}))
+
+async function roleMarks(url) {
+  const { browser, page } = await openHistory(url, '.people-dock .member[title="Mention pine"]')
+  try {
+    await page.locator('.row[data-row="m84"]').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const views = []
+    for (const width of [1440, 1140]) {
+      await page.setViewportSize({ width, height: 1100 })
+      const rows = await page.evaluate((members) => {
+        const probe = document.body.appendChild(document.createElement("span"))
+        const ink = (el) => {
+          probe.style.color = "oklab(from " + getComputedStyle(el).color + " l a b / alpha)"
+          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+          return [l, a, b, alpha]
+        }
+        const mark = (node) => {
+          const role = node.querySelector(".role")
+          return role ? {
+            symbol: role.querySelector("[aria-hidden]").textContent,
+            title: role.title, ink: ink(role), weight: Number(getComputedStyle(role).fontWeight),
+          } : null
+        }
+        const result = members.map(({ nick }, i) => {
+          const id = 73 + i
+          const name = document.querySelector(`[data-row="m${id}"] > .nick`)
+          const action = document.querySelector(`[data-row="m${id + 6}"] .action-nick`)
+          const member = document.querySelector(`.people-dock .member[title="Mention ${nick}"]`)
+          const via = name.querySelector(".via")
+          const relay = via && { text: via.innerText, gap: parseFloat(getComputedStyle(via).marginInlineStart), ink: ink(via) }
+          return { id, nick, name: ink(name), relay, author: mark(name), action: mark(action), member: mark(member) }
+        })
+        probe.remove()
+        return result
+      }, ranked)
+      assert.deepEqual(rows.map((row) => row.author?.symbol), ["~", "&", "@", "%", "+", undefined])
+      for (const row of rows) {
+        assert.deepEqual(row.author, row.action)
+        assert.deepEqual(row.author, row.member)
+      }
+      views.push({ width, rows })
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
+}
+
 function delayedCommands() {
   let next = Promise.withResolvers()
   return async (req, res) => {
@@ -588,6 +639,7 @@ async function measureRelay(url) {
 let settingsReads = 0
 let historyLines = messages
 let delayed
+let roster
 let stageStream
 let failure
 const server = createServer((req, res) => {
@@ -616,7 +668,7 @@ const server = createServer((req, res) => {
       const locked = ++settingsReads === 2
       return res.end(JSON.stringify({ settings: { topicLock: locked, moderated: locked, lists: [{ name: "bans", entries: [] }] }, may: locked ? [] : ["topicLock", "moderated", "limit", "key"] }))
     }
-    case "/api/buffers/3/members": return res.end(JSON.stringify({ members: [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
+    case "/api/buffers/3/members": return res.end(JSON.stringify({ members: roster ?? [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
     case "/api/messages/84/reply-plan": return res.end(JSON.stringify({ prefix: "maple: ", quoted: false }))
     case "/api/buffers/4/messages": return res.end(JSON.stringify({ head, messages: [], hasOlder: false, hasNewer: false }))
@@ -1014,6 +1066,13 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  roster = ranked
+  const speakers = messages.map((line, i) => i < 72 ? line : {
+    ...line, ...ranked[i % 6], kind: i < 78 ? "message" : "action",
+  })
+  speakers[77].via = "bot"
+  await run("role_marks", roleMarks, [channel], speakers)
+  roster = undefined
   delayed = delayedCommands()
   await run("draft_commands", draftCommands, [north])
   delayed = undefined

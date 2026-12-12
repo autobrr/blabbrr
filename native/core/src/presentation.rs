@@ -134,15 +134,9 @@ pub struct MentionPanel {
 #[derive(Deserialize)]
 pub struct MentionOption {
     pub nick: String,
-    pub mark: Option<MentionMark>,
+    pub mark: Option<RoleMark>,
     pub activity: Option<String>,
     pub highlight: Option<MentionHighlight>,
-}
-
-#[derive(Deserialize)]
-pub struct MentionMark {
-    pub symbol: String,
-    pub title: String,
 }
 
 #[derive(Deserialize)]
@@ -411,8 +405,7 @@ pub enum MemberContent {
     },
     Member {
         nick: String,
-        symbol: String,
-        role: Option<String>,
+        mark: Option<RoleMark>,
         mine: bool,
         moderates: bool,
     },

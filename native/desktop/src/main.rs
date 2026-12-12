@@ -36,7 +36,7 @@ mod stage;
 mod theme;
 mod topic;
 use blabbrr_core::{
-    PendingReply, QuoteMode,
+    PendingReply, QuoteMode, RoleMark,
     layout::{self, Placement},
 };
 use drawer::*;
@@ -322,6 +322,16 @@ fn action(key: &str, title: &str) -> El {
         ))
 }
 
+fn role_ink(mark: &RoleMark) -> Color {
+    if mark.accent { blue() } else { dim() }
+}
+
+fn role_label(mark: &RoleMark, size: f32) -> El {
+    label(&mark.symbol, size, 650., role_ink(mark))
+        .label(&mark.title)
+        .help(&mark.title)
+}
+
 fn nick_color(nick: &str) -> Color {
     let hash = nick
         .to_lowercase()
@@ -430,9 +440,19 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let rem = layout.rem;
     let mut author = row().min_w(0.);
     if item.lead && m.kind != "action" {
+        let open = move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx);
+        if let Some(mark) = &item.mark {
+            author = author.child(
+                role_label(mark, size)
+                    .key(format!("author-role-{id}"))
+                    .selectable(true)
+                    .cursor(Cursor::Pointer)
+                    .on_press(open),
+            );
+        }
         author = author.child(
             label(
-                &item.author,
+                &m.nick,
                 size,
                 700.,
                 if m.mine {
@@ -443,7 +463,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             )
             .key(format!("author-{id}"))
             .cursor(Cursor::Pointer)
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.person_from_message(id, tx))
+            .on_press(open)
             .truncate()
             .help_when_truncated(&m.nick)
             .selectable(true),
@@ -462,7 +482,9 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         }
         if let Some(via) = &m.via {
             author = author.child(
-                label(format!(" via {via}"), 0.75 * rem, 500., dim())
+                label(format!("via {via}"), 0.75 * rem, 500., dim())
+                    .key(format!("via-{id}"))
+                    .ml(0.4 * rem)
                     .pt(3.)
                     .truncate(),
             );

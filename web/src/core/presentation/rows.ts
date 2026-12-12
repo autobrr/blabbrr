@@ -79,6 +79,7 @@ export function buildRows(messages: readonly Message[], previous: Message | null
       before.kind === "message" &&
       message.kind === "message" &&
       before.nick === message.nick &&
+      before.role === message.role &&
       before.via === message.via &&
       message.ts - before.ts < groupWindowMs &&
       sameDay(before.ts, message.ts) &&

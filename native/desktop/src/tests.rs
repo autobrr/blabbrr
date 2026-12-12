@@ -5417,3 +5417,97 @@ fn draft_commands() {
     replace_input(&mut rt, "composer", "new draft");
     assert!(rt.find("composer-error").is_none());
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies all channel roles"]
+fn role_marks() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1440., 1100.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.find("member-pine").is_some()
+    });
+    for view in items(&web) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 1100.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        for row in items(&view["rows"]) {
+            let nick = row["nick"].as_str().unwrap();
+            let id = row["id"].as_u64().unwrap();
+            let name = find(&format!("author-{id}")).unwrap();
+            assert_eq!(name.text.as_deref(), Some(nick));
+            compare_ink(name.text_color.unwrap(), &row["name"], nick);
+            if let Some(relay) = row["relay"].as_object() {
+                let via = find(&format!("via-{id}")).unwrap();
+                assert_eq!(via.text.as_deref(), relay["text"].as_str());
+                compare_ink(via.text_color.unwrap(), &relay["ink"], "relay");
+                let gap = via.rect[0] - name.rect[0] - name.rect[2];
+                assert!(
+                    (gap - relay["gap"].as_f64().unwrap() as f32).abs() <= 1.,
+                    "via gap {gap}"
+                );
+            }
+            let action_id = id + 6;
+            let action = find(&format!("text-{action_id}")).unwrap();
+            let symbol = row["action"]["symbol"].as_str().unwrap_or("");
+            let prefix = format!("{symbol}{nick} ");
+            assert!(action.text.as_deref().unwrap().starts_with(&prefix));
+            if !symbol.is_empty() {
+                let [x, y, _, height] = action.rect;
+                rt.pointer_move(x + 3., y + height / 2.);
+                rt.frame(0.016);
+                rt.frame(1.);
+                assert_eq!(
+                    rt.help_tooltip().map(|(title, _)| title),
+                    row["action"]["title"].as_str()
+                );
+                let chat = &rt.state.chat;
+                let item = chat
+                    .rows
+                    .iter()
+                    .find(|r| chat.lines[r.first].id == action_id)
+                    .unwrap();
+                let size = action.text_style.as_ref().unwrap().size;
+                let line = conversation::inline(
+                    &item.pieces,
+                    &item.links,
+                    Some((nick, item.mark.as_ref())),
+                    size,
+                    foreground(),
+                );
+                let span = &line.spans[0];
+                assert_eq!(span.start, 0);
+                assert_eq!(span.end as usize, symbol.len());
+                assert_eq!(
+                    span.weight.unwrap(),
+                    row["action"]["weight"].as_f64().unwrap() as f32
+                );
+                compare_ink(span.color.unwrap(), &row["action"]["ink"], nick);
+            }
+            for (key, expected) in [
+                (format!("author-role-{id}"), &row["author"]),
+                (format!("member-role-{nick}"), &row["member"]),
+            ] {
+                if expected.is_null() {
+                    assert!(find(&key).is_none());
+                    continue;
+                }
+                let mark = find(&key).unwrap_or_else(|| panic!("missing {key}"));
+                assert_eq!(mark.text.as_deref(), expected["symbol"].as_str());
+                assert_eq!(mark.help.as_deref(), expected["title"].as_str());
+                assert_eq!(
+                    mark.text_style.as_ref().unwrap().weight,
+                    expected["weight"].as_f64().unwrap() as f32
+                );
+                compare_ink(mark.text_color.unwrap(), &expected["ink"], &key);
+            }
+        }
+    }
+}

@@ -69,7 +69,7 @@ impl Window {
         let text = rich_text(
             &item.pieces,
             &item.links,
-            action.then_some(item.author.as_str()),
+            action.then_some((&m.nick, item.mark.as_ref())),
             TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
             ink,
         )
@@ -256,16 +256,25 @@ pub(super) struct Inline {
 pub(super) fn inline(
     pieces: &[blabbrr_core::Piece],
     links: &[String],
-    author: Option<&str>,
+    author: Option<(&str, Option<&RoleMark>)>,
     size: f32,
     ink: Color,
 ) -> Inline {
     let mut line = Inline::default();
-    if let Some(name) = author {
+    if let Some((name, mark)) = author {
+        if let Some(mark) = mark {
+            line.body.push_str(&mark.symbol);
+            line.spans.push(
+                rune::Span::new(0, line.body.len())
+                    .weight(650.)
+                    .color(role_ink(mark)),
+            );
+        }
+        let start = line.body.len();
         line.body.push_str(name);
         line.body.push(' ');
         line.spans
-            .push(rune::Span::new(0, line.body.len()).weight(700.));
+            .push(rune::Span::new(start, line.body.len()).weight(700.));
     }
     let plain = blabbrr_core::Look::default();
     for group in pieces.chunk_by(|a, b| a.link == b.link) {
@@ -320,7 +329,7 @@ pub(super) fn inline(
 pub fn rich_text(
     pieces: &[blabbrr_core::Piece],
     links: &[String],
-    author: Option<&str>,
+    author: Option<(&str, Option<&RoleMark>)>,
     font: TextStyle,
     ink: Color,
 ) -> El {
@@ -333,6 +342,9 @@ pub fn rich_text(
         .selectable(true)
         .spans(line.spans)
         .strikes(line.strikes);
+    if let Some((_, Some(mark))) = author {
+        text = text.text_help(0..mark.symbol.len(), &mark.title);
+    }
     for link in line.links {
         text = text.link(link);
     }

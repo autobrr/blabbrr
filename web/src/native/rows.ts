@@ -1,5 +1,5 @@
 import { startOfDay, buildRows, messageActions, relayAction, messageBody, sameMessageLayout, type MessageLayout, type Activity } from "@/core/presentation"
-import { nickIndex, roleMark, trackNicks } from "@/core/roster"
+import { nickIndex, roleMark, trackNicks, type RoleMark } from "@/core/roster"
 import type { Chunk, Timeline } from "@/core/timeline"
 import type { Message, Member, StatusMode } from "@/protocol"
 import { dayLabel } from "./calendar"
@@ -9,7 +9,7 @@ type NativeRow = Partial<ReturnType<typeof messageBody>> & {
   dayLabel?: string
   unread?: string
   lead?: boolean
-  author?: string
+  mark?: RoleMark | null
   actions?: ReturnType<typeof messageActions>
   relay?: ReturnType<typeof relayAction>
   activity?: Activity
@@ -130,7 +130,7 @@ function projectBlock(segments: Segment[], block: Block, context: Context, cache
         rows.push({
           ...item,
           lead: row.lead,
-          author: (roleMark(m.role)?.symbol ?? "") + m.nick,
+          mark: row.lead ? roleMark(m.role) : null,
           actions: messageActions(m, row.showReply),
           relay: relayAction(m),
           ...messageBody(m, row.showReply, find),

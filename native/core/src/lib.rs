@@ -352,13 +352,20 @@ pub struct Row {
     pub day_label: Option<String>,
     pub unread: Option<String>,
     pub lead: bool,
-    pub author: String,
+    pub mark: Option<RoleMark>,
     pub actions: Option<MessageActions>,
     pub relay: Option<RelayAction>,
     pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
     pub links: Vec<String>,
     pub quote: bool,
+}
+
+#[derive(Deserialize)]
+pub struct RoleMark {
+    pub symbol: String,
+    pub title: String,
+    pub accent: bool,
 }
 
 #[derive(Deserialize, Debug)]

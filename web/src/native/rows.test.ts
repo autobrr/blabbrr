@@ -89,6 +89,6 @@ it("removes a reply preview when paging brings its target next to it", () => {
   expect(old.rows[0]?.actions?.context?.to).toBe(1)
   const loaded = { ...timeline, chunks: [{ key: "m1", messages: [target] }, block] }
   const next = apply(project(loaded, "each", undefined, "fox"), old)
-  expect(next.rows[1]?.author).toBe("fox")
+  expect(next.lines[1]?.nick).toBe("fox")
   expect(next.rows[1]?.actions?.context).toBeUndefined()
 })

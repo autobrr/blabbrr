@@ -10,8 +10,7 @@ export function people(list: MemberList, me: string, filter: string, name: strin
     const { nick, role } = row.member
     const self = sameNick(nick, me)
     return {
-      key: row.key, kind: row.kind, height: fine.member, nick, role,
-      symbol: roleMark(role)?.symbol ?? "", mine: self,
+      key: row.key, kind: row.kind, height: fine.member, nick, mark: roleMark(role), mine: self,
       moderates: !self && movesFor(list.may, mine, row.member).some((group) => group.length > 0),
     }
   })

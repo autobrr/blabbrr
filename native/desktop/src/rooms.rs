@@ -147,23 +147,17 @@ impl Window {
                 .child(label(count.to_string(), 0.8125 * rem, 450., dim())),
             MemberContent::Member {
                 nick,
-                symbol,
-                role,
+                mark,
                 mine,
                 moderates,
             } => {
                 let mut item = line.gap(0.3 * rem).radius(radius_sm(rem));
-                if !symbol.is_empty() {
-                    let color = if matches!(role.as_deref(), Some("owner" | "op" | "admin")) {
-                        blue()
-                    } else {
-                        dim()
-                    };
+                if let Some(mark) = mark {
                     item = item.child(
                         rune::row()
                             .w(1.125 * rem)
                             .center()
-                            .child(label(symbol, rem, 650., color)),
+                            .child(role_label(mark, rem).key(format!("member-role-{nick}"))),
                     );
                 }
                 item = item.child(

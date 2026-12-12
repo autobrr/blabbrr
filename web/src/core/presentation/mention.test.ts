@@ -80,7 +80,7 @@ describe("mention picker", () => {
 
   it("shares the role, recent activity and original case of the match", () => {
     expect(panel.options[0]).toEqual({
-      nick: "mira", mark: { title: "Operator", symbol: "@" }, activity: "talked lately",
+      nick: "mira", mark: { title: "Operator", symbol: "@", accent: true }, activity: "talked lately",
       highlight: { before: "", text: "mi", after: "ra" },
     })
     expect(panel.options[1]?.highlight?.text).toBe("Mi")

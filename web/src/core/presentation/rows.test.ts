@@ -37,6 +37,12 @@ describe("buildRows", () => {
     expect(shape(rows)).toEqual(["1L", "2", "3L", "4L"])
   })
 
+  it("shows a new author line when a speaker gains or loses a role", () => {
+    const messages = [line(1), line(2, { role: "voice" }), line(3, { role: "voice" }), line(4, { role: "op" }), line(5)]
+    const rows = buildRows(messages, null, null, "grouped")
+    expect(rows.flatMap((row) => row.kind === "message" ? [row.lead] : [])).toEqual([true, true, false, true, true])
+  })
+
   it("keeps a relayed speaker apart from a nick of the same name on IRC and from another relay", () => {
     const rows = buildRows([line(1, { via: "Bridge" }), line(2, { via: "Bridge" }), line(3), line(4, { via: "Other" })], null, null, "grouped")
     expect(shape(rows)).toEqual(["1L", "2", "3L", "4L"])

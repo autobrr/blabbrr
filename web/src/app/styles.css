@@ -2661,7 +2661,7 @@
     color: var(--quiet-ink);
   }
 
-  .role:is([data-role="owner"], [data-role="admin"], [data-role="op"]) {
+  .role[data-accent] {
     color: var(--accent-ink);
   }
 

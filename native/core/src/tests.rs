@@ -884,7 +884,7 @@ fn paging_reuses_unchanged_messages_and_recomputes_day_boundaries() {
     for page_number in 1..=8 {
         let start = 901 - page_number * 100;
         let text = chat.lines[125].text.as_ptr();
-        let author = chat.rows[125].author.as_ptr();
+        let pieces = chat.rows[125].pieces.as_ptr();
         chat.near(true, false);
         let older = chat.http(&format!("before={}", start + 100));
         chat.near(false, false);
@@ -908,7 +908,7 @@ fn paging_reuses_unchanged_messages_and_recomputes_day_boundaries() {
             );
         }
         assert_eq!(text, chat.lines[225].text.as_ptr());
-        assert_eq!(author, chat.rows[225].author.as_ptr());
+        assert_eq!(pieces, chat.rows[225].pieces.as_ptr());
     }
     assert!(chat.has_newer);
 }
@@ -934,7 +934,10 @@ fn a_relay_revision_updates_grouping_without_rebuilding_its_neighbors() {
     for (i, row) in chat.rows.iter().enumerate() {
         let offset = i % 50;
         assert_eq!(row.first, i);
-        assert_eq!(row.author, if offset == 24 { "maple" } else { "bitowl" });
+        assert_eq!(
+            chat.lines[row.first].nick,
+            if offset == 24 { "maple" } else { "bitowl" }
+        );
         assert_eq!(row.lead, matches!(offset, 0 | 24 | 25));
         if !matches!(offset, 24 | 25) {
             assert_eq!(
