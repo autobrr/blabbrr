@@ -4,10 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#090a20">
-    <title>blabbrr — Self-hosted IRC for tracker chat</title>
-    <meta name="description" content="blabbrr is a self-hosted IRC client for tracker chat. It stays connected while your devices sleep and syncs history and read markers across devices.">
+    <title>blabbrr — Self-hosted IRC for any network</title>
+    <meta name="description" content="A self-hosted client for any IRC network. Stay connected, search your history, and pick up where you left off on any device.">
     <meta property="og:title" content="blabbrr — IRC that never sleeps">
-    <meta property="og:description" content="Self-hosted IRC for tracker chat. Keep your channels, history and read markers in sync across devices.">
+    <meta property="og:description" content="A self-hosted client for any IRC network. Keep your channels, history and read markers in sync across devices.">
     <meta property="og:image" content="https://blabbrr.app/screenshots/showcase/chat.png">
     <link rel="icon" href="assets/blabbrr.svg" type="image/svg+xml">
     <link rel="stylesheet" href="site.css">
@@ -34,21 +34,18 @@
         <a href="#install">Install</a>
         <a href="#clients">Apps</a>
       </nav>
-      <a class="button repo" href="https://github.com/autobrr/blabbrr">
-        <svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
-      </a>
     </header>
 
     <main>
       <section class="hero">
         <h1>IRC that <span>never sleeps.</span></h1>
-        <p>A self-hosted IRC client for tracker chat. Stay connected, search your history, and pick up where you left off on any device.</p>
+        <p>A self-hosted client for any IRC network. Stay connected, search your history, and pick up where you left off on any device.</p>
         <div class="actions">
-          <a class="button primary" href="#clients">
-            <svg aria-hidden="true"><use href="#download"/></svg>Get the app
+          <a class="button primary" href="#install">
+            <svg aria-hidden="true"><use href="#download"/></svg>Install Server
           </a>
-          <a class="button" href="#install">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>Install server
+          <a class="button" href="https://github.com/autobrr/blabbrr">
+            <svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
           </a>
         </div>
       </section>
@@ -98,8 +95,8 @@
             <path fill="#dfd2ff" d="M7 2h5v1H7zM5 4h2v1H5zM3 6h2v2H3zM2 8h1v6H2z"/>
             <path fill="#ffce86" d="M16 2h1v2h2v1h-2v2h-1V5h-2V4h2zm-3 7h2v2h-2zm6 1h2v2h-2z"/>
           </svg>
-          <h2>Always connected</h2>
-          <p>Pick a tracker and enter your details. blabbrr handles sign-in, invites and channel joins, even after a reconnect.</p>
+          <h2>Bring your networks</h2>
+          <p>Connect to any IRC server or import your networks from soju. Pick a tracker from <a href="https://autobrr.com/">autobrr</a>’s list and blabbrr fills in the server address and port.</p>
         </article>
         <article>
           <svg viewBox="0 0 22 22" aria-hidden="true">
@@ -108,7 +105,7 @@
             <path fill="#fff1fe" d="M6 2h7v1H6zm1 4h3v1H8v2H7zm-5 0h1v6H2z"/>
           </svg>
           <h2>Search the scrollback</h2>
-          <p>Try <code>hardlinks in:#help after:7d</code> for the past week. Open a search result to read the conversation around it.</p>
+          <p>Try <code>meetup in:#lounge after:7d</code> for the past week. Open a search result to read the conversation around it.</p>
         </article>
         <article>
           <svg viewBox="0 0 22 22" aria-hidden="true">
@@ -242,8 +239,11 @@ volumes:
       </template>
     </main>
 
-    <footer>
-      <a class="brand" href="#top"><img src="assets/blabbrr.svg" alt="" width="28" height="28">blabbrr</a>
+    <footer id="footer">
+      <div class="byline">
+        <a class="brand" href="#top"><img src="assets/blabbrr.svg" alt="" width="28" height="28">blabbrr</a>
+        <span>by the <a href="https://autobrr.com/">autobrr team</a></span>
+      </div>
       <a href="https://github.com/autobrr/blabbrr/blob/main/LICENSE">GPL-2.0-or-later</a>
       <a href="https://github.com/autobrr/blabbrr">GitHub <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
     </footer>
