@@ -255,7 +255,7 @@
     display: flex;
     flex-direction: column;
     flex: none;
-    inline-size: min(19rem, 86%);
+    inline-size: var(--pane-width);
     block-size: 100%;
     min-block-size: 0;
     overflow: hidden;

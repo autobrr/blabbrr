@@ -375,9 +375,9 @@ function answer(request: QueryInput) {
   }
   if (!room) return null
   if (request.kind === "people" || request.kind === "moderation") {
-    if (roster?.room !== room.id) return request.kind === "people" ? { rows: [], summary: "" } : []
+    if (roster?.room !== room.id) return request.kind === "people" ? { rows: [], summary: "", searchable: false, empty: "" } : []
     const me = networks.find((n) => n.id === room.network)?.nick ?? ""
-    return request.kind === "people" ? groupPeople(roster.list, me, request.filter) : moderation(roster.list, me, request.nick, request.reach)
+    return request.kind === "people" ? groupPeople(roster.list, me, request.filter, room.name) : moderation(roster.list, me, request.nick, request.reach)
   }
   const speakers = recentSpeakers(timelines.get(room.id) ?? null)
   const members = roster?.room === room.id ? roster.list.members : undefined

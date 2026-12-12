@@ -196,6 +196,9 @@ impl Window {
         }
     }
     pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
+        if matches!(self.screen, Screen::Members(_)) {
+            self.people_filter.clear();
+        }
         self.screen = screen;
         self.form = Form::default();
         tx.instant();
@@ -212,8 +215,17 @@ impl Window {
             }
             Screen::Jump => tx.focus("filter", false),
             Screen::Members(_) => {
+                self.people_filter.clear();
                 self.roster();
-                tx.focus("filter", false)
+                tx.scroll_to_instant("people", 0., 0.);
+                tx.focus(
+                    if self.chat.people("").searchable {
+                        "people-filter"
+                    } else {
+                        "close-people"
+                    },
+                    false,
+                )
             }
             Screen::Modes(id) => self.fetch(Call::Settings(id), Self::load_modes),
             Screen::Add => {
@@ -246,6 +258,19 @@ impl Window {
                 .h(height)
                 .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
                 .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
+        }
+        if let Screen::Members(room) = self.screen {
+            let panel = chrome::people(self, room, chrome::PeoplePanel::Overlay(width))
+                .role("dialog")
+                .label(self.screen.title())
+                .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
+                .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
+            return row()
+                .key("backdrop")
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .justify_end()
+                .fill(Color::srgb(0).alpha(0.52))
+                .child(panel);
         }
         let panel = match self.screen {
             Screen::Search => Some(layout::SEARCH),

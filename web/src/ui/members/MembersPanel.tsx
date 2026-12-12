@@ -2,14 +2,14 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { AtSign, Ban, LogOut, MicOff, Mic, Search, ShieldMinus, ShieldPlus, VolumeX, X, type LucideIcon } from "lucide-react"
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react"
 
-import { coarse, fine, findFrom, rosterView, rowsOf, sameNick, summaryOf } from "@/core/roster"
+import { coarse, fine, memberList, sameNick } from "@/core/roster"
 import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
 import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
 import { useMembers } from "./members"
 import { ModerateDialog, type Asking } from "./ModerateDialog"
-import { movesFor, type Move } from "@/core/presentation"
+import { layout, movesFor, type Move } from "@/core/presentation"
 
 type Props = {
   readonly open: boolean
@@ -26,7 +26,7 @@ export function MembersPanel({ open, onClose, buffer, name, me, onMention }: Pro
   const focus = useReturnFocus()
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} className="w-[min(20rem,100vw)] gap-0 p-0 sm:max-w-none">
+      <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} style={{ width: `min(${String(layout.peopleSheet)}rem, 100vw)` }} className="gap-0 p-0 sm:max-w-none">
         <SheetTitle className="sr-only">People in {name}</SheetTitle>
         <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={me} onClose={onClose} onMention={onMention} />
       </SheetContent>
@@ -70,9 +70,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
   const deferred = useDeferredValue(query)
   const headingId = useId()
   const list = members.list
-  const view = useMemo(() => rosterView(list ?? [], deferred), [list, deferred])
-  const rows = useMemo(() => rowsOf(view), [view])
-  const finding = (list?.length ?? 0) > findFrom
+  const { rows, searchable, summary, empty } = useMemo(() => memberList(list ?? [], deferred, name), [list, deferred, name])
   const sizes = useMediaQuery("(pointer: coarse)") ? coarse : fine
   const scroller = useRef<HTMLDivElement>(null)
   const virtualizer = useVirtualizer({
@@ -90,7 +88,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
   return (
     <>
       <header className="sheet-head">
-        {finding ? (
+        {searchable ? (
           <>
             <Search size={18} aria-hidden />
             <input
@@ -115,7 +113,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
         </IconAction>
       </header>
       <p id={headingId} className="members-total" role="status">
-        {members.state === "ready" && summaryOf(view)}
+        {members.state === "ready" && summary}
       </p>
       <div ref={scroller} className="sheet-body members" aria-busy={members.state === "loading"} aria-labelledby={headingId}>
         {members.state === "failed" && (
@@ -126,8 +124,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
             </Button>
           </div>
         )}
-        {members.state === "ready" && view.total === 0 && <p className="search-message">blabbrr is not in {name} right now, so nobody is listed.</p>}
-        {members.state === "ready" && view.total > 0 && view.shown === 0 && <p className="search-message">Nobody here has “{deferred.trim()}” in their name.</p>}
+        {members.state === "ready" && empty !== "" && <p className="search-message">{empty}</p>}
         {rows.length > 0 && (
           <div className="members-list" style={{ blockSize: `${virtualizer.getTotalSize()}px` }}>
             {virtualizer.getVirtualItems().map((item) => {

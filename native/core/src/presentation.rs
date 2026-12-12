@@ -130,6 +130,8 @@ impl Chat {
 
 #[derive(Deserialize, Default)]
 pub struct People {
+    pub searchable: bool,
+    pub empty: String,
     pub summary: String,
     pub rows: Vec<MemberRow>,
 }

@@ -1,10 +1,10 @@
 import { maskFor, movesFor, type Reach } from "@/core/presentation"
-import { fine, roleMark, rosterView, rowsOf, sameNick, summaryOf } from "@/core/roster"
+import { fine, memberList, roleMark, sameNick } from "@/core/roster"
 import type { MemberList } from "@/protocol"
 
-export function people(list: MemberList, me: string, filter: string) {
-  const view = rosterView(list.members, filter)
-  const rows = rowsOf(view).map((row) => {
+export function people(list: MemberList, me: string, filter: string, name: string) {
+  const view = memberList(list.members, filter, name)
+  const rows = view.rows.map((row) => {
     if (row.kind === "heading") return { ...row, height: fine.heading }
     const { nick, role } = row.member
     return {
@@ -12,7 +12,7 @@ export function people(list: MemberList, me: string, filter: string) {
       symbol: roleMark(role)?.symbol ?? "", mine: sameNick(nick, me),
     }
   })
-  return { rows, summary: summaryOf(view) }
+  return { ...view, rows }
 }
 
 export function moderation(list: MemberList, me: string, nick: string, reach: Reach) {

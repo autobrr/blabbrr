@@ -71,20 +71,33 @@ export function rosterView(members: readonly Member[], query: string): RosterVie
   return { groups, total: members.length, shown: shown.length }
 }
 
-export function summaryOf({ total, shown }: RosterView) {
+function summaryOf({ total, shown }: RosterView) {
   const count = String(total) + (total === 1 ? " person" : " people")
   return shown === total ? count + " here" : String(shown) + " of " + count
 }
 
-export const findFrom = 12
+const findFrom = 12
 export const fine = { heading: 36, member: 40 } as const
 export const coarse = { heading: 40, member: 44 } as const
 
 type Row = { readonly kind: "heading"; readonly key: string; readonly title: string; readonly count: number } | { readonly kind: "member"; readonly key: string; readonly member: Member }
 
-export function rowsOf(view: RosterView): Row[] {
+function rowsOf(view: RosterView): Row[] {
   return view.groups.flatMap((group): Row[] => [
     { kind: "heading", key: `group-${group.role ?? "none"}`, title: group.title, count: group.members.length },
     ...group.members.map((member): Row => ({ kind: "member", key: `member-${member.nick}`, member })),
   ])
+}
+
+export function memberList(members: readonly Member[], query: string, name: string) {
+  const view = rosterView(members, query)
+  const empty = view.total === 0
+    ? `blabbrr is not in ${name} right now, so nobody is listed.`
+    : view.shown === 0 ? `Nobody here has “${query.trim()}” in their name.` : ""
+  return {
+    searchable: view.total > findFrom || query !== "",
+    summary: summaryOf(view),
+    rows: rowsOf(view),
+    empty,
+  }
 }

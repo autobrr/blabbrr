@@ -14,6 +14,22 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measurePeople(selector) {
+  const panel = page.locator(selector)
+  await panel.locator(".members-row").first().waitFor()
+  return panel.evaluate((node) => {
+    const rect = (selector) => {
+      const box = (selector ? node.querySelector(selector) : node)?.getBoundingClientRect()
+      return box ? [box.x, box.y, box.width, box.height] : null
+    }
+    return {
+      "people-panel": rect(), "people-filter": rect(".search-input"), "people-title": rect(".sheet-title"),
+      "close-people": rect(".sheet-head button"), "people-total": rect(".members-total"), people: rect(".members"),
+      "group-owner": rect('.members-heading[aria-label^="Owners,"]'), "member-CopperComet": rect('button[title="Mention CopperComet"]'),
+    }
+  })
+}
+
 try {
   await page.click(".room:has-text('#lounge')")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge" && document.documentElement.dataset.theme === "meridian")
@@ -25,6 +41,12 @@ try {
   await member.click()
   assert.equal(await composer.inputValue(), "CopperComet: hey 🦀 CopperComet ")
   await composer.fill("")
+  const rosters = {}
+  await page.click(".room:has-text('#announce')")
+  await page.locator(".people-dock .sheet-title", { hasText: "#announce" }).waitFor()
+  rosters.small = await measurePeople(".people-dock")
+  await page.click(".room:has-text('#lounge')")
+  await member.waitFor()
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
@@ -33,7 +55,7 @@ try {
       await document.fonts.ready
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
     })
-    layouts.push(await page.evaluate((size) => {
+    const measured = await page.evaluate((size) => {
       const rect = (selector) => {
         const box = document.querySelector(selector)?.getBoundingClientRect()
         return box ? [box.x, box.y, box.width, box.height] : null
@@ -58,12 +80,29 @@ try {
         messageStart: message.x, messageWidth: message.width,
         lineHeight: Number.parseFloat(getComputedStyle(body.querySelector(".text")).lineHeight),
       }
-    }, textSizes.indexOf(size)))
+    }, textSizes.indexOf(size))
+    if (measured.boxes["people-panel"]) Object.assign(measured.boxes, await measurePeople(".people-dock"))
+    layouts.push(measured)
   }
   for (const width of [1280, 1088, 1087, 1040, 832, 831, 720]) await measure(width, "default")
+  await page.setViewportSize({ width: 720, height: 760 })
+  await page.locator(".head-people").click()
+  rosters.narrow = await measurePeople('.panes[data-shown="end"] [data-pane="end"]')
+  await page.locator('[data-pane="end"] .sheet-head button').click()
   const dialogs = {}
   await page.setViewportSize({ width: 1040, height: 760 })
   await page.locator(".app > .sidebar").waitFor()
+  await page.locator(".head-people").click()
+  const sheet = page.locator('[data-panel="members"]')
+  await sheet.waitFor()
+  await sheet.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
+  rosters.sheet = await measurePeople('[data-panel="members"]')
+  await sheet.getByRole("searchbox").fill("copper")
+  await sheet.locator(".members-total", { hasText: "1 of " }).waitFor()
+  const total = await page.locator(".head-people span").textContent()
+  assert.equal(await sheet.locator(".members-total").textContent(), `1 of ${total} people`)
+  await page.keyboard.press("Escape")
+  await sheet.waitFor({ state: "hidden" })
   for (const [name, shortcut] of [["settings", "Control+,"], ["search", "Control+f"], ["palette", "Control+k"], ["setup", null]]) {
     if (shortcut) await page.keyboard.press(shortcut)
     else await page.getByRole("button", { name: "Add a network", exact: true }).click()
@@ -186,7 +225,7 @@ try {
     probe.remove()
     return results
   }, catalog.themes)
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju }))
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters }))
 } finally {
   await browser.close()
 }

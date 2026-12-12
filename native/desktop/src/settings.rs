@@ -25,6 +25,10 @@ impl Window {
                     });
                     return;
                 }
+                if key == "hidePeople" {
+                    s.toggle_people();
+                    return;
+                }
                 s.settings[key] = json!(!on);
                 s.version += 1;
                 s.persist()

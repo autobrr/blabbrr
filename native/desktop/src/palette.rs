@@ -49,13 +49,12 @@ impl Window {
                 );
             }
             Channels | People => {
-                let key = if choice.target == Channels {
-                    "hideChannels"
+                if choice.target == Channels {
+                    self.settings["hideChannels"] = json!(self.settings["hideChannels"] != true);
+                    self.persist();
                 } else {
-                    "hidePeople"
-                };
-                self.settings[key] = json!(self.settings[key] != true);
-                self.persist();
+                    self.toggle_people()
+                }
                 self.show(Screen::None, tx)
             }
         }

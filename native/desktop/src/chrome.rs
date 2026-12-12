@@ -267,8 +267,7 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
                 .child(label(count, 0.875 * rem, 400., dim()))
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
                     if can_dock {
-                        s.settings["hidePeople"] = json!(s.settings["hidePeople"] != true);
-                        s.persist()
+                        s.toggle_people()
                     } else {
                         s.show(Screen::Members(room), tx)
                     }
@@ -287,45 +286,97 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
     .child(pings)
 }
 
-pub fn people(s: &Window) -> El {
-    let field = text_input(&s.people_filter, TextStyle::new(16., 400.))
-        .key("people-filter")
-        .label("Find someone")
-        .placeholder("Find someone", dim())
-        .color(foreground())
+pub enum PeoplePanel {
+    Dock,
+    Overlay(f32),
+}
+
+pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
+    let rem = s.rem();
+    let name = s.chat.channel().map_or("", |c| &c.name);
+    let people = s.chat.people(&s.people_filter.text);
+    let docked = matches!(panel, PeoplePanel::Dock);
+    let width = match panel {
+        PeoplePanel::Dock => layout::PEOPLE * rem,
+        PeoplePanel::Overlay(window) if window < layout::WIDE * 16. => {
+            (layout::PANEWIDTH * rem).min(window * layout::PANELIMIT / 100.)
+        }
+        PeoplePanel::Overlay(window) => (layout::PEOPLESHEET * rem).min(window),
+    };
+    let mut head = group().pl(rem).pr(0.5 * rem).gap(0.5 * rem);
+    head = if docked {
+        head.h(layout::HEADER * rem - 1.)
+    } else {
+        head.py(0.5 * rem)
+    };
+    head = if people.searchable {
+        let size = 1.0625 * rem;
+        let line = size * layout::LINEHEIGHT;
+        let field = text_input(&s.people_filter, TextStyle::new(size, 400.).lh(line))
+            .key("people-filter")
+            .label(format!("Find someone in {name}"))
+            .placeholder("Find someone", dim())
+            .single_line()
+            .color(foreground())
+            .grow(1.)
+            .min_w(0.)
+            .h(line + rem)
+            .py(0.5 * rem)
+            .px(0.25 * rem)
+            .on_edit(|s: &mut Window| &mut s.people_filter);
+        head.child(icon(&FIND, 18.).color(dim())).child(field)
+    } else {
+        head.child(
+            label(name, 1.125 * rem, 750., foreground())
+                .key("people-title")
+                .h(1.125 * rem * layout::LINEHEIGHT)
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        )
+    };
+    let close = if docked {
+        "Hide the people list"
+    } else {
+        "Close"
+    };
+    head = head.child(icon_button(rem, "close-people", close, &CLOSE).on_press(
+        move |s: &mut Window, tx: &mut Tx| {
+            if docked {
+                s.toggle_people()
+            } else {
+                s.show(Screen::None, tx)
+            }
+        },
+    ));
+    let summary = label(&people.summary, 0.8125 * rem, 400., dim())
+        .key("people-total")
+        .role("status")
+        .w_full()
+        .h(2. * rem)
+        .px(rem)
+        .pt(0.5 * rem);
+    let body = col()
+        .key("people")
+        .w_full()
         .grow(1.)
-        .min_w(0.)
-        .h(36.)
-        .py(8.)
-        .on_edit(|s: &mut Window| &mut s.people_filter);
-    let room = s.chat.active.unwrap_or_default();
-    col()
-        .w(layout::PEOPLE * s.rem() - 1.)
+        .min_h(0.)
+        .scroll(ScrollSpec::default())
+        .child(s.people_rows(room, people));
+    row()
+        .key("people-panel")
+        .w(width)
         .h_full()
         .fill(bg())
-        .child(
-            group()
-                .h(layout::HEADER * s.rem() - 1.)
-                .px(12.)
-                .gap(10.)
-                .child(icon(&FIND, 17.).color(dim()))
-                .child(field)
-                .child(
-                    button("close-people", "Hide the people list", &CLOSE).on_press(
-                        |s: &mut Window| {
-                            s.settings["hidePeople"] = json!(true);
-                            s.persist()
-                        },
-                    ),
-                ),
-        )
-        .child(el().w_full().h(1.).fill(edge()))
+        .child(el().w(1.).h_full().fill(edge()))
         .child(
             col()
-                .key("people")
                 .grow(1.)
-                .min_h(0.)
-                .scroll(ScrollSpec::default())
-                .child(s.people_rows(room, &s.people_filter.text).padding(15.)),
+                .min_w(0.)
+                .h_full()
+                .child(head)
+                .child(el().w_full().h(1.).fill(edge()))
+                .child(summary)
+                .child(body),
         )
 }

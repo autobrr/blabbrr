@@ -212,6 +212,30 @@ fn settled(rt: &mut Runtime<Window>) {
     assert!(rt.state.form.error.is_empty(), "{}", rt.state.form.error);
 }
 
+fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &Value, width: f32) {
+    let active = format!("room-{}", rt.state.chat.active.unwrap());
+    for (key, expected) in boxes.as_object().unwrap() {
+        let key = if key == "active-room" { &active } else { key };
+        let rect = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_ref() == Some(key))
+            .map(|e| e.rect);
+        if expected.is_null() {
+            assert!(rect.is_none(), "{width}px: web hides {key}, Rune shows it");
+            continue;
+        }
+        let native = rect.unwrap_or_else(|| panic!("{width}px: Rune is missing {key}"));
+        let browser: [f32; 4] = serde_json::from_value(expected.clone()).unwrap();
+        assert!(
+            native
+                .iter()
+                .zip(browser)
+                .all(|(a, b)| (a - b).abs() <= 1.1),
+            "{width}px: {key} is {native:?} in Rune and {browser:?} on web. Use the shared layout in web/src/core/presentation/layout.ts"
+        );
+    }
+}
+
 fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
         env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
@@ -228,27 +252,7 @@ fn compare_layout(rt: &mut Runtime<Window>) -> Value {
         rt.settle_all();
         rt.frame(0.016);
         let elements = rt.elements();
-        for (key, expected) in web["boxes"].as_object().unwrap() {
-            let active = format!("room-{}", rt.state.chat.active.unwrap());
-            let key = if key == "active-room" { &active } else { key };
-            let rect = elements
-                .iter()
-                .find(|e| !e.exiting && e.key.as_ref() == Some(key))
-                .map(|e| e.rect);
-            if expected.is_null() {
-                assert!(rect.is_none(), "{width}px: web hides {key}, Rune shows it");
-                continue;
-            }
-            let native = rect.unwrap_or_else(|| panic!("{width}px: Rune is missing {key}"));
-            let browser: [f32; 4] = serde_json::from_value(expected.clone()).unwrap();
-            assert!(
-                native
-                    .iter()
-                    .zip(browser)
-                    .all(|(a, b)| (a - b).abs() <= 1.1),
-                "{width}px: {key} is {native:?} in Rune and {browser:?} on web. Use the shared layout in web/src/core/presentation/layout.ts"
-            );
-        }
+        compare_boxes(rt, &elements, &web["boxes"], width);
         let [x, _, message_width, _] = elements
             .iter()
             .find(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("body-")))
@@ -348,6 +352,29 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     compare_colors(rt, &web["colors"]);
     rt.state.settings["size"] = Value::Null;
     rt.state.version += 1;
+    let rosters = &web["rosters"];
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    let lounge = rt.state.chat.active.unwrap();
+    let announce = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|room| room.name == "#announce")
+        .unwrap()
+        .id;
+    click(rt, &format!("room-{announce}"));
+    wait_for(rt, |s| {
+        s.chat.active == Some(announce) && !s.members.is_null()
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    compare_boxes(rt, &rt.elements(), &rosters["small"], 1280.);
+    click(rt, &format!("room-{lounge}"));
+    wait_for(rt, |s| {
+        s.chat.active == Some(lounge) && !s.members.is_null() && !s.chat.loading
+    });
     rt.set_viewport((720., 760.), 1.);
     rt.frame(0.016);
     assert!(rt.find("sidebar").is_none());
@@ -379,6 +406,9 @@ fn inspect_client(rt: &mut Runtime<Window>) {
             .unwrap()
             .text
     );
+    click(rt, "members");
+    compare_boxes(rt, &rt.elements(), &rosters["narrow"], 720.);
+    click(rt, "close-people");
     click(rt, "channels");
     assert!(rt.find("channels-panel").is_some());
     rt.key(Key::Escape.into());
@@ -414,6 +444,22 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "members");
     wait_for(rt, |s| !items(&s.members["members"]).is_empty());
     let member = "member-CopperComet";
+    compare_boxes(rt, &rt.elements(), &rosters["sheet"], 1040.);
+    let total_y = rt.find("people-total").unwrap().1;
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("people"));
+    rt.frame(0.016);
+    assert!(rt.find(member).is_none_or(|(_, y)| y < total_y));
+    assert_eq!(rt.find("people-total").unwrap().1, total_y);
+    click(rt, "people-filter");
+    rt.key(Key::Text("copper".into()).into());
+    rt.frame(0.016);
+    let total = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("people-total"))
+        .unwrap();
+    let count = items(&rt.state.members["members"]).len();
+    assert_eq!(total.text, Some(format!("1 of {count} people")));
     click(rt, member);
     assert_eq!(rt.state.screen, Screen::None);
     assert_eq!(rt.state.draft.text, "CopperComet: ");

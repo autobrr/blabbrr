@@ -176,6 +176,7 @@ impl Window {
         self.settings["active"] = json!(self.chat.active);
         self.persist();
         self.people_filter.clear();
+        tx.scroll_to_instant("people", 0., 0.);
         self.away = false;
         self.clear_reply();
         if let Some(id) = reply {
@@ -589,6 +590,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let channels = wide && s.settings["hideChannels"] != true;
     let can_dock = can_dock(width / 16., channels);
     let people = can_dock
+        && !matches!(s.screen, Screen::Members(_))
         && s.settings["hidePeople"] != true
         && s.chat
             .channel()
@@ -635,10 +637,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             .child(el().w(1.).h_full().fill(sidebar_colors().border))
     }
     root = root.child(main.key("conversation"));
-    if people {
-        root = root
-            .child(el().w(1.).h_full().fill(edge()))
-            .child(chrome::people(s).key("people-panel"))
+    if people && let Some(room) = s.chat.active {
+        root = root.child(chrome::people(s, room, chrome::PeoplePanel::Dock))
     }
     if drawer {
         root = root.child(s.dialog(width, cx.window_size().1))

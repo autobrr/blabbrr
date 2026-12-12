@@ -1,4 +1,4 @@
 export { nickFinder, noNicks } from "./nicks"
 export type { NickFinder, NickHit } from "./nicks"
-export { coarse, fine, findFrom, roleMark, rosterView, rowsOf, sameNick, summaryOf } from "./roster"
+export { coarse, fine, memberList, roleMark, rosterView, sameNick } from "./roster"
 export type { Group, RoleMark, RosterView } from "./roster"

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Member } from "@/protocol"
 
-import { roleMark, rosterView, sameNick } from "./roster"
+import { memberList, roleMark, rosterView, sameNick } from "./roster"
 
 const channel: Member[] = [
   { nick: "zed", role: "voice" },
@@ -55,5 +55,16 @@ describe("the member list", () => {
     expect(roleMark("voice")).toEqual({ symbol: "+", title: "Voiced" })
     expect(roleMark("owner")?.symbol).toBe("~")
     expect(roleMark(undefined)).toBeNull()
+  })
+})
+
+describe("member list", () => {
+  const people = Array.from({ length: 13 }, (_, i) => ({ nick: "guest" + String(i) }))
+
+  it("shows search above twelve people and keeps an active filter editable when people leave", () => {
+    const small = people.slice(0, 12)
+    expect(memberList(small, "", "#room").searchable).toBe(false)
+    expect(memberList(people, "", "#room").searchable).toBe(true)
+    expect(memberList(small, "guest11", "#room")).toMatchObject({ searchable: true, summary: "1 of 12 people" })
   })
 })

@@ -32,71 +32,74 @@ impl Window {
             self.show(Screen::None, tx);
         }
     }
-    fn member_list(&self, room: u64) -> El {
-        stack()
-            .child(self.form.input("filter", "Find someone", false))
-            .child(self.people_rows(room, self.form.get("filter")))
+    pub fn toggle_people(&mut self) {
+        self.people_filter.clear();
+        self.settings["hidePeople"] = json!(self.settings["hidePeople"] != true);
+        self.version += 1;
+        self.persist();
     }
-    pub fn people_rows(&self, room: u64, filter: &str) -> El {
+    pub fn people_rows(&self, room: u64, people: std::rc::Rc<blabbrr_core::People>) -> El {
+        let rem = self.rem();
         if self.members.is_null() {
             return if self.roster.is_some() {
                 col()
             } else {
-                col().child(action("reload", "Try again").on_press(Window::roster))
+                stack()
+                    .padding(rem)
+                    .child(hint("The member list did not load."))
+                    .child(action("reload", "Try again").on_press(Window::roster))
             };
         }
-        let people = self.chat.people(filter);
-        let keys = people.clone();
-        let mut body = col().w_full().child(hint(&people.summary));
         if people.rows.is_empty() {
-            return body.child(hint(if filter.trim().is_empty() {
-                format!(
-                    "blabbrr is not in {} right now, so nobody is listed.",
-                    self.chat.channel().map_or("", |c| &c.name)
-                )
-            } else {
-                format!("Nobody here has “{}” in their name.", filter.trim())
-            }));
+            return hint(&people.empty).padding(rem);
         }
-        body = body.child(
-            col()
-                .w_full()
-                .growth(rune::GrowthSpec::default())
-                .virtual_rows(
-                    people.rows.len(),
-                    40.,
-                    move |_: &Window, i| keys.rows[i].key.clone().into(),
-                    move |_: &Window, i| Self::member_row(room, &people.rows[i]),
-                ),
-        );
-        body
+        let keys = people.clone();
+        col()
+            .w_full()
+            .px(0.5 * rem)
+            .pb(12.)
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                people.rows.len(),
+                40.,
+                move |_: &Window, i| keys.rows[i].key.clone().into(),
+                move |_: &Window, i| Self::member_row(room, &people.rows[i], rem),
+            )
     }
-    fn member_row(room: u64, row: &blabbrr_core::MemberRow) -> El {
+    fn member_row(room: u64, row: &blabbrr_core::MemberRow, rem: f32) -> El {
         use blabbrr_core::MemberContent;
-        let line = group().h(row.height);
+        let line = group().h(row.height).px(0.5 * rem);
         match &row.content {
             MemberContent::Heading { title, count } => line
-                .pt(8.)
-                .child(label(title, 13., 650., dim()))
-                .child(hint(count.to_string())),
+                .items_end()
+                .gap(0.5 * rem)
+                .pb(0.375 * rem)
+                .child(label(title, 0.8125 * rem, 650., dim()))
+                .child(label(count.to_string(), 0.8125 * rem, 450., dim())),
             MemberContent::Member {
                 nick,
                 symbol,
                 role,
                 mine,
             } => {
-                let mut item = line.gap(5.).radius(6.);
+                let mut item = line.gap(0.3 * rem).radius(0.375 * rem);
                 if !symbol.is_empty() {
                     let color = if matches!(role.as_deref(), Some("owner" | "op" | "admin")) {
                         blue()
                     } else {
                         dim()
                     };
-                    item = item.child(label(symbol, 16., 600., color));
+                    item = item.child(label(symbol, rem, 650., color));
                 }
-                item = item.child(label(nick, 16., 650., nick_color(nick)).truncate());
+                item = item.child(
+                    label(nick, rem, 650., nick_color(nick))
+                        .min_w(0.)
+                        .truncate(),
+                );
                 if *mine {
-                    return item.child(spacer()).child(hint("you"));
+                    return item
+                        .child(spacer())
+                        .child(label("you", 0.75 * rem, 400., dim()));
                 }
                 let nick = nick.clone();
                 let target = nick.clone();
@@ -389,7 +392,6 @@ impl Window {
     pub fn room_view(&self) -> El {
         let f = &self.form;
         match self.screen {
-            Screen::Members(room) => self.member_list(room),
             Screen::Person(room) => self.member(room),
             Screen::Modes(room) => self.modes(room),
             Screen::Message(id) => self.message_actions(id),
