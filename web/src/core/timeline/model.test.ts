@@ -75,7 +75,7 @@ describe("timeline window", () => {
     expect(ids(timeline)).toEqual(log.slice(-limits.page).map((entry) => entry.id))
     timeline = run(timeline, { type: "live", message: message(301) })
     expect(newestId(timeline)).toBe(301)
-    expect(timeline.target).toEqual({ row: "latest", serial: 1 })
+    expect(timeline.target).toEqual({ row: "latest" })
   })
 
   it("opens an empty buffer as an attached empty window and takes its first message", () => {
@@ -139,9 +139,10 @@ describe("timeline window", () => {
   it("drops an older page whose edge moved while it was in flight", () => {
     const size = limits.chunk * limits.chunks
     const log = history(size + 200)
-    let timeline = run(createTimeline(log.length, null), { type: "requested", slot: "window" }, {
+    let timeline = createTimeline(log.length, null)
+    timeline = run(timeline, { type: "requested", slot: "window" }, {
       type: "page",
-      fetch: { slot: "window", epoch: 1, cursor: { latest: true } },
+      fetch: { slot: "window", load: timeline.load, cursor: { latest: true } },
       page: { messages: log.slice(-size), hasOlder: true, hasNewer: false, head: log.length },
     })
     timeline = run(timeline, { type: "follow", following: false }, { type: "near", edge: "older", near: true })
@@ -179,9 +180,9 @@ describe("timeline window", () => {
     timeline = run(timeline, { type: "near", edge: "older", near: false }, { type: "live", message: message(5001, { highlight: true }) })
     expect(timeline.unseen).toEqual({ count: 1, mentions: 1 })
     expect(ids(timeline)).not.toContain(5001)
-    const epoch = timeline.epoch
+    const load = timeline.load
     timeline = run(timeline, { type: "latest" })
-    expect(timeline.epoch).toBe(epoch + 1)
+    expect(timeline.load).not.toBe(load)
     expect(timeline.status).toBe("ready")
     expect(newestId(timeline)).toBe(5001)
     expect(timeline.unseen).toEqual({ count: 0, mentions: 0 })
@@ -193,7 +194,7 @@ describe("timeline window", () => {
     let timeline = createTimeline(log.length, null)
     timeline = run(timeline, { type: "requested", slot: "window" }, {
       type: "page",
-      fetch: { slot: "window", epoch: 1, cursor: { latest: true } },
+      fetch: { slot: "window", load: timeline.load, cursor: { latest: true } },
       page: { messages: log, hasOlder: false, hasNewer: false, head: log.length },
     })
     timeline = run(timeline, { type: "follow", following: false })

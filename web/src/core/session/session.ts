@@ -314,7 +314,7 @@ export function createSession(options: SessionOptions): Session {
     api.page(buffer, fetch.cursor, limits.page).then(
       (page) => dispatch(buffer, { type: "page", fetch, page }),
       (error: unknown) => {
-        refused(error)
+        if (state.timelines.get(buffer)?.load === fetch.load) refused(error)
         dispatch(buffer, { type: "pageFailed", fetch })
       },
     )

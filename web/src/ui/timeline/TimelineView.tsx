@@ -130,7 +130,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
     if (box === null || inner === null) {
       return
     }
-    const target = scrollMemory.takeTarget(bufferId, timeline.status, timeline.target)
+    const target = scrollMemory.takeTarget(timeline.status, timeline.target)
     if (target !== null) {
       speed.current = stillSpeed
       if (target.row === "latest") {
@@ -144,7 +144,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
       }
       capture()
     }
-  }, [timeline.target, timeline.status, bufferId, capture])
+  }, [timeline.target, timeline.status, capture])
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"

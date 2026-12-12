@@ -1,11 +1,10 @@
-import type { Timeline } from "@/core/timeline"
-import type { BufferId } from "@/protocol"
+import type { Target, Timeline } from "@/core/timeline"
 
 export function targetMemory() {
-  const handled = new Map<BufferId, number>()
-  return (buffer: BufferId, status: Timeline["status"], target: Timeline["target"]) => {
-    if (status !== "ready" || target === null || target.serial <= (handled.get(buffer) ?? 0)) return null
-    handled.set(buffer, target.serial)
+  const handled = new WeakSet<Target>()
+  return (status: Timeline["status"], target: Target | null) => {
+    if (status !== "ready" || target === null || handled.has(target)) return null
+    handled.add(target)
     return target
   }
 }

@@ -356,7 +356,7 @@ export function drain() {
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
-  const target = active !== null && timeline ? takeTarget(active, timeline.status, timeline.target) : null
+  const target = active !== null && timeline ? takeTarget(timeline.status, timeline.target) : null
   let landing: number | undefined
   if (active !== previous?.active) {
     flash = undefined

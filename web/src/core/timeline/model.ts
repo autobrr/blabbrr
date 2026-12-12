@@ -8,7 +8,7 @@ export type Edge = { readonly kind: "attached" } | { readonly kind: "detached"; 
 
 export type Load = { readonly kind: "latest" } | { readonly kind: "around"; readonly id: MessageId }
 
-export type Target = { readonly row: MessageId | "latest"; readonly serial: number }
+export type Target = { readonly row: MessageId | "latest" }
 
 export type PendingStatus = "sending" | "waiting" | "sent" | "failed"
 
@@ -30,12 +30,11 @@ export type Slot = "window" | "older" | "newer"
 
 export type Cursor = { latest: true } | { around: MessageId } | { before: MessageId } | { after: MessageId }
 
-export type Fetch = { readonly slot: Slot; readonly epoch: number; readonly cursor: Cursor }
+export type Fetch = { readonly slot: Slot; readonly load: Load; readonly cursor: Cursor }
 
 type Flags = { readonly older: boolean; readonly newer: boolean }
 
 export type Timeline = {
-  readonly epoch: number
   readonly status: "loading" | "ready" | "failed"
   readonly load: Load
   readonly chunks: readonly Chunk[]
@@ -76,7 +75,6 @@ const nothingUnseen = { count: 0, mentions: 0 } as const
 
 export function createTimeline(floor: MessageId | null, divider: MessageId | null): Timeline {
   return {
-    epoch: 1,
     status: "loading",
     load: { kind: "latest" },
     chunks: [],
@@ -117,13 +115,13 @@ export function contains(timeline: Timeline, id: MessageId): boolean {
 }
 
 export function due(timeline: Timeline): Fetch[] {
-  const { epoch } = timeline
+  const { load } = timeline
   if (timeline.status === "loading") {
     if (timeline.inflight.window) {
       return []
     }
-    const cursor: Cursor = timeline.load.kind === "latest" ? { latest: true } : { around: timeline.load.id }
-    return [{ slot: "window", epoch, cursor }]
+    const cursor: Cursor = load.kind === "latest" ? { latest: true } : { around: load.id }
+    return [{ slot: "window", load, cursor }]
   }
   if (timeline.status === "failed") {
     return []
@@ -134,13 +132,13 @@ export function due(timeline: Timeline): Fetch[] {
   const { edge } = timeline
   const olderWanted = timeline.want.older && timeline.hasOlder && oldest !== null
   if (olderWanted && !timeline.inflight.older && !timeline.failed.older && !(tight && (timeline.want.newer || timeline.following))) {
-    fetches.push({ slot: "older", epoch, cursor: { before: oldest } })
+    fetches.push({ slot: "older", load, cursor: { before: oldest } })
   }
   if (edge.kind === "detached" && !timeline.inflight.newer && !timeline.failed.newer) {
     const wanted = timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
     const useful = edge.behind || edge.floor !== null
     if (wanted && useful) {
-      fetches.push({ slot: "newer", epoch, cursor: { after: newestId(timeline) ?? 0 } })
+      fetches.push({ slot: "newer", load, cursor: { after: newestId(timeline) ?? 0 } })
     }
   }
   return fetches
@@ -161,9 +159,9 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
     case "requested":
       return { ...timeline, inflight: { ...timeline.inflight, [event.slot]: true } }
     case "page":
-      return event.fetch.epoch === timeline.epoch ? applyPage(timeline, event.fetch, event.page) : timeline
+      return event.fetch.load === timeline.load ? applyPage(timeline, event.fetch, event.page) : timeline
     case "pageFailed":
-      return event.fetch.epoch === timeline.epoch ? applyFailure(timeline, event.fetch.slot) : timeline
+      return event.fetch.load === timeline.load ? applyFailure(timeline, event.fetch.slot) : timeline
     case "live":
       return applyLive(timeline, event.message)
     case "gap":
@@ -182,7 +180,7 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       return { ...timeline, following: event.following, unseen: event.following ? nothingUnseen : timeline.unseen }
     case "jump":
       if (timeline.status === "ready" && contains(timeline, event.id)) {
-        return { ...timeline, target: nextTarget(timeline, event.id) }
+        return { ...timeline, target: { row: event.id } }
       }
       return { ...replaceWindow(timeline, { kind: "around", id: event.id }), following: false }
     case "latest":
@@ -218,7 +216,7 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
         edge: { ...detachedEdge(timeline), behind: page.hasNewer },
         following: timeline.load.kind === "latest",
         unseen: timeline.load.kind === "latest" ? nothingUnseen : timeline.unseen,
-        target: nextTarget(timeline, timeline.load.kind === "latest" ? "latest" : timeline.load.id),
+        target: { row: timeline.load.kind === "latest" ? "latest" : timeline.load.id },
         want: noFlags,
         failed: noFlags,
       }
@@ -303,12 +301,11 @@ function showLatest(timeline: Timeline): Timeline {
     if (timeline.status !== "ready") {
       return timeline
     }
-    return { ...timeline, following: true, unseen: nothingUnseen, target: nextTarget(timeline, "latest") }
+    return { ...timeline, following: true, unseen: nothingUnseen, target: { row: "latest" } }
   }
   if (edge.floor !== null && edge.tail.length >= limits.instantTail) {
     return {
       ...timeline,
-      epoch: timeline.epoch + 1,
       status: "ready",
       load: { kind: "latest" },
       chunks: chunked(edge.tail),
@@ -319,7 +316,7 @@ function showLatest(timeline: Timeline): Timeline {
       want: noFlags,
       inflight: idle,
       failed: noFlags,
-      target: nextTarget(timeline, "latest"),
+      target: { row: "latest" },
     }
   }
   if (timeline.status === "loading" && timeline.load.kind === "latest") {
@@ -331,7 +328,6 @@ function showLatest(timeline: Timeline): Timeline {
 function replaceWindow(timeline: Timeline, load: Load): Timeline {
   return {
     ...timeline,
-    epoch: timeline.epoch + 1,
     status: "loading",
     load,
     edge: detachedEdge(timeline),
@@ -411,10 +407,6 @@ function appended(chunks: readonly Chunk[], fresh: readonly Message[]): readonly
 
 function chunkOf(messages: readonly Message[]): Chunk {
   return { key: `m${messages[0]?.id ?? 0}`, messages }
-}
-
-function nextTarget(timeline: Timeline, row: MessageId | "latest"): Target {
-  return { row, serial: (timeline.target?.serial ?? 0) + 1 }
 }
 
 function mapPending(timeline: Timeline, tag: string, change: (pending: Pending) => Pending): Timeline {

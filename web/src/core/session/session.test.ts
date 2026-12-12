@@ -313,7 +313,7 @@ describe("session", () => {
     const after = built.session.getState().timelines.get(1)
     const lines = after === undefined ? [] : messagesOf(after).map((entry) => `${entry.id} ${entry.nick}/${entry.via ?? ""}: ${entry.text}`)
     expect(lines).toEqual(["1 ivy/Bridge: hi", "2 zeph/: line 2", "3 oak/Bridge: yo"])
-    expect(after?.epoch).toBe(before?.epoch)
+    expect(after?.load).toBe(before?.load)
     built.emit({ type: "revised", buffer: 1, messages: [message(99, { nick: "elm", via: "Bridge" })] })
     built.runTimers()
     expect(built.session.getState().timelines.get(1)).toBe(after)
@@ -519,6 +519,34 @@ describe("session", () => {
     await built.flush()
     expect(shown(built)).toEqual([1, 2, 3])
     expect(built.session.getState().timelines.get(1)?.edge.kind).toBe("attached")
+  })
+
+  it.each(["response", "timeout", "unauthorized"] as const)("ignores a late page %s from an evicted room", async (outcome) => {
+    const requests: Deferred<Page>[] = []
+    const page = (id: number): Page => ({ messages: [message(id)], head: id, hasOlder: false, hasNewer: false })
+    const built = rig([], {
+      page: (id) => id === 1
+        ? new Promise<Page>((resolve, reject) => requests.push({ resolve, reject }))
+        : Promise.resolve({ ...page(2), messages: [] }),
+    })
+    const buffers = Array.from({ length: 7 }, (_, index) => buffer(index + 1))
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers, head: 2, preferences: defaultPreferences } })
+    for (const room of buffers.slice(1)) built.session.open(room.id)
+    expect(built.session.getState().timelines.has(1)).toBe(false)
+    built.session.open(1)
+    expect(requests).toHaveLength(2)
+    if (outcome === "response") requests[0]!.resolve(page(1))
+    else requests[0]!.reject(new ApiError(outcome, "old request"))
+    await built.flush()
+    expect(built.probes.count).toBe(0)
+    expect(built.session.getState().auth).toBe("open")
+    expect(built.session.getState().timelines.get(1)?.status).toBe("loading")
+    requests[1]!.resolve(page(2))
+    await built.flush()
+    expect(shown(built)).toEqual([2])
   })
 
   it("keeps at most six rooms loaded and never drops the open one", async () => {

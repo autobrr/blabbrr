@@ -1,15 +1,29 @@
 import { describe, expect, it } from "vitest"
 
-import { createTimeline, type Timeline } from "@/core/timeline"
+import { createTimeline, reduce, type Timeline } from "@/core/timeline"
 import type { Message } from "@/protocol"
 
 import { historyPanel } from "./history"
+import { targetMemory } from "./target"
 
 const initial = createTimeline(1, null)
 const line: Message = { id: 1, ts: 1, buffer: 3, nick: "maple", kind: "message", text: "hello", self: false, highlight: false }
 const chunks = [{ key: "first", messages: [line] }]
 const pending = [{ tag: "tag-a", text: "hello", ts: 1, status: "sending", quote: "auto" }] as const
 const ready: Timeline = { ...initial, status: "ready", edge: { kind: "attached" } }
+
+it("takes the first reply jump once on each visit after the timeline is evicted", () => {
+  const take = targetMemory()
+  for (let visit = 0; visit < 2; visit++) {
+    const opened: Timeline = { ...createTimeline(1, null), status: "ready", chunks }
+    const jumped = reduce(opened, { type: "jump", id: line.id })
+    expect(take("loading", jumped.target)).toBeNull()
+    expect(take(jumped.status, jumped.target)?.row).toBe(line.id)
+    expect(take(jumped.status, jumped.target)).toBeNull()
+    const repeated = reduce(jumped, { type: "jump", id: line.id })
+    expect(take(repeated.status, repeated.target)?.row).toBe(line.id)
+  }
+})
 
 describe("history notices", () => {
   it("shows the empty message only after a successful load with no pending lines", () => {
