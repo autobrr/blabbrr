@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 
+import { checkNative } from "../../native/fixtures.mjs"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { measureControls, openPage, openSettings } from "./browser.mjs"
@@ -1300,17 +1300,6 @@ async function run(test, read, steps, lines = messages) {
   await checkNative("blabbrr-desktop", "tests::" + test, {
     BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
   })
-}
-
-async function checkNative(crate, test, env) {
-  const runner = crate === "blabbrr-desktop" ? ["--config", "native/runner.toml"] : []
-  const child = spawn("cargo", ["test", ...runner, "--locked", "--manifest-path", "native/Cargo.toml",
-    "-p", crate, test, "--", "--exact", "--ignored"], {
-    stdio: "inherit",
-    env: { ...process.env, ...env },
-  })
-  const [status] = await once(child, "exit")
-  assert.equal(status, 0, test)
 }
 
 server.listen(0, "127.0.0.1")

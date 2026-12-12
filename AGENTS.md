@@ -6,6 +6,7 @@ Cargo builds the TypeScript client into the Rust binary. Rune draws the desktop 
 
 | Decision | Enforcement |
 | --- | --- |
+| Give every ignored Rust test a local fixture. | The parity runner checks that each named test passes exactly once per call. It compares those results with the ignored tests Cargo lists for both crates, including tests with more than one fixture. |
 | Put behavior shared by the two clients in the session or presentation modules under `web/src/core`. Keep platform details in the adapters. | The web import rules restrict core dependencies. The parity check compares the presentation modules and exports used in the web bundle against the Rune bundle and its generated Rust data. Review whether a new rule belongs in core. |
 | When a feature needs a new control, exercise it through both renderers. | TypeScript checks the API map, preference choices and Jump to icons. Rust rejects unused API bindings and unhandled actions. The simulator exercises the controls that its scripts reach. |
 | Check layout changes in Meridian at both sides of each affected breakpoint. Add new surfaces to the comparison. | `web/e2e/client-parity.mjs` measures Chromium. Rune compares dock, header, sidebar control, transcript and composer bounds, message width and line height across text sizes. It also compares the bounds of Settings, Search, Jump to and Add a network. Review font rendering and the contents of each dialog separately. |
