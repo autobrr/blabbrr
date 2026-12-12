@@ -19,6 +19,7 @@ export type Action = {
   readonly icon: LucideIcon
   readonly run: () => void
   readonly opensDialog?: boolean
+  readonly takesFocus?: boolean
   readonly destructive?: boolean
 }
 
@@ -27,19 +28,20 @@ export type Actions = ReadonlyArray<ReadonlyArray<Action>>
 type ItemProps = { readonly variant: "default" | "destructive"; readonly onSelect: () => void; readonly children: ReactNode }
 
 function useAfterClose() {
-  const after = useRef<(() => void) | null>(null)
+  const after = useRef<Action | null>(null)
   return {
     run: (action: Action) => {
-      if (action.opensDialog === true) {
-        after.current = action.run
+      if (action.opensDialog === true || action.takesFocus === true) {
+        after.current = action
       } else {
         action.run()
       }
     },
-    closed: () => {
+    closed: (event: Event) => {
       const next = after.current
       after.current = null
-      next?.()
+      if (next?.takesFocus === true) event.preventDefault()
+      next?.run()
     },
   }
 }

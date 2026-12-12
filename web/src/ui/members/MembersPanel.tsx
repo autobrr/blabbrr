@@ -24,8 +24,8 @@ type Props = {
 
 const overscan = 15
 
-export function MembersPanel({ open, onClose, buffer, members, name, me, onMention }: Props) {
-  const focus = useReturnFocus()
+export function MembersPanel({ open, onClose, buffer, members, name, me, onMention, returnTarget }: Props & { readonly returnTarget: () => HTMLElement | null }) {
+  const focus = useReturnFocus(returnTarget)
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} style={{ width: `min(${String(layout.peopleSheet)}rem, 100vw)` }} className="gap-0 p-0 sm:max-w-none">
@@ -57,7 +57,7 @@ function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[
         run: move.asks ? () => ask({ kind: move.kind, member }) : () => quick(move, member),
       })),
     )
-    return { all: [[{ label: "Mention", icon: AtSign, run: () => onMention(member.nick) }], ...moves], moves }
+    return { all: [[{ label: "Mention", icon: AtSign, takesFocus: true, run: () => onMention(member.nick) }], ...moves], moves }
   }
 }
 

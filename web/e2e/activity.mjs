@@ -172,6 +172,52 @@ const ranked = ["owner", "admin", "op", "halfop", "voice", undefined].map((role,
   nick: ["ash", "birch", "fir", "maple", "spruce", "pine"][i], role,
 }))
 
+async function mentionFocus(url) {
+  const results = []
+  const name = 'button[title="Mention fir"]'
+  for (const phone of [false, true]) {
+    const options = { hasTouch: phone, isMobile: phone, reducedMotion: "no-preference" }
+    const { browser, page } = await openHistory(url, ".composer textarea", "meridian", options)
+    try {
+      const input = page.locator(".composer textarea")
+      const member = page.locator(name)
+      for (const width of phone ? [390] : [1440, 1040, 720]) {
+        await page.setViewportSize({ width, height: 800 })
+        const docked = width === 1440
+        for (const menu of phone ? [false] : [false, true]) {
+          if (!phone) await input.fill("hello 🦀   ")
+          if (!docked) {
+            const show = page.locator(".head-people")
+            if (phone) await show.tap()
+            else await show.click()
+          }
+          if (width < 832) await page.locator('.panes[data-shown="end"]').waitFor()
+          if (menu) {
+            await member.press("Shift+F10")
+            await page.getByRole("menuitem", { name: "Mention", exact: true }).press("Enter")
+          } else if (phone) await member.tap()
+          else await member.click()
+          if (width < 832) await page.locator('.panes[data-shown="chat"]').waitFor()
+          if (width === 1040) await page.locator('[data-panel="members"]').waitFor({ state: "hidden" })
+          if (phone) {
+            assert.equal(await input.inputValue(), "fir: ")
+            assert.ok(!await input.evaluate((node) => node === document.activeElement))
+            continue
+          }
+          await input.and(page.locator(":focus")).waitFor({ timeout: 2500 })
+          await page.keyboard.type("ok")
+          const draft = await input.inputValue()
+          assert.equal(draft, "hello 🦀 fir ok")
+          results.push({ width, menu, draft })
+        }
+      }
+    } finally {
+      await browser.close()
+    }
+  }
+  return results
+}
+
 async function roleMarks(url) {
   const { browser, page } = await openHistory(url, '.people-dock .member[title="Mention pine"]')
   try {
@@ -686,8 +732,8 @@ const server = createServer((req, res) => {
   }
 })
 
-function openHistory(url, ready, theme = "meridian") {
-  return openPage(undefined, { reducedMotion: "reduce" }, {
+function openHistory(url, ready, theme = "meridian", options = {}) {
+  return openPage(undefined, { reducedMotion: "reduce", ...options }, {
     url, signedIn: false, ready,
     prepare: async (context) => {
       await context.route("**/*", (route) => {
@@ -1066,6 +1112,7 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("mention_focus", mentionFocus, [channel])
   roster = ranked
   const speakers = messages.map((line, i) => i < 72 ? line : {
     ...line, ...ranked[i % 6], kind: i < 78 ? "message" : "action",

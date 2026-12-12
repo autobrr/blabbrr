@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react"
+import { createRef, useCallback, useSyncExternalStore } from "react"
 
 import { appendMention, createComposer } from "@/core/presentation"
 import type { PendingReply } from "@/core/timeline"
@@ -10,6 +10,8 @@ const blank: DraftState = { text: "", replyTo: null, quote: "auto" }
 
 export function createDrafts(port: Parameters<typeof createComposer>[0]) {
   const commands = createComposer(port)
+  const input = createRef<HTMLTextAreaElement>()
+  let pendingFocus: HTMLTextAreaElement | null = null
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
@@ -21,12 +23,20 @@ export function createDrafts(port: Parameters<typeof createComposer>[0]) {
     listeners.forEach((listener) => listener())
   }
 
-  function mention(buffer: BufferId, nick: string) {
+  function mention(buffer: BufferId, nick: string, focus: "skip" | "now" | "onReturn") {
     change(buffer, { text: appendMention(read(buffer).text, nick) })
+    pendingFocus = focus === "onReturn" ? input.current : null
+    if (focus === "now") input.current?.focus({ preventScroll: true })
+  }
+
+  function takeFocus() {
+    const target = pendingFocus
+    pendingFocus = null
+    return target === input.current ? target : null
   }
 
   return {
-    commands, change, mention, read,
+    commands, change, mention, read, input, takeFocus,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -38,5 +48,5 @@ export function useDraft(store: ReturnType<typeof createDrafts>, buffer: BufferI
   const draft = useSyncExternalStore(store.subscribe, () => store.read(buffer))
   const command = useSyncExternalStore(store.commands.subscribe, () => store.commands.state(buffer))
   const change = useCallback((patch: Partial<DraftState>) => store.change(buffer, patch), [store, buffer])
-  return { draft, change, clear: () => change(blank), ...command }
+  return { draft, input: store.input, change, clear: () => change(blank), ...command }
 }

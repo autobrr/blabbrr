@@ -5511,3 +5511,38 @@ fn role_marks() {
         }
     }
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies member actions and drafts"]
+fn mention_focus() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("member-fir").is_some());
+    for case in items(&web) {
+        let width = case["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        replace_input(&mut rt, "composer", "hello 🦀   ");
+        if rt.find("member-fir").is_none() {
+            click(&mut rt, "members");
+            rt.settle_all();
+            rt.frame(0.016);
+        }
+        if case["menu"] == true {
+            rt.update(|_, tx| tx.focus("member-fir", true));
+            rt.frame(0.016);
+            keyboard_menu(&mut rt);
+            click(&mut rt, "mention");
+        } else {
+            click(&mut rt, "member-fir");
+        }
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(&rt, "composer");
+        rt.key(Key::Text("ok".into()).into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.draft.text, case["draft"]);
+    }
+}

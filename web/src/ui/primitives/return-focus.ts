@@ -9,7 +9,7 @@ function dialogOf(element: Element | null): HTMLElement | null {
   return element instanceof HTMLElement ? element.closest<HTMLElement>(dialogs) : null
 }
 
-export function useReturnFocus(): FocusReturn {
+export function useReturnFocus(returnTarget?: () => HTMLElement | null): FocusReturn {
   const opener = useRef<{ trigger: HTMLElement; parent: HTMLElement | null; root: HTMLElement } | null>(null)
   return {
     onOpenAutoFocus: (event) => {
@@ -21,11 +21,17 @@ export function useReturnFocus(): FocusReturn {
       if (event.target instanceof Element) openers.set(event.target, root)
     },
     onCloseAutoFocus: (event) => {
+      const preferred = returnTarget?.()
       const saved = opener.current
       opener.current = null
       const holder = dialogOf(document.activeElement)
       if (holder !== null && holder !== event.target && holder.isConnected) {
         event.preventDefault()
+        return
+      }
+      if (preferred?.isConnected) {
+        event.preventDefault()
+        preferred.focus({ preventScroll: true })
         return
       }
       if (!saved) return

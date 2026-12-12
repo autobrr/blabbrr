@@ -191,15 +191,18 @@ function Chat() {
     [bufferId, drafts, session],
   )
 
+  const sides = sidePanels({ wide, roomy, channels: docked.channels, people: docked.people, hasMembers: members.state !== "none" })
+  const channelsDocked = sides.channels === "Dock"
+  const peopleDocked = sides.people === "Dock"
   const mention = useCallback(
     (nick: string) => {
       if (bufferId !== undefined) {
-        drafts.mention(bufferId, nick)
+        drafts.mention(bufferId, nick, touch ? "skip" : peopleDocked ? "now" : "onReturn")
       }
       setPanel(null)
       setPane("chat")
     },
-    [bufferId, drafts],
+    [bufferId, drafts, peopleDocked, touch],
   )
 
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
@@ -227,9 +230,6 @@ function Chat() {
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const people = memberButton(name, members.list?.length)
-  const sides = sidePanels({ wide, roomy, channels: docked.channels, people: docked.people, hasMembers: members.state !== "none" })
-  const channelsDocked = sides.channels === "Dock"
-  const peopleDocked = sides.people === "Dock"
   if (panel?.kind === "members" && sides.people !== "Sheet") setPanel(null)
   if (pane !== "chat" && (wide || (pane === "end" && sides.people === "Absent"))) setPane("chat")
   const hidePeople = () => {
@@ -323,6 +323,7 @@ function Chat() {
       ) : (
         <Panes
           shown={pane}
+          returnTarget={drafts.takeFocus}
           onShown={setPane}
           start={sidebar}
           startLabel="Networks and channels"
@@ -365,7 +366,7 @@ function Chat() {
         }}
       />
       <ChannelSettings buffer={panel?.kind === "channel" ? panel.buffer : null} onClose={close} />
-      <MembersPanel members={members} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
+      <MembersPanel returnTarget={drafts.takeFocus} members={members} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
     </div>
   )
 }

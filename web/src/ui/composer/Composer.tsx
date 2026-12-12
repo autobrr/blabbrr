@@ -16,8 +16,7 @@ type Props = { readonly drafts: ReturnType<typeof createDrafts>; readonly buffer
 
 export function Composer({ drafts, buffer, members, network, timeline }: Props) {
   const lookups = useLookups()
-  const { draft, change, clear, running, refusal } = useDraft(drafts, buffer.id)
-  const input = useRef<HTMLTextAreaElement>(null)
+  const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
   const [caret, setCaret] = useState(0)
@@ -55,13 +54,13 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
     if (replyTo !== null) {
       input.current?.focus()
     }
-  }, [replyTo])
+  }, [input, replyTo])
 
   useEffect(() => {
     if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
       input.current?.focus()
     }
-  }, [buffer.id])
+  }, [buffer.id, input])
 
   const panel = composerPanel(buffer, network, draft.text, running)
 

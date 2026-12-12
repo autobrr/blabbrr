@@ -6,6 +6,7 @@ import { paneMotion } from "./glide"
 import type { Pane } from "./settle"
 
 type Props = {
+  readonly returnTarget: () => HTMLElement | null
   readonly shown: Pane
   readonly onShown: (pane: Pane) => void
   readonly start: ReactNode
@@ -17,7 +18,7 @@ type Props = {
 
 const typed = "input, textarea, [contenteditable]:not([contenteditable='false'])"
 
-export function Panes({ shown, onShown, start, startLabel, end, endLabel, children }: Props) {
+export function Panes({ shown, returnTarget, onShown, start, startLabel, end, endLabel, children }: Props) {
   const track = useRef<HTMLDivElement>(null)
   const startPane = useRef<HTMLElement>(null)
   const endPane = useRef<HTMLElement>(null)
@@ -57,6 +58,10 @@ export function Panes({ shown, onShown, start, startLabel, end, endLabel, childr
   useLayoutEffect(() => {
     motion.current?.sync(shown, hasEnd)
   }, [shown, hasEnd])
+
+  useLayoutEffect(() => {
+    if (landing === "chat") returnTarget()?.focus({ preventScroll: true })
+  }, [landing, returnTarget])
 
   useEffect(() => {
     const active = document.activeElement
