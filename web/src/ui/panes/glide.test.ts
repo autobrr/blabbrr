@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { paneMotion } from "./glide"
 import type { Pane } from "./settle"
@@ -35,36 +35,75 @@ it.each(["start", "end"] as const)("a delayed tap on the dimmed chat returns fro
   slide.destroy()
 })
 
-it.each(["start", "end"] as const)("a short flick opening %s owns the next touch even before the first frame", (side) => {
-  vi.useFakeTimers()
-  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+function interrupt(side: "start" | "end", pixels: number, delay: number, action: "tap" | "late tap" | "reverse") {
   const track = document.createElement("div")
   const start = document.createElement("aside")
-  vi.spyOn(start, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 304, 800))
+  start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
   const scrim = document.createElement("button")
-  const land = vi.fn()
-  const settle = vi.fn()
-  const choose = vi.fn<(pane: Pane) => void>()
-  const slide = paneMotion({ track, start, scrim, land, settle, choose })
-  choose.mockImplementation((pane) => slide.sync(pane, true))
+  const context = `${action} after ${delay}ms, ${pixels}px`
+  const chosen: Pane[] = []
+  const landed: Pane[] = []
+  const settled: Pane[] = []
+  const slide = paneMotion({
+    track, start, scrim,
+    land: (pane) => landed.push(pane),
+    settle: (pane) => settled.push(pane),
+    choose: (pane) => {
+      chosen.push(pane)
+      slide.sync(pane, true)
+    },
+  })
   slide.sync("chat", true)
-  const flick = (dx: number) => {
-    for (const [type, x, ms] of [["touchstart", 150, 0], ["touchmove", 150 + dx, 12], ["touchend", null, 1]] as const) {
-      vi.advanceTimersByTime(ms)
-      const event = new Event(type, { cancelable: true })
-      Object.defineProperty(event, "timeStamp", { value: performance.now() })
-      track.dispatchEvent(Object.assign(event, { touches: x === null ? [] : [{ clientX: x, clientY: 200 }] }))
-    }
+
+  function touch(type: string, x?: number) {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, "timeStamp", { value: performance.now() })
+    track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
   }
-  const distance = side === "end" ? -36 : 36
-  flick(distance)
-  expect(choose).toHaveBeenLastCalledWith(side)
-  expect(land).toHaveBeenLastCalledWith(side)
-  vi.advanceTimersByTime(4)
-  expect(land).toHaveBeenLastCalledWith(side)
-  flick(-distance)
-  vi.advanceTimersByTime(300)
-  expect(settle).toHaveBeenLastCalledWith("chat")
-  expect(track.style.getPropertyValue("--pane-offset")).toBe("0")
+
+  const direction = side === "end" ? -1 : 1
+  const from = side === "end" ? 380 : 60
+  touch("touchstart", from)
+  vi.advanceTimersByTime(10)
+  touch("touchmove", from + direction * pixels)
+  touch("touchend")
+  expect(landed.at(-1), context).toBe(side)
+  vi.advanceTimersByTime(delay)
+  expect(landed.at(-1), context).toBe(side)
+
+  const chat = side === "end" ? 22 : 418
+  touch("touchstart", chat)
+  if (action === "reverse") {
+    vi.advanceTimersByTime(10)
+    touch("touchmove", chat - direction * 40)
+  }
+  touch("touchend")
+  if (action !== "reverse") {
+    const click = new MouseEvent("click")
+    Object.defineProperty(click, "timeStamp", { value: performance.now() })
+    if (action === "late tap") vi.advanceTimersByTime(95)
+    scrim.dispatchEvent(click)
+  }
+  vi.advanceTimersByTime(250)
   slide.destroy()
+  const opposite = side === "start" ? "end" : "start"
+  expect(chosen, context).toEqual([side, "chat"])
+  expect(landed, context).not.toContain(opposite)
+  expect(settled, context).not.toContain(opposite)
+  expect(settled.at(-1), context).toBe("chat")
+  expect(track.style.getPropertyValue("--pane-offset")).toBe("0")
+}
+
+describe.each(["start", "end"] as const)("interrupting the %s pane", (side) => {
+  it.each([false, true])("stops at chat with reduced motion set to %s", (reduced) => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", () => ({ matches: reduced }))
+    for (const pixels of [20, 36, 80, 151, 160, 268, 304]) {
+      for (const delay of [0, 1, 4, 12, 15, 16, 17, 32, 64, 90, 150, 179, 181, 255]) {
+        for (const action of ["tap", "late tap", "reverse"] as const) {
+          interrupt(side, pixels, delay, action)
+        }
+      }
+    }
+  })
 })
