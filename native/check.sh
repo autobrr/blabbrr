@@ -5,7 +5,7 @@ export BLABBRR_URL="http://127.0.0.1:${BLABBRR_DEMO_PORT:?}"
 export BLABBRR_E2E_USER=demo
 export BLABBRR_E2E_PASSWORD="${BLABBRR_DEMO_PASSWORD:?}"
 case ${1:-} in
-    panes) exec node web/e2e/panes.mjs ;;
+    panes|networks) exec node "web/e2e/$1.mjs" ;;
     channel|pings)
         export BLABBRR_SIM="127.0.0.1:${BLABBRR_SIM_PORT:?}"
         exec node "web/e2e/$1.mjs"

@@ -423,12 +423,12 @@ fn network_button(key: &str, title: &str, glyph: &'static rune::Icon, ink: Color
         )
 }
 
-fn body_text(value: &str, size: f32, weight: f32, color: Color) -> El {
+pub(super) fn body_text(value: &str, size: f32, weight: f32, color: Color) -> El {
     label(value, size, weight, color)
         .font(TextStyle::new(size, weight).lh(size * layout::LINEHEIGHT))
 }
 
-fn title(value: &str, rem: f32) -> El {
+pub(super) fn title(value: &str, rem: f32) -> El {
     body_text(value, 1.125 * rem, 750., foreground())
 }
 
@@ -567,7 +567,7 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
     sample
 }
 
-fn feedback(key: &str, value: &str, rem: f32) -> El {
+pub(super) fn feedback(key: &str, value: &str, rem: f32) -> El {
     body_text(value, 0.875 * rem, 400., danger_ink())
         .key(key.to_owned())
         .role("alert")
@@ -575,7 +575,7 @@ fn feedback(key: &str, value: &str, rem: f32) -> El {
         .wrap()
 }
 
-fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
+pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -> El {
     let ink = if primary { bg() } else { foreground() };
     let mut button =
         row()

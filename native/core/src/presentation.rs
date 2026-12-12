@@ -834,3 +834,101 @@ impl Chat {
         self.query(json!({"kind":"order", "id":id, "over":over}))
     }
 }
+
+#[derive(serde::Serialize)]
+pub struct NetworkInvite {
+    pub key: usize,
+    pub value: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkDraft {
+    pub address: String,
+    pub tls: bool,
+    pub nick: String,
+    pub account: String,
+    pub website: String,
+    pub account_password: Option<String>,
+    pub server_password: Option<String>,
+    pub invites: Vec<NetworkInvite>,
+}
+
+#[derive(Deserialize)]
+pub struct NetworkEditor {
+    pub title: String,
+    pub loading: String,
+    pub retry: String,
+    pub form: Option<NetworkForm>,
+}
+
+#[derive(Deserialize)]
+pub struct NetworkForm {
+    pub hint: String,
+    pub action: String,
+    pub fields: Vec<NetworkField>,
+    pub invalid: Option<MissingField>,
+}
+
+#[derive(Deserialize)]
+pub struct MissingField {
+    pub field: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+pub struct InviteRow {
+    pub key: usize,
+    pub label: String,
+    pub remove: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum NetworkField {
+    Text {
+        key: String,
+        label: String,
+        hint: Option<String>,
+        placeholder: Option<String>,
+        required: bool,
+    },
+    Secret {
+        key: String,
+        label: String,
+        hint: Option<String>,
+        placeholder: String,
+        disabled: bool,
+        toggle: Option<String>,
+    },
+    Check {
+        key: String,
+        label: String,
+    },
+    Invites {
+        label: String,
+        hint: String,
+        add: String,
+        rows: Vec<InviteRow>,
+    },
+}
+
+impl Chat {
+    pub fn network_editor(
+        &self,
+        name: &str,
+        settings: &Value,
+        mut draft: NetworkDraft,
+        saving: bool,
+    ) -> Option<NetworkEditor> {
+        for value in [&mut draft.account_password, &mut draft.server_password]
+            .into_iter()
+            .flatten()
+        {
+            if !value.is_empty() {
+                *value = "*".into();
+            }
+        }
+        self.query(json!({"kind":"networkEditor", "name":name,"settings":settings,"draft":draft,"saving":saving}))
+    }
+}

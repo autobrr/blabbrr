@@ -970,6 +970,119 @@ fn inspect_pings(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| !s.chat.has_newer && !s.chat.loading);
 }
 
+fn edit_click(rt: &mut Runtime<Window>, key: &str) {
+    rt.update(|_, tx| tx.scroll_into_view(key.to_owned()));
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    click(rt, key);
+}
+
+fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} at {width}"))
+    };
+    let mut boxes = web["boxes"].clone();
+    let coords = boxes.as_object_mut().unwrap();
+    let Screen::Network(id) = rt.state.screen else {
+        panic!("network editor")
+    };
+    let panel = rt.state.network_editor(id).unwrap().form.unwrap();
+    let mut i = 0;
+    for field in panel.fields {
+        use blabbrr_core::NetworkField;
+        let (key, placeholder, required, secret) = match field {
+            NetworkField::Text {
+                key,
+                placeholder,
+                required,
+                ..
+            } => (key, placeholder.unwrap_or_default(), required, false),
+            NetworkField::Secret {
+                key, placeholder, ..
+            } => (key, placeholder, false, true),
+            _ => continue,
+        };
+        let expected = &web["fields"][i];
+        assert_eq!(
+            find(&format!("edit-label-{i}")).text.as_deref(),
+            expected["label"].as_str()
+        );
+        assert_eq!(expected["placeholder"], placeholder);
+        assert_eq!(expected["required"], required);
+        assert_eq!(expected["secret"], secret);
+        if secret {
+            assert!(find(&key).text.is_none());
+            let show = coords.remove(&format!("edit-show-{i}")).unwrap();
+            coords.insert(format!("show-{key}"), show);
+        }
+        let rect = coords.remove(&format!("edit-input-{i}")).unwrap();
+        coords.insert(key, rect);
+        i += 1;
+    }
+    assert_eq!(i, items(&web["fields"]).len());
+    assert_eq!(find("panel-title").text.as_deref(), web["title"].as_str());
+    assert_eq!(find("tls").label.as_deref(), web["tls"].as_str());
+    assert!(find("invite-0").text.is_none());
+    compare_boxes(rt, &elements, &boxes, width);
+    let action = |rt: &Runtime<Window>, key: &str| {
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting
+                && e.key.as_deref() == Some("save-network")
+                && e.label.as_deref() == web[key].as_str()),
+            "expected {}",
+            web[key]
+        )
+    };
+    action(rt, "save");
+    edit_click(rt, "accountPassword");
+    rt.paste("fixture");
+    rt.frame(0.016);
+    action(rt, "reconnect");
+    assert!(rt.state.form.fields["accountPassword"].is_secure());
+    assert_ne!(
+        rt.state.form.fields["accountPassword"].display().0,
+        "fixture"
+    );
+    click(rt, "show-accountPassword");
+    assert_eq!(
+        rt.state.form.fields["accountPassword"].display().0,
+        "fixture"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("accountPassword") && e.text.is_none())
+    );
+    click(rt, "clear-accountPassword");
+    assert!(rt.state.form.get("accountPassword").is_empty());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("accountPassword") && e.disabled)
+    );
+    action(rt, "reconnect");
+    click(rt, "clear-accountPassword");
+    action(rt, "save");
+    edit_click(rt, "website");
+    rt.paste("irc.example.invalid");
+    rt.frame(0.016);
+    action(rt, "save");
+    edit_click(rt, "add-invite");
+    edit_click(rt, "invite-1");
+    rt.paste("bot join a|b");
+    rt.frame(0.016);
+    action(rt, "reconnect");
+    edit_click(rt, "remove-invite-1");
+    action(rt, "save");
+}
+
 fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
     assert_eq!(items(measured).len(), 4);
     for view in items(measured) {
@@ -1083,6 +1196,9 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                     click(rt, &button);
                     assert_eq!(rt.state.screen, screen);
                     settled(rt);
+                    if screen == Screen::Network(id) {
+                        inspect_editor(rt, &view[name]["editor"], width);
+                    }
                     if screen == Screen::Remove(id) {
                         click(rt, "cancel");
                     } else {
@@ -2066,6 +2182,7 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
             && e.label.as_deref() == Some(label)
             && !e.disabled));
     }
+    edit_spare_network(rt, second);
     click(rt, &format!("network-button-{second}-2"));
     click(rt, "confirm");
     settled(rt);
@@ -2074,6 +2191,61 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
     click(rt, "close");
     assert_eq!(rt.state.screen, Screen::None);
+}
+
+fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
+    rt.update(|s, tx| {
+        s.show(Screen::Network(id), tx);
+        let ticket = s.form.busy.unwrap().0;
+        s.respond(ticket, Err("offline".into()), tx);
+    });
+    rt.frame(0.016);
+    assert!(rt.find("save-network").is_none());
+    click(rt, "edit-retry");
+    settled(rt);
+    assert!(rt.find("save-network").is_some());
+    click(rt, "close");
+    let open = |rt: &mut Runtime<Window>| {
+        click(rt, &format!("network-button-{id}-0"));
+        settled(rt);
+    };
+    let save = |rt: &mut Runtime<Window>| {
+        click(rt, "save-network");
+        settled(rt);
+        assert_eq!(rt.state.form.section, Some(layout::Section::Networks));
+    };
+    open(rt);
+    edit_click(rt, "serverPassword");
+    rt.paste("temporary");
+    rt.frame(0.016);
+    edit_click(rt, "add-invite");
+    edit_click(rt, "invite-0");
+    rt.paste("bot");
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| s.form.busy.is_none());
+    assert!(rt.state.form.error.contains("invite command"));
+    assert_eq!(rt.state.form.get("invite-0"), "bot");
+    rt.paste(" join a|b");
+    rt.frame(0.016);
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.get("invite-0"), "bot join a|b");
+    assert!(rt.find("invite-1").is_none());
+    assert_eq!(rt.state.form.get("serverPassword"), "");
+    assert!(rt.find("clear-serverPassword").is_some());
+    edit_click(rt, "remove-invite-0");
+    save(rt);
+    open(rt);
+    assert!(rt.find("invite-0").is_none());
+    edit_click(rt, "serverPassword");
+    rt.paste("discard me");
+    rt.frame(0.016);
+    edit_click(rt, "clear-serverPassword");
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.data["hasServerPassword"], false);
+    click(rt, "close");
 }
 
 fn import_soju(rt: &mut Runtime<Window>, web: &Value) {

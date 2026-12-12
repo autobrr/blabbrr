@@ -1,4 +1,9 @@
+import type { networkEditor } from "@/core/presentation"
 import type { Api } from "@/core/transport"
+
+export type DialogApi = Omit<Api, "editNetwork"> & {
+  editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
+}
 
 type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [number | null] ? "Option<u64>"
@@ -6,6 +11,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [string | undefined] ? "String"
   : [T] extends [readonly number[]] ? "Vec<u64>"
   : [T] extends [readonly string[]] ? "Vec<String>"
+  : [T] extends [networkEditor.Draft] ? "NetworkDraft"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
@@ -27,7 +33,7 @@ export const calls = {
   presets: ["Presets"],
   addNetwork: ["Create", "Value"],
   networkSettings: ["Network", "u64"],
-  editNetwork: ["Edit", "u64", "Value"],
+  editNetwork: ["Edit", "u64", "NetworkDraft"],
   setConnected: ["Connect", "u64", "bool"],
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],
@@ -35,4 +41,4 @@ export const calls = {
   sojuNetworks: ["Soju", "Value"],
   importSoju: ["Import", "Value", "Vec<String>"],
   changePreferences: ["Preferences", "Value"],
-} satisfies { [K in DialogMethod]: [string, ...Args<Parameters<Api[K]>>] }
+} satisfies { [K in DialogMethod]: [string, ...Args<Parameters<DialogApi[K]>>] }

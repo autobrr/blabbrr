@@ -1,4 +1,5 @@
 use super::*;
+mod editor;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::Overlay;
 use rune_kit_core::{
@@ -389,66 +390,6 @@ impl Window {
         }
         button
     }
-    pub fn load_network(&mut self, v: Value, _: &mut Tx) {
-        for key in ["address", "account", "nick", "website"] {
-            self.form.set(key, string(&v[key]))
-        }
-        if v["tls"] == true {
-            self.form.set("tls", "yes")
-        }
-        self.form.set(
-            "commands",
-            items(&v["inviteCommands"])
-                .iter()
-                .map(string)
-                .collect::<Vec<_>>()
-                .join(" | "),
-        );
-        self.form.data = v;
-    }
-    fn save_network(&mut self, id: u64) {
-        let f = &self.form;
-        let mut data = json!({"address":f.get("address"),"tls":f.on("tls"),"nick":f.get("nick"),"account":f.get("account"),"website":f.get("website"),
-            "inviteCommands":f.get("commands").split('|').map(str::trim).filter(|v|!v.is_empty()).collect::<Vec<_>>()});
-        for k in ["accountPassword", "serverPassword"] {
-            if !f.get(k).is_empty() || f.on(&format!("clear-{k}")) {
-                data[k] = json!(f.get(k))
-            }
-        }
-        self.fetch(Call::Edit(id, data), Self::finish)
-    }
-    fn network_settings(&self, id: u64) -> El {
-        let f = &self.form;
-        let Some(n) = self.chat.networks.iter().find(|n| n.id == id) else {
-            return stack().child(hint("Network unavailable"));
-        };
-        let mut body = stack()
-            .child(heading(&n.name))
-            .child(hint(format!("{} {}", n.phase, n.detail)));
-        if !f.data.is_object() {
-            return body;
-        }
-        body = body
-            .child(f.field("address", "Server address", false))
-            .child(f.toggle("tls", "TLS"))
-            .child(f.field("nick", "Nickname", false))
-            .child(f.field("account", "Account", false));
-        for (k, title, has) in [
-            ("accountPassword", "Account password", "hasAccountPassword"),
-            ("serverPassword", "Server password", "hasServerPassword"),
-        ] {
-            body = body.child(f.field(k, title, true));
-            if f.data[has] == true {
-                body = body.child(f.toggle(&format!("clear-{k}"), "Remove saved password"))
-            }
-        }
-        body.child(f.field("commands", "Invite commands · separate with |", true))
-            .child(f.field("website", "Website", false))
-            .child(
-                action("save-network", "Save changes")
-                    .on_press(move |s: &mut Window| s.save_network(id)),
-            )
-    }
     fn choose(&mut self, preset: Value, tx: &mut Tx) {
         self.show(Screen::Setup, tx);
         let f = &mut self.form;
@@ -732,7 +673,6 @@ impl Window {
     }
     pub fn network_view(&self) -> El {
         match self.screen {
-            Screen::Network(id) => self.network_settings(id),
             Screen::Remove(id) => {
                 let Some(network) = self.chat.networks.iter().find(|n| n.id == id) else {
                     return stack().child(hint("Network unavailable"));

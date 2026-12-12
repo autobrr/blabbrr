@@ -14,6 +14,76 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureEditor(panel) {
+  const submit = panel.locator("button[type=submit]")
+  await submit.waitFor()
+  await panel.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)))
+  const editor = await panel.evaluate((node) => {
+    const boxes = {}
+    function box(key, element) {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      boxes[key] = [x, y, width, height]
+    }
+    box("panel-frame", node)
+    box("edit-header", node.querySelector(".sheet-head"))
+    box("panel-title", node.querySelector(".sheet-title"))
+    box("close", node.querySelector(".sheet-head button"))
+    box("drawer", node.querySelector(".sheet-body"))
+    box("edit-hint", node.querySelector(".setup-hint"))
+    box("edit-footer", node.querySelector(".sheet-foot"))
+    box("save-network", node.querySelector("button[type=submit]"))
+    box("tls", node.querySelector(".form-check"))
+    const fields = Array.from(node.querySelectorAll(".form-field:not(.invite-list)"), (field, i) => {
+      const input = field.querySelector("input")
+      box("edit-label-" + i, field.querySelector("label"))
+      box("edit-input-" + i, input)
+      const show = field.querySelector(".secret-input button")
+      if (show) box("edit-show-" + i, show)
+      return { label: field.querySelector("label").textContent, placeholder: input.placeholder, required: input.required, secret: input.hasAttribute("data-masked") }
+    })
+    box("invite-0", node.querySelector(".invite-row input"))
+    box("remove-invite-0", node.querySelector(".invite-row > button"))
+    box("add-invite", node.querySelector(".invite-list > button"))
+    return { boxes, fields, title: node.querySelector(".sheet-title").textContent, tls: node.querySelector(".form-check").textContent }
+  })
+  editor.save = await submit.textContent()
+  const website = panel.getByLabel("Website", { exact: true })
+  await website.fill("irc.example.invalid")
+  assert.equal(await submit.textContent(), editor.save)
+  await website.fill("")
+  const password = panel.getByLabel("Account password", { exact: true })
+  assert.equal(await password.inputValue(), "")
+  await password.fill("discard me")
+  await panel.getByRole("button", { name: "Remove the saved one" }).click()
+  assert(await password.isDisabled())
+  assert.equal(await password.inputValue(), "")
+  await panel.getByRole("button", { name: "Keep the saved one" }).click()
+  assert(await password.isEnabled())
+  assert.equal(await submit.textContent(), editor.save)
+  await panel.getByRole("button", { name: "Add an invite command" }).click()
+  const command = panel.getByLabel("Invite command 2", { exact: true })
+  await command.fill("bot join a|b")
+  editor.reconnect = await submit.textContent()
+  assert.equal(editor.reconnect, "Save and reconnect")
+  if (page.viewportSize().width === 1280) {
+    await panel.getByRole("button", { name: "Add an invite command" }).click()
+    await panel.getByLabel("Invite command 3", { exact: true }).fill("invalid")
+    const sent = page.waitForRequest((request) => request.method() === "PUT" && new URL(request.url()).pathname === "/api/networks/1")
+    await submit.click()
+    const change = (await sent).postDataJSON()
+    assert.deepEqual(change.inviteCommands.slice(1), ["bot join a|b", "invalid"])
+    assert(!("accountPassword" in change) && !("serverPassword" in change))
+    await panel.locator(".form-error[data-shown]").waitFor({ timeout: 5000 })
+    assert.match(await panel.locator(".form-error").textContent(), /invite command/)
+    assert.equal(await command.inputValue(), "bot join a|b")
+    await panel.getByRole("button", { name: "Remove invite command 3" }).click()
+  }
+  await panel.getByRole("button", { name: "Remove invite command 2" }).click()
+  await command.waitFor({ state: "detached", timeout: 3000 })
+  assert.equal(await submit.textContent(), editor.save)
+  return editor
+}
+
 async function measureSettings(width) {
   await page.setViewportSize({ width, height: 800 })
   await page.keyboard.press("Control+,")
@@ -161,6 +231,7 @@ async function measureSettings(width) {
     const child = page.locator('[data-panel="' + dialog + '"]')
     await child.waitFor({ timeout: 5000 })
     await panel.waitFor({ state: "hidden" })
+    if (action === "Edit") networks.editor = await measureEditor(child)
     if (action === "Remove") await child.getByRole("button", { name: "Cancel" }).click()
     else await page.keyboard.press("Escape")
     await child.waitFor({ state: "hidden", timeout: 5000 })

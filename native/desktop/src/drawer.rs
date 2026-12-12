@@ -84,6 +84,7 @@ pub struct Form {
     pub(super) fields: HashMap<String, TextEdit>,
     pub data: Value,
     pub selected: usize,
+    pub invite_keys: Vec<usize>,
     pub picker: appearance::Picker,
     pub section: Option<layout::Section>,
     pub account: settings::AccountForm,
@@ -368,7 +369,14 @@ impl Window {
             let h = content.min(height - 40.);
             ((34. * rem).min(width - 2. * rem), h, (height - h) * 0.5)
         };
-        let title = if matches!(self.screen, Screen::Modes(_))
+        let editor = if let Screen::Network(id) = self.screen {
+            self.network_editor(id)
+        } else {
+            None
+        };
+        let title = if let Some(editor) = &editor {
+            &editor.title
+        } else if matches!(self.screen, Screen::Modes(_))
             && !self.form.get("channel-title").is_empty()
         {
             self.form.get("channel-title")
@@ -393,6 +401,9 @@ impl Window {
             .items_center()
             .pt(top)
             .fill(Color::srgb(0).alpha(0.52));
+        if let Screen::Network(id) = self.screen {
+            return backdrop.child(self.edit_drawer(drawer, id, editor, small));
+        }
         if self.screen == Screen::Settings {
             return backdrop.child(self.settings_drawer(drawer, small));
         }
@@ -417,9 +428,7 @@ impl Window {
             )
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
-            Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_) => {
-                self.network_view()
-            }
+            Screen::Add | Screen::Setup | Screen::Soju | Screen::Remove(_) => self.network_view(),
             _ => self.room_view(),
         };
         if self.overlay.is_none() && !self.form.error.is_empty() {

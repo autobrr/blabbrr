@@ -12,6 +12,7 @@ import {
   completionNames,
   controlsFor,
   accountPanel,
+  networkEditor,
   checkPassword,
   createPingEditor,
   deviceAlert,
@@ -72,10 +73,10 @@ import {
 } from "@/core/presentation"
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
-import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { ChatNotification, MemberList, Moderation, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
+import type { ChatNotification, MemberList, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
-import type { DialogMethod } from "./calls"
+import type { DialogApi, DialogMethod } from "./calls"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
@@ -194,6 +195,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
+      editNetwork: (id, draft) => session.editNetwork(id, networkEditor.change(draft)),
       search: async (text, scope, before) => {
         const result = await api.search(text, scope, before)
         const { terms, words } = result.query
@@ -222,7 +224,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
-    } satisfies { [K in DialogMethod]: (...params: Parameters<Api[K]>) => unknown }
+    } satisfies { [K in DialogMethod]: (...params: Parameters<DialogApi[K]>) => unknown }
     const data: unknown = await Reflect.apply(handlers[method], undefined, args)
     if (method === "members" && typeof args[0] === "number" && session.getState().active === args[0]) {
       roster = { room: args[0], list: data as MemberList }
@@ -388,6 +390,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
   | { kind: "isWordList"; text: string }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
@@ -415,6 +418,12 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "networkEditor") {
+    return {
+      title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
+      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
+    }
+  }
   if (request.kind === "pingDraft") return pings.get().draft
   if (request.kind === "isWordList") return isWordList(request.text)
   if (request.kind === "checkPassword") return checkPassword(request.lengths, request.same)
