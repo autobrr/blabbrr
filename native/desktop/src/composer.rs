@@ -1,6 +1,35 @@
 use super::*;
 use blabbrr_core::{ComposerBody, ReplyBar};
 
+impl Window {
+    fn composer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.overlay.is_some() || self.screen != Screen::None {
+            return false;
+        }
+        if self.steer_mention(ev, tx) {
+            return true;
+        }
+        match ev.key {
+            Key::Escape if self.reply.is_some() => self.clear_reply(),
+            Key::Tab if ev.mods == rune::Mods::default() => {
+                return self.complete(None, tx);
+            }
+            Key::Up | Key::Down if ev.mods.alt => {
+                if let Some(id) = self
+                    .chat
+                    .reply_target(self.reply.as_ref().map(|r| r.to), ev.key == Key::Up)
+                {
+                    self.start_reply(id, tx)
+                } else if ev.key == Key::Down {
+                    self.clear_reply()
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
     let mut choices = row()
         .key("quote-options")
@@ -212,6 +241,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .on_press(Window::submit);
     let editor = text_input(&s.draft, TextStyle::new(rem, 400.).lh(1.4 * rem))
         .key("composer")
+        .on_key_preview(Window::composer_key)
         .label(label)
         .placeholder(placeholder, dim())
         .color(foreground())

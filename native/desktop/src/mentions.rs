@@ -12,9 +12,6 @@ impl Window {
     }
 
     pub(super) fn steer_mention(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if !self.draft.focused {
-            return false;
-        }
         let key = match event.key {
             Key::Up => "ArrowUp",
             Key::Down => "ArrowDown",

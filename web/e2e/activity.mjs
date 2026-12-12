@@ -344,6 +344,51 @@ async function draftCommands(url) {
   }
 }
 
+async function replyKeys(url) {
+  const { browser, page } = await openHistory(url, ".composer textarea")
+  try {
+    const input = page.locator(".composer textarea")
+    const reply = page.locator(".reply-bar")
+    const filter = page.getByRole("searchbox", { name: /Find someone/ })
+    const text = "keep this draft"
+    await input.fill(text)
+    await input.press("Alt+ArrowUp")
+    await reply.waitFor()
+    await filter.fill("guest")
+    await filter.press("Alt+ArrowDown")
+    assert.ok(await reply.isVisible())
+    await filter.press("Escape")
+    assert.ok(await reply.isVisible())
+    assert.equal(await filter.inputValue(), "guest")
+    await reply.getByRole("radio").first().press("Escape")
+    const target = await reply.locator(".reply-bar-target span").innerText()
+    assert.equal(target, "Line 84")
+    await input.fill(text + " @gu")
+    await page.locator(".mentions-list").waitFor()
+    await input.press("Escape")
+    await page.locator(".mentions-list").waitFor({ state: "hidden" })
+    assert.ok(await reply.isVisible())
+    await input.press("Escape")
+    assert.ok(await reply.isHidden())
+    const draft = await input.inputValue()
+    assert.equal(draft, text + " @gu")
+    await input.press("Alt+ArrowUp")
+    assert.ok(await reply.isVisible())
+    await input.press("Alt+ArrowDown")
+    assert.ok(await reply.isHidden())
+    await input.fill("gue")
+    const completions = []
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press("Tab")
+      completions.push(await input.inputValue())
+    }
+    assert.deepEqual(completions, ["guest0: ", "guest1: "])
+    return { target, draft, completions }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function searchEdits(url) {
   const phone = await openHistory(url, ".stage-head", "meridian", { hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
   try {
@@ -1174,6 +1219,9 @@ try {
   delayed = delayedCommands()
   await run("draft_commands", draftCommands, [north])
   delayed = undefined
+  roster = Array.from({ length: 16 }, (_, i) => ({ nick: "guest" + i }))
+  await run("reply_keys", replyKeys, [channel])
+  roster = undefined
   await run("search_edits", searchEdits, [channel])
   await run("dialog_keys", dialogKeys, [channel])
   await run("editing_topic", editingTopic, [channel])

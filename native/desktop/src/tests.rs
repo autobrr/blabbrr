@@ -5585,3 +5585,64 @@ fn search_edits() {
     click(&mut rt, "scope");
     finish(&mut rt, &web["scoped"]);
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a reply and a searchable roster"]
+fn reply_keys() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.find("people-filter").is_some()
+    });
+    let alt = |key| KeyEvent {
+        key,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    };
+    replace_input(&mut rt, "composer", "keep this draft");
+    rt.key(alt(Key::Up));
+    rt.frame(0.016);
+    assert!(rt.find("reply-bar").is_some());
+    replace_input(&mut rt, "people-filter", "guest");
+    assert_focused(&rt, "people-filter");
+    rt.key(alt(Key::Down));
+    rt.frame(0.016);
+    assert!(rt.state.reply.is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(
+        rt.state.reply.is_some(),
+        "Escape in the member list cancelled a reply"
+    );
+    assert_eq!(rt.state.people_filter.text, "guest");
+    rt.update(|_, tx| tx.focus("quote-option-0", true));
+    rt.frame(0.016);
+    assert_focused(&rt, "quote-option-0");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.reply.as_ref().unwrap().snippet, web["target"]);
+    replace_input(&mut rt, "composer", "keep this draft @gu");
+    assert!(rt.state.suggestions().is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.suggestions().is_none());
+    assert!(rt.state.reply.is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.reply.is_none());
+    assert_eq!(rt.state.draft.text, web["draft"]);
+    rt.key(alt(Key::Up));
+    rt.frame(0.016);
+    assert!(rt.state.reply.is_some());
+    rt.key(alt(Key::Down));
+    rt.frame(0.016);
+    assert!(rt.state.reply.is_none());
+    replace_input(&mut rt, "composer", "gue");
+    for expected in items(&web["completions"]) {
+        rt.key(Key::Tab.into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.draft.text, *expected);
+    }
+}

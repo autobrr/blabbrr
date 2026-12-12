@@ -175,27 +175,10 @@ impl Window {
         if self.overlay.is_some() {
             return false;
         }
-        if self.screen == Screen::None && self.steer_mention(ev, tx) {
-            return true;
-        }
         match ev.key {
             Key::Escape if self.screen == Screen::Add && self.form.tracker.take().is_some() => {}
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
-            Key::Escape if self.reply.is_some() => self.clear_reply(),
             _ if self.screen != Screen::None => return false,
-            Key::Tab if self.draft.focused && ev.mods == rune::Mods::default() => {
-                return self.complete(None, tx);
-            }
-            Key::Up | Key::Down if ev.mods.alt && self.draft.focused => {
-                if let Some(id) = self
-                    .chat
-                    .reply_target(self.reply.as_ref().map(|r| r.to), ev.key == Key::Up)
-                {
-                    self.start_reply(id, tx)
-                } else if ev.key == Key::Down {
-                    self.clear_reply()
-                }
-            }
             Key::PageUp | Key::PageDown if ev.mods.cmd => {
                 let rooms: Vec<_> = self
                     .chat
