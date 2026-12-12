@@ -63,17 +63,21 @@ export function createRoster(
     }
   }
 
-  function select(buffer: Buffer | undefined, current: Roster): Roster {
-    const id = buffer?.kind === "channel" && !buffer.closed ? buffer.id : null
-    if (buffer?.closed) cache.delete(buffer.id)
-    if (room === id) return current
-    room = id
+  function cancelRefresh() {
     flight = undefined
     abort?.abort()
     abort = undefined
     cancel?.()
     cancel = undefined
     nextRefresh = 0
+  }
+
+  function select(buffer: Buffer | undefined, current: Roster): Roster {
+    const id = buffer?.kind === "channel" && !buffer.closed ? buffer.id : null
+    if (buffer?.closed) cache.delete(buffer.id)
+    if (room === id) return current
+    room = id
+    cancelRefresh()
     if (id === null) return { state: "none" }
     const cached = cache.get(id)
     if (cached && cached.expires > now()) return { state: "ready", data: cached.data }
@@ -81,10 +85,11 @@ export function createRoster(
     return { state: "loading" }
   }
 
-  function invalidate(id?: BufferId) {
+  function invalidate(id?: BufferId, refresh: "scheduled" | "now" = "scheduled") {
     if (id === undefined) cache.clear()
     else cache.delete(id)
     if (room !== null && (id === undefined || room === id)) {
+      if (refresh === "now") cancelRefresh()
       dirty = true
       schedule()
     }

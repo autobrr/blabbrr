@@ -866,7 +866,7 @@ export function createSession(options: SessionOptions): Session {
     async moderate(buffer, action) {
       try {
         const result = await api.moderate(buffer, action)
-        roster.invalidate(buffer)
+        roster.invalidate(buffer, result.confirmed && action.nick ? "now" : "scheduled")
         return result
       } catch (error) {
         if (refused(error)) {

@@ -159,9 +159,12 @@ function shown(built: Rig, target = 1): number[] {
 describe("channel members", () => {
   const roster = (nick: string): MemberList => ({ members: [{ nick }], may: [], byAccount: { ban: undefined, quiet: undefined } })
 
-  async function watching() {
+  async function watching(confirmed = true) {
     const reads: Array<Deferred<MemberList> & { id: number }> = []
-    const built = rig([], { members: (id) => new Promise<MemberList>((resolve, reject) => reads.push({ id, resolve, reject })) })
+    const built = rig([], {
+      members: (id) => new Promise<MemberList>((resolve, reject) => reads.push({ id, resolve, reject })),
+      moderate: () => Promise.resolve({ confirmed }),
+    })
     built.session.start()
     await built.flush()
     built.emit({
@@ -171,6 +174,58 @@ describe("channel members", () => {
     })
     return { ...built, reads, current: () => built.session.getState().roster }
   }
+
+  it.each(["reading", "scheduled"])("refreshes a confirmed role immediately while another update is %s", async (phase) => {
+    const { session, emit, reads, flush, current, runTimers } = await watching()
+    const before: MemberList = { ...roster("ash"), members: [{ nick: "ash", role: "op" }] }
+    reads[0]?.resolve(before)
+    await flush()
+    emit({ type: "members", buffer: 1 })
+    if (phase === "scheduled") {
+      reads[1]?.resolve(before)
+      await flush()
+      emit({ type: "members", buffer: 1 })
+    }
+    expect(reads).toHaveLength(2)
+    await session.moderate(1, { kind: "deop", nick: "ash" })
+    expect(reads).toHaveLength(3)
+    expect(current().data).toEqual(before)
+    const voiced: MemberList = { ...before, members: [{ nick: "ash", role: "voice" }] }
+    reads[2]?.resolve(voiced)
+    await flush()
+    reads[1]?.resolve(before)
+    await flush()
+    runTimers()
+    expect(current().data).toEqual(voiced)
+    expect(reads).toHaveLength(3)
+  })
+
+  it("refreshes a moderated room on return without interrupting the new room", async () => {
+    const { session, reads, flush, current } = await watching()
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    const done = session.moderate(1, { kind: "voice", nick: "ash" })
+    session.open(2)
+    await done
+    reads[1]?.resolve(roster("maple"))
+    await flush()
+    expect(current().data).toEqual(roster("maple"))
+    session.open(1)
+    expect(reads.map((read) => read.id)).toEqual([1, 2, 1])
+  })
+
+  it.each([
+    { confirmed: false, action: { kind: "voice", nick: "ash" } },
+    { confirmed: true, action: { kind: "moderated", on: true } },
+  ] as const)("keeps the pending read without a confirmed member change ($action.kind)", async ({ confirmed, action }) => {
+    const { session, reads, flush, current } = await watching(confirmed)
+    await session.moderate(1, action)
+    expect(reads).toHaveLength(1)
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    expect(current().data).toEqual(roster("ash"))
+    expect(reads).toHaveLength(2)
+  })
 
   it("coalesces bursts without losing the last change during a read or starving a busy channel", async () => {
     const { emit, reads, flush, current, runTimers } = await watching()
