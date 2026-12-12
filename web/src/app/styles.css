@@ -110,9 +110,16 @@
   }
 
   html,
-  body,
-  #root {
+  body {
     height: 100%;
+    overflow: clip;
+  }
+
+  #root {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-start: var(--visible-top, 0px);
+    block-size: var(--visible-height, 100dvh);
   }
 
   html {
@@ -1794,6 +1801,12 @@
     field-sizing: content;
   }
 
+  @media (pointer: coarse) {
+    .composer textarea {
+      font-size: max(1rem, 16px);
+    }
+  }
+
   .composer textarea::placeholder {
     color: var(--quiet-ink);
     white-space: nowrap;
@@ -2851,7 +2864,8 @@
 
   .gate {
     display: grid;
-    place-items: center;
+    overflow-y: auto;
+    place-items: safe center;
     block-size: var(--visible-height, 100dvh);
     padding: 1rem;
   }
@@ -3564,7 +3578,7 @@
 }
 
 [data-slot="drawer-content"][data-panel="setup"]:not(:has(> .sheet-form)) {
-  inset-block: auto calc(100% - var(--visible-height, 100dvh));
+  inset-block: auto calc(100% - var(--visible-height, 100dvh) - var(--visible-top, 0px));
   block-size: auto;
   max-block-size: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top) - 0.75rem);
   overflow-y: auto;
