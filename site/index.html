@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090a20">
+    <title>blabbrr — Self-hosted IRC for tracker chat</title>
+    <meta name="description" content="blabbrr is a self-hosted IRC client for tracker chat. It stays connected while your devices sleep and syncs history and read markers across devices.">
+    <meta property="og:title" content="blabbrr — IRC that never sleeps">
+    <meta property="og:description" content="Self-hosted IRC for tracker chat. Keep your channels, history and read markers in sync across devices.">
+    <meta property="og:image" content="https://blabbrr.app/screenshots/showcase/chat.png">
+    <link rel="icon" href="assets/blabbrr.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="site.css">
+    <script src="site.js" defer></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+      <symbol id="github" viewBox="0 0 24 24">
+        <path stroke="none" fill="currentColor" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.79-.25.79-.56v-2.16c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.77 2.72 1.26 3.38.96.1-.75.4-1.26.74-1.55-2.58-.29-5.29-1.29-5.29-5.74 0-1.27.45-2.31 1.2-3.12-.12-.3-.52-1.48.12-3.08 0 0 .97-.31 3.19 1.19a11 11 0 0 1 5.82 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.78.12 3.08a4.52 4.52 0 0 1 1.2 3.12c0 4.46-2.72 5.44-5.3 5.73.42.36.79 1.07.79 2.16v3.17c0 .31.2.68.8.56A11.6 11.6 0 0 0 12 .7"/>
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+      <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+    </svg>
+
+    <div class="landscape" aria-hidden="true">
+      <i></i><i></i><i></i><i></i><i></i>
+    </div>
+
+    <header>
+      <a class="brand" href="#top"><img src="assets/blabbrr.svg" width="40" height="40" alt="">blabbrr</a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#install">Install</a>
+        <a href="#clients">Apps</a>
+      </nav>
+      <a class="button repo" href="https://github.com/autobrr/blabbrr">
+        <svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>IRC that <span>never sleeps.</span></h1>
+        <p>A self-hosted IRC client for tracker chat. Stay connected, search your history, and pick up where you left off on any device.</p>
+        <div class="actions">
+          <a class="button primary" href="#clients">
+            <svg aria-hidden="true"><use href="#download"/></svg>Download
+          </a>
+          <a class="button" href="#install">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>Install server
+          </a>
+        </div>
+      </section>
+
+      <section id="screenshots" aria-label="App screenshots">
+        <div class="screens" aria-live="polite">
+          <a class="preview desktop" href="screenshots/showcase/chat.png">
+            <img src="screenshots/showcase/chat.png" width="1920" height="1113" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on desktop">
+          </a>
+          <a class="preview phone" href="screenshots/showcase/chat-phone.png">
+            <img src="screenshots/showcase/chat-phone.png" width="1206" height="2622" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on iPhone">
+          </a>
+        </div>
+
+        <nav class="scenes" aria-label="Choose a screenshot">
+          <a href="screenshots/showcase/chat.png" data-phone="screenshots/showcase/chat-phone.png" aria-current="true"
+             data-alt="The #lounge conversation about hardlinks and movie night">
+            <img src="screenshots/showcase/chat.png" loading="lazy" alt="">Chat
+          </a>
+          <a href="screenshots/showcase/search.png" data-phone="screenshots/showcase/search-phone.png"
+             data-alt="Search results for messages from sunfern in #lounge">
+            <img src="screenshots/showcase/search.png" loading="lazy" alt="">Search
+          </a>
+          <a href="screenshots/showcase/jump.png" data-phone="screenshots/showcase/jump-phone.png"
+             data-alt="Quick switcher with unread conversations, channels and commands">
+            <img src="screenshots/showcase/jump.png" loading="lazy" alt="">Jump to
+          </a>
+          <a href="screenshots/showcase/themes.png" data-phone="screenshots/showcase/themes-phone.png"
+             data-alt="Appearance options with the Catppuccin theme selected">
+            <img src="screenshots/showcase/themes.png" loading="lazy" alt="">Themes
+          </a>
+          <a href="screenshots/showcase/notifications.png" data-phone="screenshots/showcase/notifications-phone.png"
+             data-alt="Notification settings with a preview of messages matching hardlinks">
+            <img src="screenshots/showcase/notifications.png" loading="lazy" alt="">Notifications
+          </a>
+          <a href="screenshots/showcase/networks.png" data-phone="screenshots/showcase/networks-phone.png"
+             data-alt="Tracker suggestions for retro in Add a network">
+            <img src="screenshots/showcase/networks.png" loading="lazy" alt="">Networks
+          </a>
+        </nav>
+      </section>
+
+      <section id="features" aria-label="Features">
+        <article>
+          <svg viewBox="0 0 22 22" aria-hidden="true">
+            <path fill="#a78afa" d="M7 2h5v2h-2v3H9v5h2v2h2v1h5v-1h2v3h-2v2h-3v1H8v-1H5v-2H3v-3H2V8h1V6h2V4h2z"/>
+            <path fill="#dfd2ff" d="M7 2h5v1H7zM5 4h2v1H5zM3 6h2v2H3zM2 8h1v6H2z"/>
+            <path fill="#ffce86" d="M16 2h1v2h2v1h-2v2h-1V5h-2V4h2zm-3 7h2v2h-2zm6 1h2v2h-2z"/>
+          </svg>
+          <h2>Always connected</h2>
+          <p>Pick a tracker and enter your details. blabbrr handles sign-in, invites and channel joins, even after a reconnect.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 22 22" aria-hidden="true">
+            <path fill="#f3a6dc" d="M6 2h7v2h2v2h2v7h-2v1h2v2h2v2h2v2h-1v1h-3v-2h-2v-2h-2v-1H6v-1H4v-2H2V6h2V4h2z"/>
+            <path fill="#56408a" d="M6 5h7v2h1v5h-2v2H7v-1H5V7h1z"/>
+            <path fill="#fff1fe" d="M6 2h7v1H6zm1 4h3v1H8v2H7zm-5 0h1v6H2z"/>
+          </svg>
+          <h2>Search the scrollback</h2>
+          <p>Try <code>hardlinks in:#help after:7d</code> for the past week. Open a search result to read the conversation around it.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 22 22" aria-hidden="true">
+            <path fill="#ffc26d" d="M10 1h2v2h3v2h2v7h1v2h2v3H2v-3h2v-2h1V5h2V3h3zM9 18h4v2H9z"/>
+            <path fill="#ef8864" d="M14 5h3v7h1v2h2v3H2v-1h13v-3h-1z"/>
+            <path fill="#fff2bf" d="M7 4h3v2H7zm-1 2h2v5H6zm-2 8h7v1H4z"/>
+          </svg>
+          <h2>Push notifications</h2>
+          <p>Private messages and mentions trigger alerts. Read a message on any device within three seconds to cancel its alert.</p>
+        </article>
+      </section>
+
+      <section id="install" class="setup" aria-labelledby="server-title">
+        <div>
+          <svg class="pixel" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#ab8aff" d="M2 3h20v8H2zm0 10h20v8H2z"/>
+            <path fill="#e3d6ff" d="M2 3h20v2H4v6H2zm0 10h20v2H4v6H2z"/>
+            <path fill="#6645b7" d="M4 9h16V5h2v6H4zm0 10h16v-4h2v6H4z"/>
+            <path fill="#35245b" d="M6 6h6v2H6zm0 10h6v2H6z"/>
+            <path fill="#92ffdb" d="M16 6h2v2h-2zm0 10h2v2h-2z"/>
+          </svg>
+          <h2 id="server-title">Install the server</h2>
+          <div class="links">
+            <a href="https://github.com/autobrr/blabbrr#run-your-own-server">Server setup <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="https://github.com/autobrr/blabbrr/releases">All releases <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+        </div>
+
+        <div class="installer">
+          <div class="methods" role="radiogroup" aria-label="Server installation method">
+            <label><input type="radio" name="method" value="curl" checked>Quick install</label>
+            <label><input type="radio" name="method" value="compose">Docker Compose</label>
+            <label><input type="radio" name="method" value="source">Source</label>
+          </div>
+
+          <div id="curl" class="method">
+            <div class="terminal">
+              <div><a href="https://blabbrr.app/install.sh">Linux · install.sh <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a></div>
+              <pre><code><b>curl</b> -fsSL <em>https://blabbrr.app/install.sh</em> | <b>sh</b></code></pre>
+            </div>
+          </div>
+          <div id="compose" class="method">
+            <div class="terminal">
+              <div>compose.yaml</div>
+              <pre><code>services:
+  blabbrr:
+    image: <em>ghcr.io/autobrr/blabbrr:latest</em>
+    command: serve
+    restart: unless-stopped
+    environment:
+      BLABBRR_LISTEN: "0.0.0.0:7478"
+      BLABBRR_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:7478:7478"
+    volumes:
+      - blabbrr-data:/data
+
+volumes:
+  blabbrr-data:</code></pre>
+            </div>
+            <div class="terminal">
+              <div>Start the server</div>
+              <pre><code><b>docker compose</b> up -d</code></pre>
+            </div>
+            <p><a href="https://github.com/autobrr/blabbrr/releases">Release tags <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a> · <code>ghcr.io/autobrr/blabbrr</code></p>
+          </div>
+          <div id="source" class="method">
+            <div class="terminal">
+              <div>Build from source</div>
+              <pre><code><b>git clone</b> https://github.com/autobrr/blabbrr &amp;&amp;
+<b>cd</b> blabbrr &amp;&amp;
+<b>make</b> build &amp;&amp;
+<b>./blabbrr</b> serve</code></pre>
+            </div>
+            <p>Requires Git, Go, Node.js, pnpm and Make</p>
+          </div>
+          <p>Open <code>http://127.0.0.1:7478</code> on the server and create your account.</p>
+        </div>
+      </section>
+
+      <section id="clients" class="setup" aria-labelledby="clients-title">
+        <div>
+          <svg class="pixel" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#76c9ff" d="M3 3h18v14h2v3H1v-3h2z"/>
+            <path fill="#c7efff" d="M3 3h18v2H5v12H3zm-2 14h22v2H1z"/>
+            <path fill="#4760ba" d="M1 19h22v2H1zm8-2h6v1H9z"/>
+            <path fill="#342962" d="M5 5h14v10H5z"/>
+            <path fill="#d1baff" d="M7 7h2v2H7zm2 2h2v2H9zm-2 2h2v2H7zm5 0h5v2h-5z"/>
+          </svg>
+          <h2 id="clients-title">Get the app</h2>
+          <p>Enter your server URL in the Rust desktop client and sign in.</p>
+        </div>
+
+        <div class="apps">
+          <a href="https://github.com/autobrr/blabbrr/releases/latest/download/blabbrr-desktop-macos-arm64.dmg">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">
+              <path fill="currentColor" stroke="none" d="M17.1 1c.1 1.3-.5 2.7-1.3 3.6-.9 1-2.1 1.6-3.4 1.5-.1-1.3.5-2.6 1.3-3.5C14.5 1.7 16 1 17.1 1ZM21 16.9c-.5 1.3-1 2.4-1.8 3.5-1 1.4-1.9 2.6-3.3 2.6-1.3 0-1.8-.8-3.6-.8-1.7 0-2.3.8-3.6.8-1.3 0-2.3-1.2-3.3-2.7C2.7 16.5 2 11.6 3.8 8.9c1.1-1.7 2.8-2.6 4.6-2.6 1.4 0 2.8.9 3.8.9.9 0 2.6-1.1 4.3-1 1.6.1 3.1.7 4.2 2.1-3.8 2.2-3.2 7.1.3 8.6Z"/>
+            </svg>
+            <span>macOS<small>Apple silicon · DMG</small></span>
+            <svg class="download" aria-hidden="true"><use href="#download"/></svg>
+          </a>
+          <a href="https://github.com/autobrr/blabbrr/releases/latest/download/blabbrr-desktop-linux-x86_64.AppImage">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">
+              <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>
+            </svg>
+            <span>Linux<small>x86_64 · AppImage</small></span>
+            <svg class="download" aria-hidden="true"><use href="#download"/></svg>
+          </a>
+          <details>
+            <summary>
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">
+                <circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/>
+              </svg>
+              <span>Web &amp; mobile<small>Included with the server</small></span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p>For phone access, put blabbrr behind an HTTPS reverse proxy and start it with <code>./blabbrr serve --secure-cookies</code>.</p>
+            <p>Open blabbrr over HTTPS. On iPhone or iPad, add it to the Home Screen and launch it from there.</p>
+          </details>
+        </div>
+      </section>
+      <template id="copy">
+        <button type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
+          <span aria-live="polite">Copy</span>
+        </button>
+      </template>
+    </main>
+
+    <footer>
+      <a class="brand" href="#top"><img src="assets/blabbrr.svg" alt="" width="28" height="28">blabbrr</a>
+      <a href="https://github.com/autobrr/blabbrr/blob/main/LICENSE">GPL-2.0-or-later</a>
+      <a href="https://github.com/autobrr/blabbrr">GitHub <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </footer>
+
+    <dialog aria-label="Enlarged screenshot">
+      <img alt="" aria-live="polite">
+      <div class="browse">
+        <button aria-label="Previous screenshot">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+        </button>
+        <span></span>
+        <button aria-label="Next screenshot">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <button aria-label="Close screenshot" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,59 @@
+name: Landing page
+
+on:
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+
+permissions:
+  packages: write
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: blabbrr-site-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build site image
+        run: |
+          docker build --network=none -t ghcr.io/autobrr/blabbrr-site:"$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$GITHUB_SHA" site
+      - name: Check the packaged page
+        run: |
+          image=ghcr.io/autobrr/blabbrr-site:$GITHUB_SHA
+          container=$(docker run -d --network=none --read-only --cap-drop=ALL "$image")
+          trap 'docker rm -f "$container"' EXIT
+          for _ in {1..10}; do
+            if docker exec "$container" wget -q --spider http://127.0.0.1:8080/; then break; fi
+            sleep 1
+          done
+          docker exec "$container" wget -qO- http://127.0.0.1:8080/ | cmp - site/index.html
+          for file in site/site.css site/site.js site/assets/* site/screenshots/showcase/*; do
+            docker exec "$container" wget -qO- "http://127.0.0.1:8080/${file#site/}" | cmp - "$file"
+          done
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested image
+        if: github.event_name == 'push'
+        run: |
+          image=ghcr.io/autobrr/blabbrr-site
+          docker tag "$image:$GITHUB_SHA" "$image:main"
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:main"
