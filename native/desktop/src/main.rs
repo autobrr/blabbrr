@@ -13,6 +13,7 @@ mod chrome;
 mod conversation;
 mod drawer;
 mod media;
+mod menus;
 mod moderation;
 mod networks;
 mod palette;
@@ -49,7 +50,7 @@ struct Window {
     focused: bool,
     form: Form,
     screen: Screen,
-    member_overlay: Option<moderation::Overlay>,
+    overlay: Option<menus::Overlay>,
     ticket: u64,
     roster: Option<u64>,
     members: Value,
@@ -158,7 +159,7 @@ impl Window {
         }
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
-        self.member_overlay = None;
+        self.overlay = None;
         if let Some(previous) = previous {
             self.drafts.insert(
                 previous,
@@ -646,7 +647,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if drawer {
         root = root.child(s.dialog(width, cx.window_size().1))
     }
-    s.member_layer(root, width, cx.window_size().1)
+    s.overlay_layer(root, width, cx.window_size().1)
 }
 
 fn app() -> App<Window> {

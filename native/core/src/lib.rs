@@ -6,8 +6,8 @@ include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
     Badge, Choice, Control, Destination, Edit, MemberContent, MemberRow, ModerationDraft,
-    ModerationPrompt, MuteTarget, NetworkSection, PaletteGlyph, People, RoomMute, Sidebar,
-    SojuPicker,
+    ModerationPrompt, MuteTarget, NetworkCommand, NetworkSection, PaletteGlyph, People, RoomMute,
+    Sidebar, SojuPicker,
 };
 mod transport;
 
@@ -85,6 +85,15 @@ pub struct Network {
     pub revision: u64,
     pub icon: String,
     pub initial: String,
+    pub controls: NetworkControls,
+}
+#[derive(Deserialize, Debug, Default)]
+pub struct NetworkControls {
+    pub stopped: bool,
+    pub status: String,
+    pub power: String,
+    pub title: String,
+    pub warning: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Picture {

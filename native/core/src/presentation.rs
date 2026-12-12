@@ -366,7 +366,17 @@ impl Sidebar {
     }
 }
 
+#[derive(Deserialize)]
+pub struct NetworkAction {
+    pub command: NetworkCommand,
+    pub label: String,
+    pub destructive: bool,
+}
+
 impl Chat {
+    pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<NetworkAction>> {
+        self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
+    }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))
     }

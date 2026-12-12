@@ -66,3 +66,51 @@ export function initialOf(name: string): string {
   const letter = Array.from(name).find((char) => /[\p{L}\p{N}]/u.test(char))
   return (letter ?? "?").toLocaleUpperCase()
 }
+
+const connectionStatus = {
+  connecting: "Connecting",
+  authenticating: "Signing in",
+  joining: "Joining channels",
+  ready: "Connected",
+  waiting: "Reconnecting",
+  stopped: "Switched off",
+} as const
+
+export function networkControls(network: NetworkStatus) {
+  const stopped = network.phase === "stopped"
+  const status = connectionStatus[network.phase]
+  return {
+    stopped,
+    status: network.nick === "" ? status : `${status} as ${network.nick}`,
+    power: stopped ? "Connect" : "Disconnect",
+    title: `Remove ${network.name}?`,
+    warning: `blabbrr leaves ${network.name} and deletes its channels and all their history. You cannot undo this.` +
+      (stopped ? "" : " To keep the history, disconnect instead."),
+  }
+}
+
+export type NetworkCommand = "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
+
+export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean) {
+  const controls = networkControls(network)
+  const item = (command: NetworkCommand, label: string) => ({
+    command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove",
+  })
+  return [
+    [
+      ...(server ? [item("server", "Open server messages")] : []),
+      folded ? item("expand", "Expand channels") : item("collapse", "Collapse channels"),
+      ...(unread.length ? [item("read", "Mark all as read")] : []),
+      network.muted ? item("unmute", `Unmute ${network.name}`) : item("mute", `Mute ${network.name}`),
+    ],
+    [
+      ...(up === undefined ? [] : [item("up", "Move up")]),
+      ...(down === undefined ? [] : [item("down", "Move down")]),
+    ],
+    [
+      item("edit", "Edit network"),
+      item(controls.stopped ? "connect" : "disconnect", controls.power),
+    ],
+    [item("remove", "Remove network")],
+  ].filter((group) => group.length > 0)
+}

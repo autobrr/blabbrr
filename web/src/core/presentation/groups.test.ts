@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { buffer, type NetworkStatus } from "@/protocol"
 
 import { groupNetworks, placed } from "./groups"
-import { sidebarFor } from "./sidebar"
+import { networkMenu, sidebarFor } from "./sidebar"
 
 const network = (id: number, muted = false): NetworkStatus => ({ id, name: `net${id}`, phase: "ready", nick: "silt", muted, revision: 1 })
 
@@ -38,5 +38,22 @@ describe("placed", () => {
   it("ignores names it does not know, and keeps the order when nothing moved", () => {
     expect(placed([1, 2, 3], [3, 7, 1])).toEqual([3, 2, 1])
     expect(placed([1, 2, 3], [])).toEqual([1, 2, 3])
+  })
+})
+
+describe("networkMenu", () => {
+  it("only offers moves to a neighbor in the same group", () => {
+    const networks = [network(1, true), network(2), network(3, true), network(4)]
+    for (const gather of [false, true]) {
+      const { following, quiet } = sidebarFor(networks, [], null, gather)
+      for (const group of [following, quiet]) {
+        group.forEach((section, index) => {
+          const actions = networkMenu(section, false).flat().map((item) => item.command)
+          expect(actions.includes("up")).toBe(index > 0)
+          expect(actions.includes("down")).toBe(index + 1 < group.length)
+          expect(actions.includes("unmute")).toBe(section.network.muted)
+        })
+      }
+    }
   })
 })

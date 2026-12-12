@@ -1,5 +1,6 @@
 import { useState } from "react"
 
+import { networkControls } from "@/core/presentation"
 import type { NetworkStatus } from "@/protocol"
 
 import { useSession } from "../kit"
@@ -21,7 +22,7 @@ type Step = { readonly kind: "asking" } | { readonly kind: "working"; readonly a
 function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => void }) {
   const session = useSession()
   const [step, setStep] = useState<Step>({ kind: "asking" })
-  const connected = network.phase !== "stopped"
+  const { stopped, title, warning } = networkControls(network)
 
   const run = async (action: "remove" | "disconnect") => {
     setStep({ kind: "working", action })
@@ -35,11 +36,8 @@ function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => vo
 
   return (
     <>
-      <AlertDialogTitle>Remove {network.name}?</AlertDialogTitle>
-      <AlertDialogDescription>
-        blabbrr leaves {network.name} and deletes its channels and all their history. You cannot undo this.
-        {connected && " To keep the history, disconnect instead."}
-      </AlertDialogDescription>
+      <AlertDialogTitle>{title}</AlertDialogTitle>
+      <AlertDialogDescription>{warning}</AlertDialogDescription>
       {step.kind === "failed" && (
         <p className="text-sm text-destructive" role="alert">
           {step.reason}
@@ -47,7 +45,7 @@ function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => vo
       )}
       <AlertDialogFooter>
         <AlertDialogCancel disabled={step.kind === "working"}>Cancel</AlertDialogCancel>
-        {connected && (
+        {!stopped && (
           <Button type="button" variant="outline" disabled={step.kind === "working"} onClick={() => void run("disconnect")}>
             {step.kind === "working" && step.action === "disconnect" ? "Disconnecting" : "Disconnect instead"}
           </Button>

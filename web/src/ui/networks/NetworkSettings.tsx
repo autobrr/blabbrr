@@ -1,5 +1,6 @@
 import { Pencil, Plug, Plus, Trash2, Unplug } from "lucide-react"
 
+import { networkControls } from "@/core/presentation"
 import type { NetworkId, NetworkStatus } from "@/protocol"
 
 import { useSessionState } from "../kit"
@@ -11,15 +12,6 @@ type Props = {
   readonly onEdit: (network: NetworkId) => void
   readonly onRemove: (network: NetworkId) => void
 }
-
-const phases = {
-  connecting: "Connecting",
-  authenticating: "Signing in",
-  joining: "Joining channels",
-  ready: "Connected",
-  waiting: "Reconnecting",
-  stopped: "Switched off",
-} as const
 
 export function NetworkSettings({ onAdd, onEdit, onRemove }: Props) {
   const networks = useSessionState((state) => state.networks)
@@ -46,14 +38,14 @@ export function NetworkSettings({ onAdd, onEdit, onRemove }: Props) {
 
 function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkStatus; readonly onEdit: () => void; readonly onRemove: () => void }) {
   const power = useNetworkSwitch(network)
+  const controls = networkControls(network)
   return (
     <article className="network-card" aria-label={network.name} data-phase={network.phase}>
       <div className="network-card-name">
         <h3>{network.name}</h3>
         <p>
           <span className="phase-dot" aria-hidden />
-          {phases[network.phase]}
-          {network.nick !== "" && <> as {network.nick}</>}
+          {controls.status}
         </p>
       </div>
       <div className="network-card-actions">
@@ -63,7 +55,7 @@ function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkSt
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={power.busy} aria-busy={power.busy} onClick={power.toggle}>
           {power.stopped ? <Plug aria-hidden /> : <Unplug aria-hidden />}
-          {power.stopped ? "Connect" : "Disconnect"}
+          {controls.power}
         </Button>
         <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={onRemove}>
           <Trash2 aria-hidden />

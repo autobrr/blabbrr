@@ -1,19 +1,7 @@
 use super::*;
 use blabbrr_core::ModerationDraft;
-use rune_kit_core::{Kit, Menu, MenuItem};
-
-pub enum Overlay {
-    Menu {
-        room: u64,
-        nick: String,
-        point: Option<rune::PointerPress>,
-    },
-    Confirm {
-        room: u64,
-        nick: String,
-        draft: ModerationDraft,
-    },
-}
+use menus::Overlay;
+use rune_kit_core::{Menu, MenuItem};
 
 impl Window {
     pub fn member_actions(
@@ -26,7 +14,7 @@ impl Window {
     ) -> El {
         let target = nick.clone();
         let mention = button.on_secondary_press(move |s: &mut Window, point, _| {
-            s.member_overlay = Some(Overlay::Menu {
+            s.overlay = Some(Overlay::Member {
                 room,
                 nick: target.clone(),
                 point: Some(point),
@@ -43,7 +31,7 @@ impl Window {
         .size(2. * rem, 2. * rem)
         .group_opacity(0., 1.)
         .on_press(move |s: &mut Window| {
-            s.member_overlay = Some(Overlay::Menu {
+            s.overlay = Some(Overlay::Member {
                 room,
                 nick: nick.clone(),
                 point: None,
@@ -57,72 +45,50 @@ impl Window {
             .child(more)
     }
 
-    pub fn member_layer(&self, mut root: El, width: f32, height: f32) -> El {
-        match &self.member_overlay {
-            None => root,
-            Some(Overlay::Confirm { room, nick, draft }) => {
-                let prompt = self.chat.moderation_prompt(*room, nick, draft);
-                root.child(self.confirmation(width, height, prompt))
+    pub fn member_menu(
+        &self,
+        mut menu: Menu,
+        room: u64,
+        nick: &str,
+        point: Option<rune::PointerPress>,
+    ) -> Menu {
+        if let Some(point) = point {
+            let target = nick.to_owned();
+            menu = menu
+                .at(point.x, point.y)
+                .focus_return(format!("member-{nick}"))
+                .item(
+                    MenuItem::new("Mention")
+                        .key("mention")
+                        .icon(&chrome::AT)
+                        .on_select_tx(move |s: &mut Window, tx| s.mention_member(&target, tx)),
+                );
+        }
+        let mut separator = point.is_some();
+        for group in self.chat.member_moves(room, nick) {
+            if separator {
+                menu = menu.separator();
             }
-            Some(Overlay::Menu { room, nick, point }) => {
-                let room = *room;
-                let mut kit = Kit::neutral(scheme(selected(&self.settings)) == "dark");
-                kit.c.text_base = foreground();
-                kit.c.icon_base = dim();
-                kit.c.danger.fg = danger();
-                kit.c.hover = hover();
-                let mut menu = Menu::new(format!("moderate-{nick}"))
-                    .open(true)
-                    .min_width(160.)
-                    .surface_fill(panel())
-                    .border_color(edge())
-                    .on_close(|s: &mut Window| s.member_overlay = None);
-                if let Some(point) = point {
-                    let target = nick.clone();
-                    menu = menu
-                        .at(point.x, point.y)
-                        .focus_return(format!("member-{nick}"))
-                        .item(
-                            MenuItem::new("Mention")
-                                .key("mention")
-                                .icon(&chrome::AT)
-                                .on_select_tx(move |s: &mut Window, tx| {
-                                    s.mention_member(&target, tx)
-                                }),
-                        );
-                }
-                let mut separator = point.is_some();
-                for group in self.chat.member_moves(room, nick) {
-                    if separator {
-                        menu = menu.separator();
-                    }
-                    separator = true;
-                    for choice in group {
-                        let target = nick.clone();
-                        let kind = choice.kind;
-                        menu = menu.item(
-                            MenuItem::new(choice.label)
-                                .key(format!("move-{kind}"))
-                                .icon(chrome::member_icon(&kind))
-                                .danger(choice.asks)
-                                .on_select_tx(move |s: &mut Window, tx| {
-                                    s.choose_move(room, &target, &kind, tx)
-                                }),
-                        );
-                    }
-                }
-                let mut layer = Vec::new();
-                menu.build_overlay(&kit, &mut layer);
-                for child in layer {
-                    root = root.child(child);
-                }
-                root
+            separator = true;
+            for choice in group {
+                let target = nick.to_owned();
+                let kind = choice.kind;
+                menu = menu.item(
+                    MenuItem::new(choice.label)
+                        .key(format!("move-{kind}"))
+                        .icon(chrome::member_icon(&kind))
+                        .danger(choice.asks)
+                        .on_select_tx(move |s: &mut Window, tx| {
+                            s.choose_move(room, &target, &kind, tx)
+                        }),
+                );
             }
         }
+        menu
     }
 
     pub fn choose_move(&mut self, room: u64, nick: &str, kind: &str, tx: &mut Tx) {
-        self.member_overlay = None;
+        self.overlay = None;
         if self.form.busy.is_some() {
             return;
         }
@@ -151,7 +117,7 @@ impl Window {
         };
         self.form.error.clear();
         self.form.set("reason", "");
-        self.member_overlay = Some(Overlay::Confirm {
+        self.overlay = Some(Overlay::Confirm {
             room,
             nick: nick.to_owned(),
             draft,
@@ -168,14 +134,14 @@ impl Window {
 
     fn cancel_move(&mut self, _: &mut Tx) {
         if self.form.busy.is_none() {
-            self.member_overlay = None;
+            self.overlay = None;
             self.form.error.clear();
             self.form.fields.remove("reason");
         }
     }
 
     fn submit_move(&mut self, _: &mut Tx) {
-        let Some(Overlay::Confirm { room, nick, draft }) = &mut self.member_overlay else {
+        let Some(Overlay::Confirm { room, nick, draft }) = &mut self.overlay else {
             return;
         };
         draft.reason = self.form.get("reason").to_owned();
@@ -190,14 +156,14 @@ impl Window {
     }
 
     fn moderated(&mut self, data: Value, tx: &mut Tx) {
-        if matches!(self.member_overlay, Some(Overlay::Confirm { .. })) {
+        if matches!(self.overlay, Some(Overlay::Confirm { .. })) {
             self.cancel_move(tx);
         }
         self.chat.notice = string(&data["note"]).into();
         self.roster();
     }
 
-    fn confirmation(
+    pub fn confirmation(
         &self,
         width: f32,
         height: f32,
@@ -255,8 +221,7 @@ impl Window {
                             .opacity(if choice.enabled { 1. } else { 0.5 })
                             .disabled(busy || !choice.enabled)
                             .on_press(move |s: &mut Window| {
-                                if let Some(Overlay::Confirm { draft, .. }) = &mut s.member_overlay
-                                {
+                                if let Some(Overlay::Confirm { draft, .. }) = &mut s.overlay {
                                     draft.reach = Some(value.clone());
                                 }
                             }),
@@ -313,7 +278,7 @@ impl Window {
                         )
                         .child(label(kick.label, 14., 500., foreground()).wrap())
                         .on_press(move |s: &mut Window| {
-                            if let Some(Overlay::Confirm { draft, .. }) = &mut s.member_overlay {
+                            if let Some(Overlay::Confirm { draft, .. }) = &mut s.overlay {
                                 draft.kick = Some(!checked);
                             }
                         }),

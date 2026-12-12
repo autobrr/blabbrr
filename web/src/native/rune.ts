@@ -12,6 +12,9 @@ import {
   highlight,
   initialOf,
   networkOrder,
+  networkMenu,
+  networkControls,
+  sidebarFor,
   roomBadge,
   roomMute,
   layout,
@@ -295,7 +298,7 @@ export function drain() {
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
       preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
-    networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name) })) : undefined,
+    networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
     channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
       ...b, badge: roomBadge(b), previewException: previewException(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
     })) : undefined,
@@ -323,6 +326,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "networkMenu"; id: number; folded: boolean }
   | { kind: "order"; id: number; over: number }
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
@@ -349,6 +353,11 @@ function answer(request: QueryInput) {
     return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""
   }
   const { active, timelines, buffers, networks, preferences } = session.getState()
+  if (request.kind === "networkMenu") {
+    const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
+    const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
+    return section ? networkMenu(section, request.folded) : []
+  }
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
   if (request.kind === "site") {

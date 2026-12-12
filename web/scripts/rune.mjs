@@ -50,8 +50,11 @@ await writeFile(resolve(process.argv[2], "../desktop.rs"), [
 
 const { paletteIcons } = await import("../src/ui/palette/icons.ts")
 const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase() + key.slice(1))
+const { networkIcons } = await import("../src/ui/sidebar/networkIcons.ts")
+const networkNames = Object.keys(networkIcons).map((key) => key[0].toUpperCase() + key.slice(1))
 const { destinations } = await import("../src/core/presentation/commands.ts")
 await writeFile(resolve(process.argv[2], "../destinations.rs"),
+  '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] #[serde(rename_all="lowercase")] pub enum NetworkCommand {' + networkNames.join(",") + "}\n" +
   "#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq)] pub enum Destination {" + destinations.join(",") + "}\n" +
   '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
@@ -96,6 +99,7 @@ await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(theme
 
 const { memberIcons } = await import("../src/ui/members/icons.ts")
 const icons = {
+  ...Object.fromEntries(Object.entries(networkIcons).map(([name, icon]) => ["NETWORK_" + name.toUpperCase(), icon])),
   ...Object.fromEntries(Object.entries(memberIcons).map(([name, icon]) => ["MEMBER_" + name.toUpperCase(), icon])),
   ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
@@ -111,6 +115,9 @@ const glyphs = Object.entries(icons).map(([name, Icon]) => {
 })
 glyphs.push("pub fn palette_icon(glyph: blabbrr_core::PaletteGlyph) -> &'static Icon { match glyph {",
   ...paletteNames.map((name) => "blabbrr_core::PaletteGlyph::" + name + " => &JUMP_" + name.toUpperCase() + ","),
+  "} }")
+glyphs.push("pub fn network_icon(command: blabbrr_core::NetworkCommand) -> &'static Icon { match command {",
+  ...networkNames.map((name) => "blabbrr_core::NetworkCommand::" + name + " => &NETWORK_" + name.toUpperCase() + ","),
   "} }")
 glyphs.push("pub fn member_icon(kind: &str) -> &'static Icon { match kind {",
   ...Object.keys(memberIcons).map((name) => '"' + name + '" => &MEMBER_' + name.toUpperCase() + ","),

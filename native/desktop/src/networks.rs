@@ -1,7 +1,9 @@
 use super::*;
-use blabbrr_core::NetworkSection;
+use blabbrr_core::{NetworkCommand, NetworkSection};
+use menus::Overlay;
 use rune_kit_core::{
-    Kit, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
+    Kit, Menu, MenuItem, SortableItem, SortableKeyboardMode, SortableList,
+    sortable::watch_scroll_viewport,
 };
 
 const FOLLOWING: &str = "following-networks";
@@ -19,6 +21,67 @@ impl Window {
         if let Some(order) = self.chat.network_order(id, over) {
             self.ticket += 1;
             self.chat.request(self.ticket, Call::Order(order));
+        }
+    }
+    pub fn network_menu(&self, mut menu: Menu, id: u64, point: Option<rune::PointerPress>) -> Menu {
+        if let Some(point) = point {
+            menu = menu
+                .at(point.x, point.y)
+                .focus_return(format!("network-{id}"));
+        }
+        for (i, group) in self
+            .chat
+            .network_menu(id, self.folded.contains(&id))
+            .into_iter()
+            .enumerate()
+        {
+            if i != 0 {
+                menu = menu.separator();
+            }
+            for action in group {
+                let command = action.command;
+                menu = menu.item(
+                    MenuItem::new(action.label)
+                        .key(format!("network-action-{command:?}"))
+                        .icon(chrome::network_icon(command))
+                        .danger(action.destructive)
+                        .on_select_tx(move |s: &mut Window, tx| s.network_command(id, command, tx)),
+                );
+            }
+        }
+        menu
+    }
+    fn network_command(&mut self, id: u64, command: NetworkCommand, tx: &mut Tx) {
+        use NetworkCommand::*;
+        self.overlay = None;
+        let Some(section) = self.chat.sidebar.section(id) else {
+            return;
+        };
+        match command {
+            Server => {
+                if let Some(room) = section.server {
+                    self.open(room, tx)
+                }
+            }
+            Collapse | Expand => {
+                if self.folded.contains(&id) != (command == Collapse) {
+                    self.fold_network(id)
+                }
+            }
+            Read => self.chat.mark_read(&section.unread.clone()),
+            Mute | Unmute => self.fetch(Call::Mute(id, command == Mute), Self::finish),
+            Up | Down => {
+                if let Some(over) = if command == Up {
+                    section.up
+                } else {
+                    section.down
+                } {
+                    self.move_network(id, over)
+                }
+            }
+            Edit => self.show(Screen::Network(id), tx),
+            Connect | Disconnect => self.fetch(Call::Connect(id, command == Connect), Self::finish),
+            Remove => self.show(Screen::Remove(id), tx),
         }
     }
     fn sortable_networks(&self, quiet: bool, sections: &[NetworkSection], kit: &Kit) -> El {
@@ -115,7 +178,12 @@ impl Window {
         let selected = server.is_some() && server == self.chat.active;
         let header = group()
             .key(format!("network-row-{id}"))
-            .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Network(id), tx))
+            .on_secondary_press(move |s: &mut Window, point, _| {
+                s.overlay = Some(Overlay::Network {
+                    id,
+                    point: Some(point),
+                })
+            })
             .h(layout::SIDEROW * rem)
             .hover_group()
             .gap(0.125 * rem)
@@ -236,13 +304,13 @@ impl Window {
         }
         actions.push(
             chrome::button(
-                &format!("manage-{id}"),
+                &format!("manage-{id}-trigger"),
                 &format!("{} options", n.name),
                 &chrome::OPTIONS,
             )
             .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
             .group_opacity(0., 1.)
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Network(id), tx)),
+            .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, point: None })),
         );
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
@@ -354,74 +422,8 @@ impl Window {
         let mut body = stack()
             .child(heading(&n.name))
             .child(hint(format!("{} {}", n.phase, n.detail)));
-        let mut commands = group();
-        if let Some(room) = self
-            .chat
-            .channels
-            .iter()
-            .find(|c| c.kind == "server" && c.network == id)
-            .map(|c| c.id)
-        {
-            commands = commands.child(
-                action("server-messages", "Open server messages")
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.open(room, tx)),
-            );
-        }
-        let fold = if self.folded.contains(&id) {
-            "Expand channels"
-        } else {
-            "Collapse channels"
-        };
-        body = body.child(commands.child(action("fold-network", fold).on_press(
-            move |s: &mut Window, tx: &mut Tx| {
-                s.fold_network(id);
-                s.show(Screen::None, tx)
-            },
-        )));
         if !f.data.is_object() {
             return body;
-        }
-        let Some(section) = self.chat.sidebar.section(id) else {
-            return body;
-        };
-        let unread = section.unread.clone();
-        if !unread.is_empty() {
-            body = body.child(
-                action("mark-all", "Mark all as read")
-                    .on_press(move |s: &mut Window| s.chat.mark_read(&unread)),
-            )
-        }
-        let connected = f.data["connected"] == true;
-        let muted = n.muted;
-        body = body.child(
-            group()
-                .child(
-                    action("connect", if connected { "Disconnect" } else { "Connect" }).on_press(
-                        move |s: &mut Window| s.fetch(Call::Connect(id, !connected), Self::finish),
-                    ),
-                )
-                .child(
-                    action("mute-network", if muted { "Unmute" } else { "Mute" }).on_press(
-                        move |s: &mut Window| s.fetch(Call::Mute(id, !muted), Self::finish),
-                    ),
-                ),
-        );
-        if section.up.is_some() || section.down.is_some() {
-            let mut order = group();
-            for (key, title, to) in [
-                ("up", "Move up", section.up),
-                ("down", "Move down", section.down),
-            ] {
-                if let Some(over) = to {
-                    order = order.child(action(key, title).on_press(
-                        move |s: &mut Window, tx: &mut Tx| {
-                            s.move_network(id, over);
-                            s.show(Screen::None, tx)
-                        },
-                    ));
-                }
-            }
-            body = body.child(order)
         }
         body = body
             .child(f.field("address", "Server address", false))
@@ -443,7 +445,6 @@ impl Window {
                 action("save-network", "Save changes")
                     .on_press(move |s: &mut Window| s.save_network(id)),
             )
-            .child(nav("remove-network", "Remove network…", Screen::Remove(id)))
     }
     fn choose(&mut self, preset: Value, tx: &mut Tx) {
         self.show(Screen::Setup, tx);
@@ -729,20 +730,34 @@ impl Window {
     pub fn network_view(&self) -> El {
         match self.screen {
             Screen::Network(id) => self.network_settings(id),
-            Screen::Remove(id) => stack()
-                .child(heading(
-                    self.chat
-                        .networks
-                        .iter()
-                        .find(|n| n.id == id)
-                        .map_or("", |n| &n.name),
-                ))
-                .child(hint("This deletes the network and its history."))
-                .child(nav("cancel", "Cancel", Screen::Network(id)))
-                .child(
-                    action("confirm", "Delete network and history")
-                        .on_press(move |s: &mut Window| s.fetch(Call::Remove(id), Self::finish)),
-                ),
+            Screen::Remove(id) => {
+                let Some(network) = self.chat.networks.iter().find(|n| n.id == id) else {
+                    return stack().child(hint("Network unavailable"));
+                };
+                let controls = &network.controls;
+                let busy = self.form.busy.is_some();
+                let mut actions = group()
+                    .flex_wrap()
+                    .justify_end()
+                    .child(nav("cancel", "Cancel", Screen::None).disabled(busy));
+                if !controls.stopped {
+                    actions = actions.child(
+                        action("disconnect-instead", "Disconnect instead")
+                            .disabled(busy)
+                            .on_press(move |s: &mut Window| {
+                                s.fetch(Call::Connect(id, false), Self::finish)
+                            }),
+                    );
+                }
+                stack()
+                    .child(heading(&controls.title))
+                    .child(hint(&controls.warning))
+                    .child(actions.child(
+                        action("confirm", "Remove").disabled(busy).on_press(
+                            move |s: &mut Window| s.fetch(Call::Remove(id), Self::finish),
+                        ),
+                    ))
+            }
             Screen::Setup => self.setup_view(),
             Screen::Soju => self.soju_view(),
             _ => self.add_network(),

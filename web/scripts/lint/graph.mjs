@@ -39,7 +39,7 @@ export const modules = {
   "ui/alerts": { imports: ["core/alerts", "ui/kit", "ui/primitives"], packages: screen },
   "ui/account": { imports: ["ui/kit", "ui/primitives"], packages: screen },
   "ui/mentions": { imports: ["protocol", "ui/kit", "ui/primitives"], packages: screen },
-  "ui/networks": { imports: ["protocol", "core/transport", "ui/kit", "ui/primitives"], packages: screen },
+  "ui/networks": { imports: ["core/presentation", "protocol", "core/transport", "ui/kit", "ui/primitives"], packages: screen },
   "ui/settings": {
     imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives", "ui/timeline", "ui/mentions", "ui/alerts", "ui/networks", "ui/account", "ui/previews"],
     packages: [...screen, "react-dom"],

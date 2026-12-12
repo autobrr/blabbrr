@@ -360,7 +360,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     assert!(rt.find("move-ban").is_some());
     rt.key(Key::Escape.into());
     rt.frame(0.016);
-    assert!(rt.state.member_overlay.is_none());
+    assert!(rt.state.overlay.is_none());
     assert!(matches!(rt.state.screen, Screen::Members(_)));
     for kind in ["Ban", "Quiet", "Kick"] {
         let (x, y) = rt.find(trigger).expect("operator menu");
@@ -427,7 +427,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
             rt.key(Key::Escape.into());
             rt.frame(0.016);
         }
-        assert!(rt.state.member_overlay.is_none());
+        assert!(rt.state.overlay.is_none());
         assert!(matches!(rt.state.screen, Screen::Members(_)));
         assert_eq!(rt.state.people_filter.text, "SiteBridge");
         assert!(rt.state.form.busy.is_none());
@@ -435,7 +435,7 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     for (kind, role) in [("voice", "voice"), ("devoice", "")] {
         click(rt, trigger);
         click(rt, &format!("move-{kind}"));
-        assert!(rt.state.member_overlay.is_none());
+        assert!(rt.state.overlay.is_none());
         settled(rt);
         wait_for(rt, |s| {
             items(&s.members["members"])
@@ -648,7 +648,20 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert!(rt.state.form.data["settings"].is_object());
     click(rt, "close");
     let network = rt.state.chat.network().unwrap().id;
-    click(rt, &format!("manage-{network}"));
+    click(rt, &format!("manage-{network}-trigger"));
+    let menu: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("network-action-") && k != "network-action-Read")
+        })
+        .map(|e| e.label)
+        .collect();
+    assert_eq!(json!(menu), web["networks"]["actions"]);
+    click(rt, "network-action-Edit");
     settled(rt);
     assert!(rt.state.form.get("address").starts_with("127.0.0.1"));
     click(rt, "close");
@@ -660,9 +673,8 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "mute");
     settled(rt);
     wait_for(rt, |s| !s.chat.channel().unwrap().muted);
-    click(rt, &format!("manage-{network}"));
-    settled(rt);
-    click(rt, "mute-network");
+    click(rt, &format!("manage-{network}-trigger"));
+    click(rt, "network-action-Mute");
     settled(rt);
     wait_for(rt, |s| s.chat.network().unwrap().muted);
     click(rt, "details");
@@ -676,6 +688,10 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     previews(rt, &web["previews"]);
     click(rt, "settings");
     compare_dialog(rt, dialogs, "settings");
+    click(rt, "section-Networks");
+    for command in ["edit", "power", "remove"] {
+        assert!(rt.find(&format!("{command}-{network}")).is_some());
+    }
     click(rt, "section-Interface");
     click(rt, "themes");
     click(rt, "light");
@@ -832,6 +848,27 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     );
     rt.settle_all();
     rt.frame(0.016);
+    let (x, y) = rt.find(&format!("network-{second}")).unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.find("network-action-Down").is_none());
+    click(rt, "network-action-Up");
+    assert_eq!(rt.state.chat.networks[0].id, second);
+    assert_eq!(rt.state.chat.active, active);
+    rt.settle_all();
+    rt.frame(0.016);
+    let options = format!("manage-{second}-trigger");
+    let (x, y) = rt.find(&options).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    click(rt, &options);
+    assert!(rt.find("network-action-Up").is_none());
+    click(rt, "network-action-Down");
+    assert_eq!(rt.state.chat.networks[0].id, first);
+    assert_eq!(rt.state.chat.active, active);
+    rt.settle_all();
+    rt.frame(0.016);
     let server = rt
         .state
         .chat
@@ -851,7 +888,26 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
         Some(server),
         "a small movement is still a click"
     );
-    rt.update(move |s, _| s.fetch(Call::Remove(second), Window::finish));
+    click(rt, &options);
+    click(rt, "network-action-Remove");
+    assert_eq!(rt.state.screen, Screen::Remove(second));
+    click(rt, "disconnect-instead");
+    settled(rt);
+    wait_for(rt, |s| {
+        s.chat
+            .networks
+            .iter()
+            .any(|n| n.id == second && n.phase == "stopped")
+    });
+    click(rt, &options);
+    assert!(rt.find("network-action-Connect").is_some());
+    click(rt, "network-action-Remove");
+    assert!(rt.find("disconnect-instead").is_none());
+    click(rt, "cancel");
+    assert_eq!(rt.state.chat.networks.len(), 2);
+    click(rt, &options);
+    click(rt, "network-action-Remove");
+    click(rt, "confirm");
     settled(rt);
     wait_for(rt, |s| s.chat.networks.len() == 1);
 }

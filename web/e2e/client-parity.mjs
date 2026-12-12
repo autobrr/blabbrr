@@ -41,6 +41,16 @@ try {
   await member.click()
   assert.equal(await composer.inputValue(), "CopperComet: hey 🦀 CopperComet ")
   await composer.fill("")
+  const networks = {}
+  const options = page.locator(".sidebar .network-menu").first()
+  await options.click()
+  const entries = page.locator('[role="menu"][data-state="open"] [role="menuitem"]')
+  await entries.first().waitFor()
+  networks.actions = (await entries.allTextContents()).filter((label) => label !== "Mark all as read")
+  assert(!networks.actions.some((label) => label.startsWith("Move ")))
+  await entries.filter({ hasText: "Collapse channels" }).click()
+  await page.locator(".sidebar .network-row").first().click({ button: "right" })
+  await entries.filter({ hasText: "Expand channels" }).click()
   const rosters = {}
   await page.click(".room:has-text('#announce')")
   await page.locator(".people-dock .sheet-title", { hasText: "#announce" }).waitFor()
@@ -253,7 +263,7 @@ try {
     probe.remove()
     return results
   }, catalog.themes)
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters }))
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks }))
 } finally {
   await browser.close()
 }

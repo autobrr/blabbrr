@@ -1,29 +1,21 @@
-import { behind, waiting, mentionCount, roomBadge, roomMute, placed, sidebarFor, networkOrder, type NetworkSection } from "@/core/presentation"
+import { behind, waiting, mentionCount, roomBadge, roomMute, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
-  ArrowDown,
-  ArrowUp,
   AtSign,
   Bell,
   BellOff,
   CheckCheck,
   ChevronDown,
-  ChevronsDownUp,
-  ChevronsUpDown,
   CornerDownRight,
   Eye,
   EyeOff,
   GripVertical,
   LogOut,
   Palette,
-  Pencil,
-  Plug,
   Plus,
   Search,
   Settings,
   SlidersHorizontal,
   SquareTerminal,
-  Trash2,
-  Unplug,
 } from "lucide-react"
 import { useId, type ReactNode } from "react"
 
@@ -35,6 +27,7 @@ import { choiceFor, previewsShown } from "../previews"
 import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
 import { useFolds, useMutedOpen } from "./folds"
+import { networkIcons } from "./networkIcons"
 import { NetworkMark } from "./NetworkMark"
 
 type Props = {
@@ -137,10 +130,8 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
     return (
       <section key={network.id} className="network">
         <NetworkRow
-          network={network}
-          server={server}
+          section={section}
           shut={shut}
-          unread={unread.length > 0}
           onFold={(fold) => setFolded(network.id, fold)}
           onMarkAllRead={() => unread.forEach((id) => session.markRead(id))}
           onEdit={() => onEditNetwork(network.id)}
@@ -301,10 +292,8 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
 }
 
 type NetworkRowProps = {
-  readonly network: NetworkStatus
-  readonly server: Buffer | undefined
+  readonly section: NetworkSection
   readonly shut: boolean
-  readonly unread: boolean
   readonly onFold: (fold: boolean) => void
   readonly onMarkAllRead: () => void
   readonly onEdit: () => void
@@ -315,26 +304,27 @@ type NetworkRowProps = {
   readonly children: ReactNode
 }
 
-function NetworkRow({ network, server, shut, unread, onFold, onMarkAllRead, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
+function NetworkRow({ section, shut, onFold, onMarkAllRead, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
   const session = useSession()
-  const { stopped, toggle } = useNetworkSwitch(network)
-  const often: Action[] = [
-    ...(server === undefined ? [] : [{ label: "Open server messages", icon: SquareTerminal, run: () => onPick(server.id) }]),
-    shut ? { label: "Expand channels", icon: ChevronsUpDown, run: () => onFold(false) } : { label: "Collapse channels", icon: ChevronsDownUp, run: () => onFold(true) },
-    ...(unread ? [{ label: "Mark all as read", icon: CheckCheck, run: onMarkAllRead }] : []),
-    network.muted
-      ? { label: `Unmute ${network.name}`, icon: Bell, run: () => session.mute({ network: network.id }, false) }
-      : { label: `Mute ${network.name}`, icon: BellOff, run: () => session.mute({ network: network.id }, true) },
-  ]
-  const actions: Actions = [
-    often,
-    [...(moves.up === null ? [] : [{ label: "Move up", icon: ArrowUp, run: moves.up }]), ...(moves.down === null ? [] : [{ label: "Move down", icon: ArrowDown, run: moves.down }])],
-    [
-      { label: "Edit network", icon: Pencil, opensDialog: true, run: onEdit },
-      { label: stopped ? "Connect" : "Disconnect", icon: stopped ? Plug : Unplug, run: toggle },
-    ],
-    [{ label: "Remove network", icon: Trash2, destructive: true, opensDialog: true, run: onRemove }],
-  ]
+  const { network, server } = section
+  const { toggle } = useNetworkSwitch(network)
+  const run: Record<NetworkCommand, () => void> = {
+    server: () => { if (server) onPick(server.id) },
+    expand: () => onFold(false),
+    collapse: () => onFold(true),
+    read: onMarkAllRead,
+    mute: () => session.mute({ network: network.id }, true),
+    unmute: () => session.mute({ network: network.id }, false),
+    up: () => moves.up?.(),
+    down: () => moves.down?.(),
+    edit: onEdit,
+    connect: toggle,
+    disconnect: toggle,
+    remove: onRemove,
+  }
+  const actions: Actions = networkMenu(section, shut).map((group) =>
+    group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: run[command] })),
+  )
   return (
     <ActionMenu actions={actions} holdOpens={false}>
       <div className="network-row" {...grip}>

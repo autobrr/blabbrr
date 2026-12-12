@@ -149,11 +149,34 @@ impl Window {
             }
             Section::Networks => {
                 for n in &self.chat.networks {
-                    body = body.child(nav(
-                        &format!("edit-{}", n.id),
-                        &n.name,
-                        Screen::Network(n.id),
-                    ))
+                    let id = n.id;
+                    let stopped = n.controls.stopped;
+                    body = body.child(
+                        stack()
+                            .key(format!("settings-network-{id}"))
+                            .border(1., edge())
+                            .radius(8.)
+                            .padding(12.)
+                            .child(heading(&n.name))
+                            .child(hint(&n.controls.status))
+                            .child(
+                                group()
+                                    .flex_wrap()
+                                    .child(nav(&format!("edit-{id}"), "Edit", Screen::Network(id)))
+                                    .child(
+                                        action(&format!("power-{id}"), &n.controls.power)
+                                            .disabled(self.form.busy.is_some())
+                                            .on_press(move |s: &mut Window| {
+                                                s.fetch(Call::Connect(id, stopped), Self::store)
+                                            }),
+                                    )
+                                    .child(nav(
+                                        &format!("remove-{id}"),
+                                        "Remove",
+                                        Screen::Remove(id),
+                                    )),
+                            ),
+                    )
                 }
                 body = body.child(nav("add", "Add a network", Screen::Add))
             }
