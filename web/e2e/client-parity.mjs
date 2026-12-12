@@ -75,7 +75,49 @@ try {
     await page.waitForSelector(`html[data-text="${size}"]`)
     await measure(1280, size)
   }
-  console.log(JSON.stringify({ layouts, dialogs }))
+  const settings = await openSettings(page, "interface")
+  await settings.locator('button[data-size="default"]').click()
+  await page.keyboard.press("Escape")
+  await settings.waitFor({ state: "hidden" })
+  const help = page.locator(".room:has-text('#help')")
+  await help.click()
+  await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
+  const toggle = async (name) => {
+    await help.click({ button: "right" })
+    await page.getByRole("menuitem", { name, exact: true }).click()
+  }
+  await toggle("Show link previews")
+  const previews = []
+  for (const [look, link] of [["wide", "https://example.com/blabbrr"], ["picture", "https://example.org/harbor.png"], ["words", "https://example.net/notes"]]) {
+    const box = page.locator(".composer textarea")
+    await box.fill(link)
+    await box.press("Enter")
+    const card = page.locator(`.link-preview[data-look="${look}"] .link-preview-card[href="${link}"]`).last()
+    await card.waitFor()
+    previews.push(await card.evaluate(async (node) => {
+      const picture = node.querySelector("img")
+      if (picture) await picture.decode()
+      const { width, height } = node.getBoundingClientRect()
+      const image = picture?.getBoundingClientRect()
+      return { link: node.href, look: node.parentElement.dataset.look, width, height, image: image && [image.width, image.height], title: node.querySelector(".link-preview-title")?.textContent }
+    }))
+    if (look === "wide") {
+      for (const [action, notice] of [
+        ["Never preview example.com", "Links to example.com stay plain now"],
+        ["Hide link previews in #help", "Link previews are off in #help"],
+      ]) {
+        await card.hover()
+        await page.getByRole("button", { name: "Options for the preview of example.com" }).last().click()
+        await page.getByRole("menuitem", { name: action, exact: true }).click()
+        await card.waitFor({ state: "hidden" })
+        await page.locator("[data-sonner-toast]", { hasText: notice }).getByRole("button", { name: "Undo" }).click()
+        await card.waitFor()
+      }
+    }
+  }
+  await toggle("Hide link previews")
+  await page.locator(".link-preview").first().waitFor({ state: "hidden" })
+  console.log(JSON.stringify({ layouts, dialogs, previews }))
 } finally {
   await browser.close()
 }

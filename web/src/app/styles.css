@@ -3316,7 +3316,7 @@
   .link-preview {
     position: relative;
     inline-size: fit-content;
-    max-inline-size: min(100%, 26rem);
+    max-inline-size: min(100%, var(--preview-max));
     margin-block: 0.3rem 0.15rem;
     animation: preview-in 180ms ease-out;
   }

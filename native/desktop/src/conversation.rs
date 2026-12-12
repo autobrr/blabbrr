@@ -173,7 +173,7 @@ impl Window {
             let _ = tx.open_url(url);
         });
         content = content.child(text);
-        if let Some(card) = self.card(m, item) {
+        if let Some(card) = self.card(m, item, size) {
             content = content.child(card)
         }
 
@@ -232,6 +232,9 @@ impl Window {
     }
     pub fn composer_tools(&self) -> El {
         let mut body = col();
+        if let Some(bar) = self.preview_notice() {
+            body = body.child(bar)
+        }
         if !self.chat.notice.is_empty() {
             body =
                 body.child(group().child(hint(&self.chat.notice).grow(1.)).child(

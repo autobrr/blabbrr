@@ -1,7 +1,7 @@
 import {
   actions,
   behind,
-  choiceFor,
+  previewOptions,
   completeNick,
   type Completion,
   completionNames,
@@ -333,7 +333,7 @@ type QueryInput =
   | { kind: "order"; id: number; over: number }
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
-  | { kind: "hidePreviews"; id: number }
+  | { kind: "previewOptions"; id: number; site: string }
   | { kind: "roomMute"; id: number }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; nick: string; reach: Reach }
@@ -363,9 +363,9 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room?.network)
     return room && network ? roomMute(room, network) : null
   }
-  if (request.kind === "hidePreviews") {
+  if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)
-    return chat ? choiceFor(preferences, chat, false) ?? "" : ""
+    return chat ? previewOptions(preferences, chat, request.site) : null
   }
   const room = buffers.find((b) => b.id === active)
   if (request.kind === "jump") {

@@ -191,6 +191,20 @@ pub struct RoomMute {
     pub muted: bool,
 }
 
+#[derive(Deserialize)]
+pub struct PreviewOptions {
+    pub site: PreviewAction,
+    pub room: PreviewAction,
+}
+
+#[derive(Deserialize)]
+pub struct PreviewAction {
+    pub label: String,
+    pub notice: String,
+    pub choice: Option<String>,
+    pub before: Option<String>,
+}
+
 impl Chat {
     pub fn room_mute(&self, room: u64) -> Option<RoomMute> {
         self.query(json!({"kind":"roomMute","id":room}))
@@ -198,8 +212,8 @@ impl Chat {
     pub fn preview_site(&self, site: &str, hide: bool) -> Call {
         Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))
     }
-    pub fn hide_previews(&self, room: u64) -> Call {
-        Call::Previews(room, self.query(json!({"kind":"hidePreviews","id":room})))
+    pub fn preview_options(&self, room: u64, site: &str) -> Option<PreviewOptions> {
+        self.query(json!({"kind":"previewOptions","id":room,"site":site}))
     }
 }
 

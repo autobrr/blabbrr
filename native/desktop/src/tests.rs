@@ -4,10 +4,15 @@ use std::time::{Duration, Instant};
 
 #[track_caller]
 fn wait_for(rt: &mut Runtime<Window>, condition: impl Fn(&Window) -> bool) {
+    wait_until(rt, |rt| condition(&rt.state))
+}
+
+#[track_caller]
+fn wait_until(rt: &mut Runtime<Window>, condition: impl Fn(&Runtime<Window>) -> bool) {
     let until = Instant::now() + Duration::from_secs(12);
     loop {
         rt.frame(1.0 / 60.0);
-        if condition(&rt.state) {
+        if condition(rt) {
             return;
         }
         assert!(
@@ -261,7 +266,7 @@ fn compare_layout(rt: &mut Runtime<Window>) -> Value {
             "{width}px: message starts at {x} in Rune and {start} on web. Check the timeline container breakpoint and columns"
         );
     }
-    browser["dialogs"].clone()
+    browser
 }
 
 fn compare_dialog(rt: &Runtime<Window>, dialogs: &Value, name: &str) {
@@ -283,7 +288,8 @@ fn compare_dialog(rt: &Runtime<Window>, dialogs: &Value, name: &str) {
 }
 
 fn inspect_client(rt: &mut Runtime<Window>) {
-    let dialogs = compare_layout(rt);
+    let web = compare_layout(rt);
+    let dialogs = &web["dialogs"];
     rt.state.settings["size"] = Value::Null;
     rt.state.version += 1;
     rt.set_viewport((720., 760.), 1.);
@@ -328,7 +334,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Jump);
-    compare_dialog(rt, &dialogs, "palette");
+    compare_dialog(rt, dialogs, "palette");
     click(rt, "filter");
     rt.key(Key::Text("tracker".into()).into());
     rt.frame(0.016);
@@ -337,7 +343,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.frame(0.016);
     settled(rt);
     assert_eq!(rt.state.screen, Screen::Add);
-    compare_dialog(rt, &dialogs, "setup");
+    compare_dialog(rt, dialogs, "setup");
     assert!(rt.find("preset-1").is_none());
     click(rt, "reveal");
     assert!(rt.find("preset-1").is_some());
@@ -375,7 +381,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Command('f').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Search);
-    compare_dialog(rt, &dialogs, "search");
+    compare_dialog(rt, dialogs, "search");
     assert_eq!(
         rt.state
             .chat
@@ -466,8 +472,9 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         "unmute the network from its room"
     );
     wait_for(rt, |s| !s.chat.channel().unwrap().muted);
+    previews(rt, &web["previews"]);
     click(rt, "settings");
-    compare_dialog(rt, &dialogs, "settings");
+    compare_dialog(rt, dialogs, "settings");
     click(rt, "section-Interface");
     click(rt, "themes");
     click(rt, "light");
@@ -578,4 +585,106 @@ fn reorder_networks(rt: &mut Runtime<Window>) {
     rt.update(move |s, _| s.fetch(Call::Remove(second), Window::finish));
     settled(rt);
     wait_for(rt, |s| s.chat.networks.len() == 1);
+}
+
+fn previews(rt: &mut Runtime<Window>, cards: &Value) {
+    let demo = items(cards);
+    assert_eq!(demo.len(), 3);
+    assert!(!rt.state.chat.channel().unwrap().previews_shown);
+    click(rt, "settings");
+    click(rt, "section-Chat");
+    click(rt, "linkPreviews-true");
+    settled(rt);
+    click(rt, "close");
+    wait_for(rt, |s| s.chat.channel().unwrap().previews_shown);
+    for web in demo {
+        let link = web["link"].as_str().unwrap();
+        click(rt, "composer");
+        rt.key(Key::Text(link.into()).into());
+        rt.key(Key::Enter.into());
+        wait_for(rt, |s| {
+            s.chat.pending.is_empty() && s.chat.lines.iter().any(|m| m.text == link)
+        });
+        let id = rt
+            .state
+            .chat
+            .lines
+            .iter()
+            .rev()
+            .find(|m| m.text == link)
+            .unwrap()
+            .id;
+        let key = format!("card-{id}");
+        let image = format!("card-image-{id}");
+        let title = format!("card-title-{id}");
+        wait_until(rt, |rt| {
+            rt.find(&key).is_some() && (web["image"].is_null() || rt.find(&image).is_some())
+        });
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} for {link}"))
+        };
+        let rect = find(&key).rect;
+        let width = web["width"].as_f64().unwrap() as f32;
+        let height = web["height"].as_f64().unwrap() as f32;
+        assert!(
+            (rect[3] - height).abs() <= 1.1,
+            "{link} is {} high, web {height}",
+            rect[3]
+        );
+        if web["look"] != "words" {
+            assert!(
+                (rect[2] - width).abs() <= 1.1,
+                "{link} is {} wide, web {width}",
+                rect[2]
+            );
+        }
+        if let Some(text) = web["title"].as_str() {
+            assert_eq!(find(&title).text.as_deref(), Some(text));
+        }
+        if let Some(expected) = web["image"].as_array() {
+            let picture = find(&image).rect;
+            for (got, want) in picture[2..].iter().zip(expected) {
+                assert!(
+                    (got - want.as_f64().unwrap() as f32).abs() <= 1.1,
+                    "{link}: Rune image {picture:?}, web {expected:?}"
+                );
+            }
+            if web["look"] == "picture" {
+                assert_eq!(picture, rect);
+            }
+            if web["look"] == "wide" {
+                assert!(find(&title).rect[1] >= picture[1] + picture[3]);
+            }
+        }
+        if web["look"] == "wide" {
+            for action in ["hide-site", "hide-here"] {
+                let menu = format!("card-menu-{id}");
+                let (x, y) = rt.find(&menu).expect("preview menu");
+                rt.pointer_move(x, y);
+                rt.frame(0.016);
+                click(rt, &menu);
+                click(rt, action);
+                wait_until(rt, |rt| rt.find(&key).is_none());
+                click(rt, "undo-preview");
+                wait_until(rt, |rt| rt.find(&image).is_some());
+            }
+        }
+    }
+    click(rt, "settings");
+    click(rt, "section-Chat");
+    click(rt, "linkPreviews-false");
+    settled(rt);
+    click(rt, "close");
+    wait_for(rt, |s| !s.chat.channel().unwrap().previews_shown);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("card-")))
+    );
 }

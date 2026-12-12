@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query"
 import { EyeOff, Globe } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties } from "react"
 
-import type { BufferId, LinkPreview as Preview, PreviewChoice } from "@/protocol"
+import type { BufferId, LinkPreview as Preview } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { hiddenSite, choiceFor, previewsShown, shapeOf, withoutSite, withSite } from "@/core/presentation"
+import { hiddenSite, previewOptions, previewsShown, shapeOf, withoutSite, withSite } from "@/core/presentation"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
@@ -68,6 +68,9 @@ function Fetched({ buffer, link }: Props) {
 function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview: Preview }) {
   const session = useSession()
   const [broken, setBroken] = useState(false)
+  const chat = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer))
+  const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
+  if (!chat) return null
   const shape = shapeOf(preview)
   const look = broken ? "words" : shape.look
   const picture =
@@ -84,32 +87,22 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
         onError={() => setBroken(true)}
       />
     )
-  if (look === "picture" && broken) {
-    return null
-  }
-
+  const { site, room } = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
     session.changePreferences({ neverPreview: withSite(before, preview.site) })
-    toast(`Links to ${preview.site} stay plain now`, {
+    toast(site.notice, {
       action: { label: "Undo", onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
     })
   }
   const hideHere = () => {
-    const state = session.getState()
-    const chat = state.buffers.find((entry) => entry.id === buffer)
-    if (chat === undefined) {
-      return
-    }
-    const before: PreviewChoice = chat.previews
-    session.choosePreviews(buffer, choiceFor(state.preferences, chat, false))
-    toast(`Link previews are off in ${chat.name}`, { action: { label: "Undo", onClick: () => session.choosePreviews(buffer, before) } })
+    session.choosePreviews(buffer, room.choice)
+    toast(room.notice, { action: { label: "Undo", onClick: () => session.choosePreviews(buffer, room.before) } })
   }
-  const chatName = session.getState().buffers.find((entry) => entry.id === buffer)?.name ?? "this chat"
   const actions: Actions = [
     [
-      { label: `Never preview ${preview.site}`, icon: Globe, run: hideSite },
-      { label: `Hide link previews in ${chatName}`, icon: EyeOff, run: hideHere },
+      { label: site.label, icon: Globe, run: hideSite },
+      { label: room.label, icon: EyeOff, run: hideHere },
     ],
   ]
   const size = { "--preview-width": `${shape.width}px`, "--preview-height": `${shape.height}px` } as CSSProperties

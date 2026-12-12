@@ -394,23 +394,35 @@ impl Window {
                     .child(hint(string(&f.data["description"])))
                     .child(hint(f.get("url")).selectable(true))
                     .child(link("open-url", "Open in browser", f.get("url")));
-                if let Some(site) = f.data["site"].as_str() {
+                if let Some(site) = f.data["site"].as_str()
+                    && let Some(options) = self.chat.preview_options(room, site)
+                {
                     let host = site.to_owned();
-                    body = body.child(
-                        action("hide-site", &format!("Never preview {site}")).on_press(
-                            move |s: &mut Window| {
-                                s.fetch(s.chat.preview_site(&host, true), Self::finish)
+                    body = body
+                        .child(action("hide-site", &options.site.label).on_press(
+                            move |s: &mut Window, tx: &mut Tx| {
+                                let change = s.chat.preview_site(&host, true);
+                                s.change_preview(
+                                    change,
+                                    options.site.notice.clone(),
+                                    media::Undo::Site(host.clone()),
+                                    tx,
+                                )
                             },
-                        ),
-                    );
-                    if let Some(c) = self.chat.channels.iter().find(|c| c.id == room) {
-                        body = body.child(
-                            action("hide-here", &format!("Hide link previews in {}", c.name))
-                                .on_press(move |s: &mut Window| {
-                                    s.fetch(s.chat.hide_previews(room), Self::finish)
-                                }),
-                        );
-                    }
+                        ))
+                        .child(action("hide-here", &options.room.label).on_press(
+                            move |s: &mut Window, tx: &mut Tx| {
+                                let change = Call::Previews(
+                                    room,
+                                    options.room.choice.clone().unwrap_or_default(),
+                                );
+                                let undo = media::Undo::Room(
+                                    room,
+                                    options.room.before.clone().unwrap_or_default(),
+                                );
+                                s.change_preview(change, options.room.notice.clone(), undo, tx)
+                            },
+                        ));
                 }
                 body
             }

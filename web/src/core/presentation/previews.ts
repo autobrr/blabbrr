@@ -71,3 +71,15 @@ export function previewException(buffer: Buffer) {
 export function hiddenSite(preferences: Preferences, preview: LinkPreview) {
   return preferences.neverPreview.includes(preview.site)
 }
+
+export function previewOptions(preferences: Wanted, chat: Chat, site: string) {
+  return {
+    site: { label: `Never preview ${site}`, notice: `Links to ${site} stay plain now` },
+    room: {
+      label: `Hide link previews in ${chat.name}`,
+      notice: `Link previews are off in ${chat.name}`,
+      choice: choiceFor(preferences, chat, false),
+      before: chat.previews,
+    },
+  }
+}
