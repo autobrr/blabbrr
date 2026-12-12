@@ -30,6 +30,7 @@ mod networks;
 mod notices;
 mod palette;
 mod pending;
+mod picker;
 mod rooms;
 mod search;
 mod settings;
@@ -41,6 +42,7 @@ use blabbrr_core::{
     layout::{self, Placement},
 };
 use drawer::*;
+use picker::PickerKey;
 use serde_json::{Value, json};
 use theme::*;
 

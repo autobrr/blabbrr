@@ -25,26 +25,27 @@ impl Window {
         }
     }
 
-    fn tracker_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if !matches!(ev.key, Key::Up | Key::Down | Key::Enter) {
-            return false;
-        }
+    fn tracker_key(&mut self, key: PickerKey, tx: &mut Tx) {
         let Some(current) = self.form.tracker else {
-            self.form.tracker = Some(0);
-            return true;
+            if key.opens_list() {
+                self.form.tracker = Some(0);
+            }
+            return;
         };
         let choices = self.tracker_picker().choices;
-        let n = choices.len();
-        if n > 0 {
-            if ev.key == Key::Enter {
-                self.select_tracker(choices[current % n], tx);
-            } else {
-                let next = (current + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
-                self.form.tracker = Some(next);
-                tx.scroll_into_view(format!("preset-{}", next + 1));
+        match key {
+            PickerKey::Enter => {
+                if let Some(&index) = choices.get(current) {
+                    self.select_tracker(index, tx);
+                }
+            }
+            PickerKey::Move(step) => {
+                if let Some(next) = step.target(current, choices.len()) {
+                    self.form.tracker = Some(next);
+                    tx.scroll_into_view_in("presets", format!("preset-{}", next + 1));
+                }
             }
         }
-        true
     }
 
     pub fn tracker_drawer(&self, drawer: El, width: f32, w: f32, small: bool) -> El {
@@ -156,8 +157,7 @@ impl Window {
             )
             .child(
                 self.form
-                    .filter(&picker.label, Self::tracker_key)
-                    .role("combobox")
+                    .picker_filter(&picker.label, Self::tracker_key)
                     .expanded(open)
                     .description(&picker.hint)
                     .placeholder(&picker.placeholder, dim())

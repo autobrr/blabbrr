@@ -34,6 +34,9 @@ const problems = [
 const desktop = resolve("../native/desktop/src")
 for (const file of globSync("**/*.rs", { cwd: desktop })) {
   const code = readFileSync(resolve(desktop, file), "utf8")
+  if (file !== "picker.rs" && file !== "composer.rs" && /\.role\s*\(\s*"combobox"/.test(code)) {
+    problems.push(file + " must use Form::picker_filter for the same keyboard navigation as web command lists")
+  }
   if (file !== "confirmation.rs" && /\.role\s*\(\s*"alertdialog"/.test(code)) {
     problems.push(file + " must use Window::alert_dialog to keep the actions and focused field visible in short windows")
   }

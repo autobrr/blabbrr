@@ -51,29 +51,29 @@ impl Window {
             }
         }
     }
-    fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
-        if !matches!(ev.key, Key::Enter | Key::Down | Key::Up) {
-            return false;
-        }
+    fn palette_key(&mut self, key: PickerKey, tx: &mut Tx, width: f32) {
         let palette = self.jump_list(width);
-        let choices: Vec<_> = palette.choices().collect();
-        let n = choices.len();
-        if n == 0 {
-            return false;
-        }
         let current = palette.selected(&self.form.jump_choice);
-        if ev.key == Key::Enter {
-            self.pick(choices[current], tx);
-        } else {
-            let next = (current + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
-            self.select_choice(&choices[next].key, choices[next].room);
-            if next == 0 {
-                tx.scroll_to_instant("drawer", 0., 0.);
-            } else {
-                tx.scroll_into_view(choices[next].key.clone());
+        let mut choices = palette.choices();
+        match key {
+            PickerKey::Enter => {
+                if let Some(choice) = choices.nth(current) {
+                    self.pick(choice, tx);
+                }
+            }
+            PickerKey::Move(step) => {
+                if let Some(index) = step.grouped(current, &palette)
+                    && let Some(choice) = choices.nth(index)
+                {
+                    self.select_choice(&choice.key, choice.room);
+                    if index == 0 {
+                        tx.scroll_to_instant("drawer", 0., 0.);
+                    } else {
+                        tx.scroll_into_view_in("drawer", choice.key.clone());
+                    }
+                }
             }
         }
-        true
     }
     pub fn first_choice(&mut self, palette: Palette) {
         self.form.jump_choice.clear();
@@ -103,14 +103,13 @@ impl Window {
             .child(rune::icon(&chrome::FIND, rem).color(dim()))
             .child(
                 self.form
-                    .filter(layout::JUMP_TITLE, move |s, ev, tx| {
+                    .picker_filter(layout::JUMP_TITLE, move |s, ev, tx| {
                         s.palette_key(ev, tx, width)
                     })
                     .on_input_change(move |s: &mut Window, tx: &mut Tx| {
                         s.first_choice(s.jump_list(width));
                         tx.scroll_to_instant("drawer", 0., 0.);
                     })
-                    .role("combobox")
                     .placeholder(layout::JUMP_PLACEHOLDER, dim())
                     .description(layout::JUMP_PLACEHOLDER)
                     .font(TextStyle::new(input, 400.).lh(1.25 * rem))

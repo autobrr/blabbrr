@@ -592,6 +592,32 @@ async function searchEdits(url) {
   }
 }
 
+async function pickerKeys(page) {
+  const input = page.locator("[cmdk-input]")
+  await input.focus()
+  const options = page.locator("[cmdk-item]")
+  await options.first().waitFor()
+  const count = await options.count()
+  assert.ok(count > 2)
+  const steps = []
+  for (const key of ["End", "ArrowDown", "ArrowUp", "Home", "ArrowDown", "Alt+ArrowDown", "Alt+ArrowUp", "Meta+ArrowDown", "Meta+ArrowUp", "Control+n", "Control+j", "Control+p", "Home"]) {
+    await page.keyboard.press(key)
+    const index = await options.evaluateAll((rows) => rows.findIndex((row) => row.getAttribute("aria-selected") === "true"))
+    assert.ok(index >= 0, key)
+    if (key === "End") assert.equal(index, count - 1)
+    if (key === "Home") assert.equal(index, 0)
+    assert.ok(await input.evaluate((field) => field === document.activeElement))
+    const visible = await options.nth(index).evaluate((row) => {
+      const list = row.closest("[cmdk-list]").getBoundingClientRect()
+      const rect = row.getBoundingClientRect()
+      return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+    })
+    assert.ok(visible, "Keep the selection visible after " + key)
+    steps.push({ key, index })
+  }
+  return steps
+}
+
 async function dialogKeys(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -607,6 +633,7 @@ async function dialogKeys(url) {
     const panel = page.locator('[data-panel="appearance"]')
     await page.getByRole("button", { name: "Change the theme" }).click()
     await panel.getByRole("combobox").waitFor()
+    const themes = await pickerKeys(page)
     const modes = []
     for (const label of ["Light", "Dark"]) {
       const choice = panel.getByRole("radio", { name: label, exact: true })
@@ -617,7 +644,18 @@ async function dialogKeys(url) {
     }
     await page.keyboard.press("Escape")
     await panel.waitFor({ state: "hidden" })
-    return { modes }
+    await page.keyboard.press("Control+k")
+    const jump = await pickerKeys(page)
+    await page.keyboard.press("Escape")
+    await page.getByRole("button", { name: "Add a network", exact: true }).click()
+    const field = page.getByPlaceholder("Find your tracker")
+    for (const key of ["End", "Home", "Control+n"]) {
+      await field.press(key)
+      assert.equal(await page.locator("[cmdk-item]").count(), 0)
+    }
+    await field.press("Meta+ArrowDown")
+    const trackers = await pickerKeys(page)
+    return { modes, themes, jump, trackers }
   } finally {
     await browser.close()
   }
@@ -974,7 +1012,11 @@ const server = createServer((req, res) => {
     case "/api/buffers/3/read": return res.end(JSON.stringify({ buffer: 3, readUpTo: head, unread: 0, mentions: 0 }))
     case "/api/search": return res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: [], empty: true }))
     case "/api/presets": return res.end(JSON.stringify({
-      source: "fixture", presets: [], custom: { id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true, fields: [], announce: [] },
+      source: "fixture",
+      presets: Array.from({ length: 20 }, (_, i) => ({
+        id: "fixture-" + i, name: "Fixture " + i, network: "Network " + i, address: "irc.example.test", tls: true, fields: [], announce: [],
+      })),
+      custom: { id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true, fields: [], announce: [] },
     }))
     case "/api/mention-words": return res.end('{"words":[]}')
     default: res.writeHead(404); res.end("{}")
@@ -1375,7 +1417,8 @@ try {
   may = []
   roster = undefined
   await run("search_edits", searchEdits, [channel])
-  await run("dialog_keys", dialogKeys, [channel])
+  const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
+  await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])

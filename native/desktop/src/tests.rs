@@ -5326,8 +5326,70 @@ fn editing_topic() {
     assert_eq!(json!([before, expanded(&rt)]), web["expanded"]);
 }
 
+fn picker_event(chord: &str) -> KeyEvent {
+    let (modifier, key) = chord.split_once('+').unwrap_or(("", chord));
+    let mods = rune::Mods {
+        ctrl: modifier == "Control",
+        logo: modifier == "Meta",
+        alt: modifier == "Alt",
+        cmd: modifier
+            == if cfg!(target_os = "macos") {
+                "Meta"
+            } else {
+                "Control"
+            },
+        ..Default::default()
+    };
+    let key = match key {
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "ArrowDown" => Key::Down,
+        "ArrowUp" => Key::Up,
+        "n" | "j" | "p" if mods.cmd => Key::Command(key.chars().next().unwrap()),
+        "n" | "j" | "p" => Key::Text(key.to_owned()),
+        _ => panic!("Unknown picker key {chord}"),
+    };
+    KeyEvent { key, mods }
+}
+
+fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
+    assert!(!items(steps).is_empty());
+    for step in items(steps) {
+        let chord = string(&step["key"]);
+        rt.key(picker_event(chord));
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(rt, "filter");
+        let elements = rt.elements();
+        let list = elements
+            .iter()
+            .find(|e| !e.exiting && e.role == "listbox")
+            .unwrap();
+        let options = elements
+            .iter()
+            .filter(|e| !e.exiting && e.role == "option" && e.path.starts_with(&list.path));
+        let (index, selected) = options.enumerate().find(|(_, e)| e.item_selected).unwrap();
+        assert_eq!(
+            json!(index),
+            step["index"],
+            "{:?} after {chord}",
+            rt.state.screen
+        );
+        let [_, top, _, height] = list.rect;
+        let [_, y, _, row] = selected.rect;
+        assert!(
+            y >= top - 1. && y + row <= top + height + 1.,
+            "{:?} after {chord}: {:?} outside {:?}",
+            rt.state.screen,
+            selected.rect,
+            list.rect
+        );
+    }
+}
+
 #[test]
-#[ignore = "web/e2e/activity.mjs checks Return outside each filter"]
+#[ignore = "web/e2e/activity.mjs supplies picker navigation and Return outside the filters"]
 fn dialog_keys() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
@@ -5355,6 +5417,7 @@ fn dialog_keys() {
     assert_eq!(rt.state.screen, Screen::None, "Return must close Search");
     click(&mut rt, "appearance");
     let saved = rt.state.settings["theme"].clone();
+    compare_picker_keys(&mut rt, &web["themes"]);
     assert_eq!(items(&web["modes"]).len(), 2);
     for (key, label) in ["light", "dark"].into_iter().zip(items(&web["modes"])) {
         activate(&mut rt, key);
@@ -5374,6 +5437,21 @@ fn dialog_keys() {
     rt.key(Key::Escape.into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::None);
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    compare_picker_keys(&mut rt, &web["jump"]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    click(&mut rt, "add-network");
+    settled(&mut rt);
+    for key in [Key::End.into(), Key::Home.into(), picker_event("Control+n")] {
+        rt.key(key);
+        rt.frame(0.016);
+        assert!(rt.find("presets").is_none());
+    }
+    rt.key(picker_event("Meta+ArrowDown"));
+    rt.frame(0.016);
+    compare_picker_keys(&mut rt, &web["trackers"]);
 }
 
 #[test]

@@ -59,26 +59,27 @@ impl Window {
         self.show(Screen::None, tx);
     }
 
-    fn appearance_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    fn appearance_key(&mut self, key: PickerKey, tx: &mut Tx) {
         let picker = &mut self.form.picker;
         let Some(id) = picker.highlighted else {
-            return false;
+            return;
         };
-        match ev.key {
-            Key::Enter => self.choose_theme(id, tx),
-            Key::Down | Key::Up => {
-                let n = picker.matches.len();
-                let Some(i) = picker.matches.iter().position(|t| t["id"] == id) else {
-                    return false;
+        match key {
+            PickerKey::Enter => self.choose_theme(id, tx),
+            PickerKey::Move(step) => {
+                let Some(next) = picker
+                    .matches
+                    .iter()
+                    .position(|t| t["id"] == id)
+                    .and_then(|i| step.target(i, picker.matches.len()))
+                else {
+                    return;
                 };
-                let next = (i + if ev.key == Key::Up { n - 1 } else { 1 }) % n;
                 let id = string(&picker.matches[next]["id"]);
                 picker.highlight(Some(id), tx);
-                tx.scroll_into_view(format!("theme-{id}"));
+                tx.scroll_into_view_in("drawer", format!("theme-{id}"));
             }
-            _ => return false,
         }
-        true
     }
 
     pub fn appearance_panel(&self, panel: &Appearance, width: f32, height: f32) -> El {
@@ -144,9 +145,8 @@ impl Window {
             .child(rune::icon(&chrome::FIND, rem).color(dim()))
             .child(
                 self.form
-                    .filter(layout::THEME_SEARCH, Self::appearance_key)
+                    .picker_filter(layout::THEME_SEARCH, Self::appearance_key)
                     .on_input_change(Self::filter_themes)
-                    .role("combobox")
                     .font(
                         TextStyle::new(if width < 768. { rem } else { 0.875 * rem }, 400.)
                             .lh(1.25 * rem),
