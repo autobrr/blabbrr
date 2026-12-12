@@ -7,8 +7,8 @@ mod presentation;
 pub use presentation::{
     Badge, ChannelPanel, Choice, CommandItem, Control, Destination, Edit, MemberContent, MemberRow,
     ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
-    NetworkCommand, NetworkSection, PaletteGlyph, People, RoomCommand, RoomMute, Sidebar,
-    SojuPicker,
+    NetworkCommand, NetworkSection, PaletteGlyph, People, RoomCommand, RoomMute, SearchAction,
+    SearchBody, SearchIcon, SearchPanel, Sidebar, SojuPicker,
 };
 mod transport;
 

@@ -420,14 +420,81 @@ impl Chat {
 
 #[derive(Default, Deserialize)]
 pub struct Search {
-    pub places: Vec<String>,
     #[serde(rename = "where")]
     pub place: String,
     pub asked: String,
     pub inside: Option<u64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPanel {
+    #[serde(rename = "where")]
+    pub place: String,
+    pub tabs: Vec<SearchTab>,
+    pub placeholder: String,
+    pub chips: Vec<String>,
+    pub show_place: bool,
+    pub body: SearchBody,
+}
+
+#[derive(Deserialize)]
+pub struct SearchTab {
+    pub place: String,
+    pub icon: SearchIcon,
+    pub label: String,
+    pub count: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchIcon {
+    Hash,
+    Search,
+    Globe,
+    At,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SearchAction {
+    Retry { label: String },
+    Expand { label: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SearchBody {
+    Tips {
+        text: String,
+    },
+    Message {
+        text: String,
+        action: Option<SearchAction>,
+    },
+    Hits {
+        button: Option<String>,
+    },
+}
+
 impl Chat {
+    pub fn search_panel(
+        &self,
+        text: &str,
+        place: &str,
+        data: &Value,
+        failed: bool,
+        loading_more: bool,
+    ) -> Option<SearchPanel> {
+        self.query(json!({
+            "kind": "searchPanel", "text": text, "place": place,
+            "status": {
+                "count": data["hits"].as_array().map(Vec::len),
+                "query": data["query"], "empty": data["empty"] == true,
+                "more": data["next"].is_number(), "loadingMore": loading_more, "failed": failed,
+            },
+        }))
+    }
     pub fn search_plan(&self, text: &str, place: &str, step: i8) -> Search {
         self.query(json!({"kind":"search","text":text,"place":place,"move":step}))
     }

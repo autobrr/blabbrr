@@ -19,6 +19,7 @@ mod moderation;
 mod networks;
 mod palette;
 mod rooms;
+mod search;
 mod settings;
 mod theme;
 mod topic;

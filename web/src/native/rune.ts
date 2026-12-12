@@ -7,7 +7,10 @@ import {
   completionNames,
   controlsFor,
   type Docking,
-  filters,
+  placeName,
+  mentionCount,
+  searchPanel,
+  type SearchStatus,
   hiddenSite,
   highlight,
   initialOf,
@@ -56,6 +59,8 @@ import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
 import { sidebar } from "./sidebar"
 
+declare function dayLabel(at: number, now: number): string
+declare function clockTime(at: number): string
 declare function commandScore(value: string, query: string): number
 declare function canParseUrl(url: string): boolean
 let roster: { room: number; list: MemberList } | undefined
@@ -168,10 +173,18 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       search: async (text, scope, before) => {
         const result = await api.search(text, scope, before)
         const { terms, words } = result.query
+        const { buffers, networks } = session.getState()
+        const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
+        const now = Date.now()
         return {
           ...result,
-          chips: filters(result.query, "everywhere"),
-          hits: result.hits.map((hit) => ({ ...hit, dayLabel: relativeDay(hit.ts, Date.now()), segments: highlight(hit.text, terms, words) })),
+          hits: result.hits.map((hit) => ({
+            ...hit,
+            dayLabel: relativeDay(hit.ts, now) ?? dayLabel(hit.ts, now),
+            time: clockTime(hit.ts),
+            place: names.get(hit.buffer) ?? "another channel",
+            segments: highlight(hit.text, terms, words),
+          })),
         }
       },
       linkPreview: async (id, url) => {
@@ -345,6 +358,7 @@ export function drain() {
 type QueryInput =
   | { kind: "networkMenu"; id: number; folded: boolean }
   | { kind: "order"; id: number; over: number }
+  | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
@@ -377,6 +391,12 @@ function answer(request: QueryInput) {
     return section ? networkMenu(section, request.folded) : []
   }
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
+  if (request.kind === "searchPanel") {
+    const room = buffers.find((entry) => entry.id === active)
+    const plan = searchPlan(request.text, room?.id ?? null, request.place)
+    const name = room ? placeName(room, networks) : ""
+    return { where: plan.where, ...searchPanel(plan, name, room?.kind === "channel", mentionCount(buffers), request.status) }
+  }
   if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
   if (request.kind === "site") {
     const change = request.hide ? withSite : withoutSite

@@ -30,7 +30,7 @@ impl Screen {
         match self {
             Self::Channels => "Networks and channels",
             Self::Jump => "Jump to",
-            Self::Search => "Search",
+            Self::Search => "Search history",
             Self::Settings => "Settings",
             Self::Themes => "Theme",
             Self::Words => "Mention words",
@@ -90,6 +90,7 @@ pub struct Form {
     pub selected: usize,
     pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
+    pub loading_more: bool,
     pub error: String,
     pub busy: Option<(u64, Callback)>,
 }
@@ -352,7 +353,16 @@ impl Window {
             .label(title.to_owned())
             .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
             .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
-        if matches!(self.screen, Screen::Jump | Screen::Search) {
+        let backdrop = col()
+            .key("backdrop")
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .items_center()
+            .pt(top)
+            .fill(Color::srgb(0).alpha(0.52));
+        if self.screen == Screen::Search {
+            return backdrop.child(self.search_drawer(drawer, w, small));
+        }
+        if self.screen == Screen::Jump {
             drawer = drawer
                 .child(self.search_bar())
                 .child(el().w_full().h(1.).fill(edge()))
@@ -374,7 +384,6 @@ impl Window {
         }
         let body = match self.screen {
             Screen::Jump => self.palette(width),
-            Screen::Search => self.search_view(),
             Screen::Settings | Screen::Themes | Screen::Words | Screen::Password => {
                 self.settings_view(width)
             }
@@ -396,316 +405,11 @@ impl Window {
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
-                .child(body.key("drawer-top").padding(
-                    if matches!(self.screen, Screen::Search | Screen::Jump) {
-                        8.
-                    } else {
-                        16.
-                    },
-                )),
+                .child(
+                    body.key("drawer-top")
+                        .padding(if self.screen == Screen::Jump { 8. } else { 16. }),
+                ),
         );
-        col()
-            .key("backdrop")
-            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-            .items_center()
-            .pt(top)
-            .fill(Color::srgb(0).alpha(0.52))
-            .child(dialog)
-    }
-    pub fn search(&mut self, more: bool) {
-        self.form.deferred = None;
-        if !more {
-            self.form.busy = None;
-            self.form.selected = 0;
-        }
-        let plan = self
-            .chat
-            .search_plan(self.form.get("filter"), self.form.get("place"), 0);
-        let q = plan.asked;
-        let scope = plan.inside;
-        let before = if more {
-            self.form.data["next"].as_u64()
-        } else {
-            self.form.data = Value::Null;
-            None
-        };
-        if !q.is_empty() {
-            self.fetch(Call::Search(q, scope, before), |s, mut v, _| {
-                let mut hits = s.form.data["hits"]
-                    .take()
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                hits.extend_from_slice(items(&v["hits"]));
-                v["hits"] = json!(hits);
-                s.form.data = v;
-            })
-        }
-    }
-    pub fn mentions(&mut self, tx: &mut Tx) {
-        self.show(Screen::Search, tx);
-        self.set_scope("mentions", tx)
-    }
-    fn set_scope(&mut self, place: &str, tx: &mut Tx) {
-        if place != "mentions" {
-            self.settings["searchPlace"] = json!(place);
-            self.persist();
-        }
-        self.form.set("place", place);
-        self.search(false);
-        tx.focus("filter", false);
-    }
-    fn changed(&mut self, tx: &mut Tx) {
-        self.form.selected = 0;
-        tx.scroll_to_instant("drawer", 0., 0.);
-        if self.screen != Screen::Search {
-            return;
-        }
-        self.ticket += 1;
-        self.form.data = Value::Null;
-        self.form.busy = None;
-        let id = self.ticket;
-        self.form.deferred = Some(id);
-        let session = self.session;
-        if let Some(handle) = self.handle.clone() {
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(
-                    layout::SEARCHDELAYMS as u64,
-                ));
-                handle.update(move |s, _| {
-                    if session == s.session && s.form.deferred == Some(id) {
-                        s.search(false)
-                    }
-                });
-            });
-        }
-    }
-    pub fn search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let results = items(&self.form.data["hits"])
-            .iter()
-            .filter_map(|v| Some((v["buffer"].as_u64()?, v["id"].as_u64()?)))
-            .collect::<Vec<_>>();
-        match ev.key {
-            Key::Tab if self.screen == Screen::Search => {
-                let plan = self.chat.search_plan(
-                    "",
-                    self.form.get("place"),
-                    if ev.mods.shift { -1 } else { 1 },
-                );
-                self.set_scope(&plan.place, tx);
-            }
-            Key::Up | Key::Down if !results.is_empty() => {
-                if ev.key == Key::Down
-                    && self.form.selected + 1 == results.len()
-                    && self.form.data["next"].is_number()
-                    && self.form.busy.is_none()
-                {
-                    self.search(true);
-                }
-                self.form.selected = if ev.key == Key::Up {
-                    self.form.selected.saturating_sub(1)
-                } else {
-                    (self.form.selected + 1).min(results.len() - 1)
-                };
-                tx.scroll_into_view(format!("hit-{}", results[self.form.selected].1));
-            }
-            Key::Enter => {
-                if let Some(&(room, id)) = results.get(self.form.selected) {
-                    self.jump(room, id, tx)
-                } else {
-                    self.search(false)
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-    fn search_bar(&self) -> El {
-        let f = &self.form;
-        let input = f
-            .input(
-                "filter",
-                if self.screen == Screen::Search {
-                    "Search history"
-                } else {
-                    "Jump to a channel, or type what to do"
-                },
-                false,
-            )
-            .fill(bg())
-            .border(0., bg())
-            .focus_border(bg())
-            .min_w(0.)
-            .grow(1.)
-            .px(0.)
-            .on_input_change(Window::changed);
-        let mut bar = col()
-            .w_full()
-            .child(
-                group()
-                    .h(if self.screen == Screen::Jump {
-                        2.25 * self.rem()
-                    } else {
-                        layout::HEADER * self.rem()
-                    })
-                    .px(10.)
-                    .child(
-                        chrome::button("search-go", "Search", &chrome::FIND).on_press(
-                            |s: &mut Window| {
-                                if s.screen == Screen::Search {
-                                    s.search(false)
-                                }
-                            },
-                        ),
-                    )
-                    .child(input)
-                    .child(chrome::close()),
-            )
-            .child(el().w_full().h(2.).fill(blue()));
-        if self.screen == Screen::Search {
-            let mut tabs = group().px(12.).h(50.);
-            let plan = self.chat.search_plan("", f.get("place"), 0);
-            for place in plan.places {
-                let (key, name) = match place.as_str() {
-                    "here" => ("scope", self.chat.channel().map_or("Here", |c| &c.name)),
-                    "mentions" => ("mention-scope", "@  Mentions"),
-                    _ => ("everywhere", "Everywhere"),
-                };
-                tabs = tabs.child(
-                    action(key, name)
-                        .fill(if plan.place == place { tint() } else { bg() })
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.set_scope(&place, tx)),
-                );
-            }
-            bar = bar.child(tabs.child(spacer()).child(hint("Tab   switches")));
-            let filters: Vec<_> = items(&f.data["chips"])
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|chip| plan.place != "mentions" || *chip != "mentions you")
-                .collect();
-            if !filters.is_empty() {
-                let mut chips = group().px(12.).pb(8.);
-                for v in filters {
-                    chips = chips.child(
-                        label(v, 13., 450., blue())
-                            .px(9.)
-                            .py(3.)
-                            .radius(10.)
-                            .fill(tint()),
-                    )
-                }
-                bar = bar.child(chips)
-            }
-        }
-        bar
-    }
-    fn search_view(&self) -> El {
-        let f = &self.form;
-        let mut list = col().w_full().gap(2.);
-
-        if f.data.is_object() && items(&f.data["hits"]).is_empty() {
-            list = list.child(hint("No matches"))
-        } else if !f.error.is_empty() {
-            list = list.child(
-                action("retry-search", "Search again").on_press(|s: &mut Window| s.search(false)),
-            );
-        } else if f.get("filter").trim().is_empty() && f.get("place") != "mentions" {
-            for &(example, meaning) in layout::TIPS {
-                list = list.child(
-                    group()
-                        .h(42.)
-                        .px(10.)
-                        .radius(6.)
-                        .hover(hover())
-                        .cursor(Cursor::Pointer)
-                        .key(format!("tip-{example}"))
-                        .role("button")
-                        .label(example)
-                        .child(label(example, 14., 550., foreground()).w(138.))
-                        .child(hint(meaning))
-                        .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            let text = s.form.get("filter").trim_end();
-                            let gap = if text.is_empty() { "" } else { " " };
-                            s.form.set("filter", format!("{text}{gap}{example} "));
-                            s.changed(tx);
-                            tx.focus("filter", false);
-                        }),
-                );
-            }
-        }
-        let mut date = None;
-        for (i, hit) in items(&f.data["hits"]).iter().enumerate() {
-            let day = DateTime::from_timestamp_millis(hit["ts"].as_i64().unwrap_or_default())
-                .map(|d| d.with_timezone(&Local).date_naive());
-            if day != date
-                && let Some(d) = day
-            {
-                date = day;
-                let name = if let Some(label) = hit["dayLabel"].as_str() {
-                    label.to_uppercase()
-                } else {
-                    d.format("%d %b %Y").to_string()
-                };
-                list = list.child(label(name, 11., 650., dim()).px(10.).py(6.))
-            }
-            list = list.child(self.hit(hit).fill(if f.selected == i {
-                mix(bg(), blue(), 0.16)
-            } else {
-                bg()
-            }))
-        }
-        if f.data["next"].is_number() {
-            list =
-                list.child(action("more", "More results").on_press(|s: &mut Window| s.search(true)))
-        }
-        list
-    }
-    pub fn hit(&self, hit: &Value) -> El {
-        let id = hit["id"].as_u64().unwrap_or_default();
-        let room = hit["buffer"].as_u64().unwrap_or_default();
-        let name = self
-            .chat
-            .channels
-            .iter()
-            .find(|c| c.id == room)
-            .map_or("", |c| &c.name);
-        let date = DateTime::from_timestamp_millis(hit["ts"].as_i64().unwrap_or_default())
-            .map(|v| v.with_timezone(&Local).format("%H:%M").to_string())
-            .unwrap_or_default();
-        let nick = string(&hit["nick"]);
-        let mut pos = 0;
-        let mut spans = Vec::new();
-        for segment in items(&hit["segments"]) {
-            let end = pos + string(&segment["text"]).len();
-            if segment["hit"] == true {
-                let mut part = rune::Span::new(pos, end);
-                part.bg = Some(tint());
-                part.weight = Some(700.);
-                spans.push(part);
-            }
-            pos = end;
-        }
-        stack()
-            .gap(4.)
-            .key(format!("hit-{id}"))
-            .role("button")
-            .cursor(Cursor::Pointer)
-            .padding(10.)
-            .radius(8.)
-            .hover(hover())
-            .fill(bg())
-            .child(
-                group()
-                    .child(label(nick, 13., 650., nick_color(nick)))
-                    .child(hint(name))
-                    .child(spacer())
-                    .child(hint(date)),
-            )
-            .child(
-                label(string(&hit["text"]), 15., 400., foreground())
-                    .spans(spans)
-                    .wrap(),
-            )
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx))
+        backdrop.child(dialog)
     }
 }

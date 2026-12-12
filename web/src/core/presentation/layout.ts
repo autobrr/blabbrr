@@ -28,6 +28,7 @@ export const layout = {
   message: 0.9375,
   dragSlackPx: 4,
   followSlackPx: 48,
+  searchTipMin: 15,
   searchDelayMs: 90,
   flashMs: 1800,
   targetOffsetRatio: 0.3,

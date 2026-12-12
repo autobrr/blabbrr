@@ -14,6 +14,69 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureSearch() {
+  await page.keyboard.press("Control+f")
+  const panel = page.locator('[data-panel="search"]')
+  const input = panel.getByRole("searchbox")
+  await panel.locator(".search-tips").waitFor()
+  await panel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
+  const snapshot = () => panel.evaluate((node) => {
+    const boxes = {}
+    for (const key of ["search-head", "search-input", "search-scope", "search-results", "search-keys", "search-filter", "hit-day-label", "hit-meta", "hit-text"]) {
+      const rect = node.querySelector("." + key)?.getBoundingClientRect()
+      if (rect) boxes[key] = [rect.x, rect.y, rect.width, rect.height]
+    }
+    return {
+      boxes,
+      placeholder: node.querySelector("input").placeholder,
+      tabs: Array.from(node.querySelectorAll(".search-place .truncate"), (el) => el.textContent),
+      tips: Array.from(node.querySelectorAll(".search-filter code"), (el) => el.textContent),
+      keys: Array.from(node.querySelectorAll(".search-keys kbd"), (el) => el.textContent),
+      message: node.querySelector(".search-message p, .search-tips p")?.textContent ?? null,
+      button: node.querySelector(".search-message button")?.firstChild.textContent ?? null,
+      showPlace: !!node.querySelector(".hit-place"),
+      more: node.querySelector(".more")?.textContent ?? null,
+    }
+  })
+  const initial = await snapshot()
+  await input.press("Tab")
+  await panel.locator(".hit").first().waitFor()
+  const mentions = await snapshot()
+  await input.press("Tab")
+  await input.fill("zzzznomatchx9876543")
+  const expand = panel.getByRole("button", { name: /Search everywhere/ })
+  await expand.waitFor()
+  const empty = await snapshot()
+  await expand.click()
+  await panel.locator(".search-message p", { hasText: /^Nothing matches\.$/ }).waitFor()
+  const global = await snapshot()
+  await input.fill("docker")
+  await panel.locator(".hit mark").first().waitFor()
+  await panel.locator(".more").waitFor()
+  const hits = await snapshot()
+  await input.press("ArrowDown")
+  assert.equal(await panel.locator(".hit[aria-selected=true]").getAttribute("data-index"), "1")
+  await input.press("Shift+Tab")
+  await panel.locator(".hit").first().waitFor()
+  await panel.locator(".search-scope[data-busy]").waitFor({ state: "hidden" })
+  const local = await snapshot()
+  assert(!local.showPlace && hits.showPlace)
+  const count = await panel.locator(".hit").count()
+  await panel.locator(".more").click()
+  await page.waitForFunction((before) => document.querySelectorAll(".hit").length > before, count)
+  await page.route("**/api/search?*", (route) => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 })
+  await input.fill("hardlinks")
+  await input.press("Enter")
+  await panel.getByRole("alert").waitFor({ timeout: 6_000 })
+  const failure = await snapshot()
+  await panel.getByRole("button", { name: "Search again" }).click()
+  await panel.locator(".hit mark").first().waitFor()
+  await input.press("Tab")
+  await input.press("Escape")
+  await panel.waitFor({ state: "hidden" })
+  return { initial, mentions, empty, global, hits, local, failure }
+}
+
 async function measurePeople(selector) {
   const panel = page.locator(selector)
   await panel.locator(".members-row").first().waitFor()
@@ -51,6 +114,7 @@ try {
   await entries.filter({ hasText: "Collapse channels" }).click()
   await page.locator(".sidebar .network-row").first().click({ button: "right" })
   await entries.filter({ hasText: "Expand channels" }).click()
+  const search = await measureSearch()
   const conversations = {}
   const menuFor = async (name) => {
     await page.locator(".sidebar .room", { hasText: name }).first().click({ button: "right" })
@@ -332,7 +396,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations }))
+  console.log(JSON.stringify({ layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search }))
 } finally {
   await browser.close()
 }

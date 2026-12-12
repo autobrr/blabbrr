@@ -7,7 +7,7 @@ export function searchPlan(text: string, room: BufferId | null, wanted: string, 
   const current = places.find((place) => place === wanted) ?? "everywhere"
   const where = places[(places.indexOf(current) + move + places.length) % places.length] ?? "everywhere"
   const asked = (where === "mentions" ? "is:mention " + text.trim() : text).trim()
-  return { places, where, asked, inside: where === "here" ? room : null }
+  return { places, where, asked, blank: text.trim() === "", inside: where === "here" ? room : null }
 }
 
 export function filters(query: SearchQuery, place: SearchScope): string[] {
@@ -30,3 +30,54 @@ export const searchTips: ReadonlyArray<{ example: string; meaning: string }> = [
   { example: "has:link", meaning: "lines with a link" },
   { example: "after:7d", meaning: "the last 7 days, or a date" },
 ]
+
+export type SearchStatus = {
+  readonly failed: boolean
+  readonly empty: boolean
+  readonly count: number | null
+  readonly more: boolean
+  readonly loadingMore: boolean
+  readonly query: SearchQuery | null
+}
+
+type SearchBody =
+  | { kind: "tips"; text: string }
+  | { kind: "message"; text: string; action?: { kind: "retry" | "expand"; label: string } }
+  | { kind: "hits"; button: string | null }
+
+export const searchKeys = [
+  { keys: ["↑", "↓"], meaning: "move" },
+  { keys: ["Enter"], meaning: "open" },
+  { keys: ["Tab"], meaning: "where" },
+  { keys: ["Esc"], meaning: "close" },
+] as const
+
+function searchBody(plan: ReturnType<typeof searchPlan>, name: string, status: SearchStatus): SearchBody {
+  const local = plan.where === "here"
+  if (plan.asked === "") {
+    return { kind: "tips", text: local ? `Words or parts of words in ${name}, newest first.` : "Words or parts of words, newest first, from every channel and chat." }
+  }
+  if (status.failed) return { kind: "message", text: "The search did not finish.", action: { kind: "retry", label: "Search again" } }
+  if (status.count === null) return { kind: "message", text: "Searching" }
+  if (status.empty) return { kind: "message", text: "Add a word to look for, or a filter such as from:nick." }
+  if (status.count > 0) return { kind: "hits", button: status.more ? (status.loadingMore ? "Loading older results" : "Show older results") : null }
+  if (local) return { kind: "message", text: `Nothing matches in ${name}.`, action: { kind: "expand", label: "Search everywhere" } }
+  if (plan.where === "mentions") return { kind: "message", text: plan.blank ? "No one has mentioned you yet." : "No mention of you has those words." }
+  return { kind: "message", text: "Nothing matches." }
+}
+
+export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, channel: boolean, waiting: number, status: SearchStatus) {
+  const { where } = plan
+  const tabs = plan.places.map((place) => {
+    if (place === "here") return { place, label: channel ? name.replace(/^#/, "") : name, icon: channel ? "hash" : "search", count: 0 } as const
+    if (place === "mentions") return { place, label: "Mentions", icon: "at", count: waiting } as const
+    return { place, label: "Everywhere", icon: "globe", count: 0 } as const
+  })
+  return {
+    tabs,
+    placeholder: where === "mentions" ? "Search the lines that mention you" : where === "here" ? `Search ${name}` : "Search every channel and chat",
+    chips: status.query === null || plan.asked === "" ? [] : filters(status.query, where),
+    showPlace: where !== "here",
+    body: searchBody(plan, name, status),
+  }
+}

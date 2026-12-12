@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest"
+
+import { searchPanel, searchPlan, type SearchStatus } from "./search"
+
+const page: SearchStatus = { count: 0, empty: false, more: false, loadingMore: false, failed: false, query: null }
+
+describe("history and mentions", () => {
+  it("omits the local scope without a room and cycles in both directions", () => {
+    const noRoom = searchPlan("owl", null, "here")
+    expect(noRoom.where).toBe("everywhere")
+    expect(noRoom.inside).toBeNull()
+    expect(searchPanel(noRoom, "", false, 2, page).tabs.map((tab) => tab.label)).toEqual(["Everywhere", "Mentions"])
+    expect(searchPlan("", null, "everywhere", -1).where).toBe("mentions")
+    expect(searchPlan("", 4, "mentions", 1).where).toBe("here")
+  })
+
+  it("distinguishes no mentions yet from a filter that matches none", () => {
+    const all = searchPlan("  ", 4, "mentions")
+    const some = searchPlan("  owl ", 4, "mentions")
+    expect(all.asked).toBe("is:mention")
+    expect(some.asked).toBe("is:mention owl")
+    const view = searchPanel(all, "#garden", true, 3, page)
+    expect(view.tabs.at(-1)?.count).toBe(3)
+    expect(view.body).toEqual({ kind: "message", text: "No one has mentioned you yet." })
+    expect(searchPanel(some, "#garden", true, 3, page).body).toEqual({ kind: "message", text: "No mention of you has those words." })
+  })
+
+  it("offers a wider search only for a valid local query that found no matches", () => {
+    const plan = searchPlan("owl", 4, "here")
+    const result = (status: Partial<SearchStatus>) => searchPanel(plan, "#garden", true, 0, { ...page, ...status }).body
+    expect(plan.inside).toBe(4)
+    expect(result({ count: null })).toEqual({ kind: "message", text: "Searching" })
+    expect(result({ empty: true })).toEqual({ kind: "message", text: "Add a word to look for, or a filter such as from:nick." })
+    expect(result({})).toMatchObject({ action: { kind: "expand" } })
+    expect(result({ failed: true, count: 2 })).toMatchObject({ action: { kind: "retry" } })
+    expect(result({ count: 2 })).toEqual({ kind: "hits", button: null })
+    expect(result({ count: 2, more: true })).toEqual({ kind: "hits", button: "Show older results" })
+    expect(result({ count: 2, more: true, loadingMore: true })).toEqual({ kind: "hits", button: "Loading older results" })
+  })
+})

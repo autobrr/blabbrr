@@ -667,6 +667,159 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
     wait_for(rt, |s| s.chat.active == Some(lounge));
 }
 
+fn compare_search(rt: &Runtime<Window>, web: &Value) {
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    let field = find("filter").unwrap();
+    assert_eq!(field.description.as_deref(), web["placeholder"].as_str());
+    assert!(field.focused);
+    let tabs = ["scope", "everywhere", "mention-scope"]
+        .map(|key| find(key).unwrap().label.as_deref().unwrap());
+    assert_eq!(json!(tabs), web["tabs"]);
+    let tips: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("tip-")))
+        .map(|e| &e.label)
+        .collect();
+    assert_eq!(json!(tips), web["tips"]);
+    let footer = find("search-keys").unwrap();
+    let keys: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&footer.path))
+        .filter_map(|e| e.text.as_deref())
+        .filter(|t| layout::SEARCH_KEYS.iter().any(|(keys, _)| keys.contains(t)))
+        .collect();
+    assert_eq!(json!(keys), web["keys"]);
+    assert_eq!(
+        find("search-message").and_then(|e| e.text.as_deref()),
+        web["message"].as_str()
+    );
+    assert_eq!(
+        find("search-action").and_then(|e| e.label.as_deref()),
+        web["button"].as_str()
+    );
+    assert_eq!(
+        find("more").and_then(|e| e.label.as_deref()),
+        web["more"].as_str()
+    );
+    let first = rt.state.form.data["hits"][0]["id"]
+        .as_u64()
+        .unwrap_or_default();
+    assert_eq!(
+        find(&format!("hit-place-{first}")).is_some(),
+        web["showPlace"] == true
+    );
+    let mut boxes = web["boxes"].clone();
+    let map = boxes.as_object_mut().unwrap();
+    for (from, to) in [
+        ("search-input", "filter".to_owned()),
+        ("search-results", "drawer".to_owned()),
+        ("search-filter", "tip-from:zeph".to_owned()),
+        ("hit-day-label", "hit-day-0".to_owned()),
+        ("hit-meta", format!("hit-meta-{first}")),
+        ("hit-text", format!("hit-text-{first}")),
+    ] {
+        if let Some(rect) = map.remove(from) {
+            map.insert(to, rect);
+        }
+    }
+    compare_boxes(rt, &elements, &boxes, 1280.);
+}
+
+fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
+    let ready = |rt: &mut Runtime<Window>| {
+        wait_for(rt, |s| s.form.busy.is_none() && s.form.deferred.is_none());
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    rt.key(Key::Command('f').into());
+    ready(rt);
+    compare_search(rt, &web["initial"]);
+    rt.key(Key::Tab.into());
+    ready(rt);
+    compare_search(rt, &web["mentions"]);
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    rt.key(Key::Text("zzzznomatchx9876543".into()).into());
+    ready(rt);
+    compare_search(rt, &web["empty"]);
+    click(rt, "search-action");
+    ready(rt);
+    compare_search(rt, &web["global"]);
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.key(Key::Text("docker".into()).into());
+    ready(rt);
+    compare_search(rt, &web["hits"]);
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    let id = rt.state.form.data["hits"][1]["id"].as_u64().unwrap();
+    let key = format!("hit-{id}");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_ref() == Some(&key) && e.item_selected)
+    );
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    ready(rt);
+    compare_search(rt, &web["local"]);
+    let count = items(&rt.state.form.data["hits"]).len();
+    rt.update(|_, tx| tx.scroll_into_view("more"));
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    click(rt, "more");
+    wait_for(rt, |s| items(&s.form.data["hits"]).len() > count);
+    click(rt, "filter");
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.key(Key::Text("hardlinks".into()).into());
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.screen,
+        Screen::Search,
+        "Enter must not open a result of the previous query"
+    );
+    assert_eq!(rt.state.form.get("filter"), "hardlinks");
+    rt.update(|s, tx| {
+        s.search(false);
+        let ticket = s.form.busy.unwrap().0;
+        s.respond(ticket, Err("unavailable".into()), tx);
+    });
+    ready(rt);
+    compare_search(rt, &web["failure"]);
+    click(rt, "search-action");
+    ready(rt);
+    assert!(rt.state.form.error.is_empty() && !items(&rt.state.form.data["hits"]).is_empty());
+    click(rt, "filter");
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -677,6 +830,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);
     let lounge = rt.state.chat.active.unwrap();
+    inspect_search(rt, &web["search"]);
     inspect_conversations(rt, &web["conversations"]);
     inspect_topics(rt, &web["conversations"]["topics"]);
     let announce = rt

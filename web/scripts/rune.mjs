@@ -5,7 +5,7 @@ import { build } from "vite"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
+import { Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
 const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
@@ -72,7 +72,7 @@ const sizes = textSizes.map((size) => {
   if (!scale) throw new Error("Set the " + size + " text scale in web/src/app/styles.css")
   return 16 * Number(scale) / 100
 })
-const { searchTips } = await import("../src/core/presentation/search.ts")
+const { searchTips, searchKeys } = await import("../src/core/presentation/search.ts")
 const panelGap = css.match(/--panel-gap: clamp\(([\d.]+)rem, ([\d.]+)dvh, ([\d.]+)rem\)/)
 if (!panelGap) throw new Error("Keep --panel-gap in web/src/app/styles.css in clamp(rem, dvh, rem) form")
 const frames = Object.entries(panels).map(([key, { width, height, drawer }]) =>
@@ -87,6 +87,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const PANEL_GAP:[f32;3]=[" + panelGap.slice(1).map((n) => n + "f32").join(",") + "];",
   "pub struct Panel {pub width:f32, pub height:Option<f32>, pub drawer:bool}",
   ...frames,
+  "pub const SEARCH_KEYS:&[(&[&str],&str)]=&[" + searchKeys.map(({ keys, meaning }) => "(&" + JSON.stringify(keys) + "," + JSON.stringify(meaning) + ")").join(",") + "];",
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
   "pub const SIZES:&[f32]=&[" + sizes.map((n) => n + "f32").join(",") + "];",
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
@@ -108,7 +109,7 @@ const icons = {
   ...Object.fromEntries(Object.entries(memberIcons).map(([name, icon]) => ["MEMBER_" + name.toUpperCase(), icon])),
   ...Object.fromEntries(Object.entries(paletteIcons).map(([name, icon]) => ["JUMP_" + name.toUpperCase(), icon])),
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
-  FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
+  HASH: Hash, GLOBE: Globe, FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
   CLOSE: X, PLUS: Plus, DOWN: ChevronDown, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
   TERMINAL: SquareTerminal, OPTIONS: Ellipsis, SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
 }
