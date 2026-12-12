@@ -163,9 +163,9 @@ const stream: StreamPlatform = {
 type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
 const api = createApi({
-  exchange: (method, path, { body }, timeoutMs) => new Promise((resolve, reject) => {
+  exchange: (method, path, { body, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
-    effects.push({ kind: "http", id, method, path, body, timeoutMs })
+    effects.push({ kind: "http", id, method, path, body, session: change, timeoutMs })
     outstanding.set(id, (response) => {
       if (response.status === 0) reject(new ApiError("offline", "The server cannot be reached."))
       else if (response.status === -1) reject(new ApiError("timeout", "The server took too long to answer."))

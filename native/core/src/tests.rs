@@ -698,6 +698,7 @@ fn the_server_selects_the_form_before_submission() {
                 Effect::Http {
                     path,
                     body: Some(body),
+                    session: Some(transport::SessionChange::Save),
                     ..
                 } => Some((path, body)),
                 _ => None,
@@ -715,6 +716,25 @@ fn the_server_selects_the_form_before_submission() {
         assert!(request.1["password"] == password);
         assert_eq!(request.1.get("rememberMe").is_none(), setup);
         assert!(request.1.get("again").is_none());
+    }
+}
+
+#[test]
+fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
+    use transport::SessionChange;
+    for (call, change) in [
+        (
+            Call::Password("before".into(), "after".into()),
+            SessionChange::Save,
+        ),
+        (Call::Logout, SessionChange::Clear),
+    ] {
+        let mut chat = connected();
+        chat.effects.clear();
+        chat.request(1, call);
+        assert!(
+            matches!(&chat.effects[..], [Effect::Http { session: Some(actual), .. }] if actual == &change)
+        );
     }
 }
 
@@ -740,4 +760,87 @@ fn unreachable_servers_do_not_offer_login_or_setup() {
             .iter()
             .any(|e| matches!(e, Effect::Http { .. }))
     );
+}
+
+#[test]
+#[ignore = "make rune-check starts the local IRC simulator"]
+fn startup_only_reads_the_session() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Keyring {
+        cookie: Mutex<Option<String>>,
+        writes: Mutex<Vec<bool>>,
+    }
+
+    impl SessionStore for Keyring {
+        fn load(&self, _: &str) -> Option<String> {
+            self.cookie.lock().unwrap().clone()
+        }
+        fn save(&self, _: &str, cookie: Option<&str>) -> bool {
+            self.writes.lock().unwrap().push(cookie.is_some());
+            *self.cookie.lock().unwrap() = cookie.map(str::to_owned);
+            true
+        }
+    }
+
+    let server = std::env::var("BLABBRR_URL").unwrap();
+    assert!(server.starts_with("http://127.0.0.1:"));
+    let store = Arc::new(Keyring::default());
+    for launch in 0..3 {
+        let (tx, rx) = mpsc::channel();
+        let mut chat = Chat::connect(
+            Login {
+                server: server.clone(),
+                store: Some(store.clone()),
+                preferred: None,
+            },
+            move |event| {
+                let _ = tx.send(event);
+            },
+        )
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let next = || {
+            rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap()
+        };
+        while chat.auth == Auth::Checking {
+            let Event::Input(input) = next() else {
+                panic!("startup failed")
+            };
+            chat.input(input);
+        }
+        if launch == 0 {
+            assert_eq!(chat.auth, Auth::Locked);
+            assert!(store.writes.lock().unwrap().is_empty());
+            chat.authenticate(
+                "demo",
+                &std::env::var("BLABBRR_DEMO_PASSWORD").unwrap(),
+                "",
+                Some(store.clone()),
+            )
+            .unwrap();
+            while chat.auth != Auth::Open {
+                let Event::Input(input) = next() else {
+                    panic!("login failed")
+                };
+                chat.input(input);
+            }
+        }
+        assert_eq!(chat.auth, Auth::Open);
+        assert_eq!(*store.writes.lock().unwrap(), [true]);
+        if launch == 2 {
+            chat.request(1, Call::Logout);
+            loop {
+                match next() {
+                    Event::Input(input) => chat.input(input),
+                    Event::Response(1, Ok(_)) => break,
+                    _ => panic!("logout failed"),
+                }
+            }
+            assert_eq!(*store.writes.lock().unwrap(), [true, false]);
+        }
+    }
 }

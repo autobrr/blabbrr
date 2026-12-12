@@ -17,6 +17,7 @@ case ${1:-} in
         exec node "web/e2e/$1.mjs"
         ;;
 esac
+cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-core tests::startup_only_reads_the_session -- --exact --ignored
 node web/e2e/viewport.mjs
 if [[ ${BLABBRR_TEST_WEBKIT:-0} == 1 ]]; then
     node web/e2e/viewport.mjs --webkit

@@ -231,6 +231,7 @@ enum Effect {
         path: String,
         body: Option<Value>,
         timeout_ms: u64,
+        session: Option<transport::SessionChange>,
     },
     Stream {
         id: u64,

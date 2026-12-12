@@ -49,11 +49,25 @@ fn endpoint(server: &str) -> Result<String, String> {
     Ok(format!("{}/api", url.as_str().trim_end_matches('/')))
 }
 
-fn save(jar: &Jar, api: &str, store: &dyn SessionStore, notify: &Notify) {
-    let url = Url::parse(&format!("{api}/events")).expect("validated URL");
-    let header = jar.cookies(&url);
-    if !store.save(api, header.as_ref().and_then(|v| v.to_str().ok())) {
-        notify(Event::Notice("Couldn’t update the system keyring.".into()));
+#[derive(serde::Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SessionChange {
+    Save,
+    Clear,
+}
+
+impl SessionChange {
+    fn commit(&self, jar: &Jar, api: &str, store: &dyn SessionStore) -> bool {
+        match self {
+            Self::Clear => store.save(api, None),
+            Self::Save => {
+                let url = Url::parse(&format!("{api}/events")).expect("validated URL");
+                jar.cookies(&url)
+                    .as_ref()
+                    .and_then(|header| header.to_str().ok())
+                    .is_some_and(|cookie| store.save(api, Some(cookie)))
+            }
+        }
     }
 }
 
@@ -224,6 +238,7 @@ impl Connection {
                 path,
                 body,
                 timeout_ms,
+                session,
             } => {
                 let mut req = self
                     .client
@@ -237,7 +252,9 @@ impl Connection {
                     req = req.json(&body)
                 }
                 let target = Arc::downgrade(&self.notify);
-                let (api, jar, store) = (self.api.clone(), self.jar.clone(), self.store.clone());
+                let pending = session
+                    .zip(self.store.clone())
+                    .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
                 thread::spawn(move || {
                     let (status, payload) = match req.send() {
                         Ok(r) => (
@@ -247,15 +264,11 @@ impl Connection {
                         Err(e) => (if e.is_timeout() { -1 } else { 0 }, Value::Null),
                     };
                     let Some(send) = target.upgrade() else { return };
-                    if let Some(store) = store
+                    if let Some((change, store, api, jar)) = pending
                         && (200..300).contains(&status)
-                        && path.starts_with("/api/auth/")
+                        && !change.commit(&jar, &api, &*store)
                     {
-                        if path == "/api/auth/logout" {
-                            store.save(&api, None);
-                        } else {
-                            save(&jar, &api, &*store, &*send);
-                        }
+                        send(Event::Notice("Couldn’t update the system keyring.".into()));
                     }
                     send(Event::Input(
                         json!({"op":"response","id":id,"status":status,"payload":payload}),

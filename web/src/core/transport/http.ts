@@ -158,7 +158,7 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { body?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { session?: "save" | "clear"; body?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
@@ -241,10 +241,10 @@ export function createApi(options: ApiOptions = {}): Api {
   return {
     me: () => request("GET", "/api/auth/me", account),
     setupState: () => request("GET", "/api/auth/check-setup", setupState),
-    setUp: (credentials) => request("POST", "/api/auth/setup", account, { body: credentials }),
-    signIn: (signIn) => request("POST", "/api/auth/login", account, { body: signIn }),
-    signOut: () => request("POST", "/api/auth/logout", nothing),
-    changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { body: { currentPassword, newPassword } }),
+    setUp: (credentials) => request("POST", "/api/auth/setup", account, { session: "save", body: credentials }),
+    signIn: (signIn) => request("POST", "/api/auth/login", account, { session: "save", body: signIn }),
+    signOut: () => request("POST", "/api/auth/logout", nothing, { session: "clear" }),
+    changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { session: "save", body: { currentPassword, newPassword } }),
     page: (buffer, cursor, limit, signal) => request("GET", `/api/buffers/${buffer}/messages?${cursorQuery(cursor, limit)}`, page, { signal }),
     send: (buffer, body) => request("POST", `/api/buffers/${buffer}/messages`, sendResult, { body, timeoutMs: sendTimeoutMs }),
     markRead: (buffer, upTo) => request("PUT", `/api/buffers/${buffer}/read`, readState, { body: { upTo } }),
