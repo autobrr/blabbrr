@@ -67,6 +67,22 @@
 
 @layer base {
   :root {
+    --msg-quote-indent: 0.75rem;
+    --msg-quote-opacity: 82%;
+    --msg-quote-width: 3px;
+    --msg-quote-rule: 24%;
+    --msg-quote-start: 0.2em;
+    --msg-mono: 0.92em;
+    --msg-dim: 72%;
+    --msg-light-ink: 0.46;
+    --msg-dark-ink: 0.72;
+    --msg-ink-chroma: 0.15;
+    --msg-light-low: 0.88;
+    --msg-light-high: 0.96;
+    --msg-light-chroma: 0.06;
+    --msg-dark-low: 0.22;
+    --msg-dark-high: 0.32;
+    --msg-dark-chroma: 0.09;
     --panel-gap: clamp(1rem, 8dvh, 5rem);
     color-scheme: light dark;
     --font-sans: "Recursive Variable", ui-sans-serif, system-ui, sans-serif;
@@ -82,7 +98,7 @@
     --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
     --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
     --gutter: 0.875rem;
-    --dim: color-mix(in oklab, var(--foreground) 72%, var(--background));
+    --dim: color-mix(in oklab, var(--foreground) var(--msg-dim), var(--background));
     --hover: color-mix(in oklab, var(--foreground) 6%, transparent);
     --press: color-mix(in oklab, var(--foreground) 11%, transparent);
     --primary-wash: color-mix(in oklab, var(--primary) 13%, transparent);
@@ -1155,8 +1171,8 @@
 
   .row[data-quote] > .body {
     position: relative;
-    padding-inline-start: 0.75rem;
-    color: color-mix(in oklab, var(--foreground) 82%, transparent);
+    padding-inline-start: var(--msg-quote-indent);
+    color: color-mix(in oklab, var(--foreground) var(--msg-quote-opacity), transparent);
   }
 
   .row[data-quote] > .body::before {
@@ -1164,12 +1180,12 @@
     position: absolute;
     inset-block: -1px;
     inset-inline-start: 0;
-    inline-size: 3px;
-    background: color-mix(in oklab, var(--foreground) 24%, transparent);
+    inline-size: var(--msg-quote-width);
+    background: color-mix(in oklab, var(--foreground) var(--msg-quote-rule), transparent);
   }
 
   .row[data-quote][data-lead] > .body::before {
-    inset-block-start: 0.2em;
+    inset-block-start: var(--msg-quote-start);
     border-start-start-radius: 2px;
     border-start-end-radius: 2px;
   }
@@ -1305,12 +1321,12 @@
 
   @supports (color: oklch(from red l c h)) {
     .irc[data-bg] {
-      background: light-dark(oklch(from var(--irc-bg) clamp(0.88, l, 0.96) min(c, 0.06) h), oklch(from var(--irc-bg) clamp(0.22, l, 0.32) min(c, 0.09) h));
+      background: light-dark(oklch(from var(--irc-bg) clamp(var(--msg-light-low), l, var(--msg-light-high)) min(c, var(--msg-light-chroma)) h), oklch(from var(--irc-bg) clamp(var(--msg-dark-low), l, var(--msg-dark-high)) min(c, var(--msg-dark-chroma)) h));
       color: inherit;
     }
 
     .irc[data-fg] {
-      color: light-dark(oklch(from var(--irc-fg) min(l, 0.46) min(c, 0.15) h), oklch(from var(--irc-fg) max(l, 0.72) min(c, 0.15) h));
+      color: light-dark(oklch(from var(--irc-fg) min(l, var(--msg-light-ink)) min(c, var(--msg-ink-chroma)) h), oklch(from var(--irc-fg) max(l, var(--msg-dark-ink)) min(c, var(--msg-ink-chroma)) h));
     }
   }
 
@@ -1341,7 +1357,7 @@
 
   .irc[data-mono] {
     font-family: var(--font-mono);
-    font-size: 0.92em;
+    font-size: var(--msg-mono);
   }
 
   .reply-context {

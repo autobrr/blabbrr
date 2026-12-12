@@ -2,8 +2,8 @@ import { connect } from "node:net"
 
 const simAddress = process.env.BLABBRR_SIM ?? "127.0.0.1:16698"
 
-export function ircVisitor(nick) {
-  const [host, port] = simAddress.split(":")
+export function ircVisitor(nick, address = simAddress) {
+  const [host, port] = address.split(":")
   const socket = connect(Number(port), host)
   socket.setEncoding("utf8")
   let invited

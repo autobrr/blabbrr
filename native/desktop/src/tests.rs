@@ -689,7 +689,7 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
         let bold: Vec<_> = topic
             .pieces
             .iter()
-            .filter(|p| p.look["bold"] == true)
+            .filter(|p| p.look.as_ref().is_some_and(|look| look.bold))
             .map(|p| &p.text)
             .collect();
         assert_eq!(json!(bold), expected["bold"]);
@@ -2382,6 +2382,144 @@ fn inspect_suggestions(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
 }
 
+fn compare_ink(native: Color, web: &Value, name: &str) {
+    let lab: [f32; 4] = serde_json::from_value(web.clone()).unwrap();
+    let expected = Color::from_oklab(lab).to_oklab();
+    let actual = native.to_oklab();
+    assert!(
+        actual
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 0.002),
+        "{name}: Rune {actual:?}, Chromium {expected:?}"
+    );
+}
+
+fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Value) {
+    let mut prefs = settings.clone();
+    for mode in ["light", "dark"] {
+        prefs["light"] = json!(mode == "light");
+        theme::use_theme(&prefs, true, None);
+        let line = conversation::inline(&row.pieces, &row.links, None, size, foreground());
+        let runs: Vec<_> = row
+            .pieces
+            .iter()
+            .zip(&line.spans)
+            .filter(|(piece, _)| piece.look.is_some())
+            .collect();
+        let styles = items(&sample[mode]);
+        assert_eq!(runs.len(), styles.len());
+        assert!(styles.len() >= 6);
+        for ((piece, span), style) in runs.into_iter().zip(styles) {
+            assert_eq!(piece.text, style["text"]);
+            compare_ink(
+                span.color.unwrap_or_else(foreground),
+                &style["color"],
+                &piece.text,
+            );
+            compare_ink(
+                span.bg.unwrap_or(Color::TRANSPARENT),
+                &style["bg"],
+                &piece.text,
+            );
+            assert!(
+                (span.size.unwrap_or(size) - style["size"].as_f64().unwrap() as f32).abs() < 0.01
+            );
+            assert_eq!(
+                line.strikes
+                    .iter()
+                    .any(|&(from, to, _)| from == span.start as usize && to == span.end as usize),
+                style["strike"]
+            );
+            if piece.link >= 0 {
+                assert_eq!(span.underline, Some(blue()));
+            }
+        }
+    }
+    theme::use_theme(settings, true, None);
+}
+
+fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
+    let quote = views[0]["samples"][1]["id"].as_u64().unwrap();
+    rt.update(|s, tx| s.jump(s.chat.active.unwrap(), quote, tx));
+    wait_for(rt, |s| s.chat.flash == Some(quote));
+    for view in items(views) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        let compact = width < 1280.;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.scroll_key_to(format!("msg-{quote}"), 240.));
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} at {width}px"))
+        };
+        for sample in items(&view["samples"]) {
+            let id = sample["id"].as_u64().unwrap();
+            let origin = find(&format!("line-{id}-{compact}")).rect;
+            let text = find(&format!("text-{id}"));
+            assert_eq!(text.text.as_deref(), sample["text"].as_str());
+            compare_ink(
+                text.text_color.unwrap(),
+                &sample["color"],
+                sample["text"].as_str().unwrap(),
+            );
+            if let Some(links) = sample["links"].as_array() {
+                let actual: Vec<_> = elements
+                    .iter()
+                    .filter(|e| {
+                        e.role == "link" && e.path.starts_with(&format!("{}#link-", text.path))
+                    })
+                    .collect();
+                assert_eq!(actual.len(), links.len());
+                for (link, expected) in actual.iter().zip(links) {
+                    assert_eq!(link.key.as_deref(), expected.as_str());
+                    assert_eq!(link.label.as_deref(), expected.as_str());
+                }
+                let s = &rt.state;
+                let row = s
+                    .chat
+                    .rows
+                    .iter()
+                    .find(|r| s.chat.lines[r.first].id == id)
+                    .unwrap();
+                compare_irc(
+                    row,
+                    sample,
+                    TranscriptLine::new(s, compact, row.lead).size,
+                    &s.settings,
+                );
+                continue;
+            }
+            let mut boxes = json!({});
+            for (key, field) in [("text", "box"), ("quote", "rule")] {
+                if sample[field].is_null() {
+                    continue;
+                }
+                let mut b: [f32; 4] = serde_json::from_value(sample[field].clone()).unwrap();
+                b[0] += origin[0];
+                b[1] += origin[1];
+                boxes[format!("{key}-{id}")] = json!(b);
+            }
+            compare_boxes(rt, &elements, &boxes, width);
+            if sample["rule"].is_array() {
+                compare_ink(
+                    find(&format!("quote-{id}")).fill,
+                    &sample["ruleColor"],
+                    "quote rule",
+                );
+            }
+        }
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.update(|s, tx| s.latest(tx));
+    wait_for(rt, |s| !s.chat.loading && !s.chat.has_newer && !s.away);
+}
+
 fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
     let send = |rt: &mut Runtime<Window>, text: &str| {
         let previous = rt.state.chat.lines.last().unwrap().id;
@@ -2418,7 +2556,7 @@ fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
         .clone();
     let reply = format!("reply-context-{id}");
     let copy = format!("copy-{id}");
-    let views = web.as_array().unwrap();
+    let views = web["views"].as_array().unwrap();
     assert_eq!(views.len(), 3);
     for view in views {
         let width = view["width"].as_f64().unwrap() as f32;
@@ -2496,6 +2634,7 @@ fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
     if rt.find("jump").is_some() {
         click(rt, "jump")
     }
+    inspect_transcript(rt, &web["transcript"]);
 }
 
 fn inspect_client(rt: &mut Runtime<Window>) {

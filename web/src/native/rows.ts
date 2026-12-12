@@ -1,9 +1,9 @@
-import { relativeDay, buildRows, messageActions, relayAction, quoteCut, shownOf, shownText, statusLine, statusSummary, type Piece } from "@/core/presentation"
+import { relativeDay, buildRows, messageActions, relayAction, messageBody, statusLine, statusSummary } from "@/core/presentation"
 import { nickFinder, roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
 import { isConversational, type Message, type Member, type StatusMode } from "@/protocol"
 
-type NativeRow = {
+type NativeRow = Partial<ReturnType<typeof messageBody>> & {
   first: number
   day: boolean
   dayLabel?: string | null
@@ -14,9 +14,6 @@ type NativeRow = {
   relay?: ReturnType<typeof relayAction>
   summary?: string
   status?: string[]
-  pieces?: readonly Piece[]
-  links?: readonly string[]
-  quote?: boolean
 }
 
 export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly Member[], self: string) {
@@ -46,12 +43,7 @@ export function rowsFor(timeline: Timeline, mode: StatusMode, members: readonly 
         item.author = (roleMark(m.role)?.symbol ?? "") + m.nick
         item.actions = messageActions(m, row.showReply)
         item.relay = relayAction(m)
-        const said = shownOf(m, row.showReply)
-        const cut = quoteCut(said)
-        item.quote = cut > 0
-        const shown = shownText(m.text, m.style, said.slice(cut), nicks)
-        item.pieces = shown.pieces
-        item.links = shown.links
+        Object.assign(item, messageBody(m, row.showReply, nicks))
       }
       rows.push(item)
       day = false

@@ -2,13 +2,13 @@ import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
 import { memo, useEffect, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
-import type { Message, MessageId } from "@/protocol"
+import { isConversational, type Message, type MessageId } from "@/protocol"
 
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { firstLink, layout, messageActions, messageLabels, quoteCut, shownOf, statusLine } from "@/core/presentation"
-import { messageText } from "./text"
+import { layout, messageActions, messageBody, messageLabels, shownOf, statusLine } from "@/core/presentation"
+import { messagePieces } from "./text"
 
 type Props = {
   readonly message: Message
@@ -58,14 +58,8 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     return () => clearTimeout(timer)
   }, [copied])
 
-  const said = shownOf(message, showReply)
-  const cut = quoteCut(said)
-  const text = said.slice(cut)
   const { context: reply, replyLabel } = messageActions(message, showReply)
-  const conversational = message.kind === "message" || message.kind === "action" || message.kind === "notice"
-  const link = conversational ? firstLink(text) : null
-
-  if (!conversational) {
+  if (!isConversational(message.kind)) {
     return (
       <div className="row row-event" data-row={`m${message.id}`} data-kind={message.kind}>
         <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
@@ -76,6 +70,8 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     )
   }
 
+  const body = messageBody(message, showReply, nicks)
+  const link = body.links[0] ?? null
   const setRelay = (nick: string, relay: boolean) => {
     session.setRelay(message.buffer, nick, relay).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${nick}.`))
   }
@@ -96,7 +92,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
       data-self={message.self ? "" : undefined}
       data-highlight={message.highlight ? "" : undefined}
       data-flash={flash ? "" : undefined}
-      data-quote={cut > 0 ? "" : undefined}
+      data-quote={body.quote ? "" : undefined}
     >
       <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
         {clockTime(message.ts)}
@@ -129,7 +125,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
               {message.nick}{" "}
             </span>
           )}
-          {messageText(message.text, message.style, text, nicks)}
+          {messagePieces(body)}
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>

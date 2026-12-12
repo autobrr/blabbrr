@@ -284,9 +284,29 @@ pub struct Row {
 #[derive(Deserialize, Debug)]
 pub struct Piece {
     pub text: String,
-    pub nick: Value,
-    pub look: Value,
+    pub nick: Option<NickReference>,
+    pub look: Option<Look>,
     pub link: i32,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct NickReference {
+    pub name: String,
+    #[serde(rename = "self")]
+    pub mine: bool,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Look {
+    pub fg: Option<String>,
+    pub bg: Option<String>,
+    pub reverse: bool,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub mono: bool,
 }
 
 #[derive(Deserialize)]

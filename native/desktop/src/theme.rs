@@ -3,6 +3,7 @@ use std::{cell::Cell, sync::OnceLock};
 
 #[derive(Clone, Copy, Default)]
 struct Palette {
+    light: bool,
     bg: Color,
     fg: Color,
     accent: Color,
@@ -35,6 +36,9 @@ thread_local! {
 }
 pub fn sidebar_colors() -> SidebarColors {
     THEME.get().side
+}
+pub fn is_light() -> bool {
+    THEME.get().light
 }
 pub fn bg() -> Color {
     THEME.get().bg
@@ -156,6 +160,7 @@ pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core:
     let side = color("sidebar");
     let ink = color("sidebar-foreground");
     THEME.set(Palette {
+        light: mode == "light",
         bg: color("background"),
         fg: color("foreground"),
         danger: color("destructive"),

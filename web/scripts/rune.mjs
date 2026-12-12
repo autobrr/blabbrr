@@ -88,7 +88,9 @@ const replyWide = css.match(/@container composer \(min-width: ([\d.]+)rem\)/)?.[
 if (!replyWide) throw new Error("Set the composer container breakpoint in web/src/app/styles.css in rem")
 const gateWidth = css.match(/\.gate-card\s*\{[^}]*inline-size: min\(([\d.]+)rem, 100%\)/)?.[1]
 if (!gateWidth) throw new Error("Set the gate card width in web/src/app/styles.css in rem")
-const constants = Object.entries({ ...layout, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
+const messageStyles = Object.fromEntries(Array.from(css.matchAll(/--msg-([a-z-]+): ([\d.]+)(%|em|rem|px)?;/g), ([, name, value, unit]) =>
+  ["msg" + name.replaceAll("-", ""), Number(value) / (unit === "%" ? 100 : 1)]))
+const constants = Object.entries({ ...layout, ...messageStyles, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,

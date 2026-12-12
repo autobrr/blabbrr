@@ -40,8 +40,10 @@ function linksIn(text: string): Array<Range & { readonly href: string }> {
   return found
 }
 
-export function firstLink(text: string): string | null {
-  return linksIn(text)[0]?.href ?? null
+export function messageBody(message: Message, showReply: boolean, nicks: NickFinder) {
+  const said = shownOf(message, showReply)
+  const cut = quoteCut(said)
+  return { quote: cut > 0, ...shownText(message.text, message.style, said.slice(cut), nicks) }
 }
 
 function coloured(look: Look | null): boolean {
@@ -60,7 +62,8 @@ function looksIn(full: string, style: readonly Span[] | undefined, from: number)
   let at = -from
   for (const { text, ...look } of style) {
     if (!looksPlain(look)) {
-      ranges.push({ from: at, to: at + text.length, look })
+      const display = look.reverse === true ? { ...look, fg: look.bg, bg: look.fg } : look
+      ranges.push({ from: at, to: at + text.length, look: display })
     }
     at += text.length
   }

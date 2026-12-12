@@ -107,8 +107,25 @@ impl Window {
             content = content.child(row().w_full().py(2.).child(button));
         }
         let action = m.kind == "action";
-        let ink = if item.quote || action || m.kind == "notice" {
-            dim()
+        if item.quote {
+            let top = if item.lead {
+                layout::MSGQUOTESTART * size
+            } else {
+                -1.
+            };
+            let radius = if item.lead { 2. } else { 0. };
+            content = content.pl(layout::MSGQUOTEINDENT * self.rem()).child(
+                el().key(format!("quote-{}", m.id))
+                    .pin(Some(0.), Some(top), None, Some(-1.))
+                    .w(layout::MSGQUOTEWIDTH)
+                    .corners([radius, radius, 0., 0.])
+                    .fill(foreground().alpha(layout::MSGQUOTERULE)),
+            );
+        }
+        let ink = if action || m.kind == "notice" {
+            mix(bg(), foreground(), layout::MSGDIM)
+        } else if item.quote {
+            foreground().alpha(layout::MSGQUOTEOPACITY)
         } else {
             foreground()
         };
@@ -281,6 +298,98 @@ impl Window {
     }
 }
 
+fn readable(color: Color, background: bool) -> Color {
+    let (low, high, chroma) = match (theme::is_light(), background) {
+        (true, true) => (
+            layout::MSGLIGHTLOW,
+            layout::MSGLIGHTHIGH,
+            layout::MSGLIGHTCHROMA,
+        ),
+        (false, true) => (
+            layout::MSGDARKLOW,
+            layout::MSGDARKHIGH,
+            layout::MSGDARKCHROMA,
+        ),
+        (true, false) => (0., layout::MSGLIGHTINK, layout::MSGINKCHROMA),
+        (false, false) => (layout::MSGDARKINK, 1., layout::MSGINKCHROMA),
+    };
+    let [l, a, b, alpha] = color.to_oklab();
+    let scale = chroma / a.hypot(b).max(chroma);
+    Color::from_oklab([l.clamp(low, high), a * scale, b * scale, alpha])
+}
+
+#[derive(Default)]
+pub(super) struct Inline {
+    pub body: String,
+    pub spans: Vec<rune::Span>,
+    pub links: Vec<rune::Link>,
+    pub strikes: Vec<(usize, usize, Option<Color>)>,
+}
+
+pub(super) fn inline(
+    pieces: &[blabbrr_core::Piece],
+    links: &[String],
+    author: Option<&str>,
+    size: f32,
+    ink: Color,
+) -> Inline {
+    let mut line = Inline::default();
+    if let Some(name) = author {
+        line.body.push_str(name);
+        line.body.push(' ');
+        line.spans
+            .push(rune::Span::new(0, line.body.len()).weight(700.));
+    }
+    let plain = blabbrr_core::Look::default();
+    for group in pieces.chunk_by(|a, b| a.link == b.link) {
+        let start = line.body.len();
+        let link = links.get(group[0].link as usize);
+        for piece in group {
+            let pos = line.body.len();
+            line.body.push_str(&piece.text);
+            let end = line.body.len();
+            let look = piece.look.as_ref().unwrap_or(&plain);
+            let mut span = rune::Span::new(pos, end);
+            let fg = look.fg.as_deref().and_then(theme::parse);
+            let background = look.bg.as_deref().and_then(theme::parse);
+            if look.reverse && background.is_none() {
+                span.color = Some(fg.unwrap_or_else(bg));
+                span.bg = Some(foreground());
+            } else {
+                span.bg = background.map(|c| readable(c, true));
+                span.color = fg
+                    .map(|c| readable(c, false))
+                    .or_else(|| link.map(|_| blue()));
+            }
+            if let Some(nick) = &piece.nick {
+                span.color = Some(if nick.mine {
+                    foreground()
+                } else {
+                    nick_color(&nick.name)
+                });
+            }
+            span.italic = author.is_some() || look.italic;
+            span.mono = look.mono;
+            span.size = look.mono.then_some(layout::MSGMONO * size);
+            span.weight = look.bold.then_some(700.);
+            if link.is_some() {
+                span.underline = Some(blue());
+            } else if look.underline {
+                span.underline = Some(span.color.unwrap_or(ink));
+            }
+            if look.strike {
+                line.strikes.push((pos, end, span.color));
+            }
+            line.spans.push(span);
+        }
+        if let Some(url) = link {
+            line.links
+                .push(rune::Link::new(start..line.body.len(), url.as_str()));
+        }
+    }
+    line
+}
+
 pub fn rich_text(
     pieces: &[blabbrr_core::Piece],
     links: &[String],
@@ -288,59 +397,19 @@ pub fn rich_text(
     font: TextStyle,
     ink: Color,
 ) -> El {
-    let mut body = author.map(|name| format!("{name} ")).unwrap_or_default();
-    let mut pos = body.len();
-    let mut spans = Vec::new();
-    if author.is_some() {
-        let mut name = rune::Span::new(0, pos);
-        name.weight = Some(700.);
-        spans.push(name);
-    }
-    body.extend(pieces.iter().map(|p| p.text.as_str()));
-    let mut text = text(body)
+    let line = inline(pieces, links, author, font.size, ink);
+    let mut text = text(line.body)
         .font(font)
         .color(ink)
         .w_full()
-        .wrap()
-        .selectable(true);
-    for piece in pieces {
-        let part = &piece.look;
-        let end = pos + piece.text.len();
-        if let Some(link) = links.get(piece.link as usize) {
-            text = text.link(rune::Link::new(pos..end, link.as_str()))
-        }
-        let mut span = rune::Span::new(pos, end);
-        span.color = theme::parse(string(&part["fg"]));
-        if let Some(nick) = piece.nick["name"].as_str() {
-            span.color = Some(if piece.nick["self"] == true {
-                foreground()
-            } else {
-                nick_color(nick)
-            });
-            span.weight = Some(600.);
-        }
-        span.bg = theme::parse(string(&part["bg"]));
-        if part["reverse"] == true {
-            (span.color, span.bg) = (
-                Some(span.bg.unwrap_or_else(bg)),
-                Some(span.color.unwrap_or_else(foreground)),
-            )
-        }
-        span.italic = author.is_some() || part["italic"] == true;
-        span.mono = part["mono"] == true;
-        if part["bold"] == true {
-            span.weight = Some(700.)
-        }
-        if part["underline"] == true {
-            span.underline = Some(span.color.unwrap_or_else(foreground))
-        }
-        if part["strike"] == true {
-            text = text.strike(pos, end, span.color)
-        }
-        spans.push(span);
-        pos = end;
+        .wrap_anywhere()
+        .selectable(true)
+        .spans(line.spans)
+        .strikes(line.strikes);
+    for link in line.links {
+        text = text.link(link);
     }
-    text.spans(spans).on_link(|_: &mut Window, url, tx| {
+    text.on_link(|_: &mut Window, url, tx| {
         let _ = tx.open_url(url);
     })
 }

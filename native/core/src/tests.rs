@@ -254,7 +254,7 @@ fn activity_stops_at_a_new_day_and_replies_keep_styled_links() {
     assert_eq!(reply.hint, "Jump to the message this replies to");
     assert_eq!(row.links, ["https://example.org/a"]);
     assert_eq!(row.pieces[0].text, "see ");
-    assert_eq!(row.pieces[0].look["bold"], true);
+    assert!(row.pieces[0].look.as_ref().unwrap().bold);
 }
 
 #[test]

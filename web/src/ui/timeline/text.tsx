@@ -4,7 +4,7 @@ import type { NickFinder } from "@/core/roster"
 import type { Span } from "@/protocol"
 
 import { nickHue } from "../kit"
-import { shownText, type Look, type Piece } from "@/core/presentation"
+import { shownText, type Look, type Piece, type Shown } from "@/core/presentation"
 
 function channel(hex: string, at: number): number {
   const value = parseInt(hex.slice(at, at + 2), 16) / 255
@@ -32,8 +32,7 @@ function named(piece: Piece, key: number): ReactNode {
 }
 
 function styledPiece(piece: Piece, key: number, look: Look): ReactNode {
-  const fg = look.reverse === true ? look.bg : look.fg
-  const bg = look.reverse === true ? look.fg : look.bg
+  const { fg, bg } = look
   const colours = { "--irc-fg": fg, "--irc-bg": bg, "--irc-on": bg === undefined ? undefined : inkOn(bg) } as CSSProperties
   return (
     <span
@@ -59,7 +58,10 @@ function pieceOf(piece: Piece, key: number): ReactNode {
 }
 
 export function messageText(full: string, style: readonly Span[] | undefined, shown: string = full, nicks?: NickFinder): ReactNode[] {
-  const { pieces, links } = shownText(full, style, shown, nicks)
+  return messagePieces(shownText(full, style, shown, nicks))
+}
+
+export function messagePieces({ pieces, links }: Shown): ReactNode[] {
   const out: ReactNode[] = []
   let index = 0
   while (index < pieces.length) {

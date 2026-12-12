@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, openPage, openSettings } from "./browser.mjs"
+import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
@@ -74,7 +75,80 @@ async function measureMessageActions() {
   await mine.locator("button.reply-context").click()
   await page.waitForSelector(`[data-flash][data-row="${await target.getAttribute("data-row")}"]`, { timeout: 3000 })
   if (await page.locator(".pill-bottom").isVisible()) await page.locator(".pill-bottom").click()
-  return views
+  return { views, transcript: await measureTranscript() }
+}
+
+async function measureTranscript() {
+  const port = process.env.BLABBRR_SIM_PORT
+  assert.match(port, /^\d+$/)
+  const nick = "ink" + String(process.pid)
+  const guest = ircVisitor(nick, "127.0.0.1:" + port)
+  try {
+    await guest.ready
+    guest.send("JOIN #lounge")
+    guest.send("PRIVMSG #lounge :\x01ACTION checks the room\x01")
+    guest.send("PRIVMSG #lounge :> A quiet quote")
+    guest.send("PRIVMSG #lounge :🔗 \x0304,12https://a.test/\x0309part\x0f \x16swap\x0f \x11mono\x0f \x1eone\x0f \x1etwo\x0f")
+    const rows = page.locator("article.row[data-row^='m']", { has: page.locator(".nick", { hasText: nick }) })
+    await rows.locator(".text a").last().waitFor({ timeout: 5000 })
+    const views = []
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.locator((width === 1280 ? ".app[data-wide]" : ".panes") + " .composer").waitFor()
+      await rows.last().hover()
+      const samples = await rows.evaluateAll((rows) => {
+        const probe = document.body.appendChild(document.createElement("span"))
+        const lab = (color) => {
+          probe.style.color = "oklab(from " + color + " l a b / alpha)"
+          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+          return [l, a, b, alpha]
+        }
+        const samples = rows.map((row) => {
+          const p = row.querySelector(".text")
+          const origin = row.getBoundingClientRect()
+          const box = (node) => {
+            const { x, y, width, height } = node.getBoundingClientRect()
+            return [x - origin.x, y - origin.y, width, height]
+          }
+          const sample = { id: Number(row.dataset.row.slice(1)), text: p.textContent, box: box(p), color: lab(getComputedStyle(p).color) }
+          if (row.matches("[data-quote]")) {
+            const body = row.querySelector(".body")
+            const rule = getComputedStyle(body, "::before")
+            const [x, y, , h] = box(body)
+            const top = parseFloat(rule.top)
+            sample.rule = [x, y + top, parseFloat(rule.width), h - top - parseFloat(rule.bottom)]
+            sample.ruleColor = lab(rule.backgroundColor)
+          }
+          if (p.querySelector("a")) {
+            sample.links = Array.from(p.querySelectorAll("a"), (a) => a.href)
+            const meta = document.querySelector('meta[name="color-scheme"]')
+            const before = meta.content
+            for (const scheme of ["light", "dark"]) {
+              meta.content = scheme
+              for (const motion of row.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish()
+              sample[scheme] = Array.from(p.querySelectorAll(".irc"), (node) => {
+                const style = getComputedStyle(node)
+                return { text: node.textContent, color: lab(style.color), bg: lab(style.backgroundColor), size: parseFloat(style.fontSize), strike: style.textDecorationLine.includes("line-through") }
+              })
+            }
+            meta.content = before
+          }
+          return sample
+        })
+        probe.remove()
+        return samples
+      })
+      assert.equal(samples.length, 3)
+      assert.ok(samples[1].rule)
+      assert.deepEqual(samples[2].links, ["https://a.test/part"])
+      views.push({ width, samples })
+    }
+    return views
+  } finally {
+    guest.close()
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.locator(".app[data-wide][data-people] .composer").waitFor()
+  }
 }
 
 async function measureMentions() {
