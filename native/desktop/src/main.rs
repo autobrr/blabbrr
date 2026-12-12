@@ -9,6 +9,7 @@ use rune::{
 use std::{collections::HashMap, env};
 
 mod account;
+mod channel;
 mod chrome;
 mod conversation;
 mod drawer;
@@ -108,6 +109,9 @@ impl Window {
         let Some(change) = self.chat.apply(input) else {
             return;
         };
+        if let Screen::Modes(room) = self.screen {
+            self.sync_modes(room, tx);
+        }
         if let Some(menus::Overlay::Room { id, .. }) = self.overlay
             && !self.chat.channels.iter().any(|c| c.id == id && !c.closed)
         {

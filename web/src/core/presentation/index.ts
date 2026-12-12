@@ -1,3 +1,4 @@
+export * as channelSettings from "./channelSettings"
 export { channelTitle, topicEditor } from "./channel"
 export { isCommand } from "./command"
 export { sameDay, startOfDay, relativeDay } from "./day"

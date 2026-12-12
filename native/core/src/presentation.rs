@@ -274,14 +274,91 @@ pub enum MuteTarget {
 }
 
 #[derive(Deserialize)]
-pub struct ChannelTopic {
+pub struct ChannelPanel {
     pub title: String,
+    pub error: Option<String>,
+    pub waiting: String,
+    pub topic: ChannelTopic,
+    pub modes: Option<Modes>,
+}
+
+#[derive(Deserialize)]
+pub struct ModeStatus {
+    pub sending: bool,
+    pub failure: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ChannelTopic {
     pub current: String,
+    pub sync: bool,
     pub locked: bool,
     pub hint: String,
     pub placeholder: String,
     pub action: String,
     pub request: Option<Value>,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct Modes {
+    pub title: String,
+    pub hint: Option<String>,
+    pub note: Option<String>,
+    pub toggles: Vec<ModeToggle>,
+    pub fields: Vec<ModeField>,
+    pub lists: Vec<ModeList>,
+}
+
+#[derive(Deserialize)]
+pub struct ModeToggle {
+    pub kind: String,
+    pub label: String,
+    pub hint: String,
+    pub request: Option<Value>,
+    pub on: bool,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct ModeField {
+    pub kind: String,
+    pub label: String,
+    pub current: String,
+    pub sync: bool,
+    pub placeholder: String,
+    pub hint: String,
+    pub allowed: bool,
+    pub dirty: bool,
+    pub error: Option<String>,
+    pub set: Option<Value>,
+    pub remove: Option<Value>,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct ModeList {
+    pub name: String,
+    pub title: String,
+    pub count: String,
+    pub hint: String,
+    pub empty: Option<String>,
+    pub entries: Vec<ModeEntry>,
+}
+
+#[derive(Deserialize)]
+pub struct ModeEntry {
+    pub slot: String,
+    pub label: String,
+    pub mask: String,
+    pub by: Option<String>,
+    pub at: Option<String>,
+    pub remove: Option<Value>,
+    #[serde(flatten)]
+    pub status: ModeStatus,
 }
 
 #[derive(Deserialize)]
@@ -319,13 +396,17 @@ pub struct PreviewAction {
 }
 
 impl Chat {
-    pub fn channel_topic(
-        &self,
-        room: u64,
-        reading: &Value,
-        draft: Option<&str>,
-    ) -> Option<ChannelTopic> {
-        self.query(json!({"kind":"channelTopic","id":room,"draft":draft,"topicLock":reading["settings"]["topicLock"],"may":reading["may"]}))
+    pub fn channel_panel(&self, room: u64, drafts: Value) -> Option<ChannelPanel> {
+        self.query(json!({"kind":"channelPanel","id":room,"drafts":drafts}))
+    }
+    pub fn watch_channel(&mut self, room: Option<u64>) {
+        self.apply(json!({"op":"channel","room":room}));
+    }
+    pub fn change_mode(&mut self, room: u64, slot: &str, action: &Value) {
+        self.apply(json!({"op":"changeMode","room":room,"slot":slot,"action":action}));
+    }
+    pub fn refresh_modes(&mut self) {
+        self.apply(json!({"op":"refreshModes"}));
     }
     pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
         self.query(json!({"kind":"roomMenu","id":room}))

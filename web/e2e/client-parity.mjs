@@ -62,6 +62,11 @@ try {
   const channel = page.locator('[data-panel="channel"]')
   await channel.locator(".channel-switches").waitFor()
   await channel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
+  conversations.switches = await channel.locator(".channel-switches .form-check").evaluateAll((rows) => rows.map((row) => [
+    row.querySelector(":scope > span").textContent, row.querySelector("[role=checkbox]").hasAttribute("disabled"), row.querySelector("[role=checkbox]").getAttribute("aria-checked") === "true",
+  ]))
+  conversations.values = await channel.locator(".channel-value").allTextContents()
+  conversations.lists = await channel.locator(".channel-list summary").evaluateAll((rows) => rows.map((row) => Array.from(row.children, (child) => child.textContent).join(" ")))
   conversations.dialog = await channel.boundingBox()
   conversations.title = await channel.locator(".sheet-title").textContent()
   const topic = channel.getByRole("textbox", { name: "Topic" })

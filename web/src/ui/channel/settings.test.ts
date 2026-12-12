@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
+import { channelSettings } from "@/core/presentation"
 import { createTimeline, type Timeline } from "@/core/timeline"
-import type { Message } from "@/protocol"
+import type { Message, Moderation } from "@/protocol"
 
-import { applied, changed, entryCredit, entrySlot, lastOutsideChange, limitText, shown, type Changes, type Settings } from "./settings"
+import { entryCredit } from "./settings"
+
+const { applied, changed, entrySlot, lastOutsideChange, limitText, shown } = channelSettings
+type Changes = channelSettings.Changes
+type Settings = channelSettings.Settings
 
 const base: Settings = {
   moderated: false,
@@ -109,5 +114,84 @@ describe("a mode change someone else made", () => {
     const older = [line(1, { kind: "mode" })]
     expect(lastOutsideChange(holding(older, { kind: "detached", floor: 1, tail: [line(9, { kind: "mode" })], behind: true }))).toBe(9)
     expect(lastOutsideChange(holding(older, { kind: "detached", floor: 1, tail: [line(9)], behind: true }))).toBe(1)
+  })
+})
+
+describe("channel settings in both clients", () => {
+  it("keeps clearing separate from setting and requires permission for either", () => {
+    for (const may of [[], ["key"], ["limit"], ["key", "limit"]] as const) {
+      for (const field of channelSettings.modes(base, may).fields) {
+        const allowed = may.some((kind) => kind === field.kind)
+        for (const text of ["", " ", "  " + String(field.current) + " "]) {
+          const edit = channelSettings.fieldEdit(field, text)
+          expect(edit.dirty).toBe(false)
+          expect(edit.set).toBeNull()
+          expect(edit.remove).toEqual(!allowed ? null : field.kind === "key" ? { kind: "key", text: base.key } : { kind: "limit" })
+        }
+        for (const text of ["0", "1", "-1", "01", " 123 ", "999999", "1000000", "1e3", "1.5", "lots"]) {
+          const edit = channelSettings.fieldEdit(field, text)
+          const valid = field.kind === "key" || ["1", " 123 ", "999999"].includes(text)
+          expect(edit.set !== null).toBe(allowed && valid)
+          expect(edit.error !== null).toBe(allowed && !valid)
+        }
+      }
+    }
+  })
+
+  it("keeps drafts through outside changes and follows the server after a save", () => {
+    for (const base of ["", "before", "after"]) {
+      for (const draft of ["", "before", "after", "unsaved"]) {
+        for (const current of ["", "before", "after"]) {
+          const sync = channelSettings.followDraft(base, draft, current)
+          expect(sync ? current : draft).toBe(draft === base ? current : draft)
+          expect(sync ? current : base).toBe(draft === current || draft === base ? current : base)
+        }
+      }
+    }
+  })
+
+  it("rejects a stale read across a confirmation, then follows another operator", async () => {
+    vi.useFakeTimers()
+    try {
+      const initial = { settings: base, may: ["moderated" as const] }
+      const stale = Promise.withResolvers<typeof initial>()
+      const fresh = { ...initial, settings: { ...base, moderated: true, limit: 50 } }
+      const read = vi.fn<() => Promise<typeof initial>>().mockResolvedValue(initial).mockReturnValueOnce(stale.promise).mockResolvedValueOnce(fresh)
+      const panel = channelSettings.editor(read, () => Promise.resolve({ confirmed: true }), vi.fn())
+      panel.observe(11)
+      const inFlight = panel.refresh()
+      await panel.act("moderated", { kind: "moderated", on: true })
+      stale.resolve(initial)
+      await inFlight
+      expect(panel.get().data).toEqual(fresh)
+      panel.observe(12)
+      panel.observe(13)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(read).toHaveBeenCalledTimes(3)
+      expect(panel.get().data).toEqual(initial)
+      expect(panel.get().changes.size).toBe(0)
+      panel.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("blocks duplicate sends, scopes errors to the edited field and ignores late replies after close", async () => {
+    const key = Promise.withResolvers<{ confirmed: boolean; note?: string }>()
+    const send = vi.fn((request: Moderation) => request.kind === "key" ? key.promise : Promise.reject(new Error("Not allowed")))
+    const notice = vi.fn()
+    const panel = channelSettings.editor(() => Promise.resolve({ settings: base, may: ["limit", "key"] }), send, notice)
+    await panel.refresh()
+    const pending = panel.act("key", { kind: "key", text: base.key })
+    await panel.act("key", { kind: "key", text: base.key })
+    await panel.act("limit", { kind: "limit" })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(panel.get().changes.get("key")?.state).toBe("sending")
+    expect(panel.get().changes.get("limit")).toEqual({ state: "failed", reason: "Not allowed" })
+    panel.close()
+    key.resolve({ confirmed: true, note: "done" })
+    await pending
+    expect(notice).not.toHaveBeenCalled()
+    expect(panel.get().changes.size).toBe(0)
   })
 })

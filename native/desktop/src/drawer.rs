@@ -205,6 +205,9 @@ impl Window {
         if matches!(self.screen, Screen::Members(_)) {
             self.people_filter.clear();
         }
+        if matches!(self.screen, Screen::Modes(_)) {
+            self.chat.watch_channel(None);
+        }
         self.overlay = None;
         self.screen = screen;
         self.form = Form::default();
@@ -234,7 +237,10 @@ impl Window {
                     false,
                 )
             }
-            Screen::Modes(id) => self.fetch(Call::Settings(id), Self::load_modes),
+            Screen::Modes(id) => {
+                self.chat.watch_channel(Some(id));
+                self.sync_modes(id, tx);
+            }
             Screen::Add => {
                 self.fetch(Call::Presets, Self::store);
                 tx.focus("filter", false)

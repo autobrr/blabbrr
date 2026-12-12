@@ -9,7 +9,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead"
+type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead" | "channelSettings"
 type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof Api, Internal | BrowserPush>
 
@@ -17,7 +17,6 @@ export const calls = {
   signOut: ["Logout"],
   changePassword: ["Password", "String", "String"],
   members: ["Members", "u64"],
-  channelSettings: ["Settings", "u64"],
   moderate: ["Moderate", "u64", "Value"],
   muteBuffer: ["MuteRoom", "u64", "bool"],
   choosePreviews: ["Previews", "u64", "String"],

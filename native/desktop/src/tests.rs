@@ -382,7 +382,7 @@ fn inspect_conversations(rt: &mut Runtime<Window>, web: &Value) {
     assert_ne!(active, Some(help));
     assert_eq!(room_menu(rt, help), web["channel"]);
     click(rt, "room-action-Settings");
-    settled(rt);
+    wait_until(rt, |rt| rt.find("moderated").is_some());
     compare_dialog(rt, web, "dialog");
     assert_eq!(rt.state.screen, Screen::Modes(help));
     assert_eq!(rt.state.chat.active, active);
@@ -396,6 +396,26 @@ fn inspect_conversations(rt: &mut Runtime<Window>, web: &Value) {
     assert_eq!(text("panel-title"), web["title"].as_str());
     assert_eq!(text("locked-topic"), web["topic"].as_str());
     assert_eq!(rt.find("apply-topic").is_none(), web["locked"] == true);
+    let toggles: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.role == "checkbox")
+        .map(|e| {
+            let check = format!("check-{}", e.key.as_deref().unwrap());
+            json!([e.label, e.disabled, text(&check) == Some("✓")])
+        })
+        .collect();
+    assert_eq!(json!(toggles), web["switches"]);
+    assert_eq!(
+        json!([text("value-key"), text("value-limit")]),
+        web["values"]
+    );
+    let lists: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("list-")))
+        .map(|e| &e.label)
+        .collect();
+    assert_eq!(json!(lists), web["lists"]);
+    assert!(rt.find("apply-key").is_none() && rt.find("apply-limit").is_none());
     click(rt, "close");
     for (choice, enabled) in [("Show", true), ("Hide", false)] {
         room_menu(rt, help);
@@ -512,6 +532,60 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
         });
     }
     click(rt, "close-people");
+}
+
+fn inspect_modes(rt: &mut Runtime<Window>, room: u64) {
+    let scroll = |rt: &mut Runtime<Window>, key: &str| {
+        rt.update(|_, tx| tx.scroll_into_view(key.to_owned()));
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    let enabled = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key) && !e.disabled)
+    };
+    wait_until(rt, |rt| enabled(rt, "moderated"));
+    for checked in [true, false] {
+        click(rt, "moderated");
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.key.as_deref() == Some("check-moderated")
+            && (e.text.as_deref() == Some("✓")) == checked));
+        wait_until(rt, |rt| enabled(rt, "moderated"));
+        assert_eq!(rt.state.screen, Screen::Modes(room));
+    }
+    for (field, value) in [("key", "simkey"), ("limit", "50")] {
+        scroll(rt, field);
+        assert!(!enabled(rt, &format!("apply-{field}")));
+        click(rt, field);
+        if field == "limit" {
+            rt.key(Key::Text("0".into()).into());
+            rt.key(Key::Enter.into());
+            rt.frame(0.016);
+            assert!(rt.find("mode-error").is_some());
+            assert!(rt.find("remove-limit").is_none());
+            rt.key(Key::Backspace.into());
+        }
+        rt.key(Key::Text(value.into()).into());
+        rt.frame(0.016);
+        assert!(rt.find("mode-error").is_none());
+        assert!(enabled(rt, &format!("apply-{field}")));
+        rt.key(Key::Enter.into());
+        let remove = format!("remove-{field}");
+        wait_until(rt, |rt| enabled(rt, &remove));
+        assert_eq!(rt.state.form.get(field), value);
+        assert!(!enabled(rt, &format!("apply-{field}")));
+        scroll(rt, &remove);
+        click(rt, &remove);
+        wait_until(rt, |rt| rt.find(&remove).is_none());
+        assert_eq!(rt.state.form.get(field), "");
+    }
+    scroll(rt, "list-bans");
+    assert!(rt.find("empty-bans").is_none());
+    click(rt, "list-bans");
+    assert!(rt.find("empty-bans").is_some());
+    assert_eq!(rt.state.screen, Screen::Modes(room));
 }
 
 fn inspect_client(rt: &mut Runtime<Window>) {
@@ -713,8 +787,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| !s.chat.loading && !s.chat.has_newer);
     click(rt, "details");
     click(rt, "modes");
-    settled(rt);
-    assert!(rt.state.form.data["settings"].is_object());
+    inspect_modes(rt, room);
     click(rt, "close");
     let network = rt.state.chat.network().unwrap().id;
     click(rt, &format!("manage-{network}-trigger"));

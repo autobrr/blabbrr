@@ -13,8 +13,7 @@ import {
   initialOf,
   networkOrder,
   networkMenu,
-  topicEditor,
-  channelTitle,
+  channelSettings,
   networkControls,
   sidebarFor,
   roomBadge,
@@ -49,9 +48,10 @@ import {
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type Timeline } from "@/core/timeline"
 import { ApiError, createApi, openStream, type Api, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { ChatNotification, MemberList, ModerationKind, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+import type { ChatNotification, MemberList, Moderation, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
 import type { DialogMethod } from "./calls"
+import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
 import { sidebar } from "./sidebar"
@@ -71,6 +71,7 @@ const listeners = new Map<string, (event: StreamFrame) => void>()
 const commands = new Map<number, string>()
 let completed: { room: number; text: string } | undefined
 let problem: string | undefined
+let channel: ReturnType<typeof openChannel> | undefined
 let session: Session
 let previous: SessionState | undefined
 let lastTimeline: Timeline | undefined
@@ -137,6 +138,9 @@ const api = createApi({
 
 type Input =
   | { op: "start"; login: SignIn; restore: boolean; setup: boolean; preferred: number | null }
+  | { op: "channel"; room: number | null }
+  | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
+  | { op: "refreshModes" }
   | { op: "tick" }
   | { op: "frame"; id: number; type: string; data: string }
   | ({ op: "response"; id: number } & Response)
@@ -209,6 +213,15 @@ export function input(raw: string) {
       }
       return
     }
+    case "channel":
+      channel?.editor.close()
+      channel = event.room === null ? undefined : openChannel(event.room, session, api, (message) => { problem = message })
+      return
+    case "refreshModes":
+      return void channel?.editor.refresh()
+    case "changeMode":
+      if (channel?.room === event.room) void channel.editor.act(event.slot, event.action)
+      return
     case "tick":
       for (const [id, timer] of timers) {
         if (timer.due <= Date.now()) {
@@ -272,6 +285,7 @@ export function input(raw: string) {
 
 export function drain() {
   const state = session.getState()
+  if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, rosters, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
   const target = active !== null && timeline ? takeTarget(active, timeline.status, timeline.target) : null
@@ -335,7 +349,7 @@ type QueryInput =
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
   | { kind: "roomMenu"; id: number }
-  | { kind: "channelTopic"; id: number; draft: string | null; topicLock: boolean; may: ModerationKind[] }
+  | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
   | { kind: "soju"; networks: SojuNetwork[]; username: string; skipped: string[] }
@@ -368,12 +382,7 @@ function answer(request: QueryInput) {
     const change = request.hide ? withSite : withoutSite
     return { neverPreview: change(preferences.neverPreview, request.site) }
   }
-  if (request.kind === "channelTopic") {
-    const room = buffers.find((entry) => entry.id === request.id && entry.kind === "channel" && !entry.closed)
-    if (!room) return null
-    const current = room.topic?.text ?? ""
-    return { title: channelTitle(room.name), current, ...topicEditor(current, request.draft ?? current, request.topicLock, request.may) }
-  }
+  if (request.kind === "channelPanel") return channel?.room === request.id ? channel.panel(request.drafts) : null
   if (request.kind === "roomMenu") {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)

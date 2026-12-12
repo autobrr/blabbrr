@@ -1,10 +1,6 @@
 use super::*;
 use blabbrr_core::{MuteTarget, RoomCommand, RoomMute};
 
-fn allowed(data: &Value, kind: &str) -> bool {
-    items(&data["may"]).iter().any(|v| v == kind)
-}
-
 impl Window {
     fn mute_room(&mut self, mute: &RoomMute) {
         let call = match mute.target {
@@ -209,166 +205,6 @@ impl Window {
         }
         body
     }
-    pub fn load_modes(&mut self, data: Value, _: &mut Tx) {
-        let Screen::Modes(room) = self.screen else {
-            return;
-        };
-        if let Some(topic) = self.chat.channel_topic(room, &data, None) {
-            self.form.set("topic", topic.current);
-            self.form.set("channel-title", topic.title);
-        }
-        self.form.set(
-            "limit",
-            data["settings"]["limit"]
-                .as_u64()
-                .map(|v| v.to_string())
-                .unwrap_or_default(),
-        );
-        self.form.set("key", string(&data["settings"]["key"]));
-        self.form.data = data;
-    }
-    fn save_topic(&mut self) {
-        let Screen::Modes(room) = self.screen else {
-            return;
-        };
-        if let Some(request) = self
-            .chat
-            .channel_topic(room, &self.form.data, Some(self.form.get("topic")))
-            .and_then(|v| v.request)
-        {
-            self.fetch(Call::Moderate(room, request), |s, result, _| {
-                s.chat.notice = string(&result["note"]).to_owned();
-            });
-        }
-    }
-
-    fn modes(&self, room: u64) -> El {
-        let f = &self.form;
-        let vals = &f.data["settings"];
-        let mut body = stack();
-        if !vals.is_object() {
-            return body;
-        }
-        if let Some(topic) = self.chat.channel_topic(room, &f.data, Some(f.get("topic"))) {
-            body = body.child(heading("Topic"));
-            if topic.locked {
-                let text = if topic.current.is_empty() {
-                    topic.placeholder
-                } else {
-                    topic.current
-                };
-                body = body
-                    .child(
-                        label(text, 14., 400., foreground())
-                            .wrap()
-                            .selectable(true)
-                            .key("locked-topic")
-                            .w_full()
-                            .padding(10.)
-                            .border(1., edge())
-                            .radius(7.),
-                    )
-                    .child(hint(topic.hint));
-            } else {
-                body = body
-                    .child(
-                        f.input("topic", &topic.placeholder, false)
-                            .label("Topic")
-                            .disabled(f.busy.is_some())
-                            .on_submit(|s: &mut Window, _| s.save_topic()),
-                    )
-                    .child(
-                        action("apply-topic", &topic.action)
-                            .disabled(f.busy.is_some() || topic.request.is_none())
-                            .on_press(Self::save_topic),
-                    );
-            }
-        }
-        if let Some(note) = vals["note"].as_str() {
-            body = body.child(hint(note))
-        }
-        for (kind, title) in [
-            ("invite", "Invite"),
-            ("key", "Channel key"),
-            ("limit", "User limit"),
-        ] {
-            if !allowed(&f.data, kind) {
-                continue;
-            }
-            body = body.child(f.field(kind, title, kind == "key")).child(
-                action(
-                    &format!("apply-{kind}"),
-                    if kind == "invite" { "Invite" } else { "Apply" },
-                )
-                .on_press(move |s: &mut Window| {
-                    let value = s.form.get(kind);
-                    let mut data = json!({"kind":kind});
-                    if kind == "invite" {
-                        data["nick"] = json!(value)
-                    } else {
-                        data["text"] = json!(value);
-                        data["on"] = json!(!value.is_empty());
-                        if kind == "key" && value.is_empty() {
-                            data["text"] = s.form.data["settings"]["key"].clone()
-                        }
-                    }
-                    s.fetch(Call::Moderate(room, data), Self::finish)
-                }),
-            );
-        }
-        for (k, title) in [
-            ("moderated", "Moderated"),
-            ("inviteOnly", "Invite only"),
-            ("topicLock", "Topic lock"),
-        ] {
-            let on = vals[k] == true;
-            let control = action(k, &format!("{}  {title}", if on { "✓" } else { "○" }));
-            body = body.child(if allowed(&f.data, k) {
-                control.on_press(move |s: &mut Window| {
-                    s.fetch(
-                        Call::Moderate(room, json!({"kind":k,"on":!on})),
-                        Self::finish,
-                    )
-                })
-            } else {
-                control.disabled(true)
-            })
-        }
-        for list in items(&vals["lists"]) {
-            let name = string(&list["name"]);
-            let kind = match name {
-                "bans" => "unban",
-                "quiets" => "unquiet",
-                "exemptions" => "unexempt",
-                "invexes" => "uninvex",
-                _ => continue,
-            };
-            body = body.child(heading(name));
-            if let Some(note) = list["note"].as_str() {
-                body = body.child(hint(note))
-            }
-            for (i, item) in items(&list["entries"]).iter().enumerate() {
-                let mask = string(&item["mask"]).to_owned();
-                body = body.child(hint(format!(
-                    "{}  {}  {}",
-                    mask,
-                    string(&item["by"]),
-                    string(&item["at"])
-                )));
-                if allowed(&f.data, kind) {
-                    body = body.child(action(&format!("{kind}-{i}"), "Remove").on_press(
-                        move |s: &mut Window| {
-                            s.fetch(
-                                Call::Moderate(room, json!({"kind":kind,"mask":mask})),
-                                Self::finish,
-                            )
-                        },
-                    ))
-                }
-            }
-        }
-        body
-    }
     fn message_actions(&self, id: u64) -> El {
         let Some(m) = self.chat.lines.iter().find(|m| m.id == id) else {
             return stack();
@@ -506,7 +342,23 @@ impl Window {
                         group()
                             .child(nav("show-members", "Members", Screen::Members(id)))
                             .child(nav("modes", "Channel settings", Screen::Modes(id))),
-                    )
+                    );
+                    if self.chat.active == Some(id)
+                        && items(&self.members["may"])
+                            .iter()
+                            .any(|kind| kind == "invite")
+                    {
+                        body = body.child(
+                            group()
+                                .child(f.input("invite", "Invite", false).w(0.).grow(1.).min_w(0.))
+                                .child(action("apply-invite", "Invite")
+                                    .disabled(f.get("invite").trim().is_empty())
+                                    .on_press(move |s: &mut Window| {
+                                        let invite = json!({"kind":"invite","nick":s.form.get("invite").trim()});
+                                        s.fetch(Call::Moderate(id, invite), Self::finish)
+                                    })),
+                        )
+                    }
                 }
                 if let Some(menu) = self.chat.room_menu(id) {
                     body = body.child(
