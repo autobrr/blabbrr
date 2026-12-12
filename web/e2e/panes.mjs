@@ -387,20 +387,30 @@ const slide = async (tap) => {
     window.slideDone = new Promise((done) => {
       let touched = null
       addEventListener("touchstart", (event) => (touched ??= event.timeStamp), { capture: true, once: true })
-      let last = ""
-      let moved = 0
+      const panes = document.querySelector(".panes")
+      const chat = panes.querySelector(".pane-chat")
+      const position = () => `${Math.round(panes.scrollLeft)}/${Math.round(chat.getBoundingClientRect().left)}`
+      let last = position()
+      let first = null
+      let moved = null
       let quiet = 0
-      const tick = (time) => {
-        const here = `${Math.round(document.querySelector(".panes").scrollLeft)}/${Math.round(document.querySelector(".pane-chat").getBoundingClientRect().left)}`
+      const measure = () => {
+        const here = position()
         if (here !== last) {
           last = here
-          moved = time
+          moved = performance.now()
+          first ??= moved
           quiet = 0
-        } else {
-          quiet++
         }
+      }
+      const observer = new MutationObserver(measure)
+      observer.observe(panes.querySelector(".pane-track"), { attributeFilter: ["style"] })
+      const tick = () => {
+        if (touched !== null) quiet++
+        measure()
         if (touched !== null && quiet >= 30) {
-          done(Math.round(moved - touched))
+          observer.disconnect()
+          done({ first: Math.round((first ?? touched) - touched), took: Math.round((moved ?? touched) - touched) })
         } else {
           requestAnimationFrame(tick)
         }
@@ -409,8 +419,8 @@ const slide = async (tap) => {
     })
   })
   await tap()
-  const took = await page.evaluate(() => window.slideDone)
-  return { took, ...(await state()) }
+  const times = await page.evaluate(() => window.slideDone)
+  return { ...times, ...(await state()) }
 }
 const scrim = (x) => () => page.touchscreen.tap(x, height / 2)
 const slides = [
@@ -423,7 +433,7 @@ const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane ==
 check(
   slides.every(([, at, pane]) => at.took > 0 && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
   "a tap slides a pane fully in or out within a quarter second, and it then stays still",
-  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown}`).join(", "),
+  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (first motion at ${at.first}ms)`).join(", "),
 )
 
 await page.emulateMedia({ reducedMotion: "reduce" })

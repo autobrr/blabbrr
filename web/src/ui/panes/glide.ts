@@ -45,7 +45,9 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     return target === "chat" ? nearest(offset) : target
   }
 
-  function move(pane: Pane, animate = true, started = performance.now()) {
+  function move(pane: Pane, animate = true, tap?: number) {
+    const now = performance.now()
+    const started = tap === undefined ? now : Math.min(tap, now)
     cancelAnimationFrame(frame)
     target = pane
     const from = offset
@@ -73,13 +75,13 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     frame = requestAnimationFrame(tick)
   }
 
-  function sync(shown: Pane, members: boolean) {
+  function sync(shown: Pane, members: boolean, started?: number) {
     hasEnd = members
     const pane = !members && shown === "end" ? "chat" : shown
     if (pane !== shown) choose(pane)
     if (target !== pane || (!members && offset < 0)) {
       swipe = null
-      move(pane, members || offset >= 0)
+      move(pane, members || offset >= 0, started)
     }
   }
 
@@ -141,7 +143,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   function back(event: MouseEvent) {
     if (target === "chat") return
     swipe = null
-    move("chat", true, Math.min(event.timeStamp, performance.now()))
+    move("chat", true, event.timeStamp)
     choose("chat")
   }
 

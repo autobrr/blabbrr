@@ -8,6 +8,27 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each(["start", "end"] as const)("includes the time to handle a tap when opening %s", (side) => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const track = document.createElement("div")
+  const settled = vi.fn()
+  const slide = paneMotion({
+    track, start: document.createElement("aside"), scrim: document.createElement("button"),
+    land: vi.fn(), settle: settled, choose: vi.fn(),
+  })
+  const tap = performance.now()
+  vi.advanceTimersByTime(95)
+  slide.sync(side, true, tap)
+  vi.advanceTimersByTime(32)
+  const progress = Math.abs(Number(track.style.getPropertyValue("--pane-offset")))
+  expect(progress).toBeGreaterThan(0)
+  expect(progress).toBeLessThan(1)
+  vi.advanceTimersByTime(115)
+  expect(settled).toHaveBeenCalledExactlyOnceWith(side)
+  slide.destroy()
+})
+
 it.each(["start", "end"] as const)("a delayed tap on the dimmed chat returns from %s within a quarter second", (side) => {
   vi.useFakeTimers()
   vi.stubGlobal("matchMedia", () => ({ matches: false }))

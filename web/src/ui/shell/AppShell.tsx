@@ -113,7 +113,8 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const peopleButton = useRef<HTMLButtonElement>(null)
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
-  const [pane, setPane] = useState<Pane>("chat")
+  const [{ pane, started }, showPane] = useState<{ pane: Pane; started?: number }>({ pane: "chat" })
+  const setPane = (next: Pane, time?: number) => showPane({ pane: next, started: time })
   const [subject, setSubject] = useState<NetworkId | null>(null)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
   const content = useSessionState(stageContent)
@@ -258,7 +259,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
-          <IconAction label="Show networks and channels" onClick={() => setPane("start")}>
+          <IconAction label="Show networks and channels" onClick={(event) => setPane("start", event.timeStamp)}>
             <Menu aria-hidden />
             {mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
@@ -282,7 +283,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             size="sm"
             className="head-people h-9"
             aria-busy={members.state === "loading"}
-            onClick={() => (sides.people === "Pane" ? setPane("end") : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
+            onClick={(event) => (sides.people === "Pane" ? setPane("end", event.timeStamp) : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
           >
             <Users aria-hidden />
             <span aria-hidden>{people.count}</span>
@@ -331,6 +332,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       ) : (
         <Panes
           shown={pane}
+          started={started}
           returnTarget={drafts.takeFocus}
           onShown={setPane}
           start={sidebar}

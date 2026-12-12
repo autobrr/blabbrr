@@ -8,6 +8,7 @@ import type { Pane } from "./settle"
 type Props = {
   readonly returnTarget: () => HTMLElement | null
   readonly shown: Pane
+  readonly started?: number
   readonly onShown: (pane: Pane) => void
   readonly start: ReactNode
   readonly startLabel: string
@@ -18,7 +19,7 @@ type Props = {
 
 const typed = "input, textarea, [contenteditable]:not([contenteditable='false'])"
 
-export function Panes({ shown, returnTarget, onShown, start, startLabel, end, endLabel, children }: Props) {
+export function Panes({ shown, started, returnTarget, onShown, start, startLabel, end, endLabel, children }: Props) {
   const track = useRef<HTMLDivElement>(null)
   const startPane = useRef<HTMLElement>(null)
   const endPane = useRef<HTMLElement>(null)
@@ -56,8 +57,8 @@ export function Panes({ shown, returnTarget, onShown, start, startLabel, end, en
   }, [])
 
   useLayoutEffect(() => {
-    motion.current?.sync(shown, hasEnd)
-  }, [shown, hasEnd])
+    motion.current?.sync(shown, hasEnd, started)
+  }, [shown, hasEnd, started])
 
   useLayoutEffect(() => {
     if (landing === "chat") returnTarget()?.focus({ preventScroll: true })
