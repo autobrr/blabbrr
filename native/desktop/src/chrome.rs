@@ -28,59 +28,118 @@ pub fn shortcut(key: &str) -> String {
         format!("Ctrl {key}")
     }
 }
-fn tool(key: &str, name: &str, glyph: &'static Icon, binding: &str) -> El {
+pub fn dot(rem: f32) -> El {
+    el().size(rem * 0.5, rem * 0.5)
+        .radius(rem * 0.25)
+        .fill(blue())
+        .pin(None, Some(rem * 0.45), Some(rem * 0.45), None)
+}
+pub fn badge(value: &blabbrr_core::Badge, rem: f32) -> El {
+    row()
+        .min_w(1.35 * rem)
+        .h(1.35 * rem)
+        .px(0.4 * rem)
+        .center()
+        .radius(0.7 * rem)
+        .label(value.title.clone())
+        .fill(if value.mention { blue() } else { edge() })
+        .child(label(
+            &value.label,
+            0.75 * rem,
+            650.,
+            if value.mention { bg() } else { foreground() },
+        ))
+}
+fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {
+    let size = layout::ICONBUTTON * rem;
+    button(key, title, glyph).size(size, size)
+}
+fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) -> El {
     let ink = mix(panel(), foreground(), 0.84);
     let mut item = group()
         .key(key.to_owned())
         .role("button")
         .label(name.to_owned())
         .focusable(true)
-        .h(28.)
-        .px(8.)
-        .gap(10.)
+        .py(layout::TOOLPAD * rem)
+        .px(0.5 * rem)
+        .gap(0.6 * rem)
         .radius(8.)
         .hover(hover())
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 15.).color(ink))
-        .child(label(name, 15., 400., ink));
+        .child(
+            text(name.to_owned())
+                .font(
+                    TextStyle::new(layout::TOOLTEXT * rem, 400.)
+                        .lh(layout::TOOLTEXT * rem * layout::LINEHEIGHT),
+                )
+                .color(ink)
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        );
     if !binding.is_empty() {
-        let key = shortcut(binding);
-        item = item.child(spacer()).child(
-            label(key, 11., 400., dim())
+        item = item.child(
+            label(shortcut(binding), 0.6875 * rem, 400., dim())
                 .border(1., edge())
-                .px(5.)
-                .py(2.)
+                .px(0.3 * rem)
+                .py(0.125 * rem)
                 .radius(4.),
         )
     }
     item
 }
 pub fn sidebar(s: &Window) -> El {
+    let rem = s.rem();
+    let inset = layout::SIDEINSET * rem;
+    let title_size = layout::BRANDSIZE * rem;
+    let count = s.chat.sidebar.mentions;
+    let mut mentions = tool(rem, "mentions", "Mentions", &AT, "").on_press(Window::mentions);
+    if count > 0 {
+        mentions = mentions.child(badge(
+            &blabbrr_core::Badge {
+                label: count.to_string(),
+                title: format!("{count} mentions"),
+                mention: true,
+            },
+            rem,
+        ));
+    }
     let mut list = col()
-        .w(layout::SIDEBAR * s.rem() - 1.)
+        .w(layout::SIDEBAR * rem - 1.)
         .h_full()
         .fill(panel())
-        .px(10.)
-        .py(12.)
-        .child(label("blabbrr", 25.6, 800., mix(blue(), dim(), 0.68)).px(8.))
+        .px(inset)
+        .pt(rem)
+        .pb(inset)
+        .gap(layout::SIDEGAP * rem)
+        .child(
+            text("blabbrr")
+                .font(
+                    TextStyle::new(title_size, 800.)
+                        .lh(title_size)
+                        .tracking(-0.02 * title_size),
+                )
+                .color(mix(blue(), foreground(), 0.5))
+                .px(0.5 * rem),
+        )
         .child(
             col()
-                .pt(12.)
                 .gap(2.)
                 .child(
-                    tool("jump-to", "Jump to", &ARROW, "K")
+                    tool(rem, "jump-to", "Jump to", &ARROW, "K")
                         .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Jump, tx)),
                 )
                 .child(
-                    tool("search", "Search history", &FIND, "F")
+                    tool(rem, "search", "Search history", &FIND, "F")
                         .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
                 )
-                .child(tool("mentions", "Mentions", &AT, "").on_press(Window::mentions)),
+                .child(mentions),
         )
         .child(
             col()
                 .key("rooms")
-                .pt(12.)
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
@@ -99,64 +158,78 @@ pub fn sidebar(s: &Window) -> El {
     list.child(
         group()
             .key("sidebar-tools")
-            .gap(4.)
+            .gap(0.25 * rem)
             .child(
-                tool("add-network", "Add a network", &PLUS, "")
-                    .w(163.)
+                tool(rem, "add-network", "Add a network", &PLUS, "")
+                    .py(layout::TOOLPAD * rem + 1.)
+                    .w(0.)
+                    .grow(1.)
                     .border(1., edge())
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
             )
             .child(
-                button("appearance", "Theme", &PALETTE)
+                icon_button(rem, "appearance", "Change the theme", &PALETTE)
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
             )
             .child(
-                button("settings", "Settings", &GEAR)
+                icon_button(rem, "settings", "Settings", &GEAR)
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Settings, tx)),
             ),
     )
 }
 
 pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
+    let rem = s.rem();
+    let hidden = !wide || s.settings["hideChannels"] == true;
+    let mentions = s.chat.sidebar.mentions;
+    let mut channels = icon_button(
+        rem,
+        "channels",
+        if !wide {
+            "Show networks and channels"
+        } else if hidden {
+            "Show the channel list"
+        } else {
+            "Hide the channel list"
+        },
+        if !wide {
+            &MENU
+        } else if hidden {
+            &OPEN
+        } else {
+            &PANEL
+        },
+    );
+    if hidden && mentions > 0 {
+        channels = channels.child(dot(rem));
+    }
     let mut head = group()
-        .h(layout::HEADER * s.rem() - 1.)
-        .px(8.)
-        .gap(4.)
-        .child(
-            button(
-                "channels",
-                "Toggle channel list",
-                if !wide {
-                    &MENU
-                } else if s.settings["hideChannels"] == true {
-                    &OPEN
-                } else {
-                    &PANEL
-                },
-            )
-            .on_press(move |s: &mut Window, tx: &mut Tx| {
-                if !wide {
-                    return s.show(Screen::Channels, tx);
-                }
-                s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
-                s.persist()
-            }),
-        );
+        .h(layout::HEADER * rem - 1.)
+        .px(0.5 * rem)
+        .gap(0.25 * rem)
+        .child(channels.on_press(move |s: &mut Window, tx: &mut Tx| {
+            if !wide {
+                return s.show(Screen::Channels, tx);
+            }
+            s.settings["hideChannels"] = json!(s.settings["hideChannels"] != true);
+            s.persist()
+        }));
     let Some(c) = s.chat.channel() else {
         return head.child(heading("blabbrr"));
     };
     let room = c.id;
     let network = s.chat.network().map_or("", |n| n.name.as_str());
+    let caption = &s.chat.sidebar.caption;
     let topic = c
         .topic
         .as_ref()
-        .map_or_else(|| network.to_owned(), |t| format!("{network} · {}", t.text));
+        .map_or_else(|| caption.to_owned(), |t| format!("{caption} · {}", t.text));
     head = head.child(
         col()
             .grow(1.)
             .min_w(0.)
             .gap(1.)
-            .px(6.)
+            .px(0.4 * rem)
             .key("details")
             .label("Conversation details")
             .role("button")
@@ -164,14 +237,14 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
             .child(
                 label(
                     if c.kind == "server" { network } else { &c.name },
-                    18.,
-                    700.,
+                    1.125 * rem,
+                    750.,
                     foreground(),
                 )
                 .truncate(),
             )
             .child(
-                label(&topic, 12., 400., dim())
+                label(&topic, 0.75 * rem, 400., dim())
                     .truncate()
                     .help_when_truncated(&topic),
             )
@@ -184,12 +257,14 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
         )
     }
     if c.kind == "channel" && !c.closed {
-        let count = items(&s.members["members"]).len();
+        let count = s.members["members"]
+            .as_array()
+            .map_or_else(|| "–".to_owned(), |list| list.len().to_string());
         head = head.child(
-            button("members", "Toggle people", &PEOPLE)
-                .w(54.)
-                .gap(6.)
-                .child(label(count.to_string(), 14., 400., dim()))
+            icon_button(rem, "members", "Toggle people", &PEOPLE)
+                .w(3.375 * rem)
+                .gap(0.3 * rem)
+                .child(label(count, 0.875 * rem, 400., dim()))
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
                     if can_dock {
                         s.settings["hidePeople"] = json!(s.settings["hidePeople"] != true);
@@ -200,11 +275,16 @@ pub fn header(s: &Window, can_dock: bool, wide: bool) -> El {
                 }),
         );
     }
+    let mut pings =
+        icon_button(rem, "pings", "Show mentions of you", &AT).on_press(Window::mentions);
+    if mentions > 0 {
+        pings = pings.child(dot(rem));
+    }
     head.child(
-        button("find", "Search history", &FIND)
+        icon_button(rem, "find", "Search history", &FIND)
             .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
     )
-    .child(button("pings", "Mentions", &AT).on_press(Window::mentions))
+    .child(pings)
 }
 
 pub fn people(s: &Window) -> El {

@@ -53,6 +53,7 @@ struct Window {
     members: Value,
     settings: Value,
     folded: std::collections::HashSet<u64>,
+    network_drop: Option<u64>,
     reply: Option<u64>,
     quote: String,
     prefix: String,

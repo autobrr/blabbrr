@@ -1,4 +1,4 @@
-import { behind, waiting } from "@/core/presentation"
+import { behind, waiting, mentionCount, roomBadge, placed, sidebarFor, networkOrder, type NetworkSection } from "@/core/presentation"
 import {
   ArrowDown,
   ArrowUp,
@@ -33,9 +33,8 @@ import { ActionMenu, ActionMenuButton, IconAction, keys, useSession, useSessionS
 import { useNetworkSwitch } from "../networks"
 import { choiceFor, previewsShown } from "../previews"
 import { toast } from "../primitives"
-import { SortableItem, SortableList, stepped, type Grip } from "../sortable"
+import { SortableItem, SortableList, type Grip } from "../sortable"
 import { useFolds, useMutedOpen } from "./folds"
-import { groupNetworks, keptInSight, placed } from "./groups"
 import { NetworkMark } from "./NetworkMark"
 
 type Props = {
@@ -51,23 +50,12 @@ type Props = {
   readonly onSettings: () => void
 }
 
-const phaseLabels = {
-  connecting: "Connecting",
-  authenticating: "Signing in",
-  joining: "Joining channels",
-  ready: "",
-  waiting: "Reconnecting",
-  stopped: "Off",
-} as const satisfies Record<NetworkStatus["phase"], string>
-
-
-
 export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
   const session = useSession()
   const networks = useSessionState((state) => state.networks)
   const buffers = useSessionState((state) => state.buffers)
   const active = useSessionState((state) => state.active)
-  const mentions = buffers.reduce((total, buffer) => total + (buffer.muted ? 0 : buffer.mentions), 0)
+  const mentions = mentionCount(buffers)
   const { folded, setFolded } = useFolds()
   const folding = useSessionState((state) => state.preferences.networkClick) === "fold"
   const marked = useSessionState((state) => state.preferences.networkIcons)
@@ -75,20 +63,17 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
-  const { following, quiet } = groupNetworks(networks, gather)
-  const holdsActive = (network: NetworkStatus) => buffers.some((buffer) => buffer.id === active && buffer.network === network.id)
+  const { following, quiet } = sidebarFor(networks, buffers, active, gather)
   const allIds = networks.map((network) => network.id)
-  const followingIds = following.map((network) => network.id)
-  const quietIds = quiet.map((network) => network.id)
+  const followingIds = following.map(({ network }) => network.id)
+  const quietIds = quiet.map(({ network }) => network.id)
   const nameOf = (id: NetworkId) => networks.find((network) => network.id === id)?.name ?? "That network"
   const reorder = (group: readonly NetworkId[]) => session.orderNetworks(placed(allIds, group))
-  const steps = (group: readonly NetworkId[], id: NetworkId) => {
-    const up = stepped(group, id, -1)
-    const down = stepped(group, id, 1)
-    return { up: up === null ? null : () => reorder(up), down: down === null ? null : () => reorder(down) }
+  const step = (id: NetworkId, over: NetworkId | undefined) => over === undefined ? null : () => {
+    const order = networkOrder(networks, gather, id, over)
+    if (order) session.orderNetworks(order)
   }
 
-  const tucked = (shut: boolean, buffer: Buffer) => shut && buffer.id !== active && !waiting(buffer)
   const leave = (buffer: Buffer) => {
     session.command(buffer.id, "/part").catch((error: unknown) => {
       toast.error(error instanceof Error ? error.message : `${buffer.name} was not left.`)
@@ -118,60 +103,51 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
     buffer.kind === "channel" && !buffer.closed ? [{ label: "Channel settings", icon: SlidersHorizontal, opensDialog: true, run: () => onChannelSettings(buffer.id) }] : [],
     buffer.kind === "channel" ? [{ label: `Leave ${buffer.name}`, icon: LogOut, destructive: true, run: () => leave(buffer) }] : [],
   ]
-  const room = (shut: boolean, network: NetworkStatus) => (buffer: Buffer) => (
-    <li key={buffer.id} className="tuck-row" data-tucked={tucked(shut, buffer) ? "" : undefined} inert={tucked(shut, buffer)}>
-      <div className="tuck">
-        <ActionMenu actions={roomActions(buffer, network)}>
-          <button
-            type="button"
-            className="room"
-            aria-current={buffer.id === active ? "page" : undefined}
-            data-muted={buffer.muted ? "" : undefined}
-            data-unread={buffer.unread > 0 && !buffer.muted ? "" : undefined}
-            onPointerEnter={() => session.warm(buffer.id)}
-            onFocus={() => session.warm(buffer.id)}
-            onClick={() => onPick(buffer.id)}
-          >
-            <span className="room-name">{buffer.name}</span>
-            {buffer.muted && <BellOff size={13} aria-label="Muted" />}
-            {!buffer.muted && buffer.mentions > 0 && (
-              <span className="badge badge-mention" aria-label={`${buffer.mentions} mentions`}>
-                {buffer.mentions}
-              </span>
-            )}
-            {!buffer.muted && buffer.mentions === 0 && buffer.unread > 0 && (
-              <span className="badge" aria-label={`${buffer.unread} unread`}>
-                {buffer.unread > 999 ? "999+" : buffer.unread}
-              </span>
-            )}
-          </button>
-        </ActionMenu>
-      </div>
-    </li>
-  )
+  const room = (shut: boolean, { network, pinned }: NetworkSection) => (buffer: Buffer) => {
+    const tucked = shut && !pinned.has(buffer.id)
+    const badge = roomBadge(buffer)
+    return (
+      <li key={buffer.id} className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
+        <div className="tuck">
+          <ActionMenu actions={roomActions(buffer, network)}>
+            <button
+              type="button"
+              className="room"
+              aria-current={buffer.id === active ? "page" : undefined}
+              data-muted={buffer.muted ? "" : undefined}
+              data-unread={buffer.unread > 0 && !buffer.muted ? "" : undefined}
+              onPointerEnter={() => session.warm(buffer.id)}
+              onFocus={() => session.warm(buffer.id)}
+              onClick={() => onPick(buffer.id)}
+            >
+              <span className="room-name">{buffer.name}</span>
+              {buffer.muted && <BellOff size={13} aria-label="Muted" />}
+              {badge && <span className={badge.mention ? "badge badge-mention" : "badge"} aria-label={badge.title}>{badge.label}</span>}
+            </button>
+          </ActionMenu>
+        </div>
+      </li>
+    )
+  }
 
-  const networkSection = (network: NetworkStatus, grip: Grip, group: readonly NetworkId[]) => {
-    const own = buffers.filter((buffer) => buffer.network === network.id && !buffer.closed)
-    const server = own.find((buffer) => buffer.kind === "server")
-    const channels = own.filter((buffer) => buffer.kind === "channel")
-    const queries = own.filter((buffer) => buffer.kind === "query")
-    const label = phaseLabels[network.phase]
+  const networkSection = (section: NetworkSection, grip: Grip) => {
+    const { network, server, channels, queries, label, pinned, unread } = section
     const shut = folded.has(network.id)
-    const privateTucked = queries.every((buffer) => tucked(shut, buffer))
+    const privateTucked = shut && queries.every((buffer) => !pinned.has(buffer.id))
     return (
       <section key={network.id} className="network">
         <NetworkRow
           network={network}
           server={server}
           shut={shut}
-          unread={own.some(behind)}
+          unread={unread.length > 0}
           onFold={(fold) => setFolded(network.id, fold)}
-          onMarkAllRead={() => own.filter(behind).forEach((buffer) => session.markRead(buffer.id))}
+          onMarkAllRead={() => unread.forEach((id) => session.markRead(id))}
           onEdit={() => onEditNetwork(network.id)}
           onRemove={() => onRemoveNetwork(network.id)}
           onPick={onPick}
           grip={grip}
-          moves={steps(group, network.id)}
+          moves={{ up: step(network.id, section.up), down: step(network.id, section.down) }}
         >
           {folding ? (
             <>
@@ -239,9 +215,9 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
             </>
           )}
         </NetworkRow>
-        {network.phase === "waiting" && network.detail !== undefined && <p className="network-detail">{network.detail}</p>}
+        {section.detail !== undefined && <p className="network-detail">{section.detail}</p>}
         <div className="network-rooms" id={`${listId}-${network.id}`}>
-          {channels.length > 0 && <ul>{channels.map(room(shut, network))}</ul>}
+          {channels.length > 0 && <ul>{channels.map(room(shut, section))}</ul>}
           {queries.length > 0 && (
             <>
               <div className="tuck-row" data-tucked={privateTucked ? "" : undefined}>
@@ -249,7 +225,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
                   <p className="list-label">Private</p>
                 </div>
               </div>
-              <ul>{queries.map(room(shut, network))}</ul>
+              <ul>{queries.map(room(shut, section))}</ul>
             </>
           )}
         </div>
@@ -279,9 +255,9 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
       </div>
       <div className="sidebar-scroll">
         <SortableList items={followingIds} name={nameOf} onMove={reorder}>
-          {following.map((network) => (
-            <SortableItem key={network.id} id={network.id} className="network-slot">
-              {(grip) => networkSection(network, grip, followingIds)}
+          {following.map((section) => (
+            <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
+              {(grip) => networkSection(section, grip)}
             </SortableItem>
           ))}
         </SortableList>
@@ -295,11 +271,11 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
             </button>
             <div className="muted-networks" id={`${listId}-muted`}>
               <SortableList items={quietIds} name={nameOf} onMove={reorder}>
-                {quiet.map((network) => {
-                  const shown = keptInSight(network, mutedOpen, holdsActive, active)
+                {quiet.map((section) => {
+                  const shown = mutedOpen || section.holdsActive
                   return (
-                    <SortableItem key={network.id} id={network.id} className="tuck-row network-slot" data-tucked={shown ? undefined : ""} inert={!shown}>
-                      {(grip) => <div className="tuck">{networkSection(network, grip, quietIds)}</div>}
+                    <SortableItem key={section.network.id} id={section.network.id} className="tuck-row network-slot" data-tucked={shown ? undefined : ""} inert={!shown}>
+                      {(grip) => <div className="tuck">{networkSection(section, grip)}</div>}
                     </SortableItem>
                   )
                 })}

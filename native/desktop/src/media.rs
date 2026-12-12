@@ -174,6 +174,9 @@ impl Window {
             .photos
             .get(&Picture::Icon(n.id, n.icon.clone()))?
             .as_ref()?;
-        Some(el().size(20., 20.).pixels_fit(p, rune::SurfaceFit::Fit))
+        Some(
+            el().size(self.rem(), self.rem())
+                .pixels_fit(p, rune::SurfaceFit::Fit),
+        )
     }
 }

@@ -347,7 +347,7 @@ impl Window {
             Key::Escape if self.reply.is_some() => self.clear_reply(),
             _ if self.screen != Screen::None => return false,
             Key::Tab if self.draft.focused && !ev.mods.shift => return self.complete(None, tx),
-            Key::Up | Key::Down if ev.mods.alt => {
+            Key::Up | Key::Down if ev.mods.alt && self.draft.focused => {
                 if let Some(id) = self.chat.reply_target(self.reply, ev.key == Key::Up) {
                     self.start_reply(id, "auto", tx)
                 } else {

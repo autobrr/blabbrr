@@ -5,7 +5,8 @@ pub mod layout {
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod presentation;
 pub use presentation::{
-    Choice, Control, Destination, Edit, MemberContent, MemberRow, PaletteGlyph,
+    Badge, Choice, Control, Destination, Edit, MemberContent, MemberRow, NetworkSection,
+    PaletteGlyph, Sidebar,
 };
 mod transport;
 
@@ -62,6 +63,7 @@ pub struct Channel {
     pub previews_shown: bool,
     pub preview_exception: bool,
     pub behind: bool,
+    pub badge: Option<Badge>,
     pub waiting: bool,
 }
 #[derive(Deserialize, Debug)]
@@ -81,6 +83,7 @@ pub struct Network {
     pub muted: bool,
     pub revision: u64,
     pub icon: String,
+    pub initial: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Picture {
@@ -191,6 +194,7 @@ pub struct Piece {
 
 #[derive(Deserialize)]
 struct Update {
+    sidebar: Option<Sidebar>,
     controls: Option<Vec<Control>>,
     #[serde(rename = "rosterChanged")]
     roster_changed: bool,
@@ -275,6 +279,7 @@ pub struct Chat {
     connection: Option<Connection>,
     view: View,
     pub networks: Vec<Network>,
+    pub sidebar: Sidebar,
     pub channels: Vec<Channel>,
     pub preferences: Value,
     pub controls: Vec<Control>,
@@ -399,6 +404,9 @@ impl Chat {
                 self.target = None;
             }
             self.view = view;
+        }
+        if let Some(sidebar) = update.sidebar {
+            self.sidebar = sidebar;
         }
         if let Some(networks) = update.networks {
             self.networks = networks;

@@ -10,6 +10,9 @@ import {
   filters,
   hiddenSite,
   highlight,
+  initialOf,
+  networkOrder,
+  roomBadge,
   layout,
   relativeDay,
   searchPlan,
@@ -42,6 +45,7 @@ import type { MemberList, Message, Preset, QuoteMode } from "@/protocol"
 import type { DialogMethod } from "./calls"
 import { moderation, people as groupPeople } from "./members"
 import { rowsFor } from "./rows"
+import { sidebar } from "./sidebar"
 
 declare function commandScore(value: string, query: string): number
 declare function canParseUrl(url: string): boolean
@@ -295,9 +299,11 @@ export function drain() {
     notice: problem ?? state.preferencesProblem ?? (state.notice !== previous?.notice ? state.notice : undefined),
     rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
-    networks: networks !== previous?.networks ? networks : undefined,
+    sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
+      preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
+    networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name) })) : undefined,
     channels: buffers !== previous?.buffers || preferences !== previous.preferences ? buffers.map((b) => ({
-      ...b, previewException: previewException(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
+      ...b, badge: roomBadge(b), previewException: previewException(b), behind: behind(b), waiting: waiting(b), previewsShown: previewsShown(preferences, b),
     })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
@@ -323,6 +329,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "order"; id: number; over: number }
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "hidePreviews"; id: number }
@@ -343,6 +350,7 @@ function answer(request: QueryInput) {
     return inviteCommand(inviteSegments(request.template, inviteParts(request.fill), (part) => partValue(part, request.typed, request.nick))) ?? ""
   }
   const { active, timelines, buffers, networks, preferences } = session.getState()
+  if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
   if (request.kind === "site") {
     const change = request.hide ? withSite : withoutSite
@@ -356,7 +364,7 @@ function answer(request: QueryInput) {
   if (request.kind === "jump") {
     const places = placesFor(commandScore, buffers, networks, active, request.query).map(({ buffer, network, title }) => ({
       key: "goto-" + String(buffer.id), target: "Room", glyph: buffer.kind, room: buffer.id, title, detail: network, muted: buffer.muted,
-      badge: buffer.muted ? 0 : buffer.mentions || buffer.unread,
+      badge: roomBadge(buffer),
     }))
     const choices = actions(commandScore, request.query, room?.kind === "channel" && !room.closed, request.docking)
     return [...places, ...choices.map((action) => ({ ...action, glyph: action.key }))]

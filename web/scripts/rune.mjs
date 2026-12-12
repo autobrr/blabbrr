@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { build } from "vite"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, Users, X } from "lucide-react"
+import { Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ChevronDown, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
 const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
 const [bundle] = await build({
@@ -93,7 +93,7 @@ const icons = {
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
   CLOSE: X, PLUS: Plus, DOWN: ChevronDown, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
-  SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
+  TERMINAL: SquareTerminal, OPTIONS: Ellipsis, SEND: SendHorizontal, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
 }
 const glyphs = Object.entries(icons).map(([name, Icon]) => {
   const svg = renderToStaticMarkup(createElement(Icon))

@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useState } from "react"
 
-import { actions, placesFor, type Action } from "@/core/presentation"
+import { actions, placesFor, roomBadge, type Action } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, Panel, useSession, useSessionState } from "../kit"
@@ -82,6 +82,7 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
           <CommandGroup heading="Go to">
             {places.map(({ buffer, network, title, value }) => {
               const Icon = paletteIcons[buffer.kind]
+              const badge = roomBadge(buffer)
               return (
                 <CommandItem key={buffer.id} value={value} onSelect={() => onPick(buffer.id)}>
                   <Icon aria-hidden />
@@ -89,8 +90,7 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
                   <span className="truncate text-xs text-muted-foreground">{network}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2 text-xs">
                     {buffer.muted && <BellOff aria-label="Muted" />}
-                    {!buffer.muted && buffer.mentions > 0 && <span className="badge badge-mention">{buffer.mentions}</span>}
-                    {!buffer.muted && buffer.mentions === 0 && buffer.unread > 0 && <span className="badge">{buffer.unread > 999 ? "999+" : buffer.unread}</span>}
+                    {badge && <span className={badge.mention ? "badge badge-mention" : "badge"} aria-label={badge.title}>{badge.label}</span>}
                   </span>
                 </CommandItem>
               )

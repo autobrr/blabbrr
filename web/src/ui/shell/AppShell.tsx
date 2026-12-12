@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { columns, layout } from "@/core/presentation"
+import { columns, layout, mentionCount, networkLocation } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -39,15 +39,6 @@ const noticeToast = "session-notice"
 
 const bannerGraceMs = 1500
 const noticeMs = 6000
-
-const phaseNotes = {
-  connecting: "connecting",
-  authenticating: "signing in",
-  joining: "joining channels",
-  ready: "",
-  waiting: "reconnecting",
-  stopped: "switched off",
-} as const
 
 export function AppShell() {
   const session = useSession()
@@ -118,7 +109,7 @@ function Chat() {
     const open = state.buffers.find((entry) => entry.id === state.active)
     return state.networks.find((entry) => entry.id === open?.network) ?? null
   })
-  const mentions = useSessionState((state) => state.buffers.reduce((total, entry) => total + (entry.muted ? 0 : entry.mentions), 0))
+  const mentions = useSessionState((state) => mentionCount(state.buffers))
   const offline = useHeldTrue(link === "reconnecting" || link === "connecting", bannerGraceMs)
   const members = useMembers(buffer)
   const nicks = useNickFinder(buffer, network?.nick ?? "")
@@ -226,7 +217,7 @@ function Chat() {
     />
   )
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
-  const phaseNote = network === null ? "" : phaseNotes[network.phase]
+  const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const people = members.list?.length
   const channelsDocked = wide && docked.channels
@@ -258,11 +249,11 @@ function Chat() {
         )}
         <div className="stage-title">
           <h1>{name}</h1>
-          {network !== null && (
+          {network !== null && location !== null && (
             <p data-phase={network.phase}>
               <span className="stage-where">
-                {buffer?.kind === "server" ? "Server notices and commands" : network.name}
-                {phaseNote !== "" && <span className="stage-phase"> is {phaseNote}</span>}
+                {location.where}
+                {location.note !== "" && <span className="stage-phase"> is {location.note}</span>}
               </span>
               {buffer !== null && <TopicLine key={buffer.id} buffer={buffer} place={name} onSettings={channelSettings ?? undefined} />}
             </p>

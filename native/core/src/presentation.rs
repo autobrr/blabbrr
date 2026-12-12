@@ -68,8 +68,7 @@ pub struct Choice {
     pub title: String,
     pub detail: Option<String>,
     pub shortcut: Option<String>,
-    #[serde(default)]
-    pub badge: u64,
+    pub badge: Option<Badge>,
     #[serde(default)]
     pub muted: bool,
 }
@@ -199,5 +198,56 @@ pub struct Search {
 impl Chat {
     pub fn search_plan(&self, text: &str, place: &str, step: i8) -> Search {
         self.query(json!({"kind":"search","text":text,"place":place,"move":step}))
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Badge {
+    pub label: String,
+    pub title: String,
+    pub mention: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct Sidebar {
+    pub following: Vec<NetworkSection>,
+    pub quiet: Vec<NetworkSection>,
+    pub mentions: u64,
+    pub caption: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSection {
+    pub id: u64,
+    pub server: Option<u64>,
+    pub server_waiting: bool,
+    pub label: String,
+    pub detail: Option<String>,
+    pub up: Option<u64>,
+    pub down: Option<u64>,
+    pub unread: Vec<u64>,
+    pub holds_active: bool,
+    pub rooms: Vec<SidebarRoom>,
+}
+
+#[derive(Deserialize)]
+pub struct SidebarRoom {
+    pub index: usize,
+    pub pinned: bool,
+}
+
+impl Sidebar {
+    pub fn section(&self, id: u64) -> Option<&NetworkSection> {
+        self.following
+            .iter()
+            .chain(&self.quiet)
+            .find(|entry| entry.id == id)
+    }
+}
+
+impl Chat {
+    pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
+        self.query(json!({"kind":"order", "id":id, "over":over}))
     }
 }

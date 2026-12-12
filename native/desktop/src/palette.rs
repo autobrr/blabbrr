@@ -114,8 +114,8 @@ impl Window {
             }
             if c.muted {
                 item = item.child(rune::icon(&chrome::MUTE, 14.).color(dim()))
-            } else if c.badge > 0 {
-                item = item.child(hint(c.badge.to_string()))
+            } else if let Some(badge) = &c.badge {
+                item = item.child(chrome::badge(badge, self.rem()))
             }
             list = list.child(item.on_press(move |s: &mut Window, tx: &mut Tx| s.pick(&c, tx)));
         }

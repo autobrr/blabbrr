@@ -69,7 +69,7 @@ rune-check: web
 
 parity: web-deps
 	$(MAKE) lint-web
-	cd web && pnpm exec vitest run src/core/presentation src/ui/setup/TrackerPicker.test.tsx src/ui/timeline/styled.test.tsx
+	cd web && pnpm exec vitest run src/core/presentation src/ui/sidebar/NetworkMark.test.tsx src/ui/setup/TrackerPicker.test.tsx src/ui/timeline/styled.test.tsx
 	cargo fmt --manifest-path native/Cargo.toml --all --check
 	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 	$(MAKE) rune-check

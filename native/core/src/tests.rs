@@ -359,3 +359,20 @@ fn a_preview_in_flight_respects_a_new_site_exclusion() {
         chat.effects
     );
 }
+
+#[test]
+fn reordering_follows_the_visible_network_group() {
+    let mut chat = connected();
+    let mut state = snapshot(6);
+    state["networks"][1]["muted"] = json!(true);
+    state["networks"].as_array_mut().unwrap().push(json!({
+        "id": 3, "name": "#West", "nick": "fox", "phase": "ready", "revision": 1
+    }));
+    chat.frame("snapshot", state);
+    assert_eq!(chat.sidebar.section(1).unwrap().down, Some(3));
+    assert_eq!(chat.network_order(1, 3), Some(vec![3, 2, 1]));
+    assert_eq!(chat.network_order(1, 2), None);
+    chat.frame("preferences", json!({"revision":3,"gatherMuted":false}));
+    assert_eq!(chat.sidebar.section(1).unwrap().down, Some(2));
+    assert_eq!(chat.network_order(1, 3), Some(vec![2, 3, 1]));
+}

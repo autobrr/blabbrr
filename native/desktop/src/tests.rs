@@ -201,6 +201,8 @@ fn compare_layout(rt: &mut Runtime<Window>) -> Value {
         rt.frame(0.016);
         let elements = rt.elements();
         for (key, expected) in web["boxes"].as_object().unwrap() {
+            let active = format!("room-{}", rt.state.chat.active.unwrap());
+            let key = if key == "active-room" { &active } else { key };
             let rect = elements
                 .iter()
                 .find(|e| !e.exiting && e.key.as_ref() == Some(key))
@@ -502,4 +504,52 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         s.chat.link == Link::Live && !s.chat.lines.is_empty()
     });
     assert!(rt.state.form.get("password").is_empty());
+    reorder_networks(rt);
+}
+
+fn reorder_networks(rt: &mut Runtime<Window>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let first = rt.state.chat.networks[0].id;
+    let address = listener.local_addr().unwrap().to_string();
+    rt.update(move |s, _| {
+        s.fetch(
+            Call::Create(json!({
+                "preset": "custom", "address": address, "tls": false, "channels": [],
+                "values": {"nick": "order"}
+            })),
+            Window::finish,
+        );
+    });
+    settled(rt);
+    wait_for(rt, |s| s.chat.networks.len() == 2);
+    let second = rt.state.chat.networks[1].id;
+    let from = format!("network-{second}");
+    let to = format!("network-{first}");
+    let (x, y) = rt.find(&from).expect("second network");
+    let (dx, dy) = rt.find(&to).expect("first network");
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 10.);
+    rt.frame(0.016);
+    rt.pointer_move(dx, dy);
+    rt.frame(0.016);
+    rt.pointer_up(dx, dy);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chat.networks[0].id, second, "drop moves a network");
+    rt.update(move |_, tx| tx.focus(from, true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.chat.networks[0].id, first,
+        "Alt+Down restores the order"
+    );
+    rt.update(move |s, _| s.fetch(Call::Remove(second), Window::finish));
+    settled(rt);
+    wait_for(rt, |s| s.chat.networks.len() == 1);
 }
