@@ -18,7 +18,7 @@ The demo uses `demo-data-PROTOTYPE-wipe-me` by default. To run a second demo, gi
 
 ## Try the Rune desktop prototype
 
-With Rust, Go, Bash, curl and OpenSSL installed, run `make rune-demo` to chat on a simulated network with 250,000 messages. Run `make rune-check` to test the same screen without opening a window.
+With the demo tools above plus Rust, Bash, curl and OpenSSL installed, run `make rune-demo` to chat on a simulated network with 250,000 messages. With Chromium installed, run `make rune-check` to test both clients without opening a window.
 
 ## Run your own server
 
