@@ -168,6 +168,37 @@ const bothNetworks = {
   ],
 }
 
+async function dialogKeys(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const search = page.locator('[data-panel="search"]')
+    await page.locator(".stage-head").getByRole("button", { name: "Search history", exact: true }).click()
+    const close = search.getByRole("button", { name: "Close search" })
+    const scope = search.locator('.search-place[data-state="on"] .truncate')
+    const initial = await scope.innerText()
+    await close.press("Tab")
+    assert.equal(await scope.innerText(), initial)
+    await close.press("Enter")
+    await search.waitFor({ state: "hidden" })
+    const panel = page.locator('[data-panel="appearance"]')
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    await panel.getByRole("combobox").waitFor()
+    const modes = []
+    for (const label of ["Light", "Dark"]) {
+      const choice = panel.getByRole("radio", { name: label, exact: true })
+      await choice.press("Enter")
+      assert.ok(await choice.isChecked())
+      assert.ok(await panel.isVisible())
+      modes.push(await choice.textContent())
+    }
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "hidden" })
+    return { modes }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function editingTopic(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -900,6 +931,7 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("dialog_keys", dialogKeys, [channel])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])

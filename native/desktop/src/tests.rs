@@ -5310,3 +5310,53 @@ fn editing_topic() {
     edit_click(&mut rt, "list-bans");
     assert_eq!(json!([before, expanded(&rt)]), web["expanded"]);
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs checks Return outside each filter"]
+fn dialog_keys() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    let activate = |rt: &mut Runtime<Window>, key: &'static str| {
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.016);
+        assert_focused(rt, key);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+    };
+    click(&mut rt, "find");
+    let scope = rt.state.form.get("place").to_owned();
+    rt.update(|_, tx| tx.focus("close", true));
+    rt.frame(0.016);
+    assert_focused(&rt, "close");
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.form.get("place"),
+        scope,
+        "Tab outside the filter changed the search scope"
+    );
+    activate(&mut rt, "close");
+    assert_eq!(rt.state.screen, Screen::None, "Return must close Search");
+    click(&mut rt, "appearance");
+    let saved = rt.state.settings["theme"].clone();
+    assert_eq!(items(&web["modes"]).len(), 2);
+    for (key, label) in ["light", "dark"].into_iter().zip(items(&web["modes"])) {
+        activate(&mut rt, key);
+        assert_eq!(
+            rt.state.screen,
+            Screen::Themes,
+            "Return on a scheme must leave the picker open"
+        );
+        assert_eq!(rt.state.settings["theme"], saved);
+        assert_eq!(rt.state.settings["light"], key == "light");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.label.as_deref() == label.as_str())
+        );
+    }
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+}

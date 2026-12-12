@@ -617,7 +617,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .fill(bg())
-        .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
+        .on_key_preview(Window::key)
         .on_window_focus(|s: &mut Window, focused, _: &mut Tx| {
             s.focused = focused;
             s.read()

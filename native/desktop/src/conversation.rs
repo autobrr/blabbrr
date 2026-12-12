@@ -163,26 +163,15 @@ impl Window {
         true
     }
 
-    pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
+    pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.overlay.is_some() {
             return false;
-        }
-        if self.screen == Screen::Add && self.tracker_key(ev, tx) {
-            return true;
-        }
-        if self.screen == Screen::Themes && self.appearance_key(ev, tx) {
-            return true;
-        }
-        if self.screen == Screen::Jump && self.palette_key(ev, tx, width) {
-            return true;
-        }
-        if self.screen == Screen::Search && self.search_key(ev, tx) {
-            return true;
         }
         if self.screen == Screen::None && self.steer_mention(ev, tx) {
             return true;
         }
         match ev.key {
+            Key::Escape if self.screen == Screen::Add && self.form.tracker.take().is_some() => {}
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             Key::Escape if self.reply.is_some() => self.clear_reply(),
             _ if self.screen != Screen::None => return false,

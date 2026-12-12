@@ -87,7 +87,7 @@ impl Window {
             });
         }
     }
-    pub fn search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    fn search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.form.stale_hits() && matches!(ev.key, Key::Enter | Key::Up | Key::Down) {
             return true;
         }
@@ -96,7 +96,7 @@ impl Window {
             .filter_map(|v| Some((v["buffer"].as_u64()?, v["id"].as_u64()?)))
             .collect::<Vec<_>>();
         match ev.key {
-            Key::Tab if self.screen == Screen::Search => {
+            Key::Tab => {
                 let plan = self.chat.search_plan(
                     "",
                     self.form.get("place"),
@@ -131,16 +131,6 @@ impl Window {
         }
         true
     }
-    pub(super) fn filter(&self, title: &str) -> El {
-        self.form
-            .input("filter", title, false)
-            .fill(bg())
-            .border(0., bg())
-            .focus_border(bg())
-            .min_w(0.)
-            .grow(1.)
-            .px(0.)
-    }
 
     pub fn search_drawer(&self, drawer: El, width: f32, small: bool) -> El {
         let rem = self.rem();
@@ -167,7 +157,8 @@ impl Window {
             .h(input_height + rem + 1.)
             .child(rune::icon(&chrome::FIND, 18.).color(dim()))
             .child(
-                self.filter("Search history")
+                self.form
+                    .filter("Search history", Self::search_key)
                     .on_input_change(Window::changed)
                     .role("searchbox")
                     .placeholder(&panel.placeholder, dim())

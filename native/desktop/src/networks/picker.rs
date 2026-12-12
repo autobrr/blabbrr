@@ -25,13 +25,8 @@ impl Window {
         }
     }
 
-    pub fn tracker_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if ev.key == Key::Escape && self.form.tracker.take().is_some() {
-            return true;
-        }
-        if !matches!(ev.key, Key::Up | Key::Down | Key::Enter)
-            || !self.form.fields.get("filter").is_some_and(|f| f.focused)
-        {
+    fn tracker_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if !matches!(ev.key, Key::Up | Key::Down | Key::Enter) {
             return false;
         }
         let Some(current) = self.form.tracker else {
@@ -160,7 +155,8 @@ impl Window {
                     }),
             )
             .child(
-                self.filter(&picker.label)
+                self.form
+                    .filter(&picker.label, Self::tracker_key)
                     .role("combobox")
                     .expanded(open)
                     .description(&picker.hint)

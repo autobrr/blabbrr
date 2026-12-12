@@ -59,7 +59,7 @@ impl Window {
         self.show(Screen::None, tx);
     }
 
-    pub fn appearance_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    fn appearance_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let picker = &mut self.form.picker;
         let Some(id) = picker.highlighted else {
             return false;
@@ -89,7 +89,7 @@ impl Window {
             .fill(bg())
             .role("dialog")
             .label(layout::THEME_TITLE)
-            .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
+            .on_key_preview(Window::key)
             .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
             .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
         let (backdrop, drawer) = if wide {
@@ -143,7 +143,8 @@ impl Window {
             .pb(1.)
             .child(rune::icon(&chrome::FIND, rem).color(dim()))
             .child(
-                self.filter(layout::THEME_SEARCH)
+                self.form
+                    .filter(layout::THEME_SEARCH, Self::appearance_key)
                     .on_input_change(Self::filter_themes)
                     .role("combobox")
                     .font(

@@ -51,7 +51,7 @@ impl Window {
             }
         }
     }
-    pub fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
+    fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
         if !matches!(ev.key, Key::Enter | Key::Down | Key::Up) {
             return false;
         }
@@ -102,7 +102,10 @@ impl Window {
             .pb(1.)
             .child(rune::icon(&chrome::FIND, rem).color(dim()))
             .child(
-                self.filter(layout::JUMP_TITLE)
+                self.form
+                    .filter(layout::JUMP_TITLE, move |s, ev, tx| {
+                        s.palette_key(ev, tx, width)
+                    })
                     .on_input_change(move |s: &mut Window, tx: &mut Tx| {
                         s.first_choice(s.jump_list(width));
                         tx.scroll_to_instant("drawer", 0., 0.);

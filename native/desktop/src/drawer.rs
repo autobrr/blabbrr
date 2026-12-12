@@ -122,6 +122,21 @@ impl Form {
     pub fn flip(&mut self, key: &str) {
         self.set(key, if self.on(key) { "" } else { "yes" })
     }
+    pub(super) fn filter(
+        &self,
+        title: &str,
+        keys: impl Fn(&mut Window, &KeyEvent, &mut Tx) -> bool + 'static,
+    ) -> El {
+        self.input("filter", title, false)
+            .on_key_preview(keys)
+            .fill(bg())
+            .border(0., bg())
+            .focus_border(bg())
+            .min_w(0.)
+            .grow(1.)
+            .px(0.)
+    }
+
     pub fn input(&self, key: &str, title: &str, secret: bool) -> El {
         let empty = TextEdit::default();
         let mut input = text_input(
@@ -488,7 +503,7 @@ impl Window {
             .radius(if small { 0. } else { 9. })
             .border(if small { 0. } else { 1. }, edge())
             .role("dialog")
-            .on_key_preview(move |s: &mut Window, ev: &KeyEvent, tx: &mut Tx| s.key(ev, tx, width))
+            .on_key_preview(Window::key)
             .label(title.to_owned())
             .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
             .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
