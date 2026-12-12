@@ -73,6 +73,7 @@ rune-check: web
 	bash native/demo.sh bash native/check.sh channel
 
 parity: web-deps
+	go test ./internal/simnet -run '^TestChurnKeepsDemoRoles$$'
 	go test ./internal/api -run '^TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory$$'
 	go test ./internal/push -run '^(TestWithNoDeviceNothingIsSentAndNothingFails|TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest|TestALineThatIsReadInTimeDoesNotNotify|TestOnlyALineForMeInAChannelThatIsNotMutedNotifies)$$'
 	$(MAKE) lint-web
