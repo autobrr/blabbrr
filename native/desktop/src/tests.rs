@@ -2516,9 +2516,14 @@ fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
         assert_eq!(option.role, "radio");
         assert_eq!(option.label.as_deref(), choice[0].as_str());
         assert_eq!(option.help.as_deref(), choice[1].as_str());
+        assert_eq!(option.item_selected, choice[2]);
         assert_eq!(
             option.fill,
-            if choice[2] == true { selection() } else { bg() }
+            if option.item_selected {
+                selection()
+            } else {
+                Color::TRANSPARENT
+            }
         );
     }
 }
@@ -5404,7 +5409,9 @@ fn draft_commands() {
     assert_eq!(rt.state.reply.as_ref().unwrap().snippet, web["reply"]);
     rt.key(Key::Escape.into());
     rt.frame(0.016);
-    start(&mut rt, "/join #locked");
+    replace_input(&mut rt, "composer", "/join #locked");
+    click(&mut rt, "send");
+    assert_focused(&rt, "composer");
     advance_fixture();
     wait_until(&mut rt, |rt| rt.find("composer-error").is_some());
     click(&mut rt, "room-4");
@@ -5589,6 +5596,77 @@ fn search_edits() {
     click(&mut rt, "find");
     click(&mut rt, "scope");
     finish(&mut rt, &web["scoped"]);
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies quote and moderation choices"]
+fn choice_keys() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.find("moderate-ash-trigger").is_some()
+    });
+    let back = |rt: &mut Runtime<Window>, key: &str| {
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert_focused(rt, key);
+    };
+    let choose_next = |rt: &mut Runtime<Window>, first: &str, next: &str| {
+        back(rt, first);
+        rt.key(Key::Right.into());
+        rt.frame(0.016);
+        assert_focused(rt, next);
+        let checked = |rt: &Runtime<Window>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.item_selected)
+        };
+        assert!(checked(rt, first));
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.016);
+        assert!(checked(rt, next));
+    };
+    let type_more = |rt: &mut Runtime<Window>, text: &str| {
+        assert_focused(rt, "composer");
+        rt.key(Key::Text(text.into()).into());
+        rt.frame(0.016);
+    };
+    replace_input(&mut rt, "composer", "draft");
+    rt.key(KeyEvent {
+        key: Key::Up,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    compare_controls(
+        &rt,
+        &["quote-option-0", "quote-option-1", "quote-option-2"],
+        &web["quotes"],
+    );
+    back(&mut rt, "cancel-reply");
+    choose_next(&mut rt, "quote-option-0", "quote-option-1");
+    type_more(&mut rt, " quote");
+    click(&mut rt, "quote-option-2");
+    type_more(&mut rt, " name");
+    click(&mut rt, "cancel-reply");
+    type_more(&mut rt, " cancel");
+    assert_eq!(rt.state.draft.text, web["draft"]);
+    click(&mut rt, "moderate-ash-trigger");
+    click(&mut rt, "move-ban");
+    assert_focused(&rt, "reason");
+    compare_controls(&rt, &["reach-nick", "reach-host"], &web["scope"]);
+    choose_next(&mut rt, "reach-nick", "reach-host");
+    assert!(rt.elements().iter().any(
+        |e| e.key.as_deref() == Some("move-mask") && e.text.as_deref() == web["mask"].as_str()
+    ));
 }
 
 #[test]

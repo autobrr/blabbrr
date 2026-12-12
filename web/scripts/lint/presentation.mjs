@@ -1,3 +1,4 @@
+import { globSync, readFileSync } from "node:fs"
 import { relative, resolve, sep } from "node:path"
 import { build } from "vite"
 import { bundleRune } from "../rune-bundle.mjs"
@@ -30,4 +31,12 @@ const problems = [
   ...Array.from(web.difference(rune).difference(bindings), (name) => name + " needs a consumer in src/native or the Rust bindings"),
   ...Array.from(rune.difference(web), (name) => name + " needs a consumer in the web client"),
 ]
+const desktop = resolve("../native/desktop/src")
+for (const file of globSync("**/*.rs", { cwd: desktop })) {
+  if (file === "chrome.rs") continue
+  const code = readFileSync(resolve(desktop, file), "utf8")
+  if (/\.role\s*\(\s*"radio(group)?"/.test(code)) {
+    problems.push(file + " must use chrome::radios and chrome::radio so arrow keys move focus without changing the selection")
+  }
+}
 if (problems.length) throw new Error("Connect shared presentation code to both clients. Keep platform details in the renderer.\n" + problems.join("\n"))

@@ -8,6 +8,7 @@ struct Palette {
     bg: Color,
     fg: Color,
     accent: Color,
+    ring: Color,
     primary: Color,
     primary_ink: Color,
     selection: Color,
@@ -82,6 +83,9 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 pub fn hover() -> Color {
     mix(panel(), foreground(), 0.08)
+}
+pub fn ring() -> Color {
+    THEME.get().ring
 }
 pub fn edge() -> Color {
     THEME.get().border
@@ -198,6 +202,7 @@ pub fn use_theme(
         selection: color("accent"),
         selection_ink: color("accent-foreground"),
         border: color("border"),
+        ring: color("ring"),
         quiet: readable("muted-foreground", 0.55, 0.68),
         muted: color("muted"),
         input: color("input"),

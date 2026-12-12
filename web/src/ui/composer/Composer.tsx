@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, SendHorizontal, X } from "lucide-react"
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
@@ -56,11 +56,13 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
     }
   }, [input, replyTo])
 
-  useEffect(() => {
+  const resumeTyping = useCallback(() => {
     if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-      input.current?.focus()
+      input.current?.focus({ preventScroll: true })
     }
-  }, [buffer.id, input])
+  }, [input])
+
+  useEffect(resumeTyping, [buffer.id, resumeTyping])
 
   const panel = composerPanel(buffer, network, draft.text, running)
 
@@ -91,6 +93,7 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
   const { server } = panel
   const submit = () => {
     if (panel.disabled) return
+    resumeTyping()
     completion.current = null
     void drafts.commands.submit(buffer, network, { text: draft.text, quote: draft.quote, replyTo: replyTo ?? undefined }, clear)
   }
@@ -207,12 +210,15 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
             }}
           >
             {replyBar.choices.map((choice) => (
-              <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint}>
+              <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint} onClick={resumeTyping}>
                 {choice.label}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <button type="button" className="icon-button" aria-label={replyBar.cancel} title={replyBar.cancelHint} onClick={() => change({ replyTo: null })}>
+          <button type="button" className="icon-button" aria-label={replyBar.cancel} title={replyBar.cancelHint} onClick={() => {
+            change({ replyTo: null })
+            resumeTyping()
+          }}>
             <X size={16} aria-hidden />
           </button>
         </div>

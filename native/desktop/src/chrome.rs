@@ -118,6 +118,8 @@ pub enum Segment {
     Search(&'static Icon),
     Scheme(&'static Icon),
     Preference,
+    Quote,
+    Moderation,
 }
 
 impl Segment {
@@ -137,6 +139,8 @@ impl Segment {
         let search = matches!(self, Self::Search(_));
         let ink = if active {
             selection_ink()
+        } else if matches!(self, Self::Quote) {
+            blue()
         } else if search {
             mix(bg(), foreground(), layout::MSGDIM)
         } else {
@@ -164,12 +168,12 @@ impl Segment {
             } else {
                 muted()
             });
-        if !search {
-            let start = if i == 0 { 1. } else { 0. };
-            item = item
-                .border_sides([1., 1., 1., start], input_edge())
-                .w(0.)
-                .grow(1.);
+        let start = if i == 0 { 1. } else { 0. };
+        if matches!(self, Self::Scheme(_) | Self::Preference | Self::Quote) {
+            item = item.border_sides([1., 1., 1., start], input_edge());
+        }
+        if matches!(self, Self::Scheme(_) | Self::Preference) {
+            item = item.w(0.).grow(1.);
         }
         match self {
             Self::Search(glyph) | Self::Scheme(glyph) => {
@@ -179,6 +183,13 @@ impl Segment {
                     .child(icon(glyph, 4. * unit).color(ink).group_color(hover_ink));
             }
             Self::Preference => item = item.px(1.5 * unit),
+            Self::Quote => item = item.pl(3. * unit + start).pr(3. * unit + 1.),
+            Self::Moderation => {
+                item = item
+                    .h(9. * unit)
+                    .px(3. * unit + 1.)
+                    .border(1., if active { ring() } else { edge() });
+            }
         }
         item.child(
             text(name.to_owned())

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, openPage, openSettings } from "./browser.mjs"
+import { baseUrl, measureControls, openPage, openSettings } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -678,31 +678,6 @@ async function measureRemoval(panel) {
     assert.deepEqual(states.failed.buttons, asking.buttons)
   }
   return states
-}
-
-async function measureControls(controls) {
-  return controls.evaluateAll((nodes) => {
-    const probe = document.body.appendChild(document.createElement("span"))
-    const lab = (color) => {
-      probe.style.color = "oklab(from " + color + " l a b / alpha)"
-      const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
-      return [l, a, b, alpha]
-    }
-    const result = nodes.map((node) => {
-      for (const transition of node.getAnimations()) if (transition instanceof CSSTransition) transition.finish()
-      const style = getComputedStyle(node)
-      const sides = ["Top", "Right", "Bottom", "Left"].map((side) => Number.parseFloat(style["border" + side + "Width"]))
-      const corners = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => Number.parseFloat(style["border" + corner + "Radius"]))
-      return {
-        height: node.getBoundingClientRect().height,
-        corners, sides, border: sides.some(Boolean) ? lab(style.borderTopColor) : null,
-        fill: lab(style.backgroundColor), ink: lab(style.color),
-        weight: Number(style.fontWeight), size: Number.parseFloat(style.fontSize), line: Number.parseFloat(style.lineHeight),
-      }
-    })
-    probe.remove()
-    return result
-  })
 }
 
 async function measureDividers(panel, selectors) {

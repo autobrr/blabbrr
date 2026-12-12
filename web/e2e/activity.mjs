@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
-import { openPage, openSettings } from "./browser.mjs"
+import { measureControls, openPage, openSettings } from "./browser.mjs"
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -326,7 +326,9 @@ async function draftCommands(url) {
     const reply = await page.locator(".reply-bar-target span").innerText()
     assert.equal(reply, "Line 84")
     await field.press("Escape")
-    await start("/join #locked")
+    await field.fill("/join #locked")
+    await send.click()
+    assert.ok(await field.evaluate((node) => node.matches(":focus")), "Send must return to the draft before the response")
     await advance(url)
     const refusal = await error.innerText()
     assert.equal(refusal, "Channel locked")
@@ -386,6 +388,68 @@ async function copySelection(url) {
       results.push({ width, selection: await copy("selection"), partial: await copy("partial"), single: await copy("single") })
     }
     return results
+  } finally {
+    await browser.close()
+  }
+}
+
+async function choiceKeys(url) {
+  const phone = await openHistory(url, '.row[data-row="m84"]', "meridian", { hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
+  try {
+    const input = phone.page.locator(".composer textarea")
+    await input.fill("draft")
+    await input.press("Alt+ArrowUp")
+    const reply = phone.page.locator(".reply-bar")
+    await reply.waitFor()
+    await input.blur()
+    await reply.getByRole("radio").last().tap()
+    assert.ok(!await input.evaluate((node) => node.matches(":focus")), "Choosing a quote must leave the phone keyboard closed")
+    await reply.getByRole("button", { name: "Stop replying" }).tap()
+    assert.ok(!await input.evaluate((node) => node.matches(":focus")), "Cancelling must leave the phone keyboard closed")
+  } finally {
+    await phone.browser.close()
+  }
+
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const chooseNext = async (group) => {
+      const choices = group.getByRole("radio")
+      await page.keyboard.press("Shift+Tab")
+      await choices.first().and(page.locator(":focus")).waitFor({ timeout: 3000 })
+      await page.keyboard.press("ArrowRight")
+      await choices.nth(1).and(page.locator(":focus")).waitFor({ timeout: 3000 })
+      assert.equal(await choices.first().getAttribute("aria-checked"), "true")
+      await page.keyboard.press("Space")
+      assert.equal(await choices.nth(1).getAttribute("aria-checked"), "true")
+    }
+    const input = page.locator(".composer textarea")
+    const type = async (text) => {
+      assert.ok(await input.evaluate((node) => node.matches(":focus")), "Return to the draft after " + text)
+      await page.keyboard.type(text)
+    }
+    await input.fill("draft")
+    await input.press("Alt+ArrowUp")
+    const reply = page.locator(".reply-bar")
+    await page.keyboard.press("Shift+Tab")
+    assert.ok(await reply.getByRole("button", { name: "Stop replying" }).evaluate((node) => node.matches(":focus")))
+    const quotes = await measureControls(reply.getByRole("radio"))
+    await chooseNext(reply)
+    await type(" quote")
+    await reply.getByRole("radio").last().click()
+    await type(" name")
+    await reply.getByRole("button", { name: "Stop replying" }).click()
+    await type(" cancel")
+    const draft = await input.inputValue()
+    assert.equal(draft, "draft quote name cancel")
+    await page.getByRole("button", { name: "Moderate ash" }).click()
+    await page.getByRole("menuitem", { name: "Ban…" }).click()
+    const prompt = page.getByRole("alertdialog")
+    await prompt.getByRole("textbox").and(page.locator(":focus")).waitFor({ timeout: 3000 })
+    const scope = await measureControls(prompt.getByRole("radio"))
+    await chooseNext(prompt)
+    const mask = await page.locator(".moderate-mask").innerText()
+    assert.equal(mask, "*!*@chat.example.test")
+    return { draft, mask, scope, quotes }
   } finally {
     await browser.close()
   }
@@ -829,6 +893,7 @@ let settingsReads = 0
 let historyLines = messages
 let delayed
 let roster
+let may = []
 let stageStream
 let failure
 const server = createServer((req, res) => {
@@ -857,7 +922,7 @@ const server = createServer((req, res) => {
       const locked = ++settingsReads === 2
       return res.end(JSON.stringify({ settings: { topicLock: locked, moderated: locked, lists: [{ name: "bans", entries: [] }] }, may: locked ? [] : ["topicLock", "moderated", "limit", "key"] }))
     }
-    case "/api/buffers/3/members": return res.end(JSON.stringify({ members: roster ?? [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
+    case "/api/buffers/3/members": return res.end(JSON.stringify({ members: roster ?? [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
     case "/api/messages/84/reply-plan": return res.end(JSON.stringify({ prefix: "maple: ", quoted: false }))
     case "/api/buffers/4/messages": return res.end(JSON.stringify({ head, messages: [], hasOlder: false, hasNewer: false }))
@@ -1274,6 +1339,10 @@ try {
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
   await run("copy_selection", copySelection, [channel], excerpt)
   await run("reply_keys", replyKeys, [channel])
+  roster = [{ nick: "ash", host: "chat.example.test" }]
+  may = ["ban"]
+  await run("choice_keys", choiceKeys, [channel])
+  may = []
   roster = undefined
   await run("search_edits", searchEdits, [channel])
   await run("dialog_keys", dialogKeys, [channel])

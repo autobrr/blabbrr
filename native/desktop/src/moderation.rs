@@ -209,20 +209,25 @@ impl Window {
                     .child(hint(prompt.about)),
             );
             if let Some(scope) = prompt.scope {
-                let mut options = group()
+                let mut options = chrome::radios("moderation-scope", &scope.label)
+                    .w_full()
+                    .center_y()
                     .gap(6.)
-                    .flex_wrap()
-                    .role("radiogroup")
-                    .label(scope.label.clone());
-                for choice in scope.choices {
+                    .flex_wrap();
+                let count = scope.choices.len();
+                for (i, choice) in scope.choices.into_iter().enumerate() {
                     let value = choice.value;
                     let active = value == scope.reach;
                     options = options.child(
-                        action(&format!("reach-{value}"), &choice.label)
-                            .role("radio")
-                            .checked(active)
-                            .fill(if active { tint() } else { bg() })
-                            .border(1., if active { blue() } else { edge() })
+                        chrome::Segment::Moderation
+                            .render(
+                                &format!("reach-{value}"),
+                                &choice.label,
+                                active,
+                                rem,
+                                i,
+                                count,
+                            )
                             .opacity(if choice.enabled { 1. } else { 0.5 })
                             .disabled(busy || !choice.enabled)
                             .on_press(move |s: &mut Window| {

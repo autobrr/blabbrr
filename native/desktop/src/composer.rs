@@ -31,52 +31,20 @@ impl Window {
 }
 
 fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
-    let mut choices = row()
-        .key("quote-options")
-        .role("radiogroup")
-        .label(&bar.label)
-        .h(2. * rem);
+    let mut choices = chrome::radios("quote-options", &bar.label).h(2. * rem);
     for (i, choice) in bar.choices.iter().enumerate() {
         let mode = choice.mode;
-        let selected = s.quote == mode;
-        let border = if i == 0 { 1. } else { 0. };
-        let left = if i == 0 { radius_md(rem) } else { 0. };
-        let right = if i + 1 == bar.choices.len() {
-            radius_md(rem)
-        } else {
-            0.
-        };
         choices = choices.child(
-            row()
-                .key(format!("quote-option-{i}"))
-                .label(&choice.label)
-                .help(&choice.hint)
-                .role("radio")
-                .focusable(true)
-                .focus_selected(selected)
-                .checked(selected)
-                .cursor(Cursor::Pointer)
-                .h_full()
-                .pl(0.75 * rem + border)
-                .pr(0.75 * rem + 1.)
-                .center()
-                .corners([left, right, right, left])
-                .border_sides([1., 1., 1., border], edge())
-                .fill(if selected { selection() } else { bg() })
-                .hover(hover())
-                .child(
-                    label(
-                        &choice.label,
-                        0.875 * rem,
-                        500.,
-                        if selected {
-                            selection_ink()
-                        } else {
-                            foreground()
-                        },
-                    )
-                    .font(TextStyle::new(0.875 * rem, 500.)),
+            chrome::Segment::Quote
+                .render(
+                    &format!("quote-option-{i}"),
+                    &choice.label,
+                    s.quote == mode,
+                    rem,
+                    i,
+                    bar.choices.len(),
                 )
+                .help(&choice.hint)
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.set_quote(mode, tx)),
         );
     }
