@@ -1,21 +1,73 @@
 use chrono::{Datelike, Timelike};
+use icu_calendar::Gregorian;
+use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter,
-    fieldsets::{E, MD, MDE, T, YMD, YMDE, YMDET},
+    fieldsets::{MDE, T, YMD, YMDE, YMDET},
     input::{Date, DateTime, Time},
     options::{Alignment, YearStyle},
     preferences::HourCycle,
 };
 use icu_locale_core::Locale;
 use serde::Deserialize;
+use writeable::TryWriteable;
 
 include!(concat!(env!("OUT_DIR"), "/dates.rs"));
+
+struct Pattern {
+    names: FixedCalendarDateTimeNames<Gregorian>,
+    pattern: DateTimePattern,
+}
+
+impl Pattern {
+    fn load(prefs: DateTimeFormatterPreferences, pattern: &str) -> Option<Self> {
+        let pattern = pattern.parse().ok()?;
+        let mut names = FixedCalendarDateTimeNames::<Gregorian>::try_new(prefs).ok()?;
+        names.include_for_pattern(&pattern).ok()?;
+        Some(Self { names, pattern })
+    }
+
+    fn format(&self, local: chrono::NaiveDateTime, time: Time) -> Option<String> {
+        let date =
+            Date::try_new_gregorian(local.year(), local.month() as u8, local.day() as u8).ok()?;
+        self.names
+            .with_pattern_unchecked(&self.pattern)
+            .format(&DateTime { date, time })
+            .try_write_to_string()
+            .ok()
+            .map(|text| text.into_owned())
+    }
+}
+
+fn patterns(locale: &Locale, prefs: DateTimeFormatterPreferences) -> Vec<(DateFormat, Pattern)> {
+    use DateFormat::*;
+    if prefs.calendar_algorithm.is_some() {
+        return Vec::new();
+    }
+    let formats: &[(DateFormat, &str)] = match locale.id.to_string().as_str() {
+        "nb" | "nb-NO" | "nn" | "nn-NO" | "no" | "no-NO" => {
+            &[(Weekday, "EEEE d. MMMM"), (Filter, "d.M.y")]
+        }
+        "de" | "de-DE" => &[(Checked, "d. MMM y"), (Filter, "d.M.y")],
+        "da" | "da-DK" => &[
+            (Full, "EEEE 'den' d. MMMM y 'kl'. HH.mm.ss"),
+            (Filter, "d.M.y"),
+        ],
+        "ja" | "ja-JP" => &[(Checked, "y年M月d日"), (Filter, "y/M/d")],
+        "ar-EG" => &[(Checked, "d MMM y")],
+        _ => &[],
+    };
+    formats
+        .iter()
+        .filter_map(|(key, value)| Some((*key, Pattern::load(prefs, value)?)))
+        .collect()
+}
 
 struct Calendar {
     clock: NoCalendarFormatter<T>,
     full: DateTimeFormatter<YMDET>,
     weekday: DateTimeFormatter<MDE>,
-    norwegian: Option<(DateTimeFormatter<E>, DateTimeFormatter<MD>)>,
+    patterns: Vec<(DateFormat, Pattern)>,
     year: DateTimeFormatter<YMD>,
     checked: DateTimeFormatter<YMD>,
     filter: DateTimeFormatter<YMD>,
@@ -23,23 +75,14 @@ struct Calendar {
 
 impl Calendar {
     fn new(locale: Locale) -> Result<Self, icu_datetime::DateTimeFormatterLoadError> {
-        let norwegian = matches!(locale.id.language.as_str(), "nb" | "nn" | "no");
-        let prefs = DateTimeFormatterPreferences::from(locale);
+        let prefs = DateTimeFormatterPreferences::from(&locale);
         let mut clock = prefs;
         clock.hour_cycle = Some(HourCycle::Clock24);
         Ok(Self {
             clock: NoCalendarFormatter::try_new(clock, T::hm().with_alignment(Alignment::Column))?,
             full: DateTimeFormatter::try_new(prefs, YMDE::long().with_time_hms())?,
             weekday: DateTimeFormatter::try_new(prefs, MDE::long())?,
-            // ICU4X drops the ordinal dot in the combined Norwegian weekday pattern.
-            norwegian: if norwegian {
-                Some((
-                    DateTimeFormatter::try_new(prefs, E::long())?,
-                    DateTimeFormatter::try_new(prefs, MD::long())?,
-                ))
-            } else {
-                None
-            },
+            patterns: patterns(&locale, prefs),
             year: DateTimeFormatter::try_new(prefs, YMD::long())?,
             checked: DateTimeFormatter::try_new(prefs, YMD::medium())?,
             filter: DateTimeFormatter::try_new(
@@ -71,18 +114,17 @@ impl Calendar {
         ) else {
             return String::new();
         };
+        if let Some((_, pattern)) = self.patterns.iter().find(|(key, _)| key == &style)
+            && let Some(text) = pattern.format(local, time)
+        {
+            return text;
+        }
         match style {
             DateFormat::Clock => self.clock.format(&time).to_string(),
             DateFormat::Full => self.full.format(&DateTime { date, time }).to_string(),
-            DateFormat::Weekday => match &self.norwegian {
-                Some((weekday, day)) => format!("{} {}", weekday.format(&date), day.format(&date)),
-                None => self.weekday.format(&date).to_string(),
-            },
+            DateFormat::Weekday => self.weekday.format(&date).to_string(),
             DateFormat::Year => self.year.format(&date).to_string(),
             DateFormat::Checked => self.checked.format(&date).to_string(),
-            DateFormat::Filter if self.norwegian.is_some() => {
-                local.format("%-d.%-m.%Y").to_string()
-            }
             DateFormat::Filter => self.filter.format(&date).to_string(),
         }
         .replace('\u{202f}', " ")

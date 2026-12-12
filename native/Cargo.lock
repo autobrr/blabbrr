@@ -405,6 +405,7 @@ name = "blabbrr-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "icu_calendar",
  "icu_datetime",
  "icu_locale_core",
  "reqwest",
@@ -413,6 +414,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "uuid",
+ "writeable",
 ]
 
 [[package]]
