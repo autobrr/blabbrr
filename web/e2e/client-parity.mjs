@@ -121,17 +121,17 @@ async function measureTranscript() {
           }
           if (p.querySelector("a")) {
             sample.links = Array.from(p.querySelectorAll("a"), (a) => a.href)
-            const meta = document.querySelector('meta[name="color-scheme"]')
-            const before = meta.content
+            const root = document.documentElement
+            const before = root.dataset.scheme
             for (const scheme of ["light", "dark"]) {
-              meta.content = scheme
+              root.dataset.scheme = scheme
               for (const motion of row.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish()
               sample[scheme] = Array.from(p.querySelectorAll(".irc"), (node) => {
                 const style = getComputedStyle(node)
                 return { text: node.textContent, color: lab(style.color), bg: lab(style.backgroundColor), size: parseFloat(style.fontSize), strike: style.textDecorationLine.includes("line-through") }
               })
             }
-            meta.content = before
+            root.dataset.scheme = before
           }
           return sample
         })

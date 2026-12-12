@@ -1,6 +1,11 @@
 export const paintKey = "snug.paint"
 
-export function paintStored(doc: Document, stored: string | null): void {
+export function applyScheme(doc: Document, scheme: "light" | "dark" | "light dark"): void {
+  doc.documentElement.dataset.scheme = scheme
+  doc.querySelector('meta[name="color-scheme"]')?.setAttribute("content", scheme)
+}
+
+export function paintStored(doc: Document, stored: string | null, apply = applyScheme): void {
   if (stored === null) {
     return
   }
@@ -31,11 +36,11 @@ export function paintStored(doc: Document, stored: string | null): void {
     root.dataset.variation = fields.variation
   }
   if (fields.scheme === "light" || fields.scheme === "dark") {
-    doc.querySelector('meta[name="color-scheme"]')?.setAttribute("content", fields.scheme)
+    apply(doc, fields.scheme)
   }
 }
 
 export function bootScript(): string {
   const stored = `(function(){try{return localStorage.getItem(${JSON.stringify(paintKey)})}catch(error){return null}})()`
-  return `(${paintStored.toString()})(document,${stored})`
+  return `(${paintStored.toString()})(document,${stored},${applyScheme.toString()})`
 }

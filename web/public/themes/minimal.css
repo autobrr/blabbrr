@@ -54,7 +54,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="minimal"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="minimal"]:not([data-scheme="light"]) {
         --background: oklch(0.1450 0 0);
         --foreground: oklch(0.9850 0 0);
         --card: oklch(0.2050 0 0);
@@ -104,7 +104,7 @@
         --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25)
     }
 }
-[data-theme="minimal"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="minimal"][data-scheme="dark"] {
     --background: oklch(0.1450 0 0);
     --foreground: oklch(0.9850 0 0);
     --card: oklch(0.2050 0 0);

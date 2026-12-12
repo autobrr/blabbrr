@@ -53,7 +53,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="kitsune"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="kitsune"]:not([data-scheme="light"]) {
         --background: oklch(0.00 0 0);
         --foreground: oklch(0.92 0.01 285);
         --card: oklch(0.10 0.01 285);
@@ -99,7 +99,7 @@
         --shadow-2xl: 0 0 0 0 transparent
     }
 }
-[data-theme="kitsune"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="kitsune"][data-scheme="dark"] {
     --background: oklch(0.00 0 0);
     --foreground: oklch(0.92 0.01 285);
     --card: oklch(0.10 0.01 285);

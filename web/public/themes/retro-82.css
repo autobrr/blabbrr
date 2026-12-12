@@ -44,7 +44,7 @@
     --radius: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="retro-82"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="retro-82"]:not([data-scheme="light"]) {
         --background: oklch(0.2069 0.0508 253.2766);
         --foreground: oklch(0.9043 0.0685 82.6839);
         --card: oklch(0.1781 0.0402 249.5337);
@@ -87,7 +87,7 @@
         --radius: 0.25rem
     }
 }
-[data-theme="retro-82"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="retro-82"][data-scheme="dark"] {
     --background: oklch(0.2069 0.0508 253.2766);
     --foreground: oklch(0.9043 0.0685 82.6839);
     --card: oklch(0.1781 0.0402 249.5337);

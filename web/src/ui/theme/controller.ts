@@ -1,4 +1,4 @@
-import { paintKey } from "./boot"
+import { applyScheme, paintKey } from "./boot"
 import { resolveTarget, type Catalog, type Choice, type Mode, type Scheme, type Theme } from "@/core/presentation"
 
 export type { Choice, Mode } from "@/core/presentation"
@@ -163,7 +163,7 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     } else {
       root.dataset.variation = target.paint.variation
     }
-    doc.querySelector('meta[name="color-scheme"]')?.setAttribute("content", target.paint.scheme)
+    applyScheme(doc, target.paint.scheme)
     shown = target
     tintBrowser(doc)
   }

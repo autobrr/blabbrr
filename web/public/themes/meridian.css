@@ -54,7 +54,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="meridian"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="meridian"]:not([data-scheme="light"]) {
         --background: oklch(0.1700 0 0);
         --foreground: oklch(0.9300 0 0);
         --card: oklch(0.2100 0 0);
@@ -104,7 +104,7 @@
         --shadow-2xl: 0px 32px 80px 0px hsl(0 0% 0% / 0.64)
     }
 }
-[data-theme="meridian"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="meridian"][data-scheme="dark"] {
     --background: oklch(0.1700 0 0);
     --foreground: oklch(0.9300 0 0);
     --card: oklch(0.2100 0 0);

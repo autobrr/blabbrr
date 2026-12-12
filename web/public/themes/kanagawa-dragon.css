@@ -62,7 +62,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="kanagawa-dragon"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="kanagawa-dragon"]:not([data-scheme="light"]) {
         --variation-blueish: oklch(0.7035 0.0330 228.4233);
         --variation-pink: oklch(0.671 0.1544 15.27);
         --variation-green: oklch(0.7477 0.1125 128.36);
@@ -119,7 +119,7 @@
         --variation-blue: oklch(31.809% 0.12855 260.707)
     }
 }
-[data-theme="kanagawa-dragon"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="kanagawa-dragon"][data-scheme="dark"] {
     --variation-blueish: oklch(0.7035 0.0330 228.4233);
     --variation-pink: oklch(0.671 0.1544 15.27);
     --variation-green: oklch(0.7477 0.1125 128.36);

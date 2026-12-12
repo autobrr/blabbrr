@@ -49,8 +49,8 @@ export const hostedFonts = {
 export const swatchVariables = ["--background", "--foreground", "--primary", "--sidebar"]
 
 const fontVariables = new Set(["--font-sans", "--font-mono"])
-const lightOverride = `:not(:has(> head > meta[name="color-scheme"][content="light"]))`
-const darkOverride = `:has(> head > meta[name="color-scheme"][content="dark"])`
+const lightOverride = `:not([data-scheme="light"])`
+const darkOverride = `[data-scheme="dark"]`
 const maxReferenceDepth = 10
 
 export function slug(name) {
@@ -241,7 +241,7 @@ export function renderedPalettes(theme, file, css) {
   const dark = new Map()
   sheet.walkRules((rule) => {
     if (rule.selector.includes("[data-variation=")) return
-    const values = rule.parent.type === "atrule" || rule.selector.includes(":has(") ? dark : base
+    const values = rule.parent.type === "atrule" || rule.selector.includes(darkOverride) ? dark : base
     rule.walkDecls(/^--/, ({ prop, value }) => values.set(prop, value.trim()))
   })
   return Object.fromEntries(Object.keys(theme.swatch).map((mode) => {

@@ -53,7 +53,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="spreadsheet"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="spreadsheet"]:not([data-scheme="light"]) {
         --background: oklch(0.23 0.002 260);
         --foreground: oklch(0.92 0.002 90);
         --card: oklch(0.26 0.002 260);
@@ -105,7 +105,7 @@
         --spacing: 0.25rem
     }
 }
-[data-theme="spreadsheet"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="spreadsheet"][data-scheme="dark"] {
     --background: oklch(0.23 0.002 260);
     --foreground: oklch(0.92 0.002 90);
     --card: oklch(0.26 0.002 260);

@@ -3,12 +3,12 @@
 @import "./default-theme.css" layer(base);
 
 @custom-variant dark {
-  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
+  &:where(:root[data-scheme="dark"] *) {
     @slot;
   }
 
   @media (prefers-color-scheme: dark) {
-    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])) *) {
+    &:where(:root:not([data-scheme="light"]) *) {
       @slot;
     }
   }
@@ -132,11 +132,11 @@
       --danger-ink: light-dark(oklch(from var(--destructive) min(l, 0.52) c h), oklch(from var(--destructive) max(l, 0.72) c h));
     }
 
-    &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    &[data-scheme="dark"] {
       color-scheme: dark;
     }
 
-    &:has(> head > meta[name="color-scheme"][content="light"]) {
+    &[data-scheme="light"] {
       color-scheme: light;
     }
   }

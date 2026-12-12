@@ -44,7 +44,7 @@
     --radius: 0.5rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="lupine"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="lupine"]:not([data-scheme="light"]) {
         --background: oklch(0.2050 0.0220 275.0000);
         --foreground: oklch(0.9060 0.0140 275.0000);
         --card: oklch(0.1750 0.0220 275.0000);
@@ -87,7 +87,7 @@
         --radius: 0.5rem
     }
 }
-[data-theme="lupine"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="lupine"][data-scheme="dark"] {
     --background: oklch(0.2050 0.0220 275.0000);
     --foreground: oklch(0.9060 0.0140 275.0000);
     --card: oklch(0.1750 0.0220 275.0000);

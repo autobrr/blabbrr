@@ -99,6 +99,7 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 afterEach(() => {
   vi.useRealTimers()
   document.head.replaceChildren()
+  delete document.documentElement.dataset.scheme
   delete document.documentElement.dataset.theme
   delete document.documentElement.dataset.variation
 })
@@ -319,7 +320,10 @@ describe("the script in the page head", () => {
         }
         const fresh = page()
         paintStored(fresh, live.values.get(paintKey) ?? null)
-        expect(facts(fresh), `${theme.id} ${mode}`).toEqual(facts(live.doc))
+        const expected = facts(live.doc)
+        expect(facts(fresh), `${theme.id} ${mode}`).toEqual(expected)
+        expect(live.doc.documentElement.dataset.scheme).toBe(expected.scheme)
+        expect(fresh.documentElement.dataset.scheme ?? "light dark").toBe(expected.scheme)
       }
     }
   })

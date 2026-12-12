@@ -57,7 +57,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="cs-office"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="cs-office"]:not([data-scheme="light"]) {
         --ss-grid-line: oklch(0.33 0.002 260);
         --ss-gutter-bg: oklch(0.27 0.002 260);
         --ss-gutter-fg: oklch(0.7 0.005 260);
@@ -112,7 +112,7 @@
         --spacing: 0.25rem
     }
 }
-[data-theme="cs-office"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="cs-office"][data-scheme="dark"] {
     --ss-grid-line: oklch(0.33 0.002 260);
     --ss-gutter-bg: oklch(0.27 0.002 260);
     --ss-gutter-fg: oklch(0.7 0.005 260);
