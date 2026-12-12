@@ -81,9 +81,6 @@ impl Window {
             if !self.form.error.is_empty() {
                 content = content.child(hint(&self.form.error).padding(rem));
             }
-            if let Some(problem) = &panel.problem {
-                content = content.child(hint(problem).padding(rem));
-            }
             content = content.child(self.section_body(section, &panel));
             page = page.child(
                 col()
@@ -361,6 +358,9 @@ impl Window {
                 }
             }
             body = body.child(group);
+        }
+        if let Some(problem) = &panel.problem {
+            body = body.child(feedback("preferences-error", problem, rem));
         }
         body
     }

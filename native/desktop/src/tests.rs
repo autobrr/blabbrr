@@ -4213,3 +4213,49 @@ fn preview_exceptions() {
             .any(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "region")
     );
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs rejects a preference and accepts the next edit"]
+fn failed_preference() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Chat");
+    click(&mut rt, "statusMessages-each");
+    let feedback = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == web["message"].as_str())
+            .collect::<Vec<_>>()
+    };
+    wait_until(&mut rt, |rt| !feedback(rt).is_empty());
+    rt.frame(0.016);
+    let shown = feedback(&rt);
+    assert_eq!(shown.len(), 1, "one alert for a failed save");
+    let alert = &shown[0];
+    assert_eq!(alert.role, "alert");
+    assert_eq!(
+        alert.text_style.as_ref().unwrap().size,
+        web["size"].as_f64().unwrap() as f32
+    );
+    let last = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("setting-1"))
+        .unwrap()
+        .rect;
+    let gap = alert.rect[1] + alert.inset[1] - last[1] - last[3];
+    assert!(
+        (gap - web["gap"].as_f64().unwrap() as f32).abs() <= 1.,
+        "alert gap {gap}"
+    );
+    click(&mut rt, "section-Account");
+    assert!(feedback(&rt).is_empty());
+    click(&mut rt, "section-Interface");
+    assert_eq!(feedback(&rt).len(), 1);
+    click(&mut rt, "section-Chat");
+    click(&mut rt, "statusMessages-hidden");
+    wait_for(&mut rt, |s| s.chat.preferences["revision"] == 2);
+    assert!(feedback(&rt).is_empty());
+}

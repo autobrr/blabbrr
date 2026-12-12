@@ -45,17 +45,27 @@ function checkResets() {
   assert.deepEqual(resets.splice(0).sort(), ["/api/buffers/3/previews", "/api/buffers/4/previews", "/api/preferences"])
 }
 
-async function resetPreview(req, res, path) {
+async function saveSetting(req, res, path) {
   let body = ""
   for await (const part of req) body += part
+  const change = JSON.parse(body)
+  if (path === "/api/preferences" && change.statusMessages) {
+    assert.equal(req.method, "PATCH")
+    if (change.statusMessages === "each") {
+      res.writeHead(503)
+      return res.end('{"error":"Unavailable"}')
+    }
+    assert.equal(change.statusMessages, "hidden")
+    return res.end(JSON.stringify({ revision: 2, statusMessages: "hidden" }))
+  }
   resets.push(path)
   if (path === "/api/preferences") {
     assert.equal(req.method, "PATCH")
-    assert.deepEqual(JSON.parse(body), { neverPreview: [] })
+    assert.deepEqual(change, { neverPreview: [] })
     res.end(JSON.stringify({ revision: 2, neverPreview: [] }))
   } else {
     assert.equal(req.method, "PUT")
-    assert.deepEqual(JSON.parse(body), { previews: "" })
+    assert.deepEqual(change, { previews: "" })
     const buffer = choices.buffers.find(({ id }) => path === `/api/buffers/${id}/previews`)
     assert(buffer)
     res.end(JSON.stringify({ ...buffer, previews: undefined }))
@@ -135,7 +145,7 @@ const server = createServer((req, res) => {
     case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
     case "/api/preferences":
     case "/api/buffers/3/previews":
-    case "/api/buffers/4/previews": return resetPreview(req, res, path)
+    case "/api/buffers/4/previews": return saveSetting(req, res, path)
     case "/api/buffers/3/muted":
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
@@ -432,6 +442,33 @@ async function previewChoices(url) {
   }
 }
 
+async function failedPreference(url) {
+  const { browser, page } = await openHistory(url, ".row .body")
+  try {
+    const panel = await openSettings(page, "chat")
+    await panel.getByRole("radio", { name: "Show each" }).click()
+    const alert = panel.getByRole("alert").filter({ hasText: /./ })
+    await alert.waitFor()
+    const web = await alert.evaluate((node) => ({
+      message: node.textContent, size: parseFloat(getComputedStyle(node).fontSize),
+      gap: node.getBoundingClientRect().top + parseFloat(getComputedStyle(node).paddingTop) - node.previousElementSibling.getBoundingClientRect().bottom,
+    }))
+    assert.equal(await page.getByText(web.message, { exact: true }).count(), 1)
+    await openSettings(page, "account")
+    assert.equal(await panel.getByText(web.message).count(), 0)
+    await openSettings(page, "interface")
+    await alert.waitFor()
+    await openSettings(page, "chat")
+    const saved = page.waitForResponse((reply) => reply.url().endsWith("/api/preferences"))
+    await panel.getByRole("radio", { name: "Hide", exact: true }).click()
+    assert((await saved).ok())
+    await alert.waitFor({ state: "hidden" })
+    return web
+  } finally {
+    await browser.close()
+  }
+}
+
 async function sessionNotice(url) {
   const { browser, page } = await openHistory(url, ".row .body")
   try {
@@ -475,6 +512,7 @@ try {
   await run("connection_warning", dropped, [snapshot, null, snapshot])
   await run("preview_exceptions", previewChoices, [choices])
   checkResets()
+  await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
   failure = failingHistory()

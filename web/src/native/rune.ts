@@ -386,7 +386,7 @@ export function drain() {
     rosterChanged, completed, running: active !== null && commands.has(active),
     effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
-    problem: problem ?? (state.preferencesProblem !== previous?.preferencesProblem ? state.preferencesProblem : undefined),
+    problem,
     rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,
     lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
