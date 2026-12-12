@@ -27,6 +27,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Version the stylesheet and script URLs
+        working-directory: site
+        run: |
+          for file in site.css site.js; do
+            version=$(sha256sum "$file" | cut -c1-16)
+            sed -i "s|\"$file\"|\"$file?v=$version\"|g" index.html
+            grep -Fq "\"$file?v=$version\"" index.html
+          done
       - name: Build site image
         run: |
           docker build --network=none -t ghcr.io/autobrr/blabbrr-site:"$GITHUB_SHA" \
@@ -39,7 +47,8 @@ jobs:
           container=$(docker run -d --read-only --cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1::8080 "$image")
           trap 'docker rm -f "$container"' EXIT
           url="http://$(docker port "$container" 8080/tcp)"
-          curl -fsS --retry 8 --retry-connrefused --retry-delay 1 --max-time 5 "$url/" | cmp - site/index.html
+          curl -sS --retry 8 --retry-all-errors --retry-delay 1 --max-time 2 -o /dev/null "$url/"
+          curl -fsS --max-time 5 "$url/" | cmp - site/index.html
           for file in site/install.sh site/site.css site/site.js site/assets/* site/screenshots/showcase/*; do
             curl -fsS --max-time 5 "$url/${file#site/}" | cmp - "$file"
           done
