@@ -3402,12 +3402,12 @@
 
   .link-preview-menu {
     position: absolute;
-    inset-block-start: 0.25rem;
-    inset-inline-end: 0.25rem;
+    inset-block-start: var(--preview-inset);
+    inset-inline-end: var(--preview-inset);
     display: grid;
     place-items: center;
-    inline-size: 1.75rem;
-    block-size: 1.75rem;
+    inline-size: var(--preview-button);
+    block-size: var(--preview-button);
     border-radius: var(--radius-sm);
     color: var(--dim);
     opacity: 0;

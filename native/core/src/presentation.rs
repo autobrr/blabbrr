@@ -824,16 +824,12 @@ pub struct RoomMute {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PreviewOptions {
+    pub groups: Vec<Vec<CommandItem<PreviewCommand>>>,
     pub undo: String,
-    pub site: PreviewAction,
-    pub room: PreviewAction,
-}
-
-#[derive(Deserialize)]
-pub struct PreviewAction {
-    pub label: String,
-    pub notice: String,
+    pub site_notice: String,
+    pub room_notice: String,
     pub choice: Option<String>,
     pub before: Option<String>,
 }

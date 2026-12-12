@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
-import { EyeOff, Globe } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties } from "react"
 
 import type { BufferId, LinkPreview as Preview } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, useLookups, useSession, useSessionState, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, previewIcons, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { hiddenSite, previewOptions, previewsShown, shapeOf, withoutSite, withSite } from "@/core/presentation"
+import { hiddenSite, previewMenuLabel, previewOptions, previewsShown, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
@@ -87,24 +86,22 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
         onError={() => setBroken(true)}
       />
     )
-  const { site, room, undo } = previewOptions({ linkPreviews }, chat, preview.site)
+  const menu = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
     session.changePreferences({ neverPreview: withSite(before, preview.site) })
-    toast(site.notice, {
-      action: { label: undo, onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
+    toast(menu.siteNotice, {
+      action: { label: menu.undo, onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
     })
   }
   const hideHere = () => {
-    session.choosePreviews(buffer, room.choice)
-    toast(room.notice, { action: { label: undo, onClick: () => session.choosePreviews(buffer, room.before) } })
+    session.choosePreviews(buffer, menu.choice)
+    toast(menu.roomNotice, { action: { label: menu.undo, onClick: () => session.choosePreviews(buffer, menu.before) } })
   }
-  const actions: Actions = [
-    [
-      { label: site.label, icon: Globe, run: hideSite },
-      { label: room.label, icon: EyeOff, run: hideHere },
-    ],
-  ]
+  const run: Record<PreviewCommand, () => void> = { site: hideSite, room: hideHere }
+  const actions: Actions = menu.groups.map((group) =>
+    group.map(({ command, ...item }) => ({ ...item, icon: previewIcons[command], run: run[command] })),
+  )
   const size = { "--preview-width": `${shape.width}px`, "--preview-height": `${shape.height}px` } as CSSProperties
 
   return (
@@ -122,7 +119,7 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
           {look === "thumb" && picture}
         </a>
       </ActionMenu>
-      <ActionMenuButton actions={actions} label={`Options for the preview of ${preview.site}`} className="link-preview-menu" />
+      <ActionMenuButton actions={actions} label={previewMenuLabel(preview.site)} className="link-preview-menu" />
     </div>
   )
 }

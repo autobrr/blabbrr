@@ -3324,6 +3324,114 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "close");
 }
 
+fn inspect_preview_menu(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
+    let trigger = format!("preview-{id}-trigger");
+    let card = format!("card-{id}");
+    let popup = format!("preview-{id}-menu");
+    let find = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let actions = |rt: &Runtime<Window>| {
+        assert_eq!(rt.state.screen, Screen::None);
+        assert_eq!(find(rt, &popup).role, "menu");
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "menuitem")
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(json!(labels), expected["actions"]);
+    };
+    let press = |rt: &mut Runtime<Window>, key: Key| {
+        rt.key(key.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    let close = |rt: &mut Runtime<Window>| {
+        press(rt, Key::Escape);
+        assert!(rt.find(&popup).is_none() && rt.state.overlay.is_none());
+        assert!(rt.find(&card).is_some());
+    };
+    let check = |name: &str, got: f32, want: &Value| {
+        assert!(
+            (got - want.as_f64().unwrap() as f32).abs() <= 1.1,
+            "{name} in {card}: Rune {got}, Chromium {want}"
+        )
+    };
+    rt.pointer_move(2., 2.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let button = find(rt, &trigger);
+    assert_eq!(button.role, "button");
+    assert!(button.focusable && !button.disabled);
+    assert_eq!(button.label.as_deref(), expected["label"].as_str());
+    assert_eq!(button.opacity, 0.);
+    let [left, top, width, _] = find(rt, &card).rect;
+    let [x, y, w, h] = button.rect;
+    for (got, want) in [left + width - x - w, y - top, w, h]
+        .into_iter()
+        .zip(items(&expected["trigger"]))
+    {
+        check("button", got, want);
+    }
+    rt.pointer_move(left + 10., top + 10.);
+    rt.frame(0.016);
+    assert_eq!(find(rt, &trigger).opacity, 1.);
+    rt.pointer_move(2., 2.);
+    rt.update(|_, tx| tx.focus(&trigger, true));
+    rt.frame(0.016);
+    assert_eq!(find(rt, &trigger).opacity, 1.);
+    press(rt, Key::Enter);
+    actions(rt);
+    assert_eq!(find(rt, &trigger).opacity, 1.);
+    let [x, y, w, h] = find(rt, &trigger).rect;
+    let [px, py, pw, ph] = find(rt, &popup).rect;
+    check("right alignment", x + w - px - pw, &expected["right"]);
+    check("gap", py - y - h, &expected["gap"]);
+    check("menu height", ph, &expected["height"]);
+    let first = find(rt, "preview-action-Site");
+    assert!(first.focused);
+    check("row height", first.rect[3], &expected["itemHeight"]);
+    let children: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&first.path))
+        .collect();
+    let icon = children
+        .iter()
+        .find(|e| e.key.as_deref() == Some("icon"))
+        .expect("menu icon");
+    check("icon", icon.rect[2], &expected["icon"]);
+    let label = children
+        .iter()
+        .find(|e| e.text == first.label)
+        .expect("menu text");
+    check(
+        "label",
+        label.text_style.as_ref().unwrap().size,
+        &expected["size"],
+    );
+    press(rt, Key::Down);
+    assert!(find(rt, "preview-action-Room").focused);
+    close(rt);
+    assert!(find(rt, &trigger).focused);
+    press(rt, Key::Down);
+    actions(rt);
+    close(rt);
+    let (x, y) = rt.find(&card).unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    actions(rt);
+    close(rt);
+    assert!(find(rt, &card).focused);
+}
+
 fn previews(rt: &mut Runtime<Window>, cards: &Value) {
     let demo = items(cards);
     assert_eq!(demo.len(), 3);
@@ -3399,21 +3507,35 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
                 assert!(find(&title).rect[1] >= picture[1] + picture[3]);
             }
         }
+        inspect_preview_menu(rt, id, &web["menu"]);
         if web["look"] == "wide" {
             let notices = items(&web["notices"]);
             assert_eq!(notices.len(), 2);
-            for (action, expected) in ["hide-site", "hide-here"].into_iter().zip(notices) {
-                let menu = format!("card-menu-{id}");
-                let (x, y) = rt.find(&menu).expect("preview menu");
-                rt.pointer_move(x, y);
-                rt.frame(0.016);
-                click(rt, &menu);
-                click(rt, action);
+            for (index, expected) in notices.iter().enumerate() {
+                if index == 0 {
+                    click(rt, &format!("preview-{id}-trigger"));
+                    click(rt, "preview-action-Site");
+                } else {
+                    let (x, y) = rt.find(&key).unwrap();
+                    rt.secondary_down(x, y);
+                    rt.secondary_up(x, y);
+                    rt.frame(0.016);
+                    click(rt, "preview-action-Room");
+                }
+                assert_eq!(rt.state.screen, Screen::None);
+                assert!(rt.state.overlay.is_none());
                 wait_until(rt, |rt| rt.find(&key).is_none());
                 compare_notice(rt, "preview", expected);
                 click(rt, "undo-preview");
                 assert!(rt.find("undo-preview").is_none());
                 wait_until(rt, |rt| rt.find(&image).is_some());
+                rt.settle_all();
+                rt.frame(0.016);
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("composer") && e.focused)
+                );
             }
         }
     }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, openPage, openSettings } from "./browser.mjs"
-import { measureNotice } from "./notices.mjs"
+import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
@@ -1241,48 +1241,7 @@ try {
   await settings.locator('button[data-size="default"]').click()
   await page.keyboard.press("Escape")
   await settings.waitFor({ state: "hidden" })
-  const help = page.locator(".room:has-text('#help')")
-  await help.click()
-  await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
-  const toggle = async (name) => {
-    await help.click({ button: "right" })
-    await page.getByRole("menuitem", { name, exact: true }).click()
-  }
-  await toggle("Show link previews")
-  const previews = []
-  for (const [look, link] of [["wide", "https://example.com/blabbrr"], ["picture", "https://example.org/harbor.png"], ["words", "https://example.net/notes"]]) {
-    const box = page.locator(".composer textarea")
-    await box.fill(link)
-    await box.press("Enter")
-    const card = page.locator(`.link-preview[data-look="${look}"] .link-preview-card[href="${link}"]`).last()
-    await card.waitFor()
-    previews.push(await card.evaluate(async (node) => {
-      const picture = node.querySelector("img")
-      if (picture) await picture.decode()
-      const { width, height } = node.getBoundingClientRect()
-      const image = picture?.getBoundingClientRect()
-      return { link: node.href, look: node.parentElement.dataset.look, width, height, image: image && [image.width, image.height], title: node.querySelector(".link-preview-title")?.textContent }
-    }))
-    if (look === "wide") {
-      const notices = []
-      previews.at(-1).notices = notices
-      for (const [action, notice] of [
-        ["Never preview example.com", "Links to example.com stay plain now"],
-        ["Hide link previews in #help", "Link previews are off in #help"],
-      ]) {
-        await card.hover()
-        await page.getByRole("button", { name: "Options for the preview of example.com" }).last().click()
-        await page.getByRole("menuitem", { name: action, exact: true }).click()
-        await card.waitFor({ state: "hidden" })
-        const toast = page.locator("[data-sonner-toast]", { hasText: notice })
-        notices.push(await measureNotice(toast))
-        await toast.getByRole("button", { name: "Undo" }).click()
-        await card.waitFor()
-      }
-    }
-  }
-  await toggle("Hide link previews")
-  await page.locator(".link-preview").first().waitFor({ state: "hidden" })
+  const previews = await measurePreviewCards(page)
   const port = process.env.BLABBRR_SIM_PORT
   assert.match(port, /^\d+$/)
   await page.getByRole("button", { name: "Add a network", exact: true }).click()

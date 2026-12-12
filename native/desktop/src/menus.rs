@@ -1,6 +1,6 @@
 use super::*;
 use blabbrr_core::ModerationDraft;
-use rune_kit_core::{Kit, Menu, MenuItem};
+use rune_kit_core::{Kit, Menu, MenuItem, PopupRowMetrics};
 
 pub enum Overlay {
     Network {
@@ -10,6 +10,12 @@ pub enum Overlay {
     Room {
         id: u64,
         point: rune::PointerPress,
+    },
+    Preview {
+        room: u64,
+        id: u64,
+        site: String,
+        point: Option<rune::PointerPress>,
     },
     Member {
         room: u64,
@@ -26,8 +32,8 @@ pub enum Overlay {
 fn menu(key: String) -> Menu {
     Menu::new(key)
         .open(true)
-        .min_width(160.)
-        .surface_fill(panel())
+        .surface_fill(popover())
+        .inner_border(1.)
         .border_color(edge())
         .on_close(|s: &mut Window| s.overlay = None)
 }
@@ -37,7 +43,7 @@ pub fn commands<C: Copy + std::fmt::Debug + 'static>(
     name: &str,
     groups: Vec<Vec<blabbrr_core::CommandItem<C>>>,
     icon: fn(C) -> &'static rune::Icon,
-    run: impl Fn(&mut Window, C, &mut Tx) + Copy + 'static,
+    run: impl Fn(&mut Window, C, &mut Tx) + Clone + 'static,
 ) -> Menu {
     for (index, group) in groups.into_iter().enumerate() {
         if index != 0 {
@@ -45,6 +51,7 @@ pub fn commands<C: Copy + std::fmt::Debug + 'static>(
         }
         for item in group {
             let command = item.command;
+            let run = run.clone();
             menu = menu.item(
                 MenuItem::new(item.label)
                     .key(format!("{name}-action-{command:?}"))
@@ -68,6 +75,35 @@ impl Window {
             Some(Overlay::Member { room, nick, point }) => {
                 self.member_menu(menu(format!("moderate-{nick}")), *room, nick, *point)
             }
+            Some(Overlay::Preview {
+                room,
+                id,
+                site,
+                point,
+            }) => {
+                let room = *room;
+                let Some(options) = self.chat.preview_options(room, site) else {
+                    return root;
+                };
+                let menu = menu(format!("preview-{id}")).on_close(|s: &mut Window| {
+                    s.overlay = None;
+                    s.version += 1;
+                });
+                let menu = if let Some(point) = point {
+                    menu.at(point.x, point.y).focus_return(format!("card-{id}"))
+                } else {
+                    menu.placement(rune_kit_core::Placement::BottomEnd)
+                        .gutter(4.)
+                };
+                let site = site.clone();
+                commands(
+                    menu,
+                    "preview",
+                    options.groups,
+                    chrome::preview_icon,
+                    move |s, command, tx| s.preview_command(room, &site, command, tx),
+                )
+            }
             Some(Overlay::Room { id, point }) => {
                 let id = *id;
                 let Some(actions) = self.chat.room_menu(id) else {
@@ -87,13 +123,22 @@ impl Window {
                 self.network_menu(menu(format!("manage-{id}")), *id, *point)
             }
         };
-        let mut kit = Kit::neutral(scheme(selected(&self.settings)) == "dark");
-        kit.c.text_base = foreground();
+        let rem = self.rem();
+        let mut kit =
+            Kit::neutral(scheme(selected(&self.settings)) == "dark").with_text_scale(rem / 14.);
+        kit.ty.ui_compact = TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem);
+        kit.metrics.popup_row = Some(PopupRowMetrics {
+            height: 2.25 * rem,
+            ..PopupRowMetrics::kit(&kit)
+        });
+        kit.c.text_base = popover_ink();
         kit.c.icon_base = dim();
         kit.c.danger.fg = danger();
         kit.c.hover = hover();
         let mut layer = Vec::new();
-        menu.build_overlay(&kit, &mut layer);
+        menu.min_width(10. * rem)
+            .padding(0.25 * rem + 1.)
+            .build_overlay(&kit, &mut layer);
         root.children(layer)
     }
 }

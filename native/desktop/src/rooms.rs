@@ -271,40 +271,17 @@ impl Window {
                 if let Some(site) = f.data["site"].as_str()
                     && let Some(options) = self.chat.preview_options(room, site)
                 {
-                    let host = site.to_owned();
-                    let undo_label = options.undo.clone();
-                    body = body
-                        .child(action("hide-site", &options.site.label).on_press(
-                            move |s: &mut Window, tx: &mut Tx| {
-                                let change = s.chat.preview_site(&host, true);
-                                s.change_preview(
-                                    change,
-                                    options.site.notice.clone(),
-                                    undo_label.clone(),
-                                    media::Undo::Site(host.clone()),
-                                    tx,
-                                )
-                            },
-                        ))
-                        .child(action("hide-here", &options.room.label).on_press(
-                            move |s: &mut Window, tx: &mut Tx| {
-                                let change = Call::Previews(
-                                    room,
-                                    options.room.choice.clone().unwrap_or_default(),
-                                );
-                                let undo = media::Undo::Room(
-                                    room,
-                                    options.room.before.clone().unwrap_or_default(),
-                                );
-                                s.change_preview(
-                                    change,
-                                    options.room.notice.clone(),
-                                    options.undo.clone(),
-                                    undo,
-                                    tx,
-                                )
-                            },
-                        ));
+                    for item in options.groups.into_iter().flatten() {
+                        let command = item.command;
+                        let site = site.to_owned();
+                        body = body.child(
+                            action(&format!("preview-action-{command:?}"), &item.label).on_press(
+                                move |s: &mut Window, tx: &mut Tx| {
+                                    s.preview_command(room, &site, command, tx)
+                                },
+                            ),
+                        );
+                    }
                 }
                 body
             }

@@ -6,6 +6,7 @@ import {
   type Choice,
   paletteGroups,
   behind,
+  previewMenuLabel,
   previewOptions,
   completeNick,
   type Completion,
@@ -231,7 +232,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         const { preferences, buffers } = session.getState()
         const room = buffers.find((buffer) => buffer.id === id)
         if (!room || !previewsShown(preferences, room) || hiddenSite(preferences, preview)) return null
-        return { ...preview, shape: shapeOf(preview) }
+        return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
       importSoju: async (login, names) => ({ note: importedNetworks(await session.importSoju(login, names)) }),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),

@@ -1,5 +1,6 @@
 use super::*;
-use blabbrr_core::Picture;
+use blabbrr_core::{Picture, PreviewCommand};
+use menus::Overlay;
 use rune::Pixels;
 
 #[derive(Clone)]
@@ -33,30 +34,63 @@ fn decode(bytes: Vec<u8>) -> Option<Pixels> {
     ))
 }
 impl Window {
-    pub fn change_preview(
+    pub(super) fn preview_command(
         &mut self,
-        change: impl Into<blabbrr_core::Call>,
-        notice: String,
-        label: String,
-        undo: Undo,
+        room: u64,
+        site: &str,
+        command: PreviewCommand,
         tx: &mut Tx,
     ) {
-        self.notices.preview(notice, label, undo, tx);
-        self.apply_preview(change, tx);
+        let Some(options) = self.chat.preview_options(room, site) else {
+            return;
+        };
+        let (change, notice, undo) = match command {
+            PreviewCommand::Site => (
+                self.chat.preview_site(site, true),
+                options.site_notice,
+                Undo::Site(site.to_owned()),
+            ),
+            PreviewCommand::Room => (
+                Call::Previews(room, options.choice.unwrap_or_default()).into(),
+                options.room_notice,
+                Undo::Room(room, options.before.unwrap_or_default()),
+            ),
+        };
+        self.notices.preview(notice, options.undo, undo, tx);
+        self.apply_preview(change);
+        self.show(Screen::None, tx);
     }
-    fn apply_preview(&mut self, change: impl Into<blabbrr_core::Call>, tx: &mut Tx) {
+
+    fn apply_preview(&mut self, change: blabbrr_core::Call) {
         self.ticket += 1;
         self.chat.request(self.ticket, change);
         self.version += 1;
         self.load_media();
-        self.show(Screen::None, tx);
     }
-    pub(super) fn undo_preview(&mut self, undo: Undo, tx: &mut Tx) {
+
+    pub(super) fn undo_preview(&mut self, undo: Undo) {
         match undo {
-            Undo::Site(host) => self.apply_preview(self.chat.preview_site(&host, false), tx),
-            Undo::Room(room, before) => self.apply_preview(Call::Previews(room, before), tx),
+            Undo::Site(host) => self.apply_preview(self.chat.preview_site(&host, false)),
+            Undo::Room(room, before) => self.apply_preview(Call::Previews(room, before).into()),
         }
     }
+
+    fn open_preview_menu(
+        &mut self,
+        room: u64,
+        id: u64,
+        site: &str,
+        point: Option<rune::PointerPress>,
+    ) {
+        self.overlay = Some(Overlay::Preview {
+            room,
+            id,
+            site: site.to_owned(),
+            point,
+        });
+        self.version += 1;
+    }
+
     fn fetch_photo(&mut self, key: Picture) {
         if self.media.photos.contains_key(&key) || self.media.inflight >= 3 {
             return;
@@ -82,7 +116,20 @@ impl Window {
     fn allowed_previews(&self) -> bool {
         self.chat.channel().is_some_and(|c| c.previews_shown)
     }
+    fn show_card(&self, site: &str) -> bool {
+        self.allowed_previews()
+            && !items(&self.chat.preferences["neverPreview"])
+                .iter()
+                .any(|entry| entry == site)
+    }
+
     pub fn load_media(&mut self) {
+        if let Some(Overlay::Preview { room, site, .. }) = &self.overlay
+            && (self.chat.active != Some(*room) || !self.show_card(site))
+        {
+            self.overlay = None;
+            self.version += 1;
+        }
         let mut needed = Vec::new();
         if self.chat.preferences["networkIcons"] != false {
             for n in &self.chat.networks {
@@ -140,15 +187,12 @@ impl Window {
         self.version += 1;
     }
     pub fn card(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> Option<El> {
-        if !self.allowed_previews() {
-            return None;
-        }
         let url = item.links.first()?;
         let room = m.buffer;
         let id = m.id;
         let v = self.media.cards.get(&(room, url.to_owned()))?;
         let site = v["site"].as_str()?;
-        if items(&self.chat.preferences["neverPreview"]).contains(&v["site"]) {
+        if !self.show_card(site) {
             return None;
         }
         let rem = self.rem();
@@ -199,8 +243,9 @@ impl Window {
             .radius(0.375 * rem);
         if !picture {
             card = card
+                .corners([0., 0.55 * rem - 2., 0.55 * rem - 2., 0.])
                 .fill(foreground().alpha(0.04))
-                .hover(foreground().alpha(0.06))
+                .hover(hover())
                 .pl(3. + 0.75 * rem)
                 .pr(2.25 * rem)
                 .pt(if wide { 0.6 * rem } else { 0.5 * rem })
@@ -241,22 +286,41 @@ impl Window {
             card = card.child(words);
         }
         let link = v["link"].as_str()?.to_owned();
-        let menu = v.clone();
-        let options = move |s: &mut Window, tx: &mut Tx| {
-            s.show(Screen::Preview(room), tx);
-            s.form.set("url", string(&menu["link"]));
-            s.form.data = menu.clone();
-        };
-        let secondary = options.clone();
-        let button = chrome::button(
-            &format!("card-menu-{id}"),
-            &format!("Options for the preview of {site}"),
+        let key = format!("preview-{id}");
+        let open = matches!(self.overlay, Some(Overlay::Preview { id: target, point: None, .. }) if target == id);
+        let site = site.to_owned();
+        let target = site.clone();
+        let keyboard = site.clone();
+        let side = layout::PREVIEWBUTTON * rem;
+        let inset = layout::PREVIEWINSET * rem;
+        let mut button = chrome::button(
+            &format!("{key}-trigger"),
+            v["menuLabel"].as_str()?,
             &chrome::OPTIONS,
         )
-        .size(1.75 * rem, 1.75 * rem)
-        .pin(None, Some(0.25 * rem), Some(0.25 * rem), None)
-        .group_opacity(0., 1.)
-        .on_press(options);
+        .size(side, side)
+        .radius(0.55 * rem - 4.)
+        .pin(None, Some(inset), Some(inset), None)
+        .press_on_return()
+        .on_key(move |s: &mut Window, event, _| {
+            if event.key != Key::Down || event.mods != rune::Mods::default() {
+                return false;
+            }
+            s.open_preview_menu(room, id, &keyboard, None);
+            true
+        })
+        .on_press(move |s: &mut Window| s.open_preview_menu(room, id, &target, None));
+        if picture {
+            button = button.fill(bg().alpha(0.75));
+        } else if open {
+            button = button.fill(hover());
+        }
+        if !open {
+            button = button.group_opacity(0., 1.);
+        }
+        let button = rune_kit_core::headless::Menu::new(key)
+            .open(open)
+            .wire_trigger(button);
         Some(
             row()
                 .w_full()
@@ -264,7 +328,8 @@ impl Window {
                 .pb(0.15 * rem)
                 .child(
                     card.key(format!("card-{id}"))
-                        .hover_group()
+                        .hover_group_pointer()
+                        .press_on_return()
                         .cursor(Cursor::Pointer)
                         .role("link")
                         .label(link.clone())
@@ -272,7 +337,9 @@ impl Window {
                         .on_press(move |_: &mut Window, tx: &mut Tx| {
                             let _ = tx.open_url(&link);
                         })
-                        .on_secondary_press(move |s: &mut Window, _, tx| secondary(s, tx))
+                        .on_secondary_press(move |s: &mut Window, point, _| {
+                            s.open_preview_menu(room, id, &site, Some(point))
+                        })
                         .child(button),
                 ),
         )

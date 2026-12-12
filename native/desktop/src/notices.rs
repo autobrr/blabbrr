@@ -245,7 +245,10 @@ impl Window {
         if let Kind::Preview { undo, .. } = &entry.options.kind {
             let undo = undo.clone();
             self.notices.dismiss(id, tx);
-            self.undo_preview(undo, tx);
+            self.undo_preview(undo);
+            if self.screen == Screen::None && self.overlay.is_none() {
+                tx.focus("composer", false);
+            }
         }
     }
 

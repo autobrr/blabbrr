@@ -72,15 +72,20 @@ export function hiddenSite(preferences: Preferences, preview: LinkPreview) {
   return preferences.neverPreview.includes(preview.site)
 }
 
+export function previewMenuLabel(site: string) {
+  return `Options for the preview of ${site}`
+}
+
+export type PreviewCommand = "site" | "room"
+
 export function previewOptions(preferences: Wanted, chat: Chat, site: string) {
+  const item = (command: PreviewCommand, label: string) => ({ command, label, destructive: false })
   return {
+    groups: [[item("site", `Never preview ${site}`), item("room", `Hide link previews in ${chat.name}`)]],
     undo: "Undo",
-    site: { label: `Never preview ${site}`, notice: `Links to ${site} stay plain now` },
-    room: {
-      label: `Hide link previews in ${chat.name}`,
-      notice: `Link previews are off in ${chat.name}`,
-      choice: choiceFor(preferences, chat, false),
-      before: chat.previews,
-    },
+    siteNotice: `Links to ${site} stay plain now`,
+    roomNotice: `Link previews are off in ${chat.name}`,
+    choice: choiceFor(preferences, chat, false),
+    before: chat.previews,
   }
 }
