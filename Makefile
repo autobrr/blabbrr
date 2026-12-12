@@ -68,7 +68,7 @@ rune-demo: backend web-deps
 
 rune-check: web
 	$(MAKE) backend
-	cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-core
+	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
 	node native/parity.mjs
 	bash native/demo.sh bash native/check.sh channel
 	bash native/demo.sh bash native/check.sh panes
@@ -83,7 +83,6 @@ parity: web-deps
 	go test ./internal/api -run '^TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory$$'
 	go test ./internal/push -run '^(TestWithNoDeviceNothingIsSentAndNothingFails|TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest|TestALineThatIsReadInTimeDoesNotNotify|TestOnlyALineForMeInAChannelThatIsNotMutedNotifies)$$'
 	$(MAKE) lint-web
-	cd web && pnpm exec vitest run src/core/presentation src/core/session src/core/roster src/core/transport src/native/sse.test.ts src/native/rows.test.ts src/ui/kit/viewport.test.ts src/ui/theme/theme.test.ts scripts/themes src/ui/panes src/ui/channel/settings.test.ts src/ui/topic/topic.test.ts src/ui/sidebar/NetworkMark.test.tsx src/ui/setup/TrackerPicker.test.tsx src/ui/timeline/styled.test.tsx src/ui/timeline/relay.test.ts
 	cargo fmt --manifest-path native/Cargo.toml --all --check
 	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 	$(MAKE) rune-check

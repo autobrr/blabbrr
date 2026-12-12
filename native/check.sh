@@ -26,7 +26,7 @@ if [[ ${BLABBRR_TEST_WEBKIT:-0} == 1 ]]; then
     node web/e2e/viewport.mjs --webkit
 fi
 node web/e2e/order.mjs
-(cd web && pnpm exec vitest run src/native/native.test.ts)
+(cd web && pnpm exec vitest run --allowOnly=false --reporter=default --reporter=./scripts/lint/parity.mjs)
 export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/layout.json"
 node web/e2e/client-parity.mjs > "$BLABBRR_WEB_LAYOUT"
 exec "$@"

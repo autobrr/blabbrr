@@ -6,6 +6,7 @@ Cargo builds the TypeScript client into the Rust binary. Rune draws the desktop 
 
 | Decision | Enforcement |
 | --- | --- |
+| Run every web test against local fixtures. | The parity reporter compares Vitest results with all test files on disk. A missing file, empty file, skipped test or focused run fails the gate. The simulator supplies the native adapter test. |
 | Give every ignored Rust test a local fixture. | The parity runner checks that each named test passes exactly once per call. It compares those results with the ignored tests Cargo lists for both crates, including tests with more than one fixture. |
 | Put behavior shared by the two clients in the session or presentation modules under `web/src/core`. Keep platform details in the adapters. | The web import rules restrict core dependencies. The parity check compares the presentation modules and exports used in the web bundle against the Rune bundle and its generated Rust data. Review whether a new rule belongs in core. |
 | When a feature needs a new control, exercise it through both renderers. | TypeScript checks the API map, preference choices and Jump to icons. Rust rejects unused API bindings and unhandled actions. The simulator exercises the controls that its scripts reach. |
