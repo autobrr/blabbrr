@@ -329,6 +329,29 @@ fn compare_radios(elements: &[rune::ElementInfo], key: &str, label: &Value, sele
     assert_eq!(json!(active), json!([selected]), "selection in {key}");
 }
 
+#[track_caller]
+fn measured_cases<'a, K: std::fmt::Debug + PartialEq>(
+    web: &'a Value,
+    expected: &[K],
+    key: impl Fn(&Value) -> K,
+) -> &'a [Value] {
+    let views = web
+        .as_array()
+        .expect("Expected a browser measurement array");
+    assert!(!expected.is_empty());
+    assert_eq!(
+        views.iter().map(key).collect::<Vec<_>>(),
+        expected,
+        "Incomplete browser measurements"
+    );
+    views
+}
+
+#[track_caller]
+fn at_widths<'a>(web: &'a Value, widths: &[u64]) -> &'a [Value] {
+    measured_cases(web, widths, |v| v["width"].as_u64().unwrap())
+}
+
 fn compare_controls(rt: &Runtime<Window>, keys: &[&str], web: &Value) {
     let elements = rt.elements();
     assert_eq!(keys.len(), items(web).len());
@@ -405,7 +428,9 @@ fn compare_dividers(rt: &Runtime<Window>, web: &Value) {
 
 fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &Value, width: f32) {
     let active = rt.state.chat.active.map(|id| format!("room-{id}"));
-    for (key, expected) in boxes.as_object().unwrap() {
+    let boxes = boxes.as_object().unwrap();
+    assert!(!boxes.is_empty(), "Missing browser bounds at {width}px");
+    for (key, expected) in boxes {
         let key = if key == "active-room" {
             active.as_ref().expect("chat layout needs an active room")
         } else {
@@ -1748,8 +1773,7 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
 }
 
 fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
-    assert_eq!(items(measured).len(), 4);
-    for view in items(measured) {
+    for view in at_widths(measured, &[1280, 640, 639, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 800.), 1.);
         rt.key(Key::Command(',').into());
@@ -2615,7 +2639,7 @@ fn inspect_composer(rt: &mut Runtime<Window>, web: &Value) {
     });
     wait_for(rt, |s| s.reply.is_some() && s.plan_id.is_none());
     assert!(!rt.state.prefix.is_empty());
-    for view in items(&web["views"]) {
+    for view in at_widths(&web["views"], &[1280, 604, 603, 390]) {
         compare_composer(rt, view);
     }
     for (i, name) in [QuoteMode::Never, QuoteMode::Always, QuoteMode::Auto]
@@ -2636,7 +2660,7 @@ fn inspect_composer(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "cancel-reply");
     assert!(rt.state.reply.is_none());
     assert_eq!(rt.state.draft.text, "a reply");
-    for view in items(&web["lines"]) {
+    for view in measured_cases(&web["lines"], &[2, 4, 8], |v| v["count"].as_u64().unwrap()) {
         let count = view["count"].as_u64().unwrap() as usize;
         rt.state.draft.replace_text(vec!["line"; count].join("\n"));
         compare_composer(rt, view);
@@ -2672,7 +2696,7 @@ fn inspect_pending(rt: &mut Runtime<Window>, web: &Value) {
     wait_for(rt, failed);
     let tag = rt.state.chat.pending[0].tag.clone();
     assert_eq!(rt.state.chat.pending[0].reply, target);
-    for view in items(web) {
+    for view in at_widths(web, &[1440, 1280, 720, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 800.), 1.);
         rt.frame(0.016);
@@ -2742,7 +2766,11 @@ fn inspect_pending(rt: &mut Runtime<Window>, web: &Value) {
 }
 
 fn inspect_suggestions(rt: &mut Runtime<Window>, web: &Value) {
-    for view in items(web) {
+    let cases = [(1280, 800), (720, 590), (390, 800)]
+        .map(|(w, h)| ["@", "🦀 @pperc", "@nobodyhereever"].map(|draft| json!([w, h, draft])));
+    for view in measured_cases(web, cases.as_flattened(), |v| {
+        json!([v["width"], v["height"], v["draft"]])
+    }) {
         let width = view["width"].as_f64().unwrap() as f32;
         let height = view["height"].as_f64().unwrap() as f32;
         rt.set_viewport((width, height), 1.);
@@ -4385,7 +4413,7 @@ fn activity_with_history() {
     rt.frame(0.016);
     assert!(rt.find("jump-unread").is_none());
     pill(&rt, "jump", &web["latest"]);
-    for view in items(&web["views"]) {
+    for view in at_widths(&web["views"], &[1280, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 800.), 1.);
         rt.frame(0.016);
@@ -4405,7 +4433,11 @@ fn activity_with_history() {
             element(&rt, "day-label-9").text.as_deref(),
             view["today"].as_str()
         );
-        for time in items(&view["times"]) {
+        for time in measured_cases(
+            &view["times"],
+            &["7", "8", "9", "5"].map(Value::from),
+            |time| time["id"].clone(),
+        ) {
             let id = time["id"].as_str().unwrap();
             let kind = if id == "5" { "activity" } else { "message" };
             let key = format!("{kind}-time-{id}");
@@ -4537,12 +4569,21 @@ fn jump_while_paging() {
 
 #[test]
 #[ignore = "web/e2e/activity.mjs holds the message above a reply"]
-fn paging_in_the_quoted_message_keeps_the_next_line_still() {
+fn paging_from_history_notice() {
+    check_quoted_page("history-before");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs holds the message above a reply"]
+fn paging_from_reply() {
+    check_quoted_page("msg-4");
+}
+
+fn check_quoted_page(anchor: &'static str) {
     let mut rt = app().headless_runtime((1040., 760.), Env::new(true, 1.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
     rt.settle_all();
     rt.frame(0.016);
-    let anchor = env::var("BLABBRR_ACTIVITY").unwrap();
     rt.update(|_, tx| tx.scroll_key_to(anchor, -18.));
     wait_until(&mut rt, |rt| {
         rt.state.chat.loading && rt.find("reply-context-4").is_some()
@@ -5678,7 +5719,7 @@ fn role_marks() {
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("member-pine").is_some()
     });
-    for view in items(&web) {
+    for view in at_widths(&web, &[1440, 1140]) {
         let width = view["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 1100.), 1.);
         rt.frame(0.016);
@@ -5690,7 +5731,9 @@ fn role_marks() {
                 .iter()
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
-        for row in items(&view["rows"]) {
+        for row in measured_cases(&view["rows"], &[73, 74, 75, 76, 77, 78], |row| {
+            row["id"].as_u64().unwrap()
+        }) {
             let nick = row["nick"].as_str().unwrap();
             let id = row["id"].as_u64().unwrap();
             let name = find(&format!("author-{id}")).unwrap();
@@ -5770,7 +5813,10 @@ fn mention_focus() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
     wait_until(&mut rt, |rt| rt.find("member-fir").is_some());
-    for case in items(&web) {
+    let cases = [1440, 1040, 720].map(|width| [(width, false), (width, true)]);
+    for case in measured_cases(&web, cases.as_flattened(), |v| {
+        (v["width"].as_u64().unwrap(), v["menu"].as_bool().unwrap())
+    }) {
         let width = case["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 800.), 1.);
         rt.frame(0.016);
@@ -5907,7 +5953,7 @@ fn choice_keys() {
         |e| e.key.as_deref() == Some("move-mask") && e.text.as_deref() == web["mask"].as_str()
     ));
     replace_input(&mut rt, "reason", "a reason 🦀");
-    for view in items(&web["views"]) {
+    for view in at_widths(&web["views"], &[1280, 640, 639, 390, 320]) {
         let width = view["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 800.), 1.);
         rt.frame(0.016);
@@ -6020,7 +6066,7 @@ fn copy_selection() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = app().headless_runtime((1440., 900.), Env::new(true, 1.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
-    for case in items(&web) {
+    for case in at_widths(&web, &[1440, 1140]) {
         let width = case["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 900.), 1.);
         rt.frame(0.016);

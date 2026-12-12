@@ -1540,10 +1540,10 @@ try {
   await run("activity_with_history", measure)
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
-  for (const anchor of ["history-before", "msg-4"]) {
+  for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
     failure = replyHistory()
-    await checkNative("blabbrr-desktop", "tests::paging_in_the_quoted_message_keeps_the_next_line_still", {
-      BLABBRR_DEMO_PORT: String(server.address().port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: anchor,
+    await checkNative("blabbrr-desktop", "tests::" + test, {
+      BLABBRR_DEMO_PORT: String(server.address().port), BLABBRR_DEMO_PASSWORD: "",
     })
   }
 } finally {

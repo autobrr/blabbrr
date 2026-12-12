@@ -27,7 +27,9 @@ export async function checkNative(crate, test, env, demo) {
     if (line === "test " + test + " ... ok") matches++
   })
   assert.equal(matches, 1, "Expected exactly one passing Rust fixture for " + crate + " " + test + ". Check the test name and #[ignore].")
-  passed.add(crate + " " + test)
+  const id = crate + " " + test
+  assert.ok(!passed.has(id), "Repeated fixture " + id + ". Give each scenario a separate Rust test.")
+  passed.add(id)
 }
 
 export async function verifyFixtures() {
@@ -37,6 +39,7 @@ export async function verifyFixtures() {
       if (line.endsWith(": test")) expected.add(crate + " " + line.slice(0, -6))
     })
   }
+  assert.ok(expected.size > 0, "Cargo did not list any ignored fixtures")
   assert.deepEqual(passed, expected, "Every ignored Rust test needs a fixture in the parity suite")
   console.log("All " + expected.size + " Rust fixture tests passed")
 }
