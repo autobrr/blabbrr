@@ -32,13 +32,13 @@ export async function renderedFonts(page) {
 
 export async function signIn(context, url = baseUrl) {
   const site = new URL(".", url)
-  const setup = await context.request.get(new URL("api/auth/check-setup", site).href)
+  const setup = await context.request.get(new URL("api/auth/check-setup", site).href, { maxRedirects: 0 })
   if (!setup.ok()) {
     throw new Error(`asking whether to set up answered ${setup.status()}`)
   }
   const { setupRequired } = await setup.json()
   const route = setupRequired ? "api/auth/setup" : "api/auth/login"
-  const answer = await context.request.post(new URL(route, site).href, { headers: writeHeaders, data: { ...owner, rememberMe: true } })
+  const answer = await context.request.post(new URL(route, site).href, { maxRedirects: 0, headers: writeHeaders, data: { ...owner, rememberMe: true } })
   if (!answer.ok()) {
     throw new Error(`${route} answered ${answer.status()} ${await answer.text()}; set BLABBRR_E2E_USER and BLABBRR_E2E_PASSWORD to this blabbrr's account`)
   }
@@ -68,6 +68,15 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
   await page.goto(url)
   await page.waitForSelector(ready, { timeout: 15_000 })
   return { browser, context, page, problems }
+}
+
+export async function activeWorker(page) {
+  const worker = await page.waitForFunction(async () => {
+    const registration = await navigator.serviceWorker.getRegistration()
+    if (registration?.active?.state !== "activated") return false
+    return { scope: registration.scope, script: registration.active.scriptURL }
+  }, null, { timeout: 15_000 })
+  return worker.jsonValue()
 }
 
 export async function openSettings(page, section = null) {

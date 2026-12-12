@@ -1,4 +1,4 @@
-import { baseUrl, openPage, openSettings } from "./browser.mjs"
+import { activeWorker, baseUrl, openPage, openSettings } from "./browser.mjs"
 import { makePhone, workerOf } from "./push.mjs"
 
 const failures = []
@@ -10,7 +10,7 @@ const check = (ok, name, detail = "") => {
 }
 
 const origin = new URL(baseUrl).origin
-const phone = makePhone("https://push.example.invalid/e2e-device")
+const phone = makePhone("https://127.0.0.1:0/e2e-device")
 const { browser, context, page, problems } = await openPage(undefined, { serviceWorkers: "allow", permissions: ["notifications"] }, { prepare: phone.install })
 
 try {
@@ -60,17 +60,14 @@ try {
   check(statusBar !== "black-translucent", "the installed iPhone app starts below the status bar, so iOS does not blur the top of the app", String(statusBar))
   check(touchIcon === "180x180", "the iPhone home screen icon is a 180 pixel PNG", String(touchIcon))
 
-  const controlled = await page.evaluate(async () => {
-    await navigator.serviceWorker.ready
-    return true
-  })
+  await activeWorker(page)
   await page.reload()
   await page.waitForSelector(".row[data-row]")
-  check(controlled && (await page.evaluate(() => navigator.serviceWorker.controller !== null)), "the service worker installs and takes over the page")
+  check(await page.evaluate(() => navigator.serviceWorker.controller !== null), "the service worker installs and takes over the page")
 
-  const appPage = (url) => url.pathname === "/"
+  const appPage = (url) => url.origin === origin && url.pathname === "/"
   await context.route(appPage, async (route) => {
-    const answer = await route.fetch()
+    const answer = await route.fetch({ maxRedirects: 0 })
     const body = (await answer.text()).replace("<title>blabbrr</title>", '<meta name="blabbrr-deploy" content="newer" /><title>blabbrr</title>')
     await route.fulfill({ response: answer, body })
   })
@@ -100,7 +97,23 @@ try {
   await openSettings(page, "notifications")
   await page.waitForSelector("[data-panel='settings'] .alerts[data-standing='off']")
   check(true, "the notifications panel starts with this device off")
-  await page.getByRole("button", { name: "Notify me on this device" }).click()
+  const notify = page.getByRole("button", { name: "Notify me on this device" })
+  const key = new URL("api/push", baseUrl).href
+  const held = Promise.withResolvers()
+  await page.route(key, (route) => held.promise.then(() => route.continue()), { times: 1 })
+  const requested = page.waitForRequest(key)
+  await notify.click()
+  await requested
+  try {
+    await page.keyboard.press("Escape")
+    await page.locator("[data-panel='settings']").waitFor({ state: "detached" })
+    await openSettings(page, "notifications")
+    const pending = page.locator(".alerts[data-standing='off'][aria-busy='true']").getByRole("button", { name: "Turning on" })
+    await pending.waitFor({ timeout: 3000 })
+    check(await pending.isDisabled(), "reopening notifications keeps the pending request busy")
+  } finally {
+    held.resolve()
+  }
   await page.waitForSelector("[data-panel='settings'] .alerts[data-standing='on']", { timeout: 10_000 })
   check(await page.getByRole("button", { name: "Stop notifying this device" }).isVisible(), "turning it on subscribes the device and the server takes it")
   await page.keyboard.press("Escape")

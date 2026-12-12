@@ -23,6 +23,7 @@ function rig(start: { support?: Support; permission?: Permission; answer?: Permi
   const keys: Array<Deferred<string>> = []
   let holdKey = false
   let holdSave = false
+  let dropping: Deferred<undefined> | undefined
   const device = (key: string): Device => ({
     serverKey: key,
     json: { endpoint: `https://push.example.invalid/${key}`, keys: { p256dh: "p", auth: "a" } },
@@ -67,7 +68,7 @@ function rig(start: { support?: Support; permission?: Permission; answer?: Permi
     },
     dropPushDevice: (endpoint: string) => {
       log.push(`drop ${endpoint}`)
-      return Promise.resolve(undefined)
+      return dropping?.promise ?? Promise.resolve(undefined)
     },
   }
   const alerts = createAlerts({ api, port })
@@ -77,6 +78,7 @@ function rig(start: { support?: Support; permission?: Permission; answer?: Permi
     saves,
     keys,
     serverKey,
+    holdDrop: () => (dropping = deferred<undefined>()),
     holdKeys: () => (holdKey = true),
     holdSaves: () => (holdSave = true),
     standing: () => alerts.getState().standing.kind,
@@ -171,6 +173,52 @@ describe("alerts", () => {
     log.length = 0
     await alerts.turnOff()
     expect(standing()).toBe("off")
+    expect(log).toEqual(["unsubscribe", "drop https://push.example.invalid/server-key"])
+  })
+
+  it("keeps the pending choice when Settings reopens before a subscription starts", async () => {
+    const { alerts, keys, holdKeys, log, serverKey } = rig()
+    await alerts.refresh()
+    holdKeys()
+    const turning = alerts.turnOn()
+    await expect.poll(() => keys.length).toBe(1)
+    await alerts.refresh()
+    const pending = alerts.getState()
+    keys[0]!.resolve(serverKey)
+    await turning
+    expect(pending).toEqual({ standing: { kind: "off" }, busy: true, problem: null })
+    expect(alerts.getState()).toEqual({ standing: { kind: "on" }, busy: false, problem: null })
+    expect(log).toEqual(["ask", "subscribe server-key", "save https://push.example.invalid/server-key"])
+  })
+
+  it("does not register twice or lose the error when Settings reopens during a save", async () => {
+    const { alerts, saves, holdSaves, log } = rig()
+    await alerts.refresh()
+    holdSaves()
+    const turning = alerts.turnOn()
+    await expect.poll(() => saves.length).toBe(1)
+    const checking = alerts.refresh()
+    saves[0]!.reject(new Error("Offline"))
+    await turning
+    for (const extra of saves.slice(1)) extra.resolve(undefined)
+    await checking
+    expect(alerts.getState()).toEqual({ standing: { kind: "off" }, busy: false, problem: "Offline" })
+    expect(log).toEqual(["ask", "subscribe server-key", "save https://push.example.invalid/server-key", "unsubscribe"])
+  })
+
+  it("stays busy when Settings reopens while the server removes this device", async () => {
+    const { alerts, log, holdDrop } = rig({ permission: "granted", device: "server-key" })
+    await alerts.refresh()
+    log.length = 0
+    const removal = holdDrop()
+    const turning = alerts.turnOff()
+    await expect.poll(() => log.at(-1)).toBe("drop https://push.example.invalid/server-key")
+    await alerts.refresh()
+    const pending = alerts.getState()
+    removal.resolve(undefined)
+    await turning
+    expect(pending).toEqual({ standing: { kind: "on" }, busy: true, problem: null })
+    expect(alerts.getState()).toEqual({ standing: { kind: "off" }, busy: false, problem: null })
     expect(log).toEqual(["unsubscribe", "drop https://push.example.invalid/server-key"])
   })
 

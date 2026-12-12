@@ -79,6 +79,9 @@ export function createAlerts({ api, port }: { readonly api: PushApi; readonly po
       return () => listeners.delete(listener)
     },
     async refresh() {
+      if (state.busy) {
+        return
+      }
       const mine = ++turn
       const decided = fixed()
       if (decided !== null) {
