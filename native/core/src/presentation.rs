@@ -362,7 +362,48 @@ pub struct ExampleLine {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccountPanel {
+    pub fields: [PasswordInput; 3],
+    pub password: String,
+    pub change: String,
+    pub changing: String,
+    pub device: String,
+    pub signed_in: String,
+    pub logout: String,
+    pub leaving: String,
+}
+
+#[derive(Deserialize)]
+pub struct PasswordInput {
+    pub name: PasswordField,
+    pub label: String,
+    pub hint: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum PasswordField {
+    Current,
+    Next,
+    Again,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PasswordCheck {
+    Invalid {
+        field: PasswordField,
+        reason: String,
+    },
+    Valid {
+        success: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SettingsPanel {
+    pub account: Option<AccountPanel>,
     pub view: SettingsView,
     pub title: String,
     pub heading: String,
@@ -374,6 +415,18 @@ pub struct SettingsPanel {
 }
 
 impl Chat {
+    pub fn check_password(&self, current: &str, next: &str, again: &str) -> Option<PasswordCheck> {
+        self.query(json!({
+            "kind": "checkPassword",
+            "lengths": {
+                "current": current.chars().count(),
+                "next": next.chars().count(),
+                "again": again.chars().count(),
+            },
+            "same": next == again,
+        }))
+    }
+
     pub fn settings_panel(
         &self,
         chosen: Option<layout::Section>,

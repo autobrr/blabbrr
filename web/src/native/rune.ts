@@ -11,6 +11,8 @@ import {
   type Completion,
   completionNames,
   controlsFor,
+  accountPanel,
+  checkPassword,
   settingsPanel,
   settingsSummaries,
   type SettingsSection,
@@ -370,6 +372,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
   | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; words: number; notifications: boolean; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
@@ -394,6 +397,7 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "checkPassword") return checkPassword(request.lengths, request.same)
   if (request.kind === "settings") {
     const state = session.getState()
     const panel = settingsPanel(request.chosen, request.split)
@@ -409,7 +413,8 @@ function answer(request: QueryInput) {
           }
         })
       : []
-    return { ...panel, menu, textSetting, example, problem: state.preferencesProblem }
+    const account = panel.shown === "account" ? accountPanel(state.username) : null
+    return { ...panel, menu, textSetting, account, example, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {

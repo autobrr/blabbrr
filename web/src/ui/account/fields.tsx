@@ -2,8 +2,6 @@ import { useId, useRef, useState, type ComponentProps } from "react"
 
 import { Input, Label } from "../primitives"
 
-export const minPasswordLength = 8
-
 export type Work = { readonly kind: "idle" } | { readonly kind: "checking" } | { readonly kind: "refused"; readonly reason: string }
 
 export function useWork(): [Work, (task: () => Promise<void>) => void] {

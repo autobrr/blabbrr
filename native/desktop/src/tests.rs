@@ -777,9 +777,15 @@ fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         let group = find(&format!("setting-{i}"));
         assert_eq!(group.label.as_deref(), control["title"].as_str());
         assert_eq!(
-            find(&format!("setting-hint-{i}")).text.as_deref(),
-            control["hint"].as_str()
+            find(&format!("setting-title-{i}")).text.as_deref(),
+            control["title"].as_str()
         );
+        if let Some(hint) = control["hint"].as_str() {
+            assert_eq!(
+                find(&format!("setting-hint-{i}")).text.as_deref(),
+                Some(hint)
+            );
+        }
         let choices: Vec<_> = elements
             .iter()
             .filter(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "radio")
@@ -787,6 +793,75 @@ fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
             .collect();
         assert_eq!(json!(choices), control["choices"]);
     }
+}
+
+fn inspect_account(rt: &mut Runtime<Window>, web: &Value) {
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let fields = items(&web["fields"]);
+    assert_eq!(fields.len(), 3);
+    for (i, field) in fields.iter().enumerate() {
+        assert_eq!(
+            find(&format!("password-label-{i}")).text.as_deref(),
+            field["label"].as_str()
+        );
+        if let Some(hint) = field["hint"].as_str() {
+            assert_eq!(
+                find(&format!("password-hint-{i}")).text.as_deref(),
+                Some(hint)
+            );
+        }
+    }
+    assert_eq!(
+        find("save-password").label.as_deref(),
+        web["change"].as_str()
+    );
+    assert_eq!(find("logout").label.as_deref(), web["logout"].as_str());
+    let enter = |rt: &mut Runtime<Window>| {
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+    };
+    click(rt, "password-input-0");
+    enter(rt);
+    assert!(rt.find("password-feedback").is_some());
+    let sample = &web["sample"];
+    for (i, value) in ["demo current", string(&sample[0]), string(&sample[1])]
+        .iter()
+        .enumerate()
+    {
+        let key = format!("password-input-{i}");
+        if i > 0 {
+            rt.key(Key::Tab.into());
+            rt.frame(0.016);
+        }
+        rt.paste(value.to_string());
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_ref() == Some(&key) && el.focused && el.text.is_none()),
+            "Expected a focused, masked {key}"
+        );
+    }
+    enter(rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| !el.exiting && el.key.as_deref() == Some("save-password") && !el.disabled),
+        "Rejected input must leave Save enabled"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("password-feedback")
+                && el.role == "alert"
+                && el.text.as_deref() == web["refusal"].as_str())
+    );
 }
 
 fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
@@ -804,6 +879,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
             ("Chat", "chat"),
             ("Interface", "display"),
             ("Networks", "networks"),
+            ("Account", "account"),
         ] {
             let key = format!("section-{title}");
             if small || title != "Chat" {
@@ -849,6 +925,9 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                 }
                 click(rt, "statusMessages-grouped");
                 settled(rt);
+            }
+            if title == "Account" {
+                inspect_account(rt, &view[name]["profile"]);
             }
             if title == "Networks" {
                 let id = rt.state.chat.networks[0].id;
@@ -1641,12 +1720,47 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert_eq!(rt.state.chat.active, Some(query));
     click(rt, "settings");
     click(rt, "section-Account");
+    let current = env::var("BLABBRR_DEMO_PASSWORD").unwrap();
+    let password = format!("{current} changed");
+    for (i, value) in [&current, &password, &password].iter().enumerate() {
+        click(rt, &format!("password-input-{i}"));
+        rt.paste(value.to_string());
+        rt.frame(0.016);
+    }
+    let button = rt.find("save-password");
+    click(rt, "save-password");
+    wait_until(rt, |rt| {
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("success-toast") && el.role == "status")
+    });
+    assert_eq!(rt.state.form.section, Some(layout::Section::Account));
+    assert_eq!(
+        rt.find("save-password"),
+        button,
+        "Success should not move the form"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("success-message")
+                && el.text.as_deref()
+                    == Some("Password changed. Every other device is signed out."))
+    );
+    rt.frame(4.1);
+    assert!(rt.find("success-toast").is_none());
+    click(rt, "save-password");
+    assert!(rt.find("password-feedback").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("password-input-0") && el.focused)
+    );
     click(rt, "logout");
     wait_for(rt, |s| !s.connected);
     assert!(rt.state.chat.lines.is_empty());
     assert!(rt.state.drafts.is_empty());
     click(rt, "password");
-    let password = env::var("BLABBRR_DEMO_PASSWORD").unwrap();
     rt.paste(password.clone());
     rt.frame(0.016);
     assert!(rt.state.form.get("password") == password);

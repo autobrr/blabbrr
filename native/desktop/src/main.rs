@@ -40,6 +40,7 @@ struct Window {
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
+    success: Option<chrome::Success>,
     draft: TextEdit,
     cycle: Value,
     pointed: usize,
@@ -83,9 +84,11 @@ impl Window {
                     match result {
                         Ok(_) => self.sign_out(),
                         Err(reason) => {
-                            self.form.busy = None;
-                            self.chat.notice = reason.clone();
-                            self.form.error = reason
+                            if self.form.section == Some(layout::Section::Account) {
+                                self.form.account.logout_error = reason;
+                            } else {
+                                self.chat.notice = reason;
+                            }
                         }
                     }
                 } else if let Some(key) = self.media_response(id) {
@@ -268,13 +271,7 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
 fn action(key: &str, title: &str) -> El {
     let primary = matches!(
         key,
-        "login"
-            | "create"
-            | "save-network"
-            | "save-password"
-            | "save-words"
-            | "import"
-            | "discover"
+        "login" | "create" | "save-network" | "save-words" | "import" | "discover"
     );
     row()
         .key(key.to_owned())
@@ -672,12 +669,18 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     } else if drawer {
         root = root.child(s.dialog(width, cx.window_size().1))
     }
+    if let Some(success) = &s.success {
+        root = root.child(success.view(width, s.rem()));
+    }
     s.overlay_layer(root, width, cx.window_size().1)
 }
 
 fn app() -> App<Window> {
     let app = App::new(AppSpec {
-        poll: Some(Window::poll_preview),
+        poll: Some(|s: &mut Window, now, tx| {
+            let preview = s.poll_preview(now, tx);
+            s.poll_success(now, tx) || preview
+        }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })
     .chrome(rune::Chrome {

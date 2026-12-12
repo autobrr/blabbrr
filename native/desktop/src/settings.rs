@@ -1,6 +1,8 @@
 use super::*;
+mod profile;
 use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
 use layout::{SIZES, Section, TEXT_LABELS};
+pub use profile::AccountForm;
 
 impl Window {
     fn local_setting(&self, key: &'static str, title: &str) -> El {
@@ -58,7 +60,7 @@ impl Window {
                 chrome::button("sections", "Back to Settings", &chrome::LEFT)
                     .size(2.25 * rem, 2.25 * rem)
                     .on_press(move |s: &mut Window, tx: &mut Tx| {
-                        s.form.section = None;
+                        s.form.choose_section(None);
                         tx.focus(key.clone(), false);
                         tx.scroll_into_view(key.clone());
                     }),
@@ -160,7 +162,7 @@ impl Window {
                 option = option.child(rune::icon(&chrome::RIGHT, 1.5 * rem).color(dim()));
             }
             menu = menu.child(option.on_press(move |s: &mut Window, tx: &mut Tx| {
-                s.form.section = Some(id);
+                s.form.choose_section(Some(id));
                 if split {
                     tx.instant();
                 }
@@ -190,7 +192,7 @@ impl Window {
     fn section_body(&self, section: Section, panel: &SettingsPanel) -> El {
         let rem = self.rem();
         let mut body = stack().gap(0.);
-        if !matches!(section, Section::Chat | Section::Interface) {
+        if matches!(section, Section::Notifications | Section::Networks) {
             body = body.padding(rem).gap(0.75 * rem);
         }
         match section {
@@ -280,25 +282,8 @@ impl Window {
                 });
             }
             Section::Account => {
-                body = body
-                    .child(heading(string(&self.settings["username"])))
-                    .child(hint(string(&self.settings["server"])))
-                    .child(nav(
-                        "password-settings",
-                        "Change password",
-                        Screen::Password,
-                    ))
-                    .child(action("logout", "Sign out").on_press(|s: &mut Window| {
-                        if s.form.busy.is_none() {
-                            s.fetch(Call::Logout, |s, _, _| s.sign_out());
-                            s.signing_out = Some(s.ticket)
-                        }
-                    }));
-                if self.settings["background"] == true {
-                    body = body.child(
-                        action("quit", "Quit blabbrr")
-                            .on_press(|_: &mut Window, tx: &mut Tx| tx.quit()),
-                    )
+                if let Some(account) = &panel.account {
+                    body = self.account_settings(account);
                 }
             }
         }
@@ -445,21 +430,6 @@ impl Window {
         }
         body
     }
-    pub fn password(&self) -> El {
-        let f = &self.form;
-        stack()
-            .child(nav("back", "Settings", Screen::Settings))
-            .child(f.field("current", "Current password", true))
-            .child(f.field("new", "New password", true))
-            .child(
-                action("save-password", "Change password").on_press(|s: &mut Window| {
-                    s.fetch(
-                        Call::Password(s.form.get("current").into(), s.form.get("new").into()),
-                        Self::finish,
-                    )
-                }),
-            )
-    }
     fn words(&self) -> Vec<String> {
         self.form
             .get("words")
@@ -517,11 +487,30 @@ fn title(value: &str, rem: f32) -> El {
 }
 
 fn setting(i: usize, name: &str, hint: &str, rem: f32) -> El {
+    let group = setting_group(i, name, rem);
+    group.description(hint).child(
+        text(hint.to_owned())
+            .color(dim())
+            .font(
+                TextStyle::new(0.875 * rem, 400.)
+                    .lh(0.875 * rem * layout::LINEHEIGHT)
+                    .tracking(if cfg!(target_os = "macos") {
+                        -0.01 * rem
+                    } else {
+                        -0.024 * rem
+                    }),
+            )
+            .key(format!("setting-hint-{i}"))
+            .w_full()
+            .wrap(),
+    )
+}
+
+fn setting_group(i: usize, name: &str, rem: f32) -> El {
     let mut group = col()
         .key(format!("setting-{i}"))
         .role("group")
         .label(name)
-        .description(hint)
         .w_full()
         .padding(rem)
         .gap(0.75 * rem);
@@ -533,24 +522,12 @@ fn setting(i: usize, name: &str, hint: &str, rem: f32) -> El {
             Some(0.),
         ));
     }
-    group
-        .child(body_text(name, rem, 700., foreground()).w_full().wrap())
-        .child(
-            text(hint.to_owned())
-                .color(dim())
-                .font(
-                    TextStyle::new(0.875 * rem, 400.)
-                        .lh(0.875 * rem * layout::LINEHEIGHT)
-                        .tracking(if cfg!(target_os = "macos") {
-                            -0.01 * rem
-                        } else {
-                            -0.024 * rem
-                        }),
-                )
-                .key(format!("setting-hint-{i}"))
-                .w_full()
-                .wrap(),
-        )
+    group.child(
+        body_text(name, rem, 700., foreground())
+            .key(format!("setting-title-{i}"))
+            .w_full()
+            .wrap(),
+    )
 }
 
 fn options(i: usize, name: &str, rem: f32) -> El {

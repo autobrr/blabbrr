@@ -32,6 +32,7 @@ export const layout = {
   themeWidth: 24,
   themeHeight: 72,
   themePreviewMs: 110,
+  toastMs: 4000,
   jumpMax: 26,
   jumpPercent: 60,
   searchTipMin: 15,

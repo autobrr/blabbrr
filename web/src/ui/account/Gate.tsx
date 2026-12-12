@@ -1,8 +1,9 @@
+import { minPasswordLength } from "@/core/presentation"
 import { useId, useState, type ReactNode, type SubmitEvent } from "react"
 
 import { useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
-import { Field, minPasswordLength, nameInput, useWork, type Work } from "./fields"
+import { Field, nameInput, useWork, type Work } from "./fields"
 
 function GateForm({ work, title, hint, busy, action, onSubmit, children }: {
   readonly work: Work

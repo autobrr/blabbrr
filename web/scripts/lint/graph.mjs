@@ -37,7 +37,7 @@ export const modules = {
   "ui/setup": { imports: ["core/presentation", "protocol", "core/transport", "ui/kit", "ui/primitives"], packages: screen },
   "ui/palette": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/alerts": { imports: ["core/alerts", "ui/kit", "ui/primitives"], packages: screen },
-  "ui/account": { imports: ["ui/kit", "ui/primitives"], packages: screen },
+  "ui/account": { imports: ["core/presentation", "ui/kit", "ui/primitives"], packages: screen },
   "ui/mentions": { imports: ["protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/networks": { imports: ["core/presentation", "protocol", "core/transport", "ui/kit", "ui/primitives"], packages: screen },
   "ui/settings": {

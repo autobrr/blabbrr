@@ -39,15 +39,34 @@ async function measureSettings(width) {
       box("summary-" + name, summary)
       return { name, summary: summary.textContent, current: button.hasAttribute("aria-current") }
     })
+    const account = node.querySelector(".account-form")
     const controls = Array.from(node.querySelectorAll(".setting"), (group, i) => {
       box("setting-" + i, group)
       box("setting-hint-" + i, group.querySelector(".settings-hint"))
+      box("setting-title-" + i, group.querySelector("h3"))
       box("setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
       const choices = Array.from(group.querySelectorAll("[data-slot=toggle-group-item]"), (item) => ({
         label: item.textContent, selected: item.getAttribute("data-state") === "on",
       }))
-      return { title: group.querySelector("h3").textContent, hint: group.querySelector("p").textContent, choices }
+      return { title: group.querySelector("h3").textContent, hint: group.querySelector(".settings-hint")?.textContent ?? null, choices }
     })
+    let profile = null
+    if (account) {
+      box("account-fields", account)
+      const fields = Array.from(account.querySelectorAll(".form-field"), (field, i) => {
+        const input = field.querySelector("input")
+        box("password-input-" + i, input)
+        box("password-label-" + i, field.querySelector("label"))
+        box("password-hint-" + i, field.querySelector("small"))
+        if (input.type !== "password" || !input.required) throw new Error("Account fields must be masked and required")
+        return { label: field.querySelector("label").textContent, hint: field.querySelector("small")?.textContent ?? null }
+      })
+      const save = account.querySelector("button")
+      const logout = node.querySelector(".setting > button")
+      box("save-password", save)
+      box("logout", logout)
+      profile = { fields, change: save.textContent, logout: logout.textContent }
+    }
     box("status-example", node.querySelector(".status-example"))
     const networks = Array.from(node.querySelectorAll(".network-card"), (card) => {
       const i = card.dataset.network
@@ -62,7 +81,7 @@ async function measureSettings(width) {
       return { name: card.querySelector("h3").textContent, status: card.querySelector("p").textContent, actions }
     })
     if (networks.length) box("network-button-add", node.querySelector(".network-settings > button"))
-    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks }
+    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks, profile }
   })
   const initial = await read()
   const back = panel.getByRole("button", { name: "Back to Settings" })
@@ -120,9 +139,35 @@ async function measureSettings(width) {
     await panel.locator(".network-card").waitFor({ timeout: 5000 })
   }
   await index("networks")
+  await section("account")
+  const account = await read()
+  const inputs = panel.locator(".account-form input[type=password]")
+  assert.equal(await inputs.count(), 3)
+  await inputs.first().focus()
+  await page.keyboard.press("Tab")
+  assert(await inputs.nth(1).evaluate((input) => input === document.activeElement))
+  const sevenCodePoints = "abcdef🦀"
+  const sample = width === 640 ? [sevenCodePoints, sevenCodePoints] : ["different value", "not the same"]
+  const changes = []
+  const observe = (request) => {
+    if (new URL(request.url()).pathname.endsWith("/api/auth/password")) changes.push(request.method())
+  }
+  page.on("request", observe)
+  await inputs.first().fill("demo current")
+  await inputs.nth(1).fill(sample[0])
+  await inputs.last().fill(sample[1])
+  await inputs.last().press("Enter")
+  const error = panel.locator(".account-form [role=alert]")
+  await error.waitFor({ timeout: 3000 })
+  page.off("request", observe)
+  assert.deepEqual(changes, [], "Invalid password changes stay local")
+  account.profile.sample = sample
+  account.profile.refusal = await error.textContent()
+  assert.match(account.profile.refusal, width === 640 ? /at least 8 characters/ : /not the same/)
+  await index("account")
   await page.keyboard.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { width, index: initial.controls.length ? null : initial, chat, display, networks, examples }
+  return { width, index: initial.controls.length ? null : initial, chat, display, networks, account, examples }
 }
 
 async function measureAppearance(width) {

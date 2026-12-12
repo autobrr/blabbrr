@@ -10,7 +10,6 @@ pub enum Screen {
     Settings,
     Themes,
     Words,
-    Password,
     Add,
     Setup,
     Soju,
@@ -34,7 +33,6 @@ impl Screen {
             Self::Settings => "Settings",
             Self::Themes => layout::THEME_TITLE,
             Self::Words => "Mention words",
-            Self::Password => "Change password",
             Self::Add | Self::Setup => "Add a network",
             Self::Soju => "Import from soju",
             Self::Network(_) => "Network settings",
@@ -90,6 +88,7 @@ pub struct Form {
     pub selected: usize,
     pub picker: appearance::Picker,
     pub section: Option<layout::Section>,
+    pub account: settings::AccountForm,
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
     pub word_count: usize,
@@ -174,6 +173,9 @@ impl Window {
         self.form.data = data
     }
     pub fn respond(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
+        if self.password_response(id, &result, tx) {
+            return;
+        }
         if let Some((&network, _)) = self
             .form
             .switching
@@ -376,7 +378,6 @@ impl Window {
         } else {
             let content = match self.screen {
                 Screen::Leave(_) | Screen::Remove(_) => 238.,
-                Screen::Password => 332.,
                 Screen::Message(_) => 360.,
                 _ => 672.0f32,
             };
@@ -433,7 +434,6 @@ impl Window {
             .child(el().w_full().h(1.).fill(edge()));
         let body = match self.screen {
             Screen::Words => self.mention_words(),
-            Screen::Password => self.password(),
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_) => {
                 self.network_view()
             }
