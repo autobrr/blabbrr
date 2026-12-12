@@ -8,6 +8,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each(["start", "end"] as const)("paints %s on dispatch and catches up after a busy frame", (side) => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal("requestAnimationFrame", (tick: FrameRequestCallback) => frames.push(tick))
+  const track = document.createElement("div")
+  const settled = vi.fn()
+  const slide = paneMotion({
+    track, start: document.createElement("aside"), scrim: document.createElement("button"),
+    land: vi.fn(), settle: settled, choose: vi.fn(),
+  })
+  const tap = performance.now()
+  vi.advanceTimersByTime(50)
+  slide.sync(side, true, tap)
+  const progress = () => Math.abs(Number(track.style.getPropertyValue("--pane-offset")))
+  const initial = progress()
+  vi.advanceTimersByTime(150)
+  frames[0]?.(tap + 32)
+  expect(progress()).toBe(1)
+  expect(settled).toHaveBeenCalledExactlyOnceWith(side)
+  expect(initial).toBeGreaterThan(0)
+  expect(initial).toBeLessThan(1)
+  slide.destroy()
+})
+
 it.each(["start", "end"] as const)("includes the time to handle a tap when opening %s", (side) => {
   vi.useFakeTimers()
   vi.stubGlobal("matchMedia", () => ({ matches: false }))

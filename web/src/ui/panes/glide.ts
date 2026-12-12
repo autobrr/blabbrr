@@ -61,9 +61,8 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       finish()
       return
     }
-    land(interactivePane())
-    const tick = (now: number) => {
-      const t = Math.max(0, (now - started) / glideMs)
+    const tick = () => {
+      const t = (performance.now() - started) / glideMs
       if (t >= 1) {
         finish()
         return
@@ -72,7 +71,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       land(interactivePane())
       frame = requestAnimationFrame(tick)
     }
-    frame = requestAnimationFrame(tick)
+    tick()
   }
 
   function sync(shown: Pane, members: boolean, started?: number) {

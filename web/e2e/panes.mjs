@@ -431,7 +431,7 @@ const slides = [
 ]
 const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane === "end" ? at.end.right === width : at.chat.left === 0)
 check(
-  slides.every(([, at, pane]) => at.took > 0 && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
+  slides.every(([, at, pane]) => at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
   "a tap slides a pane fully in or out within a quarter second, and it then stays still",
   slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (first motion at ${at.first}ms)`).join(", "),
 )
