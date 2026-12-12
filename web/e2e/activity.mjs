@@ -529,6 +529,19 @@ async function choiceKeys(url) {
         await page.locator(".head-people:focus").waitFor({ timeout: 3000 })
       }
     }
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+    await page.setViewportSize({ width: 900, height: 800 })
+    await page.locator(".head-people").click()
+    const sheet = page.locator('[data-panel="members"]')
+    const trigger = sheet.getByRole("button", { name: "Moderate ash" })
+    await trigger.click()
+    await page.getByRole("menu").waitFor()
+    await page.keyboard.press("Escape")
+    assert.ok(await sheet.evaluate(async (node) => {
+      await new Promise(requestAnimationFrame)
+      return !node.closest('[aria-hidden="true"]')
+    }), "A closed menu must release the member sheet before the next frame")
+    await trigger.and(page.locator(":focus")).waitFor({ timeout: 3000 })
     return { draft, mask, scope, quotes, views, bounds, resizes }
   } finally {
     await browser.close()
