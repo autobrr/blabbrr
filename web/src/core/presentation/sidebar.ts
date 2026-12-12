@@ -9,6 +9,13 @@ export function mentionCount(buffers: readonly Buffer[]) {
   return buffers.reduce((sum, room) => sum + (room.muted ? 0 : room.mentions), 0)
 }
 
+export function roomMute(buffer: Buffer, network: NetworkStatus) {
+  if (network.muted) {
+    return { label: `Unmute ${network.name}`, target: { network: network.id }, muted: false }
+  }
+  return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
+}
+
 export function roomBadge(buffer: Buffer) {
   if (buffer.muted || !behind(buffer)) return null
   if (buffer.mentions > 0) return { mention: true, label: String(buffer.mentions), title: String(buffer.mentions) + " mentions" }

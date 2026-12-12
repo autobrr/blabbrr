@@ -13,6 +13,7 @@ import {
   initialOf,
   networkOrder,
   roomBadge,
+  roomMute,
   layout,
   relativeDay,
   searchPlan,
@@ -333,6 +334,7 @@ type QueryInput =
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "hidePreviews"; id: number }
+  | { kind: "roomMute"; id: number }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; nick: string; reach: Reach }
   | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
@@ -355,6 +357,11 @@ function answer(request: QueryInput) {
   if (request.kind === "site") {
     const change = request.hide ? withSite : withoutSite
     return { neverPreview: change(preferences.neverPreview, request.site) }
+  }
+  if (request.kind === "roomMute") {
+    const room = buffers.find((entry) => entry.id === request.id)
+    const network = networks.find((entry) => entry.id === room?.network)
+    return room && network ? roomMute(room, network) : null
   }
   if (request.kind === "hidePreviews") {
     const chat = buffers.find((entry) => entry.id === request.id)

@@ -453,6 +453,19 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "mute");
     settled(rt);
     wait_for(rt, |s| !s.chat.channel().unwrap().muted);
+    click(rt, &format!("manage-{network}"));
+    settled(rt);
+    click(rt, "mute-network");
+    settled(rt);
+    wait_for(rt, |s| s.chat.network().unwrap().muted);
+    click(rt, "details");
+    click(rt, "mute");
+    settled(rt);
+    assert!(
+        !rt.state.chat.network().unwrap().muted,
+        "unmute the network from its room"
+    );
+    wait_for(rt, |s| !s.chat.channel().unwrap().muted);
     click(rt, "settings");
     compare_dialog(rt, &dialogs, "settings");
     click(rt, "section-Interface");

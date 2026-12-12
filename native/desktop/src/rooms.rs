@@ -427,7 +427,6 @@ impl Window {
                 let Some(c) = self.chat.channels.iter().find(|c| c.id == id) else {
                     return stack();
                 };
-                let muted = c.muted;
                 let mut body = stack().child(heading(&c.name));
                 if c.behind {
                     body = body.child(action("mark-read", "Mark as read").on_press(
@@ -450,11 +449,17 @@ impl Window {
                             .child(nav("modes", "Channel settings", Screen::Modes(id))),
                     )
                 }
-                body = body.child(
-                    action("mute", if muted { "Unmute" } else { "Mute" }).on_press(
-                        move |s: &mut Window| s.fetch(Call::MuteRoom(id, !muted), Self::finish),
-                    ),
-                );
+                if let Some(mute) = self.chat.room_mute(id) {
+                    body =
+                        body.child(action("mute", &mute.label).on_press(move |s: &mut Window| {
+                            use blabbrr_core::MuteTarget;
+                            let call = match mute.target {
+                                MuteTarget::Network(network) => Call::Mute(network, mute.muted),
+                                MuteTarget::Buffer(room) => Call::MuteRoom(room, mute.muted),
+                            };
+                            s.fetch(call, Self::finish)
+                        }));
+                }
                 if c.kind != "server" {
                     let mut options = group();
                     for (choice, title) in [("", "Default"), ("on", "On"), ("off", "Off")] {

@@ -177,7 +177,24 @@ pub struct OptionButton {
     pub change: Value,
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum MuteTarget {
+    Buffer(u64),
+    Network(u64),
+}
+
+#[derive(Deserialize)]
+pub struct RoomMute {
+    pub label: String,
+    pub target: MuteTarget,
+    pub muted: bool,
+}
+
 impl Chat {
+    pub fn room_mute(&self, room: u64) -> Option<RoomMute> {
+        self.query(json!({"kind":"roomMute","id":room}))
+    }
     pub fn preview_site(&self, site: &str, hide: bool) -> Call {
         Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))
     }

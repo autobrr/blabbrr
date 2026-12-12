@@ -1,4 +1,4 @@
-import { behind, waiting, mentionCount, roomBadge, placed, sidebarFor, networkOrder, type NetworkSection } from "@/core/presentation"
+import { behind, waiting, mentionCount, roomBadge, roomMute, placed, sidebarFor, networkOrder, type NetworkSection } from "@/core/presentation"
 import {
   ArrowDown,
   ArrowUp,
@@ -90,14 +90,14 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
       },
     }
   }
+  const muteAction = (buffer: Buffer, network: NetworkStatus): Action => {
+    const { label, target, muted } = roomMute(buffer, network)
+    return { label, icon: muted ? BellOff : Bell, run: () => session.mute(target, muted) }
+  }
   const roomActions = (buffer: Buffer, network: NetworkStatus): Actions => [
     [
       ...(behind(buffer) ? [{ label: "Mark as read", icon: CheckCheck, run: () => session.markRead(buffer.id) }] : []),
-      network.muted
-        ? { label: `Unmute ${network.name}`, icon: Bell, run: () => session.mute({ network: network.id }, false) }
-        : buffer.muted
-          ? { label: `Unmute ${buffer.name}`, icon: Bell, run: () => session.mute({ buffer: buffer.id }, false) }
-          : { label: `Mute ${buffer.name}`, icon: BellOff, run: () => session.mute({ buffer: buffer.id }, true) },
+      muteAction(buffer, network),
       ...(buffer.kind === "server" ? [] : [previewAction(buffer)]),
     ],
     buffer.kind === "channel" && !buffer.closed ? [{ label: "Channel settings", icon: SlidersHorizontal, opensDialog: true, run: () => onChannelSettings(buffer.id) }] : [],
