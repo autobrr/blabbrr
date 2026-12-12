@@ -1627,10 +1627,10 @@
   .mentions {
     position: absolute;
     inset-inline: var(--gutter);
-    inset-block-end: calc(100% + 0.25rem);
+    inset-block-end: calc(100% + var(--mention-gap));
     z-index: 30;
     display: grid;
-    max-inline-size: 26rem;
+    max-inline-size: var(--mention-width);
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -1648,26 +1648,26 @@
   @keyframes mentions-in {
     from {
       opacity: 0;
-      translate: 0 0.25rem;
+      translate: 0 var(--mention-gap);
     }
   }
 
   .mentions-list {
-    max-block-size: min(17.5rem, calc(var(--visible-height, 100dvh) * 0.38));
+    max-block-size: min(var(--mention-height), calc(var(--visible-height, 100dvh) * var(--mention-limit)));
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0.25rem;
+    padding: var(--mention-gap);
   }
 
   .mention {
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    min-block-size: 2.25rem;
+    min-block-size: var(--mention-row);
     padding-inline: 0.5rem 0.65rem;
     border-radius: var(--radius-md);
     cursor: pointer;
-    scroll-margin-block: 0.25rem;
+    scroll-margin-block: var(--mention-gap);
   }
 
   .mention[aria-selected="true"] {

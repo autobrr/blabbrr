@@ -58,7 +58,10 @@ import {
   mentionAt,
   previewException,
   previewsShown,
-  rankMentions,
+  activeMention,
+  mentionPanel,
+  steerMention,
+  type MentionPoint,
   type ModerationDraft,
   recentSpeakers,
   replyTarget,
@@ -433,11 +436,13 @@ type QueryInput =
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendMention"; text: string; nick: string }
-  | { kind: "mentions"; text: string; caret: number }
+  | { kind: "mentionStart"; text: string; caret: number }
+  | { kind: "mentions"; text: string; caret: number; loading: boolean; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
   if (request.kind === "networkEditor") {
     return {
       title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
@@ -558,11 +563,12 @@ function answer(request: QueryInput) {
       : completeNick(text, caret, completionNames(speakers, members), request.previous)
     return next && { text: next.text, before: next.text.slice(0, next.caret), cycle: "stem" in next ? next : null }
   }
-  if (!mention) return []
-  const names = speakers.map((m) => m.nick)
-  const people = room.kind === "query" ? [{ nick: room.name }] : members ?? [...new Set(names)].map((nick) => ({ nick }))
+  if (!mention || mention.start === request.dismissed) return null
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
-  return rankMentions(mention.stem, people, names, self).hits.map((hit) => hit.nick)
+  const panel = mentionPanel(room, mention, members, speakers.map((m) => m.nick), self, request.loading)
+  if (!panel) return null
+  const selected = activeMention(panel, request.point)
+  return request.key === null ? { ...panel, active: selected < 0 ? null : selected } : steerMention(panel, selected, request.key, request.plain)
 }
 
 export function query(raw: string) {

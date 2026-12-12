@@ -2264,6 +2264,120 @@ fn inspect_pending(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
 }
 
+fn inspect_suggestions(rt: &mut Runtime<Window>, web: &Value) {
+    for view in items(web) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        let height = view["height"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, height), 1.);
+        rt.frame(0.016);
+        let draft = string(&view["draft"]);
+        replace_input(rt, "composer", draft);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{width}: missing {key} for {draft}"))
+        };
+        let boxes = view["boxes"].clone();
+        compare_boxes(rt, &elements, &boxes, width);
+        let panel = rt.state.suggestions().unwrap();
+        assert_eq!(panel.note.as_deref(), view["note"].as_str());
+        assert_eq!(find("composer").role, "combobox");
+        assert_eq!(find("composer").expanded, view["expanded"].as_bool());
+        if let Some(note) = view["note"].as_str() {
+            assert_eq!(find("suggestions-message").text.as_deref(), Some(note));
+            assert_eq!(find("suggestions-message").role, "status");
+            rt.key(Key::Escape.into());
+            rt.frame(0.016);
+            assert!(rt.state.suggestions().is_none());
+            replace_input(rt, "composer", "reset");
+        } else {
+            assert_eq!(find("suggestions-list").role, "listbox");
+            assert_eq!(
+                find("suggestions-list").label.as_deref(),
+                view["label"].as_str()
+            );
+            assert_eq!(find("complete-0").role, "option");
+            assert_eq!(find("complete-0").fill, selection());
+            assert!(find("complete-0").item_selected);
+            if draft == "@" {
+                assert!(panel.options.len() > 10);
+                let activity = view["activity"].as_str().expect("a recent speaker");
+                assert!(elements.iter().any(|e| {
+                    !e.exiting
+                        && e.key
+                            .as_ref()
+                            .is_some_and(|key| key.starts_with("mention-active-"))
+                        && e.text.as_deref() == Some(activity)
+                }));
+            } else {
+                assert_eq!(panel.options.len(), 1);
+                assert_eq!(
+                    find("mention-nick-0").text.as_deref(),
+                    view["nick"].as_str()
+                );
+                assert_eq!(
+                    find("mention-mark-0").text.as_deref(),
+                    view["role"].as_str()
+                );
+                assert_eq!(
+                    panel.options[0].highlight.as_ref().unwrap().text,
+                    view["match"]
+                );
+            }
+        }
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    replace_input(rt, "composer", "@");
+    rt.settle_all();
+    rt.frame(0.016);
+    let last = rt.state.suggestions().unwrap().options.len() - 1;
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(rt.state.suggestions().unwrap().active, Some(last));
+    assert!(
+        rt.find(&format!("complete-{last}")).unwrap().1
+            < rt.state.timeline_top + rt.state.timeline_height
+    );
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(rt.state.suggestions().unwrap().active, Some(0));
+    let (x, y) = rt.find("complete-2").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.suggestions().unwrap().active, Some(2));
+    rt.key(Key::Escape.into());
+    rt.key(Key::Text("c".into()).into());
+    rt.frame(0.016);
+    assert!(rt.state.suggestions().is_none());
+    rt.key(Key::Backspace.into());
+    rt.key(Key::Backspace.into());
+    rt.frame(0.016);
+    for key in [Key::Tab, Key::Enter] {
+        replace_input(rt, "composer", "@copper");
+        rt.key(key.into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.draft.text, "CopperComet: ");
+    }
+    replace_input(rt, "composer", "🦀 @pperc");
+    rt.settle_all();
+    rt.frame(0.016);
+    click(rt, "complete-0");
+    assert_eq!(rt.state.draft.text, "🦀 CopperComet ");
+    assert!(rt.state.draft.focused);
+    assert!(rt.state.suggestions().is_none());
+    rt.state.draft.clear();
+    rt.frame(0.016);
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -2276,6 +2390,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     let lounge = rt.state.chat.active.unwrap();
     inspect_composer(rt, &web["compose"]);
     inspect_pending(rt, &web["pending"]);
+    inspect_suggestions(rt, &web["suggestions"]);
     inspect_settings(rt, &web["settingsViews"]);
     inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);

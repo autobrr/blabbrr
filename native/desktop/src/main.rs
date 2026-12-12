@@ -16,6 +16,7 @@ mod composer;
 mod conversation;
 mod drawer;
 mod media;
+mod mentions;
 mod menus;
 mod moderation;
 mod networks;
@@ -46,8 +47,7 @@ struct Window {
     success: Option<chrome::Success>,
     draft: TextEdit,
     cycle: Value,
-    pointed: usize,
-    dismissed: Option<String>,
+    mentions: blabbrr_core::MentionCursor,
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
     away: bool,
@@ -556,10 +556,27 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .child(chrome::header(s, can_dock, wide).key("header"))
         .child(el().w_full().h(1.0).fill(edge()));
     if s.chat.channel().is_some() {
+        let suggestions = s.suggestions();
+        let expanded = suggestions
+            .as_ref()
+            .is_some_and(|panel| !panel.options.is_empty());
+        let mut chat = col()
+            .grow(1.)
+            .min_h(0.)
+            .w_full()
+            .child(timeline(s, compact));
+        if let Some(panel) = suggestions {
+            chat = chat.child(mentions::popup(
+                panel,
+                transcript,
+                cx.window_size().1,
+                s.rem(),
+            ));
+        }
         main = main
-            .child(timeline(s, compact))
+            .child(chat)
             .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
-            .child(composer::view(s, transcript).key("compose-area"));
+            .child(composer::view(s, transcript, expanded).key("compose-area"));
     } else {
         let info = match s.chat.link {
             Link::Live => "Add a network to get started",

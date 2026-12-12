@@ -38,13 +38,47 @@ impl Chat {
     pub fn append_mention(&self, text: &str, nick: &str) -> Option<String> {
         self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
     }
-    pub fn mentions(&self, text: &str, pos: usize) -> Vec<String> {
-        if !text[..pos].contains('@') {
-            return Vec::new();
-        }
+    pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
         self.query(
-            json!({"kind":"mentions","text":text,"caret":text[..pos].encode_utf16().count()}),
+            json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
         )
+    }
+    fn mention_query<T: DeserializeOwned>(
+        &self,
+        text: &str,
+        pos: usize,
+        cursor: &MentionCursor,
+        loading: bool,
+        key: Option<&str>,
+        plain: bool,
+    ) -> Option<T> {
+        let before = text.get(..pos)?;
+        if !before.contains('@') {
+            return None;
+        }
+        self.query(json!({
+            "kind":"mentions","text":text,"caret":before.encode_utf16().count(),
+            "loading":loading, "point":cursor.point, "dismissed":cursor.dismissed, "key":key, "plain":plain,
+        }))
+    }
+    pub fn mentions(
+        &self,
+        text: &str,
+        pos: usize,
+        cursor: &MentionCursor,
+        loading: bool,
+    ) -> Option<MentionPanel> {
+        self.mention_query(text, pos, cursor, loading, None, true)
+    }
+    pub fn mention_key(
+        &self,
+        text: &str,
+        pos: usize,
+        cursor: &MentionCursor,
+        key: &str,
+        plain: bool,
+    ) -> Option<MentionAction> {
+        self.mention_query(text, pos, cursor, false, Some(key), plain)
     }
     pub fn complete(
         &self,
@@ -61,6 +95,55 @@ impl Chat {
     pub fn reply_target(&self, current: Option<u64>, up: bool) -> Option<u64> {
         self.query(json!({"kind":"reply","direction":if up{-1}else{1},"current":current}))
     }
+}
+
+#[derive(Default)]
+pub struct MentionCursor {
+    pub point: Option<MentionPoint>,
+    pub dismissed: Option<usize>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct MentionPoint {
+    pub key: String,
+    pub index: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MentionAction {
+    Dismiss { start: usize },
+    Point(MentionPoint),
+    Pick { nick: String },
+}
+
+#[derive(Deserialize)]
+pub struct MentionPanel {
+    pub key: String,
+    pub label: String,
+    pub active: Option<usize>,
+    pub options: Vec<MentionOption>,
+    pub note: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MentionOption {
+    pub nick: String,
+    pub mark: Option<MentionMark>,
+    pub activity: Option<String>,
+    pub highlight: Option<MentionHighlight>,
+}
+
+#[derive(Deserialize)]
+pub struct MentionMark {
+    pub symbol: String,
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub struct MentionHighlight {
+    pub before: String,
+    pub text: String,
 }
 
 #[derive(Deserialize)]

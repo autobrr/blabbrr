@@ -165,16 +165,9 @@ impl Window {
     }
     pub fn reset_completion(&mut self) {
         self.cycle = Value::Null;
-        self.pointed = 0;
-        self.dismissed = None;
+        self.mentions = Default::default();
     }
-    fn candidates(&self) -> Vec<String> {
-        if !self.draft.focused || self.dismissed.as_ref() == Some(&self.draft.text) {
-            return Vec::new();
-        }
-        self.chat.mentions(&self.draft.text, self.draft.focus)
-    }
-    fn complete(&mut self, nick: Option<&str>, tx: &mut Tx) -> bool {
+    pub(super) fn complete(&mut self, nick: Option<&str>, tx: &mut Tx) -> bool {
         let Some(next) = self
             .chat
             .complete(&self.draft.text, self.draft.focus, nick, &self.cycle)
@@ -200,33 +193,6 @@ impl Window {
                     action("dismiss", "Dismiss").on_press(|s: &mut Window| s.chat.dismiss()),
                 ))
         }
-        let matches = self.candidates();
-        if !matches.is_empty() {
-            let mut menu = col()
-                .key("suggestions")
-                .w_full()
-                .max_h(192.)
-                .scroll(ScrollSpec::default());
-            for (i, nick) in matches.into_iter().enumerate() {
-                menu = menu.child(
-                    row()
-                        .key(format!("complete-{i}"))
-                        .w_full()
-                        .px(10.)
-                        .h(32.)
-                        .center_y()
-                        .radius(6.)
-                        .fill(if i == self.pointed { tint() } else { bg() })
-                        .hover(hover())
-                        .cursor(Cursor::Pointer)
-                        .child(label(&nick, 15., 600., nick_color(&nick)))
-                        .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            s.complete(Some(&nick), tx);
-                        }),
-                );
-            }
-            body = body.child(menu);
-        }
         body
     }
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx, width: f32) -> bool {
@@ -245,27 +211,8 @@ impl Window {
         if self.screen == Screen::Search && self.search_key(ev, tx) {
             return true;
         }
-        if self.screen == Screen::None
-            && !ev.mods.alt
-            && matches!(
-                ev.key,
-                Key::Up | Key::Down | Key::Escape | Key::Enter | Key::Tab
-            )
-        {
-            let list = self.candidates();
-            if !list.is_empty() {
-                let n = list.len();
-                match ev.key {
-                    Key::Up | Key::Down => {
-                        self.pointed =
-                            (self.pointed + if ev.key == Key::Down { 1 } else { n - 1 }) % n;
-                        tx.scroll_into_view(format!("complete-{}", self.pointed));
-                    }
-                    Key::Escape => self.dismissed = Some(self.draft.text.clone()),
-                    _ => return self.complete(Some(&list[self.pointed.min(n - 1)]), tx),
-                }
-                return true;
-            }
+        if self.screen == Screen::None && self.steer_mention(ev, tx) {
+            return true;
         }
         match ev.key {
             Key::Command('f') if self.screen != Screen::Search => self.show(Screen::Search, tx),
@@ -288,7 +235,9 @@ impl Window {
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             Key::Escape if self.reply.is_some() => self.clear_reply(),
             _ if self.screen != Screen::None => return false,
-            Key::Tab if self.draft.focused && !ev.mods.shift => return self.complete(None, tx),
+            Key::Tab if self.draft.focused && ev.mods == rune::Mods::default() => {
+                return self.complete(None, tx);
+            }
             Key::Up | Key::Down if ev.mods.alt && self.draft.focused => {
                 if let Some(id) = self
                     .chat

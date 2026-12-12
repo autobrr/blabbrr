@@ -1,4 +1,5 @@
-import type { Member, Role } from "@/protocol"
+import { roleMark } from "@/core/roster"
+import type { Buffer, Member, Role } from "@/protocol"
 
 export type MentionQuery = { readonly start: number; readonly end: number; readonly stem: string }
 
@@ -82,4 +83,51 @@ export function insertMention(text: string, query: MentionQuery, nick: string): 
   const after = text.slice(query.end)
   const addressed = `${before}${nick}${query.start === 0 ? ":" : ""}`
   return { text: `${addressed}${after.startsWith(" ") ? after : ` ${after}`}`, caret: addressed.length + 1 }
+}
+
+export type MentionPoint = { readonly key: string; readonly index: number }
+
+export function mentionPanel(
+  room: Pick<Buffer, "kind" | "name">,
+  query: MentionQuery | null,
+  members: readonly Member[] | undefined,
+  speakers: readonly string[],
+  self: string,
+  loading: boolean,
+) {
+  if (!query || room.kind === "server") return null
+  const people = room.kind === "query" ? [{ nick: room.name }] : members ?? speakers.map((nick) => ({ nick }))
+  const { stem, start } = query
+  const ranked = rankMentions(stem, people, speakers, self)
+  const options = ranked.hits.map(({ nick, role, active, match }) => ({
+    nick, mark: roleMark(role), activity: active ? "talked lately" : null,
+    highlight: match && { before: nick.slice(0, match.start), text: nick.slice(match.start, match.end), after: nick.slice(match.end) },
+  }))
+  const rest = ranked.total - options.length
+  let note = null
+  if (options.length === 0) {
+    note = loading && members === undefined ? "Finding the people here…" : stem === "" ? "No one else is here." : `No one here has “${stem}” in their nick.`
+  } else if (rest > 0) {
+    note = `${rest} ${rest === 1 ? "more nick matches" : "more nicks match"}. Type more letters to narrow it down.`
+  }
+  return { start, key: `${start}:${stem}`, label: "People to mention", options, note }
+}
+
+export type MentionPanel = NonNullable<ReturnType<typeof mentionPanel>>
+
+export function activeMention(panel: MentionPanel | null, point: MentionPoint | null) {
+  if (!panel || !panel.options.length) return -1
+  return point?.key === panel.key ? Math.min(point.index, panel.options.length - 1) : 0
+}
+
+export function steerMention(panel: MentionPanel, active: number, key: string, plain: boolean) {
+  if (key === "Escape") return { kind: "dismiss", start: panel.start } as const
+  const count = panel.options.length
+  if (!count || !plain) return null
+  if (key === "ArrowDown" || key === "ArrowUp") {
+    return { kind: "point", key: panel.key, index: (active + (key === "ArrowDown" ? 1 : count - 1)) % count } as const
+  }
+  const hit = panel.options[active]
+  if ((key === "Enter" || key === "Tab") && hit) return { kind: "pick", nick: hit.nick } as const
+  return null
 }

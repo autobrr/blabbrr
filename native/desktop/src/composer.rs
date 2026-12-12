@@ -158,7 +158,7 @@ fn refusal(reason: &str, rem: f32) -> El {
         .wrap()
 }
 
-pub(super) fn view(s: &Window, width: f32) -> El {
+pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     let Some(panel_data) = s.chat.composer(&s.draft.text, s.reply.is_some()) else {
         return col();
     };
@@ -245,14 +245,27 @@ pub(super) fn view(s: &Window, width: f32) -> El {
         .border(1., edge())
         .focus_border(blue())
         .autofocus()
-        .on_edit(move |s: &mut Window| {
+        .on_edit(|s: &mut Window| &mut s.draft)
+        .on_input_change(move |s: &mut Window, tx| {
             if has_error {
                 s.chat.edited();
             }
-            s.reset_completion();
-            &mut s.draft
+            s.cycle = Value::Null;
+            if s.mentions.dismissed.is_some()
+                && s.chat.mention_start(&s.draft.text, s.draft.focus).is_none()
+            {
+                s.mentions.dismissed = None;
+            }
+            if expanded {
+                tx.scroll_to_instant("suggestions-list", 0., 0.);
+            }
         })
         .on_submit(Window::submit);
+    let editor = if s.chat.channel().is_some_and(|c| c.kind != "server") {
+        editor.role("combobox").expanded(expanded)
+    } else {
+        editor
+    };
     let editor = rune::auto_grow(editor, 1, 7)
         .key("composer-scroll")
         .max_h(9. * rem)

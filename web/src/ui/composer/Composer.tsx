@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, SendHorizontal, X } from "lucide-react"
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
-import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, mentionAt, rankMentions, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
-import { type Buffer, type Member, type NetworkStatus } from "@/protocol"
+import { type Buffer, type NetworkStatus } from "@/protocol"
 
 import { useLookups, useSession } from "../kit"
 import type { Members } from "../members"
@@ -25,7 +25,7 @@ export function Composer({ buffer, members, network, timeline }: Props) {
   const [refusal, setRefusal] = useState<string | null>(null)
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
-  const [pointed, setPointed] = useState({ key: "", index: 0 })
+  const [pointed, setPointed] = useState<MentionPoint | null>(null)
   const [dismissed, setDismissed] = useState<number | null>(null)
   const mentionListId = useId()
   const replyTo = draft.replyTo
@@ -48,19 +48,11 @@ export function Composer({ buffer, members, network, timeline }: Props) {
 
   const speakers = useMemo(() => recentSpeakers(timeline), [timeline])
   const speakerNicks = useMemo(() => speakers.map((message) => message.nick), [speakers])
-  const people = useMemo<readonly Member[]>(() => {
-    if (buffer.kind === "query") {
-      return [{ nick: buffer.name }]
-    }
-    return members.list ?? [...new Set(speakerNicks)].map((nick) => ({ nick }))
-  }, [buffer.kind, buffer.name, members.list, speakerNicks])
-  const mention = buffer.kind === "server" || !focused ? null : mentionAt(draft.text, caret)
-  const stem = mention?.stem
-  const self = network?.nick ?? ""
-  const mentions = useMemo(() => (stem === undefined ? null : rankMentions(stem, people, speakerNicks, self)), [stem, people, speakerNicks, self])
-  const mentionKey = mention === null ? "" : `${mention.start}:${mention.stem}`
-  const listing = mention !== null && mentions !== null && dismissed !== mention.start ? mentions : null
-  const activeMention = listing === null || listing.hits.length === 0 ? -1 : pointed.key === mentionKey ? Math.min(pointed.index, listing.hits.length - 1) : 0
+  const mention = useMemo(() => focused ? mentionAt(draft.text, caret) : null, [focused, draft.text, caret])
+  const listing = useMemo(() => mention?.start === dismissed ? null : mentionPanel(
+    buffer, mention, members.list, speakerNicks, network?.nick ?? "", members.state === "loading",
+  ), [buffer, mention, dismissed, members.list, speakerNicks, network?.nick, members.state])
+  const selected = activeMention(listing, pointed)
 
   useEffect(() => {
     if (replyTo !== null) {
@@ -152,28 +144,16 @@ export function Composer({ buffer, members, network, timeline }: Props) {
   }
 
   const steerMentions = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (listing === null || mention === null) {
-      return false
-    }
-    const count = listing.hits.length
+    if (!listing) return false
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-    if (event.key === "Escape") {
-      setDismissed(mention.start)
-      return true
+    const action = steerMention(listing, selected, event.key, plain)
+    if (!action) return false
+    switch (action.kind) {
+      case "dismiss": setDismissed(action.start); break
+      case "point": setPointed(action); break
+      case "pick": pickMention(action.nick); break
     }
-    if (count === 0 || !plain) {
-      return false
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      setPointed({ key: mentionKey, index: (activeMention + (event.key === "ArrowDown" ? 1 : count - 1)) % count })
-      return true
-    }
-    const hit = listing.hits[activeMention]
-    if ((event.key === "Enter" || event.key === "Tab") && hit !== undefined) {
-      pickMention(hit.nick)
-      return true
-    }
-    return false
+    return true
   }
 
   const stepReply = (direction: -1 | 1) => {
@@ -265,15 +245,13 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           </button>
         </div>
       )}
-      {listing !== null && mention !== null && (
+      {listing !== null && (
         <MentionList
           id={mentionListId}
           mentions={listing}
-          active={activeMention}
-          stem={mention.stem}
-          loading={members.state === "loading" && members.list === undefined}
+          active={selected}
           onPick={pickMention}
-          onPoint={(index) => setPointed({ key: mentionKey, index })}
+          onPoint={(index) => setPointed({ key: listing.key, index })}
         />
       )}
       <div className="composer-row">
@@ -287,9 +265,9 @@ export function Composer({ buffer, members, network, timeline }: Props) {
           aria-describedby={refusal !== null ? `composer-refusal-${buffer.id}` : undefined}
           role={server ? undefined : "combobox"}
           aria-autocomplete={server ? undefined : "list"}
-          aria-expanded={server ? undefined : listing !== null && listing.hits.length > 0}
-          aria-controls={listing !== null && listing.hits.length > 0 ? mentionListId : undefined}
-          aria-activedescendant={activeMention >= 0 ? `${mentionListId}-${activeMention}` : undefined}
+          aria-expanded={server ? undefined : listing !== null && listing.options.length > 0}
+          aria-controls={listing !== null && listing.options.length > 0 ? mentionListId : undefined}
+          aria-activedescendant={selected >= 0 ? `${mentionListId}-${selected}` : undefined}
           enterKeyHint="send"
           autoComplete="off"
           data-1p-ignore=""

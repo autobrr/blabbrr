@@ -14,6 +14,76 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function measureMentions() {
+  const field = page.locator(".composer textarea")
+  const popup = page.locator(".composer .mentions")
+  const options = popup.getByRole("option")
+  const snapshots = []
+  for (const [width, height] of [[1280, 800], [720, 590], [390, 800]]) {
+    await page.setViewportSize({width, height})
+    await page.locator((width >= 1280 ? ".app[data-wide][data-people]" : ".panes") + " .composer").waitFor()
+    for (const draft of ["@", "🦀 @pperc", "@nobodyhereever"]) {
+      await field.fill(draft)
+      await popup.waitFor({timeout: 4000})
+      if (draft === "@") await options.nth(10).waitFor()
+      if (draft.includes("pperc")) await options.filter({ hasText: "CopperComet" }).waitFor()
+      await popup.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      snapshots.push(await popup.evaluate((menu,draft) => {
+        const boxes = {}
+        const box = (key, node) => {
+          if (!node) return
+          const { x,y,width,height } = node.getBoundingClientRect()
+          boxes[key] = [x,y,width,height]
+        }
+        box("composer",document.querySelector(".composer textarea"))
+        box("suggestions",menu)
+        box("suggestions-list",menu.querySelector(".mentions-list"))
+        box("suggestions-note",menu.querySelector(".mentions-note"))
+        box("complete-0",menu.querySelector(".mention"))
+        if (draft !== "@") box("mention-role-0",menu.querySelector(".mention-role"))
+        const owner = menu.querySelector(".mention[aria-selected=true]")
+        return {
+          width:innerWidth,height:innerHeight,draft,boxes,
+          label:menu.querySelector(".mentions-list")?.getAttribute("aria-label"),
+          expanded:document.querySelector(".composer textarea").getAttribute("aria-expanded") === "true",
+          activity:menu.querySelector(".mention-active")?.textContent,
+          note:menu.querySelector(".mentions-note")?.textContent,
+          nick:owner?.querySelector(".mention-nick")?.textContent,
+          match:owner?.querySelector("mark")?.textContent,
+          role:owner?.querySelector(".mention-role")?.textContent,
+        }
+      }, draft))
+    }
+    await field.press("Escape")
+    await popup.waitFor({state:"hidden"})
+    await field.fill("")
+  }
+  await page.setViewportSize({width:1280,height:800})
+  await page.locator(".app[data-wide][data-people] .composer").waitFor()
+  await field.fill("@")
+  await options.first().waitFor()
+  await field.press("ArrowUp")
+  await page.waitForFunction(() => document.querySelector(".mention:last-child")?.getAttribute("aria-selected") === "true")
+  await field.press("ArrowDown")
+  await page.waitForFunction(() => document.querySelector(".mention:first-child")?.getAttribute("aria-selected") === "true")
+  await field.press("Escape")
+  await field.press("c")
+  await popup.waitFor({state:"hidden"})
+  await field.fill("")
+  await field.fill("@copper")
+  await options.first().waitFor()
+  await field.press("Tab")
+  assert.equal(await field.inputValue(), "CopperComet: ")
+  await field.fill("🦀 @pperc")
+  await options.first().click()
+  assert.equal(await field.inputValue(),"🦀 CopperComet ")
+  await field.fill("@copper")
+  await field.press("Enter")
+  assert.equal(await field.inputValue(),"CopperComet: ")
+  await field.fill("")
+  return snapshots
+}
+
 async function measurePending() {
   const input = page.locator(".composer textarea")
   const bar = page.locator(".reply-bar")
@@ -919,6 +989,7 @@ try {
   await member.waitFor()
   const compose = await measureComposer()
   const pending = await measurePending()
+  const suggestions = await measureMentions()
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
@@ -1142,7 +1213,7 @@ try {
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ compose, pending, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
+  console.log(JSON.stringify({ compose, pending, suggestions, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }

@@ -267,7 +267,24 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
     assert_eq!(second.text, "bitowl: ");
     let text = "🦀 @itowzzz ok";
     let pos = "🦀 @itow".len();
-    assert_eq!(chat.mentions(text, pos), ["bitowl"]);
+    let mut cursor = MentionCursor::default();
+    let panel = chat.mentions(text, pos, &cursor, false).unwrap();
+    assert_eq!(panel.options.len(), 1);
+    let hit = &panel.options[0];
+    assert_eq!(hit.nick, "bitowl");
+    assert_eq!(hit.activity.as_deref(), Some("talked lately"));
+    let matched = hit.highlight.as_ref().unwrap();
+    assert_eq!((&*matched.before, &*matched.text), ("b", "itow"));
+    assert_eq!(chat.mention_start(text, pos), Some(3));
+    assert!(
+        chat.mention_key(text, pos, &cursor, "Enter", false)
+            .is_none()
+    );
+    assert!(
+        matches!(chat.mention_key(text,pos,&cursor,"Enter",true),Some(MentionAction::Pick{nick}) if nick=="bitowl")
+    );
+    cursor.dismissed = Some(3);
+    assert!(chat.mentions(text, pos, &cursor, false).is_none());
     let mention = chat
         .complete(text, pos, Some("bitowl"), &Value::Null)
         .unwrap();
