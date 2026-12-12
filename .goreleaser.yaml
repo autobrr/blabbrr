@@ -1,0 +1,38 @@
+version: 2
+project_name: blabbrr
+
+builds:
+  - main: ./cmd/blabbrr
+    binary: blabbrr
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    goos: [linux]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [binary]
+    name_template: "blabbrr-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+dockers_v2:
+  - images: [ghcr.io/autobrr/blabbrr]
+    platforms: [linux/amd64, linux/arm64]
+    tags:
+      - '{{ if .IsSnapshot }}test{{ else }}{{ .Tag }}{{ end }}'
+      - '{{ if and (not .IsSnapshot) (not .Prerelease) }}latest{{ end }}'
+    labels:
+      org.opencontainers.image.source: https://github.com/autobrr/blabbrr
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+
+release:
+  prerelease: auto
+  extra_files:
+    - glob: compose.yaml
+
+changelog:
+  use: github-native

@@ -266,10 +266,12 @@ pre b { color: #c5a8ff; }
 pre em { color: #95e7dc; font-style: normal; }
 #curl pre { text-wrap: balance; }
 .installer p { font-size: 15px; }
+.installer .release-note { margin: 0 0 16px; color: #e2d6ff; }
+.installer:has([value=source]:checked) .release-note { display: none; }
 #clients { border-bottom: var(--line); }
 .apps { display: grid; gap: 10px; }
-.apps a, .apps details { background: #18162c; border: var(--line); border-radius: 15px; }
-.apps a, .apps summary {
+.apps .upcoming, .apps details { background: #18162c; border: var(--line); border-radius: 15px; }
+.apps .upcoming, .apps summary {
   display: flex;
   align-items: center;
   gap: 20px;
@@ -279,11 +281,13 @@ pre em { color: #95e7dc; font-style: normal; }
   cursor: pointer;
   border-radius: 15px;
 }
+.apps .upcoming { cursor: default; }
+.apps .availability { color: var(--accent); text-align: right; }
 .apps summary::-webkit-details-marker { display: none; }
-.apps a:hover, .apps details:has(summary:hover) { background: #24203e; border-color: #aa89ff80; }
+.apps details:has(summary:hover) { background: #24203e; border-color: #aa89ff80; }
 .apps small { display: block; color: #bab5d0; font-size: 14px; font-weight: 440; }
 .apps .platform { width: 28px; height: 28px; stroke-width: 1.65; }
-.apps .download, .chevron { margin-left: auto; color: var(--accent); }
+.availability, .chevron { margin-left: auto; color: var(--accent); }
 .apps details[open] .chevron { transform: rotate(180deg); }
 .apps p { margin: 0 22px 16px; font-size: 15px; }
 footer { gap: 24px; padding: 36px 0; font-size: 14px; color: #bab7d1; }
@@ -347,7 +351,7 @@ dialog button:last-child { margin-left: 16px; }
   .methods label { font-size: clamp(12px, 3.55vw, 15px); padding-inline: 6px; flex: auto; }
   .terminal div { padding-left: 14px; font-size: 13px; }
   .terminal button { font-size: 13px; padding-inline: 6px; }
-  .apps a, .apps summary { padding: 14px 16px; gap: 16px; }
+  .apps .upcoming, .apps summary { padding: 14px 16px; gap: 16px; }
   pre { padding: 16px 14px; }
   pre code { font-size: clamp(12px, 3.3vw, 14px); }
   #curl pre { padding-inline: 8px; }

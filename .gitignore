@@ -1,6 +1,7 @@
 /blabbrr
 /data/
 /demo-data-PROTOTYPE-wipe-me/
+/dist/
 /web/node_modules/
 /web/dist/*
 !/web/dist/.gitkeep
