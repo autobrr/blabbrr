@@ -74,6 +74,26 @@ async function saveSetting(req, res, path) {
   }
 }
 
+function replyHistory() {
+  const lines = Array.from({ length: rooms.head }, (_, i) => ({
+    ...messages[0], id: i + 1, ts: today + i, text: "Line " + (i + 1),
+  }))
+  lines[3].reply = { to: 3, nick: "maple", snippet: "Line 3", certainty: "explicit" }
+  let release
+  const ready = new Promise((resolve) => { release = resolve })
+  return async (req, res) => {
+    if (req.url === "/advance") {
+      release()
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    const older = new URL(req.url, "http://127.0.0.1").searchParams.has("before")
+    if (older) await ready
+    res.end(JSON.stringify({ head: rooms.head, messages: older ? lines.slice(0, 3) : lines.slice(3), hasOlder: !older, hasNewer: false }))
+  }
+}
+
 function failingHistory() {
   const held = []
   let released = 0
@@ -544,6 +564,12 @@ try {
   await run("activity_with_history", measure)
   failure = failingHistory()
   await run("history_retries", retries)
+  for (const anchor of ["history-before", "msg-4"]) {
+    failure = replyHistory()
+    await checkNative("blabbrr-desktop", "tests::paging_in_the_quoted_message_keeps_the_next_line_still", {
+      BLABBRR_DEMO_PORT: String(server.address().port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: anchor,
+    })
+  }
 } finally {
   server.close()
   server.closeAllConnections()

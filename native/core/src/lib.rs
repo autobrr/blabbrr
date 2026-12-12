@@ -396,7 +396,7 @@ struct Update {
     controls: Option<Vec<Control>>,
     #[serde(rename = "rosterChanged")]
     roster_changed: bool,
-    rows: Option<Vec<Row>>,
+    transcript: Option<Vec<Segment>>,
     running: bool,
     completed: Option<Command>,
     effects: Vec<Effect>,
@@ -406,7 +406,6 @@ struct Update {
     networks: Option<Vec<Network>>,
     channels: Option<Vec<Channel>>,
     preferences: Option<Value>,
-    lines: Option<Vec<Message>>,
     target: Option<u64>,
     flash: Option<u64>,
     view: Option<View>,
@@ -480,6 +479,46 @@ impl Model {
             let raw: String = drain.call(()).catch(&ctx).map_err(|e| e.to_string())?;
             serde_json::from_str(&raw).map_err(|e| e.to_string())
         })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Segment {
+    Insert { lines: Vec<Message>, rows: Vec<Row> },
+    Keep { start: usize, count: usize },
+}
+
+impl Chat {
+    fn update_transcript(&mut self, segments: Vec<Segment>) {
+        let mut lines = std::mem::take(&mut self.lines)
+            .into_iter()
+            .enumerate()
+            .peekable();
+        let mut rows = std::mem::take(&mut self.rows).into_iter().peekable();
+        for segment in segments {
+            let base = self.lines.len();
+            match segment {
+                Segment::Insert { lines, rows } => {
+                    self.lines.extend(lines);
+                    self.rows.extend(rows.into_iter().map(|mut row| {
+                        row.first += base;
+                        row
+                    }));
+                }
+                Segment::Keep { start, count } => {
+                    while lines.next_if(|(i, _)| *i < start).is_some() {}
+                    self.lines
+                        .extend(lines.by_ref().take(count).map(|(_, line)| line));
+                    while let Some(mut row) = rows.next_if(|row| row.first < start + count) {
+                        if row.first >= start {
+                            row.first = base + (row.first - start);
+                            self.rows.push(row);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -645,11 +684,8 @@ impl Chat {
             self.preferences = value;
             self.row_version += 1;
         }
-        if let Some(lines) = update.lines {
-            self.lines = lines;
-        }
-        if let Some(rows) = update.rows {
-            self.rows = rows;
+        if let Some(segments) = update.transcript {
+            self.update_transcript(segments);
             self.row_version += 1;
         }
         if let Some(problem) = update.problem {

@@ -33,6 +33,10 @@ impl Window {
             menu = menu
                 .at(point.x, point.y)
                 .focus_return(format!("network-{id}"));
+        } else {
+            menu = menu
+                .placement(rune_kit_core::Placement::BottomEnd)
+                .gutter(4.);
         }
         menus::commands(
             menu,
@@ -127,6 +131,8 @@ impl Window {
         kit.c.bg_accent = blue();
         let mut list = col()
             .key("rooms")
+            .mx(-layout::SIDEINSET * rem)
+            .px(layout::SIDEINSET * rem)
             .grow(1.)
             .min_h(0.)
             .gap(0.375 * rem)
@@ -186,6 +192,23 @@ impl Window {
         let folding = self.chat.preferences["networkClick"] == "fold";
         let server = section.server;
         let selected = server.is_some() && server == self.chat.active;
+        let open =
+            matches!(self.overlay, Some(Overlay::Network { id: target, .. }) if target == id);
+        let sort_key = id.to_string();
+        let lifted = [&self.following_sort, &self.quiet_sort]
+            .iter()
+            .any(|sort| sort.dragging_id() == Some(sort_key.as_str()));
+        let inset = layout::SIDEINSET * rem;
+        let grip = rune::icon(&chrome::GRIP, inset)
+            .key(format!("network-grip-{id}"))
+            .pin(
+                Some(-inset),
+                Some((layout::SIDEROW * rem - inset) * 0.5),
+                None,
+                None,
+            )
+            .color(sidebar_colors().quiet)
+            .group_opacity(if lifted { 1. } else { 0. }, 1.);
         let mut header = group()
             .key(format!("network-row-{id}"))
             .on_secondary_press(move |s: &mut Window, point, _| {
@@ -196,6 +219,7 @@ impl Window {
             })
             .h(layout::SIDEROW * rem)
             .hover_group()
+            .child(grip)
             .gap(0.125 * rem);
         let arrow = rune::icon(
             if folded {
@@ -318,16 +342,19 @@ impl Window {
             }
             actions.push(button);
         }
-        actions.push(
-            chrome::button(
-                &format!("manage-{id}-trigger"),
-                &format!("{} options", n.name),
-                &chrome::OPTIONS,
-            )
-            .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
-            .group_opacity(0., 1.)
-            .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, point: None })),
-        );
+        let options = chrome::button(
+            &format!("manage-{id}-trigger"),
+            &format!("{} options", n.name),
+            &chrome::OPTIONS,
+        )
+        .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
+        .radius(radius_lg(rem))
+        .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, point: None }));
+        actions.push(if open {
+            options.fill(hover())
+        } else {
+            options.group_opacity(0., 1.)
+        });
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
             rooms.push(hint(detail));
@@ -345,7 +372,7 @@ impl Window {
             rooms.push(self.room_button(c))
         }
         Some(SortableItem::with_handle(
-            id.to_string(),
+            sort_key,
             &n.name,
             move |handle| {
                 let header = header.child(handle.bind(name)).children(actions);

@@ -81,7 +81,7 @@ import {
   withSite,
 } from "@/core/presentation"
 import { createSession, rosterVersion, type Session, type SessionState } from "@/core/session"
-import { messagesOf, type PendingReply, type Timeline } from "@/core/timeline"
+import { messagesOf, type PendingReply } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import type { ChatNotification, MemberList, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
@@ -89,7 +89,7 @@ import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
-import { rowsFor } from "./rows"
+import { createTranscript } from "./rows"
 import { sidebar } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
@@ -112,7 +112,7 @@ let channel: ReturnType<typeof openChannel> | undefined
 let pings: PingEditor
 let session: Session
 let previous: SessionState | undefined
-let lastTimeline: Timeline | undefined
+const transcript = createTranscript()
 let flash: number | undefined
 let flashTimer: ReturnType<typeof setTimeout> | undefined
 const takeTarget = targetMemory()
@@ -373,20 +373,17 @@ export function drain() {
     clearTimeout(flashTimer)
     if (flash !== undefined) flashTimer = setTimeout(() => { flash = undefined }, layout.flashMs)
   }
-  const changed = timeline?.chunks !== lastTimeline?.chunks || active !== previous?.active
   const rosterChanged = lastRoster !== roster || active !== previous?.active || networks !== previous.networks
-  const redraw = changed || rosterChanged || timeline?.divider !== lastTimeline?.divider || preferences.statusMessages !== previous?.preferences.statusMessages
   const room = buffers.find((b) => b.id === active)
   const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
-  const members = roster?.room === active ? roster.list.members : []
+  const members = roster?.room === active ? roster.list.members : undefined
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const result = JSON.stringify({
     rosterChanged, completed, running: active !== null && commands.has(active),
     effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
-    rows: redraw ? (timeline ? rowsFor(timeline, preferences.statusMessages, members, me) : []) : undefined,
-    lines: changed ? (timeline ? messagesOf(timeline) : []) : undefined,
+    transcript: transcript(timeline, preferences.statusMessages, members, me),
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
       preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
@@ -412,7 +409,6 @@ export function drain() {
   completed = undefined
   lastRoster = roster
   previous = state
-  lastTimeline = timeline
   problem = undefined
   return result
 }

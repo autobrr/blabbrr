@@ -130,7 +130,8 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
                 Item::Pending(p) => format!("pending-{}", p.tag).into(),
             },
             move |s: &Window, i| match item(&s.chat, i) {
-                Item::Edge(side, edge) => edge_view(edge, side, s.rem()),
+                Item::Edge(side, edge) => edge_view(edge, side, s.rem()).no_scroll_anchor(),
+                Item::Message(0) => s.render_row(0, compact).no_scroll_anchor(),
                 Item::Message(index) => s.render_row(index, compact),
                 Item::Pending(p) => pending::view(s, p, compact),
             },

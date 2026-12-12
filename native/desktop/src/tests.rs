@@ -3294,10 +3294,24 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("network-row-{network}")))
         .unwrap()
         .rect;
+    let control = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
     for fraction in [0.05, 0.17, 0.35, 0.7, 0.94] {
         let point = (x + fraction * width, y + height / 2.);
         rt.pointer_move(point.0, point.1);
         rt.frame(0.016);
+        let grip = control(rt, &format!("network-grip-{network}"));
+        let expected = &web["networks"]["grip"];
+        assert_eq!(Some(f64::from(grip.opacity)), expected["opacity"].as_f64());
+        assert!((grip.rect[2] - expected["width"].as_f64().unwrap() as f32).abs() < 1.);
+        assert!(
+            (grip.rect[0] + grip.rect[2] - x).abs() < 1.,
+            "grip in sidebar gutter"
+        );
         rt.secondary_down(point.0, point.1);
         rt.secondary_up(point.0, point.1);
         rt.frame(0.016);
@@ -3322,7 +3336,24 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         rt.frame(0.016);
         assert!(rt.find("network-action-Edit").is_none());
     }
-    click(rt, &format!("manage-{network}-trigger"));
+    let trigger = format!("manage-{network}-trigger");
+    click(rt, &trigger);
+    let (x, y) = rt.find("network-action-Edit").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    assert_eq!(
+        Some(f64::from(control(rt, &trigger).opacity)),
+        web["networks"]["openOpacity"].as_f64()
+    );
+    let [left, top, w, h] = control(rt, &trigger).rect;
+    let [mx, my, mw, _] = control(rt, &format!("manage-{network}-menu")).rect;
+    for (key, actual) in [("right", left + w - mx - mw), ("gap", my - top - h)] {
+        let expected = web["networks"][key].as_f64().unwrap() as f32;
+        assert!(
+            (actual - expected).abs() <= 1.,
+            "server menu {key}: {actual}, web {expected}"
+        );
+    }
     click(rt, "network-action-Edit");
     settled(rt);
     assert!(rt.state.form.get("address").starts_with("127.0.0.1"));
@@ -4323,6 +4354,32 @@ fn activity_with_history() {
         );
     }
     assert!(rt.find("jump-unread").is_none());
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs holds the message above a reply"]
+fn paging_in_the_quoted_message_keeps_the_next_line_still() {
+    let mut rt = app().headless_runtime((1040., 760.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 100);
+    rt.settle_all();
+    rt.frame(0.016);
+    let anchor = env::var("BLABBRR_ACTIVITY").unwrap();
+    rt.update(|_, tx| tx.scroll_key_to(anchor, -18.));
+    wait_until(&mut rt, |rt| {
+        rt.state.chat.loading && rt.find("reply-context-4").is_some()
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let y = rt.find("msg-9").unwrap().1;
+    assert!(y > rt.state.timeline_top && y < rt.state.timeline_top + rt.state.timeline_height);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.lines.len() == 103);
+    assert!(rt.find("reply-context-4").is_none());
+    let after = rt.find("msg-9").unwrap().1;
+    assert!(
+        (after - y).abs() <= 1.,
+        "paging a reply moved the next messages from {y} to {after}"
+    );
 }
 
 fn advance_fixture() {

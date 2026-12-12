@@ -844,3 +844,41 @@ fn startup_only_reads_the_session() {
         }
     }
 }
+
+#[test]
+fn paging_reuses_unchanged_messages_and_recomputes_day_boundaries() {
+    let mut chat = connected_with(snapshot(1100));
+    let history = chat.http("/messages?");
+    chat.response(history, page((901..=1100).map(line).collect(), 1100, false));
+    chat.read(false, true);
+    for page_number in 1..=8 {
+        let start = 901 - page_number * 100;
+        let text = chat.lines[125].text.as_ptr();
+        let author = chat.rows[125].author.as_ptr();
+        chat.near(true, false);
+        let older = chat.http(&format!("before={}", start + 100));
+        chat.near(false, false);
+        let messages = (start..start + 100)
+            .map(|id| {
+                let mut message = line(id);
+                message["ts"] = json!(-(page_number as i64) * 86_400_000);
+                message
+            })
+            .collect();
+        chat.response(older, page(messages, 1100, true));
+        let end = (start + 799).min(1100);
+        assert_eq!(chat.ids(), (start..=end).collect::<Vec<_>>());
+        assert_eq!(chat.rows.len(), chat.lines.len());
+        for (i, row) in chat.rows.iter().enumerate() {
+            assert_eq!(row.first, i);
+            assert_eq!(
+                row.day_label.is_some(),
+                i > 0 && i % 100 == 0 && start + i as u64 <= 901,
+                "day at {start} + {i}"
+            );
+        }
+        assert_eq!(text, chat.lines[225].text.as_ptr());
+        assert_eq!(author, chat.rows[225].author.as_ptr());
+    }
+    assert!(chat.has_newer);
+}

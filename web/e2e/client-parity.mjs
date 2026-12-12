@@ -82,13 +82,17 @@ async function measureMessageActions() {
   }
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.locator(".app[data-wide][data-people] .composer").waitFor()
-  await mine.hover()
   const copy = mine.locator("button.copy")
+  const clickCopy = async () => {
+    await page.keyboard.press("Tab")
+    await mine.locator("button.reply-context").focus()
+    await copy.click()
+  }
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: async (text) => { window.copiedMessage = text } },
   }))
-  await copy.click()
+  await clickCopy()
   await mine.locator('button[title="Copied"]').waitFor({ timeout: 1200 })
   const copied = await page.evaluate(() => window.copiedMessage)
   assert.ok(copied.includes("A short original"))
@@ -96,9 +100,8 @@ async function measureMessageActions() {
   await field.hover()
   assert.equal(await copy.isVisible(), false)
   await mine.locator('button[title="Copy text"]').waitFor({ state: "attached", timeout: 3000 })
-  await mine.hover()
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("denied") } })
-  await copy.click()
+  await clickCopy()
   assert.equal(await copy.getAttribute("title"), "Copy text")
   await page.evaluate(() => { delete navigator.clipboard })
   await sweepMessageActions()
@@ -1257,11 +1260,26 @@ try {
   await composer.fill("")
   const networks = {}
   const options = page.locator(".sidebar .network-menu").first()
+  await options.hover()
+  const grip = page.locator(".sidebar .network-grip").first()
+  networks.grip = await grip.evaluate((node) => {
+    const box = node.getBoundingClientRect()
+    return { width: box.width, opacity: Number(getComputedStyle(node).opacity) }
+  })
+  assert.equal(networks.grip.opacity, 1)
   await options.click()
   const entries = page.locator('[role="menu"][data-state="open"] [role="menuitem"]')
   await entries.first().waitFor()
   networks.actions = (await entries.allTextContents()).filter((label) => label !== "Mark all as read")
   assert(!networks.actions.some((label) => label.startsWith("Move ")))
+  await entries.filter({ hasText: "Edit network" }).hover()
+  const triggerBox = await options.boundingBox()
+  const menuBox = await page.locator('[role="menu"][data-state="open"]').boundingBox()
+  networks.right = triggerBox.x + triggerBox.width - menuBox.x - menuBox.width
+  networks.gap = menuBox.y - triggerBox.y - triggerBox.height
+  assert(Math.abs(networks.right) < 1)
+  networks.openOpacity = await options.evaluate((node) => Number(getComputedStyle(node).opacity))
+  assert.equal(networks.openOpacity, 1)
   await entries.filter({ hasText: "Collapse channels" }).click()
   await page.locator(".sidebar .network-row").first().click({ button: "right" })
   await entries.filter({ hasText: "Expand channels" }).click()
