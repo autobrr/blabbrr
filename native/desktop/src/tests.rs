@@ -2,6 +2,12 @@ use super::*;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 
+fn focused_window(size: (f32, f32)) -> Runtime<Window> {
+    let mut rt = app().headless_runtime(size, Env::new(true, 1.));
+    rt.window_focus(true);
+    rt
+}
+
 #[track_caller]
 fn wait_for(rt: &mut Runtime<Window>, condition: impl Fn(&Window) -> bool) {
     wait_until(rt, |rt| condition(&rt.state))
@@ -56,7 +62,7 @@ fn chat_with_the_demo() {
         rune_notify::available(),
         "Run Rune inside the macOS app bundle"
     );
-    let mut rt = app().headless_runtime((1040.0, 760.0), Env::new(true, 1.0));
+    let mut rt = focused_window((1040.0, 760.0));
     wait_for(&mut rt, |s| s.chat.synced);
     for (key, screen) in [
         ('k', Screen::Jump),
@@ -2465,7 +2471,7 @@ fn platform_family(name: &Value) -> &str {
 #[ignore = "web/e2e/activity.mjs captures each accent in the theme catalog"]
 fn accent_choices() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("appearance").is_some());
     click(&mut rt, "appearance");
     assert!(!items(&web).is_empty());
@@ -4448,6 +4454,23 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
 }
 
 #[test]
+fn window_focus_during_sign_in() {
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.016);
+    assert_eq!(rt.state.chat.auth, Auth::Server);
+    assert!(
+        !rt.state.focused,
+        "cannot assume focus before the first window event"
+    );
+    rt.window_focus(true);
+    assert!(rt.state.focused, "sign in never gained focus");
+    rt.window_focus(false);
+    assert!(!rt.state.focused, "background window still attending");
+    rt.window_focus(true);
+    assert!(rt.state.focused, "focus lost on returning to sign in");
+}
+
+#[test]
 #[ignore = "make rune-check starts an empty local server"]
 fn account_with_the_demo() {
     let web: Value = serde_json::from_str(
@@ -4456,7 +4479,7 @@ fn account_with_the_demo() {
     .unwrap();
     let server = env::var("BLABBRR_URL").unwrap();
     assert!(server.starts_with("http://127.0.0.1:"));
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     rt.state.settings = json!({"theme":"meridian", "light":false});
     rt.frame(0.016);
     assert!(rt.find("password").is_none());
@@ -4592,6 +4615,11 @@ fn activity_with_history() {
     let history = || {
         let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
         wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+        let room = rt.state.chat.channel().unwrap();
+        assert_eq!(room.read_up_to, 2, "background startup marked history read");
+        let newest = room.newest;
+        rt.window_focus(true);
+        assert_eq!(rt.state.chat.channel().unwrap().read_up_to, newest);
         rt.settle_all();
         rt.frame(0.016);
         rt
@@ -4778,7 +4806,7 @@ fn line_offset(rt: &Runtime<Window>, id: u64) -> f32 {
 #[ignore = "web/e2e/activity.mjs switches conversations at the history notice"]
 fn return_to_start() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     for case in measured_cases(&web, &[0, 20], |v| v["inset"].as_u64().unwrap()) {
         let top = case["inset"].as_f64().unwrap() as f32;
@@ -4807,7 +4835,7 @@ fn return_to_start() {
 #[ignore = "web/e2e/activity.mjs sends a live line after each reply jump"]
 fn follow_replies() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     for case in measured_cases(&web, &[84, 83], |v| v["id"].as_u64().unwrap()) {
         let id = case["id"].as_u64().unwrap();
@@ -4821,10 +4849,25 @@ fn follow_replies() {
             rt.state.chat.following, case["bottom"],
             "Following after reply {id}"
         );
+        if id == 84 {
+            rt.state.settings["background"] = json!(true);
+            rt.request_close();
+            assert!(!rt.state.focused, "minimized window is still attending");
+        }
         advance_fixture();
         wait_for(&mut rt, |s| {
             s.chat.lines.last().map(|m| m.id) == case["next"].as_u64()
         });
+        if id == 84 {
+            assert_eq!(
+                rt.state.chat.channel().unwrap().read_up_to,
+                84,
+                "marked a background message read before blur"
+            );
+            rt.window_focus(false);
+            rt.window_focus(true);
+            assert_eq!(rt.state.chat.channel().unwrap().read_up_to, 85);
+        }
         rt.settle_all();
         rt.frame(0.016);
         assert_eq!(
@@ -4853,7 +4896,7 @@ fn follow_replies() {
 #[ignore = "web/e2e/activity.mjs holds and then rejects the earlier page"]
 fn jump_while_paging() {
     let offsets: [f32; 2] = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
     for (id, expected) in [22, 24].into_iter().zip(offsets) {
         rt.update(|_, tx| tx.scroll_key_to("history-before", 0.));
@@ -4897,7 +4940,7 @@ fn paging_from_reply() {
 }
 
 fn check_quoted_page(anchor: &'static str) {
-    let mut rt = app().headless_runtime((1040., 760.), Env::new(true, 1.));
+    let mut rt = focused_window((1040., 760.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
     rt.settle_all();
     rt.frame(0.016);
@@ -4976,7 +5019,7 @@ fn compare_network_menu_style(rt: &mut Runtime<Window>, style: &Value) {
 #[ignore = "web/e2e/activity.mjs supplies two networks and captures their menus"]
 fn sidebar_read_network() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("network-2").is_some());
     rt.state.settings["theme"] = json!("darcula");
     rt.state.version += 1;
@@ -5055,7 +5098,7 @@ fn sidebar_read_network() {
 #[ignore = "web/e2e/activity.mjs supplies relay messages and captures the web menu"]
 fn change_relay_on_author() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("author-84").is_some());
     assert_eq!(items(&web).len(), 2);
     let open_menu = |rt: &mut Runtime<Window>| {
@@ -5151,7 +5194,7 @@ fn advance_fixture() {
 #[ignore = "web/e2e/activity.mjs controls the history replies and captures Chromium"]
 fn history_retries() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     let compare = |rt: &mut Runtime<Window>, state: &str| {
         for view in items(&web[state]) {
             let width = view["width"].as_f64().unwrap() as f32;
@@ -5217,12 +5260,31 @@ fn history_retries() {
         rt.find("retry-before").is_some() && rt.find("retry-after").is_some()
     });
     compare(&mut rt, "errors");
+    let alert = blabbrr_core::Notification {
+        buffer: 4,
+        message: 104,
+        title: "maple".into(),
+        body: "hello".into(),
+    };
+    assert!(rt.state.chat.has_newer);
+    assert!(!rt.state.away);
+    assert!(
+        rt.state.needs_alert(&alert),
+        "missing new page suppressed an alert"
+    );
     click(&mut rt, "retry-after");
     wait_for(&mut rt, |s| s.chat.lines.len() == 3);
     assert_eq!(
         rt.state.chat.lines.iter().map(|m| m.id).collect::<Vec<_>>(),
         [101, 102, 103]
     );
+    assert!(
+        !rt.state.needs_alert(&alert),
+        "alert while reading live chat"
+    );
+    rt.window_focus(false);
+    assert!(rt.state.needs_alert(&alert), "alert missing in background");
+    rt.window_focus(true);
     compare(&mut rt, "ready");
 }
 
@@ -5290,7 +5352,7 @@ fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
 #[ignore = "web/e2e/activity.mjs controls first sync and measures the welcome screen"]
 fn empty_stage() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("stage-blank").is_some());
     assert!(rt.find("connection-status").is_none());
     wait_until(&mut rt, |rt| rt.find("connection-status").is_some());
@@ -5333,7 +5395,7 @@ fn empty_stage() {
 #[ignore = "web/e2e/activity.mjs drops and resumes the event stream"]
 fn connection_warning() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
     assert!(rt.find("connection-status").is_none());
@@ -5384,7 +5446,7 @@ fn compare_notice(rt: &Runtime<Window>, kind: &str, web: &Value) {
 #[ignore = "web/e2e/activity.mjs refuses to mute a conversation"]
 fn session_notice() {
     let views: Vec<Value> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
     rt.frame(0.016);
@@ -5435,7 +5497,7 @@ fn session_notice() {
 #[ignore = "web/e2e/activity.mjs supplies site and chat choices and the browser measurements"]
 fn preview_exceptions() {
     let web: Vec<Value> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| {
         s.chat.channels.iter().any(|c| c.name == "maple")
     });
@@ -5517,7 +5579,7 @@ fn preview_exceptions() {
 #[ignore = "web/e2e/activity.mjs rejects a preference and accepts the next edit"]
 fn failed_preference() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     click(&mut rt, "settings");
     click(&mut rt, "section-Chat");
@@ -5567,7 +5629,7 @@ fn moving_panels() {
         web["width"].as_f64().unwrap() as f32,
         web["height"].as_f64().unwrap() as f32,
     );
-    let mut rt = app().headless_runtime(viewport, Env::new(true, 1.));
+    let mut rt = focused_window(viewport);
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("member-ash").is_some()
     });
@@ -5740,8 +5802,7 @@ fn moving_panels() {
 #[ignore = "web/e2e/activity.mjs changes channel permissions while editing a topic"]
 fn editing_topic() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.window_focus(true);
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("room-3").is_some() && rt.find("msg-84").is_some()
     });
@@ -5880,7 +5941,7 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
 fn resizing_jump() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     assert_eq!(items(&web).len(), 10);
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
@@ -5943,7 +6004,7 @@ fn resizing_jump() {
 #[ignore = "web/e2e/activity.mjs supplies picker navigation and Return outside the filters"]
 fn dialog_keys() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let activate = |rt: &mut Runtime<Window>, key: &'static str| {
         rt.update(|_, tx| tx.focus(key, true));
@@ -6037,7 +6098,7 @@ fn dialog_keys() {
 #[ignore = "web/e2e/activity.mjs supplies delayed command responses"]
 fn draft_commands() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let start = |rt: &mut Runtime<Window>, text: &str| {
         replace_input(rt, "composer", text);
@@ -6096,7 +6157,7 @@ fn draft_commands() {
 #[ignore = "web/e2e/activity.mjs supplies all channel roles"]
 fn role_marks() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1440., 1100.), Env::new(true, 1.));
+    let mut rt = focused_window((1440., 1100.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("member-pine").is_some()
     });
@@ -6192,7 +6253,7 @@ fn role_marks() {
 #[ignore = "web/e2e/activity.mjs supplies member actions and drafts"]
 fn mention_focus() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| rt.find("member-fir").is_some());
     let cases = [1440, 1040, 720].map(|width| [(width, false), (width, true)]);
     for case in measured_cases(&web, cases.as_flattened(), |v| {
@@ -6230,7 +6291,7 @@ fn mention_focus() {
 #[ignore = "web/e2e/activity.mjs checks typing after search edits"]
 fn search_edits() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let finish = |rt: &mut Runtime<Window>, expected: &Value| {
         assert_focused(rt, "filter");
@@ -6268,7 +6329,7 @@ fn search_edits() {
 #[ignore = "web/e2e/activity.mjs supplies quote and moderation choices"]
 fn choice_keys() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("moderate-ash-trigger").is_some()
     });
@@ -6419,7 +6480,7 @@ fn choice_keys() {
 #[ignore = "web/e2e/activity.mjs supplies a reply and a searchable roster"]
 fn reply_keys() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1440., 800.), Env::new(true, 1.));
+    let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("people-filter").is_some()
     });
@@ -6480,7 +6541,7 @@ fn reply_keys() {
 #[ignore = "web/e2e/activity.mjs supplies selected chat lines"]
 fn copy_selection() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
-    let mut rt = app().headless_runtime((1440., 900.), Env::new(true, 1.));
+    let mut rt = focused_window((1440., 900.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     for case in at_widths(&web, &[1440, 1140]) {
         let width = case["width"].as_f64().unwrap() as f32;

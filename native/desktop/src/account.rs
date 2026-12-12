@@ -48,7 +48,6 @@ impl Window {
     pub fn initialize(handle: rune::AppHandle<Self>) -> Self {
         let mut s = Self {
             handle: Some(handle),
-            focused: true,
             ..Default::default()
         };
         if let Ok(password) = env::var("BLABBRR_DEMO_PASSWORD") {
@@ -192,26 +191,29 @@ impl Window {
         }
     }
 
+    pub(super) fn needs_alert(&self, alert: &blabbrr_core::Notification) -> bool {
+        let room = alert.buffer;
+        let reading = self.focused
+            && self.following_live()
+            && self.chat.active == Some(room)
+            && self.screen == Screen::None;
+        !reading
+            && self
+                .chat
+                .channels
+                .iter()
+                .any(|c| c.id == room && !c.muted && !c.closed && c.read_up_to < alert.message)
+    }
+
     pub fn notify(&self, alert: blabbrr_core::Notification) {
-        if self.demo || cfg!(test) || self.settings["notifications"] != true {
+        if self.demo
+            || cfg!(test)
+            || self.settings["notifications"] != true
+            || !self.needs_alert(&alert)
+        {
             return;
         }
         let room = alert.buffer;
-        if !self
-            .chat
-            .channels
-            .iter()
-            .any(|c| c.id == room && !c.muted && !c.closed && c.read_up_to < alert.message)
-        {
-            return;
-        }
-        if self.focused
-            && !self.away
-            && self.chat.active == Some(room)
-            && self.screen == Screen::None
-        {
-            return;
-        }
         let note = rune_notify::Notification::new(format!("room-{room}"), alert.title)
             .body(&alert.body)
             .info("session", self.session.to_string())

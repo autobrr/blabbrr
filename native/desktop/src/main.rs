@@ -89,6 +89,11 @@ struct Window {
 }
 
 impl Window {
+    fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
+        self.focused = focused;
+        self.read();
+    }
+
     fn set_away(&mut self, away: bool) -> bool {
         if self.away == away {
             return false;
@@ -97,9 +102,12 @@ impl Window {
         self.read();
         true
     }
+    fn following_live(&self) -> bool {
+        !self.away && !self.chat.has_newer
+    }
+
     fn read(&mut self) {
-        self.chat
-            .read(!self.away && !self.chat.has_newer, self.focused);
+        self.chat.read(self.following_live(), self.focused);
     }
     fn receive(&mut self, event: Event, tx: &mut Tx) {
         let input = match event {
@@ -646,11 +654,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .fill(bg())
-        .on_key_preview(Window::key)
-        .on_window_focus(|s: &mut Window, focused, _: &mut Tx| {
-            s.focused = focused;
-            s.read()
-        });
+        .on_key_preview(Window::key);
     if !drawer && sides.channels == Placement::Pane && s.overlay.is_none() {
         root = root.on_wheel(Window::wheel_pane);
     }
@@ -697,6 +701,7 @@ fn app() -> App<Window> {
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })
+    .on_focus(Window::focus_changed)
     .on_key_capture(Window::panel_shortcut)
     .chrome(rune::Chrome {
         full_size_content: false,
@@ -704,7 +709,7 @@ fn app() -> App<Window> {
     });
     let app = app.on_close_request(|s: &mut Window, tx: &mut Tx| {
         if s.chat.auth == Auth::Open && s.settings["background"] == true {
-            s.focused = false;
+            s.focus_changed(false, tx);
             tx.minimize();
             rune::CloseResponse::Defer
         } else {
