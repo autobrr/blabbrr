@@ -56,7 +56,7 @@ precommit: lint-go test-go test-web parity
 .PHONY: rune-demo rune-check desktop parity web-deps
 
 desktop: web-deps
-	cargo run --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+	cargo run --config native/runner.toml --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 
 rune-demo: backend web-deps
 	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop

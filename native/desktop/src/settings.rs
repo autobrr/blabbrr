@@ -6,6 +6,25 @@ impl Window {
         let on = self.settings[key] == true;
         action(key, &format!("{}  {title}", if on { "✓" } else { "○" })).on_press(
             move |s: &mut Window| {
+                #[cfg(target_os = "macos")]
+                if key == "notifications" && !on && !s.demo && !cfg!(test) {
+                    let Some(handle) = s.handle.clone() else {
+                        return;
+                    };
+                    rune_notify::request_permission(move |status| {
+                        handle.update(move |s, _| {
+                            if status.is_allowed() {
+                                s.settings["notifications"] = json!(true);
+                                s.version += 1;
+                                s.persist();
+                            } else {
+                                s.form.error =
+                                    "Allow notifications for blabbrr in System Settings.".into();
+                            }
+                        });
+                    });
+                    return;
+                }
                 s.settings[key] = json!(!on);
                 s.version += 1;
                 s.persist()

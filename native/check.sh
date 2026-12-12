@@ -7,4 +7,4 @@ export BLABBRR_E2E_PASSWORD="${BLABBRR_DEMO_PASSWORD:?}"
 (cd web && pnpm exec vitest run src/native/native.test.ts)
 BLABBRR_WEB_LAYOUT=$(node web/e2e/client-parity.mjs)
 export BLABBRR_WEB_LAYOUT
-cargo test --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::chat_with_the_demo -- --exact --ignored
+cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop tests::chat_with_the_demo -- --exact --ignored

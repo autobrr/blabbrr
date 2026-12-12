@@ -51,6 +51,11 @@ fn visible(rt: &Runtime<Window>) -> Vec<(String, f32)> {
 #[test]
 #[ignore = "make rune-check starts the local IRC simulator"]
 fn chat_with_the_demo() {
+    #[cfg(target_os = "macos")]
+    assert!(
+        rune_notify::available(),
+        "Run Rune inside the macOS app bundle"
+    );
     let mut rt = app().headless_runtime((1040.0, 760.0), Env::new(true, 1.0));
     wait_for(&mut rt, |s| s.chat.synced);
     let lounge = rt
