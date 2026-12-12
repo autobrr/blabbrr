@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
+import postcss from "postcss"
 import { bundleRune } from "./rune-bundle.mjs"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
@@ -83,7 +84,39 @@ const gateWidth = css.match(/\.gate-card\s*\{[^}]*inline-size: min\(([\d.]+)rem,
 if (!gateWidth) throw new Error("Set the gate card width in web/src/app/styles.css in rem")
 const messageStyles = Object.fromEntries(Array.from(css.matchAll(/--msg-([a-z-]+): ([\d.]+)(%|em|rem|px)?;/g), ([, name, value, unit]) =>
   ["msg" + name.replaceAll("-", ""), Number(value) / (unit === "%" ? 100 : 1)]))
-const constants = Object.entries({ ...layout, ...messageStyles, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
+const utilities = postcss.parse(await readFile(new URL(import.meta.resolve("tailwindcss/theme.css")), "utf8"))
+const variables = new Map()
+postcss.parse(css).walkDecls(/^--/, ({ parent, prop, value }) => {
+  if (parent.selector === ":root" || parent.name === "theme") variables.set(prop, value)
+})
+const tokens = new Map()
+utilities.walkDecls(/^--/, ({ prop, value }) => { tokens.set(prop, value) })
+function token(name, unit = "rem") {
+  const value = tokens.get("--" + name)
+  if (!value || !value.endsWith(unit) || !Number.isFinite(Number(value.replace(unit, "")))) {
+    throw new Error("Keep Tailwind's --" + name + " in " + (unit || "unitless values") + " or update the Rune control sizes")
+  }
+  return Number.parseFloat(value)
+}
+function radiusInset(size) {
+  const value = variables.get("--radius-" + size)
+  const match = value?.match(/^calc\(var\(--radius\) - ([\d.]+)px\)$/)
+  if (!match) throw new Error("Keep --radius-" + size + " relative to --radius or update the Rune corner calculation")
+  return Number(match[1])
+}
+function wash(name) {
+  const color = variables.get("--" + name)
+  const match = color?.match(/ ([\d.]+)%, transparent\)/)
+  if (!match) throw new Error("Keep --" + name + " as a color mix with transparent or update the Rune fill")
+  return Number(match[1]) / 100
+}
+const controls = {
+  spacing: token("spacing"), textXs: token("text-xs"), textSm: token("text-sm"), medium: token("font-weight-medium", ""),
+  radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"),
+  hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),
+  settingsCurrent: wash("settings-current"), settingsCurrentHover: wash("settings-current-hover"),
+}
+const constants = Object.entries({ ...layout, ...controls, ...messageStyles, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
@@ -105,7 +138,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
 ].join("\n"))
 const themes = await Promise.all(catalog.themes.map(async (theme) => {
   const file = theme.href ? "public/" + theme.href : "src/app/default-theme.css"
-  const colors = renderedPalettes(theme, file, await readFile(file, "utf8"))
+  const colors = renderedPalettes(theme, file, await readFile(file, "utf8"), variables.get("--radius"))
   return { ...theme, colors }
 }))
 await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(themes))

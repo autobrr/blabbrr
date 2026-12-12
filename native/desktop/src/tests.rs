@@ -323,6 +323,56 @@ fn compare_radios(elements: &[rune::ElementInfo], key: &str, label: &Value, sele
     assert_eq!(json!(active), json!([selected]), "selection in {key}");
 }
 
+fn compare_controls(rt: &Runtime<Window>, keys: &[&str], web: &Value) {
+    let elements = rt.elements();
+    assert_eq!(keys.len(), items(web).len());
+    for (key, style) in keys.iter().copied().zip(items(web)) {
+        let control = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let label = elements
+            .iter()
+            .find(|e| !e.exiting && e.path.starts_with(&control.path) && e.text.is_some())
+            .unwrap();
+        let font = label.text_style.as_ref().unwrap();
+        for (name, actual) in [
+            ("height", control.rect[3]),
+            ("size", font.size),
+            ("line", font.line_height),
+            ("weight", font.weight),
+        ] {
+            let expected = style[name].as_f64().unwrap() as f32;
+            assert!(
+                (actual - expected).abs() < 0.1,
+                "{key} {name} Rune {actual} Chromium {expected}"
+            );
+        }
+        if !style["border"].is_null() {
+            compare_ink(control.border_color.unwrap(), &style["border"], key);
+        }
+        if !style["border"].is_null() || style["fill"][3].as_f64().unwrap() > 0. {
+            let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
+            let sides: [f32; 4] = serde_json::from_value(style["sides"].clone()).unwrap();
+            assert!(
+                rt.instances().iter().any(|paint| {
+                    paint
+                        .rect
+                        .iter()
+                        .zip(control.rect)
+                        .all(|(a, b)| (a - b).abs() <= 1.)
+                        && paint.radii == radii
+                        && (paint.uv == sides || [paint.params[0]; 4] == sides)
+                }),
+                "{key} should have corners {radii:?} and borders {sides:?} at {:?}",
+                control.rect
+            );
+        }
+        compare_ink(control.fill, &style["fill"], key);
+        compare_ink(label.text_color.unwrap(), &style["ink"], key);
+    }
+}
+
 fn compare_dividers(rt: &Runtime<Window>, web: &Value) {
     let elements = rt.elements();
     for (key, sides) in web["dividers"].as_object().unwrap() {
@@ -473,6 +523,17 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             .enumerate()
             .find(|(_, e)| e.item_selected)
             .unwrap();
+        for (name, native) in [
+            ("choiceRadius", chosen.radius),
+            ("roomRadius", get(&room).radius),
+            ("toolRadius", get("add-network").radius),
+        ] {
+            let expected = web[name].as_f64().unwrap() as f32;
+            assert!(
+                (native - expected).abs() < 0.01,
+                "{id} {name}: Rune {native}, Chromium {expected}"
+            );
+        }
         for (name, native) in [
             ("chosen", chosen.fill),
             (
@@ -1657,6 +1718,40 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
             compare_settings(rt, &view[name], width);
             if title == "Chat" {
                 compare_dividers(rt, &view[name]);
+                if width == 1280. {
+                    let current = |rt: &Runtime<Window>| {
+                        rt.elements()
+                            .into_iter()
+                            .find(|e| e.key.as_deref() == Some("section-Chat"))
+                            .unwrap()
+                            .effective_fill
+                            .unwrap()
+                    };
+                    rt.pointer_move(1., 1.);
+                    rt.frame(0.016);
+                    rt.settle_all();
+                    compare_ink(current(rt), &view[name]["current"], "selected section");
+                    let (x, y) = rt.find("section-Chat").unwrap();
+                    rt.pointer_move(x, y);
+                    rt.frame(0.016);
+                    rt.settle_all();
+                    compare_ink(
+                        current(rt),
+                        &view[name]["hover"],
+                        "selected section under pointer",
+                    );
+                    rt.pointer_move(1., 1.);
+                    rt.frame(0.016);
+                }
+                compare_controls(
+                    rt,
+                    &[
+                        "statusMessages-grouped",
+                        "statusMessages-each",
+                        "statusMessages-hidden",
+                    ],
+                    &view[name]["buttons"],
+                );
             }
             if title == "Notifications" {
                 let alerts = &view[name]["alerts"];
@@ -1851,6 +1946,10 @@ fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
         assert_eq!(ids(rt, "theme-"), web["ids"]);
         let selected = find(&format!("theme-{}", string(&web["chosen"])));
         assert!(selected.item_selected);
+        assert_eq!(
+            find(&format!("swatch-{}", string(&web["chosen"]))).clips,
+            web["swatchClipped"]
+        );
         let [_, top, _, height] = find("drawer").rect;
         let [_, y, _, row] = selected.rect;
         assert!(
@@ -1858,6 +1957,7 @@ fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
             "{width}px: saved theme is offscreen"
         );
         compare_dividers(rt, web);
+        compare_controls(rt, &["system", "light", "dark"], &web["buttons"]);
         assert!(elements.iter().any(|e|e.path.starts_with(&selected.path)&&e.label.as_deref()==Some("In use")));
         let footer = find("appearance-footer");
         let keys: Vec<_> = elements
@@ -2190,6 +2290,21 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     ready(rt);
     compare_search(rt, &web["initial"]);
     compare_dividers(rt, &web["initial"]);
+    compare_controls(
+        rt,
+        &["scope", "everywhere", "mention-scope", "tab-hint"],
+        &web["initial"]["controls"],
+    );
+    let elements = rt.elements();
+    let focus = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("search-focus"))
+        .unwrap();
+    assert_eq!(focus.fill, blue());
+    assert_eq!(
+        focus.rect[3],
+        web["initial"]["focusHeight"].as_f64().unwrap() as f32
+    );
     rt.key(Key::Tab.into());
     rt.frame(0.016);
     rt.key(Key::Text(cutoff.into()).into());
@@ -2924,9 +3039,9 @@ fn inspect_muted(rt: &mut Runtime<Window>, web: &Value) {
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
-    compare_colors(rt, &web["colors"]);
     rt.state.settings["size"] = Value::Null;
     rt.state.version += 1;
+    compare_colors(rt, &web["colors"]);
     let rosters = &web["rosters"];
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);

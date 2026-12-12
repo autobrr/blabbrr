@@ -376,7 +376,7 @@ impl Window {
             .h(layout::SIDEROW * rem)
             .pl(1.875 * rem)
             .pr(0.5 * rem)
-            .radius(7.)
+            .radius(radius_lg(rem))
             .fill(if selected {
                 sidebar_colors().active
             } else {

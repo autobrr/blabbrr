@@ -119,13 +119,17 @@ impl Window {
                 .px(0.625 * rem)
                 .py(0.5 * rem)
                 .gap(0.75 * rem)
-                .radius(0.375 * rem)
+                .radius(radius_md(rem))
                 .fill(if active {
-                    mix(bg(), blue(), 0.12)
+                    blue().alpha(layout::SETTINGSCURRENT)
                 } else {
-                    bg()
+                    Color::TRANSPARENT
                 })
-                .hover(hover())
+                .hover_fill(if active {
+                    blue().alpha(layout::SETTINGSCURRENTHOVER)
+                } else {
+                    foreground().alpha(layout::HOVERALPHA)
+                })
                 .child(rune::icon(glyph, 1.5 * rem).color(if active { blue() } else { dim() }))
                 .child(
                     col()
@@ -185,19 +189,20 @@ impl Window {
                 let mut sizes = options(0, &panel.text_setting.title, rem);
                 for (i, name) in TEXT_LABELS.iter().enumerate() {
                     sizes = sizes.child(
-                        choice(
-                            &format!("size-{i}"),
-                            name,
-                            i == self.size_index(),
-                            rem,
-                            i,
-                            TEXT_LABELS.len(),
-                        )
-                        .on_press(move |s: &mut Window| {
-                            s.settings["size"] = json!(i);
-                            s.version += 1;
-                            s.persist()
-                        }),
+                        chrome::Segment::Preference
+                            .render(
+                                &format!("size-{i}"),
+                                name,
+                                i == self.size_index(),
+                                rem,
+                                i,
+                                TEXT_LABELS.len(),
+                            )
+                            .on_press(move |s: &mut Window| {
+                                s.settings["size"] = json!(i);
+                                s.version += 1;
+                                s.persist()
+                            }),
                     );
                 }
                 let text = &panel.text_setting;
@@ -318,7 +323,7 @@ impl Window {
             .role("article")
             .label(&network.name)
             .border(1., edge())
-            .radius(0.375 * rem)
+            .radius(radius_md(rem))
             .py(0.75 * rem + 1.)
             .px(0.25 * rem + 1.)
             .gap(0.375 * rem)
@@ -344,17 +349,18 @@ impl Window {
                 let change = item.change.clone();
                 let key = format!("{}-{}", control.key, item.id);
                 buttons = buttons.child(
-                    choice(
-                        &key,
-                        &item.label,
-                        item.id == control.selected,
-                        rem,
-                        i,
-                        control.choices.len(),
-                    )
-                    .on_press(move |s: &mut Window| {
-                        s.fetch(Call::Preferences(change.clone()), Self::preferences)
-                    }),
+                    chrome::Segment::Preference
+                        .render(
+                            &key,
+                            &item.label,
+                            item.id == control.selected,
+                            rem,
+                            i,
+                            control.choices.len(),
+                        )
+                        .on_press(move |s: &mut Window| {
+                            s.fetch(Call::Preferences(change.clone()), Self::preferences)
+                        }),
                 );
             }
             let mut group = setting(index, &control.title, &control.hint, rem).child(buttons);
@@ -397,7 +403,7 @@ fn network_button(key: &str, title: &str, glyph: &'static rune::Icon, ink: Color
         .h(2. * rem)
         .gap(0.375 * rem)
         .px(0.625 * rem)
-        .radius(0.375 * rem)
+        .radius(radius_md(rem))
         .hover(hover())
         .child(rune::icon(glyph, rem).color(ink))
         .child(
@@ -464,29 +470,7 @@ fn setting_group(i: usize, name: &str, rem: f32) -> El {
 fn options(i: usize, name: &str, rem: f32) -> El {
     chrome::radios(&format!("setting-options-{i}"), name)
         .w_full()
-        .h(2.25 * rem)
-}
-
-fn choice(key: &str, name: &str, active: bool, rem: f32, i: usize, count: usize) -> El {
-    let left = if i == 0 { 0.375 * rem } else { 0. };
-    let right = if i + 1 == count { 0.375 * rem } else { 0. };
-    let ink = if active {
-        selection_ink()
-    } else {
-        foreground()
-    };
-    chrome::radio(key, name, active)
-        .corners([left, right, right, left])
-        .w(0.)
-        .min_w(0.)
-        .grow(1.)
-        .h_full()
-        .center()
-        .border(1., edge())
-        .cursor(Cursor::Pointer)
-        .fill(if active { selection() } else { bg() })
-        .hover(hover())
-        .child(label(name, 0.875 * rem, 500., ink).min_w(0.).truncate())
+        .h(9. * layout::SPACING * rem)
 }
 
 fn example(panel: &SettingsPanel, rem: f32) -> El {
@@ -496,7 +480,7 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
         .w_full()
         .fill(mix(bg(), foreground(), 0.03))
         .border(1., edge())
-        .radius(0.375 * rem)
+        .radius(radius_md(rem))
         .pt(0.375 * rem + 1.)
         .pb(0.625 * rem + 1.)
         .px(0.75 * rem + 1.);
@@ -599,7 +583,7 @@ pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32, spacing:
         .h(2.25 * rem)
         .px(rem)
         .center()
-        .radius(0.375 * rem)
+        .radius(radius_md(rem))
         .child(
             text(value.to_owned())
                 .color(ink)

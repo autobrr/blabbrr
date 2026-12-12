@@ -158,7 +158,7 @@ impl Window {
         let inside = width - 2. * border;
         let input_size = 1.0625 * rem;
         let input_height = input_size * layout::LINEHEIGHT + rem;
-        let header = group()
+        let mut header = group()
             .key("search-head")
             .gap(0.5 * rem)
             .pl(rem)
@@ -182,7 +182,15 @@ impl Window {
                     .label("Close search")
                     .size(layout::ICONBUTTON * rem, layout::ICONBUTTON * rem),
             )
-            .border_sides([0., 0., 2., 0.], blue());
+            .border_sides(BOTTOM_DIVIDER, edge());
+        if f.fields.get("filter").is_some_and(|input| input.focused) {
+            header = header.child(
+                el().key("search-focus")
+                    .pin(Some(0.), None, Some(0.), Some(1.))
+                    .h(2.)
+                    .fill(blue()),
+            );
+        }
         let controls = self.search_scope(&panel, inside);
         let content = match &panel.body {
             SearchBody::Tips { text } => self.search_tips(text, inside),
@@ -257,9 +265,9 @@ impl Window {
         let rem = self.rem();
         let mut tabs = chrome::radios("search-places", layout::GROUP_SCOPE)
             .center_y()
-            .gap(0.25 * rem)
+            .h(9. * layout::SPACING * rem)
             .min_w(0.);
-        for tab in &panel.tabs {
+        for (i, tab) in panel.tabs.iter().enumerate() {
             let place = tab.place.clone();
             let current = panel.place == place;
             let key = match place.as_str() {
@@ -273,23 +281,9 @@ impl Window {
                 SearchIcon::At => &chrome::AT,
                 SearchIcon::Globe => &chrome::GLOBE,
             };
-            let color = if current { blue() } else { dim() };
-            let mut button = chrome::radio(key, &tab.label, current)
-                .cursor(Cursor::Pointer)
-                .h(2.25 * rem)
+            let mut button = chrome::Segment::Search(icon)
+                .render(key, &tab.label, current, rem, i, panel.tabs.len())
                 .max_w(12. * rem)
-                .center()
-                .px(0.7 * rem)
-                .gap(0.4 * rem)
-                .radius(1.25 * rem)
-                .fill(if current { tint() } else { bg() })
-                .hover(hover())
-                .child(rune::icon(icon, 0.875 * rem).color(color))
-                .child(
-                    label(&tab.label, 0.8125 * rem, 600., color)
-                        .min_w(0.)
-                        .truncate(),
-                )
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.set_scope(&place, tx));
             if tab.count > 0 {
                 button = button.child(
@@ -314,7 +308,7 @@ impl Window {
                 row()
                     .center_y()
                     .gap(0.35 * rem)
-                    .child(keycap("Tab", rem))
+                    .child(keycap("Tab", rem).key("tab-hint"))
                     .child(label("switches", 0.75 * rem, 400., dim())),
             );
         }
@@ -383,9 +377,9 @@ impl Window {
                         .label(example)
                         .focusable(true)
                         .cursor(Cursor::Pointer)
-                        .radius(7.)
-                        .fill(hover())
-                        .hover(tint())
+                        .radius(radius_lg(rem))
+                        .fill(foreground().alpha(layout::HOVERALPHA))
+                        .hover_fill(primary().alpha(layout::WASHALPHA))
                         .child(
                             label(example, 0.8125 * rem, 400., foreground())
                                 .font(TextStyle::new(0.8125 * rem, 400.).mono()),

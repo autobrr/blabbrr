@@ -186,7 +186,7 @@ impl Window {
             .h(row_height)
             .px(0.5 * rem)
             .gap(0.5 * rem)
-            .radius(0.25 * rem)
+            .radius(radius_sm(rem))
             .fill(if active { selection() } else { bg() })
             .on_pointer_move(move |s: &mut Window, _| s.select_choice(&key, room))
             .child(

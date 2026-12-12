@@ -677,6 +677,31 @@ async function measureRemoval(panel) {
   return states
 }
 
+async function measureControls(controls) {
+  return controls.evaluateAll((nodes) => {
+    const probe = document.body.appendChild(document.createElement("span"))
+    const lab = (color) => {
+      probe.style.color = "oklab(from " + color + " l a b / alpha)"
+      const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+      return [l, a, b, alpha]
+    }
+    const result = nodes.map((node) => {
+      for (const transition of node.getAnimations()) if (transition instanceof CSSTransition) transition.finish()
+      const style = getComputedStyle(node)
+      const sides = ["Top", "Right", "Bottom", "Left"].map((side) => Number.parseFloat(style["border" + side + "Width"]))
+      const corners = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => Number.parseFloat(style["border" + corner + "Radius"]))
+      return {
+        height: node.getBoundingClientRect().height,
+        corners, sides, border: sides.some(Boolean) ? lab(style.borderTopColor) : null,
+        fill: lab(style.backgroundColor), ink: lab(style.color),
+        weight: Number(style.fontWeight), size: Number.parseFloat(style.fontSize), line: Number.parseFloat(style.lineHeight),
+      }
+    })
+    probe.remove()
+    return result
+  })
+}
+
 async function measureDividers(panel, selectors) {
   return panel.evaluate((node, selectors) => Object.fromEntries(Object.entries(selectors).map(([key, selector]) => {
     const style = getComputedStyle(selector ? node.querySelector(selector) : node)
@@ -782,6 +807,15 @@ async function measureSettings(width) {
   }
   if (!initial.controls.length) await section("chat")
   const chat = initial.controls.length ? initial : await read()
+  if (width === 1280) {
+    const active = panel.locator(".settings-nav button[aria-current]")
+    await page.mouse.move(1, 1)
+    chat.current = (await measureControls(active))[0].fill
+    await active.hover()
+    chat.hover = (await measureControls(active))[0].fill
+    await page.mouse.move(1, 1)
+  }
+  chat.buttons = await measureControls(panel.locator(".setting").first().getByRole("radio"))
   chat.dividers = await measureDividers(panel, {
     "settings-header": ".sheet-head", "setting-1": ".setting + .setting",
   })
@@ -923,6 +957,10 @@ async function measureAppearance(width) {
     const rect = row.getBoundingClientRect()
     return rect.top >= list.top && rect.bottom <= list.bottom
   }), "The saved theme must be visible on open")
+  const swatch = chosen.locator("[aria-hidden]").filter({ hasText: "Aa" }).first()
+  measured.swatchClipped = await swatch.evaluate((node) => getComputedStyle(node).overflow === "hidden")
+  assert(measured.swatchClipped, "Clip the palette preview to its rounded border")
+  measured.buttons = await measureControls(panel.getByRole("radiogroup").first().getByRole("radio"))
   measured.dividers = await measureDividers(panel, {
     "panel-frame": null, "appearance-header": "[data-slot=sheet-header]",
     "appearance-search": "[data-slot=command-input-wrapper]", "appearance-footer": "p:has(kbd)",
@@ -1091,10 +1129,12 @@ async function measureSearch() {
     }
   })
   const initial = await snapshot()
-  initial.dividers = await measureDividers(panel, { "search-scope": ".search-scope", "search-keys": ".search-keys" })
+  initial.controls = await measureControls(panel.locator(".search-place, .search-switch kbd"))
+  initial.dividers = await measureDividers(panel, { "search-head": ".search-head", "search-scope": ".search-scope", "search-keys": ".search-keys" })
   const shadow = await panel.locator(".search-head").evaluate((el) => getComputedStyle(el).boxShadow)
-  assert.match(shadow, /0px -2px 0px 0px inset/)
-  initial.dividers["search-head"] = [0, 0, 2, 0]
+  const focus = /0px -(\d+)px 0px 0px inset$/.exec(shadow)
+  assert(focus, "Search needs a visible focus indicator")
+  initial.focusHeight = Number(focus[1])
   await input.press("Tab")
   await input.fill(cutoff)
   await panel.locator(".search-chips .chip").nth(1).waitFor()
@@ -1414,6 +1454,7 @@ try {
       if (!value.startsWith("oklab(")) throw new Error(`Cannot measure ${selector} ${property} in Oklab: ${value}`)
       return value.slice(6, -1).split(" ").map(Number)
     }
+    const radius = (selector) => Number.parseFloat(getComputedStyle(document.querySelector(selector)).borderTopLeftRadius)
     const results = []
     for (const { id, swatch, variations } of themes) {
       for (const mode of Object.keys(swatch)) {
@@ -1429,6 +1470,8 @@ try {
           results.push({
             id, mode, variation,
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
+            choiceRadius: radius("[cmdk-item][aria-selected=true]"),
+            roomRadius: radius('.room[aria-current="page"]'), toolRadius: radius(".sidebar-foot .add-network"),
             sidebar: lab(".sidebar", "backgroundColor"), active: lab('.room[aria-current="page"]', "backgroundColor"),
             border: lab(".stage-head", "borderBottomColor"),
             chosen: lab("[cmdk-item][aria-selected=true]", "backgroundColor"),

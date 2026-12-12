@@ -235,7 +235,7 @@ function resolve(palette, name) {
   return undefined
 }
 
-export function renderedPalettes(theme, file, css) {
+export function renderedPalettes(theme, file, css, defaultRadius) {
   const sheet = postcss.parse(css, { from: file })
   const base = new Map()
   const dark = new Map()
@@ -254,6 +254,10 @@ export function renderedPalettes(theme, file, css) {
       }
       return [name.slice(2), color]
     })
-    return [mode, Object.fromEntries(colors)]
+    const radius = resolve(values, "--radius") ?? defaultRadius
+    if (!radius || !/^[\d.]+rem$/.test(radius) || !Number.isFinite(Number(radius.slice(0, -3)))) {
+      throw new Error(`${file}: set --radius in rem for ${mode} or extend the native theme compiler`)
+    }
+    return [mode, { ...Object.fromEntries(colors), radius: Number.parseFloat(radius) }]
   }))
 }

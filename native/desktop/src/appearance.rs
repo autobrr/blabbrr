@@ -202,45 +202,24 @@ fn modes(panel: &Appearance, rem: f32) -> El {
     let modes = &panel.modes;
     let mut row = chrome::radios("appearance-modes", layout::GROUP_SCHEME)
         .w_full()
-        .h(2. * rem);
-    for button in &modes.buttons {
+        .h(8. * layout::SPACING * rem);
+    for (i, button) in modes.buttons.iter().enumerate() {
         let (key, icon, value, grow) = match button.id {
             ThemeMode::System => ("system", &chrome::SYSTEM, Value::Null, 1.5),
             ThemeMode::Light => ("light", &chrome::LIGHT, json!(true), 1.),
             ThemeMode::Dark => ("dark", &chrome::DARK, json!(false), 1.),
         };
         let active = modes.selected == button.id;
-        let ink = if modes.locked {
-            dim()
-        } else if active {
-            selection_ink()
-        } else {
-            foreground()
-        };
-        let mut item = chrome::radio(key, &button.label, active)
+        let mut item = chrome::Segment::Scheme(icon)
+            .render(key, &button.label, active, rem, i, modes.buttons.len())
             .disabled(modes.locked)
-            .w(0.)
-            .grow(grow)
-            .h_full()
-            .center()
-            .gap(0.375 * rem)
-            .border(1., edge())
-            .fill(if active { selection() } else { bg() })
-            .child(rune::icon(icon, rem).color(ink))
-            .child(
-                label(&button.label, 0.875 * rem, 500., ink)
-                    .min_w(0.)
-                    .truncate(),
-            );
+            .grow(grow);
         if !modes.locked {
-            item = item
-                .cursor(Cursor::Pointer)
-                .hover(hover())
-                .on_press(move |s: &mut Window| {
-                    s.settings["light"] = value.clone();
-                    s.version += 1;
-                    s.persist();
-                });
+            item = item.on_press(move |s: &mut Window| {
+                s.settings["light"] = value.clone();
+                s.version += 1;
+                s.persist();
+            });
         }
         row = row.child(item);
     }
@@ -302,7 +281,7 @@ fn option(theme: &'static Value, panel: &Appearance, active: bool, rem: f32) -> 
         .h(3.25 * rem)
         .px(0.5 * rem)
         .gap(0.75 * rem)
-        .radius(0.25 * rem)
+        .radius(radius_sm(rem))
         .fill(if active { selection() } else { bg() })
         .on_pointer_move_local(move |s: &mut Window, _, tx| s.form.picker.highlight(Some(id), tx))
         .on_press(move |s: &mut Window, tx: &mut Tx| s.choose_theme(id, tx))
@@ -359,7 +338,9 @@ fn swatch(theme: &Value, scheme: &str, rem: f32) -> El {
     row()
         .key(format!("swatch-{}", string(&theme["id"])))
         .size(3. * rem, 2. * rem)
-        .radius(0.375 * rem)
+        .radius(radius_md(rem))
+        .clip_rounded(radius_md(rem))
+        .padding(1.)
         .border(1., edge())
         .fill(color("background"))
         .child(el().w(0.75 * rem).h_full().fill(color("sidebar")))

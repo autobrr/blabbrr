@@ -17,6 +17,9 @@ struct Palette {
     popover: Color,
     popover_ink: Color,
     quiet: Color,
+    muted: Color,
+    input: Color,
+    radius: f32,
     border: Color,
     side: SidebarColors,
 }
@@ -81,6 +84,21 @@ pub fn hover() -> Color {
 }
 pub fn edge() -> Color {
     THEME.get().border
+}
+pub fn muted() -> Color {
+    THEME.get().muted
+}
+pub fn radius_lg(rem: f32) -> f32 {
+    THEME.get().radius * rem
+}
+pub fn radius_md(rem: f32) -> f32 {
+    (radius_lg(rem) - layout::RADIUSMDINSET).max(0.)
+}
+pub fn radius_sm(rem: f32) -> f32 {
+    (radius_lg(rem) - layout::RADIUSSMINSET).max(0.)
+}
+pub fn input_edge() -> Color {
+    THEME.get().input
 }
 pub fn dim() -> Color {
     THEME.get().quiet
@@ -176,6 +194,9 @@ pub fn use_theme(settings: &Value, dark: bool, appearance: Option<&blabbrr_core:
         selection_ink: color("accent-foreground"),
         border: color("border"),
         quiet: readable("muted-foreground", 0.55, 0.68),
+        muted: color("muted"),
+        input: color("input"),
+        radius: colors["radius"].as_f64().expect("compiled theme radius") as f32,
         card: color("card"),
         popover: color("popover"),
         popover_ink: color("popover-foreground"),

@@ -508,12 +508,18 @@ pub fn key_hints(key: &str, hints: &[(&[&str], &str)], rem: f32, height: f32) ->
 }
 
 pub fn keycap(name: &str, rem: f32) -> El {
+    let unit = layout::SPACING * rem;
     row()
         .center()
-        .min_w(1.25 * rem)
-        .h(1.25 * rem)
-        .px(0.25 * rem)
-        .radius(4.)
+        .min_w(5. * unit)
+        .h(5. * unit)
+        .px(unit + 1.)
+        .radius(radius_sm(rem))
+        .fill(muted())
         .border(1., edge())
-        .child(label(name, 0.75 * rem, 500., dim()))
+        .child(
+            text(name.to_owned())
+                .font(TextStyle::new(layout::TEXTXS * rem, layout::MEDIUM).lh(4. * unit))
+                .color(dim()),
+        )
 }

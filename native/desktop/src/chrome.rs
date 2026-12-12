@@ -64,7 +64,7 @@ fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: Option<c
         .py(layout::TOOLPAD * rem)
         .px(0.5 * rem)
         .gap(0.6 * rem)
-        .radius(8.)
+        .radius(radius_lg(rem))
         .hover(hover())
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 15.).color(ink))
@@ -112,6 +112,83 @@ pub fn radio(key: &str, name: &str, active: bool) -> El {
         .checked(active)
         .focusable(true)
         .focus_selected(active)
+}
+
+pub enum Segment {
+    Search(&'static Icon),
+    Scheme(&'static Icon),
+    Preference,
+}
+
+impl Segment {
+    pub fn render(
+        self,
+        key: &str,
+        name: &str,
+        active: bool,
+        rem: f32,
+        i: usize,
+        count: usize,
+    ) -> El {
+        let unit = layout::SPACING * rem;
+        let radius = radius_md(rem);
+        let left = if i == 0 { radius } else { 0. };
+        let right = if i + 1 == count { radius } else { 0. };
+        let search = matches!(self, Self::Search(_));
+        let ink = if active {
+            selection_ink()
+        } else if search {
+            mix(bg(), foreground(), layout::MSGDIM)
+        } else {
+            foreground()
+        };
+        let hover_ink = if active || !search {
+            selection_ink()
+        } else {
+            dim()
+        };
+        let mut item = radio(key, name, active)
+            .corners([left, right, right, left])
+            .min_w(0.)
+            .h_full()
+            .center()
+            .hover_group_pointer()
+            .cursor(Cursor::Pointer)
+            .fill(if active {
+                selection()
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if active || !search {
+                selection()
+            } else {
+                muted()
+            });
+        if !search {
+            let start = if i == 0 { 1. } else { 0. };
+            item = item
+                .border_sides([1., 1., 1., start], input_edge())
+                .w(0.)
+                .grow(1.);
+        }
+        match self {
+            Self::Search(glyph) | Self::Scheme(glyph) => {
+                item = item
+                    .px(3. * unit)
+                    .gap(if search { 2. * unit } else { 1.5 * unit })
+                    .child(icon(glyph, 4. * unit).color(ink).group_color(hover_ink));
+            }
+            Self::Preference => item = item.px(1.5 * unit),
+        }
+        item.child(
+            text(name.to_owned())
+                .font(TextStyle::new(layout::TEXTSM * rem, layout::MEDIUM).lh(5. * unit))
+                .color(ink)
+                .group_color(hover_ink)
+                .min_w(0.)
+                .truncate(),
+        )
+    }
 }
 
 pub fn sidebar(s: &Window) -> El {
@@ -180,7 +257,8 @@ pub fn sidebar(s: &Window) -> El {
                         .py(layout::TOOLPAD * rem + 1.)
                         .w(0.)
                         .grow(1.)
-                        .border(1., sidebar_colors().border)
+                        .border(1., edge())
+                        .border_dash(3., 3.)
                         .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
                 )
                 .child(

@@ -128,6 +128,8 @@
     --hover: color-mix(in oklab, var(--foreground) 6%, transparent);
     --press: color-mix(in oklab, var(--foreground) 11%, transparent);
     --primary-wash: color-mix(in oklab, var(--primary) 13%, transparent);
+    --settings-current: color-mix(in oklab, var(--accent-ink) 12%, transparent);
+    --settings-current-hover: color-mix(in oklab, var(--accent-ink) 16%, transparent);
     --accent-ink: var(--primary);
     --quiet-ink: var(--muted-foreground);
     --danger-ink: var(--destructive);
@@ -2002,34 +2004,12 @@
   }
 
   .search-places {
-    gap: 0.25rem;
     min-inline-size: 0;
   }
 
   .search-place {
-    gap: 0.4rem;
-    block-size: 1.875rem;
     max-inline-size: 12rem;
-    padding-inline: 0.7rem;
-    border-radius: 999px;
     color: var(--dim);
-    font-size: 0.8125rem;
-    font-weight: 600;
-  }
-
-  .search-place:hover {
-    background: var(--hover);
-    color: var(--foreground);
-  }
-
-  .search-place[data-state="on"] {
-    background: var(--primary-wash);
-    color: var(--accent-ink);
-  }
-
-  .search-place svg {
-    inline-size: 0.875rem;
-    block-size: 0.875rem;
   }
 
   .search-count {
@@ -2976,7 +2956,7 @@
   }
 
   .settings-nav button[aria-current] {
-    background: color-mix(in oklab, var(--accent-ink) 12%, transparent);
+    background: var(--settings-current);
   }
 
   .settings-nav button[aria-current] > svg:first-child {
@@ -2989,7 +2969,7 @@
     }
 
     .settings-nav button[aria-current]:hover {
-      background: color-mix(in oklab, var(--accent-ink) 16%, transparent);
+      background: var(--settings-current-hover);
     }
   }
 
