@@ -1,24 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
-import { fileURLToPath } from "node:url"
-import { build } from "vite"
+import { bundleRune } from "./rune-bundle.mjs"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, Users, X } from "lucide-react"
 
-const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
-const [bundle] = await build({
-  configFile: false,
-  logLevel: "error",
-  resolve: { alias: { "@": resolve("src") } },
-  build: {
-    rolldownOptions: { transform: { inject: { commandScore: [scorer, "commandScore"] } } },
-    lib: { entry: resolve("src/native/rune.ts"), name: "Blabbrr", formats: ["iife"] },
-    target: "esnext",
-    write: false,
-  },
-})
+const bundle = await bundleRune()
 await writeFile(process.argv[2], bundle.output[0].code)
 
 const { dateFormats } = await import("../src/core/presentation/day.ts")
@@ -70,7 +58,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
   '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
 const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
-const { panels, layout, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
+const { panels, layout, groupLabels, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
 if (!timeline) throw new Error("Set the timeline container breakpoint in web/src/app/styles.css in rem")
@@ -99,6 +87,7 @@ const constants = Object.entries({ ...layout, ...messageStyles, gateWidth: Numbe
   .map(([name, rem]) => "pub const " + name.toUpperCase() + ":f32=" + rem + "f32;")
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
+  ...Object.entries(groupLabels).map(([key, text]) => "pub const GROUP_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",
   "pub const JUMP_PLACEHOLDER:&str=" + JSON.stringify(jumpPlaceholder) + ";",

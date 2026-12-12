@@ -1,0 +1,33 @@
+import { relative, resolve, sep } from "node:path"
+import { build } from "vite"
+import { bundleRune } from "../rune-bundle.mjs"
+
+const root = resolve("src/core/presentation")
+function presentation(bundle) {
+  const symbols = new Set()
+  for (const chunk of bundle.output) {
+    if (chunk.type !== "chunk") continue
+    for (const [id, module] of Object.entries(chunk.modules)) {
+      if (!id.startsWith(root + sep) || !module.renderedLength) continue
+      const path = relative(process.cwd(), id)
+      symbols.add(path)
+      for (const name of module.renderedExports) symbols.add(path + "#" + name)
+    }
+  }
+  if (symbols.size === 0) throw new Error("No presentation code in the build. Check the client entry point and Vite module paths.")
+  return symbols
+}
+
+const options = { configFile: false, logLevel: "error", resolve: { alias: { "@": resolve("src") } } }
+const web = presentation(await build({
+  ...options,
+  build: { write: false, rolldownOptions: { input: "src/app/main.tsx", external: ["virtual:pwa-register"] } },
+}))
+const rune = presentation(await bundleRune())
+const bindings = presentation(await build({ ...options, build: { write: false, ssr: "scripts/rune.mjs" } }))
+
+const problems = [
+  ...Array.from(web.difference(rune).difference(bindings), (name) => name + " needs a consumer in src/native or the Rust bindings"),
+  ...Array.from(rune.difference(web), (name) => name + " needs a consumer in the web client"),
+]
+if (problems.length) throw new Error("Connect shared presentation code to both clients. Keep platform details in the renderer.\n" + problems.join("\n"))

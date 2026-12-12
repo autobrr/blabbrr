@@ -724,10 +724,11 @@ async function measureSettings(width) {
         box("network-button-" + i + "-" + j, button)
         return button.textContent.trim()
       })
-      return { name: card.querySelector("h3").textContent, status: card.querySelector("p").textContent, actions }
+      return { label: card.getAttribute("aria-label"), name: card.querySelector("h3").textContent, status: card.querySelector("p").textContent, actions }
     })
     if (networks.length) box("network-button-add", node.querySelector(".network-settings > button"))
-    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks, profile, alerts }
+    const networkList = node.querySelector(".network-settings ul")?.getAttribute("aria-label") ?? null
+    return { boxes, title: node.querySelector(".sheet-title").textContent, nav, controls, networks, networkList, profile, alerts }
   })
   const initial = await read()
   const back = panel.getByRole("button", { name: "Back to Settings" })
@@ -866,6 +867,8 @@ async function measureAppearance(width) {
     }
     return {
       boxes, placeholder: node.querySelector("input").placeholder,
+      modes: node.querySelector('[role="radiogroup"]').getAttribute("aria-label"),
+      selected: node.querySelector('[role="radiogroup"] [role="radio"][aria-checked="true"]').textContent,
       title: node.querySelector("h2").textContent, intro: node.querySelector("p").textContent,
       keys: Array.from(node.querySelectorAll("kbd"), (el) => el.textContent),
       ids: Array.from(node.querySelectorAll("[cmdk-item]"), (el) => el.dataset.value),
@@ -888,7 +891,10 @@ async function measureAppearance(width) {
   const row = panel.locator('[cmdk-item][data-value="catppuccin"]')
   measured.swatch = await row.locator(":scope > span").first().boundingBox()
   measured.row = await row.boundingBox()
-  measured.accents = await panel.locator('[aria-label^="Accent colour"] button').evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))
+  const accents = panel.getByRole("radiogroup", { name: /^Accent colour/ })
+  measured.accentGroup = await accents.getAttribute("aria-label")
+  measured.accents = await accents.getByRole("radio").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))
+  measured.activeAccent = await accents.getByRole("radio", { checked: true }).getAttribute("aria-label")
   await close()
   await preview(before)
   return measured
@@ -946,6 +952,61 @@ async function measureJump(panel) {
   return { initial, room, filtered, single }
 }
 
+async function measureNetworkGroups() {
+  const sidebar = page.locator("nav.sidebar")
+  const option = async (name) => {
+    await page.keyboard.press("Control+,")
+    const panel = page.locator('[data-panel="settings"]')
+    await panel.locator('.settings-nav button[data-section="interface"]').click()
+    const [saved] = await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith("/api/preferences") && res.request().method() === "PATCH"),
+      panel.getByRole("radio", { name }).click(),
+    ])
+    assert(saved.ok())
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "hidden" })
+  }
+  const fold = sidebar.locator(".network-fold")
+  const name = sidebar.locator(".network-head")
+  const toggle = async (button) => {
+    const read = async () => (await button.getAttribute("aria-expanded")) === "true"
+    const open = await read()
+    await button.click()
+    const closed = await read()
+    await sidebar.locator('.room[aria-current="page"]').waitFor()
+    await button.click()
+    const states = [open, closed, await read()]
+    assert.deepEqual(states, [true, false, true])
+    return states
+  }
+  const separate = await toggle(fold)
+  await option("Collapses its channels")
+  await fold.waitFor({ state: "detached" })
+  const combined = await toggle(name)
+  await option("Opens server messages")
+  await fold.waitFor()
+  const networkMenu = sidebar.getByRole("button", { name: "Simnet options" })
+  await networkMenu.click()
+  await page.getByRole("menuitem", { name: "Mute Simnet" }).click()
+  const muted = sidebar.locator("section.muted-group")
+  const head = muted.locator(".muted-head")
+  await head.waitFor()
+  const readMuted = () => head.evaluate((node) => ({
+    expanded: node.getAttribute("aria-expanded") === "true",
+    label: Array.from(node.querySelectorAll("span"), (span) => span.textContent).join(" "),
+  }))
+  const states = [await readMuted()]
+  await head.click()
+  states.push(await readMuted())
+  await head.click()
+  states.push(await readMuted())
+  const group = await muted.getAttribute("aria-label")
+  await networkMenu.click()
+  await page.getByRole("menuitem", { name: "Unmute Simnet" }).click()
+  await muted.waitFor({ state: "detached" })
+  return { label: await sidebar.getAttribute("aria-label"), separate, combined, group, states }
+}
+
 async function measureSearch() {
   const cutoff = "after:2001-01-02 before:" + new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
   await page.keyboard.press("Control+f")
@@ -962,6 +1023,8 @@ async function measureSearch() {
     return {
       boxes,
       placeholder: node.querySelector("input").placeholder,
+      scope: node.querySelector('.search-places[role="radiogroup"]').getAttribute("aria-label"),
+      selected: node.querySelector('.search-place[role="radio"][aria-checked="true"] .truncate').textContent,
       tabs: Array.from(node.querySelectorAll(".search-place .truncate"), (el) => el.textContent),
       tips: Array.from(node.querySelectorAll(".search-filter code"), (el) => el.textContent),
       keys: Array.from(node.querySelectorAll(".search-keys kbd"), (el) => el.textContent),
@@ -1053,6 +1116,8 @@ try {
   await entries.filter({ hasText: "Collapse channels" }).click()
   await page.locator(".sidebar .network-row").first().click({ button: "right" })
   await entries.filter({ hasText: "Expand channels" }).click()
+  await entries.first().waitFor({ state: "detached" })
+  networks.groups = await measureNetworkGroups()
   const search = await measureSearch()
   const settingsViews = []
   for (const width of [1280, 640, 639, 390]) settingsViews.push(await measureSettings(width))

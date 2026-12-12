@@ -136,31 +136,40 @@ impl Window {
         }
         if !sidebar.quiet.is_empty() {
             let open = self.settings["showMuted"] == true;
-            list = list.child(
-                group()
-                    .key("muted-networks")
-                    .role("button")
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .h(layout::SIDEROW * rem)
-                    .gap(0.5 * rem)
-                    .hover(hover())
-                    .radius(7.)
-                    .child(
-                        rune::icon(if open { &chrome::DOWN } else { &chrome::RIGHT }, rem)
-                            .color(sidebar_colors().quiet),
-                    )
-                    .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet))
-                    .child(label("Muted", 0.875 * rem, 700., sidebar_colors().quiet))
-                    .child(hint(sidebar.quiet.len().to_string()))
-                    .on_press(|s: &mut Window| {
-                        s.settings["showMuted"] = json!(s.settings["showMuted"] != true);
-                        s.persist()
-                    }),
-            );
+            let mut muted = col()
+                .key("muted-group")
+                .role("region")
+                .label(layout::GROUP_MUTED)
+                .w_full()
+                .gap(0.375 * rem)
+                .child(
+                    group()
+                        .key("muted-networks")
+                        .label(format!("Muted {}", sidebar.quiet.len()))
+                        .expanded(open)
+                        .role("button")
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .h(layout::SIDEROW * rem)
+                        .gap(0.5 * rem)
+                        .hover(hover())
+                        .radius(7.)
+                        .child(
+                            rune::icon(if open { &chrome::DOWN } else { &chrome::RIGHT }, rem)
+                                .color(sidebar_colors().quiet),
+                        )
+                        .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet))
+                        .child(label("Muted", 0.875 * rem, 700., sidebar_colors().quiet))
+                        .child(hint(sidebar.quiet.len().to_string()))
+                        .on_press(|s: &mut Window| {
+                            s.settings["showMuted"] = json!(s.settings["showMuted"] != true);
+                            s.persist()
+                        }),
+                );
             if open || sidebar.quiet.iter().any(|section| section.holds_active) {
-                list = list.child(self.sortable_networks(true, &sidebar.quiet, &kit));
+                muted = muted.child(self.sortable_networks(true, &sidebar.quiet, &kit));
             }
+            list = list.child(muted);
         }
         let active = if self.quiet_sort.is_held() {
             QUIET
@@ -177,7 +186,7 @@ impl Window {
         let folding = self.chat.preferences["networkClick"] == "fold";
         let server = section.server;
         let selected = server.is_some() && server == self.chat.active;
-        let header = group()
+        let mut header = group()
             .key(format!("network-row-{id}"))
             .on_secondary_press(move |s: &mut Window, point, _| {
                 s.overlay = Some(Overlay::Network {
@@ -187,31 +196,16 @@ impl Window {
             })
             .h(layout::SIDEROW * rem)
             .hover_group()
-            .gap(0.125 * rem)
-            .child(
-                row()
-                    .size(1.5 * rem, layout::SIDEROW * rem)
-                    .center()
-                    .key(format!("fold-{id}"))
-                    .role("button")
-                    .label(format!("{} channels", n.name))
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .radius(7.)
-                    .hover(hover())
-                    .child(
-                        rune::icon(
-                            if folded {
-                                &chrome::RIGHT
-                            } else {
-                                &chrome::DOWN
-                            },
-                            rem,
-                        )
-                        .color(sidebar_colors().quiet),
-                    )
-                    .on_press(move |s: &mut Window| s.fold_network(id)),
-            );
+            .gap(0.125 * rem);
+        let arrow = rune::icon(
+            if folded {
+                &chrome::RIGHT
+            } else {
+                &chrome::DOWN
+            },
+            rem,
+        )
+        .color(sidebar_colors().quiet);
         let mut name = row()
             .grow(1.)
             .min_w(0.)
@@ -233,8 +227,29 @@ impl Window {
                     s.open(room, tx)
                 }
             });
-        if selected && !folding {
-            name = name.fill(sidebar_colors().active);
+        if folding {
+            name = name.expanded(!folded).child(arrow);
+        } else {
+            header = header.child(
+                row()
+                    .size(1.5 * rem, layout::SIDEROW * rem)
+                    .center()
+                    .key(format!("fold-{id}"))
+                    .role("button")
+                    .label(format!("{} channels", n.name))
+                    .expanded(!folded)
+                    .help(if folded { "Expand" } else { "Collapse" })
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .radius(7.)
+                    .hover(hover())
+                    .child(arrow)
+                    .on_press(move |s: &mut Window| s.fold_network(id)),
+            );
+            name = name.disabled(server.is_none());
+            if selected {
+                name = name.fill(sidebar_colors().active);
+            }
         }
         if !n.detail.is_empty() {
             name = name.help(n.detail.clone());

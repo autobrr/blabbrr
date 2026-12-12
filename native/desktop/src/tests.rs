@@ -239,6 +239,37 @@ fn settled(rt: &mut Runtime<Window>) {
     assert!(rt.state.form.error.is_empty(), "{}", rt.state.form.error);
 }
 
+fn named_control<'a>(
+    elements: &'a [rune::ElementInfo],
+    key: &str,
+    role: &str,
+    expected: &Value,
+) -> &'a rune::ElementInfo {
+    let element = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"));
+    assert_eq!(element.role, role, "role of {key}");
+    assert_eq!(
+        element.label.as_deref(),
+        Some(expected.as_str().unwrap()),
+        "label of {key}"
+    );
+    element
+}
+
+fn compare_radios(elements: &[rune::ElementInfo], key: &str, label: &Value, selected: &Value) {
+    let group = named_control(elements, key, "radiogroup", label);
+    let active: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            !e.exiting && e.path.starts_with(&group.path) && e.role == "radio" && e.item_selected
+        })
+        .map(|e| e.label.as_deref().unwrap())
+        .collect();
+    assert_eq!(json!(active), json!([selected]), "selection in {key}");
+}
+
 fn compare_boxes(rt: &Runtime<Window>, elements: &[rune::ElementInfo], boxes: &Value, width: f32) {
     let active = rt.state.chat.active.map(|id| format!("room-{id}"));
     for (key, expected) in boxes.as_object().unwrap() {
@@ -760,7 +791,20 @@ fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         })
         .collect();
     assert_eq!(cards.len(), items(&web["networks"]).len());
+    if !cards.is_empty() {
+        let list = named_control(&elements, "network-list", "list", &web["networkList"]);
+        let count = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&list.path) && e.role == "listitem")
+            .count();
+        assert_eq!(count, cards.len());
+    }
     for (i, (card, expected)) in cards.iter().zip(items(&web["networks"])).enumerate() {
+        assert_eq!(card.role, "article");
+        assert_eq!(
+            card.label.as_deref(),
+            Some(expected["label"].as_str().unwrap())
+        );
         let network = &rt.state.chat.networks[i];
         let id = network.id;
         assert_eq!(
@@ -1718,6 +1762,12 @@ fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
                 web[name].as_str()
             );
         }
+        compare_radios(
+            &elements,
+            "appearance-modes",
+            &web["modes"],
+            &web["selected"],
+        );
         assert_eq!(ids(rt, "theme-"), web["ids"]);
         let selected = find(&format!("theme-{}", string(&web["chosen"])));
         assert!(selected.item_selected);
@@ -1769,6 +1819,12 @@ fn inspect_appearance(rt: &mut Runtime<Window>, measured: &Value) {
         );
         query(rt, "catppuccin");
         rt.frame(0.125);
+        compare_radios(
+            &rt.elements(),
+            "appearance-accents",
+            &web["accentGroup"],
+            &web["activeAccent"],
+        );
         assert_eq!(ids(rt, "variation-"), web["accents"]);
         assert_ne!(border(rt), kept, "the chat should use the preview colours");
         for (key, name) in [("theme-catppuccin", "row"), ("swatch-catppuccin", "swatch")] {
@@ -1940,6 +1996,7 @@ fn compare_search(rt: &Runtime<Window>, web: &Value) {
     let field = find("filter").unwrap();
     assert_eq!(field.description.as_deref(), web["placeholder"].as_str());
     assert!(field.focused);
+    compare_radios(&elements, "search-places", &web["scope"], &web["selected"]);
     let tabs = ["scope", "everywhere", "mention-scope"]
         .map(|key| find(key).unwrap().label.as_deref().unwrap());
     assert_eq!(json!(tabs), web["tabs"]);
@@ -2666,6 +2723,63 @@ fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
     inspect_transcript(rt, &web["transcript"]);
 }
 
+fn inspect_network_groups(rt: &mut Runtime<Window>, web: &Value) {
+    let id = rt.state.chat.network().unwrap().id;
+    let active = format!("room-{}", rt.state.chat.active.unwrap());
+    let name = format!("network-{id}");
+    let fold = format!("fold-{id}");
+    named_control(&rt.elements(), "sidebar", "navigation", &web["label"]);
+    let option = |rt: &mut Runtime<Window>, mode: &str| {
+        click(rt, "settings");
+        click(rt, "section-Interface");
+        click(rt, &format!("networkClick-{mode}"));
+        settled(rt);
+        wait_for(rt, |s| s.chat.preferences["networkClick"] == mode);
+        click(rt, "close");
+    };
+    for (key, expected) in [(&fold, &web["separate"]), (&name, &web["combined"])] {
+        if key == &name {
+            option(rt, "fold");
+            assert!(rt.find(&fold).is_none());
+            assert!(rt.find(&format!("server-{id}")).is_some());
+        }
+        assert_eq!(items(expected).len(), 3);
+        for (i, state) in items(expected).iter().enumerate() {
+            if i > 0 {
+                click(rt, key);
+            }
+            let elements = rt.elements();
+            let button = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(key))
+                .unwrap();
+            assert_eq!(button.expanded, state.as_bool(), "expanded state of {key}");
+            assert!(rt.find(&active).is_some());
+        }
+    }
+    option(rt, "messages");
+    assert!(rt.find(&fold).is_some());
+}
+
+fn inspect_muted(rt: &mut Runtime<Window>, web: &Value) {
+    let states = items(&web["states"]);
+    assert_eq!(states.len(), 3);
+    for (i, state) in states.iter().enumerate() {
+        if i > 0 {
+            click(rt, "muted-networks");
+        }
+        let elements = rt.elements();
+        let region = named_control(&elements, "muted-group", "region", &web["group"]);
+        let button = named_control(&elements, "muted-networks", "button", &state["label"]);
+        assert!(button.path.starts_with(&region.path));
+        assert_eq!(button.expanded, state["expanded"].as_bool());
+        let active = format!("room-{}", rt.state.chat.active.unwrap());
+        assert!(elements.iter().any(|e| !e.exiting
+            && e.key.as_ref() == Some(&active)
+            && e.path.starts_with(&region.path)));
+    }
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -2680,6 +2794,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     inspect_pending(rt, &web["pending"]);
     inspect_suggestions(rt, &web["suggestions"]);
     inspect_message_actions(rt, &web["messageActions"]);
+    inspect_network_groups(rt, &web["networks"]["groups"]);
     inspect_settings(rt, &web["settingsViews"]);
     inspect_appearance(rt, &web["appearance"]);
     inspect_search(rt, &web["search"]);
@@ -2903,6 +3018,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, "network-action-Mute");
     settled(rt);
     wait_for(rt, |s| s.chat.network().unwrap().muted);
+    inspect_muted(rt, &web["networks"]["groups"]);
     room_menu(rt, room);
     assert!(
         rt.elements()

@@ -50,6 +50,7 @@ export const appearanceKeys = [
 export function themeModes(theme: Theme, mode: Mode, system: Scheme) {
   const single = theme.scheme === "both" ? null : theme.scheme
   return {
+    accents: `Accent colour of ${theme.name}`,
     locked: single !== null,
     selected: single ?? mode,
     restriction: single === null ? null : single === "dark" ? "Dark only" : "Light only",

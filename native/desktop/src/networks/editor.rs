@@ -28,15 +28,18 @@ impl Form {
 
 impl Window {
     pub fn load_network(&mut self, settings: Value, _: &mut Tx) {
-        for key in ["address", "account", "nick", "website"] {
-            self.form.set(key, string(&settings[key]));
-        }
-        if settings["tls"] == true {
-            self.form.set("tls", "yes")
-        }
-        for (i, command) in items(&settings["inviteCommands"]).iter().enumerate() {
-            self.form.invite_keys.push(i);
-            self.form.set(&format!("invite-{i}"), string(command));
+        let Some(draft) = self.chat.initial_network(&settings) else {
+            self.form.error = "Network unavailable".into();
+            return;
+        };
+        self.form.set("address", draft.address);
+        self.form.set("account", draft.account);
+        self.form.set("nick", draft.nick);
+        self.form.set("website", draft.website);
+        self.form.set("tls", if draft.tls { "yes" } else { "" });
+        for NetworkInvite { key, value } in draft.invites {
+            self.form.invite_keys.push(key);
+            self.form.set(&format!("invite-{key}"), value);
         }
         self.form.data = settings;
     }

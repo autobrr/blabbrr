@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react"
 
-import { networkControls } from "@/core/presentation"
+import { groupLabels, networkControls } from "@/core/presentation"
 import type { NetworkId, NetworkStatus } from "@/protocol"
 
 import { networkIcons, useSessionState } from "../kit"
@@ -20,7 +20,7 @@ export function NetworkSettings({ onAdd, onEdit, onRemove }: Props) {
       {networks.length === 0 ? (
         <p className="settings-hint">No networks yet. Add one and blabbrr connects, signs in and joins its channels.</p>
       ) : (
-        <ul aria-label="Your networks">
+        <ul aria-label={groupLabels.networks}>
           {networks.map((network) => (
             <li key={network.id}>
               <NetworkRow network={network} onEdit={() => onEdit(network.id)} onRemove={() => onRemove(network.id)} />

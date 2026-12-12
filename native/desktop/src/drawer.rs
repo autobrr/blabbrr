@@ -26,7 +26,7 @@ pub enum Screen {
 impl Screen {
     fn title(self) -> &'static str {
         match self {
-            Self::Channels => "Networks and channels",
+            Self::Channels => layout::GROUP_SIDEBAR,
             Self::Jump => layout::JUMP_TITLE,
             Self::Search => "Search history",
             Self::Settings => "Settings",

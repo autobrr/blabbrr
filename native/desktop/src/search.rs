@@ -255,7 +255,10 @@ impl Window {
 
     fn search_scope(&self, panel: &SearchPanel, width: f32) -> El {
         let rem = self.rem();
-        let mut tabs = row().center_y().gap(0.25 * rem).min_w(0.);
+        let mut tabs = chrome::radios("search-places", layout::GROUP_SCOPE)
+            .center_y()
+            .gap(0.25 * rem)
+            .min_w(0.);
         for tab in &panel.tabs {
             let place = tab.place.clone();
             let current = panel.place == place;
@@ -271,12 +274,7 @@ impl Window {
                 SearchIcon::Globe => &chrome::GLOBE,
             };
             let color = if current { blue() } else { dim() };
-            let mut button = row()
-                .key(key)
-                .role("button")
-                .label(&tab.label)
-                .focusable(true)
-                .checked(current)
+            let mut button = chrome::radio(key, &tab.label, current)
                 .cursor(Cursor::Pointer)
                 .h(2.25 * rem)
                 .max_w(12. * rem)

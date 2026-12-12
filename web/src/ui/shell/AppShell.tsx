@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { columns, draftReply, layout, mentionCount, networkLocation, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { draftReply, layout, mentionCount, networkLocation, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -21,6 +21,7 @@ import { Sidebar } from "../sidebar"
 import { ThemePicker } from "../theme"
 import { TimelineView } from "../timeline"
 import { TopicLine } from "../topic"
+import { columns } from "./columns"
 import { useDocked } from "./panels"
 
 type Panel =

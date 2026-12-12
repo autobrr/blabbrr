@@ -217,9 +217,18 @@ impl Window {
                 if self.chat.networks.is_empty() {
                     body = body.child(body_text("No networks yet. Add one and blabbrr connects, signs in and joins its channels.", 0.875 * rem, 400., dim()).w_full().wrap());
                 } else {
-                    let mut cards = stack().gap(0.5 * rem);
+                    let mut cards = stack()
+                        .key("network-list")
+                        .role("list")
+                        .label(layout::GROUP_NETWORKS)
+                        .gap(0.5 * rem);
                     for network in &self.chat.networks {
-                        cards = cards.child(self.network_card(network));
+                        cards = cards.child(
+                            col()
+                                .role("listitem")
+                                .w_full()
+                                .child(self.network_card(network)),
+                        );
                     }
                     body = body.child(cards);
                 }
@@ -279,6 +288,7 @@ impl Window {
             .child(
                 body_text(&network.name, rem, 700., foreground())
                     .key(format!("network-name-{id}"))
+                    .role("heading")
                     .w_full()
                     .wrap(),
             )
@@ -309,6 +319,8 @@ impl Window {
         }
         stack()
             .key(format!("network-card-{id}"))
+            .role("article")
+            .label(&network.name)
             .border(1., edge())
             .radius(0.375 * rem)
             .py(0.75 * rem + 1.)
@@ -459,12 +471,7 @@ fn setting_group(i: usize, name: &str, rem: f32) -> El {
 }
 
 fn options(i: usize, name: &str, rem: f32) -> El {
-    row()
-        .key(format!("setting-options-{i}"))
-        .role("radiogroup")
-        .label(name)
-        .focus_group()
-        .no_focus_follows()
+    chrome::radios(&format!("setting-options-{i}"), name)
         .w_full()
         .h(2.25 * rem)
 }
@@ -477,14 +484,8 @@ fn choice(key: &str, name: &str, active: bool, rem: f32, i: usize, count: usize)
     } else {
         foreground()
     };
-    row()
-        .key(key.to_owned())
-        .role("radio")
+    chrome::radio(key, name, active)
         .corners([left, right, right, left])
-        .checked(active)
-        .label(name)
-        .focusable(true)
-        .focus_selected(active)
         .w(0.)
         .min_w(0.)
         .grow(1.)

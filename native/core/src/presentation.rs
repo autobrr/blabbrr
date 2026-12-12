@@ -212,6 +212,7 @@ pub struct ModeButton {
 
 #[derive(Deserialize)]
 pub struct ThemeModes {
+    pub accents: String,
     pub selected: ThemeMode,
     pub locked: bool,
     pub restriction: Option<String>,
@@ -1031,13 +1032,13 @@ impl Chat {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Deserialize)]
 pub struct NetworkInvite {
     pub key: usize,
     pub value: String,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkDraft {
     pub address: String,
@@ -1110,6 +1111,10 @@ pub enum NetworkField {
 }
 
 impl Chat {
+    pub fn initial_network(&self, settings: &Value) -> Option<NetworkDraft> {
+        self.query(json!({"kind":"initialNetwork", "settings":settings}))
+    }
+
     pub fn network_editor(
         &self,
         name: &str,

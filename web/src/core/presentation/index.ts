@@ -25,7 +25,7 @@ export { hiddenSite, previewMenuLabel, previewOptions, type PreviewCommand, prev
 export { behind, waiting, initialOf, mentionCount, roomBadge, roomMenu, type RoomCommand, networkLocation, sidebarFor, networkMenu, networkControls, type NetworkCommand, type NetworkSection } from "./sidebar"
 export { placed, networkOrder } from "./groups"
 export { moved, stepped } from "./order"
-export { panels, layout, messageLabels, columns, sections, textSizes, textLabels, type TextSize } from "./layout"
+export { panels, layout, groupLabels, messageLabels, sections, textSizes, textLabels, type TextSize } from "./layout"
 export { controlsFor } from "./controls"
 export { searchTips, searchKeys, searchPanel, searchPlan, type SearchScope, type SearchStatus } from "./search"
 export { highlight } from "./highlight"

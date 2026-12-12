@@ -1,5 +1,5 @@
 import type { NetworkStatus } from "@/protocol"
-import { moved } from "./order"
+import { stepped } from "./order"
 
 export type Grouped = { readonly following: readonly NetworkStatus[]; readonly quiet: readonly NetworkStatus[] }
 
@@ -19,8 +19,6 @@ export function placed<Id>(all: readonly Id[], order: readonly Id[]): Id[] {
 export function networkOrder(networks: readonly NetworkStatus[], gather: boolean, id: number, over: number): number[] | null {
   const { following, quiet } = groupNetworks(networks, gather)
   const group = (following.some((entry) => entry.id === id) ? following : quiet).map((entry) => entry.id)
-  const from = group.indexOf(id)
-  const to = group.indexOf(over)
-  if (from === -1 || to === -1 || from === to) return null
-  return placed(networks.map((entry) => entry.id), moved(group, from, to))
+  const order = stepped(group, id, group.indexOf(over) - group.indexOf(id))
+  return order && placed(networks.map((entry) => entry.id), order)
 }

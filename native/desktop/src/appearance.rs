@@ -214,7 +214,9 @@ fn rule() -> El {
 
 fn modes(panel: &Appearance, rem: f32) -> El {
     let modes = &panel.modes;
-    let mut row = row().key("appearance-modes").w_full().h(2. * rem);
+    let mut row = chrome::radios("appearance-modes", layout::GROUP_SCHEME)
+        .w_full()
+        .h(2. * rem);
     for button in &modes.buttons {
         let (key, icon, value, grow) = match button.id {
             ThemeMode::System => ("system", &chrome::SYSTEM, Value::Null, 1.5),
@@ -229,12 +231,8 @@ fn modes(panel: &Appearance, rem: f32) -> El {
         } else {
             foreground()
         };
-        let mut item = rune::row()
-            .key(key)
-            .role("button")
-            .label(&button.label)
+        let mut item = chrome::radio(key, &button.label, active)
             .disabled(modes.locked)
-            .focus_selected(active)
             .w(0.)
             .grow(grow)
             .h_full()
@@ -275,15 +273,14 @@ fn details(panel: &Appearance, rem: f32) -> El {
     if variations.is_empty() {
         details = details.child(label(layout::THEME_SINGLEACCENT, 0.75 * rem, 400., dim()));
     }
+    let mut accents = chrome::radios("appearance-accents", &panel.modes.accents).gap(0.5 * rem);
     for v in variations {
         let variation = string(&v["id"]);
         let active = panel.variation.as_deref() == Some(variation);
         let color = parse(string(&v[&panel.scheme])).expect("accent colour");
-        details = details.child(
-            el().key(format!("variation-{variation}"))
-                .role("button")
-                .label(variation)
-                .focus_selected(active)
+        accents = accents.child(
+            chrome::radio(&format!("variation-{variation}"), variation, active)
+                .help(variation)
                 .cursor(Cursor::Pointer)
                 .size(1.75 * rem, 1.75 * rem)
                 .radius(rem)
@@ -296,6 +293,9 @@ fn details(panel: &Appearance, rem: f32) -> El {
                     s.persist();
                 }),
         );
+    }
+    if !variations.is_empty() {
+        details = details.child(accents);
     }
     if let Some(text) = &panel.modes.restriction {
         details = details

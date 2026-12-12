@@ -95,6 +95,25 @@ fn tool(rem: f32, key: &str, name: &str, glyph: &'static Icon, binding: &str) ->
     }
     item
 }
+pub fn radios(key: &str, name: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .role("radiogroup")
+        .label(name)
+        .focus_group()
+        .no_focus_follows()
+}
+
+pub fn radio(key: &str, name: &str, active: bool) -> El {
+    row()
+        .key(key.to_owned())
+        .role("radio")
+        .label(name)
+        .checked(active)
+        .focusable(true)
+        .focus_selected(active)
+}
+
 pub fn sidebar(s: &Window) -> El {
     let rem = s.rem();
     let inset = layout::SIDEINSET * rem;
@@ -112,6 +131,8 @@ pub fn sidebar(s: &Window) -> El {
         ));
     }
     col()
+        .role("navigation")
+        .label(layout::GROUP_SIDEBAR)
         .w(layout::SIDEBAR * rem - 1.)
         .h_full()
         .fill(sidebar_colors().bg)

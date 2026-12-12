@@ -1,4 +1,4 @@
-import { waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { groupLabels, waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -211,7 +211,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
   }
 
   return (
-    <nav className="sidebar" aria-label="Networks and channels">
+    <nav className="sidebar" aria-label={groupLabels.sidebar}>
       <p className="brand">blabbrr</p>
       <div className="sidebar-tools">
         <button type="button" className="tool" onClick={onJump}>
@@ -239,7 +239,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
           ))}
         </SortableList>
         {quiet.length > 0 && (
-          <section className="muted-group" aria-label="Muted networks">
+          <section className="muted-group" aria-label={groupLabels.muted}>
             <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
               <ChevronDown className="network-chevron" data-state={mutedOpen ? "open" : "closed"} aria-hidden />
               <BellOff size={13} aria-hidden />

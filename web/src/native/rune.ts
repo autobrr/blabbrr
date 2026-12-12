@@ -420,6 +420,7 @@ export function drain() {
 type QueryInput =
   | { kind: "draftReply"; id: number }
   | { kind: "composer"; text: string; replying: boolean }
+  | { kind: "initialNetwork"; settings: NetworkSettings }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
   | { kind: "isWordList"; text: string }
@@ -454,6 +455,7 @@ type QueryInput =
 
 function answer(request: QueryInput) {
   if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
+  if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)
   if (request.kind === "networkEditor") {
     return {
       title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
