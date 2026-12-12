@@ -259,7 +259,29 @@ async function movingPanels(url) {
     assert.deepEqual(states.at(-1).commands, ["Hide the channel list", "Show the people list"])
     await resize(320, false, false, "channels", true)
     await resize(320, false, false, "members", true)
-    return { width, height, labels, states }
+    await expectLayout(390, false, false)
+    const gestures = [
+      { deltas: [90], dy: 100, pane: "chat" },
+      { deltas: [-90], ctrl: true, pane: "chat" },
+      { deltas: [-18, -22], pane: "start" },
+      { deltas: [140, 140], pane: "chat" },
+      { deltas: [90], pane: "end" },
+      { deltas: [-140, -140], pane: "chat" },
+      { deltas: [-90], x: 360, pane: "start" },
+      { deltas: [90], x: 360, pane: "chat" },
+      { deltas: [90], x: 30, pane: "end" },
+      { deltas: [-90], x: 30, pane: "chat" },
+    ]
+    for (const [index, gesture] of gestures.entries()) {
+      const claimed = await page.evaluate(({ index, gesture }) => gesture.deltas.map((deltaX, i) => {
+        const event = new WheelEvent("wheel", { deltaX, deltaY: gesture.dy, ctrlKey: gesture.ctrl, bubbles: true, cancelable: true })
+        Object.defineProperty(event, "timeStamp", { value: index * 300 + i * 10 })
+        return !document.elementFromPoint(gesture.x ?? 190, 400).dispatchEvent(event)
+      }), { index, gesture })
+      assert.deepEqual(claimed, gesture.deltas.map(() => !gesture.ctrl && !gesture.dy))
+      await page.locator(`.panes[data-shown="${gesture.pane}"]`).waitFor({ timeout: 2500 })
+    }
+    return { width, height, labels, states, gestures }
   } finally {
     await browser.close()
   }
@@ -404,6 +426,7 @@ async function measureRelay(url) {
   }
 }
 
+let historyLines = messages
 let stageStream
 let failure
 const server = createServer((req, res) => {
@@ -428,7 +451,7 @@ const server = createServer((req, res) => {
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
     case "/api/buffers/3/members": return res.end(JSON.stringify({ members: [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
-    case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages, hasOlder: false, hasNewer: false }))
+    case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
     case "/api/buffers/5/read":
     case "/api/buffers/6/read":
@@ -790,7 +813,8 @@ async function sessionNotice(url) {
   }
 }
 
-async function run(test, read, steps) {
+async function run(test, read, steps, lines = messages) {
+  historyLines = lines
   const port = server.address().port
   stageStream = steps && controlledStream(steps)
   const layout = await read("http://127.0.0.1:" + port)
@@ -816,7 +840,11 @@ async function checkNative(crate, test, env) {
 server.listen(0, "127.0.0.1")
 await once(server, "listening")
 try {
-  await run("moving_panels", movingPanels, [{ ...north, buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, north.buffers[1]] }])
+  const channel = { ...north, buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, north.buffers[1]] }
+  const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
+    ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
+  })
+  await run("moving_panels", movingPanels, [channel], wrapped)
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)

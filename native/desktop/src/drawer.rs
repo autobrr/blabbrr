@@ -315,42 +315,79 @@ impl Window {
             _ => {}
         }
     }
-    fn close_channels(&mut self, tx: &mut Tx) {
-        self.show(Screen::None, tx);
-        tx.focus("channels", false);
+
+    pub fn wheel_pane(&mut self, wheel: rune::WheelEvent, tx: &mut Tx) -> bool {
+        use blabbrr_core::Pane;
+        if self.overlay.is_some()
+            || wheel.cancelled
+            || wheel.mods.ctrl
+            || wheel.dx.abs() <= wheel.dy.abs()
+            || wheel.touch
+        {
+            return false;
+        }
+        let origin = match self.screen {
+            Screen::None => Pane::Chat,
+            Screen::Channels => Pane::Start,
+            Screen::Members {
+                placement: Placement::Pane,
+                ..
+            } => Pane::End,
+            _ => return false,
+        };
+        let at = wheel.time.unwrap_or_else(|| tx.clock()) * 1000.;
+        match self.chat.wheel_pane(origin, -wheel.dx, at) {
+            Some(Pane::Start) => self.show(Screen::Channels, tx),
+            Some(Pane::End) => {
+                if let Some(room) = self.chat.active {
+                    self.toggle_people(room, Placement::Pane, tx);
+                }
+            }
+            Some(Pane::Chat) => self.close_pane(tx),
+            None => tx.live_only(),
+        }
+        true
+    }
+
+    fn close_pane(&mut self, tx: &mut Tx) {
+        match self.screen {
+            Screen::Channels => {
+                self.show(Screen::None, tx);
+                tx.focus("channels", false);
+            }
+            Screen::Members { .. } => self.close_people(tx),
+            _ => {}
+        }
     }
 
     pub fn side_overlay(&self, width: f32, sides: layout::SidePanels) -> Option<(f32, El)> {
         let pane = (layout::PANEWIDTH * self.rem()).min(width * layout::PANELIMIT / 100.);
-        let backdrop = || {
-            row()
-                .key("backdrop")
-                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-        };
-        let (offset, backdrop, panel) = match self.screen {
+        let backdrop = row()
+            .key("backdrop")
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.));
+        let (offset, panel) = match self.screen {
             Screen::Channels if sides.channels == Placement::Pane => {
-                let panel = chrome::sidebar(self)
-                    .key("channels-panel")
-                    .w(pane)
-                    .role("dialog")
-                    .modal_tx(true, Self::close_channels)
-                    .on_escape(Self::close_channels);
-                (pane, backdrop(), panel)
+                (pane, chrome::sidebar(self).key("channels-panel").w(pane))
             }
             Screen::Members { room, placement }
                 if self.chat.active == Some(room) && sides.people == placement =>
             {
-                let (offset, panel_width) = if placement == Placement::Pane {
-                    (-pane, pane)
-                } else {
-                    (0., (layout::PEOPLESHEET * self.rem()).min(width))
-                };
-                let panel = chrome::people(self, room, chrome::PeoplePanel::Overlay(panel_width))
-                    .role("dialog")
-                    .label(self.screen.title())
-                    .modal_tx(true, Self::close_people)
-                    .on_escape(Self::close_people);
-                (offset, backdrop().justify_end(), panel)
+                let members = |w| chrome::people(self, room, chrome::PeoplePanel::Overlay(w));
+                if placement == Placement::Sheet {
+                    let sheet = members((layout::PEOPLESHEET * self.rem()).min(width))
+                        .role("dialog")
+                        .label(self.screen.title())
+                        .modal_tx(true, Self::close_people)
+                        .on_escape(Self::close_people);
+                    return Some((
+                        0.,
+                        backdrop
+                            .justify_end()
+                            .fill(Color::srgb(0).alpha(0.52))
+                            .child(sheet),
+                    ));
+                }
+                (-pane, members(pane))
             }
             Screen::Channels | Screen::Members { .. } => {
                 let dismiss = el()
@@ -362,11 +399,26 @@ impl Window {
             }
             _ => return None,
         };
-        let shade = if offset == 0. { 0.52 } else { 0.45 };
-        Some((
-            offset,
-            backdrop.fill(Color::srgb(0).alpha(shade)).child(panel),
-        ))
+        let surface = backdrop
+            .fill(Color::srgb(0).alpha(0.45))
+            .role("dialog")
+            .label(self.screen.title())
+            .modal_tx(false, Self::close_pane)
+            .on_escape(Self::close_pane)
+            .on_wheel(Self::wheel_pane);
+        let back = el()
+            .key("back-to-chat")
+            .role("button")
+            .label(layout::BACK_TO_CHAT)
+            .grow(1.)
+            .h_full()
+            .on_press(Self::close_pane);
+        let surface = if offset > 0. {
+            surface.child(panel).child(back)
+        } else {
+            surface.child(back).child(panel)
+        };
+        Some((offset, surface))
     }
 
     pub fn dialog(&self, width: f32, height: f32, sides: layout::SidePanels) -> El {

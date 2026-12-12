@@ -5,6 +5,8 @@ import {
   themeModes,
   type Choice,
   paletteGroups,
+  paneWheel,
+  type Pane,
   behind,
   previewMenuLabel,
   previewOptions,
@@ -112,6 +114,7 @@ let pings: PingEditor
 let session: Session
 let previous: SessionState | undefined
 const transcript = createTranscript()
+const scrollPane = paneWheel()
 let flash: number | undefined
 let flashTimer: ReturnType<typeof setTimeout> | undefined
 const takeTarget = targetMemory()
@@ -445,6 +448,7 @@ type QueryInput =
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
+  | { kind: "wheel"; origin: Pane; dx: number; at: number }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendMention"; text: string; nick: string }
   | { kind: "mentionStart"; text: string; caret: number }
@@ -453,6 +457,7 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
   if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
   if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)
   if (request.kind === "networkEditor") {

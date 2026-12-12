@@ -5202,4 +5202,34 @@ fn moving_panels() {
             }
         }
     }
+    let mut time = 10.;
+    rt.set_viewport((390., viewport.1), 1.);
+    rt.frame(0.016);
+    for gesture in web["gestures"].as_array().unwrap() {
+        rt.frame(0.3);
+        time += 0.3;
+        for dx in gesture["deltas"].as_array().unwrap() {
+            time += 0.01;
+            rt.wheel_event(
+                rune::WheelEvent::new(
+                    -dx.as_f64().unwrap() as f32,
+                    -gesture["dy"].as_f64().unwrap_or_default() as f32,
+                )
+                .mods(rune::Mods {
+                    ctrl: gesture["ctrl"] == true,
+                    ..Default::default()
+                })
+                .at(gesture["x"].as_f64().unwrap_or(190.) as f32, 400.)
+                .time(Some(time)),
+            );
+            rt.frame(0.01);
+        }
+        let shown = match rt.state.screen {
+            Screen::None => "chat",
+            Screen::Channels => "start",
+            Screen::Members { .. } => "end",
+            other => panic!("unexpected panel {other:?}"),
+        };
+        assert_eq!(shown, gesture["pane"], "after {gesture}");
+    }
 }

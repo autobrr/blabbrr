@@ -9,7 +9,19 @@ pub struct Edit {
     pub cycle: Value,
 }
 
+#[derive(Deserialize, serde::Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Pane {
+    Start,
+    Chat,
+    End,
+}
+
 impl Chat {
+    pub fn wheel_pane(&self, origin: Pane, dx: f32, at: f64) -> Option<Pane> {
+        self.query(json!({"kind":"wheel","origin":origin,"dx":dx,"at":at}))
+    }
+
     fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
         let Some(model) = &self.model else {
             return T::default();

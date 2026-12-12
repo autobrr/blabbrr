@@ -60,6 +60,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
   '#[derive(serde::Deserialize,Clone,Copy)] #[serde(rename_all="lowercase")] pub enum PaletteGlyph {' + paletteNames.join(",") + "}")
 
 const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
+const { backToChat } = await import("../src/core/presentation/panes.ts")
 const { panels, layout, sidePanels, groupLabels, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
@@ -139,6 +140,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...sideCases,
   "}}",
   ...Object.entries(panelKeys).map(([panel, key]) => "pub const " + panel.toUpperCase() + "_KEY:char='" + key + "';"),
+  "pub const BACK_TO_CHAT:&str=" + JSON.stringify(backToChat) + ";",
   ...Object.entries(groupLabels).map(([key, text]) => "pub const GROUP_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",

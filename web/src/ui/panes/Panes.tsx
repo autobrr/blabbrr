@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
+import { backToChat } from "@/core/presentation"
+
 import { paneMotion } from "./glide"
 import type { Pane } from "./settle"
 
@@ -100,7 +102,7 @@ export function Panes({ shown, onShown, start, startLabel, end, endLabel, childr
             ref={scrim}
             type="button"
             className="panes-scrim"
-            aria-label="Back to the chat"
+            aria-label={backToChat}
             inert={landing === "chat"}
           />
         </div>

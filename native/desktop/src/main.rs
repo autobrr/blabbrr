@@ -622,6 +622,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.focused = focused;
             s.read()
         });
+    if !drawer && sides.channels == Placement::Pane && s.overlay.is_none() {
+        root = root.on_wheel(Window::wheel_pane);
+    }
     if channels {
         root = root
             .child(chrome::sidebar(s).key("sidebar"))

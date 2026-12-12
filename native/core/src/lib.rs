@@ -12,7 +12,7 @@ pub use presentation::{
     MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField,
     ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
     NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite,
-    NetworkSection, Palette, PaletteGlyph, PasswordCheck, PasswordField, People, PingAction,
+    NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
     PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
     SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
     SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,

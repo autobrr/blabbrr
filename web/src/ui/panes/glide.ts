@@ -1,3 +1,5 @@
+import { paneWheel } from "@/core/presentation"
+
 import { drag, nearest, position, release, type Pane } from "./settle"
 
 const glideMs = 180
@@ -30,8 +32,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   let target: Pane = "chat"
   let frame = 0
   let swipe: Swipe | null = null
-  let wheelIdle: ReturnType<typeof setTimeout> | undefined
-  let wheelDistance = 0
+  const scroll = paneWheel()
   let hasEnd = false
 
   function paint(value: number) {
@@ -147,12 +148,8 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   function wheel(event: WheelEvent) {
     if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY) || swipe) return
     if (event.cancelable) event.preventDefault()
-    clearTimeout(wheelIdle)
-    wheelIdle = setTimeout(() => { wheelDistance = 0 }, 150)
-    if (Math.abs(wheelDistance) >= 40) return
-    wheelDistance += event.deltaX * direction()
-    if (Math.abs(wheelDistance) >= 40) {
-      const pane = nearest(drag(target, position[target] - Math.sign(wheelDistance), hasEnd))
+    const pane = scroll(target, hasEnd, event.deltaX * direction(), event.timeStamp)
+    if (pane !== null) {
       move(pane)
       choose(pane)
     }
@@ -167,7 +164,6 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
 
   function destroy() {
     cancelAnimationFrame(frame)
-    clearTimeout(wheelIdle)
     scrim.removeEventListener("click", back)
     track.removeEventListener("touchstart", down)
     track.removeEventListener("touchmove", slide)

@@ -44,7 +44,7 @@ export const modules = {
     imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives", "ui/timeline", "ui/mentions", "ui/alerts", "ui/networks", "ui/account", "ui/previews"],
     packages: [...screen, "react-dom"],
   },
-  "ui/panes": { imports: [], packages: [...screen, "react-dom"] },
+  "ui/panes": { imports: ["core/presentation"], packages: [...screen, "react-dom"] },
   "ui/shell": {
     imports: [
       "protocol",
