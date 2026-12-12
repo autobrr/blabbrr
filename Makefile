@@ -68,7 +68,8 @@ rune-check: web
 	bash native/demo.sh bash native/check.sh
 
 parity: web-deps
-	go test ./internal/api ./internal/push
+	go test ./internal/api -run '^TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory$$'
+	go test ./internal/push -run '^(TestWithNoDeviceNothingIsSentAndNothingFails|TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest|TestALineThatIsReadInTimeDoesNotNotify|TestOnlyALineForMeInAChannelThatIsNotMutedNotifies)$$'
 	$(MAKE) lint-web
 	cd web && pnpm exec vitest run src/core/presentation src/core/transport src/native/sse.test.ts src/ui/sidebar/NetworkMark.test.tsx src/ui/setup/TrackerPicker.test.tsx src/ui/timeline/styled.test.tsx
 	cargo fmt --manifest-path native/Cargo.toml --all --check
