@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react"
 
+import { appendMention } from "@/core/presentation"
 import type { BufferId, Message, QuoteMode } from "@/protocol"
 
 export type DraftState = { readonly text: string; readonly replyTo: Message | null; readonly quote: QuoteMode }
@@ -17,7 +18,7 @@ export function changeDraft(buffer: BufferId, change: Partial<DraftState>) {
 
 export function mentionInDraft(buffer: BufferId, nick: string) {
   const text = (drafts.get(buffer) ?? blank).text
-  changeDraft(buffer, { text: text.trim() === "" ? `${nick}: ` : `${text.replace(/\s*$/, " ")}${nick} ` })
+  changeDraft(buffer, { text: appendMention(text, nick) })
 }
 
 function subscribe(listener: () => void) {

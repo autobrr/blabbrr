@@ -17,6 +17,14 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
 try {
   await page.click(".room:has-text('#lounge')")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge" && document.documentElement.dataset.theme === "meridian")
+  const member = page.locator('.people-dock button[title="Mention CopperComet"]')
+  const composer = page.locator(".composer textarea")
+  await member.click()
+  assert.equal(await composer.inputValue(), "CopperComet: ")
+  await composer.fill("CopperComet: hey 🦀    ")
+  await member.click()
+  assert.equal(await composer.inputValue(), "CopperComet: hey 🦀 CopperComet ")
+  await composer.fill("")
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })

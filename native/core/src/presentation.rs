@@ -35,6 +35,9 @@ impl Chat {
             }
         }
     }
+    pub fn append_mention(&self, text: &str, nick: &str) -> Option<String> {
+        self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
+    }
     pub fn mentions(&self, text: &str, pos: usize) -> Vec<String> {
         if !text[..pos].contains('@') {
             return Vec::new();

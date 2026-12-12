@@ -17,6 +17,7 @@ import {
   layout,
   relativeDay,
   searchPlan,
+  appendMention,
   insertMention,
   inviteCommand,
   inviteParts,
@@ -334,11 +335,13 @@ type QueryInput =
   | { kind: "parts"; fill: string[] }
   | { kind: "invite"; fill: string[]; template: string; typed: Record<string, string>; nick: string }
   | { kind: "jump"; query: string; docking: Docking | null }
+  | { kind: "appendMention"; text: string; nick: string }
   | { kind: "mentions"; text: string; caret: number }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "soju") return sojuPicker(request.networks, request.username, new Set(request.skipped))
   if (request.kind === "trackers") return trackerChoices(request.trackers, request.open, request.query).map(({ index }) => index)
   if (request.kind === "parts") return inviteParts(request.fill)

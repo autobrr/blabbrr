@@ -14,6 +14,11 @@ export type Mentions = { readonly hits: readonly MentionHit[]; readonly total: n
 const shownLimit = 50
 const activeSpeakers = 12
 
+export function appendMention(text: string, nick: string): string {
+  const draft = text.trimEnd()
+  return draft === "" ? `${nick}: ` : `${draft} ${nick} `
+}
+
 export function mentionAt(text: string, caret: number): MentionQuery | null {
   let start = caret
   while (start > 0 && !/\s/.test(text[start - 1] ?? " ")) {

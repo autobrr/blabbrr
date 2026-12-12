@@ -25,6 +25,13 @@ impl Window {
             self.person(m.buffer, &m.nick.clone(), tx)
         }
     }
+    fn mention_member(&mut self, nick: &str, tx: &mut Tx) {
+        if let Some(text) = self.chat.append_mention(&self.draft.text, nick) {
+            self.reset_completion();
+            self.draft.replace_text_recorded(text);
+            self.show(Screen::None, tx);
+        }
+    }
     fn member_list(&self, room: u64) -> El {
         stack()
             .child(self.form.input("filter", "Find someone", false))
@@ -92,15 +99,21 @@ impl Window {
                     return item.child(spacer()).child(hint("you"));
                 }
                 let nick = nick.clone();
+                let target = nick.clone();
                 item.hover(hover())
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.person(room, &nick, tx))
+                    .role("button")
+                    .label(format!("Mention {nick}"))
+                    .focusable(true)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.mention_member(&nick, tx))
+                    .on_secondary_press(move |s: &mut Window, _, tx| s.person(room, &target, tx))
             }
         }
     }
     fn member(&self, room: u64) -> El {
         let f = &self.form;
         let nick = f.get("nick").to_owned();
+        let mention = nick.clone();
         let mut body = stack().child(heading(&nick));
         if let Some(person) = items(&self.members["members"])
             .iter()
@@ -115,17 +128,9 @@ impl Window {
         body = body
             .child(
                 group()
-                    .child(
-                        action("mention", "Mention").on_press(|s: &mut Window, tx: &mut Tx| {
-                            let nick = s.form.get("nick");
-                            s.draft.replace_text_recorded(if s.draft.text.is_empty() {
-                                format!("{nick}: ")
-                            } else {
-                                format!("{} {nick} ", s.draft.text)
-                            });
-                            s.show(Screen::None, tx)
-                        }),
-                    )
+                    .child(action("mention", "Mention").on_press(
+                        move |s: &mut Window, tx: &mut Tx| s.mention_member(&mention, tx),
+                    ))
                     .child(action("from", "Search messages").on_press(
                         |s: &mut Window, tx: &mut Tx| {
                             let query = format!("from:{}", s.form.get("nick"));
