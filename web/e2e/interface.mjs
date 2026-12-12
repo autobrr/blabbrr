@@ -1,4 +1,4 @@
-import { openPage, writeHeaders } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings, writeHeaders } from "./browser.mjs"
 
 const failures = []
 const check = (ok, label, detail = "") => {
@@ -19,18 +19,8 @@ const until = async (test, limit = 5_000) => {
   }
   return false
 }
-const openSettings = async (section) => {
-  await page.getByRole("button", { name: "Settings" }).click()
-  await page.locator("[data-panel='settings']").waitFor()
-  await page.locator(`.settings-nav [data-section='${section}']`).click()
-  await page.locator(`.settings-section[data-section='${section}']`).waitFor()
-}
-const closeSettings = async () => {
-  await page.keyboard.press("Escape")
-  await page.locator("[data-panel='settings']").waitFor({ state: "detached" })
-}
 
-await openSettings("interface")
+await openSettings(page, "interface")
 const order = await page.locator(".settings-nav [data-section]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-section")))
 check(order[0] === "chat" && order[1] === "interface", "Interface comes right after Chat in Settings", JSON.stringify(order))
 const headings = await page.locator(".settings-section h3").allTextContents()
@@ -46,7 +36,7 @@ check(await until(async () => (await size()) > before), "choosing Large text mak
 await page.locator(".settings-nav [data-section='networks']").click()
 const networkHeadings = await page.locator(".settings-section h3").allTextContents()
 check(!networkHeadings.includes("Network icons") && !networkHeadings.includes("Clicking a network’s name"), "Networks no longer repeats the sidebar choices", JSON.stringify(networkHeadings))
-await closeSettings()
+await dismissPanel(page, "settings")
 await page.reload()
 const early = await page.evaluate(() => document.documentElement.dataset.text)
 check(early === "large" && (await size()) > before, "the text size holds after a reload, set before the page draws", `${early} ${await size()}px`)
@@ -93,19 +83,19 @@ check((await where()).tucked === true, "a folded group hides the muted networks 
 await head.click()
 check(await until(async () => (await where()).tucked === false), "opening the group shows them", JSON.stringify(await where()))
 await head.click()
-await openSettings("interface")
+await openSettings(page, "interface")
 await page.getByRole("radio", { name: "Left in their place" }).click()
-await closeSettings()
+await dismissPanel(page, "settings")
 check(
   await until(async () => (await page.locator(".muted-group").count()) === 0 && !(await where()).inGroup),
   "with muted networks left in place there is no Muted group",
   JSON.stringify(await where()),
 )
-await openSettings("interface")
+await openSettings(page, "interface")
 await page.getByRole("radio", { name: "Gathered at the end" }).click()
 await page.getByRole("radio", { name: "Default", exact: true }).click()
 check(await until(async () => (await size()) === before), "Default puts the text size back", `${await size()}px`)
-await closeSettings()
+await dismissPanel(page, "settings")
 for (const [search, entry] of [
   ["text size", "Change the text size"],
   ["muted networks", "Choose where muted networks go"],
@@ -121,7 +111,7 @@ for (const [search, entry] of [
     .then(() => true)
     .catch(() => false)
   check(shown, `the palette entry “${entry}” opens Interface`)
-  await closeSettings()
+  await dismissPanel(page, "settings")
 }
 if (added !== null) {
   await page.evaluate(async ({ id, writeHeaders }) => fetch(`api/networks/${id}`, { method: "DELETE", headers: writeHeaders }), { id: added, writeHeaders })

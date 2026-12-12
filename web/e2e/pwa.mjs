@@ -1,4 +1,4 @@
-import { activeWorker, baseUrl, openPage, openSettings } from "./browser.mjs"
+import { activeWorker, baseUrl, dismissPanel, openPage, openSettings } from "./browser.mjs"
 import { makePhone, workerOf } from "./push.mjs"
 
 const failures = []
@@ -132,9 +132,7 @@ try {
   })
   check(target !== null, "an old message that is not on screen was found to notify about")
   if (target !== null) {
-    await page.waitForFunction(() => document.querySelector("[data-panel='settings']:focus-within")?.getAnimations().length === 0)
-    await page.keyboard.press("Escape")
-    await page.locator("[data-panel='settings']").waitFor({ state: "detached" })
+    await dismissPanel(page, "settings")
     const worker = await workerOf(context, page, origin)
     const note = { title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
     await worker.push(JSON.stringify(note))

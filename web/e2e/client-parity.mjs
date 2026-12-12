@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
+import { baseUrl, measureControls, openPage, openSettings, renderedFonts, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -46,8 +46,7 @@ async function measureMessageActions() {
   await field.fill("A short original")
   await field.press("Enter")
   const target = page.locator("article.row[data-row^='m'][data-self]").filter({ has: page.locator(".text", { hasText: "A short original" }) }).last()
-  await target.hover()
-  await target.locator(".row-actions button").first().click()
+  await withMessageActions(target, (row) => row.locator("button[aria-label^='Reply to']").click())
   await page.locator(".reply-bar").getByRole("radio", { name: "Quote", exact: true }).click()
   await page.locator(".reply-bar-plan code").waitFor({ timeout: 5000 })
   await field.fill("Checking message actions")
@@ -58,8 +57,7 @@ async function measureMessageActions() {
   for (const width of [1280, 720, 390]) {
     await page.setViewportSize({ width, height: 800 })
     await page.locator((width >= 1280 ? ".app[data-wide][data-people]" : ".panes") + " .composer").waitFor()
-    await mine.hover()
-    await mine.locator("button.copy").waitFor()
+    await withMessageActions(mine, (row) => row.locator("button.copy").hover())
     views.push(await mine.evaluate((row) => {
       const origin = row.getBoundingClientRect()
       const box = (node) => {

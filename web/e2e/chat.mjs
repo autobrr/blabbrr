@@ -1,4 +1,4 @@
-import { openPage } from "./browser.mjs"
+import { openPage, withMessageActions } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, context, page, problems } = await openPage()
@@ -40,9 +40,7 @@ const targetNick = await targetRow.evaluate((row) => {
   return nick.textContent
 })
 const targetKey = await targetRow.getAttribute("data-row")
-await targetRow.scrollIntoViewIfNeeded()
-await targetRow.hover()
-await targetRow.locator("button[aria-label^='Reply to']").click()
+await withMessageActions(targetRow, (row) => row.locator("button[aria-label^='Reply to']").click())
 const bar = page.locator(".reply-bar")
 await bar.waitFor()
 check((await bar.locator(".reply-bar-target strong").textContent()) === targetNick, "reply bar names the person being answered", targetNick)

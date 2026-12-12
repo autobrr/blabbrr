@@ -1,4 +1,4 @@
-import { openPage, openSettings } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -94,8 +94,7 @@ check(
   JSON.stringify({ before, now: await statusRows(page) }),
 )
 
-await page.keyboard.press("Escape")
-await panel.waitFor({ state: "detached" })
+await dismissPanel(page, "settings")
 await page.reload()
 await page.waitForSelector(".row[data-row]")
 await until(page, () => document.querySelectorAll(".timeline [data-row^='s']").length > 0)
@@ -120,19 +119,17 @@ const editor = page.locator("[data-panel='edit-network']")
 await editor.waitFor({ timeout: 3_000 }).catch(() => {})
 await panel.waitFor({ state: "detached", timeout: 3_000 }).catch(() => {})
 check((await panel.count()) === 0 && (await editor.count()) === 1, "Edit opens the network editor in place of Settings")
-await page.keyboard.press("Escape")
-await editor.waitFor({ state: "detached", timeout: 3_000 }).catch(() => {})
+await dismissPanel(page, "edit-network")
 await panel.waitFor({ timeout: 3_000 }).catch(() => {})
 check((await panel.locator(".settings-section[data-section='networks']").count()) === 1, "closing the editor goes back to Networks in Settings")
-await page.keyboard.press("Escape")
-await panel.waitFor({ state: "detached" })
+await dismissPanel(page, "settings")
 
 await page.keyboard.press("Control+k")
 await page.keyboard.type("joins")
 await page.getByRole("option", { name: "Show or hide joins and leaves" }).click()
 await panel.waitFor({ timeout: 3_000 }).catch(() => {})
 check((await panel.locator(".settings-section[data-section='chat']").count()) === 1, "the palette finds the joins and leaves setting")
-await page.keyboard.press("Escape")
+await dismissPanel(page, "settings")
 
 await second.browser.close()
 await browser.close()

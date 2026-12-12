@@ -79,6 +79,32 @@ export async function activeWorker(page) {
   })
 }
 
+export async function withMessageActions(row, interact) {
+  const page = row.page()
+  const moved = row.and(page.locator(".row:not(:hover)"))
+  await row.hover()
+  await page.addLocatorHandler(moved, () => row.hover(), { noWaitAfter: true })
+  try {
+    return await interact(row)
+  } finally {
+    await page.removeLocatorHandler(moved)
+  }
+}
+
+export async function waitForPanel(page, name) {
+  await page.waitForFunction(
+    (name) => document.querySelector(`[data-panel="${name}"]:focus-within`)?.getAnimations().length === 0,
+    name,
+    { timeout: 3_000 },
+  )
+}
+
+export async function dismissPanel(page, name) {
+  await waitForPanel(page, name)
+  await page.keyboard.press("Escape")
+  await page.locator(`[data-panel="${name}"]`).waitFor({ state: "detached", timeout: 3_000 })
+}
+
 export async function openSettings(page, section = null) {
   const panel = page.locator("[data-panel='settings']")
   if ((await panel.count()) === 0) {
