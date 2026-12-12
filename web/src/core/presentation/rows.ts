@@ -10,10 +10,20 @@ export type Activity =
   | { readonly kind: "event" | "single"; readonly text: string }
   | { readonly kind: "group"; readonly text: string; readonly lines: readonly { readonly id: MessageId; readonly text: string }[] }
 
+export type MessageLayout = {
+  readonly message: Message
+  readonly lead: boolean
+  readonly showReply: boolean
+}
+
+export function sameMessageLayout(before: MessageLayout, after: MessageLayout) {
+  return before.message === after.message && before.lead === after.lead && before.showReply === after.showReply
+}
+
 export type Row =
   | { readonly kind: "day"; readonly key: string; readonly ts: number }
   | { readonly kind: "unread"; readonly key: string; readonly text: string }
-  | { readonly kind: "message"; readonly key: string; readonly message: Message; readonly lead: boolean; readonly showReply: boolean }
+  | (MessageLayout & { readonly kind: "message"; readonly key: string })
   | { readonly kind: "activity"; readonly key: string; readonly message: Message; readonly activity: Activity }
 
 export function timelineJumps(timeline: Pick<Timeline, "divider" | "status" | "edge" | "following" | "unseen">, kind: Buffer["kind"]) {

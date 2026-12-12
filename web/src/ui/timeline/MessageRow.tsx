@@ -7,13 +7,10 @@ import type { Message, MessageId } from "@/protocol"
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { layout, messageActions, messageBody, messageLabels, shownOf } from "@/core/presentation"
+import { layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
-type Props = {
-  readonly message: Message
-  readonly lead: boolean
-  readonly showReply: boolean
+type Props = MessageLayout & {
   readonly flash: boolean
   readonly nicks: NickFinder
   readonly onReply: (message: Message) => void
@@ -37,9 +34,7 @@ function sameNames(before: Props, after: Props): boolean {
 
 function sameRow(before: Props, after: Props): boolean {
   return (
-    before.message === after.message &&
-    before.lead === after.lead &&
-    before.showReply === after.showReply &&
+    sameMessageLayout(before, after) &&
     before.flash === after.flash &&
     before.onReply === after.onReply &&
     before.onJump === after.onJump &&

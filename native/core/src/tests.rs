@@ -882,3 +882,41 @@ fn paging_reuses_unchanged_messages_and_recomputes_day_boundaries() {
     }
     assert!(chat.has_newer);
 }
+
+#[test]
+fn a_relay_revision_updates_grouping_without_rebuilding_its_neighbors() {
+    let mut chat = connected_with(snapshot(800));
+    let history = chat.http("/messages?");
+    chat.response(history, page((1..=800).map(line).collect(), 800, false));
+    let kept: Vec<_> = chat.lines.iter().map(|line| line.text.as_ptr()).collect();
+    let edits: Vec<_> = (25..=800)
+        .step_by(50)
+        .map(|id| {
+            let mut edited = line(id);
+            edited["nick"] = json!("maple");
+            edited["via"] = json!("bridge");
+            edited
+        })
+        .collect();
+    chat.frame("revised", json!({"buffer":3,"messages":edits}));
+    assert_eq!(chat.ids(), (1..=800).collect::<Vec<_>>());
+    assert_eq!(chat.rows.len(), 800);
+    for (i, row) in chat.rows.iter().enumerate() {
+        let offset = i % 50;
+        assert_eq!(row.first, i);
+        assert_eq!(row.author, if offset == 24 { "maple" } else { "bitowl" });
+        assert_eq!(row.lead, matches!(offset, 0 | 24 | 25));
+        if !matches!(offset, 24 | 25) {
+            assert_eq!(
+                kept[i],
+                chat.lines[i].text.as_ptr(),
+                "unchanged message {i}"
+            );
+        }
+    }
+    let mut corrected = edits[0].clone();
+    corrected["text"] = json!("Updated text");
+    chat.frame("revised", json!({"buffer":3,"messages":[corrected]}));
+    assert_eq!(chat.lines[24].text, "Updated text");
+    assert_eq!(chat.rows[24].pieces[0].text, "Updated text");
+}
