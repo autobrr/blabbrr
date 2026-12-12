@@ -17,7 +17,7 @@ assert.deepEqual(known.sort(), files.sort(), "Register every browser scenario in
 
 const variants = new Map([["scroll", "--phone"], ["themes", "--phone"]])
 if (process.env.BLABBRR_TEST_WEBKIT === "1") variants.set("viewport", "--webkit")
-const options = new Map([["account", "--account"], ["folds", "--quiet"], ["quotes", "--quiet"], ["scroll", "--quiet"]])
+const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--quiet"], ["quotes", "--quiet"], ["scroll", "--quiet"]])
 const labels = new Map([["colours", "colour"], ["networks", "network"], ["themes", "theme"]])
 const completed = new Set()
 
