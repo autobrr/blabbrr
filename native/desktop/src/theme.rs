@@ -141,12 +141,44 @@ pub fn scheme(theme: &Value) -> &'static str {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Typeface(rune::Family);
 
+fn sans(colors: &'static Value) -> &'static str {
+    let names = string(&colors["sans"]);
+    #[cfg(target_os = "linux")]
+    {
+        static APPLE: OnceLock<Option<String>> = OnceLock::new();
+        static SYSTEM: OnceLock<Option<String>> = OnceLock::new();
+        let family = |tool: &str, options: &[&str]| {
+            let output = std::process::Command::new(tool)
+                .args(["-f", "%{family[0]}"])
+                .args(options)
+                .output()
+                .ok()?;
+            let name = String::from_utf8(output.stdout).ok()?;
+            (output.status.success() && !name.is_empty()).then_some(name)
+        };
+        if names.starts_with("-apple-system,") {
+            return APPLE
+                .get_or_init(|| {
+                    family("fc-pattern", &["-c", "--", r"\-apple\-system"])
+                        .filter(|name| name != "-apple-system")
+                })
+                .as_deref()
+                .unwrap_or(names);
+        }
+        if names.starts_with("ui-sans-serif,") {
+            return SYSTEM
+                .get_or_init(|| family("fc-match", &["sans"]))
+                .as_deref()
+                .unwrap_or(names);
+        }
+    }
+    names
+}
+
 impl Typeface {
     pub(super) fn selected(settings: &Value) -> Self {
         let theme = selected(settings);
-        Self(rune::Family::Named(string(
-            &theme["colors"][scheme(theme)]["sans"],
-        )))
+        Self(rune::Family::Named(sans(&theme["colors"][scheme(theme)])))
     }
 
     pub(super) fn style(self, size: f32, weight: f32) -> TextStyle {
@@ -250,7 +282,7 @@ pub fn use_theme(
             connected: color("success"),
         },
     });
-    let sans = string(&colors["sans"]);
+    let sans = sans(colors);
     let mono = string(&colors["mono"]);
     el().key(format!("fonts-{id}-{mode}"))
         .pin(Some(0.), Some(0.), None, None)

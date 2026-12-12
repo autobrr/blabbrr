@@ -49,7 +49,8 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
   if (executablePath === undefined) {
     throw new Error("no Chromium found: set BLABBRR_CHROMIUM to a Chromium or Chrome binary")
   }
-  const browser = await engine.launch({ executablePath })
+  const args = engine === chromium && options.serviceWorkers === "allow" ? ["--disable-features=NativeNotifications"] : []
+  const browser = await engine.launch({ executablePath, args })
   const context = await browser.newContext({ viewport, colorScheme: "dark", serviceWorkers: "block", ...options })
   if (signedIn) {
     await signIn(context, url)

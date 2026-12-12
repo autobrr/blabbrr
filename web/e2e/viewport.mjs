@@ -12,6 +12,7 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const { browser, context, page } = await openPage({ width, height }, { hasTouch: true, isMobile: true }, {
   engine: useWebKit ? webkit : undefined,
   prepare: async (context) => {
+    await context.clock.install()
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
   },
 })
@@ -76,7 +77,13 @@ async function returnToChat(side, lateScroll = false) {
       sample()
     }, { once: true })
   }, { side, lateScroll })
-  await page.touchscreen.tap(left ? width - 22 : 22, 410)
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+  try {
+    await page.touchscreen.tap(left ? width - 22 : 22, 410)
+    await page.clock.runFor(54 * 16)
+  } finally {
+    await page.clock.resume()
+  }
   await page.waitForFunction(() => window.motion.length === 54, null, { timeout: 4_000 })
   const samples = await page.evaluate(() => window.motion)
   const xs = samples.map(({ left }) => left)
