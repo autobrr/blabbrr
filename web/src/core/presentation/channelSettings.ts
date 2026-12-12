@@ -177,7 +177,11 @@ export function editor(read: () => Promise<ChannelSettings>, send: (action: Mode
     for (const listener of listeners) listener()
   }
   let reading: Promise<ChannelSettings> | undefined
+  let stop: (() => void) | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   const refresh = async () => {
+    clearTimeout(timer)
+    timer = undefined
     const pending = read()
     reading = pending
     if (state.error !== undefined) publish({ ...state, error: undefined })
@@ -221,8 +225,12 @@ export function editor(read: () => Promise<ChannelSettings>, send: (action: Mode
   }
 
   let seen: MessageId | null | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
   return {
+    start(onResume: (refresh: () => void) => () => void) {
+      stop?.()
+      stop = onResume(() => { void refresh() })
+      void refresh()
+    },
     refresh,
     act,
     get: () => state,
@@ -240,6 +248,9 @@ export function editor(read: () => Promise<ChannelSettings>, send: (action: Mode
       seen = outside
     },
     close() {
+      stop?.()
+      stop = undefined
+      seen = undefined
       clearTimeout(timer)
       timer = undefined
       reading = undefined

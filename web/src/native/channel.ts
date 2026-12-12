@@ -11,7 +11,7 @@ export type ChannelDrafts = Partial<Record<"topic" | "key" | "limit", Input>>
 export function openChannel(room: BufferId, session: Session, api: Api, notice: (message: string) => void) {
   const now = Date.now()
   const editor = channelSettings.editor(() => api.channelSettings(room), (action) => session.moderate(room, action), notice)
-  void editor.refresh()
+  editor.start(session.onResume)
   return {
     room, editor,
     panel(drafts: ChannelDrafts) {

@@ -443,6 +443,29 @@ describe("session", () => {
     expect(built.session.getState().buffers.find((entry) => entry.id === 2)).toMatchObject({ unread: 4, newest: 8 })
   })
 
+  it("resumes open views once per return to the app or restored stream", async () => {
+    const built = await started([])
+    let count = 0
+    const close = built.session.onResume(() => { count++ })
+    built.session.attend(true)
+    built.link("live")
+    built.session.attend(false)
+    expect(count).toBe(0)
+    built.session.attend(true)
+    built.session.attend(true)
+    expect(count).toBe(1)
+    built.link("reconnecting")
+    built.link("live")
+    built.link("live")
+    expect(count).toBe(2)
+    close()
+    built.link("reconnecting")
+    built.link("live")
+    built.session.attend(false)
+    built.session.attend(true)
+    expect(count).toBe(2)
+  })
+
   it("stops marking lines as read when nobody is looking", async () => {
     const built = await started([])
     built.session.attend(false)

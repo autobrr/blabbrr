@@ -615,7 +615,7 @@ fn inspect_conversations(rt: &mut Runtime<Window>, web: &Value) {
             .and_then(|e| e.text.as_deref())
     };
     assert_eq!(text("panel-title"), web["title"].as_str());
-    assert_eq!(text("locked-topic"), web["topic"].as_str());
+    assert_eq!(rt.state.form.get("topic"), web["topic"].as_str().unwrap());
     assert_eq!(rt.find("apply-topic").is_none(), web["locked"] == true);
     let toggles: Vec<_> = elements
         .iter()
@@ -5232,4 +5232,81 @@ fn moving_panels() {
         };
         assert_eq!(shown, gesture["pane"], "after {gesture}");
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs changes channel permissions while editing a topic"]
+fn editing_topic() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.window_focus(true);
+    wait_until(&mut rt, |rt| {
+        rt.find("room-3").is_some() && rt.find("msg-84").is_some()
+    });
+    room_menu(&mut rt, 3);
+    click(&mut rt, "room-action-Settings");
+    wait_until(&mut rt, |rt| rt.find("moderated").is_some());
+    let measure = |rt: &mut Runtime<Window>, state: &str| {
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let height = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("topic-scroll"))
+            .expect("topic grows with the text")
+            .rect[3];
+        let expected = web[state].as_f64().unwrap() as f32;
+        assert!(
+            (height - expected).abs() <= 1.,
+            "{state} topic height {height}, web {expected}"
+        );
+    };
+    measure(&mut rt, "empty");
+    click(&mut rt, "topic");
+    rt.paste(web["paste"].as_str().unwrap());
+    rt.frame(0.016);
+    assert_eq!(rt.state.form.get("topic"), web["draft"].as_str().unwrap());
+    measure(&mut rt, "full");
+    for locked in [true, false] {
+        rt.window_focus(false);
+        rt.frame(0.016);
+        rt.window_focus(true);
+        wait_until(&mut rt, |rt| (rt.find("apply-topic").is_none()) == locked);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("check-moderated"))
+                .unwrap()
+                .text
+                .as_deref()
+                == Some("✓"),
+            locked
+        );
+        if locked {
+            replace_input(&mut rt, "topic", "must stay read only");
+        }
+        assert_eq!(rt.state.form.get("topic"), web["draft"].as_str().unwrap());
+    }
+    replace_input(&mut rt, "limit", "0");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    replace_input(&mut rt, "key", "sample");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.role == "alert" && e.text.as_deref() == web["error"].as_str())
+    );
+    replace_input(&mut rt, "limit", "25");
+    assert!(rt.find("mode-error").is_none());
+    let expanded = |rt: &Runtime<Window>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("list-bans"))
+            .unwrap()
+            .expanded
+    };
+    let before = expanded(&rt);
+    edit_click(&mut rt, "list-bans");
+    assert_eq!(json!([before, expanded(&rt)]), web["expanded"]);
 }

@@ -29,6 +29,8 @@ export const layout = {
   welcomeWidth: 34,
   welcomeGap: 0.9,
   bannerPad: 0.4,
+  topicMinLines: 3,
+  topicMaxLines: 10,
   topicWidth: 32,
   motdWidth: 48,
   topicHeight: 40,

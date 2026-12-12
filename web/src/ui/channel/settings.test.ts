@@ -176,6 +176,29 @@ describe("channel settings in both clients", () => {
     }
   })
 
+  it("replaces a delayed update on return, then stops reading when closed", async () => {
+    vi.useFakeTimers()
+    try {
+      const read = vi.fn().mockResolvedValue({ settings: base, may: [] })
+      const listeners = new Set<() => void>()
+      const panel = channelSettings.editor(read, vi.fn(), vi.fn())
+      panel.start((refresh) => {
+        listeners.add(refresh)
+        return () => listeners.delete(refresh)
+      })
+      panel.observe(1)
+      panel.observe(2)
+      for (const refresh of listeners) refresh()
+      expect(read).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(read).toHaveBeenCalledTimes(2)
+      panel.close()
+      expect(listeners.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("blocks duplicate sends, scopes errors to the edited field and ignores late replies after close", async () => {
     const key = Promise.withResolvers<{ confirmed: boolean; note?: string }>()
     const send = vi.fn((request: Moderation) => request.kind === "key" ? key.promise : Promise.reject(new Error("Not allowed")))

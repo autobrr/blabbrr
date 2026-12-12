@@ -1,7 +1,7 @@
 import { X } from "lucide-react"
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type SubmitEvent } from "react"
 
-import { channelSettings, channelTitle, topicEditor } from "@/core/presentation"
+import { channelSettings, channelTitle, layout, topicEditor, topicText } from "@/core/presentation"
 import type { BufferId, Moderation, ModerationKind } from "@/protocol"
 
 import { Panel, TextInput, useLookups, useSession, useSessionState } from "../kit"
@@ -65,15 +65,18 @@ function Body({ id }: { readonly id: BufferId }) {
     const refresh = () => {
       if (!document.hidden) void editor.refresh()
     }
-    void editor.refresh()
-    document.addEventListener("visibilitychange", refresh)
+    const shown = () => {
+      if (!document.hasFocus()) refresh()
+    }
+    editor.start(session.onResume)
+    document.addEventListener("visibilitychange", shown)
     window.addEventListener("online", refresh)
     return () => {
-      document.removeEventListener("visibilitychange", refresh)
+      document.removeEventListener("visibilitychange", shown)
       window.removeEventListener("online", refresh)
       editor.close()
     }
-  }, [editor])
+  }, [editor, session])
 
   const act: Act = (slot, action) => void editor.act(slot, action)
   const may = data?.may ?? nothing
@@ -149,9 +152,10 @@ function TopicField({ current, topicLock, may, change, act }: { readonly current
         className="channel-topic-text"
         value={draft}
         rows={2}
+        style={{ minBlockSize: `${layout.topicMinLines}lh`, maxBlockSize: `${layout.topicMaxLines}lh` }}
         readOnly={locked || sending}
         placeholder={placeholder}
-        onChange={(event) => setDraft(event.target.value.replace(/[\r\n]+/g, " "))}
+        onChange={(event) => setDraft(topicText(event.target.value))}
         onKeyDown={enter}
       />
       {locked ? (

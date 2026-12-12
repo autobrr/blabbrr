@@ -103,6 +103,7 @@ export type MuteTarget = { readonly buffer: BufferId } | { readonly network: Net
 
 export type Session = {
   readonly subscribe: (listener: () => void) => Cancel
+  readonly onResume: (listener: () => void) => Cancel
   readonly getState: () => SessionState
   readonly start: () => void
   readonly stop: () => void
@@ -186,6 +187,10 @@ export function createSession(options: SessionOptions): Session {
     })
 
   const listeners = new Set<() => void>()
+  const resumes = new Set<() => void>()
+  const resume = () => {
+    for (const listener of [...resumes]) listener()
+  }
   let state = initial
   let stream: Stream | null = null
   let floor: MessageId | null = null
@@ -547,6 +552,7 @@ export function createSession(options: SessionOptions): Session {
     const was = state.link
     updateLink(status)
     if (status === "live" && was !== "live") {
+      if (was === "reconnecting") resume()
       for (const buffer of state.timelines.keys()) {
         dispatch(buffer, { type: "retry" })
       }
@@ -628,6 +634,10 @@ export function createSession(options: SessionOptions): Session {
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    onResume(listener) {
+      resumes.add(listener)
+      return () => resumes.delete(listener)
     },
     getState: () => state,
     start() {
@@ -741,7 +751,10 @@ export function createSession(options: SessionOptions): Session {
       return true
     },
     attend(next) {
-      if (next && !attending) roster.resume()
+      if (next && !attending) {
+        roster.resume()
+        resume()
+      }
       attending = next
       if (next && state.active !== null) {
         considerRead(state.active)

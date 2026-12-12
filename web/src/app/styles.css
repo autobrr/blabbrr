@@ -3035,8 +3035,6 @@
 
   .channel-topic-text {
     field-sizing: content;
-    min-block-size: 3lh;
-    max-block-size: 10lh;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--input);
     border-radius: var(--radius-md);

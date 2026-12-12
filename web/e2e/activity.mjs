@@ -168,6 +168,55 @@ const bothNetworks = {
   ],
 }
 
+async function editingTopic(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    await page.locator(".room", { hasText: "#test" }).first().click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Channel settings" }).click()
+    const panel = page.locator('[data-panel="channel"]')
+    await panel.locator(".channel-switches").waitFor()
+    const topic = panel.getByRole("textbox", { name: "Topic" })
+    const height = async () => (await topic.boundingBox()).height
+    const empty = await height()
+    const paste = "Weekend 🎉\r\n\nplans\n" + "new topic ".repeat(120)
+    await topic.fill(paste)
+    const draft = await topic.inputValue()
+    assert.equal(draft, "Weekend 🎉 plans " + "new topic ".repeat(120))
+    const full = await height()
+    assert.ok(full > empty * 2)
+    const resume = async () => {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
+        window.dispatchEvent(new Event("blur"))
+        delete document.hasFocus
+        window.dispatchEvent(new Event("focus"))
+      })
+    }
+    for (const locked of [true, false]) {
+      await resume()
+      await panel.locator(locked ? "textarea:read-only" : "textarea:read-write").waitFor({ timeout: 2500 })
+      assert.equal(await topic.inputValue(), draft)
+      assert.equal(await panel.getByRole("checkbox", { name: "Moderated" }).isChecked(), locked)
+    }
+    const limit = panel.getByLabel("User limit")
+    await limit.fill("0")
+    await limit.press("Enter")
+    const error = await panel.getByRole("alert").innerText()
+    await panel.getByLabel("Key", { exact: true }).fill("sample")
+    assert.equal(await panel.getByRole("alert").innerText(), error)
+    await limit.fill("25")
+    assert.equal(await panel.getByRole("alert").count(), 0)
+    const bans = panel.locator('[data-list="bans"]')
+    const expanded = [await bans.evaluate((node) => node.open)]
+    await bans.locator("summary").click()
+    expanded.push(await bans.evaluate((node) => node.open))
+    assert.deepEqual(expanded, [false, true])
+    return { empty, full, paste, draft, error, expanded }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function movingPanels(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -426,6 +475,7 @@ async function measureRelay(url) {
   }
 }
 
+let settingsReads = 0
 let historyLines = messages
 let stageStream
 let failure
@@ -450,6 +500,10 @@ const server = createServer((req, res) => {
     case "/api/buffers/3/muted":
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
+    case "/api/buffers/3/settings": {
+      const locked = ++settingsReads === 2
+      return res.end(JSON.stringify({ settings: { topicLock: locked, moderated: locked, lists: [{ name: "bans", entries: [] }] }, may: locked ? [] : ["topicLock", "moderated", "limit", "key"] }))
+    }
     case "/api/buffers/3/members": return res.end(JSON.stringify({ members: [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may: [] }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
@@ -817,8 +871,10 @@ async function run(test, read, steps, lines = messages) {
   historyLines = lines
   const port = server.address().port
   stageStream = steps && controlledStream(steps)
+  settingsReads = 0
   const layout = await read("http://127.0.0.1:" + port)
   stageStream = steps && controlledStream(steps)
+  settingsReads = 0
   if (failure) failure = failingHistory()
   if (relay) relay = relayHistory()
   await checkNative("blabbrr-desktop", "tests::" + test, {
@@ -844,6 +900,7 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])
   relay = relayHistory()

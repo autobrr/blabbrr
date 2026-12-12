@@ -56,8 +56,8 @@ impl Window {
                 return;
             };
             self.form.set(
-                "invalid-mode",
-                if field.error.is_some() { slot } else { "" },
+                &format!("invalid-{slot}"),
+                if field.error.is_some() { "yes" } else { "" },
             );
             field.set
         };
@@ -72,46 +72,57 @@ impl Window {
         };
         let topic = panel.topic;
         let mut body = stack().gap(14.).child(heading("Topic").key("topic-title"));
+        let rem = self.rem();
+        let sending = topic.status.sending;
+        let readonly = topic.locked || sending;
+        let empty = TextEdit::default();
+        let input = text_input(
+            self.form.fields.get("topic").unwrap_or(&empty),
+            TextStyle::new(rem, 400.).lh(layout::LINEHEIGHT * rem),
+        )
+        .key("topic")
+        .label("Topic")
+        .placeholder(&topic.placeholder, dim())
+        .color(if readonly { dim() } else { foreground() })
+        .w_full()
+        .min_h(layout::TOPICMINLINES * layout::LINEHEIGHT * rem)
+        .py(0.5 * rem + 1.)
+        .px(0.75 * rem + 1.)
+        .border(1., edge())
+        .radius(radius_md(rem))
+        .focus_border(blue())
+        .read_only(readonly)
+        .on_edit(|s: &mut Window| s.form.fields.entry("topic".into()).or_default())
+        .on_input_change(move |s: &mut Window, _| {
+            if s.form.get("topic").contains(['\r', '\n'])
+                && let Some(panel) = s.panel_for(room)
+                && let Some(field) = s.form.fields.get_mut("topic")
+            {
+                field.amend_text(panel.topic.text);
+            }
+        })
+        .on_submit(|s: &mut Window, _| s.submit_mode("topic"));
+        body = body.child(
+            rune::auto_grow(
+                input,
+                layout::TOPICMINLINES as usize,
+                layout::TOPICMAXLINES as usize,
+            )
+            .key("topic-scroll"),
+        );
         if topic.locked {
-            let text = if topic.current.is_empty() {
-                topic.placeholder
-            } else {
-                topic.current
-            };
-            body = body
-                .child(
-                    label(text, 14., 400., dim())
-                        .wrap()
-                        .selectable(true)
-                        .key("locked-topic")
-                        .w_full()
-                        .min_h(60.)
-                        .padding(10.)
-                        .border(1., edge())
-                        .radius(7.),
-                )
-                .child(hint(topic.hint).key("topic-hint"));
+            body = body.child(hint(topic.hint).key("topic-hint"));
         } else {
-            let sending = topic.status.sending;
-            body = body
-                .child(
-                    self.form
-                        .input("topic", &topic.placeholder, false)
-                        .label("Topic")
-                        .h(60.)
-                        .disabled(sending)
-                        .on_submit(|s: &mut Window, _| s.submit_mode("topic")),
-                )
-                .child(
-                    group().key("topic-actions").child(spacer()).child(
-                        action(
-                            "apply-topic",
-                            if sending { "Saving…" } else { &topic.action },
-                        )
-                        .disabled(sending || topic.request.is_none())
-                        .on_press(|s: &mut Window| s.submit_mode("topic")),
-                    ),
-                );
+            body = body.child(
+                group().key("topic-actions").child(spacer()).child(
+                    action(
+                        "apply-topic",
+                        if sending { "Saving…" } else { &topic.action },
+                    )
+                    .disabled(sending || topic.request.is_none())
+                    .on_press(|s: &mut Window| s.submit_mode("topic")),
+                ),
+            );
         }
         body = failure(body, topic.status.failure);
         if let Some(error) = panel.error {
@@ -160,6 +171,8 @@ impl Window {
             foreground(),
         ));
         let sending = field.status.sending;
+        let invalid_key = format!("invalid-{key}");
+        let invalid = self.form.on(&invalid_key) && field.error.is_some();
         if field.allowed {
             let submit = key.clone();
             let input = self
@@ -169,9 +182,10 @@ impl Window {
                 .w(0.)
                 .grow(1.)
                 .min_w(0.)
-                .disabled(sending)
-                .on_input_change(|s: &mut Window, _: &mut Tx| {
-                    s.form.fields.remove("invalid-mode");
+                .read_only(sending)
+                .invalid(invalid)
+                .on_input_change(move |s: &mut Window, _: &mut Tx| {
+                    s.form.fields.remove(&invalid_key);
                 })
                 .on_submit(move |s: &mut Window, _| s.submit_mode(&submit));
             let submit = key.clone();
@@ -203,9 +217,7 @@ impl Window {
             );
         }
         body = body.child(hint(if sending { waiting } else { &field.hint }));
-        if self.form.get("invalid-mode") == key
-            && let Some(error) = field.error
-        {
+        if invalid && let Some(error) = field.error {
             return body.child(
                 label(error, 13., 500., danger())
                     .key("mode-error")
@@ -228,6 +240,7 @@ impl Window {
                     .key(key.clone())
                     .role("button")
                     .label(format!("{} {}", list.title, list.count))
+                    .expanded(open)
                     .focusable(true)
                     .cursor(Cursor::Pointer)
                     .h(34.)

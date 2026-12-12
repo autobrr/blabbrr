@@ -767,6 +767,7 @@ pub struct ModeStatus {
 
 #[derive(Deserialize)]
 pub struct ChannelTopic {
+    pub text: String,
     pub current: String,
     pub sync: bool,
     pub locked: bool,
