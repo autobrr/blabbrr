@@ -11,7 +11,7 @@ impl Window {
             .w_full()
             .on_layout_tx(move |s: &mut Window, [_, y, _, height], tx| {
                 let offset = y - s.timeline_top;
-                if offset <= 1. && offset + height > 1. {
+                if (i == 0 || offset <= 1.) && offset + height > 1. {
                     s.anchors.insert(room, (id, offset));
                 }
                 tx.live_only();

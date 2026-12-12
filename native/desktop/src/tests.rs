@@ -4532,6 +4532,92 @@ fn activity_with_history() {
     assert!(rt.find("jump-unread").is_none());
 }
 
+#[track_caller]
+fn line_offset(rt: &Runtime<Window>, id: u64) -> f32 {
+    let key = format!("line-{id}-false");
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+        .unwrap_or_else(|| panic!("Missing visible line {id}"))
+        .rect[1]
+        - rt.state.timeline_top
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs switches conversations at the history notice"]
+fn return_to_start() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    for case in measured_cases(&web, &[0, 20], |v| v["inset"].as_u64().unwrap()) {
+        let top = case["inset"].as_f64().unwrap() as f32;
+        rt.update(|_, tx| tx.scroll_to_instant("timeline", 0., top));
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let before = line_offset(&rt, 1);
+        assert!((before - case["before"].as_f64().unwrap() as f32).abs() <= 1.1);
+        assert!(rt.state.away);
+        click(&mut rt, "room-4");
+        wait_for(&mut rt, |s| s.chat.active == Some(4) && !s.chat.loading);
+        click(&mut rt, "room-3");
+        rt.settle_all();
+        rt.frame(0.016);
+        let after = line_offset(&rt, 1);
+        assert!((after - case["after"].as_f64().unwrap() as f32).abs() <= 1.1);
+        assert!(
+            (after - before).abs() <= 1.,
+            "First line moved from {before} to {after}, Chromium {case}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs sends a live line after each reply jump"]
+fn follow_replies() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    for case in measured_cases(&web, &[84, 83], |v| v["id"].as_u64().unwrap()) {
+        let id = case["id"].as_u64().unwrap();
+        click(&mut rt, &format!("reply-context-{id}"));
+        rt.settle_all();
+        rt.frame(0.016);
+        let target = case["target"].as_u64().unwrap();
+        assert_eq!(rt.state.chat.flash, Some(target));
+        let before = line_offset(&rt, target);
+        assert_eq!(
+            rt.state.chat.following, case["bottom"],
+            "Following after reply {id}"
+        );
+        advance_fixture();
+        wait_for(&mut rt, |s| {
+            s.chat.lines.last().map(|m| m.id) == case["next"].as_u64()
+        });
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_eq!(
+            rt.scroll_at_bottom("timeline"),
+            case["bottom"].as_bool(),
+            "After reply {id}"
+        );
+        assert_eq!(!rt.state.away, case["bottom"], "Following after reply {id}");
+        let pills: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref() == Some("jump"))
+            .map(|e| e.label.unwrap())
+            .collect();
+        assert_eq!(json!(pills), case["pill"]);
+        let after = line_offset(&rt, target);
+        let movement = (case["after"].as_f64().unwrap() - case["before"].as_f64().unwrap()) as f32;
+        assert!(
+            (after - before - movement).abs() <= 1.1,
+            "Reply {id} moved {before} to {after}, web {case}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs holds and then rejects the earlier page"]
 fn jump_while_paging() {

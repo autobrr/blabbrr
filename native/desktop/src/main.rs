@@ -89,6 +89,14 @@ struct Window {
 }
 
 impl Window {
+    fn set_away(&mut self, away: bool) -> bool {
+        if self.away == away {
+            return false;
+        }
+        self.away = away;
+        self.read();
+        true
+    }
     fn read(&mut self) {
         self.chat
             .read(!self.away && !self.chat.has_newer, self.focused);
@@ -525,7 +533,7 @@ fn chat_list(key: &'static str) -> El {
 }
 
 fn timeline(s: &Window, compact: bool) -> El {
-    chat_list("timeline")
+    let list = chat_list("timeline")
         .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
             s.timeline_top = top;
             s.timeline_height = height;
@@ -536,15 +544,17 @@ fn timeline(s: &Window, compact: bool) -> El {
             stick_bottom: !s.away,
         })
         .scroll_anchor()
-        .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), |s: &mut Window, away| {
-            let changed = s.away != away;
-            s.away = away;
-            if changed {
-                s.read()
-            }
-            changed
-        })
-        .child(history::content(s, compact))
+        .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), Window::set_away)
+        .child(history::content(s, compact));
+    let Some(handle) = s.handle.clone().filter(|_| s.away) else {
+        return list;
+    };
+    let room = s.chat.active;
+    list.on_scroll_offset(move |position| {
+        if position.max[1] - position.offset[1] < layout::FOLLOWSLACKPX {
+            handle.update_if(move |s, _| s.chat.active == room && s.set_away(false));
+        }
+    })
 }
 
 enum Dock {

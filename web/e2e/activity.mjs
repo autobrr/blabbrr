@@ -143,7 +143,10 @@ function controlledStream(steps) {
   let frame = 0
   const send = () => {
     const value = steps[frame]
-    if (value) stream?.write("event: snapshot\ndata: " + JSON.stringify(value) + "\n\n")
+    if (value) {
+      const event = value.kind === "message" ? "message" : "snapshot"
+      stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
+    }
   }
   return (path, res) => {
     if (path === "/api/events") {
@@ -1210,6 +1213,59 @@ async function measure(url) {
   }
 }
 
+async function returnToStart(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const log = page.getByRole("log")
+    const first = page.locator('[data-row="m1"]')
+    const offset = () => first.evaluate((row) => row.getBoundingClientRect().top - row.closest(".scroller").getBoundingClientRect().top)
+    const results = []
+    for (const inset of [0, 20]) {
+      await log.evaluate((node, inset) => { node.scrollTop = -node.scrollHeight + node.clientHeight + inset }, inset)
+      await page.locator(".pill-bottom").waitFor()
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const before = await offset()
+      assert.ok(before > 0 && before < 150)
+      await page.locator(".room", { hasText: "spruce" }).first().click()
+      await page.getByText("Nothing has been said here yet.", { exact: true }).waitFor({ timeout: 3000 })
+      await page.locator(".room", { hasText: "maple" }).first().click()
+      await first.waitFor()
+      const after = await offset()
+      assert.ok(Math.abs(after - before) <= 1, "Returning to the first message moved it from " + before + " to " + after)
+      results.push({ inset, before, after })
+    }
+    return results
+  } finally {
+    await browser.close()
+  }
+}
+
+async function followReplies(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const results = []
+    for (const [id, target, next] of [[84, 80, 85], [83, 43, 86]]) {
+      await page.locator('[data-row="m' + id + '"] .reply-context').click()
+      const row = page.locator('[data-row="m' + target + '"]')
+      await row.and(page.locator("[data-flash]")).waitFor()
+      const offset = () => row.evaluate((line) => line.getBoundingClientRect().top - line.closest(".scroller").getBoundingClientRect().top)
+      const before = await offset()
+      await advance(url)
+      await page.locator('[data-row="m' + next + '"]').waitFor({ state: "attached" })
+      const bottom = await page.getByRole("log").evaluate((log) => Math.abs(log.scrollTop) <= 1)
+      assert.equal(bottom, id === 84)
+      const pill = await page.locator(".pill-bottom").allTextContents()
+      assert.deepEqual(pill, bottom ? [] : ["1 new message"])
+      const after = await offset()
+      if (!bottom) assert.ok(Math.abs(after - before) <= 1)
+      results.push({ id, target, next, bottom, pill, before, after })
+    }
+    return results
+  } finally {
+    await browser.close()
+  }
+}
+
 async function jumpWhilePaging(url) {
   const pending = once(server, "paging", { signal: AbortSignal.timeout(15000) })
   const { browser, page } = await openHistory(url, '.row[data-row="m103"]')
@@ -1559,6 +1615,13 @@ try {
   await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
+  const replies = messages.slice()
+  for (const [id, to] of [[84, 80], [83, 43]]) {
+    replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }
+  }
+  const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
+  await run("return_to_start", returnToStart, [north])
+  await run("follow_replies", followReplies, [north, ...arrivals], replies)
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
