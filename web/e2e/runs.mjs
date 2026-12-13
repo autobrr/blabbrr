@@ -41,8 +41,8 @@ const measure = (page, lines) =>
       return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, height: rect.height, width: rect.width }
     }
     const texts = ours.map((row) => box(row.querySelector(".text")))
-    const buttons = ours.map((row) => {
-      const button = row.querySelector(".row-actions button")
+    const buttons = (selector) => ours.map((row) => {
+      const button = row.querySelector(selector)
       return button === null || getComputedStyle(row.querySelector(".row-actions")).display === "none" ? null : box(button)
     })
     return {
@@ -51,7 +51,8 @@ const measure = (page, lines) =>
       inRun: texts.slice(1).map((text, step) => Math.round(text.top - texts[step].bottom)),
       heights: ours.slice(1).map((row) => Math.round(box(row).height)),
       above: before === undefined ? null : Math.round(box(ours[0].querySelector(".nick")).top - box(before.querySelector(".text") ?? before).bottom),
-      buttons,
+      buttons: buttons(".row-actions button"),
+      menus: buttons(".row-actions .message-more"),
       rows: ours.map((row) => box(row)),
     }
   }, lines)
@@ -70,10 +71,12 @@ if (phoneLines !== null) {
   check(run.heights.every((height) => height <= run.line + 6), "a one-line message in a run is only as tall as its text, not as tall as its reply button", `${run.heights.join(", ")} px for a ${run.line} px line`)
   check(run.above !== null && run.above >= 10 && run.above >= 2 * Math.max(...run.inRun), "a new speaker still starts after a clear gap, at least twice the gap inside a run", `${run.above} px above the run`)
   const targets = run.buttons
-  const sized = targets.every((target) => target !== null && target.width >= 44 && target.height >= 24)
+  const sized = (buttons) => buttons.every((target) => target !== null && target.width >= 44 && target.height >= 24)
+  const sizes = (buttons) => JSON.stringify(buttons.map((target) => target && `${target.width}x${target.height}`))
   const apart = targets.every((target, step) => step === 0 || target.top >= targets[step - 1].bottom)
   const inside = targets.every((target, step) => target.top >= run.rows[step].top - 0.5 && target.bottom <= run.rows[step].bottom + 0.5)
-  check(sized, "every line in the run keeps a reply button at least 44 pixels wide and 24 tall", JSON.stringify(targets.map((target) => target && `${Math.round(target.width)}x${Math.round(target.height)}`)))
+  check(sized(targets), "every line in the run keeps a reply button at least 44 pixels wide and 24 tall", sizes(targets))
+  check(sized(run.menus), "every line keeps a message menu button at least 44 pixels wide and 24 tall", sizes(run.menus))
   check(apart && inside, "the reply buttons of neighbouring lines never overlap, and each stays on its own line", JSON.stringify(targets.map((target) => target && [Math.round(target.top), Math.round(target.bottom)])))
   await phone.page.locator(".row", { hasText: phoneLines[1] }).locator(".row-actions button").first().tap()
   const answering = await phone.page.locator(".reply-bar").isVisible().catch(() => false)
