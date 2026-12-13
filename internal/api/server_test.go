@@ -859,6 +859,10 @@ func TestTheServerBufferTakesCommandsAndSaysPlainlyWhatItCannotDo(t *testing.T) 
 	if code != http.StatusBadRequest || !strings.Contains(body, `"blabbrr does not know /whois. To send it to the server as it is, type /quote WHOIS zeph"`) {
 		t.Errorf("an unknown command answered %d %s, want the way to send it anyway", code, body)
 	}
+	code, body = send("/msg nobody hello")
+	if code != http.StatusConflict || !strings.Contains(body, `"No such nick/channel"`) {
+		t.Errorf("a message the network refused answered %d %s, want the reason the network gave", code, body)
+	}
 	code, body = send("/join #help")
 	var joined struct {
 		Opened domain.BufferID `json:"opened"`

@@ -76,6 +76,9 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		if target == "" || words == "" {
 			return command{}, fmt.Errorf("%w: write /msg, a nick or a channel, then the message", ErrInvalid)
 		}
+		if strings.Contains(target, ",") {
+			return command{}, fmt.Errorf("%w: /msg goes to one nick or channel at a time", ErrInvalid)
+		}
 		return command{kind: commandMessage, target: target, text: words, opens: strings.EqualFold(verb, "query")}, nil
 	case "join", "j":
 		name, key, _ := strings.Cut(rest, " ")

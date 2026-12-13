@@ -400,6 +400,11 @@ func TestAMessageToNickServKeepsThePasswordOutOfTheHistory(t *testing.T) {
 	if len(stored) != 1 || stored[0].Text != "IDENTIFY ••••••" || stored[0].Buffer != started.bufferNamed(t, "NickServ").ID || sent.Opened != 0 {
 		t.Fatalf("stored %+v (opened %d), want one hidden line in the NickServ chat and the server buffer kept open", stored, sent.Opened)
 	}
+	styled, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: "/msg NickServ IDENTIFY \x02reader\x02 hunter2", ClientTag: "ns-2"})
+	if err != nil || len(styled.Messages) != 1 || styled.Messages[0].Text != "IDENTIFY ••••••" || len(styled.Messages[0].Style) != 0 {
+		t.Fatalf("stored %+v (%v), want the hidden line without the formatting of the text it replaced", styled.Messages, err)
+	}
+	started.server.Hold("zeph")
 	queried, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: "/query zeph hi", ClientTag: "q-1"})
 	if err != nil || queried.Opened != started.bufferNamed(t, "zeph").ID {
 		t.Fatalf("/query opened %d (%v), want the chat with zeph", queried.Opened, err)

@@ -55,6 +55,8 @@ func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 		{"/me waves", server, ErrInvalid},
 		{"/me", channel, ErrInvalid},
 		{"/msg NickServ", server, ErrInvalid},
+		{"/msg NickServ,ChanServ identify hunter2", server, ErrInvalid},
+		{"/query zeph,mira hi", channel, ErrInvalid},
 		{"/join", server, ErrInvalid},
 		{"/part", server, ErrInvalid},
 		{"/quote", server, ErrInvalid},

@@ -46,6 +46,8 @@ type Options struct {
 	Upstreams []Upstream
 	Motd      []string
 	MotdOnAsk bool
+	Lacks     []string
+	Rewrite   func(text string) string
 }
 
 type Upstream struct {
@@ -61,6 +63,8 @@ type Heard struct {
 	From   string
 	Target string
 	Text   string
+	Tags   map[string]string
+	ID     string
 }
 
 type Server struct {
@@ -73,7 +77,10 @@ type Server struct {
 	channels map[string]*channel
 	ghosts   map[string]string
 	accounts map[string]string
+	away     map[string]string
 	heard    func(Heard)
+	holding  bool
+	held     []func()
 }
 
 type channel struct {
@@ -116,6 +123,7 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 		channels: make(map[string]*channel),
 		ghosts:   make(map[string]string),
 		accounts: make(map[string]string),
+		away:     make(map[string]string),
 	}
 	for _, opts := range options.Channels {
 		ch := newChannel(opts.Name)
@@ -279,24 +287,51 @@ func (s *Server) Hold(nick string) {
 }
 
 func (s *Server) Say(nick, target, text string) {
-	s.deliver(nick, "PRIVMSG", target, text)
+	s.deliver(nick, "PRIVMSG", target, text, nil)
+}
+
+func (s *Server) SayTagged(nick, target, text string, tags map[string]string) {
+	s.deliver(nick, "PRIVMSG", target, text, tags)
 }
 
 func (s *Server) Notice(nick, target, text string) {
-	s.deliver(nick, "NOTICE", target, text)
+	s.deliver(nick, "NOTICE", target, text, nil)
 }
 
-func (s *Server) deliver(nick, command, target, text string) {
+func (s *Server) Away(nick, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.away[domain.Fold(nick)] = message
+}
+
+func (s *Server) HoldAnswers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holding = true
+}
+
+func (s *Server) ReleaseAnswers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holding = false
+	for _, answer := range s.held {
+		answer()
+	}
+	s.held = nil
+}
+
+func (s *Server) deliver(nick, command, target, text string, tags map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stamp := s.stampLocked(tags)
 	if domain.IsChannelName(target) {
 		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
-			s.broadcastLocked(ch, nil, nick, command, target, text)
+			s.relayLocked(ch, nil, stamp, nick, command, target, text)
 		}
 		return
 	}
 	if recipient := s.clientLocked(target); recipient != nil {
-		s.sendLocked(recipient, nick, command, target, text)
+		s.rawLocked(recipient, stamp.line(recipient, nick, command, target, text))
 	}
 }
 
@@ -472,11 +507,14 @@ func (s *Server) capLocked(c *client, params []string) {
 }
 
 func (s *Server) offeredLocked() []string {
-	offered := []string{"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify"}
-	if len(s.options.Upstreams) > 0 {
-		offered = append(offered, "batch", upstreamsCap)
+	offered := []string{
+		"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify",
+		"batch", "echo-message", "labeled-response",
 	}
-	return offered
+	if len(s.options.Upstreams) > 0 {
+		offered = append(offered, upstreamsCap)
+	}
+	return slices.DeleteFunc(offered, func(name string) bool { return slices.Contains(s.options.Lacks, name) })
 }
 
 func (s *Server) offersLocked(name string) bool {
@@ -708,31 +746,157 @@ func (s *Server) joinLocked(c *client, name, key string) {
 }
 
 func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(Heard)) {
-	target, text := message.Params[0], message.Params[1]
-	heard := Heard{From: c.nick, Target: target, Text: text}
+	label := ""
+	if present, value := message.GetTag("label"); present && c.caps["labeled-response"] && c.caps["batch"] {
+		label = value
+	}
+	var (
+		answers  []ircmsg.Message
+		services []func()
+		heard    Heard
+		notify   func(Heard)
+	)
+	for target := range strings.SplitSeq(message.Params[0], ",") {
+		stamp := s.stampLocked(message.ClientOnlyTags())
+		got, service, delivered := s.sayLocked(c, target, message.Params[1], stamp)
+		answers = append(answers, got...)
+		switch {
+		case service != nil:
+			services = append(services, service)
+		case delivered:
+			heard, notify = Heard{From: c.nick, Target: target, Text: message.Params[1], Tags: stamp.client, ID: stamp.msgid}, s.heard
+		}
+	}
+	s.answerLocked(c, label, answers...)
+	for _, service := range services {
+		service()
+	}
+	return heard, notify
+}
+
+func (s *Server) sayLocked(c *client, target, text string, stamp stamp) ([]ircmsg.Message, func(), bool) {
+	if s.options.Rewrite != nil {
+		text = s.options.Rewrite(text)
+	}
+	refusal := func(code, reason string) ([]ircmsg.Message, func(), bool) {
+		return []ircmsg.Message{ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason)}, nil, false
+	}
+	var answers []ircmsg.Message
+	if c.caps["echo-message"] {
+		answers = append(answers, stamp.message(c, c.nick, "PRIVMSG", target, text))
+	}
 	switch {
 	case domain.IsChannelName(target):
 		ch := s.channelLocked(target)
 		if _, present := ch.members[domain.Fold(c.nick)]; !present || ch.silenced(c.nick, c.account) {
-			s.numericLocked(c, "404", target, "Cannot send to channel")
-			return Heard{}, nil
+			return refusal("404", "Cannot send to channel")
 		}
-		s.broadcastLocked(ch, c, c.nick, "PRIVMSG", target, text)
+		s.relayLocked(ch, c, stamp, c.nick, "PRIVMSG", target, text)
 	case strings.EqualFold(target, "NickServ"):
-		s.nickServLocked(c, text)
-		return Heard{}, nil
+		return answers, func() { s.nickServLocked(c, text) }, true
 	case s.options.InviteBot != "" && strings.EqualFold(target, s.options.InviteBot):
-		s.inviteBotLocked(c, text)
-		return Heard{}, nil
+		return answers, func() { s.inviteBotLocked(c, text) }, true
 	default:
-		if recipient := s.clientLocked(target); recipient != nil {
-			s.sendLocked(recipient, c.nick, "PRIVMSG", target, text)
-		} else if _, ghost := s.ghosts[domain.Fold(target)]; !ghost {
-			s.numericLocked(c, "401", target, "No such nick/channel")
-			return Heard{}, nil
+		recipient := s.clientLocked(target)
+		if _, ghost := s.ghosts[domain.Fold(target)]; recipient == nil && !ghost {
+			return refusal("401", "No such nick/channel")
+		}
+		if recipient != nil {
+			s.rawLocked(recipient, stamp.line(recipient, c.nick, "PRIVMSG", target, text))
+		}
+		if message, away := s.away[domain.Fold(target)]; away {
+			answers = append(answers, ircmsg.MakeMessage(nil, serverName, "301", cmpNick(c.nick), target, message))
 		}
 	}
-	return heard, s.heard
+	return answers, nil, true
+}
+
+func (s *Server) answerLocked(c *client, label string, answers ...ircmsg.Message) {
+	if s.holding {
+		s.held = append(s.held, func() { s.answerNowLocked(c, label, answers) })
+		return
+	}
+	s.answerNowLocked(c, label, answers)
+}
+
+func (s *Server) answerNowLocked(c *client, label string, answers []ircmsg.Message) {
+	if _, connected := s.clients[c]; !connected {
+		return
+	}
+	switch {
+	case label == "":
+		for _, answer := range answers {
+			s.messageLocked(c, answer)
+		}
+	case len(answers) == 0:
+		s.taggedLocked(c, map[string]string{"label": label}, "ACK")
+	case len(answers) == 1:
+		answers[0].SetTag("label", label)
+		s.messageLocked(c, answers[0])
+	default:
+		batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+		s.taggedLocked(c, map[string]string{"label": label}, "BATCH", "+"+batch, "labeled-response")
+		for _, answer := range answers {
+			answer.SetTag("batch", batch)
+			s.messageLocked(c, answer)
+		}
+		s.taggedLocked(c, nil, "BATCH", "-"+batch)
+	}
+}
+
+func (s *Server) messageLocked(c *client, message ircmsg.Message) {
+	if line, err := message.Line(); err == nil {
+		s.rawLocked(c, strings.TrimRight(line, "\r\n"))
+	}
+}
+
+type stamp struct {
+	msgid  string
+	at     string
+	client map[string]string
+}
+
+func (s *Server) stampLocked(client map[string]string) stamp {
+	return stamp{
+		msgid:  "sim" + strconv.FormatUint(s.msgids.Add(1), 36),
+		at:     time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		client: client,
+	}
+}
+
+func (m stamp) message(c *client, source, command string, params ...string) ircmsg.Message {
+	tags := make(map[string]string)
+	if c.caps["server-time"] {
+		tags["time"] = m.at
+	}
+	message := ircmsg.MakeMessage(tags, sourceOf(source), command, params...)
+	if c.caps["message-tags"] {
+		message.SetTag("msgid", m.msgid)
+		for name, value := range m.client {
+			message.SetTag(name, value)
+		}
+	}
+	return message
+}
+
+func (m stamp) line(c *client, source, command string, params ...string) string {
+	message := m.message(c, source, command, params...)
+	line, err := message.Line()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(line, "\r\n")
+}
+
+func (s *Server) relayLocked(ch *channel, except *client, stamp stamp, source, command string, params ...string) {
+	for c := range s.clients {
+		if c == except || !c.registered {
+			continue
+		}
+		if _, member := ch.members[domain.Fold(c.nick)]; member {
+			s.rawLocked(c, stamp.line(c, source, command, params...))
+		}
+	}
 }
 
 func (s *Server) nickServLocked(c *client, text string) {

@@ -27,6 +27,7 @@ var (
 	ErrStopped      = errors.New("bouncer: stopped")
 	ErrPartialSend  = errors.New("bouncer: only part of the message was sent")
 	ErrUnknownSlash = errors.New("bouncer: unknown command")
+	ErrRefused      = errors.New("bouncer: the server refused the message")
 )
 
 const (
