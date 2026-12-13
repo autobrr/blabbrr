@@ -127,12 +127,16 @@ it.each(["older", "newer"] as const)("shows the nearest %s chunk first while kee
     const before = host.querySelector("article.row")
     rendered.length = 0
     reports.length = 0
+    session.near.mockClear()
     const expanded = { ...reading, chunks: edge === "older" ? chunks.slice(0, 3) : chunks.slice(2) }
     show(expanded)
     expect(rendered[0]).toEqual(edge === "older" ? ["m2", "m3"] : ["m3", "m4"])
     expect(rendered.at(-1)).toEqual(edge === "older" ? ["m1", "m2", "m3"] : ["m3", "m4", "m5"])
     expect(host.querySelector("[data-row=m3]")).toBe(before)
     expect(new Set(reports)).toEqual(new Set([2, 3]))
+    const requests = session.near.mock.calls.filter(([, side]) => side === edge)
+    expect(requests[0]).toEqual([room.id, edge, false])
+    expect(requests.at(-1)).toEqual([room.id, edge, true])
 
     show(reading)
     rendered.length = 0
@@ -140,6 +144,31 @@ it.each(["older", "newer"] as const)("shows the nearest %s chunk first while kee
     show({ ...expanded, target: { row } })
     expect(rendered[0]).toContain("m" + String(row))
     expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m" + String(row))
+  } finally {
+    cleanup()
+  }
+})
+
+it.each(["older", "newer"] as const)("paints the nearest rows of a full %s page before the rest", (edge) => {
+  const head = limits.chunk * 3
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: head, newest: head, unread: 0, mentions: 0 }
+  const chunks = [1, limits.chunk + 1, 2 * limits.chunk + 1].map((start) => ({
+    key: "m" + String(start),
+    messages: Array.from({ length: limits.chunk }, (_, i) => message(start + i)),
+  }))
+  const initial = edge === "older" ? chunks.slice(-1) : chunks.slice(0, 1)
+  const reading: Timeline = { ...createTimeline(null, null), status: "ready", following: false, chunks: initial }
+  const { rendered, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
+    rendered.length = 0
+    show({ ...reading, chunks })
+    const ids = chunks.flatMap(chunk => chunk.messages.map(({ id }) => "m" + String(id)))
+    const immediate = rendered[0] ?? []
+    expect(immediate.length).toBeGreaterThan(limits.chunk)
+    expect(immediate.length).toBeLessThan(2 * limits.chunk)
+    expect(immediate).toEqual(edge === "older" ? ids.slice(-immediate.length) : ids.slice(0, immediate.length))
+    expect(rendered.at(-1)).toEqual(ids)
   } finally {
     cleanup()
   }

@@ -39,11 +39,16 @@ function newestRows(blocks: RowBlock[], mode: StatusMode) {
   return first > 0 ? blocks.slice(first) : blocks
 }
 
-function retainedRows(blocks: RowBlock[], start?: string, end?: string) {
+type PageBlock = RowBlock & { readonly edge?: "older" | "newer" }
+
+function nearestRows(blocks: RowBlock[], start?: string, end?: string): PageBlock[] {
   const first = blocks.findIndex(block => block.chunk.key === start)
-  if (first > 0) return blocks.slice(first)
+  const older = blocks[first - 1]
+  if (first > 1 && older) return [{ ...older, edge: "older" }, ...blocks.slice(first)]
   const last = blocks.findLastIndex(block => block.chunk.key === end)
-  return last >= 0 && last < blocks.length - 1 ? blocks.slice(0, last + 1) : blocks
+  const newer = blocks[last + 1]
+  if (last >= 0 && last < blocks.length - 2 && newer) return [...blocks.slice(0, last + 1), { ...newer, edge: "newer" }]
+  return blocks
 }
 
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
@@ -91,12 +96,12 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const end = chunks.at(-1)?.key
   const page = useMemo(() => noHover ? { start, end, load, target } : null, [noHover, start, end, load, target])
   const ready = useDeferredValue(page)
-  let shown = blocks
+  let shown: PageBlock[] = blocks
   if (page && ready && ready !== page && timeline.status === "ready") {
     if (ready.load !== load && timeline.edge.kind === "attached" && target?.row === "latest" && timeline.following) {
       shown = newestRows(blocks, statusMode)
     } else if (ready.load === load && target === ready.target && !timeline.following) {
-      shown = retainedRows(blocks, ready.start, ready.end)
+      shown = nearestRows(blocks, ready.start, ready.end)
     }
   }
   const partial = shown !== blocks
@@ -297,10 +302,11 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
-            {shown.map(({ chunk, before, divider }) => (
+            {shown.map(({ chunk, before, divider, edge }) => (
               <ChunkView
                 key={chunk.key}
                 chunk={chunk}
+                edge={edge}
                 noHover={noHover}
                 previous={before}
                 divider={divider}

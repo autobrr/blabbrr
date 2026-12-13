@@ -10,6 +10,7 @@ import { buildRows } from "@/core/presentation"
 
 type Props = {
   readonly chunk: Chunk
+  readonly edge?: "older" | "newer"
   readonly previous: Message | null
   readonly divider: MessageId | null
   readonly flash: MessageId | null
@@ -57,12 +58,13 @@ function rememberHeight(chunk: HTMLDivElement | null) {
   }
 }
 
-export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, noHover, now, statusMode, nicks, onReply, onJump }: Props) {
+export const ChunkView = memo(function ChunkView({ chunk, edge, previous, divider, flash, noHover, now, statusMode, nicks, onReply, onJump }: Props) {
   const groups = useMemo(() => {
     const rows = buildRows(chunk.messages, previous, divider, statusMode)
     return rowGroups(chunk.messages, rows)
   }, [chunk.messages, previous, divider, statusMode])
 
+  const visible = edge === "older" ? groups.slice(-1) : edge === "newer" ? groups.slice(0, 1) : groups
   const render = (row: Rows[number]) => {
     switch (row.kind) {
       case "day":
@@ -116,8 +118,8 @@ export const ChunkView = memo(function ChunkView({ chunk, previous, divider, fla
     }
   }
   return (
-    <div className="chunk" ref={noHover ? rememberHeight : undefined}>
-      {groups.map(([key, rows]) => (
+    <div className="chunk" ref={noHover && !edge ? rememberHeight : undefined}>
+      {visible.map(([key, rows]) => (
         <div key={key} className="row-group" ref={noHover ? rememberHeight : undefined}>
           {rows.map(render)}
         </div>
