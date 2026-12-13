@@ -122,20 +122,21 @@ fn unread_badges() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
-    rt.state.settings["theme"] = json!("meridian");
     let cases = [
-        (false, "dark"),
-        (false, "light"),
-        (true, "dark"),
-        (true, "light"),
+        ("meridian", "dark"),
+        ("meridian", "light"),
+        ("kanagawa-wave", "dark"),
+        ("bubblegum", "light"),
     ];
-    for sample in measured_cases(
-        &web["styles"],
-        &cases.map(|(mention, mode)| (mention, Value::from(mode))),
-        |v| (v["mention"].as_bool().unwrap(), v["scheme"].clone()),
-    ) {
+    let expected: Vec<_> = [false, true]
+        .into_iter()
+        .flat_map(|mention| cases.map(|(theme, mode)| json!([mention, theme, mode])))
+        .collect();
+    for sample in measured_cases(&web["styles"], &expected, |v| {
+        json!([v["mention"], v["theme"], v["scheme"]])
+    }) {
         let mention = sample["mention"].as_bool().unwrap();
-        if sample["scheme"] == "dark" {
+        if sample["theme"] == "meridian" && sample["scheme"] == "dark" {
             advance_fixture();
             wait_for(&mut rt, |s| {
                 s.chat
@@ -144,6 +145,7 @@ fn unread_badges() {
                     .any(|c| c.id == 4 && c.badge.as_ref().is_some_and(|b| b.mention == mention))
             });
         }
+        rt.state.settings["theme"] = sample["theme"].clone();
         rt.state.settings["light"] = json!(sample["scheme"] == "light");
         rt.state.version += 1;
         rt.frame(0.016);

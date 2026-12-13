@@ -7535,11 +7535,29 @@ fn chat_shadows() {
         compare_shadows(&rt, "message-actions-75", &sample["actions"]);
         compare_shadows(&rt, "suggestions", &sample["popup"]);
         compare_shadows(&rt, "jump-unread", &sample["pill"]);
-        let pill = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("jump-unread"))
+        let els = rt.elements();
+        let find = |key| {
+            els.iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let send = find("send");
+        assert!(!send.disabled);
+        let icon = els
+            .iter()
+            .find(|e| !e.exiting && e.path.starts_with(&send.path) && e.text_color.is_some())
             .unwrap();
+        let ink = icon.text_color.unwrap();
+        compare_ink(send.fill, &sample["send"]["fill"], "Send");
+        compare_ink(ink, &sample["send"]["ink"], "Send icon");
+        let (a, b) = (ink.luminance(), send.fill.luminance());
+        assert!(
+            (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+            "Low Send contrast in {} {}",
+            sample["id"],
+            sample["mode"]
+        );
+        let pill = find("jump-unread");
         let radius = sample["radius"].as_f64().unwrap() as f32;
         assert!(
             (pill.radius - radius).abs() < 0.01,

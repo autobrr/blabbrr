@@ -710,6 +710,15 @@ function shadows(locator) {
   })
 }
 
+async function switchTheme(page, id, mode) {
+  await page.evaluate(({ id, mode }) => {
+    const newValue = JSON.stringify({ theme: id, mode, variations: {} })
+    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+  }, { id, mode })
+  await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
+    document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+}
+
 async function chatShadows(url) {
   const { browser, page } = await openHistory(url, '[data-row="m84"]')
   try {
@@ -723,16 +732,14 @@ async function chatShadows(url) {
     await row.locator(".row-actions").waitFor()
     for (const { id, swatch } of catalog.themes) {
       for (const mode of Object.keys(swatch)) {
-        await page.evaluate(({ id, mode }) => {
-          const newValue = JSON.stringify({ theme: id, mode, variations: {} })
-          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-        }, { id, mode })
-        await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
-          document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+        await switchTheme(page, id, mode)
         if (!await row.locator(".row-actions").isVisible()) await row.hover()
         const pill = page.locator(".pill-top")
+        const [send] = await measureControls(page.locator(".send:enabled"))
+        assert(send)
         const sample = {
           id, mode, size: textSizes.indexOf("large"), actions: await shadows(row.locator(".row-actions")), popup: await shadows(popup),
+          send: { fill: send.fill, ink: send.ink },
           pill: await shadows(pill), radius: await pill.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius)),
         }
         if (id === "napster") {
@@ -994,14 +1001,14 @@ async function unreadBadges(url) {
       await advance(url)
       await room.locator(mention ? ".badge-mention" : ".badge:not(.badge-mention)").waitFor()
       assert.equal(await total.count(), Number(mention))
-      for (const scheme of ["dark", "light"]) {
-        await page.evaluate(mode => { document.documentElement.dataset.scheme = mode }, scheme)
+      for (const [theme, scheme] of [["meridian", "dark"], ["meridian", "light"], ["kanagawa-wave", "dark"], ["bubblegum", "light"]]) {
+        await switchTheme(page, theme, scheme)
         const sidebar = await sample(badge)
         if (mention) assert.deepEqual(await sample(total), sidebar)
         await page.keyboard.press("Control+k")
         const jump = await sample(page.locator('[data-panel="palette"] .badge'))
         await dismissPanel(page, "palette")
-        styles.push({ scheme, mention, sidebar, jump })
+        styles.push({ theme, scheme, mention, sidebar, jump })
       }
     }
     const actions = []

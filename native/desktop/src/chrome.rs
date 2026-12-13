@@ -36,20 +36,10 @@ pub fn dot(rem: f32) -> El {
 }
 pub fn sidebar_badge(value: &blabbrr_core::Badge, rem: f32) -> El {
     let side = sidebar_colors();
-    badge(value, rem, side.primary, side.border, side.fg)
+    badge(value, rem, side.primary, side.border)
 }
-pub fn badge(
-    value: &blabbrr_core::Badge,
-    rem: f32,
-    accent: Color,
-    border: Color,
-    ink: Color,
-) -> El {
-    let (fill, ink) = if value.mention {
-        (accent, contrast_text(accent))
-    } else {
-        (border, ink)
-    };
+pub fn badge(value: &blabbrr_core::Badge, rem: f32, accent: Color, border: Color) -> El {
+    let fill = if value.mention { accent } else { border };
     row()
         .min_w(1.35 * rem)
         .h(1.35 * rem)
@@ -61,7 +51,7 @@ pub fn badge(
         .child(
             text(value.label.clone())
                 .font(TextStyle::new(0.75 * rem, 650.).lh(1.35 * rem))
-                .color(ink),
+                .color(contrast_text(fill)),
         )
 }
 fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {

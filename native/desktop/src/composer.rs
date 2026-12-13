@@ -208,7 +208,11 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .radius(radius_xl(rem))
         .center()
         .fill(if disabled { panel() } else { primary() })
-        .child(rune::icon(&chrome::SEND, 18.).color(if disabled { dim() } else { primary_ink() }))
+        .child(rune::icon(&chrome::SEND, 18.).color(if disabled {
+            dim()
+        } else {
+            contrast_text(primary())
+        }))
         .on_press(Window::submit);
     let editor = text_input(&s.draft, TextStyle::new(rem, 400.).lh(1.4 * rem))
         .key("composer")

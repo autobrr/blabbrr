@@ -420,11 +420,12 @@
   }
 
   .badge {
+    --fill: var(--border);
     flex: none;
     min-inline-size: 1.35rem;
     padding: 0 0.4rem;
     border-radius: var(--radius-xl);
-    background: var(--border);
+    background: var(--fill);
     color: var(--foreground);
     font-size: 0.75rem;
     font-weight: 650;
@@ -435,7 +436,6 @@
 
   .badge-mention {
     --fill: var(--primary);
-    background: var(--fill);
     color: var(--primary-foreground);
   }
 
@@ -2899,7 +2899,7 @@
   }
 
   @supports (color: color(from red xyz x y z)) and (opacity: sign(1)) {
-    .badge-mention,
+    .badge,
     .pill[data-mentions],
     .send,
     .room[aria-current="page"],
@@ -2910,7 +2910,7 @@
   }
 
   @supports (color: contrast-color(red)) {
-    .badge-mention,
+    .badge,
     .pill[data-mentions],
     .send,
     .room[aria-current="page"],

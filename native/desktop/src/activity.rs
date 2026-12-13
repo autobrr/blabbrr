@@ -172,7 +172,7 @@ impl Window {
         let offset = layout::MSGPILLEDGE * rem;
         let pill = |key: &'static str, title: &str, up: bool, highlight: bool| {
             let ink = if highlight {
-                primary_ink()
+                contrast_text(primary())
             } else {
                 foreground()
             };
