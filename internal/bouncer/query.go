@@ -28,7 +28,7 @@ func (b *Bouncer) closeQuery(ctx context.Context, room domain.Buffer) error {
 			return struct{}{}, err
 		}
 		delete(running.buffers, domain.Fold(room.Name))
-		b.hub.Publish(domain.BufferChanged{Buffer: closed}, domain.ReadChanged{State: domain.ReadState{Buffer: room.ID, ReadUpTo: closed.ReadUpTo}})
+		b.hub.Publish(domain.BufferChanged{Buffer: closed}, domain.ReadChanged{State: domain.ReadState{Buffer: room.ID, ReadVersion: closed.ReadVersion, ReadUpTo: closed.ReadUpTo}})
 		return struct{}{}, nil
 	})
 	return err

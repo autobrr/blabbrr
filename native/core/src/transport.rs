@@ -76,6 +76,11 @@ impl SessionChange {
 }
 
 impl Chat {
+    pub fn message_link(&self, query: &str) -> Option<String> {
+        let root = self.connection.as_ref()?.api.strip_suffix("/api")?;
+        Some(format!("{root}/{query}"))
+    }
+
     pub fn authenticate(
         &mut self,
         username: &str,

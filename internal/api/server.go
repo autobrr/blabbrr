@@ -115,6 +115,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Post("/buffers/{buffer}/moderate", server.moderate)
 				bounded.Get("/buffers/{buffer}/settings", server.channelSettings)
 				bounded.Get("/messages/{message}/reply-plan", server.replyPlan)
+				bounded.Put("/messages/{message}/bookmark", server.bookmark)
 				bounded.Get("/search", server.search)
 				bounded.Get("/mentions", server.mentions)
 				bounded.Get("/mention-words", server.mentionWords)
@@ -219,13 +220,15 @@ func (s *Server) markRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		UpTo domain.MessageID `json:"upTo"`
-	}
+	var body domain.ReadChange
 	if !decode(w, r, &body) {
 		return
 	}
-	state, err := s.chat.MarkRead(r.Context(), buffer, body.UpTo)
+	if body.From < 0 || body.UpTo < 0 || (body.From != 0 && body.UpTo != 0) {
+		respondError(w, http.StatusBadRequest, "choose one read position")
+		return
+	}
+	state, err := s.chat.SetRead(r.Context(), buffer, body)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -250,6 +253,24 @@ func (s *Server) muteBuffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, changed)
+}
+
+func (s *Server) bookmark(w http.ResponseWriter, r *http.Request) {
+	message, ok := pathID[domain.MessageID](w, r, "message")
+	if !ok {
+		return
+	}
+	var body struct {
+		Saved bool `json:"saved"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.chat.Bookmark(r.Context(), message, body.Saved); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) setRelay(w http.ResponseWriter, r *http.Request) {

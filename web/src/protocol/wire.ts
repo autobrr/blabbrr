@@ -44,6 +44,7 @@ export const message = z.object({
   text: z.string(),
   self: z.boolean().default(false),
   highlight: z.boolean().default(false),
+  bookmarked: z.boolean().optional(),
   clientTag: z.string().optional(),
   reply: reply.optional(),
   style: z.array(span).optional().catch(undefined),
@@ -66,6 +67,7 @@ export const buffer = z.object({
   muted: z.boolean().default(false),
   closed: z.boolean().default(false),
   readUpTo: id,
+  readVersion: id.optional(),
   newest: id,
   unread: z.number().int(),
   mentions: z.number().int(),
@@ -113,7 +115,7 @@ export const sojuNetwork = z.object({ name: z.string().min(1), host: z.string(),
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
-export const readState = z.object({ buffer: id, readUpTo: id, unread: z.number().int(), mentions: z.number().int() })
+export const readState = z.object({ buffer: id, readUpTo: id, readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
 
 export const networkClicks = ["messages", "fold"] as const
 
@@ -174,6 +176,7 @@ export const searchQuery = z.object({
   after: z.number().optional(),
   before: z.number().optional(),
   hasLink: z.boolean().default(false),
+  bookmarked: z.boolean().optional(),
   mentions: z.boolean().default(false),
 })
 

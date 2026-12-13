@@ -187,6 +187,10 @@ export function messageActions(message: Message, showReply: boolean) {
   const reply = showReply ? message.reply : undefined
   return {
     replyLabel: `Reply to ${message.nick}`,
+    bookmark: message.bookmarked ? "Remove bookmark" : "Bookmark message",
+    save: !message.bookmarked,
+    unread: !message.self && isConversational(message.kind) ? "Mark as unread" : null,
+    link: `?buffer=${message.buffer}&message=${message.id}`,
     context: reply && {
       to: reply.to, nick: reply.nick, snippet: reply.snippet, certainty: reply.certainty,
       hint: reply.certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to",

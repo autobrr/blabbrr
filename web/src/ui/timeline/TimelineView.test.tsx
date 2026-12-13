@@ -5,12 +5,12 @@ import { expect, it, vi } from "vitest"
 import { layout } from "@/core/presentation"
 import { createTimeline, limits, reduce, type Timeline } from "@/core/timeline"
 import type { Buffer, Message } from "@/protocol"
-import type * as Context from "../kit/context"
+import type * as Context from "../kit"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
 const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
-vi.mock("../kit/context", async (original) => ({
+vi.mock("../kit", async (original) => ({
   ...await original<typeof Context>(),
   useSession: () => session,
   useSessionState: session.status,
@@ -239,17 +239,17 @@ it("builds desktop actions only for messages the reader visits", () => {
     expect(rows).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(0)
     act(() => { rows[0]?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })) })
-    expect(rows[0]?.querySelectorAll(".row-actions button")).toHaveLength(2)
-    expect(host.querySelectorAll(".row-actions button")).toHaveLength(2)
+    expect(rows[0]?.querySelectorAll(".row-actions button")).toHaveLength(3)
+    expect(host.querySelectorAll(".row-actions button")).toHaveLength(3)
     act(() => { rows[1]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
-    expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(2)
+    expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(3)
     act(() => root.render(<ChunkView {...props} noHover />))
     expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button[aria-label='Reply to birch']")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions .copy")).toHaveLength(0)
     act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
     act(() => root.render(<ChunkView {...props} noHover={false} />))
-    expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(2)
+    expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(3)
     expect(host.querySelectorAll(".row-actions")).toHaveLength(3)
   } finally {
     act(() => root.unmount())

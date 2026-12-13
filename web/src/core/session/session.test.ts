@@ -63,6 +63,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
+    bookmark: () => Promise.resolve(),
+    markUnread: (buffer, from) => Promise.resolve({ buffer, readUpTo: from - 1, readVersion: 1, unread: 2, mentions: 1 }),
     markRead: (target, upTo) => {
       reads.push({ buffer: target, upTo })
       return Promise.resolve({ buffer: target, readUpTo: upTo, unread: 0, mentions: 0 })
@@ -858,6 +860,24 @@ describe("session", () => {
     expect(built.session.getState().buffers[0]).toMatchObject({ unread: 1, readUpTo: 0 })
     built.session.attend(true)
     expect(built.session.getState().buffers[0]).toMatchObject({ unread: 0, readUpTo: 5 })
+  })
+
+  it("holds an unread line through new messages, focus and delayed reads until returning to the room", async () => {
+    const built = await started([message(1), message(2), message(3)], { buffers: [buffer(1, { newest: 3 }), buffer(2)] })
+    const { session } = built
+    session.markUnread(1, 2)
+    await built.flush()
+    built.emit({ type: "read", state: { buffer: 1, readUpTo: 3, unread: 0, mentions: 0 } })
+    built.emit({ type: "message", message: message(4) })
+    session.attend(false)
+    session.attend(true)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    expect(session.getState().buffers[0]).toMatchObject({ readUpTo: 1, unread: 3, mentions: 1 })
+    session.open(2)
+    session.open(1)
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 4 }])
   })
 
   it.each(["replay", "reset", "menu"])("keeps unread counts until resumed history arrives or is marked read (%s)", async (path) => {

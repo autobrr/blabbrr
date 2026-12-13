@@ -206,6 +206,46 @@ impl Window {
         else {
             return body;
         };
+        if let Some(actions) = &row.actions {
+            let save = actions.save;
+            let link = self.chat.message_link(&actions.link);
+            body = body
+                .child(action("bookmark", &actions.bookmark).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.ticket += 1;
+                        s.chat.request(s.ticket, Call::Bookmark(id, save));
+                        s.show(Screen::None, tx);
+                    },
+                ))
+                .child(action("message-link", layout::MESSAGE_LINK).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.show(Screen::None, tx);
+                        let Some(url) = link.clone() else {
+                            s.notices.note(layout::MESSAGE_COPYFAILED, tx);
+                            return;
+                        };
+                        tx.copy_then(url, |s: &mut Window, result, tx| {
+                            s.notices.note(
+                                if result.is_ok() {
+                                    layout::MESSAGE_LINKED
+                                } else {
+                                    layout::MESSAGE_COPYFAILED
+                                },
+                                tx,
+                            );
+                        });
+                    },
+                ));
+            if let Some(label) = &actions.unread {
+                body = body.child(action("mark-unread", label).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.ticket += 1;
+                        s.chat.request(s.ticket, Call::MarkUnread(room, id));
+                        s.show(Screen::None, tx);
+                    },
+                ));
+            }
+        }
         for (i, url) in row.links.iter().enumerate() {
             let link = url.to_owned();
             body = body.child(

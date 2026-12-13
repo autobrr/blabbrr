@@ -79,6 +79,8 @@ export type SessionOptions = {
     | "page"
     | "send"
     | "markRead"
+    | "markUnread"
+    | "bookmark"
     | "muteBuffer"
     | "choosePreviews"
     | "setRelay"
@@ -135,6 +137,8 @@ export type Session = {
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
   readonly markRead: (buffer: BufferId) => void
+  readonly bookmark: (message: MessageId, saved: boolean) => void
+  readonly markUnread: (buffer: BufferId, from: MessageId) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
@@ -218,6 +222,7 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  let heldUnread: BufferId | null = null
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
   let streaming = false
@@ -373,6 +378,7 @@ export function createSession(options: SessionOptions): Session {
 
   const clearAccount = () => {
     accountRevision++
+    heldUnread = null
     preferred = null
     parked.clear()
     recency = []
@@ -491,7 +497,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
-    if (!attending || state.active !== buffer || state.notification?.buffer === buffer) return
+    if (!attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
     return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
@@ -519,8 +525,13 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       flight.inflight = true
-      api.markRead(buffer, upTo).then(
-        () => {
+      const version = bufferOf(buffer)?.readVersion ?? 0
+      api.markRead(buffer, upTo, version).then(
+        (saved) => {
+          if (reads.get(buffer) === flight && (saved.readVersion ?? 0) > version) {
+            applyRead(saved)
+            return
+          }
           if (reads.get(buffer) !== flight) return
           flight.inflight = false
           flight.sent = upTo
@@ -537,11 +548,29 @@ export function createSession(options: SessionOptions): Session {
     }, readDelayMs)
   }
 
+  const newReadVersion = (id: BufferId, next: Pick<Buffer, "readVersion" | "unread" | "readUpTo">) => {
+    const known = bufferOf(id)
+    if (!known || (next.readVersion ?? 0) <= (known.readVersion ?? 0)) return
+    reads.get(id)?.cancel?.()
+    reads.delete(id)
+    if (state.active === id && next.unread > 0) {
+      heldUnread = id
+      dispatch(id, { type: "divider", at: next.readUpTo })
+    }
+  }
+
   const applyRead = (read: ReadState) => {
+    const known = bufferOf(read.buffer)
+    if (!known) return
+    const version = read.readVersion ?? 0
+    const previous = known.readVersion ?? 0
+    if (version < previous || (version === previous && read.readUpTo < known.readUpTo)) return
+    newReadVersion(read.buffer, read)
+    if (heldUnread === read.buffer && read.unread === 0) heldUnread = null
     patch({
-      buffers: state.buffers.map((entry) =>
-        entry.id === read.buffer && read.readUpTo >= entry.readUpTo ? { ...entry, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions } : entry,
-      ),
+      buffers: state.buffers.map((entry) => entry.id === read.buffer
+        ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions }
+        : entry),
     })
   }
 
@@ -600,6 +629,10 @@ export function createSession(options: SessionOptions): Session {
 
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
+    newReadVersion(buffer.id, buffer)
+    if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
+      buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, unread: was.unread, mentions: was.mentions }
+    }
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
     if (opening === buffer.id && !buffer.closed) {
       opening = null
@@ -666,6 +699,7 @@ export function createSession(options: SessionOptions): Session {
         roster.invalidate()
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
+        for (const buffer of event.snapshot.buffers) newReadVersion(buffer.id, buffer)
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
@@ -815,7 +849,10 @@ export function createSession(options: SessionOptions): Session {
   const enter = (buffer: BufferId) => {
     waitingRoom = null
     const entering = state.active !== buffer
-    if (entering) patch({ active: buffer })
+    if (entering) {
+      heldUnread = null
+      patch({ active: buffer })
+    }
     const cached = state.timelines.has(buffer)
     ensure(buffer)
     if (entering && cached) {
@@ -1025,7 +1062,30 @@ export function createSession(options: SessionOptions): Session {
         considerRead(state.active)
       }
     },
+    bookmark(message, saved) {
+      const connection = stream
+      api.bookmark(message, saved).then(
+        () => {
+          if (stream === connection) patch({ notice: saved ? "Message bookmarked." : "Bookmark removed." })
+        },
+        (error: unknown) => {
+          if (connection === stream && !refused(error)) patch({ notice: "Could not update this bookmark." })
+        },
+      )
+    },
+    markUnread(buffer, from) {
+      const connection = stream
+      api.markUnread(buffer, from).then(
+        (read) => {
+          if (stream === connection && (read.readVersion ?? 0) > (bufferOf(buffer)?.readVersion ?? 0)) applyRead(read)
+        },
+        (error: unknown) => {
+          if (stream === connection && !refused(error)) patch({ notice: "Could not mark that message unread." })
+        },
+      )
+    },
     markRead(buffer) {
+      if (heldUnread === buffer) heldUnread = null
       const known = bufferOf(buffer)
       if (known === undefined || known.readUpTo >= known.newest) {
         return

@@ -261,6 +261,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
       importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
+      bookmark: (message, saved) => session.bookmark(message, saved),
+      markUnread: (buffer, from) => session.markUnread(buffer, from),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),

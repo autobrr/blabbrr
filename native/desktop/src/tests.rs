@@ -4259,6 +4259,51 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| {
         s.chat.channel().is_some_and(|c| c.name == "#flowers")
     });
+    click(rt, &format!("room-{help}"));
+    wait_for(rt, |s| {
+        s.chat.active == Some(help) && !s.chat.loading && !s.chat.lines.is_empty()
+    });
+    let id = rt
+        .state
+        .chat
+        .lines
+        .iter()
+        .rev()
+        .find(|m| !m.mine && m.kind == "message" && rt.find(&format!("more-{}", m.id)).is_some())
+        .unwrap()
+        .id;
+    let more = format!("more-{id}");
+    let saved = |s: &Window| {
+        s.chat
+            .rows
+            .iter()
+            .find(|row| s.chat.lines[row.first].id == id)
+            .and_then(|row| row.actions.as_ref())
+            .is_some_and(|actions| !actions.save)
+    };
+    click(rt, &more);
+    click(rt, "bookmark");
+    wait_for(rt, saved);
+    click(rt, &more);
+    click(rt, "message-link");
+    let write = rt.take_copy_request().unwrap();
+    let link = format!(
+        "{}/?buffer={help}&message={id}",
+        env::var("BLABBRR_URL").unwrap().trim_end_matches('/')
+    );
+    assert_eq!(write.content().text(), link);
+    assert!(rt.complete_copy(write.id().unwrap(), Ok(())));
+    rt.frame(0.016);
+    click(rt, &more);
+    click(rt, "bookmark");
+    wait_for(rt, |s| !saved(s));
+    click(rt, &more);
+    click(rt, "mark-unread");
+    wait_for(rt, |s| {
+        s.chat
+            .channel()
+            .is_some_and(|c| c.unread > 0 && c.read_up_to < id)
+    });
     click(rt, &format!("room-{query}"));
     wait_for(rt, |s| s.chat.active == Some(query));
     room_menu(rt, announce);
@@ -7781,8 +7826,8 @@ fn chat_controls() {
             );
         };
         let (x, y) = rt.find("line-84").unwrap();
-        assert_eq!(items(&view["buttons"]).len(), 2);
-        for (key, button) in ["fast-reply-84", "copy-84"]
+        assert_eq!(items(&view["buttons"]).len(), 3);
+        for (key, button) in ["fast-reply-84", "copy-84", "more-84"]
             .into_iter()
             .zip(items(&view["buttons"]))
         {

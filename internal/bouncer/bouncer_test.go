@@ -305,7 +305,7 @@ func TestMarkingReadAnnouncesTheNewMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	newest := sent.Messages[0].ID
-	state, err := started.bouncer.MarkRead(ctx, started.lounge, newest)
+	state, err := started.bouncer.SetRead(ctx, started.lounge, domain.ReadChange{UpTo: newest})
 	if err != nil || state.ReadUpTo != newest {
 		t.Fatalf("marker is %d (%v), want %d", state.ReadUpTo, err, newest)
 	}

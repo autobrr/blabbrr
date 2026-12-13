@@ -798,7 +798,7 @@ async function chatControls(url) {
         await page.mouse.up()
         buttons.push({ normal, hover, press, scale })
       }
-      assert.equal(buttons.length, 2)
+      assert.equal(buttons.length, 3)
       await page.mouse.move(0, 0)
       const input = page.locator(".composer textarea")
       await input.fill("@")
@@ -938,7 +938,7 @@ function badgeStream() {
   return menuRequests(stream, [
     ["/api/buffers/4/muted", { muted: true }, muted(true)],
     ["/api/buffers/4/muted", { muted: false }, muted(false)],
-    ["/api/buffers/4/read", { upTo: alert.id }, { buffer: 4, readUpTo: alert.id, unread: 0, mentions: 0 }],
+    ["/api/buffers/4/read", { upTo: alert.id, readVersion: 0 }, { buffer: 4, readUpTo: alert.id, unread: 0, mentions: 0 }],
   ], acknowledgeWrites(stream))
 }
 
@@ -2304,7 +2304,7 @@ function networkStream() {
   const initial = { ...bothNetworks, preferences: { revision: 1, gatherMuted: false } }
   const stream = controlledStream([initial, north])
   const south = initial.networks[1]
-  const read = id => ["/api/buffers/" + id + "/read", { upTo: head }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]
+  const read = id => ["/api/buffers/" + id + "/read", { upTo: head, readVersion: 0 }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]
   const muted = (value, revision) => ({
     network: { ...south, muted: value, revision },
     buffers: initial.buffers.filter(b => b.network === south.id).map(b => ({ ...b, muted: value || !!b.muted, readUpTo: b.newest, unread: 0 })),
@@ -2479,8 +2479,15 @@ async function measureRelay(url) {
       await author.click()
       assert.equal(await page.getByRole("dialog").count(), 0)
       assert.equal(await page.getByRole("menu").count(), 0)
-      const buttons = await page.locator('[data-row="m84"] .row-actions button').evaluateAll((rows) => rows.map((row) => row.title))
+      const bar = page.locator('[data-row="m84"] .row-actions')
+      const buttons = await bar.locator("button:not(.message-more)").evaluateAll((rows) => rows.map((row) => row.title))
       assert.equal(buttons.length, 2)
+      await bar.getByRole("button", { name: "More message actions" }).click()
+      await menu.first().waitFor()
+      buttons.push(...await menu.allTextContents())
+      assert.deepEqual(buttons.slice(2), ["Bookmark message", "Copy message link", "Mark as unread"])
+      await page.keyboard.press("Escape")
+      await menu.first().waitFor({ state: "hidden" })
       await author.click({ button: "right" })
       const relayItem = menu.filter({ hasText: "relay" })
       await relayItem.waitFor()

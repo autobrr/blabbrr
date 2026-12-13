@@ -17,6 +17,7 @@ const (
 	flagHighlight
 	flagLink
 	flagConversational
+	flagBookmark
 )
 
 const (
@@ -418,16 +419,43 @@ func (s *Store) MuteNetwork(ctx context.Context, network domain.NetworkID, muted
 	return buffers, nil
 }
 
-func (s *Store) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domain.MessageID) (domain.ReadState, error) {
+func (s *Store) Bookmark(ctx context.Context, id domain.MessageID, saved bool) error {
+	flag := 0
+	if saved {
+		flag = flagBookmark
+	}
+	result, err := s.writer.ExecContext(ctx, `UPDATE messages SET flags = (flags & ~?) | ? WHERE id = ? AND flags & ? != 0`,
+		flagBookmark, flag, id, flagConversational)
+	if err != nil {
+		return fmt.Errorf("save bookmark: %w", err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return errors.Join(ErrNotFound, err)
+	}
+	return nil
+}
+
+func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change domain.ReadChange) (domain.ReadState, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.ReadState{}, fmt.Errorf("begin mark read: %w", err)
 	}
 	defer rollback(tx)
-	result, err := tx.ExecContext(ctx,
-		`UPDATE buffers
-		 SET read_upto = max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)))
-		 WHERE id = ?`, upTo, buffer)
+	var result sql.Result
+	if change.From > 0 {
+		result, err = tx.ExecContext(ctx, `UPDATE buffers
+			SET read_upto = (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id AND id < ?),
+			    read_version = read_version + 1
+			WHERE id = ? AND EXISTS (
+				SELECT 1 FROM messages WHERE buffer_id = buffers.id AND id = ? AND flags & ? = ?
+			)`, change.From, buffer, change.From, flagConversational|flagSelf, flagConversational)
+	} else {
+		result, err = tx.ExecContext(ctx, `UPDATE buffers
+			SET read_upto = CASE WHEN ? IS NULL OR read_version = ?
+				THEN max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)))
+				ELSE read_upto END
+			WHERE id = ?`, change.ReadVersion, change.ReadVersion, change.UpTo, buffer)
+	}
 	if err != nil {
 		return domain.ReadState{}, fmt.Errorf("mark read: %w", err)
 	}
@@ -441,7 +469,7 @@ func (s *Store) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domai
 	if err := tx.Commit(); err != nil {
 		return domain.ReadState{}, fmt.Errorf("commit mark read: %w", err)
 	}
-	return domain.ReadState{Buffer: buffer, ReadUpTo: loaded.ReadUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
 }
 
 func draftFlags(draft Draft) int {

@@ -50,6 +50,10 @@ pub struct Message {
 #[serde(rename_all = "camelCase")]
 pub struct MessageActions {
     pub reply_label: String,
+    pub bookmark: String,
+    pub save: bool,
+    pub unread: Option<String>,
+    pub link: String,
     pub context: Option<ReplyContext>,
 }
 

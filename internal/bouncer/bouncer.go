@@ -248,9 +248,24 @@ func (b *Bouncer) Members(ctx context.Context, buffer domain.BufferID) ([]domain
 	return running.session.Members(loaded.Name), nil
 }
 
-func (b *Bouncer) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domain.MessageID) (domain.ReadState, error) {
+func (b *Bouncer) Bookmark(ctx context.Context, id domain.MessageID, saved bool) error {
+	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+		if err := b.store.Bookmark(ctx, id, saved); err != nil {
+			return struct{}{}, err
+		}
+		message, err := b.reader.Message(ctx, id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		b.hub.Publish(domain.MessagesRevised{Buffer: message.Buffer, Messages: []domain.Message{message}})
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (b *Bouncer) SetRead(ctx context.Context, buffer domain.BufferID, change domain.ReadChange) (domain.ReadState, error) {
 	return perform(ctx, b, func(ctx context.Context) (domain.ReadState, error) {
-		state, err := b.store.MarkRead(ctx, buffer, upTo)
+		state, err := b.store.SetRead(ctx, buffer, change)
 		if err != nil {
 			return domain.ReadState{}, err
 		}

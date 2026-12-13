@@ -97,6 +97,10 @@ export const groupLabels = {
 export const messageLabels = {
   reply: "Reply",
   copy: "Copy message text",
+  more: "More message actions",
+  link: "Copy message link",
+  linked: "Message link copied.",
+  copyFailed: "Could not copy the message link.",
   idle: "Copy text",
   copied: "Copied",
 } as const

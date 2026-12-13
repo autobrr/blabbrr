@@ -63,19 +63,20 @@ type Reply struct {
 }
 
 type Message struct {
-	ID        MessageID   `json:"id"`
-	Buffer    BufferID    `json:"buffer"`
-	Time      UnixMilli   `json:"ts"`
-	Kind      MessageKind `json:"kind"`
-	Nick      string      `json:"nick"`
-	Text      string      `json:"text"`
-	Self      bool        `json:"self,omitzero"`
-	Highlight bool        `json:"highlight,omitzero"`
-	ClientTag string      `json:"clientTag,omitempty"`
-	Reply     *Reply      `json:"reply,omitempty"`
-	Style     []Span      `json:"style,omitempty"`
-	Role      Role        `json:"role,omitempty"`
-	Via       string      `json:"via,omitempty"`
+	ID         MessageID   `json:"id"`
+	Buffer     BufferID    `json:"buffer"`
+	Time       UnixMilli   `json:"ts"`
+	Kind       MessageKind `json:"kind"`
+	Nick       string      `json:"nick"`
+	Text       string      `json:"text"`
+	Self       bool        `json:"self,omitzero"`
+	Highlight  bool        `json:"highlight,omitzero"`
+	Bookmarked bool        `json:"bookmarked,omitzero"`
+	ClientTag  string      `json:"clientTag,omitempty"`
+	Reply      *Reply      `json:"reply,omitempty"`
+	Style      []Span      `json:"style,omitempty"`
+	Role       Role        `json:"role,omitempty"`
+	Via        string      `json:"via,omitempty"`
 }
 
 func (m Message) Relayed(speaker string, cut int) Message {
@@ -138,18 +139,19 @@ type Span struct {
 }
 
 type Buffer struct {
-	ID       BufferID      `json:"id"`
-	Network  NetworkID     `json:"network"`
-	Name     string        `json:"name"`
-	Kind     BufferKind    `json:"kind"`
-	Muted    bool          `json:"muted,omitzero"`
-	Closed   bool          `json:"closed,omitzero"`
-	ReadUpTo MessageID     `json:"readUpTo"`
-	Newest   MessageID     `json:"newest"`
-	Unread   int           `json:"unread"`
-	Mentions int           `json:"mentions"`
-	Topic    Topic         `json:"topic,omitzero"`
-	Previews PreviewChoice `json:"previews,omitzero"`
+	ID          BufferID      `json:"id"`
+	Network     NetworkID     `json:"network"`
+	Name        string        `json:"name"`
+	Kind        BufferKind    `json:"kind"`
+	Muted       bool          `json:"muted,omitzero"`
+	Closed      bool          `json:"closed,omitzero"`
+	ReadVersion int64         `json:"readVersion,omitzero"`
+	ReadUpTo    MessageID     `json:"readUpTo"`
+	Newest      MessageID     `json:"newest"`
+	Unread      int           `json:"unread"`
+	Mentions    int           `json:"mentions"`
+	Topic       Topic         `json:"topic,omitzero"`
+	Previews    PreviewChoice `json:"previews,omitzero"`
 }
 
 type Topic struct {
@@ -192,11 +194,18 @@ type NetworkStatus struct {
 	Revision uint64       `json:"revision"`
 }
 
+type ReadChange struct {
+	UpTo        MessageID `json:"upTo,omitzero"`
+	From        MessageID `json:"from,omitzero"`
+	ReadVersion *int64    `json:"readVersion,omitzero"`
+}
+
 type ReadState struct {
-	Buffer   BufferID  `json:"buffer"`
-	ReadUpTo MessageID `json:"readUpTo"`
-	Unread   int       `json:"unread"`
-	Mentions int       `json:"mentions"`
+	ReadVersion int64     `json:"readVersion,omitzero"`
+	Buffer      BufferID  `json:"buffer"`
+	ReadUpTo    MessageID `json:"readUpTo"`
+	Unread      int       `json:"unread"`
+	Mentions    int       `json:"mentions"`
 }
 
 type Event interface{ event() }

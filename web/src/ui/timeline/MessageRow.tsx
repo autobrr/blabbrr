@@ -1,10 +1,10 @@
-import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
+import { Bookmark, BookmarkMinus, Check, Copy, CornerDownRight, Link, Mail, Reply } from "lucide-react"
 import { memo, use, useEffect, useRef, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
 
-import { NickActions, ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
+import { copyMessageLink, NickActions, ActionMenu, ActionMenuButton, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
 import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
@@ -49,7 +49,8 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   const [visited, setVisited] = useState(false)
   const controls = noHover || visited
   const visit = visited ? undefined : () => setVisited(true)
-  const { context: reply, replyLabel } = messageActions(message, showReply)
+  const tools = messageActions(message, showReply)
+  const { context: reply, replyLabel } = tools
   const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
   const setRelay = (nick: string, relay: boolean) => {
@@ -75,6 +76,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
       data-kind={message.kind}
       data-lead={lead ? "" : undefined}
       data-self={message.self ? "" : undefined}
+      data-bookmarked={message.bookmarked ? "" : undefined}
       data-highlight={message.highlight ? "" : undefined}
       data-flash={flash ? "" : undefined}
       data-quote={body.quote ? "" : undefined}
@@ -114,6 +116,15 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
             <Reply size={15} aria-hidden />
           </button>
           {!noHover && <CopyMessage message={message} />}
+          <ActionMenuButton
+            label={messageLabels.more}
+            className="message-more"
+            actions={[[
+              { label: tools.bookmark, icon: tools.save ? Bookmark : BookmarkMinus, run: () => session.bookmark(message.id, tools.save) },
+              { label: messageLabels.link, icon: Link, run: () => void copyMessageLink(tools.link) },
+              ...(tools.unread ? [{ label: tools.unread, icon: Mail, run: () => session.markUnread(message.buffer, message.id) }] : []),
+            ]]}
+          />
         </div>
       )}
     </article>

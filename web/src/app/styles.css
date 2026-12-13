@@ -1529,6 +1529,16 @@
     color: var(--dim);
   }
 
+  .message-more svg {
+    inline-size: 15px;
+    block-size: 15px;
+  }
+
+  .row[data-bookmarked] time {
+    color: var(--primary);
+    text-decoration: underline;
+  }
+
   .row-actions button:hover {
     background: var(--hover);
     color: var(--foreground);
@@ -1548,7 +1558,7 @@
       position: static;
       grid-area: actions;
       align-self: stretch;
-      inline-size: 2.75rem;
+      inline-size: 5.5rem;
       margin-block: -2px;
       padding: 0;
       border: 0;

@@ -30,6 +30,8 @@ export const calls = {
   signOut: ["Logout"],
   changePassword: ["Password", "String", "String"],
   moderate: ["Moderate", "u64", "Value"],
+  bookmark: ["Bookmark", "u64", "bool"],
+  markUnread: ["MarkUnread", "u64", "u64"],
   muteBuffer: ["MuteRoom", "u64", "bool"],
   choosePreviews: ["Previews", "u64", "String"],
   linkPreview: ["Preview", "u64", "String"],
