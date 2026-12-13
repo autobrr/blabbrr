@@ -5,13 +5,18 @@ export CARGO_TARGET_DIR="$PWD/native/target"
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 output="$CARGO_TARGET_DIR/packages"
 mkdir -p "$output"
-work=$(mktemp -d "$CARGO_TARGET_DIR/package.XXXXXXXX")
-binary="$CARGO_TARGET_DIR/release/blabbrr-desktop"
+work=$(mktemp -d "${RUNNER_TEMP:-$CARGO_TARGET_DIR}/package.XXXXXXXX")
+profile=release
+if [[ ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
+    profile=dev
+else
+    make web-deps
+fi
+cargo build --profile "$profile" --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+binary="$CARGO_TARGET_DIR/${profile/dev/debug}/blabbrr-desktop"
 
 case "$(uname -sm)" in
     "Linux x86_64")
-        make web-deps
-        cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
         app="$work/blabbrr.AppDir"
         install -Dm755 "$binary" "$app/usr/bin/blabbrr"
         ln -s usr/bin/blabbrr "$app/AppRun"
@@ -44,9 +49,9 @@ EOF
             version=${GITHUB_REF_NAME#v}
         fi
         export BLABBRR_VERSION=${version%%[-+]*}
-        make mac-app
+        bash native/macos.sh --package "$binary"
         mkdir "$work/disk" "$work/mount"
-        ditto "$CARGO_TARGET_DIR/release/blabbrr.app" "$work/disk/blabbrr.app"
+        ditto "$(dirname "$binary")/blabbrr.app" "$work/disk/blabbrr.app"
         ln -s /Applications "$work/disk/Applications"
         image="$output/blabbrr-macos-arm64.dmg"
         hdiutil create -volname blabbrr -srcfolder "$work/disk" -format UDZO -ov "$image"

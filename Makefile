@@ -53,7 +53,7 @@ themes:
 
 precommit: lint-go test-go test-web parity
 
-.PHONY: rune-demo rune-check desktop mac-app parity web-deps
+.PHONY: rune-demo rune-check desktop mac-app parity parity-shared parity-macos web-deps
 
 desktop: web-deps
 	cargo run --config native/runner.toml --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
@@ -72,7 +72,9 @@ rune-check: web
 	node native/parity.mjs
 	node native/browser.mjs
 
-parity: web-deps
+parity: parity-shared rune-check
+
+parity-shared: web-deps
 	cd web && node scripts/lint/presentation.mjs
 	go test ./internal/archtest
 	go test ./internal/simnet -run '^TestChurnKeepsDemoRoles$$'
@@ -81,4 +83,10 @@ parity: web-deps
 	$(MAKE) lint-web
 	cargo fmt --manifest-path native/Cargo.toml --all --check
 	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
-	$(MAKE) rune-check
+
+parity-macos: web-deps
+	cd web && pnpm exec vite build
+	$(MAKE) backend
+	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+	BLABBRR_DESKTOP_ONLY=1 node native/parity.mjs
+	node native/browser.mjs --webkit-only

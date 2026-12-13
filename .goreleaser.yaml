@@ -18,8 +18,8 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
   extra_files:
-    - glob: native/target/packages/blabbrr-linux-x86_64.AppImage
-    - glob: native/target/packages/blabbrr-macos-arm64.dmg
+    - glob: native/target/packages/*.AppImage
+    - glob: native/target/packages/*.dmg
 
 dockers_v2:
   - images: [ghcr.io/autobrr/blabbrr]

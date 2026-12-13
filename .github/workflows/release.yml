@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - ".github/workflows/client-parity.yml"
       - ".github/check-install.sh"
       - ".github/package-desktop.sh"
       - ".goreleaser.yaml"
@@ -22,39 +23,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: distribution-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 26
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          version: 11.1.2
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 desktop-file-utils
-      - run: bash .github/package-desktop.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: desktop-${{ runner.os }}
-          path: native/target/packages/*
-          if-no-files-found: error
-          compression-level: 0
+  build:
+    uses: ./.github/workflows/client-parity.yml
 
   package:
-    needs: desktop
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -68,19 +46,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 26
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 11.1.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
       - run: make web
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - if: github.ref_type == 'tag' || needs.build.outputs.desktop == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: desktop-*
           merge-multiple: true
           path: native/target/packages
       - name: Require both desktop packages before publishing
+        if: github.ref_type == 'tag' || needs.build.outputs.desktop == 'true'
         run: |
           test -s native/target/packages/blabbrr-linux-x86_64.AppImage
           test -s native/target/packages/blabbrr-macos-arm64.dmg
@@ -102,6 +84,9 @@ jobs:
         run: |
           shellcheck site/install.sh .github/check-install.sh .github/package-desktop.sh native/macos.sh
           sh .github/check-install.sh
+      - name: Verify desktop checksums
+        if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'
+        run: |
           cd native/target/packages
           for file in blabbrr-linux-x86_64.AppImage blabbrr-macos-arm64.dmg; do
             awk -v file="$file" '$2 == file' ../../../dist/checksums.txt | sha256sum -c -

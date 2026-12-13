@@ -1,12 +1,8 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
-
-function cargo(crate, ...args) {
-  const runner = crate === "blabbrr-desktop" ? ["--config", "native/runner.toml"] : []
-  return ["cargo", "test", ...runner, "--locked", "--manifest-path", "native/Cargo.toml", "-p", crate, ...args]
-}
 
 export async function run([program, ...args], env, read) {
   const child = spawn(program, args, { stdio: ["inherit", "pipe", "inherit"], env: { ...process.env, ...env } })
@@ -17,9 +13,31 @@ export async function run([program, ...args], env, read) {
 }
 
 const passed = new Set()
+const desktopOnly = process.env.BLABBRR_DESKTOP_ONLY === "1"
+const binaries = new Map()
+
+async function testBinary(crate) {
+  if (binaries.has(crate)) return binaries.get(crate)
+  const command = ["cargo", "test", "--locked", "--manifest-path", "native/Cargo.toml", "-p", crate, "--no-run", "--message-format=json-render-diagnostics"]
+  const paths = []
+  await run(command, {}, (line) => {
+    const artifact = JSON.parse(line)
+    if (artifact.reason === "compiler-artifact" && artifact.profile.test && artifact.executable) paths.push(artifact.executable)
+  })
+  assert.equal(paths.length, 1, "Expected one test binary for " + crate)
+  let [binary] = paths
+  if (process.platform === "darwin" && crate === "blabbrr-desktop") {
+    await run(["bash", "native/macos.sh", "--package", binary], { BLABBRR_SIGN_IDENTITY: "", BLABBRR_VERSION: "" }, (app) => {
+      binary = join(app, "Contents/MacOS/blabbrr")
+    })
+  }
+  binaries.set(crate, binary)
+  return binary
+}
 
 export async function checkNative(crate, test, env, demo) {
-  const command = cargo(crate, test, "--", "--exact", "--ignored", "--format", "pretty", "--color", "never")
+  if (desktopOnly && crate === "blabbrr-core") return
+  const command = [await testBinary(crate), test, "--exact", "--ignored", "--format", "pretty", "--color", "never"]
   const setup = demo ? ["bash", "native/demo.sh", ...(demo === "gate" ? ["--fresh"] : []), "bash", "native/check.sh", demo] : []
   let matches = 0
   await run([...setup, ...command], env, (line) => {
@@ -35,7 +53,8 @@ export async function checkNative(crate, test, env, demo) {
 export async function verifyFixtures() {
   const expected = new Set()
   for (const crate of ["blabbrr-core", "blabbrr-desktop"]) {
-    await run(cargo(crate, "--", "--ignored", "--list", "--color", "never"), {}, (line) => {
+    if (desktopOnly && crate === "blabbrr-core") continue
+    await run([await testBinary(crate), "--ignored", "--list", "--color", "never"], {}, (line) => {
       if (line.endsWith(": test")) expected.add(crate + " " + line.slice(0, -6))
     })
   }
