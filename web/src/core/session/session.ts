@@ -168,8 +168,8 @@ function arranged<T extends { id: number }>(items: readonly T[], order: readonly
   return [...items].sort((left, right) => (rank.get(left.id) ?? order.length) - (rank.get(right.id) ?? order.length))
 }
 
-function sameOrder(left: readonly { id: number }[], right: readonly { id: number }[]): boolean {
-  return left.length === right.length && left.every((item, index) => item.id === right[index]?.id)
+function sameOrder<T>(left: readonly T[], right: readonly T[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index])
 }
 
 function upserted<T extends { id: number }>(items: readonly T[], item: T): T[] {
@@ -237,8 +237,8 @@ export function createSession(options: SessionOptions): Session {
   const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
   const muteTurns = new Map<string, number>()
   let muteTurn = 0
-  let orderTurn = 0
-  let ordering = 0
+  type OrderSave = { requested: readonly NetworkId[] }
+  let orderSave: OrderSave | null = null
   let confirmedOrder: readonly NetworkId[] = []
 
   const refused = (error: unknown) => {
@@ -250,6 +250,34 @@ export function createSession(options: SessionOptions): Session {
       stream?.probe()
     }
     return false
+  }
+
+  const confirmOrder = (saved: readonly NetworkId[]) => {
+    confirmedOrder = [...new Set([...saved, ...confirmedOrder])]
+  }
+
+  const saveOrder = async (save: OrderSave) => {
+    while (orderSave === save) {
+      const sent = save.requested
+      try {
+        const saved = await api.orderNetworks(sent)
+        if (orderSave !== save) return
+        confirmOrder(saved)
+      } catch (error) {
+        if (orderSave !== save) return
+        const signedOut = refused(error)
+        if (!signedOut && save.requested !== sent) continue
+        orderSave = null
+        patch({
+          networks: arranged(state.networks, confirmedOrder),
+          notice: signedOut ? "Sign in again to change the order of your networks." : "The new order of your networks was not saved. Check the connection and try again.",
+        })
+        return
+      }
+      if (save.requested !== sent && !sameOrder(save.requested, confirmedOrder)) continue
+      orderSave = null
+      patch({ networks: arranged(state.networks, confirmedOrder) })
+    }
   }
 
   const settle = (step: Step) => {
@@ -292,6 +320,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const lock = (reason: "expired" | "signOut") => {
+    orderSave = null
     stream?.close()
     stream = null
     updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
@@ -425,6 +454,7 @@ export function createSession(options: SessionOptions): Session {
 
   const applyNetwork = (status: NetworkStatus) => {
     const known = state.networks.find((network) => network.id === status.id)
+    if (!known && !confirmedOrder.includes(status.id)) confirmedOrder = [...confirmedOrder, status.id]
     if (known === undefined || status.revision >= known.revision) {
       patch({ networks: upserted(state.networks, status) })
     }
@@ -463,6 +493,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const forget = (network: NetworkId) => {
+    confirmedOrder = confirmedOrder.filter((id) => id !== network)
     const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
     const timelines = new Map(state.timelines)
     for (const buffer of gone) {
@@ -509,7 +540,7 @@ export function createSession(options: SessionOptions): Session {
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
-          networks: event.snapshot.networks,
+          networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
           savedPreferences: book.saved,
@@ -556,8 +587,8 @@ export function createSession(options: SessionOptions): Session {
         forget(event.network)
         return
       case "networksOrdered":
-        confirmedOrder = event.networks
-        if (ordering === 0) {
+        confirmOrder(event.networks)
+        if (!orderSave) {
           patch({ networks: arranged(state.networks, event.networks) })
         }
         return
@@ -675,6 +706,7 @@ export function createSession(options: SessionOptions): Session {
       )
     },
     stop() {
+      orderSave = null
       patch({ roster: roster.clear() })
       stream?.close()
       stream = null
@@ -857,28 +889,13 @@ export function createSession(options: SessionOptions): Session {
       if (sameOrder(next, state.networks)) {
         return
       }
-      const turn = ++orderTurn
-      ordering++
+      const requested = next.map((entry) => entry.id)
+      const pending = orderSave
+      const save = pending ?? { requested }
+      save.requested = requested
+      orderSave = save
       patch({ networks: next })
-      api.orderNetworks(next.map((entry) => entry.id)).then(
-        (saved) => {
-          ordering--
-          confirmedOrder = saved
-          if (turn === orderTurn) {
-            patch({ networks: arranged(state.networks, saved) })
-          }
-        },
-        (error: unknown) => {
-          ordering--
-          const signedOut = refused(error)
-          if (turn === orderTurn) {
-            patch({
-              networks: arranged(state.networks, confirmedOrder),
-              notice: signedOut ? "Sign in again to change the order of your networks." : "The new order of your networks was not saved. Check the connection and try again.",
-            })
-          }
-        },
-      )
+      if (!pending) void saveOrder(save)
     },
     async addNetwork(setup) {
       applyNetwork(await api.addNetwork(setup))

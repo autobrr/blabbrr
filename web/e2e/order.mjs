@@ -148,6 +148,20 @@ await page.locator(".sidebar .network-slot", { hasText: "127.0.0.3" }).locator("
 const menu = page.locator("[data-slot='context-menu-content'][data-state='open']")
 const items = await menu.getByRole("menuitem").allTextContents()
 check(items.includes("Move up") && !items.includes("Move down"), "the menu of the last network offers Move up and not Move down", JSON.stringify(items))
+const save = Promise.withResolvers()
+const moves = []
+let savedFirst = false
+await page.route("**/api/networks/order", async (route) => {
+  moves.push(route.request().postDataJSON().networks)
+  if (moves.length === 1) {
+    await save.promise
+    const response = await route.fetch()
+    savedFirst = response.ok() && moves.length === 1
+    await route.fulfill({ response })
+  } else {
+    await route.abort()
+  }
+})
 await menu.getByRole("menuitem", { name: "Move up" }).click()
 check(
   await until(page, async () => (await order(page)).join() === ["127.0.0.4", "127.0.0.2", "127.0.0.3", "Simnet"].join()),
@@ -156,11 +170,13 @@ check(
 )
 
 await page.locator("[data-slot='context-menu-content']").waitFor({ state: "detached" })
-await page.route("**/api/networks/order", (route) => route.abort())
+check(await until(page, () => moves.length === 1), "the menu save is in flight")
 const kept = await order(page)
 await page.locator(".sidebar .network-slot", { hasText: "127.0.0.2" }).locator(".network-head").focus()
 await page.keyboard.press("Alt+ArrowUp")
-const sprang = await until(page, async () => (await order(page)).join() === kept.join())
+const moved = await order(page)
+save.resolve()
+check(moved.join() === [kept[1], kept[0], ...kept.slice(2)].join(), "a second move is visible while the menu move is saving", JSON.stringify(moved))
 const toast = await page
   .getByText("The new order of your networks was not saved")
   .waitFor({ timeout: 3_000 })
@@ -168,6 +184,10 @@ const toast = await page
     () => true,
     () => false,
   )
+const sprang = await until(page, async () => (await order(page)).join() === kept.join())
+check(savedFirst && moves.length === 2, "the second save waits for the first")
+const [first, second] = moves
+check(first?.length === 4 && second?.join() === [first[1], first[0], ...first.slice(2)].join(), "the second save swaps just the top two networks", JSON.stringify(moves))
 check(sprang && toast, "when the server cannot save the order, the networks go back and a note says so", JSON.stringify(await order(page)))
 await page.unroute("**/api/networks/order")
 

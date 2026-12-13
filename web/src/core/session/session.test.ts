@@ -1000,12 +1000,68 @@ describe("signing in", () => {
       built.session.orderNetworks([2])
       built.session.orderNetworks([3])
       expect(order(built)).toEqual([3, 2, 1])
+      expect(built.orders).toHaveLength(1)
       built.orders[0]?.resolve([2, 1, 3])
       await built.flush()
       expect(order(built)).toEqual([3, 2, 1])
+      expect(built.orders[1]?.order).toEqual([3, 2, 1])
       built.orders[1]?.reject(new ApiError("timeout", "The server took too long to answer."))
       await built.flush()
       expect(order(built)).toEqual([2, 1, 3])
+    })
+
+    it("does not save twice when the last move returns to the order the server accepted", async () => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([2])
+      built.session.orderNetworks([3])
+      built.session.orderNetworks([2, 1])
+      built.orders[0]?.resolve([2, 1, 3])
+      await built.flush()
+      expect(built.orders).toHaveLength(1)
+      expect(order(built)).toEqual([2, 1, 3])
+      built.emit({ type: "networksOrdered", networks: [3, 1, 2] })
+      expect(order(built)).toEqual([3, 1, 2])
+    })
+
+    it("saves a queued swap of networks added while the first move was saving", async () => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([2])
+      for (const id of [4, 5]) {
+        built.emit({ type: "network", status: { ...network, id } })
+      }
+      built.session.orderNetworks([2, 1, 3, 5, 4])
+      built.orders[0]?.resolve([2, 1, 3])
+      await built.flush()
+      expect(built.orders[1]?.order).toEqual([2, 1, 3, 5, 4])
+      built.orders[1]?.reject(new ApiError("offline", "The server cannot be reached."))
+      await built.flush()
+      expect(order(built)).toEqual([2, 1, 3, 4, 5])
+    })
+
+    it("saves only the latest queued move after a reconnect and a failed first save", async () => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([2])
+      built.session.orderNetworks([3])
+      built.session.orderNetworks([1])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: three, buffers: [], head: 0, preferences: defaultPreferences } })
+      expect(order(built)).toEqual([1, 3, 2])
+      built.orders[0]?.reject(new ApiError("offline", "The server cannot be reached."))
+      await built.flush()
+      expect(built.orders.map((sent) => sent.order)).toEqual([[2, 1, 3], [1, 3, 2]])
+      expect(built.session.getState().notice).toBeNull()
+      built.orders[1]?.resolve([1, 3, 2])
+      await built.flush()
+      expect(order(built)).toEqual([1, 3, 2])
+    })
+
+    it.each(["signOut", "stop"] as const)("discards queued moves on %s", async (end) => {
+      const built = await started([], { networks: three })
+      built.session.orderNetworks([2])
+      built.session.orderNetworks([3])
+      await built.session[end]()
+      built.orders[0]?.resolve([2, 1, 3])
+      await built.flush()
+      expect(built.orders).toHaveLength(1)
     })
 
     it("takes an order from another device at once, but not while a move from this device is on its way", async () => {
