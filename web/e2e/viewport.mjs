@@ -43,7 +43,7 @@ async function swipeOpen(side, steps) {
 async function delayedRelease(side) {
   const left = side === "start"
   for (const target of [side, "chat"]) {
-    const result = await page.evaluate(({ right, opening }) => {
+    const result = await page.evaluate(async ({ right, opening }) => {
       const track = document.querySelector(".pane-track")
       const chat = track.querySelector(".pane-chat")
       const offset = () => Math.abs(chat.getBoundingClientRect().left)
@@ -56,8 +56,9 @@ async function delayedRelease(side) {
       }
       send("touchstart", start, right ? 50 : 390)
       send("touchmove", start + 60, right ? 150 : 290)
+      await new Promise(requestAnimationFrame)
       const before = offset()
-      send("touchend", start + 60)
+      send("touchend", performance.now() - 95)
       return { before, after: offset(), width, destination: opening ? width : 0 }
     }, { right: left === (target === side), opening: target !== "chat" })
     assert(result.before > 0 && result.before < result.width)
@@ -163,6 +164,92 @@ async function keyboard() {
   assert(await field.evaluate((field) => document.activeElement === field))
 }
 
+async function longChatSwipeGaps() {
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".scroller")
+    if (box.querySelectorAll(".row[data-row]").length >= 500) return true
+    box.scrollTop = -box.scrollHeight
+    return false
+  }, null, { timeout: 10_000 })
+  await page.evaluate(() => {
+    const box = document.querySelector(".scroller")
+    box.scrollTop = 0
+  })
+  await page.waitForTimeout(200)
+  const rows = await page.locator(".scroller .row[data-row]").count()
+  assert(rows >= 500, `expected at least 500 rows, got ${rows}`)
+  for (const side of ["start", "end"]) {
+    const left = side === "start"
+    await page.waitForFunction(() => document.querySelector(".panes[data-shown='chat'] .pane-chat")?.getBoundingClientRect().left === 0, null, { timeout: 4_000 })
+    const result = await page.evaluate(async ({ target, right, viewWidth }) => {
+      const panes = document.querySelector(".panes")
+      const track = panes.querySelector(".pane-track")
+      const chat = panes.querySelector(".pane-chat")
+      const sideWidth = panes.querySelector(".pane-side").getBoundingClientRect().width
+      const destination = target === "start" ? sideWidth : -sideWidth
+      const frames = []
+      let released = false
+      let running = true
+      const tick = (now) => {
+        if (!running) return
+        frames.push({ at: now, left: Math.round(chat.getBoundingClientRect().left * 10) / 10, released })
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+      const send = (type, x) => {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 440 }] }))
+      }
+      const from = right ? 54 : viewWidth - 54
+      send("touchstart", from)
+      for (let step = 1; step <= 16; step++) {
+        await new Promise(requestAnimationFrame)
+        send("touchmove", from + (right ? 12 : -12) * step)
+      }
+      await new Promise(requestAnimationFrame)
+      released = true
+      send("touchend")
+      const deadline = performance.now() + 4000
+      while (performance.now() < deadline) {
+        if (panes.dataset.shown === target && Math.abs(chat.getBoundingClientRect().left - destination) < 1) break
+        await new Promise(requestAnimationFrame)
+      }
+      running = false
+      const first = frames.findIndex((frame) => Math.abs(frame.left) >= 1)
+      const arrived = frames.findIndex((frame, index) => index >= Math.max(0, first) && Math.abs(frame.left - destination) < 1)
+      const motion = first >= 0 && arrived >= first ? frames.slice(first, arrived + 1) : []
+      let dragGap = 0
+      let glideGap = 0
+      let dragMoved = 0
+      let glideMoved = 0
+      for (let i = 1; i < motion.length; i++) {
+        const gap = motion[i].at - motion[i - 1].at
+        if (motion[i].released) {
+          glideGap = Math.max(glideGap, gap)
+          if (motion[i].left !== motion[i - 1].left) glideMoved++
+        } else {
+          dragGap = Math.max(dragGap, gap)
+          if (motion[i].left !== motion[i - 1].left) dragMoved++
+        }
+      }
+      return {
+        shown: panes.dataset.shown,
+        dragMoved,
+        glideMoved,
+        dragGap: Math.round(dragGap),
+        glideGap: Math.round(glideGap),
+        maxGap: Math.round(Math.max(dragGap, glideGap)),
+      }
+    }, { target: side, right: left, viewWidth: width })
+    console.log(side, "long-chat swipe", JSON.stringify({ rows, ...result }))
+    assert.equal(result.shown, side)
+    assert(result.dragMoved >= 6 && result.glideMoved >= 2, `${side} should paint drag and release frames: ${JSON.stringify(result)}`)
+    assert(result.maxGap <= 60, `${side} swipe frame gap exceeded 60ms: ${JSON.stringify(result)}`)
+    await page.touchscreen.tap(left ? width - 22 : 22, 410)
+    await page.waitForFunction(() => document.querySelector(".panes").dataset.shown === "chat", null, { timeout: 4_000 })
+  }
+}
+
 try {
   await page.getByRole("button", { name: "Show networks and channels" }).tap()
   await page.locator(".room:has-text('#help')").tap()
@@ -178,6 +265,7 @@ try {
     () => interruptOpening("start"),
     () => returnToChat("end", true),
     () => returnToChat("start", true),
+    longChatSwipeGaps,
   ]) {
     try {
       await check()

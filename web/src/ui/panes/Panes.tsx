@@ -122,7 +122,7 @@ export function Panes({ ref, returnTarget, start, startLabel, end, endLabel, chi
           {start}
         </aside>
         <div className="pane-chat" data-pane="chat">
-          <div className="pane-chat-body" inert={landing !== "chat" && holding !== "chat" && !focus} onFocus={(event) => { lastFocus.current = event.target }}>
+          <div className="pane-chat-body" inert={settled !== "chat" && !focus} onFocus={(event) => { lastFocus.current = event.target }}>
             {children}
           </div>
           <button

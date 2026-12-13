@@ -545,6 +545,82 @@ await scrim(width - 30)()
 await shownAs("chat")
 await settle()
 
+const swipeFrames = async (side) => {
+  const right = side === "start"
+  if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate })
+  await page.evaluate((target) => {
+    window.swipeTrace = new Promise((done, reject) => {
+      const panes = document.querySelector(".panes")
+      const track = panes.querySelector(".pane-track")
+      const chat = panes.querySelector(".pane-chat")
+      const sideWidth = panes.querySelector(".pane-side").getBoundingClientRect().width
+      const destination = target === "start" ? sideWidth : -sideWidth
+      const frames = []
+      let releasedAt = null
+      const onEnd = () => { releasedAt = performance.now() }
+      track.addEventListener("touchend", onEnd, { once: true, passive: true })
+      const deadline = performance.now() + 5000
+      const tick = (now) => {
+        if (now > deadline) {
+          track.removeEventListener("touchend", onEnd)
+          reject(new Error(`swipe to ${target} did not settle`))
+          return
+        }
+        const left = Math.round(chat.getBoundingClientRect().left * 10) / 10
+        const settled = panes.dataset.shown === target && Math.abs(left - destination) < 1
+        frames.push({ at: now, left, released: releasedAt !== null })
+        if (settled) {
+          track.removeEventListener("touchend", onEnd)
+          const first = frames.findIndex((frame) => Math.abs(frame.left) >= 1)
+          const arrived = frames.findIndex((frame, index) => index >= Math.max(0, first) && Math.abs(frame.left - destination) < 1)
+          const motion = first >= 0 && arrived >= first ? frames.slice(first, arrived + 1) : []
+          let dragGap = 0
+          let glideGap = 0
+          let dragMoved = 0
+          let glideMoved = 0
+          for (let i = 1; i < motion.length; i++) {
+            const gap = motion[i].at - motion[i - 1].at
+            if (motion[i].released) {
+              glideGap = Math.max(glideGap, gap)
+              if (motion[i].left !== motion[i - 1].left) glideMoved++
+            } else {
+              dragGap = Math.max(dragGap, gap)
+              if (motion[i].left !== motion[i - 1].left) dragMoved++
+            }
+          }
+          done({
+            frames: motion.length,
+            dragMoved,
+            glideMoved,
+            dragGap: Math.round(dragGap),
+            glideGap: Math.round(glideGap),
+            maxGap: Math.round(Math.max(dragGap, glideGap)),
+          })
+          return
+        }
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+  }, side)
+  await swipe(right ? 200 : -200, { x: right ? 60 : width - 60, steps: 16, gap: 16 })
+  const stats = await page.evaluate(() => window.swipeTrace)
+  if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 })
+  await scrim(right ? width - 30 : 30)()
+  await shownAs("chat")
+  await settle()
+  return stats
+}
+const longSwipes = [
+  ["channels", await swipeFrames("start")],
+  ["people", await swipeFrames("end")],
+]
+check(
+  loaded >= 500 && longSwipes.every(([, s]) => s.dragMoved >= 6 && s.glideMoved >= 2 && s.maxGap <= 60),
+  "swiping to either panel in a long chat paints evenly through the drag and release glide",
+  longSwipes.map(([name, s]) => `${name} maxGap=${s.maxGap}ms (drag ${s.dragGap}ms/${s.dragMoved}f, glide ${s.glideGap}ms/${s.glideMoved}f)`).join(", "),
+)
+
 async function closeKeyboard(field, move, destination) {
   await field.tap()
   await field.evaluate(input => {

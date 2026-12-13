@@ -11,8 +11,8 @@ type Swipe = {
   readonly origin: Pane
   readonly x: number
   readonly y: number
-  readonly width: number
-  readonly direction: number
+  width: number
+  direction: number
   start: number
   time: number
   last: number
@@ -37,25 +37,51 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   const scroll = paneWheel()
   let hasEnd = false
 
-  function paint(value: number) {
+  const stop = () => {
+    cancelAnimationFrame(frame)
+    frame = 0
+  }
+
+  function paint(value: number, width = 0, dir = 1) {
+    offset = value
+    if (width > 0) {
+      track.style.transform = `translate3d(${String((value - 1) * dir * width)}px, 0, 0)`
+    } else {
+      track.style.setProperty("--pane-offset", String(value))
+    }
+    scrim.style.opacity = String(Math.abs(value))
+  }
+
+  function rest(value: number) {
     offset = value
     track.style.setProperty("--pane-offset", String(value))
+    track.style.removeProperty("transform")
     scrim.style.opacity = String(Math.abs(value))
+  }
+
+  function flush() {
+    frame = 0
+    if (swipe?.moving) {
+      paint(offset, swipe.width, swipe.direction)
+    }
   }
 
   function interactivePane(): Pane {
     return target === "chat" ? nearest(offset) : target
   }
 
-  function move(pane: Pane, animate = true, time?: number) {
+  const direction = () => getComputedStyle(track).direction === "rtl" ? -1 : 1
+
+  function move(pane: Pane, animate = true, time?: number, width?: number, dir?: number) {
     const now = performance.now()
     const started = time === undefined ? now : Math.min(time, now)
-    cancelAnimationFrame(frame)
+    stop()
     target = pane
     const from = offset
     const to = position[pane]
     const finish = () => {
-      paint(to)
+      stop()
+      rest(to)
       land(pane)
       settle(pane)
     }
@@ -64,16 +90,19 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       return
     }
     if (pane !== "chat") land(pane)
+    const span = width ?? start.getBoundingClientRect().width
+    const sign = dir ?? direction()
     const remainingMs = Math.max(frameMs, glideMs - (now - started))
     const distance = (from - to) * Math.max(0.5, remainingMs / glideMs) ** 3
     const tick = () => {
+      frame = 0
       const current = performance.now()
       const t = (current - now) / remainingMs
       if (t >= 1 || current - started >= maxSlideMs - frameMs) {
         finish()
         return
       }
-      paint(to + distance * (1 - t) ** 3)
+      paint(to + distance * (1 - t) ** 3, span, sign)
       frame = requestAnimationFrame(tick)
     }
     tick()
@@ -90,11 +119,11 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   }
 
   function cancel() {
-    if (swipe?.moving) move(target)
+    const active = swipe
     swipe = null
+    if (active?.moving) move(target, true, undefined, active.width, active.direction)
   }
 
-  const direction = () => getComputedStyle(track).direction === "rtl" ? -1 : 1
   function down(event: TouchEvent) {
     const point = event.touches[0]
     if (event.touches.length !== 1 || !point || (window.visualViewport?.scale ?? 1) > 1) {
@@ -102,7 +131,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       return
     }
     swipe = {
-      origin: interactivePane(), start: offset, width: start.getBoundingClientRect().width, direction: direction(),
+      origin: interactivePane(), start: offset, width: 0, direction: 1,
       x: point.clientX, y: point.clientY, time: event.timeStamp, last: point.clientX, speed: 0, moving: false,
     }
   }
@@ -118,11 +147,18 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     const dy = point.clientY - swipe.y
     if (!swipe.moving) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < slop) return
-      if (Math.abs(dx) <= Math.abs(dy) || track.querySelector("[data-lifted]") || !swipe.width) {
+      if (Math.abs(dx) <= Math.abs(dy) || track.querySelector("[data-lifted]")) {
         swipe = null
         return
       }
-      cancelAnimationFrame(frame)
+      const width = start.getBoundingClientRect().width
+      if (!width) {
+        swipe = null
+        return
+      }
+      stop()
+      swipe.width = width
+      swipe.direction = direction()
       swipe.start = offset
       swipe.moving = true
     }
@@ -131,17 +167,21 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     if (elapsed > 0) swipe.speed = swipe.direction * (point.clientX - swipe.last) / (swipe.width * elapsed)
     swipe.last = point.clientX
     swipe.time = event.timeStamp
-    paint(drag(swipe.origin, swipe.start + swipe.direction * dx / swipe.width, hasEnd))
+    offset = drag(swipe.origin, swipe.start + swipe.direction * dx / swipe.width, hasEnd)
+    if (frame === 0) {
+      frame = requestAnimationFrame(flush)
+    }
   }
 
   function up(event: TouchEvent) {
-    if (swipe?.moving) {
-      const speed = event.timeStamp - swipe.time > 80 ? 0 : swipe.speed
-      const pane = release(swipe.origin, offset, speed, hasEnd)
-      move(pane, true, event.timeStamp)
+    const active = swipe
+    swipe = null
+    if (active?.moving) {
+      const speed = event.timeStamp - active.time > 80 ? 0 : active.speed
+      const pane = release(active.origin, offset, speed, hasEnd)
+      move(pane, true, event.timeStamp, active.width, active.direction)
       choose(pane)
     }
-    swipe = null
   }
 
   function back(event: MouseEvent) {
@@ -169,7 +209,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   track.addEventListener("wheel", wheel, { passive: false })
 
   function destroy() {
-    cancelAnimationFrame(frame)
+    stop()
     scrim.removeEventListener("click", back)
     track.removeEventListener("touchstart", down)
     track.removeEventListener("touchmove", slide)
