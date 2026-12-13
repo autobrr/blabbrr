@@ -25,6 +25,7 @@ export function deviceAlert(on: boolean, busy: boolean) {
 }
 
 type Port = {
+  formFailure?: () => (error: unknown) => void
   read: () => Promise<readonly string[]>
   save: (words: readonly string[]) => Promise<readonly string[]>
   preview: (words: readonly string[]) => Promise<MentionPreview>
@@ -61,6 +62,7 @@ export function createPingEditor(port: Port) {
   let state = initial
   let active = false
   let saving = false
+  let failure: ((error: unknown) => void) | undefined
   let read = 0
   let preview = 0
   let showing: string | readonly string[] | null = null
@@ -123,6 +125,7 @@ export function createPingEditor(port: Port) {
   const saver = createSaver(port.save, {
     saved(words) {
       saving = false
+      failure = undefined
       if (words.length !== state.words.length || words.some((word, i) => word !== state.words[i])) {
         update({ words })
         showExamples()
@@ -130,6 +133,8 @@ export function createPingEditor(port: Port) {
     },
     failed(error) {
       saving = false
+      failure?.(error)
+      failure = undefined
       update({ removed: null })
       void refresh(error instanceof Error ? `Not saved: ${error.message}` : "Not saved. Try again.")
     },
@@ -137,6 +142,7 @@ export function createPingEditor(port: Port) {
 
   function change(words: readonly string[], removed: State["removed"]) {
     saving = true
+    failure = port.formFailure?.()
     update({ words, removed, problem: null })
     saver.want(words)
     showExamples()

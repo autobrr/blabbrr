@@ -282,6 +282,7 @@ export function input(raw: string) {
       pings = createPingEditor({
         read: () => api.mentionWords(),
         save: (words) => session.saveMentionWords(words),
+        formFailure: session.formFailure,
         preview: (words) => api.previewMentions(words),
       })
       session.attend(false)

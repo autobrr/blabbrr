@@ -8016,6 +8016,26 @@ fn device_permission() {
         "opening an alert marked newer lines read"
     );
     assert_eq!(rt.state.drafts[&4].0.text, "keep this");
+    for (line, result) in [
+        (43, "The password change was refused"),
+        (44, "Password changed. Every other device is signed out."),
+    ] {
+        click(&mut rt, "settings");
+        click(&mut rt, "section-Account");
+        replace_input(&mut rt, "password-input-0", "fixture current");
+        replace_input(&mut rt, "password-input-1", "fixture replacement");
+        replace_input(&mut rt, "password-input-2", "fixture replacement");
+        click(&mut rt, "save-password");
+        rt.update(|s, tx| s.open_notification(restored, 3, line, tx));
+        assert_eq!(rt.state.screen, Screen::None);
+        assert_eq!(rt.state.chat.flash, Some(line));
+        advance_fixture();
+        wait_until(&mut rt, |rt| {
+            rt.elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some(result))
+        });
+    }
     rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
     click(&mut rt, "settings");
     let initial = next(false);

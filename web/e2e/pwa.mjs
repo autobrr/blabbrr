@@ -34,6 +34,30 @@ async function lateFailure(message) {
   check(shown, "the dismissed form reports its failure", message)
 }
 
+async function lateSettings(tapHere) {
+  const account = await openSettings(page, "account")
+  await account.getByLabel("Current password").fill("fixture current")
+  await account.getByLabel("New password", { exact: true }).fill("fixture replacement")
+  await account.getByLabel("New password again").fill("fixture replacement")
+  const change = account.getByRole("button", { name: "Change password" })
+  const password = "The password change was refused"
+  await delayedReply("**/api/auth/password", { status: 503, json: { error: password } }, () => change.click(), () => tapHere("settings"))
+  await lateFailure(password)
+
+  const signedIn = await openSettings(page, "account")
+  const signOut = signedIn.getByRole("button", { name: "Sign out" })
+  const staying = "This device is still signed in"
+  await delayedReply("**/api/auth/logout", { status: 503, json: { error: staying } }, () => signOut.click(), () => tapHere("settings"))
+  await lateFailure(staying)
+
+  const settings = await openSettings(page, "notifications")
+  const words = settings.locator(".pings-add input:enabled")
+  await words.fill("test phrase")
+  const failed = "Your mention words did not change"
+  await delayedReply("**/api/mention-words", { status: 503, json: { error: failed } }, () => words.press("Enter"), () => tapHere("settings"))
+  await lateFailure(failed)
+}
+
 async function lateNetworkSave(tapHere, rejected) {
   const panel = page.locator("[data-panel=edit-network][data-state=open]")
   const field = panel.getByLabel("Nick", { exact: true })
@@ -281,6 +305,34 @@ try {
     })
     await landed("the latest tap during startup waits for the room list")
 
+    await beforeSnapshot(() => page.reload(), async () => {
+      await worker.push(JSON.stringify(note))
+      await worker.tap()
+      await page.reload()
+    })
+    await landed("the tap survives a reload after receipt but before the room list")
+    await page.reload()
+    await page.locator(".row[data-row]").first().waitFor()
+    check(await page.locator(".row[data-flash]").count() === 0, "a reload after arrival does not replay the tap")
+
+    for (const [kind, show] of [
+      ["network menu", () => page.locator(".network-menu").first().click()],
+      ["context menu", () => page.locator(".network-name").first().click({ button: "right" })],
+    ]) {
+      await page.getByRole("button", { name: "Show networks and channels" }).click()
+      await page.locator(".panes[data-shown=start]").waitFor()
+      await show()
+      await page.getByRole("menuitem", { name: "Edit network" }).waitFor()
+      await page.locator(".row[data-flash]").waitFor({ state: "detached" })
+      await worker.push(JSON.stringify(note))
+      await worker.tap()
+      await landed(`a notification closes the ${kind} and returns control to chat`)
+      const menu = page.getByRole("menu")
+      check(await menu.count() === 0 && await page.evaluate(() => getComputedStyle(document.body).pointerEvents !== "none"),
+        `the ${kind} cannot trap input after a tap`)
+      if (await menu.count()) await page.keyboard.press("Escape")
+    }
+
     const other = new URL("unrelated/", baseUrl)
     await context.route(other.href, (route) => route.fulfill({ contentType: "text/html", body: '<link rel="icon" href="data:,"><title>Other page</title>' }))
     const peer = await context.newPage()
@@ -427,6 +479,7 @@ try {
         check(await reason.isVisible() && await reason.inputValue() === "Second reason", `a late ${rejected ? "refusal" : "reply"} leaves the new confirmation and its reason open`)
         if (await reason.isVisible()) await page.locator("[data-panel=moderate]").getByRole("button", { name: "Cancel" }).click()
       }
+      await lateSettings(tapHere)
       const nick = await demoNick(page)
       for (const rejected of [true, false]) await lateNetworkSave(tapHere, rejected)
       const error = "The network could not be removed"

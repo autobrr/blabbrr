@@ -61,6 +61,7 @@ export type SessionState = {
   readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
   readonly preferencesProblem: string | null
   readonly notice: string | null
+  readonly notification: { readonly buffer: BufferId; readonly message: MessageId } | null
 }
 
 export type Cancel = () => void
@@ -123,6 +124,7 @@ export type Session = {
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
   readonly queueNotification: (buffer: BufferId, message: MessageId) => void
   readonly followNotification: () => boolean
+  readonly formFailure: () => (error: unknown) => void
   readonly submitForm: <T>(request: Promise<T>) => Promise<T>
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
@@ -163,6 +165,7 @@ const initial: SessionState = {
   pendingPreviews: new Map(),
   preferencesProblem: null,
   notice: null,
+  notification: null,
 }
 
 const kindOrder = { server: 0, channel: 1, query: 2 } as const
@@ -205,7 +208,6 @@ export function createSession(options: SessionOptions): Session {
   let leaving: Promise<void> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
-  let notification: { buffer: BufferId; message: MessageId } | null = null
   let openedNotifications = 0
   let attending = true
   let recency: BufferId[] = []
@@ -234,7 +236,7 @@ export function createSession(options: SessionOptions): Session {
     if (next === state) {
       return
     }
-    if (next.auth === "locked" || next.auth === "setup") notification = null
+    if (next.notification && (next.auth === "locked" || next.auth === "setup")) next = { ...next, notification: null }
     if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
       const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
       state = { ...next, roster: next.auth === "open" ? roster.select(room, next.roster) : roster.clear() }
@@ -483,7 +485,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
-    if (!attending || state.active !== buffer || notification?.buffer === buffer) return
+    if (!attending || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
     return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
@@ -824,6 +826,16 @@ export function createSession(options: SessionOptions): Session {
     dispatch(buffer, { type: "jump", id, marker })
   }
 
+  const formFailure = () => {
+    const owner = accountRevision
+    const opened = openedNotifications
+    return (error: unknown) => {
+      if (opened !== openedNotifications && owner === accountRevision && state.auth === "open") {
+        patch({ notice: error instanceof Error ? error.message : "That did not work. Try again." })
+      }
+    }
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener)
@@ -884,30 +896,28 @@ export function createSession(options: SessionOptions): Session {
     jump,
     queueNotification(buffer, message) {
       if (state.auth === "locked" || state.auth === "setup") return
-      notification = { buffer, message }
-      tell()
+      patch({ notification: { buffer, message } })
     },
     followNotification() {
+      const { notification } = state
       if (!notification || state.auth !== "open" || !state.synced) return false
       const { buffer, message } = notification
       if (!bufferOf(buffer)) {
-        if (countedUpTo >= message) notification = null
+        if (countedUpTo >= message) patch({ notification: null })
         return false
       }
-      notification = null
       openedNotifications++
+      patch({ notification: null })
       jump(buffer, message)
       return true
     },
+    formFailure,
     async submitForm(request) {
-      const owner = accountRevision
-      const opened = openedNotifications
+      const failed = formFailure()
       try {
         return await request
       } catch (error) {
-        if (opened !== openedNotifications && owner === accountRevision && state.auth === "open") {
-          patch({ notice: error instanceof Error ? error.message : "That did not work. Try again." })
-        }
+        failed(error)
         throw error
       }
     },

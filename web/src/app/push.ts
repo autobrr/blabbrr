@@ -84,13 +84,22 @@ export function openTarget(search: string): { buffer: number; message: number } 
 }
 
 export function followNotifications(session: Session, first: ReturnType<typeof openTarget>) {
-  if (first !== null) {
-    session.queueNotification(first.buffer, first.message)
+  let previous = first
+  session.subscribe(() => {
+    const { notification } = session.getState()
+    if (notification === previous) return
+    previous = notification
     const url = new URL(location.href)
-    url.searchParams.delete("buffer")
-    url.searchParams.delete("message")
-    history.replaceState(history.state, "", url)
-  }
+    if (notification) {
+      url.searchParams.set("buffer", String(notification.buffer))
+      url.searchParams.set("message", String(notification.message))
+    } else {
+      url.searchParams.delete("buffer")
+      url.searchParams.delete("message")
+    }
+    if (url.href !== location.href) history.replaceState(history.state, "", url)
+  })
+  if (first !== null) session.queueNotification(first.buffer, first.message)
   const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null
   let received: string | undefined
   const receive = (data: unknown, source: MessageEventSource | null) => {

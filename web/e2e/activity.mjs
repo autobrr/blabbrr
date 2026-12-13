@@ -2579,6 +2579,27 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
   })
 }
 
+function deviceStream(unreadChannel) {
+  const stream = controlledStream([unreadChannel])
+  const changes = [Promise.withResolvers(), Promise.withResolvers()]
+  let submitted = 0
+  let answered = 0
+  return (path, res) => {
+    if (path === "/api/auth/password") {
+      const index = submitted++
+      void changes[index].promise.then(() => {
+        res.writeHead(index ? 200 : 409, { "Content-Type": "application/json" })
+        res.end(JSON.stringify(index ? { username: "fox" } : { error: "The password change was refused" }))
+      })
+    } else if (path === "/advance") {
+      changes[answered++].resolve()
+      res.writeHead(204)
+      res.end()
+    } else return stream(path, res)
+    return true
+  }
+}
+
 async function devicePermission(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -3436,7 +3457,7 @@ try {
   await run("recover_drafts", recoverDrafts, expiringSession)
   await run("recover_pending", recoverPending, interruptedSession)
   const unreadChannel = { ...channel, buffers: [{ ...channel.buffers[0], readUpTo: 2, unread: head - 2 }, channel.buffers[1]] }
-  await run("device_permission", devicePermission, [unreadChannel])
+  await run("device_permission", devicePermission, () => deviceStream(unreadChannel))
   await run("choice_keys", choiceKeys, [channel])
   may = []
   roster = undefined

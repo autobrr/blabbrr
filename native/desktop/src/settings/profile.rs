@@ -12,10 +12,7 @@ pub struct AccountForm {
 enum Change {
     #[default]
     Idle,
-    Saving {
-        ticket: u64,
-        success: String,
-    },
+    Saving,
     Refused(String),
 }
 
@@ -26,23 +23,23 @@ impl Window {
         result: &Result<Value, String>,
         tx: &mut Tx,
     ) -> bool {
-        let account = &mut self.form.account;
-        let Change::Saving { ticket, success } = &account.change else {
+        let Some((_, success)) = self.changing_password.take_if(|(ticket, _)| id == *ticket) else {
             return false;
         };
-        if id != *ticket {
-            return false;
-        }
+        let account = &mut self.form.account;
+        let submitted = matches!(account.change, Change::Saving);
         match result {
             Ok(_) => {
-                let message = success.clone();
-                self.notices.success(message, tx);
-                self.form.account = AccountForm::default();
+                self.notices.success(success, tx);
+                if submitted {
+                    *account = AccountForm::default();
+                }
             }
-            Err(reason) => {
+            Err(reason) if submitted => {
                 account.change = Change::Refused(reason.clone());
                 tx.scroll_into_view("password-feedback");
             }
+            Err(reason) => self.chat.problem = reason.clone(),
         }
         true
     }
@@ -55,7 +52,7 @@ fn input_key(field: PasswordField) -> String {
 impl Window {
     fn change_password(&mut self, tx: &mut Tx) {
         let account = &mut self.form.account;
-        if matches!(account.change, Change::Saving { .. }) {
+        if self.changing_password.is_some() {
             return;
         }
         let current = &account.fields[PasswordField::Current as usize].text;
@@ -69,10 +66,8 @@ impl Window {
             }
             Some(PasswordCheck::Valid { success }) => {
                 self.ticket += 1;
-                account.change = Change::Saving {
-                    ticket: self.ticket,
-                    success,
-                };
+                account.change = Change::Saving;
+                self.changing_password = Some((self.ticket, success));
                 self.chat
                     .request(self.ticket, Call::Password(current.clone(), next.clone()));
             }
@@ -130,7 +125,7 @@ impl Window {
             }
             fields = fields.child(group);
         }
-        let saving = matches!(account.change, Change::Saving { .. });
+        let saving = self.changing_password.is_some();
         if let Change::Refused(reason) = &account.change {
             fields = fields.child(feedback("password-feedback", reason, rem));
         }

@@ -60,6 +60,7 @@ struct Window {
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
+    changing_password: Option<(u64, String)>,
     alerts: alerts::Alerts,
     device: Option<Box<dyn alerts::Device>>,
     notices: notices::Notices,
