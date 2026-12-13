@@ -1,3 +1,4 @@
+import { layout } from "../src/core/presentation/layout.ts"
 import { openPage } from "./browser.mjs"
 
 const shots = process.argv.slice(2).find((arg) => !arg.startsWith("--")) ?? null
@@ -74,6 +75,38 @@ if (phone) {
   await page.waitForFunction(() => document.documentElement.dataset.theme === "nord", null, { timeout: 5000 }).catch(() => {})
   const done = await kept()
   check(done.shown === "nord" && done.kept === "nord", "Done closes the picker, ends a try-on and the kept theme stays", JSON.stringify(done))
+  await palette.tap()
+  const picker = page.locator('[data-panel="appearance"]')
+  const trial = picker.locator('[cmdk-item][data-value="dracula"]')
+  let requests = 0
+  const sheet = "**/themes/dracula.css"
+  await page.route(sheet, async (route) => {
+    if (++requests === 1) {
+      await page.evaluate(() => document.querySelector('link[data-theme-sheet="dracula"]').dispatchEvent(new Event("error")))
+    }
+    await route.continue()
+  })
+  await trial.tap()
+  await trial.getByText(/could not be loaded/).waitFor()
+  await page.waitForTimeout(layout.themePreviewMs * 2)
+  const failed = await kept()
+  check(requests === 1 && failed.shown === "nord" && failed.kept === "nord", "a failed tap keeps the saved theme until a retry", JSON.stringify({ requests, ...failed }))
+  await trial.tap()
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dracula")
+  check((await kept()).kept === "dracula", "retrying the failed theme saves the choice")
+  await page.unroute(sheet)
+  await picker.locator('[cmdk-item][data-value="napster"]').tap()
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "napster")
+  await picker.getByRole("button", { name: "Done" }).tap()
+  await picker.waitFor({ state: "detached" })
+  await palette.tap()
+  await picker.locator("[cmdk-item]").first().waitFor()
+  await settled()
+  const reopened = await kept()
+  check(reopened.shown === "napster" && reopened.kept === "napster", "reopening the picker preserves a locked scheme", JSON.stringify(reopened))
+  check(!await picker.locator("[cmdk-input]").evaluate(node => document.activeElement === node), "reopening a single-scheme theme on touch keeps the keyboard closed")
+  await picker.getByRole("button", { name: "Done" }).tap()
+  await picker.waitFor({ state: "detached" })
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => {
     const panes = document.querySelector(".panes")

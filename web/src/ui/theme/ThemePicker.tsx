@@ -49,11 +49,12 @@ export function ThemePicker({ open, side, touch, onClose }: Props) {
 function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void }) {
   const controller = useThemeController()
   const state = useThemeState()
-  const [highlighted, setHighlighted] = useState(state.chosen.id)
+  const [highlighted, setHighlighted] = useState<string | null>(null)
   const [held] = useState(layoutInUse)
   const [query, setQuery] = useState("")
 
   useEffect(() => {
+    if (highlighted === null) return
     const timer = setTimeout(() => controller.preview(highlighted), layout.themePreviewMs)
     return () => clearTimeout(timer)
   }, [controller, highlighted])
@@ -70,7 +71,7 @@ function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void })
         <SchemeChoice className="mt-3" />
         <ThemeDetails className="mt-2" />
       </SheetHeader>
-      <Command shouldFilter={false} value={highlighted} onValueChange={setHighlighted} loop disablePointerSelection={touch} className="min-h-0 flex-1 rounded-none bg-transparent">
+      <Command shouldFilter={false} value={highlighted ?? state.chosen.id} onValueChange={setHighlighted} loop disablePointerSelection={touch} className="min-h-0 flex-1 rounded-none bg-transparent">
         <CommandInput data-first-field={touch ? undefined : ""} value={query} onValueChange={setQuery} placeholder={appearance.search} aria-label={appearance.search} />
         <CommandList className="max-h-none flex-1 p-1">
           <CommandEmpty>{appearance.empty}</CommandEmpty>
@@ -82,7 +83,7 @@ function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void })
               onSelect={() => {
                 controller.choose({ theme: theme.id })
                 if (touch) {
-                  setHighlighted(theme.id)
+                  setHighlighted(null)
                 } else {
                   onClose()
                 }
@@ -102,7 +103,7 @@ function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void })
       </Command>
       {touch ? (
         <div className="border-t px-4 pt-3 pb-[max(0.75rem,var(--bottom-inset))]">
-          <Button className="w-full" onClick={onClose}>
+          <Button data-first-field="" className="w-full" onClick={onClose}>
             Done
           </Button>
         </div>
