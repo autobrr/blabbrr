@@ -21,6 +21,26 @@ type Props = {
   readonly onJump: (id: MessageId) => void
 }
 
+type Rows = ReturnType<typeof buildRows>
+
+const groupSize = 10
+
+function rowGroups(messages: readonly Message[], rows: Rows) {
+  const groups = new Map<number, Rows>()
+  let start = 0
+  let offset = 0
+  for (const [index, row] of rows.entries()) {
+    if (!("message" in row)) continue
+    offset = messages.indexOf(row.message, offset)
+    const key = Math.floor(offset / groupSize)
+    const group = groups.get(key) ?? []
+    group.push(...rows.slice(start, index + 1))
+    groups.set(key, group)
+    start = index + 1
+  }
+  return Array.from(groups)
+}
+
 function rememberHeight(chunk: HTMLDivElement | null) {
   if (!chunk || !("contentVisibility" in chunk.style) || typeof ResizeObserver === "undefined") return
   const observer = new ResizeObserver(([entry]) => {
@@ -38,61 +58,70 @@ function rememberHeight(chunk: HTMLDivElement | null) {
 }
 
 export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, noHover, now, statusMode, nicks, onReply, onJump }: Props) {
-  const rows = useMemo(() => buildRows(chunk.messages, previous, divider, statusMode), [chunk.messages, previous, divider, statusMode])
+  const groups = useMemo(() => {
+    const rows = buildRows(chunk.messages, previous, divider, statusMode)
+    return rowGroups(chunk.messages, rows)
+  }, [chunk.messages, previous, divider, statusMode])
+
+  const render = (row: Rows[number]) => {
+    switch (row.kind) {
+      case "day":
+        return (
+          <div key={row.key} className="day-break" data-row={row.key}>
+            <span>{dayLabel(row.ts, now)}</span>
+          </div>
+        )
+      case "unread":
+        return (
+          <div key={row.key} className="unread-break" data-row={row.key} data-unread-line>
+            <span>{row.text}</span>
+          </div>
+        )
+      case "activity": {
+        const { activity, message } = row
+        if (activity.kind === "group") {
+          return (
+            <details key={row.key} className="row row-event status-fold" data-row={row.key}>
+              <summary className="body">{activity.text}</summary>
+              <ul>
+                {activity.lines.map((line) => <li key={line.id}>{line.text}</li>)}
+              </ul>
+            </details>
+          )
+        }
+        const timed = activity.kind === "event"
+        return (
+          <div key={row.key} className="row row-event" data-row={row.key} data-kind={timed ? message.kind : undefined}>
+            {timed && <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>{clockTime(message.ts)}</time>}
+            <p className="body">{activity.text}</p>
+          </div>
+        )
+      }
+      case "message":
+        return (
+          <MessageRow
+            key={row.key}
+            message={row.message}
+            lead={row.lead}
+            noHover={noHover}
+            showReply={row.showReply}
+            flash={flash === row.message.id}
+            nicks={nicks}
+            onReply={onReply}
+            onJump={onJump}
+          />
+        )
+      default:
+        return row satisfies never
+    }
+  }
   return (
     <div className="chunk" ref={noHover ? rememberHeight : undefined}>
-      {rows.map((row) => {
-        switch (row.kind) {
-          case "day":
-            return (
-              <div key={row.key} className="day-break" data-row={row.key}>
-                <span>{dayLabel(row.ts, now)}</span>
-              </div>
-            )
-          case "unread":
-            return (
-              <div key={row.key} className="unread-break" data-row={row.key} data-unread-line>
-                <span>{row.text}</span>
-              </div>
-            )
-          case "activity": {
-            const { activity, message } = row
-            if (activity.kind === "group") {
-              return (
-                <details key={row.key} className="row row-event status-fold" data-row={row.key}>
-                  <summary className="body">{activity.text}</summary>
-                  <ul>
-                    {activity.lines.map((line) => <li key={line.id}>{line.text}</li>)}
-                  </ul>
-                </details>
-              )
-            }
-            const timed = activity.kind === "event"
-            return (
-              <div key={row.key} className="row row-event" data-row={row.key} data-kind={timed ? message.kind : undefined}>
-                {timed && <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>{clockTime(message.ts)}</time>}
-                <p className="body">{activity.text}</p>
-              </div>
-            )
-          }
-          case "message":
-            return (
-              <MessageRow
-                key={row.key}
-                message={row.message}
-                lead={row.lead}
-                noHover={noHover}
-                showReply={row.showReply}
-                flash={flash === row.message.id}
-                nicks={nicks}
-                onReply={onReply}
-                onJump={onJump}
-              />
-            )
-          default:
-            return row satisfies never
-        }
-      })}
+      {groups.map(([key, rows]) => (
+        <div key={key} className="row-group" ref={noHover ? rememberHeight : undefined}>
+          {rows.map(render)}
+        </div>
+      ))}
     </div>
   )
 })

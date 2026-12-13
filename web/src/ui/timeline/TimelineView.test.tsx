@@ -190,6 +190,36 @@ it.each([
   }
 })
 
+it("keeps the unread line with its message and the reply button focused when joins disappear", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  const messages = Array.from({ length: limits.chunk }, (_, i): Message =>
+    i === 1 ? { ...message(2), kind: "join", text: "" } : message(i + 1))
+  const props = {
+    chunk: { key: "first", messages }, previous: null, divider: 10, flash: null, noHover: true,
+    now: 100_000, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
+  }
+  try {
+    act(() => root.render(<ChunkView {...props} statusMode="grouped" />))
+    const row = host.querySelector("[data-row=m11]")!
+    expect(row.previousElementSibling?.hasAttribute("data-unread-line")).toBe(true)
+    const reply = row.querySelector("button")!
+    act(() => reply.focus())
+    expect(document.activeElement).toBe(reply)
+    act(() => root.render(<ChunkView {...props} statusMode="hidden" />))
+    expect(host.querySelector("[data-row=m11]")).toBe(row)
+    expect(row.previousElementSibling?.hasAttribute("data-unread-line")).toBe(true)
+    expect(document.activeElement).toBe(reply)
+    expect(row.parentElement?.querySelectorAll(".row")).toHaveLength(10)
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it("builds desktop actions only for messages the reader visits", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const host = document.createElement("div")

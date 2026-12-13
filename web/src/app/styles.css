@@ -1223,7 +1223,8 @@
     opacity: var(--msg-settling);
   }
 
-  .chunk {
+  .chunk,
+  .row-group {
     contain: layout style;
   }
 

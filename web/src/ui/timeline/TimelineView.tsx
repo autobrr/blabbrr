@@ -61,7 +61,9 @@ function firstVisible(content: HTMLElement, top: number) {
   for (let block = firstBelow(content.children, top); block; block = block.nextElementSibling ?? undefined) {
     if (block.hasAttribute("data-row")) return block
     if (!block.classList.contains("chunk")) continue
-    const row = firstBelow(block.children, top)
+    const group = firstBelow(block.children, top)
+    if (!group) continue
+    const row = firstBelow(group.children, top)
     const anchor = row?.hasAttribute("data-unread-line") ? row.nextElementSibling : row
     if (anchor) return anchor
   }
