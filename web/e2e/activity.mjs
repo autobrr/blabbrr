@@ -472,6 +472,73 @@ async function draftCommands(url) {
   }
 }
 
+async function copyFeedback(url) {
+  const { browser, page, problems } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const row = page.locator('[data-row="m84"]')
+    await row.hover()
+    const copy = row.locator("button.copy")
+    await copy.waitFor()
+    await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
+    await page.clock.pauseAt(new Date("2026-02-02T12:00:02Z"))
+    await page.evaluate(() => {
+      window.writes = []
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: text => new Promise((resolve, reject) => window.writes.push({ text, resolve, reject })) },
+      })
+    })
+    const start = async () => {
+      await copy.click()
+      return page.evaluate(() => window.writes.length - 1)
+    }
+    const finish = async (index, accepted) => {
+      const raw = await page.evaluate(([index, accepted]) => {
+        const write = window.writes[index]
+        if (accepted) write.resolve()
+        else write.reject(new Error("denied"))
+        return write.text
+      }, [index, accepted])
+      assert.equal(raw, "Line 84")
+      await page.clock.runFor(16)
+    }
+    const labels = []
+    const check = async expected => {
+      await row.locator(`button.copy[title="${expected}"]`).waitFor({ state: "attached", timeout: 1500 })
+      const title = await copy.getAttribute("title")
+      labels.push(title)
+      assert.equal(title, expected, "Copy feedback step " + labels.length)
+    }
+    const first = await start()
+    await page.clock.runFor(50)
+    await check("Copy text")
+    await finish(first, true)
+    await check("Copied")
+    await page.clock.runFor(800)
+    await finish(await start(), true)
+    await page.clock.runFor(800)
+    await check("Copied")
+    await page.clock.runFor(800)
+    await check("Copy text")
+    for (const accepted of [false, true]) {
+      const older = await start()
+      const newer = await start()
+      assert.equal(newer, older + 1)
+      await finish(newer, accepted)
+      await finish(older, !accepted)
+      await check(accepted ? "Copied" : "Copy text")
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }))
+    await copy.click()
+    await page.clock.runFor(16)
+    assert.deepEqual(problems.filter(issue => issue.startsWith("pageerror:")), [])
+    await check("Copy text")
+    return labels
+  } finally {
+    await browser.close()
+  }
+}
+
 async function copySelection(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -1965,6 +2032,7 @@ try {
   Object.assign(excerpt[80], { nick: "pine", role: "op", via: "bridge" })
   Object.assign(excerpt[81], { nick: "oak", role: "voice", kind: "action", text: "waves" })
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
+  await run("copy_feedback", copyFeedback, [channel])
   await run("copy_selection", copySelection, [channel], excerpt)
   const longName = "W".repeat(32)
   const longReply = messages.slice()

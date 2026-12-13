@@ -6698,6 +6698,67 @@ fn reply_keys() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs delays and reorders clipboard results"]
+fn copy_feedback() {
+    let web: Vec<String> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("copy-84").is_some());
+    let mut labels = vec![];
+    let start = |rt: &mut Runtime<Window>| {
+        click(rt, "copy-84");
+        let write = rt.take_copy_request().expect("copy requested");
+        assert_eq!(write.content().text(), "Line 84");
+        write.id().unwrap()
+    };
+    let finish = |rt: &mut Runtime<Window>, id, accepted: bool| {
+        let result = if accepted {
+            Ok(())
+        } else {
+            Err(rune::CopyError::Failed("denied".into()))
+        };
+        assert!(rt.complete_copy(id, result));
+        rt.frame(0.016);
+    };
+    let wait = |rt: &mut Runtime<Window>| {
+        for _ in 0..8 {
+            rt.frame(0.1);
+        }
+    };
+    let mut check = |rt: &Runtime<Window>| {
+        labels.push(
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("copy-84"))
+                .unwrap()
+                .help
+                .unwrap(),
+        );
+    };
+    let first = start(&mut rt);
+    check(&rt);
+    finish(&mut rt, first, true);
+    check(&rt);
+    wait(&mut rt);
+    let second = start(&mut rt);
+    finish(&mut rt, second, true);
+    wait(&mut rt);
+    check(&rt);
+    wait(&mut rt);
+    check(&rt);
+    for accepted in [false, true] {
+        let older = start(&mut rt);
+        let newer = start(&mut rt);
+        finish(&mut rt, newer, accepted);
+        finish(&mut rt, older, !accepted);
+        check(&rt);
+    }
+    let failed = start(&mut rt);
+    finish(&mut rt, failed, false);
+    check(&rt);
+    assert_eq!(labels, web, "clipboard confirmation order");
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies selected chat lines"]
 fn copy_selection() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();

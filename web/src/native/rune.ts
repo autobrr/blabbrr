@@ -63,6 +63,7 @@ import {
   insertMention,
   composerPanel,
   createComposer,
+  createCopyFeedback,
   draftReply,
   delivery,
   replyBar,
@@ -117,6 +118,7 @@ let pings: PingEditor
 let session: Session
 let last: { state: SessionState; name: string; me: string } | undefined
 const transcript = createTranscript()
+const copies = createCopyFeedback()
 let mentionPicker: ReturnType<typeof createMentionPicker> | undefined
 const scrollPane = paneWheel()
 let flash: number | undefined
@@ -365,6 +367,7 @@ export function drain() {
       roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {
     mentionPicker = undefined
   }
+  if (active !== previous?.active || state.auth !== previous.auth) copies.clear()
   if (active !== previous?.active) {
     flash = undefined
   }
@@ -420,6 +423,8 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "beginCopy"; id: number }
+  | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
   | { kind: "composer"; text: string; prefix: string | null }
@@ -459,6 +464,8 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "beginCopy") return copies.begin(request.id)
+  if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
   if (request.kind === "copySelection") return copySelection(request.parts)
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
   if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null

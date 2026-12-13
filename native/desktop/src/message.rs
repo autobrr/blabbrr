@@ -9,11 +9,15 @@ impl Window {
         };
         let session = self.session;
         let room = m.buffer;
+        let attempt = self.chat.begin_copy(id);
         tx.copy_then(m.text.clone(), move |s: &mut Window, result, tx| {
             if s.session != session || s.chat.active != Some(room) {
                 return;
             }
-            if result.is_ok() {
+            let Some(accepted) = s.chat.finish_copy(id, attempt, result.is_ok()) else {
+                return;
+            };
+            if accepted {
                 let until = tx.clock() + f64::from(layout::COPIEDMS) / 1000.;
                 s.copied.insert(id, until);
                 tx.wake_at(until);

@@ -29,6 +29,14 @@ impl Chat {
             .unwrap_or_default()
     }
 
+    pub fn begin_copy(&self, id: u64) -> u64 {
+        self.query(json!({"kind":"beginCopy","id":id}))
+    }
+
+    pub fn finish_copy(&self, id: u64, attempt: u64, accepted: bool) -> Option<bool> {
+        self.query(json!({"kind":"finishCopy","id":id,"attempt":attempt,"accepted":accepted}))
+    }
+
     pub fn transcript_copy(&self) -> impl Fn(&[(&str, &str)]) -> Option<String> + use<> {
         let model = self.model.clone();
         move |parts| {
