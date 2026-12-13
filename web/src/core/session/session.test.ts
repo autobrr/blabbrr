@@ -157,6 +157,26 @@ function shown(built: Rig, target = 1): number[] {
 }
 
 describe("notification taps", () => {
+  it("leaves later messages unread when the tapped conversation is preloaded", async () => {
+    const built = await started([message(5, { buffer: 2 }), message(6, { buffer: 2 })], {
+      buffers: [buffer(1), buffer(2, { readUpTo: 4, newest: 6, unread: 2 })],
+    })
+    const { session } = built
+    session.attend(true)
+    session.warm(2)
+    await built.flush()
+    expect(shown(built, 2)).toEqual([5, 6])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.attend(true)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    expect(session.getState().buffers.find(entry => entry.id === 2)).toMatchObject({ readUpTo: 4, unread: 2 })
+    session.follow(2, true)
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 2, upTo: 6 }])
+  })
+
   it("keeps the tapped message through a reset while its history is loading", async () => {
     const { session, emit, link, flush } = await started([message(5, { buffer: 2 }), message(3000)])
     link("reconnecting")

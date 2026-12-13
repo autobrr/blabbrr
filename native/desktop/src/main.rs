@@ -114,7 +114,7 @@ impl Window {
         true
     }
     fn following_live(&self) -> bool {
-        !self.away && !self.chat.has_newer
+        !self.away && !self.chat.has_newer && self.chat.target.is_none()
     }
 
     fn attending(&self) -> bool {
@@ -216,15 +216,16 @@ impl Window {
         if previous != self.chat.active {
             self.switch(previous, tx)
         }
-        if change.opened_notification {
-            self.choose_section(None);
-            self.show(Screen::None, tx);
-        }
         if change.media {
             self.load_media()
         }
         self.land(tx);
-        self.read();
+        if change.opened_notification {
+            self.choose_section(None);
+            self.show(Screen::None, tx);
+        } else {
+            self.read();
+        }
         tx.instant();
     }
     fn land(&mut self, tx: &mut Tx) {
@@ -566,7 +567,9 @@ fn timeline(s: &Window, compact: bool) -> El {
         .scroll(ScrollSpec {
             stick_bottom: !s.away,
         })
-        .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), Window::set_away)
+        .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), |s: &mut Window, far| {
+            far && s.set_away(true)
+        })
         .child(history::content(s, compact));
     let Some(handle) = s.handle.clone().filter(|_| s.away) else {
         return list;

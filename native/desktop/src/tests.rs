@@ -7994,6 +7994,7 @@ fn device_permission() {
         );
     };
     visible(&rt, "line-33");
+    assert_eq!(rt.state.chat.channel().unwrap().read_up_to, 2);
     click(&mut rt, "room-4");
     replace_input(&mut rt, "composer", "keep this");
     click(&mut rt, "settings");
@@ -8009,6 +8010,11 @@ fn device_permission() {
     assert_eq!(rt.state.chat.active, Some(3));
     assert_eq!(rt.state.chat.flash, Some(42));
     visible(&rt, "line-42");
+    assert_eq!(
+        rt.state.chat.channel().unwrap().read_up_to,
+        2,
+        "opening an alert marked newer lines read"
+    );
     assert_eq!(rt.state.drafts[&4].0.text, "keep this");
     rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
     click(&mut rt, "settings");

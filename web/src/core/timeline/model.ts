@@ -182,7 +182,7 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       const unread = event.marker !== undefined
       const loaded = unread ? event.marker === "visible" : contains(timeline, event.id)
       if (timeline.status === "ready" && loaded) {
-        return { ...timeline, target: { row: event.id, unread } }
+        return { ...timeline, following: false, target: { row: event.id, unread } }
       }
       return { ...replaceWindow(timeline, { kind: "around", id: event.id, unread }), following: false }
     }

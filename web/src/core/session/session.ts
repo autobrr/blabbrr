@@ -794,7 +794,7 @@ export function createSession(options: SessionOptions): Session {
     )
   }
 
-  const open = (buffer: BufferId) => {
+  const enter = (buffer: BufferId) => {
     waitingRoom = null
     const entering = state.active !== buffer
     if (entering) patch({ active: buffer })
@@ -804,11 +804,15 @@ export function createSession(options: SessionOptions): Session {
       const known = bufferOf(buffer)
       dispatch(buffer, { type: "divider", at: known !== undefined && known.unread > 0 ? known.readUpTo : null })
     }
+  }
+
+  const open = (buffer: BufferId) => {
+    enter(buffer)
     considerRead(buffer)
   }
 
   const jump = (buffer: BufferId, id: MessageId, unread = false) => {
-    open(buffer)
+    enter(buffer)
     const timeline = state.timelines.get(buffer)
     const marker = unread && timeline ? (hasDivider(timeline, id) ? "visible" : "missing") : undefined
     dispatch(buffer, { type: "jump", id, marker })

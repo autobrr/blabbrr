@@ -3435,7 +3435,8 @@ try {
   may = ["ban"]
   await run("recover_drafts", recoverDrafts, expiringSession)
   await run("recover_pending", recoverPending, interruptedSession)
-  await run("device_permission", devicePermission, [channel])
+  const unreadChannel = { ...channel, buffers: [{ ...channel.buffers[0], readUpTo: 2, unread: head - 2 }, channel.buffers[1]] }
+  await run("device_permission", devicePermission, [unreadChannel])
   await run("choice_keys", choiceKeys, [channel])
   may = []
   roster = undefined
