@@ -13,11 +13,10 @@ on:
       - "Dockerfile"
       - "compose.yaml"
       - "site/install.sh"
-      - "cmd/**"
-      - "internal/**"
       - "native/**"
-      - "go.*"
       - "web/**"
+      - "!web/**/*.go"
+      - "!**/*.md"
       - "Makefile"
 
 permissions:
