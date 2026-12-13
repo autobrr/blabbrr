@@ -290,6 +290,7 @@ impl Chat {
 #[derive(Deserialize, Clone)]
 pub struct Choice {
     pub target: Destination,
+    pub section: Option<layout::Section>,
     pub glyph: PaletteGlyph,
     pub room: Option<u64>,
     pub key: String,

@@ -22,7 +22,7 @@ export function paletteGroups(
     muted: buffer.muted,
     badge: roomBadge(buffer),
   }))
-  const commands = actions(score, text, channel, docking).map(({ key, title, shortcut, target }) => ({ key, title, shortcut, target, glyph: key }))
+  const commands = actions(score, text, channel, docking).map(item => ({ ...item, glyph: item.key }))
   return [
     { heading: "Go to", items: rooms },
     { heading: "Do", items: commands },

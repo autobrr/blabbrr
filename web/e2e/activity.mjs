@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url"
 import { checkNative } from "../../native/fixtures.mjs"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
-import { layout, textSizes } from "../src/core/presentation/layout.ts"
-import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
+import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
+import { dismissPanel, measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
@@ -1100,6 +1100,72 @@ async function previewFonts(page) {
   return { start, hack, cat, accent, reopened, back }
 }
 
+async function jumpActions(url) {
+  const { browser, page } = await openHistory(url, ".people-dock .member")
+  try {
+    const open = async () => {
+      await page.keyboard.press("Control+k")
+      await page.locator("[cmdk-input]").waitFor()
+    }
+    await open()
+    const rows = page.locator("[cmdk-item]")
+    const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
+    const routes = {
+      search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
+      settings: "chat", notifications: "notifications", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
+      channels: "sidebar", people: "people-dock", "goto-4": "spruce",
+    }
+    assert.deepEqual([...keys, "history"].sort(), Object.keys(routes).sort(), "Exercise every Jump to action")
+    const actions = []
+    for (const [key, destination] of Object.entries(routes)) {
+      if (actions.length) await open()
+      const query = key === "history" ? "no such room" : ""
+      if (query) await page.locator("[cmdk-input]").fill(query)
+      const option = page.locator('[cmdk-item][data-value="' + key + '"]')
+      const title = await option.locator(".truncate").first().textContent()
+      await option.click()
+      await page.locator('[data-panel="palette"]').waitFor({ state: "detached" })
+      let current = destination
+      if (key === "channels" || key === "people") {
+        await page.locator(".app > ." + destination).waitFor({ state: "detached" })
+      } else if (key === "goto-4") {
+        await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+      } else {
+        const setting = sections.find(section => section.id === destination)
+        const name = setting ? "settings" : destination
+        const panel = page.locator('[data-panel="' + name + '"]')
+        await panel.waitFor()
+        if (setting) {
+          assert.equal(await panel.locator("button[aria-current]").getAttribute("data-section"), setting.id, key)
+          current = await panel.locator(".settings-heading").textContent()
+          assert.equal(current, setting.title, key)
+        } else if (name === "search") {
+          current = await panel.locator(".search-place[data-state=on]").textContent()
+          assert.equal(current, { search: "Everywhere", mentions: "Mentions", history: "Everywhere" }[key])
+          assert.equal(await panel.locator("input").first().inputValue(), query)
+        }
+        await dismissPanel(page, name)
+      }
+      actions.push({ key, title, current, query })
+    }
+    await page.setViewportSize({ width: 390, height: 800 })
+    const narrow = []
+    for (const [key, view, heading] of [["settings", "index", "Settings"], ["status", "section", "Chat"]]) {
+      await open()
+      await page.locator('[cmdk-item][data-value="' + key + '"]').click()
+      const panel = page.locator('[data-panel="settings"]')
+      const title = await panel.locator(".settings-head .sheet-title").textContent()
+      assert.equal(title, heading, key + " at 390")
+      assert.equal(await panel.locator(".settings").getAttribute("data-view"), view)
+      narrow.push({ key, title })
+      await dismissPanel(page, "settings")
+    }
+    return { keys, actions, narrow }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function resizingJump(url) {
   const { browser, page } = await openHistory(url, ".people-dock .member")
   try {
@@ -2109,6 +2175,7 @@ try {
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
+  await run("jump_actions", jumpActions, [channel])
   await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])

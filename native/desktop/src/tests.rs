@@ -7501,3 +7501,153 @@ fn setup_link() {
         "setup help link"
     );
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs opens every Jump to action"]
+fn jump_actions() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.find("people-panel").is_some()
+    });
+    let options = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "option")
+            .collect::<Vec<_>>()
+    };
+    let activate = |rt: &mut Runtime<Window>, key: &str| {
+        let choices = options(rt);
+        let row = choices
+            .iter()
+            .position(|c| c.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let title = choices[row].label.clone().unwrap();
+        rt.key(Key::Home.into());
+        for _ in 0..row {
+            rt.key(Key::Down.into());
+        }
+        rt.frame(0.016);
+        assert!(
+            options(rt)
+                .iter()
+                .any(|e| e.item_selected && e.key.as_deref() == Some(key)),
+            "select {key}"
+        );
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        title
+    };
+    let mut remaining = items(&web["keys"]).to_vec();
+    remaining.push(json!("history"));
+    for (index, action) in items(&web["actions"]).iter().enumerate() {
+        let key = string(&action["key"]);
+        let query = string(&action["query"]);
+        let at = remaining
+            .iter()
+            .position(|item| item == key)
+            .expect("duplicate or unexpected Jump to action");
+        remaining.remove(at);
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        if index == 0 {
+            let keys: Vec<_> = options(&rt)
+                .into_iter()
+                .map(|row| row.key.unwrap())
+                .collect();
+            assert_eq!(json!(keys), web["keys"], "Jump to inventory");
+        }
+        if !query.is_empty() {
+            replace_input(&mut rt, "filter", query);
+        }
+        assert_eq!(activate(&mut rt, key), action["title"], "{key}");
+        let current = string(&action["current"]);
+        let elements = rt.elements();
+        let selected = |prefix: &str| {
+            elements
+                .iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.item_selected
+                        && e.key.as_deref().is_some_and(|k| k.starts_with(prefix))
+                })
+                .map(|e| e.label.as_deref().unwrap())
+                .collect::<Vec<_>>()
+        };
+        match key {
+            "search" | "mentions" | "history" => {
+                assert_eq!(rt.state.screen, Screen::Search);
+                assert_eq!(rt.state.form.get("filter"), query);
+                let scope = elements
+                    .iter()
+                    .find(|e| !e.exiting && e.item_selected && e.role == "radio")
+                    .unwrap();
+                assert_eq!(scope.label.as_deref(), Some(current), "{key}");
+            }
+            "modes" => assert_eq!(rt.state.screen, Screen::Modes(3)),
+            "add" => assert_eq!(rt.state.screen, Screen::Add),
+            "appearance" => assert_eq!(rt.state.screen, Screen::Themes),
+            "channels" | "people" => {
+                assert_eq!(rt.state.screen, Screen::None);
+                assert!(
+                    rt.find(if key == "channels" {
+                        "sidebar"
+                    } else {
+                        "people-panel"
+                    })
+                    .is_none(),
+                    "{key}"
+                );
+            }
+            "goto-4" => {
+                assert_eq!(rt.state.screen, Screen::None);
+                assert_eq!(rt.state.chat.channel().unwrap().name, current);
+            }
+            _ => {
+                assert_eq!(rt.state.screen, Screen::Settings);
+                assert_eq!(
+                    selected("section-"),
+                    [current],
+                    "Settings destination for {key}"
+                );
+            }
+        }
+        if rt.state.screen != Screen::None {
+            rt.key(Key::Escape.into());
+            rt.frame(0.016);
+            assert_eq!(rt.state.screen, Screen::None, "close {key}");
+        }
+    }
+    assert!(
+        remaining.is_empty(),
+        "unvisited Jump to actions: {remaining:?}"
+    );
+    rt.set_viewport((390., 800.), 1.);
+    rt.frame(0.016);
+    for action in measured_cases(
+        &web["narrow"],
+        &[json!("settings"), json!("status")],
+        |case| case["key"].clone(),
+    ) {
+        let key = string(&action["key"]);
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        activate(&mut rt, key);
+        assert_eq!(rt.state.screen, Screen::Settings);
+        let heading = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("panel-title") && !e.exiting)
+            .unwrap();
+        assert_eq!(
+            heading.text.as_deref(),
+            action["title"].as_str(),
+            "{key} at 390"
+        );
+        assert_eq!(rt.find("sections").is_some(), key == "status");
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+    }
+}
