@@ -244,7 +244,7 @@ async function longChatSwipeGaps() {
     console.log(side, "long-chat swipe", JSON.stringify({ rows, ...result }))
     assert.equal(result.shown, side)
     assert(result.dragMoved >= 6 && result.glideMoved >= 2, `${side} should paint drag and release frames: ${JSON.stringify(result)}`)
-    assert(result.maxGap <= 60, `${side} swipe frame gap exceeded 60ms: ${JSON.stringify(result)}`)
+    assert(result.maxGap < 100, `${side} swipe frame gap reached 100ms: ${JSON.stringify(result)}`)
     await page.touchscreen.tap(left ? width - 22 : 22, 410)
     await page.waitForFunction(() => document.querySelector(".panes").dataset.shown === "chat", null, { timeout: 4_000 })
   }

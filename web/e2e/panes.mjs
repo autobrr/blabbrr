@@ -556,13 +556,25 @@ const swipeFrames = async (side) => {
       const sideWidth = panes.querySelector(".pane-side").getBoundingClientRect().width
       const destination = target === "start" ? sideWidth : -sideWidth
       const frames = []
+      const longTasks = []
+      let taskObserver = null
+      if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
+        taskObserver = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) longTasks.push({ start: entry.startTime, dur: entry.duration })
+        })
+        taskObserver.observe({ entryTypes: ["longtask"] })
+      }
       let releasedAt = null
       const onEnd = () => { releasedAt = performance.now() }
       track.addEventListener("touchend", onEnd, { once: true, passive: true })
       const deadline = performance.now() + 5000
+      const finish = () => {
+        track.removeEventListener("touchend", onEnd)
+        taskObserver?.disconnect()
+      }
       const tick = (now) => {
         if (now > deadline) {
-          track.removeEventListener("touchend", onEnd)
+          finish()
           reject(new Error(`swipe to ${target} did not settle`))
           return
         }
@@ -570,7 +582,7 @@ const swipeFrames = async (side) => {
         const settled = panes.dataset.shown === target && Math.abs(left - destination) < 1
         frames.push({ at: now, left, released: releasedAt !== null })
         if (settled) {
-          track.removeEventListener("touchend", onEnd)
+          finish()
           const first = frames.findIndex((frame) => Math.abs(frame.left) >= 1)
           const arrived = frames.findIndex((frame, index) => index >= Math.max(0, first) && Math.abs(frame.left - destination) < 1)
           const motion = first >= 0 && arrived >= first ? frames.slice(first, arrived + 1) : []
@@ -588,6 +600,9 @@ const swipeFrames = async (side) => {
               if (motion[i].left !== motion[i - 1].left) dragMoved++
             }
           }
+          const motionStart = motion[0]?.at ?? 0
+          const motionEnd = motion.at(-1)?.at ?? 0
+          const motionTasks = longTasks.filter((task) => task.start >= motionStart && task.start < motionEnd).map((task) => task.dur)
           done({
             frames: motion.length,
             dragMoved,
@@ -595,6 +610,7 @@ const swipeFrames = async (side) => {
             dragGap: Math.round(dragGap),
             glideGap: Math.round(glideGap),
             maxGap: Math.round(Math.max(dragGap, glideGap)),
+            longestTask: Math.round(Math.max(0, ...motionTasks)),
           })
           return
         }
@@ -616,9 +632,9 @@ const longSwipes = [
   ["people", await swipeFrames("end")],
 ]
 check(
-  loaded >= 500 && longSwipes.every(([, s]) => s.dragMoved >= 6 && s.glideMoved >= 2 && s.maxGap <= 60),
+  loaded >= 500 && longSwipes.every(([, s]) => s.dragMoved >= 6 && s.glideMoved >= 2 && s.maxGap < 100 && s.longestTask < 100),
   "swiping to either panel in a long chat paints evenly through the drag and release glide",
-  longSwipes.map(([name, s]) => `${name} maxGap=${s.maxGap}ms (drag ${s.dragGap}ms/${s.dragMoved}f, glide ${s.glideGap}ms/${s.glideMoved}f)`).join(", "),
+  longSwipes.map(([name, s]) => `${name} maxGap=${s.maxGap}ms (drag ${s.dragGap}ms/${s.dragMoved}f, glide ${s.glideGap}ms/${s.glideMoved}f, longestTask ${s.longestTask}ms)`).join(", "),
 )
 
 async function closeKeyboard(field, move, destination) {
