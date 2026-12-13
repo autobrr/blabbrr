@@ -207,10 +207,21 @@ linters:
           deny:
             - { pkg: github.com/SherClockHolmes/webpush-go, desc: "only push signs and encrypts a notification; add a device with Notifier.Register and let Notifier.Run send" }
         sql-stays-behind-history:
-          files: [$all, "!**/internal/history/**"]
+          files: [$all, "!**/internal/history/**", "!**/internal/lounge/**"]
           deny:
             - { pkg: database/sql, desc: "only history runs SQL; read through history.Reader and write through the bouncer" }
             - { pkg: modernc.org/sqlite, desc: "only history opens SQLite; history.Open sets WAL, the single writer and the read-only reader pool" }
+        lounge-imports-only-domain-history-and-the-formatter:
+          list-mode: strict
+          files: ["**/internal/lounge/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/history
+            - github.com/s0up4200/blabbrr/internal/ircconn
+            - modernc.org/sqlite
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "lounge copies the files of The Lounge while the server is stopped, so no bouncer runs; write through the history.Batch that history.Offline hands out" }
         http-routing-stays-behind-api:
           files: [$all, "!**/internal/api/**"]
           deny:
@@ -279,6 +290,9 @@ linters:
         - pattern: ^history\.Store\.(Append|SaveNetwork|EnsureBuffer|MarkRead)$
           pkg: ^github\.com/s0up4200/blabbrr/internal/history$
           msg: only the bouncer writes history, from its one operation goroutine, so that ids, events and replies come in one order; ask Bouncer.Send, Bouncer.MarkRead or Bouncer.AddNetwork
+        - pattern: ^history\.Offline$
+          pkg: ^github\.com/s0up4200/blabbrr/internal/history$
+          msg: Offline writes without the bouncer and locks every other process out of the database; only an import that runs while the server is stopped may use it; ask lounge.Import
         - pattern: ^history\.Store\.(CreateAccount|ReplacePassword)$
           pkg: ^github\.com/s0up4200/blabbrr/internal/history$
           msg: only auth writes the account, so that every password is checked, hashed and stamped the same way, and a new password ends every other sign-in; ask auth.Accounts
@@ -343,6 +357,14 @@ linters:
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database
+      - path: ^internal/lounge/log\.go$|^internal/lounge/.*_test\.go$
+        linters:
+          - forbidigo
+        text: history\.Open is the one place that opens the database
+      - path: ^internal/lounge/|^internal/history/.*_test\.go$
+        linters:
+          - forbidigo
+        text: Offline writes without the bouncer
       - path: _test\.go$|^cmd/blabbrr/demo\.go$
         linters:
           - forbidigo

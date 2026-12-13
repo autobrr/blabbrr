@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -102,6 +103,25 @@ func dsn(path string, readOnly bool) string {
 		query.Add("_pragma", pragma)
 	}
 	return "file:" + path + "?" + query.Encode()
+}
+
+func openOffline(path string) (*sql.DB, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", path, err)
+	}
+	query := url.Values{}
+	for _, pragma := range []string{"busy_timeout(1000)", "locking_mode(EXCLUSIVE)", "foreign_keys(ON)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
+		query.Add("_pragma", pragma)
+	}
+	query.Set("_txlock", "immediate")
+	location := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: query.Encode()}
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return nil, fmt.Errorf("open history offline: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

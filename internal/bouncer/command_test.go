@@ -10,7 +10,7 @@ import (
 
 func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 	channel := domain.Buffer{Name: "#lounge", Kind: domain.BufferChannel}
-	server := domain.Buffer{Name: serverBufferName, Kind: domain.BufferServer}
+	server := domain.Buffer{Name: domain.ServerBufferName, Kind: domain.BufferServer}
 	for _, check := range []struct {
 		text   string
 		buffer domain.Buffer
@@ -45,7 +45,7 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 
 func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 	channel := domain.Buffer{Name: "#lounge", Kind: domain.BufferChannel}
-	server := domain.Buffer{Name: serverBufferName, Kind: domain.BufferServer}
+	server := domain.Buffer{Name: domain.ServerBufferName, Kind: domain.BufferServer}
 	for _, check := range []struct {
 		text   string
 		buffer domain.Buffer

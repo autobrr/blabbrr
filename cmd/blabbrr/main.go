@@ -90,7 +90,7 @@ func rootCommand() *cobra.Command {
 			return run(command.Context(), load(), hooks{icons: icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent))})
 		},
 	}
-	root.AddCommand(serve, demoCommand(load), createUserCommand(load), changePasswordCommand(load))
+	root.AddCommand(serve, demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load))
 	return root
 }
 

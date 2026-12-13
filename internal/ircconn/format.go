@@ -35,7 +35,7 @@ const (
 	codeUnderline = 0x1f
 )
 
-func styled(raw string) (string, []domain.Span) {
+func Styled(raw string) (string, []domain.Span) {
 	raw = decoded(raw)
 	var text strings.Builder
 	text.Grow(len(raw))
@@ -95,8 +95,8 @@ func styled(raw string) (string, []domain.Span) {
 	return text.String(), spans
 }
 
-func plain(raw string) string {
-	text, _ := styled(raw)
+func Plain(raw string) string {
+	text, _ := Styled(raw)
 	return text
 }
 

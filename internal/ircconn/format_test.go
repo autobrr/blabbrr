@@ -54,7 +54,7 @@ func TestStyledKeepsThePlainTextAndTheLookApart(t *testing.T) {
 		},
 	}
 	for _, check := range cases {
-		text, style := styled(check.raw)
+		text, style := Styled(check.raw)
 		if text != check.text || !slices.Equal(style, check.style) {
 			t.Errorf("%s: want %q %+v, got %q %+v", check.name, check.text, check.style, text, style)
 		}
