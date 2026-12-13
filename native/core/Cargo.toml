@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 links = "blabbrr_client"
 
+[features]
+test-clock = []
+
 [dependencies]
 chrono = "0.4"
 icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }

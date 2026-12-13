@@ -3342,6 +3342,18 @@ try {
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
+  const marked = messages.slice()
+  marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
+  marked[78] = { ...marked[78], highlight: true }
+  for (const id of [83, 84]) {
+    marked[id - 1] = { ...marked[id - 1], reply: { to: id - 4, nick: "maple", snippet: "Line " + (id - 4), certainty: "explicit" } }
+  }
+  delayed = (_, res) => {
+    res.writeHead(400)
+    res.end('{"error":"Not sent"}')
+  }
+  await run("message_highlights", messageHighlights, [north], marked.slice(-8))
+  delayed = undefined
   const dm = { ...north.buffers[0], name: "CopperComet" }
   await run("sidebar::direct_names", directNames, [{ ...north, buffers: [dm] }, { ...dm, name: "Spruce" }],
     messages.map(line => line.id === head ? { ...line, text: "hey [coppercomet], hello Spruce" } : line))
@@ -3427,18 +3439,6 @@ try {
     [29, 30, 31, 32, 49, 50, 51].includes(line.id) ? { ...line, kind: "join", text: "" } :
       line.id === 23 ? { ...line, text: "A long message that wraps. ".repeat(200) } : line)
   await run("unread_landings", unreadLandings, unreadHistory, unreadLines)
-  const marked = messages.slice()
-  marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
-  marked[78] = { ...marked[78], highlight: true }
-  for (const id of [83, 84]) {
-    marked[id - 1] = { ...marked[id - 1], reply: { to: id - 4, nick: "maple", snippet: "Line " + (id - 4), certainty: "explicit" } }
-  }
-  delayed = (_, res) => {
-    res.writeHead(400)
-    res.end('{"error":"Not sent"}')
-  }
-  await run("message_highlights", messageHighlights, [north], marked.slice(-8))
-  delayed = undefined
   const replies = messages.slice()
   for (const [id, to] of [[84, 80], [83, 43]]) {
     replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }

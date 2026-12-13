@@ -5167,6 +5167,12 @@ fn message_highlights() {
     rt.state.version += 1;
     rt.frame(0.016);
     rt.settle_all();
+    rt.state.chat.advance_clock(0);
+    let advance = |rt: &mut Runtime<Window>, ms: u64| {
+        rt.state.chat.advance_clock(ms);
+        rt.update(|s, tx| s.receive(Event::Input(json!({"op":"tick"})), tx));
+        rt.frame(ms as f64 / 1000.);
+    };
     for case in measured_cases(&web["results"], &[79, 80], |v| v["id"].as_u64().unwrap()) {
         let id = case["id"].as_u64().unwrap();
         let key = format!("line-{id}");
@@ -5223,16 +5229,16 @@ fn message_highlights() {
         rt.frame(0.016);
         check(&rt, &case["hover"], "hover");
         rt.click(&reply);
-        let start = rt.clock();
-        rt.frame(0.016);
+        rt.frame(0.);
+        let mut elapsed = 0;
         check(&rt, &case["start"], "start");
         for frame in measured_cases(&case["frames"], &[100, 450, 900, 1500], |v| {
             v["time"].as_u64().unwrap()
         }) {
-            let time = frame["time"].as_f64().unwrap();
-            let due = start + time / 1000.;
-            rt.frame(due - rt.clock());
-            if time >= 450. {
+            let time = frame["time"].as_u64().unwrap();
+            advance(&mut rt, time - elapsed);
+            elapsed = time;
+            if time >= 450 {
                 assert_eq!(
                     rt.next_wake(),
                     Some(Duration::ZERO),
@@ -5247,12 +5253,13 @@ fn message_highlights() {
         rt.update(|_, tx| tx.focus(&reply, true));
         rt.frame(0.016);
         rt.key(Key::Enter.into());
-        rt.frame(0.016);
+        rt.frame(0.);
         check(&rt, &case["start"], "repeated");
-        rt.frame(1.5);
+        advance(&mut rt, 1500);
         check(&rt, &case["over"], "stationary hover");
         rt.pointer_move(0., 0.);
-        wait_for(&mut rt, |s| s.chat.flash.is_none());
+        advance(&mut rt, layout::FLASHMS as u64 - 1500);
+        assert_eq!(rt.state.chat.flash, None, "Repeated jump never expired");
         rt.frame(0.016);
         check(&rt, &case["idle"], "expired");
     }

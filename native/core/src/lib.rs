@@ -611,6 +611,16 @@ impl std::ops::Deref for Chat {
 }
 
 impl Chat {
+    #[cfg(any(test, feature = "test-clock"))]
+    pub fn advance_clock(&self, ms: u64) {
+        self.model.as_ref().unwrap().0.with(|ctx| {
+            ctx.eval::<(), _>(format!(
+                "Date.now = ((now) => () => now + {ms})(Date.now())"
+            ))
+            .unwrap();
+        });
+    }
+
     pub fn connect(
         login: Login,
         notify: impl Fn(Event) + Send + Sync + 'static,

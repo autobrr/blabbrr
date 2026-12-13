@@ -209,11 +209,7 @@ fn repeated_jump_restarts_the_flash_deadline() {
     let request = chat.http("/messages?");
     chat.response(request, page((1..=6).map(line).collect(), 6, false));
     let tick = |chat: &mut Chat, ms: u64| {
-        chat.model
-            .as_ref()
-            .unwrap()
-            .0
-            .with(|ctx| ctx.eval::<(), _>(format!("Date.now = () => {ms}")).unwrap());
+        chat.advance_clock(ms);
         chat.input(json!({"op":"tick"}));
     };
     let duration = layout::FLASHMS as u64;
@@ -235,9 +231,9 @@ fn repeated_jump_restarts_the_flash_deadline() {
             unread: false
         })
     ));
-    tick(&mut chat, duration + duration / 2 - 1);
+    tick(&mut chat, duration - 1);
     assert_eq!(chat.flash, Some(3), "Repeated jump expired early");
-    tick(&mut chat, duration + duration / 2);
+    tick(&mut chat, 1);
     assert_eq!(chat.flash, None, "Repeated jump never expired");
 }
 
@@ -246,10 +242,7 @@ fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
     let mut chat = connected();
     for (head, cursor) in [(72, 6), (83, 53), (99, 90)] {
         chat.frame("error", Value::Null);
-        chat.model.as_ref().unwrap().0.with(|ctx| {
-            ctx.eval::<(), _>("Date.now = ((now) => () => now + 1000)(Date.now())")
-                .unwrap()
-        });
+        chat.advance_clock(1000);
         chat.input(json!({"op":"tick"}));
         assert!(chat.effects.iter().any(
             |e| matches!(e,Effect::Stream{path,..} if path==&format!("/api/events?after={cursor}&notifications=1"))
@@ -1153,13 +1146,6 @@ fn setup_links_display_the_browser_host() {
     }
 }
 
-fn elapse(chat: &Chat) {
-    chat.model.as_ref().unwrap().0.with(|ctx| {
-        ctx.eval::<(), _>("Date.now = ((now) => () => now + 25000)(Date.now())")
-            .unwrap()
-    });
-}
-
 #[test]
 fn waiting_send_is_confirmed_once_after_reconnecting() {
     #[derive(Debug)]
@@ -1204,7 +1190,7 @@ fn waiting_send_is_confirmed_once_after_reconnecting() {
                 }
                 Wake => {
                     chat.input(json!({"op":"visibility","visible":false}));
-                    elapse(&chat);
+                    chat.advance_clock(25000);
                     chat.input(json!({"op":"visibility","visible":true}));
                 }
                 Network => chat.input(json!({"op":"network"})),
@@ -1225,7 +1211,7 @@ fn waiting_send_is_confirmed_once_after_reconnecting() {
             chat.response(*retry, json!({"messages":[echo],"partial":false}));
             chat.frame("message", echo.clone());
             chat.frame("message", echo.clone());
-            elapse(&chat);
+            chat.advance_clock(25000);
             chat.input(json!({"op":"tick"}));
             assert_eq!(
                 sent(&chat),
@@ -1254,7 +1240,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     chat.input(json!({"op":"visibility","visible":false}));
     chat.input(json!({"op":"visibility","visible":true}));
     assert_eq!(chat.link, Link::Live);
-    elapse(&chat);
+    chat.advance_clock(25000);
     chat.input(json!({"op":"visibility","visible":false}));
     assert_eq!(chat.link, Link::Live);
     chat.input(json!({"op":"visibility","visible":true}));
