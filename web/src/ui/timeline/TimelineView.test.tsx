@@ -158,8 +158,14 @@ it.each([
     show(reading)
     rendered.length = 0
     reports.length = 0
+    const scroller = host.querySelector<HTMLElement>(".scroller")
+    if (!scroller) throw new Error("Missing transcript")
+    scroller.scrollTop = -500
+    const measure = vi.spyOn(scroller, "getBoundingClientRect")
     const live = reduce(reading, { type: "latest" })
     show(live)
+    expect(scroller.scrollTop).toBe(0)
+    expect(measure).not.toHaveBeenCalled()
     const keys = tail.slice(0, size).map(message => "m" + String(message.id))
     expect(rendered[0]).toEqual(keys.slice(-firstPage))
     expect(rendered.at(-1)).toEqual(keys)

@@ -106,7 +106,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     if (box === null || inner === null) {
       return
     }
-    if (-box.scrollTop < 2 && !shownDetached.current) {
+    if (openingLatest || (-box.scrollTop < 2 && !shownDetached.current)) {
       anchor.current = null
       return
     }
@@ -115,7 +115,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     const key = first?.getAttribute("data-row") ?? undefined
     anchor.current =
       first === undefined || key === undefined ? null : { key, offset: first.getBoundingClientRect().top - top, scrollTop: box.scrollTop }
-  }, [])
+  }, [openingLatest])
 
   const restore = useCallback(() => {
     const justBefore = heldJustBefore.current
