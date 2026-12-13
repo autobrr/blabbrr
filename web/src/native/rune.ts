@@ -190,6 +190,7 @@ const api = createApi({
     outstanding.set(id, (response) => {
       if (response.status === 0) reject(new ApiError("offline", "The server cannot be reached."))
       else if (response.status === -1) reject(new ApiError("timeout", "The server took too long to answer."))
+      else if (response.status === -2) reject(new ApiError("rejected", "it could not be read"))
       else resolve(response)
     })
   }),

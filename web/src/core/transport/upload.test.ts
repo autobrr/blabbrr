@@ -51,3 +51,15 @@ it("hands the file to the platform and waits longer than for other requests", as
   expect(refused).toMatchObject({ failure: "rejected", status: 413, message: "the file is larger than the 25 MB this server takes" })
   expect(seen).toEqual([{ method: "POST", path: "/api/uploads?name=big.iso", file: 41, body: undefined, timeoutMs: 600_000 }])
 })
+
+it("gives a large file more time, enough for a slow line", async () => {
+  const waits: number[] = []
+  const api = createApi({
+    exchange: (_method, _path, _options, timeoutMs) => {
+      waits.push(timeoutMs)
+      return Promise.resolve({ status: 201, payload: saved })
+    },
+  })
+  for (const size of [1, 19_200_000, 19_200_001, 2_000_000_000]) await api.upload({ name: "film.mkv", size, file: 1 })
+  expect(waits).toEqual([600_000, 600_000, 601_000, 62_500_000])
+})

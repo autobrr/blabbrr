@@ -892,12 +892,17 @@ export function createSession(options: SessionOptions): Session {
           return
         }
         showUpload(buffer, { name: file.name, index: queue.done, total: queue.total })
+        const expired = () => {
+          const rest = queue.total - queue.done
+          return `Sign in again to upload ${file.name}${rest > 0 ? ` and ${rest} more` : ""}.`
+        }
         try {
           const saved = await api.upload(file)
           if (mine()) attached(saved.url)
+          else if (owner === accountRevision) patch({ notice: expired() })
         } catch (error) {
           if (owner !== accountRevision) return
-          patch({ notice: refused(error) ? `Sign in again to upload ${file.name}.` : uploadProblem(file.name, error) })
+          patch({ notice: refused(error) ? expired() : uploadProblem(file.name, error) })
         }
       })
     }

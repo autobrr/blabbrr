@@ -77,6 +77,6 @@ func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {
 	header.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": file.Name}))
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Security-Policy", uploadPolicy)
-	header.Set("Cache-Control", "public, max-age=31536000, immutable")
+	header.Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeContent(w, r, "", file.Modified, file)
 }

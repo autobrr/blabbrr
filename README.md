@@ -48,11 +48,11 @@ Import before you add other networks. If blabbrr already has history, Mentions a
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
 
-blabbrr uploads the file to your server and puts a link in the message box. Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML as plain text, never run). Everything else downloads.
+blabbrr uploads the file to your server and puts a link in the message box. Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
 
-- blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline.
+- blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
 - Uploads default to 25 MB per file (`--upload-limit` in MB or `BLABBRR_UPLOAD_LIMIT`; `--upload-limit 0` turns them off). Reverse proxies must accept request bodies that large. nginx stops at 1 MB without `client_max_body_size`.
-- Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url https://chat.example.com/` or `BLABBRR_PUBLIC_URL`.
+- Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR_PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
 
 ## Development
 

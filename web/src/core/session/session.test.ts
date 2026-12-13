@@ -1753,6 +1753,22 @@ describe("uploads", () => {
     await done
     expect(built.uploads).toHaveLength(1)
     expect(links).toEqual([])
+    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload a.png and 1 more." })
+    expect(built.session.getState().uploads.size).toBe(0)
+  })
+
+  it("says so when a file arrives after the sign-in has expired, and keeps its link out of the draft", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const first = built.session.attach(1, [file("a.png")], (url) => links.push(url))
+    const second = built.session.attach(2, [file("c.png")], (url) => links.push(url))
+    await built.flush()
+    built.uploads[1]?.reject(new ApiError("unauthorized", "expired", 401))
+    await second
+    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload c.png." })
+    built.uploads[0]?.resolve(link("a.png"))
+    await first
+    expect(links).toEqual([])
     expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload a.png." })
     expect(built.session.getState().uploads.size).toBe(0)
   })

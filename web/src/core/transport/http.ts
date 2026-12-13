@@ -56,6 +56,7 @@ import {
 const defaultTimeoutMs = 15_000
 const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
+const slowestUploadBytesPerSecond = 32_000
 
 export type ApiFailure = "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
 
@@ -293,8 +294,9 @@ export function createApi(options: ApiOptions = {}): Api {
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
-    upload: async ({ name, file }) => {
-      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, timeoutMs: uploadTimeoutMs })
+    upload: async ({ name, size, file }) => {
+      const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)
+      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, timeoutMs })
       return { ...saved, url: /^https?:\/\//i.test(saved.url) ? saved.url : `${options.site?.() ?? ""}${saved.url}` }
     },
   }

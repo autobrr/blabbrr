@@ -32,7 +32,7 @@ export default defineConfig({
         globPatterns: ["*.{js,html,svg,png}", "assets/*.{js,css}", "assets/recursive-*.woff2"],
         runtimeCaching: [
           {
-            urlPattern: ({ request, url }) => request.mode === "navigate" && !/\/api(\/|$)/.test(url.pathname),
+            urlPattern: ({ request, url }) => request.mode === "navigate" && !/\/(api|uploads)(\/|$)/.test(url.pathname),
             handler: "NetworkFirst",
             options: { cacheName: "pages", networkTimeoutSeconds: 2, precacheFallback: { fallbackURL: "index.html" } },
           },

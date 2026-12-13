@@ -136,6 +136,19 @@ fn composer_uploads() {
         Some(rt.find("composer").unwrap()),
     );
     notice(&mut rt, &web["failed"]);
+    rt.drop_files(
+        vec!["web/e2e/moved-away.json".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    notice(
+        &mut rt,
+        &json!("moved-away.json was not uploaded: it could not be read."),
+    );
+    rt.drop_files(vec!["web/e2e".into()], Some(rt.find("composer").unwrap()));
+    notice(
+        &mut rt,
+        &json!("e2e was not uploaded: it could not be read."),
+    );
 
     let note = |rt: &Runtime<Window>| {
         rt.elements()

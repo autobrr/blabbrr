@@ -97,7 +97,7 @@ func TestAnUploadedFileIsServedToAnyoneWhoHasItsLink(t *testing.T) {
 		"Content-Disposition":     "inline; filename*=utf-8''My-holiday-bl%C3%A5b%C3%A6r.PNG",
 		"X-Content-Type-Options":  "nosniff",
 		"Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
-		"Cache-Control":           "public, max-age=31536000, immutable",
+		"Cache-Control":           "private, max-age=31536000, immutable",
 	} {
 		if got := shown.Header().Get(name); got != want {
 			t.Errorf("the file is served with %s %q, want %q", name, got, want)

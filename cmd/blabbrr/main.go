@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -32,9 +33,10 @@ import (
 )
 
 const (
-	shutdownGrace = 5 * time.Second
-	megabyte      = 1 << 20
-	iconAgent     = "Mozilla/5.0 (compatible; blabbrr)"
+	shutdownGrace  = 5 * time.Second
+	megabyte       = 1 << 20
+	maxUploadLimit = 1 << 20
+	iconAgent      = "Mozilla/5.0 (compatible; blabbrr)"
 )
 
 type settings struct {
@@ -44,7 +46,7 @@ type settings struct {
 	SecureCookies bool
 	PushContact   string
 	PublicURL     string
-	UploadLimit   int
+	UploadLimit   string
 }
 
 func main() {
@@ -77,7 +79,7 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
 	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
-	root.PersistentFlags().String("public-url", "", "address other people can open this server at, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
+	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
 	_ = config.BindPFlags(root.PersistentFlags())
 	load := func() settings {
 		return settings{
@@ -87,7 +89,7 @@ func rootCommand() *cobra.Command {
 			SecureCookies: config.GetBool("secure-cookies"),
 			PushContact:   config.GetString("push-contact"),
 			PublicURL:     config.GetString("public-url"),
-			UploadLimit:   config.GetInt("upload-limit"),
+			UploadLimit:   config.GetString("upload-limit"),
 		}
 	}
 
@@ -109,6 +111,14 @@ type hooks struct {
 	previews    bouncer.PreviewSource
 }
 
+func uploadLimit(megabytes string) (int64, error) {
+	limit, err := strconv.Atoi(strings.TrimSpace(megabytes))
+	if err != nil || limit < 0 || limit > maxUploadLimit {
+		return 0, fmt.Errorf("the upload limit %q must be a whole number of megabytes from 0 to %d, where 0 turns uploads off", megabytes, maxUploadLimit)
+	}
+	return int64(limit) * megabyte, nil
+}
+
 func run(ctx context.Context, config settings, extra hooks) error {
 	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.TimeOnly}).With().Timestamp().Logger()
 	base, err := api.ParseBase(config.BaseURL)
@@ -122,7 +132,11 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
 		return fmt.Errorf("create data folder: %w", err)
 	}
-	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), int64(config.UploadLimit)*megabyte)
+	limit, err := uploadLimit(config.UploadLimit)
+	if err != nil {
+		return err
+	}
+	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), limit)
 	if err != nil {
 		return err
 	}
