@@ -1,6 +1,8 @@
 # blabbrr clients
 
-Run `make parity` from the repository root with Node, pnpm, Go, Rust and Chromium installed. Set `BLABBRR_CHROMIUM` if Chromium is outside the paths in `web/e2e/browser.mjs`. The Linux and macOS jobs run the same check against a disposable local IRC simulator. Keep tests on that simulator or on local fixtures.
+Run `make parity` when a change can affect web or desktop client behavior, client builds or the parity checks themselves. For other changes, run focused checks. Skip parity for changes limited to documentation, agent instructions or skills.
+
+Run parity from the repository root with Node, pnpm, Go, Rust and Chromium installed. Set `BLABBRR_CHROMIUM` if Chromium is outside the paths in `web/e2e/browser.mjs`. The Linux and macOS jobs run the same check against a disposable local IRC simulator. Keep tests on that simulator or on local fixtures.
 
 Cargo builds the TypeScript client into the Rust binary. Rune draws the desktop UI. The browser and operating system supply their own storage, transport, focus, clipboard and notification adapters.
 
