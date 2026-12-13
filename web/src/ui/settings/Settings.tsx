@@ -171,9 +171,9 @@ function SectionBody({ section, editor, onQuiet, onJump, onAddNetwork, onEditNet
             <h3 id={deviceId}>{pingLabels.device}</h3>
             <DeviceAlerts />
           </section>
-          <section className="setting">
-            <Button type="button" variant="outline" className="w-full" onClick={onQuiet}>{quietTitle}</Button>
-          </section>
+          <div className="border-t p-4">
+            <Button type="button" variant="outline" className="w-full" aria-haspopup="dialog" onClick={onQuiet}>{quietTitle}</Button>
+          </div>
         </>
       )
     case "networks":
