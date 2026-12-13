@@ -66,11 +66,7 @@ fn compare_badge(rt: &mut Runtime<Window>, key: &str, expected: &Value) {
     compare_ink(badge.fill, &expected["fill"], key);
     let ink = digit.text_color.unwrap();
     compare_ink(ink, &expected["ink"], key);
-    let (a, b) = (ink.luminance(), badge.fill.luminance());
-    assert!(
-        (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
-        "Low badge contrast in {key}"
-    );
+    check_contrast(ink, badge.fill, key);
     let font = digit.text_style.as_ref().unwrap();
     for (name, value) in [
         ("size", font.size),

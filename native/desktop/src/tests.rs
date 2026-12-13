@@ -3199,6 +3199,12 @@ fn inspect_suggestions(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
 }
 
+fn check_contrast(ink: Color, fill: Color, name: &str) {
+    let (a, b) = (ink.luminance(), fill.luminance());
+    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    assert!(ratio >= 4.5, "Low contrast in {name}, {ratio:.2} to 1");
+}
+
 fn compare_ink(native: Color, web: &Value, name: &str) {
     let lab: [f32; 4] = serde_json::from_value(web.clone()).unwrap();
     let expected = Color::from_oklab(lab).to_oklab();
@@ -7550,12 +7556,10 @@ fn chat_shadows() {
         let ink = icon.text_color.unwrap();
         compare_ink(send.fill, &sample["send"]["fill"], "Send");
         compare_ink(ink, &sample["send"]["ink"], "Send icon");
-        let (a, b) = (ink.luminance(), send.fill.luminance());
-        assert!(
-            (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
-            "Low Send contrast in {} {}",
-            sample["id"],
-            sample["mode"]
+        check_contrast(
+            ink,
+            send.fill,
+            &format!("Send {} {}", sample["id"], sample["mode"]),
         );
         let pill = find("jump-unread");
         let radius = sample["radius"].as_f64().unwrap() as f32;
