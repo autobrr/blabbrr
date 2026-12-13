@@ -86,6 +86,77 @@ check(now.shown === "chat" && now.chat.left === 0, "picking a channel goes back 
 check(now.end !== null && now.end.left >= width, "a channel keeps its people one swipe to the left", JSON.stringify(now.end))
 check(now.dim === 0 && now.chatInert === false, "the chat is not dimmed and takes input", `dim ${now.dim}`)
 
+const live = await page.locator(".scroller").evaluate(box => ({
+  rows: box.querySelectorAll(".row[data-row]").length,
+  bottom: Math.round(box.scrollTop),
+}))
+check(live.rows > 0 && live.bottom === 0, "pane timing starts at the newest messages in a populated chat", JSON.stringify(live))
+
+const slide = async (tap) => {
+  await page.evaluate(() => {
+    window.slideDone = new Promise((done) => {
+      let touched = null
+      let received = null
+      let clicked = null
+      addEventListener("click", () => { clicked = performance.now() }, { capture: true, once: true })
+      addEventListener("touchstart", (event) => {
+        touched = event.timeStamp
+        received = performance.now()
+      }, { capture: true, once: true, passive: true })
+      const panes = document.querySelector(".panes")
+      const chat = panes.querySelector(".pane-chat")
+      const position = () => `${Math.round(panes.scrollLeft)}/${Math.round(chat.getBoundingClientRect().left)}`
+      let last = position()
+      let first = null
+      let moved = null
+      let quiet = 0
+      const measure = () => {
+        const here = position()
+        if (here !== last) {
+          last = here
+          moved = performance.now()
+          first ??= moved
+          quiet = 0
+        }
+      }
+      const observer = new MutationObserver(measure)
+      observer.observe(panes.querySelector(".pane-track"), { attributeFilter: ["style"] })
+      const tick = () => {
+        if (touched !== null) quiet++
+        measure()
+        if (touched !== null && quiet >= 30) {
+          observer.disconnect()
+          done({
+            received: Math.round(received - touched),
+            click: clicked === null ? null : Math.round(clicked - touched),
+            first: Math.round((first ?? touched) - touched),
+            took: Math.round((moved ?? touched) - touched),
+          })
+        } else {
+          requestAnimationFrame(tick)
+        }
+      }
+      requestAnimationFrame(tick)
+    })
+  })
+  await tap()
+  const times = await page.evaluate(() => window.slideDone)
+  return { ...times, ...(await state()) }
+}
+const scrim = (x) => () => page.touchscreen.tap(x, height / 2)
+const slides = [
+  ["channels", await slide(() => page.getByRole("button", { name: "Show networks and channels" }).tap()), "start"],
+  ["back", await slide(scrim(width - 30)), "chat"],
+  ["people", await slide(() => page.getByRole("button", { name: /people in #help/ }).tap()), "end"],
+  ["back", await slide(scrim(30)), "chat"],
+]
+const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane === "end" ? at.end.right === width : at.chat.left === 0)
+check(
+  slides.every(([, at, pane]) => at.click !== null && at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
+  "a tap slides a pane fully in or out within a quarter second, and it then stays still",
+  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (touch delivered at ${at.received}ms, click at ${at.click}ms, first motion at ${at.first}ms)`).join(", "),
+)
+
 await drag(150, { x: 100 })
 const mid = await state()
 const midWidth = mid.start.right - mid.start.left
@@ -378,71 +449,7 @@ await page.waitForFunction(() => document.querySelector(".stage-title h1")?.text
 now = await settle()
 check(now.shown === "chat" && now.chat.left === 0 && !now.chatInert, "a channel tapped while the channels are still sliding in still takes you to the chat", JSON.stringify(now))
 
-await page.locator(".composer textarea").focus()
-const reached = new Set()
-for (let step = 0; step < 60; step++) {
-  await page.keyboard.press("Tab")
-  reached.add(await page.evaluate(() => document.activeElement?.closest("[data-pane]")?.getAttribute("data-pane") ?? "none"))
-}
-check(!reached.has("start") && !reached.has("end"), "Tab stays in the chat and never lands in a hidden pane", [...reached].join(", "))
-
 await page.evaluate(() => document.activeElement?.blur())
-const slide = async (tap) => {
-  await page.evaluate(() => {
-    window.slideDone = new Promise((done) => {
-      let touched = null
-      let clicked = null
-      addEventListener("click", () => { clicked = performance.now() }, { capture: true, once: true })
-      addEventListener("touchstart", (event) => (touched ??= event.timeStamp), { capture: true, once: true })
-      const panes = document.querySelector(".panes")
-      const chat = panes.querySelector(".pane-chat")
-      const position = () => `${Math.round(panes.scrollLeft)}/${Math.round(chat.getBoundingClientRect().left)}`
-      let last = position()
-      let first = null
-      let moved = null
-      let quiet = 0
-      const measure = () => {
-        const here = position()
-        if (here !== last) {
-          last = here
-          moved = performance.now()
-          first ??= moved
-          quiet = 0
-        }
-      }
-      const observer = new MutationObserver(measure)
-      observer.observe(panes.querySelector(".pane-track"), { attributeFilter: ["style"] })
-      const tick = () => {
-        if (touched !== null) quiet++
-        measure()
-        if (touched !== null && quiet >= 30) {
-          observer.disconnect()
-          done({ click: clicked === null ? null : Math.round(clicked - touched), first: Math.round((first ?? touched) - touched), took: Math.round((moved ?? touched) - touched) })
-        } else {
-          requestAnimationFrame(tick)
-        }
-      }
-      requestAnimationFrame(tick)
-    })
-  })
-  await tap()
-  const times = await page.evaluate(() => window.slideDone)
-  return { ...times, ...(await state()) }
-}
-const scrim = (x) => () => page.touchscreen.tap(x, height / 2)
-const slides = [
-  ["channels", await slide(() => page.getByRole("button", { name: "Show networks and channels" }).tap()), "start"],
-  ["back", await slide(scrim(width - 30)), "chat"],
-  ["people", await slide(() => page.getByRole("button", { name: /people in #help/ }).tap()), "end"],
-  ["back", await slide(scrim(30)), "chat"],
-]
-const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane === "end" ? at.end.right === width : at.chat.left === 0)
-check(
-  slides.every(([, at, pane]) => at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
-  "a tap slides a pane fully in or out within a quarter second, and it then stays still",
-  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (click at ${at.click}ms, first motion at ${at.first}ms)`).join(", "),
-)
-
 await page.emulateMedia({ reducedMotion: "reduce" })
 await page.getByRole("button", { name: "Show networks and channels" }).tap()
 const jumped = await page.evaluate(
@@ -496,6 +503,16 @@ check(wheelTimes.length === 4 && [0, 300, 310, 510].every((at, i) => Math.abs(at
   "the browser received the intended trackpad intervals", JSON.stringify(wheelTimes))
 await page.keyboard.press("Escape")
 await settle()
+
+await page.locator(".composer textarea").focus()
+const reached = new Set()
+for (let step = 0; step < 60; step++) {
+  await page.keyboard.press("Tab")
+  reached.add(await page.evaluate(() => document.activeElement?.closest("[data-pane]")?.getAttribute("data-pane") ?? "none"))
+}
+check(!reached.has("start") && !reached.has("end"), "Tab stays in the chat and never lands in a hidden pane", [...reached].join(", "))
+
+await page.evaluate(() => document.activeElement?.blur())
 
 const layout = () =>
   page.evaluate(() => {
