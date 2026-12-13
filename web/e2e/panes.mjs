@@ -467,15 +467,20 @@ await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [
 now = await settle()
 check(now.shown === "chat" && aligned(now), "a cancelled gesture returns to the chat", JSON.stringify(now))
 
-await page.mouse.move(200, 390)
+const wheelX = 30
+await page.mouse.move(wheelX, 390)
 await page.evaluate(() => {
   window.wheelTimes = []
   document.querySelector(".pane-track").addEventListener("wheel", (event) => window.wheelTimes.push(event.timeStamp), { passive: true })
 })
 const wheelStart = Date.now() / 1000 - 1
-const wheel = (deltaX, ms) => cdp.send("Input.dispatchMouseEvent", {
-  type: "mouseWheel", x: 200, y: 390, deltaX, deltaY: 0, timestamp: wheelStart + ms / 1000,
-})
+let wheelCount = 0
+const wheel = async (deltaX, ms) => {
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseWheel", x: wheelX, y: 390, deltaX, deltaY: 0, timestamp: wheelStart + ms / 1000,
+  })
+  await page.waitForFunction(count => window.wheelTimes.length === count, ++wheelCount, { timeout: 5000 })
+}
 await wheel(330, 0)
 await shownAs("end")
 await wheel(-330, 300)
