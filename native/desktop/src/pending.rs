@@ -74,7 +74,7 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     if let Some(reply) = &p.reply {
         body = body.child(
             col().w_full().py(2.).child(
-                message::context(&reply.nick, &reply.snippet, layout.rem, false)
+                message::context(&reply.nick, &reply.snippet, layout.rem, None)
                     .key(format!("pending-reply-{tag}"))
                     .w_full(),
             ),

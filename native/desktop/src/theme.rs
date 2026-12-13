@@ -105,6 +105,9 @@ pub fn radius_sm(rem: f32) -> f32 {
 pub fn input_edge() -> Color {
     THEME.get().input
 }
+pub fn message_ink() -> Color {
+    mix(bg(), foreground(), layout::MSGDIM)
+}
 pub fn dim() -> Color {
     THEME.get().quiet
 }

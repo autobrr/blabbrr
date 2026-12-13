@@ -662,17 +662,17 @@ fn a_refused_command_keeps_the_draft_and_clears_the_error_on_edit() {
     chat.http("/messages?");
     let command = "/join #locked";
     assert!(chat.send(command));
-    assert!(chat.composer(command, false).unwrap().disabled);
+    assert!(chat.composer(command, None).unwrap().disabled);
     assert!(!chat.send(command));
     let request = chat.http("/messages");
     chat.input(
         json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
     );
-    let composer = chat.composer(command, false).unwrap();
+    let composer = chat.composer(command, None).unwrap();
     assert!(!composer.disabled);
     assert_eq!(composer.error.as_deref(), Some("channel locked"));
     chat.edited();
-    assert!(chat.composer(command, false).unwrap().error.is_none());
+    assert!(chat.composer(command, None).unwrap().error.is_none());
 }
 
 #[test]
@@ -682,18 +682,18 @@ fn resume_connects_the_network_once_without_submitting_a_draft() {
     let mut chat = connected_with(initial);
     chat.http("/messages?");
     assert!(matches!(
-        chat.composer("draft", false).unwrap().body,
+        chat.composer("draft", None).unwrap().body,
         ComposerBody::Connect
     ));
     chat.resume_conversation();
-    assert!(chat.composer("draft", false).unwrap().disabled);
+    assert!(chat.composer("draft", None).unwrap().disabled);
     chat.resume_conversation();
     let request = chat.http("/networks/2/connected");
     assert!(!chat.effects.iter().any(|effect|matches!(effect,Effect::Http{path,..} if path.ends_with("/connected") || path.ends_with("/messages"))));
     let mut network = snapshot(7)["networks"][1].clone();
     network["revision"] = json!(2);
     chat.response(request, network);
-    let panel = chat.composer("draft", false).unwrap();
+    let panel = chat.composer("draft", None).unwrap();
     assert!(matches!(panel.body, ComposerBody::Write { .. }));
     assert!(!panel.disabled);
 }

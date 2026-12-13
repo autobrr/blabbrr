@@ -93,13 +93,25 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
         )
 }
 
-pub(super) fn context(nick: &str, snippet: &str, rem: f32, addressed: bool) -> El {
+pub(super) fn context(nick: &str, snippet: &str, rem: f32, certainty: Option<&str>) -> El {
     let size = 0.8125 * rem;
     let height = (size * layout::LINEHEIGHT).round() + 2.;
-    let caption =
-        |value: &str, weight| label(value, size, weight, dim()).font(TextStyle::new(size, weight));
+    let ink = |node: El| {
+        if certainty.is_some() {
+            node.group_color(foreground())
+        } else {
+            node
+        }
+    };
+    let caption = |value: &str, weight| {
+        ink(label(value, size, weight, message_ink()).font(TextStyle::new(size, weight)))
+            .selectable(true)
+            .min_w(0.)
+            .truncate()
+    };
+    let radius = radius_sm(rem);
     let mut rule = el().w(2.).h_full().shrink_by(0.);
-    if addressed {
+    if certainty == Some("addressed") {
         rule = rule.border(1., blue()).border_dash(5., 3.);
     } else {
         rule = rule.fill(blue());
@@ -107,24 +119,21 @@ pub(super) fn context(nick: &str, snippet: &str, rem: f32, addressed: bool) -> E
     row()
         .shrink()
         .h(height)
-        .fill(mix(bg(), foreground(), 0.04))
-        .radius(4.)
+        .fill(foreground().alpha(layout::REPLYWASH))
+        .corners([0., radius, radius, 0.])
         .center_y()
         .pr(0.5 * rem)
         .gap(0.35 * rem)
         .child(rule)
-        .child(rune::icon(&chrome::ARROW, 13.).color(blue()).shrink_by(0.))
-        .child(
-            caption(nick, 700.)
-                .key("reply-nick")
-                .selectable(true)
-                .shrink_by(0.),
-        )
+        .child(ink(rune::icon(&chrome::ARROW, 13.)
+            .key("reply-arrow")
+            .color(message_ink())
+            .shrink_by(0.)))
+        .child(caption(nick, 700.).key("reply-nick"))
         .child(
             caption(snippet, 400.)
                 .key("reply-snippet")
-                .selectable(true)
-                .shrink()
-                .truncate(),
+                .flex_basis(0.)
+                .grow(1.),
         )
 }

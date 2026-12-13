@@ -36,12 +36,15 @@ const waitingPhases = {
 
 export const replyBar = {
   target: "Replying to",
-  before: "The channel sees",
-  after: "before your text.",
   label: "How to point at the message",
   cancel: "Stop replying",
   cancelHint: "Stop replying (Esc)",
   choices: quoteChoices,
+}
+
+export function replyExplanation(value: string | undefined) {
+  const prefix = value?.trim()
+  return prefix ? { before: "The channel sees ", prefix, after: " before your text." } : null
 }
 
 export function composerPanel(

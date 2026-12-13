@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest"
 
 import { buffer, networkPhases, type Message } from "@/protocol"
 
-import { composerPanel, createComposer, draftReply, replyBar } from "./composer"
+import { composerPanel, createComposer, draftReply, replyBar, replyExplanation } from "./composer"
 
 const room = { kind: "channel", name: "#harbor", closed: false } as const
 const ready = { name: "North", phase: "ready" } as const
@@ -83,4 +83,11 @@ it("never consumes a draft when the room needs to be joined again", async () => 
   await composer.submit(closed, null, null, clear)
   expect(command).toHaveBeenCalledWith(closed.id, "/join #harbor")
   expect(clear).not.toHaveBeenCalled()
+})
+
+it("only describes a prefix that the channel will see", () => {
+  for (const value of [undefined, "", "  "]) expect(replyExplanation(value)).toBeNull()
+  const plan = replyExplanation("maple: ")
+  expect(plan?.prefix).toBe("maple:")
+  expect([plan?.before, plan?.prefix, plan?.after].join("")).toBe("The channel sees maple: before your text.")
 })

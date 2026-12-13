@@ -66,6 +66,7 @@ import {
   draftReply,
   delivery,
   replyBar,
+  replyExplanation,
   mentionAt,
   previewExceptions,
   canLoadPreviews,
@@ -415,7 +416,7 @@ export function drain() {
 type QueryInput =
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
-  | { kind: "composer"; text: string; replying: boolean }
+  | { kind: "composer"; text: string; prefix: string | null }
   | { kind: "initialNetwork"; settings: NetworkSettings }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
@@ -578,7 +579,7 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const panel = composerPanel(room, network, request.text, running)
-    return { ...panel, error: refusal, reply: request.replying ? replyBar : null }
+    return { ...panel, error: refusal, reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) } }
   }
   if (request.kind === "people" || request.kind === "moderation") {
     if (request.kind === "moderation" && (request.room !== room.id || !roster.data)) return request.draft ? null : []

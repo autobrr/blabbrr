@@ -2864,7 +2864,10 @@ fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
     let panel = rt
         .state
         .chat
-        .composer(&rt.state.draft.text, rt.state.reply.is_some())
+        .composer(
+            &rt.state.draft.text,
+            rt.state.reply.as_ref().map(|_| rt.state.prefix.as_str()),
+        )
         .unwrap();
     let blabbrr_core::ComposerBody::Write { placeholder, .. } = panel.body else {
         panic!("expected a writable channel")
@@ -6243,7 +6246,7 @@ fn draft_commands() {
     assert_eq!(
         rt.state
             .chat
-            .composer(&rt.state.draft.text, false)
+            .composer(&rt.state.draft.text, None)
             .unwrap()
             .error
             .as_deref(),
@@ -7082,4 +7085,162 @@ fn recover_drafts() {
             "draft after choosing a server"
         );
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs compares reply previews and explanations"]
+fn reply_styles() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-84").is_some());
+    rt.update(|s, tx| s.start_reply(84, tx));
+    wait_for(&mut rt, |s| s.plan_id.is_none() && !s.prefix.is_empty());
+    for theme in measured_cases(&web, &["meridian".to_owned(), "darcula".to_owned()], |v| {
+        v["theme"].as_str().unwrap().to_owned()
+    }) {
+        rt.state.settings["theme"] = theme["theme"].clone();
+        rt.state.version += 1;
+        for view in at_widths(&theme["views"], &[320, 1280]) {
+            let width = view["width"].as_f64().unwrap() as f32;
+            rt.set_viewport((width, 800.), 1.);
+            rt.pointer_move(0., 0.);
+            for state in ["normal", "hover", "press"] {
+                if state == "press" {
+                    wait_until(&mut rt, |rt| {
+                        rt.elements().iter().any(|e| {
+                            e.key.as_deref() == Some("reply-context-84") && e.press >= 0.999
+                        })
+                    });
+                }
+                rt.frame(0.016);
+                rt.settle_all();
+                rt.frame(0.016);
+                let elements = rt.elements();
+                let control = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("missing {key}"))
+                };
+                let inline = "reply-context-84";
+                compare_ink(
+                    control(inline).effective_fill.unwrap(),
+                    &view[state]["fill"],
+                    state,
+                );
+                if state == "normal" {
+                    for (key, nick, snippet) in [
+                        (inline, "reply-nick", "reply-snippet"),
+                        ("reply-main", "reply-bar-nick", "reply-bar-snippet"),
+                    ] {
+                        let [x, _, w, _] = control(key).rect;
+                        let [left, _, name, _] = control(nick).rect;
+                        let [start, _, text, _] = control(snippet).rect;
+                        assert_eq!(text > 0., width > 320., "{key} snippet width at {width}");
+                        assert!(
+                            x >= 0.
+                                && x + w <= width + 1.
+                                && left >= x
+                                && name > 0.
+                                && left + name <= start + 1.
+                                && start + text <= x + w + 1.,
+                            "{key} overflow at {width}: {x}+{w}, {left}+{name}, {start}+{text}"
+                        );
+                        assert!(
+                            control(nick).truncate && control(snippet).truncate,
+                            "{key} ellipsis"
+                        );
+                    }
+                    let [main, _, content, _] = control("reply-main").rect;
+                    let [cancel, _, button, _] = control("cancel-reply").rect;
+                    let [panel, _, bar, _] = control("reply-bar").rect;
+                    let next = if width == 320. {
+                        cancel
+                    } else {
+                        control("quote-options").rect[0]
+                    };
+                    assert!(main + content <= next, "Reply target overlaps controls");
+                    assert!(
+                        button > 0. && cancel + button <= panel + bar && panel + bar <= width,
+                        "Reply cancel clipped"
+                    );
+                    for (key, style) in [(inline, "normal"), ("reply-bar", "surface")] {
+                        let node = control(key);
+                        compare_ink(node.fill, &view[style]["fill"], key);
+                        let radii: [f32; 4] =
+                            serde_json::from_value(view[style]["corners"].clone()).unwrap();
+                        assert!(
+                            rt.instances().iter().any(|p| p
+                                .rect
+                                .iter()
+                                .zip(node.rect)
+                                .all(|(a, b)| (a - b).abs() <= 1.)
+                                && p.radii == radii),
+                            "{key} corners {radii:?}"
+                        );
+                    }
+                    let plan = control("reply-plan");
+                    assert_eq!(plan.text.as_deref(), view["plan"].as_str());
+                    assert_eq!(items(&view["composer"]).len(), 3);
+                    let prefix = Color::from_oklab(
+                        serde_json::from_value(view["composer"][2]["ink"].clone()).unwrap(),
+                    )
+                    .premul_srgb(1.);
+                    let [x, y, w, h] = plan.rect;
+                    assert!(
+                        rt.instances().iter().any(|p| {
+                            let [left, top, width, height] = p.rect;
+                            (x..x + w).contains(&(left + width / 2.))
+                                && (y..y + h).contains(&(top + height / 2.))
+                                && p.fill
+                                    .iter()
+                                    .zip(prefix)
+                                    .all(|(a, b)| (a - b).abs() < 0.002)
+                        }),
+                        "reply prefix ink {prefix:?} at {:?}",
+                        plan.rect
+                    );
+                    for (i, key) in ["reply-bar-snippet", "reply-plan"].iter().enumerate() {
+                        compare_ink(
+                            control(key).text_color.unwrap(),
+                            &view["composer"][i]["ink"],
+                            key,
+                        );
+                    }
+                }
+                if state != "press" {
+                    let children = items(
+                        &view[if state == "normal" {
+                            "resting"
+                        } else {
+                            "hovering"
+                        }],
+                    );
+                    assert_eq!(children.len(), 3);
+                    for (key, style) in ["reply-arrow", "reply-nick", "reply-snippet"]
+                        .into_iter()
+                        .zip(children)
+                    {
+                        compare_ink(control(key).text_color.unwrap(), &style["ink"], key);
+                    }
+                }
+                let (x, y) = rt.find(inline).unwrap();
+                match state {
+                    "normal" => rt.pointer_move(x, y),
+                    "hover" => rt.pointer_down(x, y),
+                    _ => {
+                        rt.pointer_move(0., 0.);
+                        rt.pointer_up(0., 0.);
+                    }
+                }
+            }
+        }
+    }
+    rt.update(|s, tx| s.start_reply(83, tx));
+    wait_for(&mut rt, |s| s.plan_id.is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("reply-plan") && e.text.as_deref() == Some(""))
+    );
 }

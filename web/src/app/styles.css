@@ -128,6 +128,7 @@
     --dim: color-mix(in oklab, var(--foreground) var(--msg-dim), var(--background));
     --hover: color-mix(in oklab, var(--foreground) 6%, transparent);
     --press: color-mix(in oklab, var(--foreground) 11%, transparent);
+    --reply-wash: color-mix(in oklab, var(--foreground) 4%, transparent);
     --primary-wash: color-mix(in oklab, var(--primary) 13%, transparent);
     --settings-current: color-mix(in oklab, var(--accent-ink) 12%, transparent);
     --settings-current-hover: color-mix(in oklab, var(--accent-ink) 16%, transparent);
@@ -1412,7 +1413,7 @@
     padding: 1px 0.5rem 1px 0.35rem;
     border-inline-start: 2px solid var(--accent-ink);
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    background: color-mix(in oklab, var(--foreground) 4%, transparent);
+    background: var(--reply-wash);
     font-size: 0.8125rem;
     color: var(--dim);
     text-align: start;
@@ -1435,12 +1436,19 @@
     flex: none;
   }
 
-  .reply-nick {
-    flex: none;
+  .reply-nick,
+  .reply-bar-target strong {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 700;
   }
 
-  .reply-snippet {
+  .reply-snippet,
+  .reply-bar-target span {
+    flex: 1 1 0;
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1931,8 +1939,6 @@
   }
 
   .reply-bar-target span {
-    overflow: hidden;
-    text-overflow: ellipsis;
     color: var(--dim);
   }
 

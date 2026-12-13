@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, SendHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
-import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
@@ -33,6 +33,7 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
     staleTime: 15_000,
     retry: false,
   })
+  const explanation = replyExplanation(plan.data?.prefix)
 
   useLayoutEffect(() => {
     const at = caretTo.current
@@ -187,11 +188,11 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
               <span>{replyTo.snippet}</span>
             </p>
             <p className="reply-bar-plan" aria-live="polite">
-              {plan.data === undefined ? (
+              {explanation === null ? (
                 " "
               ) : (
                 <>
-                  {replyBar.before} <code>{plan.data.prefix}</code> {replyBar.after}
+                  {explanation.before}<code>{explanation.prefix}</code>{explanation.after}
                 </>
               )}
             </p>

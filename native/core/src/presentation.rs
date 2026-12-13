@@ -188,10 +188,17 @@ pub enum ComposerBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplyExplanation {
+    pub before: String,
+    pub prefix: String,
+    pub after: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReplyBar {
     pub target: String,
-    pub before: String,
-    pub after: String,
+    pub plan: Option<ReplyExplanation>,
     pub label: String,
     pub cancel: String,
     pub cancel_hint: String,
@@ -206,8 +213,8 @@ pub struct QuoteChoice {
 }
 
 impl Chat {
-    pub fn composer(&self, text: &str, replying: bool) -> Option<ComposerPanel> {
-        self.query(json!({"kind":"composer","text":text,"replying":replying}))
+    pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
+        self.query(json!({"kind":"composer","text":text,"prefix":prefix}))
     }
 }
 

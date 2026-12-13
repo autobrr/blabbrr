@@ -655,6 +655,78 @@ async function choiceKeys(url) {
   }
 }
 
+async function replyStyles(url) {
+  const results = []
+  for (const theme of ["meridian", "darcula"]) {
+    const { browser, page } = await openHistory(url, '[data-row="m84"] .reply-context', theme)
+    try {
+      const field = page.locator(".composer textarea")
+      await field.press("Alt+ArrowUp")
+      await page.locator(".reply-bar-plan code").waitFor()
+      const inline = page.locator('[data-row="m84"] .reply-context')
+      const bar = page.locator(".reply-bar")
+      const views = []
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        await page.locator(width === 320 ? ".panes" : ".app[data-wide]").waitFor()
+        await page.locator(".reply-bar-plan code").waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        await page.mouse.move(0, 0)
+        await inline.scrollIntoViewIfNeeded()
+        for (const group of [inline, bar.locator(".reply-bar-main")]) {
+          const bounds = await group.evaluate(node => {
+            const { left, right } = node.getBoundingClientRect()
+            const name = node.querySelector(".reply-nick, strong")
+            const text = node.querySelector(".reply-snippet, .reply-bar-target span")
+            const child = item => {
+              const rect = item.getBoundingClientRect()
+              return { left: rect.left, right: rect.right, ellipsis: getComputedStyle(item).textOverflow }
+            }
+            return { left, right, name: child(name), text: child(text) }
+          })
+          for (const child of [bounds.name, bounds.text]) {
+            assert(child.left >= bounds.left && child.right <= bounds.right + 0.5, "Reply overflow " + JSON.stringify(bounds))
+            assert.equal(child.ellipsis, "ellipsis")
+          }
+          assert(bounds.name.right > bounds.name.left)
+          assert(bounds.text.left >= bounds.name.right)
+          assert.equal(bounds.text.right > bounds.text.left, width > 320)
+        }
+        const [panel, main, choices, cancel] = await bar.evaluate(node =>
+          [node, ...node.querySelectorAll(".reply-bar-main, .reply-bar-quote, .icon-button")].map(item => item.getBoundingClientRect().toJSON()))
+        assert(main.right <= (width === 320 ? cancel : choices).left, "Reply target overlaps controls")
+        assert(cancel.width > 0 && cancel.right <= panel.right && panel.right <= width, "Reply cancel clipped")
+        const preview = () => measureControls(inline.locator("svg, .reply-nick, .reply-snippet"))
+        const normal = await measureControls(inline)
+        const resting = await preview()
+        const composer = await measureControls(bar.locator(".reply-bar-target span, .reply-bar-plan, code"))
+        const surface = await measureControls(bar)
+        const plan = await bar.locator(".reply-bar-plan").innerText()
+        await inline.hover()
+        await page.locator('[data-row="m84"] .reply-context:hover').waitFor()
+        const hover = await measureControls(inline)
+        const hovering = await preview()
+        for (const child of hovering) assert.deepEqual(child.ink, hover[0].ink)
+        await page.mouse.down()
+        const press = await measureControls(inline)
+        await page.mouse.move(0, 0)
+        await page.mouse.up()
+        views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan })
+      }
+      const plan = page.waitForResponse(response => new URL(response.url()).pathname === "/api/messages/83/reply-plan")
+      await field.press("Alt+ArrowUp")
+      await plan
+      await bar.locator(".reply-bar-target strong").filter({ hasText: "maple" }).waitFor()
+      await page.waitForFunction(() => !document.querySelector(".reply-bar-plan code"))
+      assert.equal((await bar.locator(".reply-bar-plan").textContent()).trim(), "")
+      results.push({ theme, views })
+    } finally {
+      await browser.close()
+    }
+  }
+  return results
+}
+
 async function replyKeys(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -1346,6 +1418,7 @@ const server = createServer((req, res) => {
     }
     case "/api/buffers/3/members": return res.end(JSON.stringify({ members: roster ?? [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
+    case "/api/messages/83/reply-plan": return res.end(JSON.stringify({ prefix: "", quoted: false }))
     case "/api/messages/84/reply-plan": return res.end(JSON.stringify({ prefix: "maple: ", quoted: false }))
     case "/api/buffers/4/messages": return res.end(JSON.stringify({ head, messages: [], hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
@@ -1883,6 +1956,13 @@ try {
   Object.assign(excerpt[81], { nick: "oak", role: "voice", kind: "action", text: "waves" })
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
   await run("copy_selection", copySelection, [channel], excerpt)
+  const longName = "W".repeat(32)
+  const longReply = messages.slice()
+  longReply[83] = {
+    ...longReply[83], nick: longName,
+    reply: { to: 7, nick: longName, snippet: "A long snippet ".repeat(8), certainty: "explicit" },
+  }
+  await run("reply_styles", replyStyles, [north], longReply)
   await run("reply_keys", replyKeys, [channel])
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]

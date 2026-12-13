@@ -103,9 +103,9 @@ function token(name, unit = "rem") {
 }
 function radiusInset(size) {
   const value = variables.get("--radius-" + size)
-  const match = value?.match(/^calc\(var\(--radius\) - ([\d.]+)px\)$/)
+  const match = value?.match(/^calc\(var\(--radius\) ([-+]) ([\d.]+)px\)$/)
   if (!match) throw new Error("Keep --radius-" + size + " relative to --radius or update the Rune corner calculation")
-  return Number(match[1])
+  return Number(match[2]) * (match[1] === "-" ? 1 : -1)
 }
 function wash(name) {
   const color = variables.get("--" + name)
@@ -118,8 +118,8 @@ if (!(contrastThreshold > 0 && contrastThreshold < 1)) throw new Error("Set --co
 const controls = {
   contrastThreshold,
   spacing: token("spacing"), textXs: token("text-xs"), textSm: token("text-sm"), medium: token("font-weight-medium", ""),
-  radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"),
-  hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),
+  radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"), radiusXlOutset: -radiusInset("xl"),
+  replyWash: wash("reply-wash"), pressAlpha: wash("press"), hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),
   settingsCurrent: wash("settings-current"), settingsCurrentHover: wash("settings-current-hover"),
 }
 const constants = Object.entries({ ...layout, ...controls, ...messageStyles, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })
