@@ -345,7 +345,10 @@ export function input(raw: string) {
     case "attach": {
       const { room } = event
       const files = event.files.map(({ path, name, size }) => ({ name, size, file: path }))
-      void session.attach(room, files, (link) => effects.push({ kind: "attached", room, link }))
+      void session.attach(room, files, (link) => {
+        composer.edited(room)
+        effects.push({ kind: "attached", room, link })
+      })
         .finally(() => effects.push({ kind: "released", paths: event.files.map((file) => file.path) }))
       return
     }

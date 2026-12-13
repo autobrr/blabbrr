@@ -217,6 +217,9 @@ impl Window {
         if previous != self.chat.active {
             self.switch(previous, tx)
         }
+        for link in change.attached {
+            self.place_link(link);
+        }
         if change.media {
             self.load_media()
         }
@@ -650,7 +653,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     s.rem(),
                 ));
             }
-            main.child(chat)
+            main.on_drop_files(|s: &mut Window, paths, _| s.drop_files(paths))
+                .child(chat)
                 .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
                 .child(composer::view(s, transcript, expanded).key("compose-area"))
         }

@@ -47,6 +47,127 @@ fn composer_transfers() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs takes, refuses and holds uploads"]
+fn composer_uploads() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("text-84").is_some() && rt.find("attach").is_some()
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let attach = named_control(&elements, "attach", "button", &web["control"]["label"]);
+    assert_eq!(attach.help.as_deref(), web["control"]["hint"].as_str());
+    let boxes = &web["boxes"];
+    let boxes =
+        json!({"attach": boxes["attach"], "composer": boxes["field"], "send": boxes["send"]});
+    compare_boxes(&rt, &elements, &boxes, 1280.);
+
+    replace_input(&mut rt, "composer", "look at this");
+    for _ in 0.." at this".len() {
+        rt.key(Key::Left.into());
+    }
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_focused(&rt, "attach");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert!(rt.file_dialog_multiple());
+    rt.resolve_file_dialog_files(Some(vec!["web/e2e/picker-keys.json".into()]))
+        .unwrap();
+    wait_for(&mut rt, |s| s.draft.text == web["picked"]);
+    let picked = web["picked"].as_str().unwrap();
+    assert_eq!(rt.state.draft.focus, picked.len() - " at this".len());
+    assert_eq!(rt.state.draft.anchor, rt.state.draft.focus);
+    assert_focused(&rt, "composer");
+
+    rt.drop_files(
+        vec!["web/e2e/panel-cases.json".into()],
+        Some(rt.find("text-84").unwrap()),
+    );
+    wait_for(&mut rt, |s| s.draft.text == web["dropped"]);
+
+    rt.update(|s, _| {
+        s.draft.focus = s.draft.text.len();
+        s.draft.anchor = s.draft.focus;
+    });
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    assert_eq!(requests.len(), 1);
+    let image = std::fs::read("web/public/icon-192.png").unwrap();
+    assert!(
+        rt.complete_paste(
+            requests[0].id,
+            Some(
+                rune::ClipboardContent::default()
+                    .with_image(rune::ClipboardImage::from_png(image).unwrap())
+            ),
+        )
+    );
+    wait_for(&mut rt, |s| s.draft.text == web["pasted"]);
+
+    let notice = |rt: &mut Runtime<Window>, expected: &Value| {
+        wait_for(rt, |s| {
+            s.chat.session_notice.as_deref() == expected.as_str()
+        });
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let message = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("session-message"))
+            .expect("session notice");
+        assert_eq!(message.text.as_deref(), expected.as_str());
+        assert_eq!(rt.state.draft.text, web["pasted"]);
+    };
+    rt.drop_files(
+        vec!["web/e2e/activity.mjs".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    notice(&mut rt, &web["large"]);
+    rt.drop_files(
+        vec!["web/e2e/calendar.json".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    notice(&mut rt, &web["failed"]);
+
+    let note = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("composer-note"))
+            .and_then(|e| e.text)
+    };
+    rt.drop_files(
+        vec!["web/e2e/notices.mjs".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| note(rt).is_some());
+    assert_eq!(note(&rt).as_deref(), web["note"].as_str());
+    click(&mut rt, "room-4");
+    wait_for(&mut rt, |s| s.chat.active == Some(4));
+    assert_eq!(note(&rt), None);
+    replace_input(&mut rt, "composer", "spruce draft");
+    advance_fixture();
+    wait_for(&mut rt, |s| {
+        s.drafts
+            .get(&3)
+            .is_some_and(|(draft, _, _)| draft.text == web["maple"])
+    });
+    click(&mut rt, "room-3");
+    wait_for(&mut rt, |s| s.chat.active == Some(3));
+    assert_eq!(rt.state.draft.text, web["maple"]);
+    assert_eq!(note(&rt), None);
+    click(&mut rt, "room-4");
+    assert_eq!(rt.state.draft.text, "spruce draft");
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs holds a history page during selection"]
 fn history_selection() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();

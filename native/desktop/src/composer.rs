@@ -1,5 +1,6 @@
 use super::*;
-use blabbrr_core::{ComposerBody, ReplyBar};
+use blabbrr_core::{AttachControl, Attached, Attachment, ComposerBody, ReplyBar};
+use std::path::PathBuf;
 
 impl Window {
     fn composer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -28,6 +29,107 @@ impl Window {
         }
         true
     }
+}
+
+impl Window {
+    fn takes_files(&self) -> Option<u64> {
+        let room = self.chat.channel().filter(|c| c.kind != "server")?.id;
+        matches!(
+            self.chat.composer("", None)?.body,
+            ComposerBody::Write { .. }
+        )
+        .then_some(room)
+    }
+    pub(super) fn drop_files(&mut self, paths: &[PathBuf]) {
+        if let Some(room) = self.takes_files() {
+            let files = paths.iter().cloned().map(Attachment::Path).collect();
+            self.chat.attach(room, files);
+        }
+    }
+    fn paste_files(&mut self, content: &rune::ClipboardContent) -> bool {
+        if !content.text().is_empty() {
+            return false;
+        }
+        let files: Vec<_> = if content.files().is_empty() {
+            let Some(image) = content.image() else {
+                return false;
+            };
+            vec![Attachment::Bytes {
+                name: "image.png".into(),
+                bytes: image.png().to_vec(),
+            }]
+        } else {
+            content
+                .files()
+                .iter()
+                .cloned()
+                .map(Attachment::Path)
+                .collect()
+        };
+        let Some(room) = self.takes_files() else {
+            return false;
+        };
+        self.chat.attach(room, files);
+        true
+    }
+    fn pick_files(&mut self, tx: &mut Tx) {
+        let Some(room) = self.chat.active else {
+            return;
+        };
+        tx.open_files(
+            rune::FileDialogOptions::default(),
+            move |s: &mut Window, result, tx| {
+                match result {
+                    Ok(Some(paths)) => s
+                        .chat
+                        .attach(room, paths.into_iter().map(Attachment::Path).collect()),
+                    Ok(None) => {}
+                    Err(_) => s.chat.problem = "Couldn’t open the file chooser.".into(),
+                }
+                tx.focus("composer", false);
+            },
+        );
+    }
+    pub(super) fn place_link(&mut self, Attached { room, link }: Attached) {
+        if self.chat.active == Some(room) {
+            let start = self.draft.anchor.min(self.draft.focus);
+            let Some(next) = self.chat.attach_link(&self.draft.text, Some(start), &link) else {
+                return;
+            };
+            self.cycle = Value::Null;
+            self.draft.replace_text_recorded(next.text);
+            self.draft.focus = next.before.len();
+            self.draft.anchor = self.draft.focus;
+        } else {
+            let draft = &mut self.drafts.entry(room).or_default().0;
+            if let Some(next) = self.chat.attach_link(&draft.text, None, &link) {
+                draft.replace_text(next.text);
+            }
+        }
+    }
+}
+
+fn attach_button(control: &AttachControl, rem: f32) -> El {
+    row()
+        .key("attach")
+        .label(&control.label)
+        .role("button")
+        .help(&control.hint)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .size(2.75 * rem, 2.75 * rem)
+        .radius(radius_xl(rem))
+        .center()
+        .hover_group_pointer()
+        .hover_fill(foreground().alpha(layout::HOVERALPHA))
+        .press_fill(foreground().alpha(layout::PRESSALPHA))
+        .press_scale(0.94)
+        .child(
+            rune::icon(&chrome::ATTACH, 18.)
+                .color(dim())
+                .group_color(foreground()),
+        )
+        .on_press(Window::pick_files)
 }
 
 fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
@@ -155,6 +257,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         placeholder,
         hint,
         reply,
+        attach,
     } = panel_data.body
     else {
         let key = if matches!(panel_data.body, ComposerBody::Connect) {
@@ -230,6 +333,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .no_focus_ring()
         .autofocus()
         .on_edit(|s: &mut Window| &mut s.draft)
+        .on_input_paste(|s: &mut Window, content, _| s.paste_files(content))
         .on_input_change(move |s: &mut Window, tx| {
             s.chat.edited();
             s.cycle = Value::Null;
@@ -265,15 +369,11 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             rem,
         ));
     }
-    body = body.child(
-        row()
-            .key("compose-row")
-            .w_full()
-            .items_end()
-            .gap(rem * 0.5)
-            .child(editor)
-            .child(send),
-    );
+    let mut compose = row().key("compose-row").w_full().items_end().gap(rem * 0.5);
+    if let Some(control) = &attach {
+        compose = compose.child(attach_button(control, rem));
+    }
+    body = body.child(compose.child(editor).child(send));
     if let Some(reason) = panel_data.error {
         body = body.child(refusal(&reason, rem));
     }

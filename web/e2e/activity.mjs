@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
-import { statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 
@@ -3113,12 +3113,13 @@ async function composerUploads(url) {
     await drop(page.locator('[data-row="m84"] .text'), ["panel-cases.json"])
     const dropped = await reads("look " + link("picker-keys.json") + " " + link("panel-cases.json") + " at this")
 
-    await field.evaluate((node) => {
+    const image = [...readFileSync(fixture("../public/icon-192.png"))]
+    await field.evaluate((node, image) => {
       node.setSelectionRange(node.value.length, node.value.length)
       const data = new DataTransfer()
-      data.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }))
+      data.items.add(new File([new Uint8Array(image)], "image.png", { type: "image/png" }))
       node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
-    })
+    }, image)
     const pasted = await reads(dropped + " " + link("image.png") + " ")
     const sent = uploads.length
 
@@ -3150,7 +3151,7 @@ async function composerUploads(url) {
     const sizes = Object.fromEntries(["picker-keys.json", "panel-cases.json", "calendar.json", "notices.mjs"].map(name => [name, statSync(fixture(name)).size]))
     assert.deepEqual(uploads, [
       ...["picker-keys.json", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
-      { name: "image.png", size: 4 },
+      { name: "image.png", size: image.length },
       ...["calendar.json", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
     return { control, boxes, picked, dropped, pasted, large, failed, note, maple, requests: uploads.splice(0) }

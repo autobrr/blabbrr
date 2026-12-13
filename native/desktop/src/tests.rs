@@ -539,6 +539,7 @@ fn layout_samples(web: &Value) -> &[Value] {
             "find",
             "pings",
             "header",
+            "attach",
             "composer",
             "send",
         ];
