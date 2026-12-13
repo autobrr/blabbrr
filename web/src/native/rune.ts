@@ -152,10 +152,19 @@ Object.assign(globalThis, {
   console: { warn: () => { problem = "Couldn’t read a server event." } },
 })
 
+let visible = true
+let onShow: (() => void) | undefined
+let onNetworkChange: (() => void) | undefined
 const stream: StreamPlatform = {
-  visible: () => true,
-  onShow: () => () => {},
-  onNetworkChange: () => () => {},
+  visible: () => visible,
+  onShow(listener) {
+    onShow = listener
+    return () => { onShow = undefined }
+  },
+  onNetworkChange(listener) {
+    onNetworkChange = listener
+    return () => { onNetworkChange = undefined }
+  },
   open(path) {
     streamId = ++next
     effects.push({ kind: "stream", id: streamId, path })
@@ -191,7 +200,8 @@ type Input =
   | { op: "retryMembers" }
   | { op: "refreshModes" }
   | { op: "pings"; action: PingAction }
-  | { op: "tick" }
+  | { op: "tick" | "network" }
+  | { op: "visibility"; visible: boolean }
   | { op: "frame"; id: number; type: string; data: string }
   | ({ op: "response"; id: number } & Response)
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
@@ -296,6 +306,11 @@ export function input(raw: string) {
     case "changeMode":
       if (channel?.room === event.room) void channel.editor.act(event.slot, event.action)
       return
+    case "visibility":
+      visible = event.visible
+      onShow?.()
+      return
+    case "network": return onNetworkChange?.()
     case "tick":
       for (const [id, timer] of timers) {
         if (timer.due <= Date.now()) {

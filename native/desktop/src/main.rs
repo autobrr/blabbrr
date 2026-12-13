@@ -75,6 +75,7 @@ struct Window {
     timeline_height: f32,
 
     focused: bool,
+    hidden: bool,
     form: Form,
     screen: Screen,
     overlay: Option<menus::Overlay>,
@@ -112,8 +113,12 @@ impl Window {
         !self.away && !self.chat.has_newer
     }
 
+    fn attending(&self) -> bool {
+        self.focused && !self.hidden
+    }
+
     fn read(&mut self) {
-        self.chat.read(self.following_live(), self.focused);
+        self.chat.read(self.following_live(), self.attending());
     }
     fn receive(&mut self, event: Event, tx: &mut Tx) {
         let input = match event {
@@ -706,6 +711,18 @@ fn app() -> App<Window> {
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })
     .on_focus(Window::focus_changed)
+    .on_visibility(|s, visible, _| {
+        s.hidden = !visible;
+        if s.chat.auth == Auth::Open {
+            s.chat.apply(json!({"op":"visibility","visible":visible}));
+            s.read();
+        }
+    })
+    .on_network_change(|s, _, _| {
+        if s.chat.auth == Auth::Open {
+            s.chat.apply(json!({"op":"network"}));
+        }
+    })
     .on_key_capture(Window::panel_shortcut)
     .chrome(rune::Chrome {
         full_size_content: false,

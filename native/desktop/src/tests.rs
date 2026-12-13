@@ -5249,8 +5249,15 @@ fn follow_replies() {
                 84,
                 "marked a background message read before blur"
             );
+            rt.set_live_visible(false);
             rt.window_focus(false);
             rt.window_focus(true);
+            assert_eq!(
+                rt.state.chat.channel().unwrap().read_up_to,
+                84,
+                "hidden chat marked read"
+            );
+            rt.set_live_visible(true);
             assert_eq!(rt.state.chat.channel().unwrap().read_up_to, 85);
         }
         rt.settle_all();
@@ -5698,6 +5705,9 @@ fn history_retries() {
         !rt.state.needs_alert(&alert),
         "alert while reading live chat"
     );
+    rt.set_live_visible(false);
+    assert!(rt.state.needs_alert(&alert), "alert missing while hidden");
+    rt.set_live_visible(true);
     rt.window_focus(false);
     assert!(rt.state.needs_alert(&alert), "alert missing in background");
     rt.window_focus(true);
@@ -5812,6 +5822,14 @@ fn empty_stage() {
 fn connection_warning() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
+    assert_eq!(rt.state.chat.auth, Auth::Checking);
+    assert!(rt.set_network_status(rune::NetworkStatus::OFFLINE));
+    assert!(
+        rt.state.chat.problem.is_empty(),
+        "path change before start: {}",
+        rt.state.chat.problem
+    );
+    assert!(rt.set_network_status(rune::NetworkStatus::UNKNOWN));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
     assert!(rt.find("connection-status").is_none());
@@ -5825,6 +5843,22 @@ fn connection_warning() {
     wait_until(&mut rt, |rt| {
         rt.state.chat.link == Link::Live && rt.find("connection-status").is_none()
     });
+    assert_eq!(rt.state.draft.text, "still writing");
+    rt.set_live_visible(false);
+    rt.set_live_visible(true);
+    assert_eq!(
+        rt.state.chat.link,
+        Link::Live,
+        "fresh stream stays connected on show"
+    );
+    assert!(rt.set_network_status(rune::NetworkStatus::OFFLINE));
+    assert_eq!(
+        rt.state.chat.link,
+        Link::Reconnecting,
+        "path change must wake the stream"
+    );
+    assert!(rt.set_network_status(rune::NetworkStatus::UNKNOWN));
+    wait_for(&mut rt, |s| s.chat.link == Link::Live);
     assert_eq!(rt.state.draft.text, "still writing");
 }
 

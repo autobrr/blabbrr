@@ -1115,3 +1115,45 @@ fn setup_links_display_the_browser_host() {
         assert_eq!(field.link_host().as_deref(), Some(expected), "{address}");
     }
 }
+
+#[test]
+fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
+    let mut chat = connected();
+    let streams = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Stream { .. }))
+            .count()
+    };
+    let elapse = |chat: &Chat| {
+        chat.model.as_ref().unwrap().0.with(|ctx| {
+            ctx.eval::<(), _>("Date.now = ((now) => () => now + 25000)(Date.now())")
+                .unwrap()
+        });
+    };
+    chat.input(json!({"op":"visibility","visible":false}));
+    chat.input(json!({"op":"visibility","visible":true}));
+    assert_eq!(chat.link, Link::Live);
+    elapse(&chat);
+    chat.input(json!({"op":"visibility","visible":false}));
+    assert_eq!(chat.link, Link::Live);
+    chat.input(json!({"op":"visibility","visible":true}));
+    assert_eq!(chat.link, Link::Reconnecting, "probe stale stream on show");
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(streams(&chat), 2);
+    chat.frame("snapshot", snapshot(6));
+    chat.frame("error", Value::Null);
+    chat.input(json!({"op":"visibility","visible":false}));
+    chat.input(json!({"op":"visibility","visible":true}));
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(streams(&chat), 3, "show ends reconnect backoff");
+    chat.frame("snapshot", snapshot(6));
+    chat.input(json!({"op":"network"}));
+    assert_eq!(
+        chat.link,
+        Link::Reconnecting,
+        "network change must reconnect"
+    );
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(streams(&chat), 4);
+}

@@ -206,7 +206,7 @@ impl Window {
 
     pub(super) fn needs_alert(&self, alert: &Notification) -> bool {
         let room = alert.buffer;
-        let reading = self.focused
+        let reading = self.attending()
             && self.following_live()
             && self.chat.active == Some(room)
             && self.screen == Screen::None;

@@ -97,6 +97,7 @@ impl Window {
             session: self.session + 1,
             demo: self.demo,
             focused: self.focused,
+            hidden: self.hidden,
             ..Default::default()
         };
         self.form.set("server", string(&self.settings["server"]));
