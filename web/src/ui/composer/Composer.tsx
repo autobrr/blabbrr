@@ -65,6 +65,7 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
   useEffect(resumeTyping, [buffer.id, resumeTyping])
 
   const panel = composerPanel(buffer, network, draft.text, running)
+  useLayoutEffect(() => drafts.restoreSelection(buffer.id), [drafts, buffer.id, panel.kind])
 
   const refused = refusal !== null && (
     <p id={`composer-refusal-${buffer.id}`} className="composer-refusal" role="alert">

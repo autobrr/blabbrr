@@ -192,6 +192,7 @@ const ranked = ["owner", "admin", "op", "halfop", "voice", undefined].map((role,
 
 async function mentionFocus(url) {
   const results = []
+  const resized = []
   const name = 'button[title="Mention fir"]'
   for (const phone of [false, true]) {
     const options = { hasTouch: phone, isMobile: phone, reducedMotion: "no-preference" }
@@ -201,6 +202,7 @@ async function mentionFocus(url) {
       const member = page.locator(name)
       for (const width of phone ? [390] : [1440, 1040, 720]) {
         await page.setViewportSize({ width, height: 800 })
+        await page.locator(width >= 832 ? ".app[data-wide]" : '.panes[data-shown="chat"]').waitFor()
         const docked = width === 1440
         for (const menu of phone ? [false] : [false, true]) {
           if (!phone) await input.fill("hello 🦀   ")
@@ -229,11 +231,25 @@ async function mentionFocus(url) {
           results.push({ width, menu, draft })
         }
       }
+      if (!phone) {
+        for (const width of [1040, 720]) {
+          await input.fill("a🦀bc")
+          await input.press("ArrowLeft")
+          if (width === 1040) await input.press("Shift+ArrowLeft")
+          await page.setViewportSize({ width, height: 800 })
+          await page.locator(width >= 832 ? ".app[data-wide]" : '.panes[data-shown="chat"]').waitFor()
+          await input.and(page.locator(":focus")).waitFor({ timeout: 2500 })
+          await page.keyboard.insertText("X")
+          const draft = await input.inputValue()
+          assert.equal(draft, width === 1040 ? "a🦀Xc" : "a🦀bXc")
+          resized.push({ width, draft })
+        }
+      }
     } finally {
       await browser.close()
     }
   }
-  return results
+  return { results, resized }
 }
 
 async function roleMarks(url) {

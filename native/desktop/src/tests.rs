@@ -6367,7 +6367,7 @@ fn mention_focus() {
     let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| rt.find("member-fir").is_some());
     let cases = [1440, 1040, 720].map(|width| [(width, false), (width, true)]);
-    for case in measured_cases(&web, cases.as_flattened(), |v| {
+    for case in measured_cases(&web["results"], cases.as_flattened(), |v| {
         (v["width"].as_u64().unwrap(), v["menu"].as_bool().unwrap())
     }) {
         let width = case["width"].as_f64().unwrap() as f32;
@@ -6393,6 +6393,28 @@ fn mention_focus() {
         rt.frame(0.016);
         assert_focused(&rt, "composer");
         rt.key(Key::Text("ok".into()).into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.draft.text, case["draft"]);
+    }
+    for case in at_widths(&web["resized"], &[1040, 720]) {
+        let width = case["width"].as_u64().unwrap();
+        replace_input(&mut rt, "composer", "a🦀bc");
+        rt.key(Key::Left.into());
+        if width == 1040 {
+            rt.key(KeyEvent {
+                key: Key::Left,
+                mods: rune::Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            });
+        }
+        rt.set_viewport((width as f32, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(&rt, "composer");
+        rt.key(Key::Text("X".into()).into());
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, case["draft"]);
     }
