@@ -211,6 +211,7 @@ type Input =
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "mark"; rooms: number[] }
+  | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
   | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number; unread?: boolean }
   | { op: "notification"; room: number; id: number }
@@ -343,6 +344,7 @@ export function input(raw: string) {
     case "command":
       session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
       return
+    case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
     case "mark":
       for (const room of event.rooms) session.markRead(room)
       return
@@ -616,7 +618,9 @@ function answer(request: QueryInput) {
   if (request.kind === "roomMenu") {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
-    return room && network ? roomMenu(room, network, preferences) : null
+    if (!room || !network) return null
+    const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
+    return roomMenu(room, network, preferences, peers, peers.indexOf(room))
   }
   if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)

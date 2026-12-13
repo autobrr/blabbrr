@@ -63,6 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
+    orderBuffers: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
     markUnread: (buffer, from) => Promise.resolve({ buffer, readUpTo: from - 1, readVersion: 1, unread: 2, mentions: 1 }),
     markRead: (target, upTo) => {
@@ -1574,6 +1575,33 @@ describe("signing in", () => {
     expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: null })
     built.link("live")
     expect(built.session.getState().link).toBe("idle")
+  })
+
+  it("uses the saved order within each group and refuses to drop a room across groups", async () => {
+    const saves: unknown[] = []
+    const built = rig([], { orderBuffers: (...args) => { saves.push(args); return Promise.resolve() } })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    const buffers = [
+      buffer(1, { name: "#alpha" }), buffer(2, { name: "#beta" }), buffer(3, { name: "#zulu", pinned: true }),
+      buffer(4, { name: "silk", kind: "query" }), buffer(5, { name: "#a", closed: true }),
+      buffer(6, { name: "#alpha", network: 2 }),
+    ]
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers, head: 0, preferences: defaultPreferences } })
+    const ids = () => built.session.getState().buffers.filter((entry) => !entry.closed).map((entry) => entry.id)
+    expect(ids()).toEqual([3, 1, 2, 4, 6])
+    for (const over of [3, 4, 5, 6]) built.session.orderBuffer(1, false, over)
+    built.session.orderBuffer(1, false, 2)
+    built.session.orderBuffer(1, true)
+    expect(saves).toEqual([[1, [2, 1], false], [1, [1, 3], true]])
+    built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: false })
+    expect(ids()).toEqual([3, 2, 1, 4, 6])
+    built.emit({ type: "buffersOrdered", buffers: [1, 3], pinned: true })
+    expect(ids()).toEqual([1, 3, 2, 4, 6])
+    built.session.orderBuffer(3, false)
+    expect(saves.at(-1)).toEqual([3, [3, 2], false])
+    built.session.stop()
   })
 
   describe("network order", () => {

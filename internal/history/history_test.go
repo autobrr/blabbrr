@@ -198,6 +198,72 @@ func TestMarkUnreadKeepsTheChosenLineThroughLateReads(t *testing.T) {
 	change(domain.ReadChange{From: stored[0].ID}, 0, 3, 2)
 }
 
+func TestConversationOrder(t *testing.T) {
+	ctx := t.Context()
+	r := openRooms(t)
+	home, err := r.reader.Buffer(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, _, err := r.store.EnsureBuffer(ctx, home.Network, "finch", domain.BufferQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "other", Address: "127.0.0.1:2", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, _, err := r.store.EnsureBuffer(ctx, other.ID, "#help", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(id domain.BufferID, pinned bool, position int) {
+		t.Helper()
+		room, err := r.reader.Buffer(ctx, id)
+		if err != nil || room.Pinned != pinned || room.Position != position {
+			t.Fatalf("room %d should be pinned=%t at %d, got %+v (%v)", id, pinned, position, room, err)
+		}
+	}
+	move := func(id domain.BufferID, pinned bool, ordered ...domain.BufferID) error {
+		return r.store.OrderBuffers(ctx, id, domain.BuffersOrdered{Buffers: ordered, Pinned: pinned})
+	}
+	if err := move(r.help, false, r.help, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(r.lounge, true, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(direct.ID, true, direct.ID); err != nil {
+		t.Fatal(err)
+	}
+	verify(direct.ID, true, 1)
+	for _, wrong := range [][]domain.BufferID{{}, {r.help}, {r.lounge, r.lounge}, {r.lounge, direct.ID}, {r.lounge, elsewhere.ID}, {r.lounge, 999}} {
+		if err := move(r.lounge, false, wrong...); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("accepted invalid order %v: %v", wrong, err)
+		}
+		verify(r.lounge, true, 1)
+		verify(r.help, false, 1)
+	}
+	if err := move(r.help, false, r.help, r.lounge); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stale move unpinned another room: %v", err)
+	}
+	if err := move(r.help, true, r.lounge, r.help); err != nil {
+		t.Fatal(err)
+	}
+	verify(r.lounge, true, 1)
+	verify(r.help, true, 2)
+	if _, err := r.store.SetBufferClosed(ctx, r.help, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(r.lounge, true, r.help, r.lounge); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("moved a closed room: %v", err)
+	}
+	if err := move(r.lounge, false, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	verify(r.lounge, false, 1)
+}
+
 func TestBookmarkSearch(t *testing.T) {
 	opened := openRooms(t)
 	ctx := t.Context()

@@ -523,6 +523,13 @@ impl Window {
         if !selected {
             button = button.hover(hover());
         }
+        if c.pinned {
+            button = button.child(
+                rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Pin), 13.)
+                    .label("Pinned")
+                    .color(sidebar_colors().dim),
+            );
+        }
         if c.muted {
             button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
         } else if let Some(badge) = &c.badge {

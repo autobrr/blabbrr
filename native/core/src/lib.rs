@@ -84,6 +84,7 @@ pub struct Channel {
     pub read_up_to: u64,
     pub unread: u64,
     pub mentions: u64,
+    pub pinned: bool,
     pub muted: bool,
     pub closed: bool,
     pub previews: String,
@@ -658,6 +659,9 @@ impl Chat {
     }
     pub fn row_version(&self) -> u64 {
         self.row_version
+    }
+    pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<u64>) {
+        self.apply(json!({"op":"orderBuffer","room":room,"pinned":pinned,"over":over}));
     }
     pub fn mark_read(&mut self, rooms: &[u64]) {
         self.apply(json!({"op":"mark","rooms":rooms}));

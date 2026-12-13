@@ -6,6 +6,7 @@ import {
   CornerDownRight,
   GripVertical,
   Palette,
+  Pin,
   Plus,
   Search,
   Settings,
@@ -65,14 +66,18 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, 
       toast.error(error instanceof Error ? error.message : `Could not close ${buffer.name}.`)
     })
   }
-  const roomActions = (buffer: Buffer, network: NetworkStatus): Actions => {
-    const { groups, mute, preview } = roomMenu(buffer, network, { linkPreviews })
+  const roomActions = (buffer: Buffer, network: NetworkStatus, peers: readonly Buffer[], index: number): Actions => {
+    const { groups, mute, preview, pinned, up, down } = roomMenu(buffer, network, { linkPreviews }, peers, index)
     const toggleMute = () => session.mute(mute.target, mute.muted)
     const togglePreviews = () => {
       session.choosePreviews(buffer.id, preview.choice)
       toast(preview.notice)
     }
     const run: Record<RoomCommand, () => void> = {
+      pin: () => session.orderBuffer(buffer.id, true),
+      unpin: () => session.orderBuffer(buffer.id, false),
+      up: () => session.orderBuffer(buffer.id, pinned, up),
+      down: () => session.orderBuffer(buffer.id, pinned, down),
       read: () => session.markRead(buffer.id),
       mute: toggleMute,
       unmute: toggleMute,
@@ -84,13 +89,13 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, 
     }
     return groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   }
-  const room = (shut: boolean, { network, pinned }: NetworkSection) => (buffer: Buffer) => {
+  const room = (shut: boolean, { network, pinned }: NetworkSection) => (buffer: Buffer, index: number, peers: readonly Buffer[]) => {
     const tucked = shut && !pinned.has(buffer.id)
     const badge = roomBadge(buffer)
     return (
       <li key={buffer.id} className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
         <div className="tuck">
-          <ActionMenu actions={roomActions(buffer, network)}>
+          <ActionMenu actions={roomActions(buffer, network, peers, index)}>
             <button
               type="button"
               className="room"
@@ -102,6 +107,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, 
               onClick={() => onPick(buffer.id)}
             >
               <span className="room-name">{buffer.name}</span>
+              {buffer.pinned && <Pin size={13} aria-label="Pinned" />}
               {buffer.muted && <BellOff size={13} aria-label="Muted" />}
               {badge && <span className={badge.mention ? "badge badge-mention" : "badge"} aria-label={badge.title}>{badge.label}</span>}
             </button>

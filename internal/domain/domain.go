@@ -144,6 +144,8 @@ type Buffer struct {
 	Name        string        `json:"name"`
 	Kind        BufferKind    `json:"kind"`
 	Muted       bool          `json:"muted,omitzero"`
+	Pinned      bool          `json:"pinned,omitzero"`
+	Position    int           `json:"position,omitzero"`
 	Closed      bool          `json:"closed,omitzero"`
 	ReadVersion int64         `json:"readVersion,omitzero"`
 	ReadUpTo    MessageID     `json:"readUpTo"`
@@ -219,6 +221,11 @@ type ReadChanged struct{ State ReadState }
 type NetworkChanged struct{ Status NetworkStatus }
 
 type NetworkRemoved struct{ ID NetworkID }
+
+type BuffersOrdered struct {
+	Buffers []BufferID `json:"buffers"`
+	Pinned  bool       `json:"pinned"`
+}
 
 type NetworksOrdered struct{ Networks []NetworkID }
 
@@ -297,6 +304,7 @@ func (BufferChanged) event()      {}
 func (ReadChanged) event()        {}
 func (NetworkChanged) event()     {}
 func (NetworkRemoved) event()     {}
+func (BuffersOrdered) event()     {}
 func (NetworksOrdered) event()    {}
 func (MembersChanged) event()     {}
 func (MessagesRevised) event()    {}

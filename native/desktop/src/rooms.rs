@@ -24,6 +24,10 @@ impl Window {
             return;
         }
         match command {
+            RoomCommand::Pin => self.chat.order_buffer(id, true, None),
+            RoomCommand::Unpin => self.chat.order_buffer(id, false, None),
+            RoomCommand::Up => self.chat.order_buffer(id, menu.pinned, menu.up),
+            RoomCommand::Down => self.chat.order_buffer(id, menu.pinned, menu.down),
             RoomCommand::Read => self.chat.mark_read(&[id]),
             RoomCommand::Mute | RoomCommand::Unmute => self.mute_room(&menu.mute),
             RoomCommand::Hide | RoomCommand::Show => {

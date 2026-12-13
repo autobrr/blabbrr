@@ -1024,7 +1024,7 @@ async function unreadBadges(url) {
     }
     await room.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews", "Close private chat"])
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews", "Pin conversation", "Move up", "Close private chat"])
     return { styles, actions }
   } finally {
     await browser.close()

@@ -1627,6 +1627,22 @@ try {
   await form.getByLabel("Nickname").fill("BlueMoon")
   await form.getByRole("button", { name: "Open chat" }).click()
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
+  const moveRoom = async (label) => {
+    await menuFor("BlueMoon")
+    const result = page.waitForResponse(response => response.url().endsWith("/order") && response.request().method() === "PUT")
+    await page.getByRole("menuitem", { name: label, exact: true }).click()
+    assert.ok((await result).ok())
+  }
+  const pin = page.locator(".room", { hasText: "BlueMoon" }).getByLabel("Pinned")
+  await moveRoom("Pin conversation")
+  await pin.waitFor()
+  await moveRoom("Unpin conversation")
+  await pin.waitFor({ state: "detached" })
+  for (const [action, first] of [["Move down", "CopperComet"], ["Move up", "BlueMoon"]]) {
+    await moveRoom(action)
+    await page.waitForFunction(name => Array.from(document.querySelectorAll(".sidebar .room-name"))
+      .find(node => ["CopperComet", "BlueMoon"].includes(node.textContent))?.textContent === name, first)
+  }
   await menuFor("BlueMoon")
   await page.getByRole("menuitem", { name: "Close private chat" }).click()
   await page.locator(".room", { hasText: "BlueMoon" }).waitFor({ state: "detached" })

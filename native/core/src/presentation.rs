@@ -907,6 +907,9 @@ pub struct NickAction {
 
 #[derive(Deserialize)]
 pub struct RoomMenu {
+    pub up: Option<u64>,
+    pub down: Option<u64>,
+    pub pinned: bool,
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
     pub preview: RoomPreview,

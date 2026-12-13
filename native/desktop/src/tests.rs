@@ -4260,6 +4260,26 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| {
         s.chat.channel().is_some_and(|c| c.name == "JuneBug")
     });
+    let june = rt.state.chat.active.unwrap();
+    for (action, pinned, first) in [
+        ("Pin", true, june),
+        ("Unpin", false, june),
+        ("Down", false, query),
+        ("Up", false, june),
+    ] {
+        room_menu(rt, june);
+        click(rt, &format!("room-action-{action}"));
+        wait_for(rt, |s| {
+            s.chat
+                .channel()
+                .is_some_and(|c| c.id == june && c.pinned == pinned)
+                && s.chat
+                    .channels
+                    .iter()
+                    .find(|c| c.id == june || c.id == query)
+                    .is_some_and(|c| c.id == first)
+        });
+    }
     click(rt, &format!("join-{network}"));
     assert_eq!(rt.state.form.get("conversation-key"), "");
     click(rt, "conversation-name");

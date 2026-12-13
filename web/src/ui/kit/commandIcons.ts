@@ -1,4 +1,4 @@
-import { Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
+import { Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
 
 import type { NickCommand, NetworkCommand, PreviewCommand, RoomCommand } from "@/core/presentation"
 
@@ -18,5 +18,6 @@ export const previewIcons: Record<PreviewCommand, LucideIcon> = {
 export const nickIcons: Record<NickCommand, LucideIcon> = { mention: AtSign, message: MessageSquare, search: Search }
 
 export const roomIcons: Record<RoomCommand, LucideIcon> = {
+  pin: Pin, unpin: PinOff, up: ArrowUp, down: ArrowDown,
   read: CheckCheck, mute: BellOff, unmute: Bell, show: Eye, hide: EyeOff, settings: SlidersHorizontal, leave: LogOut, close: X,
 }

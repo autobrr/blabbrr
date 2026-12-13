@@ -86,6 +86,7 @@ export type SessionOptions = {
     | "setRelay"
     | "moderate"
     | "muteNetwork"
+    | "orderBuffers"
     | "orderNetworks"
     | "addNetwork"
     | "editNetwork"
@@ -141,6 +142,7 @@ export type Session = {
   readonly markUnread: (buffer: BufferId, from: MessageId) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
+  readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -176,7 +178,10 @@ const initial: SessionState = {
 const kindOrder = { server: 0, channel: 1, query: 2 } as const
 
 function inSidebarOrder(left: Buffer, right: Buffer): number {
-  return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] || left.name.toLowerCase().localeCompare(right.name.toLowerCase())
+  return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] ||
+    Number(!!right.pinned) - Number(!!left.pinned) ||
+    (left.position || Number.MAX_SAFE_INTEGER) - (right.position || Number.MAX_SAFE_INTEGER) ||
+    left.name.toLowerCase().localeCompare(right.name.toLowerCase())
 }
 
 function arranged<T extends { id: number }>(items: readonly T[], order: readonly number[]): T[] {
@@ -754,6 +759,15 @@ export function createSession(options: SessionOptions): Session {
       case "networkRemoved":
         forget(event.network)
         return
+      case "buffersOrdered": {
+        const positions = new Map(event.buffers.map((id, index) => [id, index + 1]))
+        const buffers = state.buffers.map((entry) => {
+          const position = positions.get(entry.id)
+          return position === undefined ? entry : { ...entry, pinned: event.pinned, position }
+        })
+        patch({ buffers: buffers.sort(inSidebarOrder) })
+        return
+      }
       case "networksOrdered":
         confirmOrder(event.networks)
         if (!orderSave) {
@@ -1061,6 +1075,22 @@ export function createSession(options: SessionOptions): Session {
       if (next && state.active !== null) {
         considerRead(state.active)
       }
+    },
+    orderBuffer(room, pinned, over) {
+      const current = bufferOf(room)
+      if (!current || current.closed || current.kind === "server" || over === room) return
+      const group = state.buffers.filter((entry) =>
+        !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
+      ).map((entry) => entry.id)
+      const to = over === undefined ? 0 : group.indexOf(over)
+      if (to < 0) return
+      const order = group.filter((id) => id !== room)
+      order.splice(to, 0, room)
+      if (sameOrder(order, group)) return
+      const connection = stream
+      api.orderBuffers(room, order, pinned).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
+      })
     },
     bookmark(message, saved) {
       const connection = stream

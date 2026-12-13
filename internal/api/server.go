@@ -107,6 +107,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Post("/buffers/{buffer}/messages", server.send)
 				bounded.Put("/buffers/{buffer}/read", server.markRead)
 				bounded.Put("/buffers/{buffer}/muted", server.muteBuffer)
+				bounded.Put("/buffers/{buffer}/order", server.orderBuffers)
 				bounded.Put("/buffers/{buffer}/relays", server.setRelay)
 				bounded.Put("/buffers/{buffer}/previews", server.choosePreviews)
 				bounded.Get("/buffers/{buffer}/preview", server.linkPreview)
@@ -286,6 +287,22 @@ func (s *Server) setRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.chat.SetRelay(r.Context(), buffer, body.Nick, body.Relay); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) orderBuffers(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var order domain.BuffersOrdered
+	if !decode(w, r, &order) {
+		return
+	}
+	if err := s.chat.OrderBuffers(r.Context(), id, order); err != nil {
 		s.fail(w, err)
 		return
 	}

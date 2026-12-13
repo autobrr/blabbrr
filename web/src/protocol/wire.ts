@@ -68,6 +68,8 @@ export const buffer = z.object({
   closed: z.boolean().default(false),
   readUpTo: id,
   readVersion: id.optional(),
+  pinned: z.boolean().optional(),
+  position: id.optional(),
   newest: id,
   unread: z.number().int(),
   mentions: z.number().int(),
@@ -109,6 +111,7 @@ export const networkSettings = z.object({
 
 export const networkRemoved = z.object({ id })
 
+export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
 
 export const sojuNetwork = z.object({ name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
