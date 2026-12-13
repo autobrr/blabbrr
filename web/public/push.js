@@ -20,6 +20,29 @@ async function show(event) {
   })
 }
 
+let pending
+
+self.addEventListener("message", ({ source, data }) => {
+  if (!pending || source?.id !== pending.client) return
+  if (data === "snug-listening") source.postMessage(pending.request)
+  if (data === pending.request.receipt) pending.finish()
+})
+
+function deliver(client, target) {
+  const request = { type: "snug-open", buffer: target.buffer, message: target.message, receipt: crypto.randomUUID() }
+  pending?.finish()
+  return new Promise(resolve => {
+    function finish() {
+      clearTimeout(expiry)
+      pending = undefined
+      resolve()
+    }
+    const expiry = setTimeout(finish, 10000)
+    pending = { client: client.id, request, finish }
+    client.postMessage(request)
+  })
+}
+
 async function open(target) {
   const known = target !== null && typeof target === "object" && whole(target.buffer) && whole(target.message)
   const home = new URL(self.registration.scope)
@@ -35,10 +58,8 @@ async function open(target) {
     await self.clients.openWindow(home.href)
     return
   }
-  if (known) {
-    client.postMessage({ type: "snug-open", buffer: target.buffer, message: target.message })
-  }
-  await client.focus().catch(() => undefined)
+  const delivered = known ? deliver(client, target) : undefined
+  await Promise.all([delivered, client.focus().catch(() => undefined)])
 }
 
 self.addEventListener("push", (event) => {

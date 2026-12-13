@@ -92,9 +92,18 @@ export function followNotifications(session: Session, first: ReturnType<typeof o
     history.replaceState(history.state, "", url)
   }
   if ("serviceWorker" in navigator) {
+    let received: string | undefined
     navigator.serviceWorker.addEventListener("message", (event) => {
       const asked = openRequest.safeParse(event.data)
-      if (asked.success) session.queueNotification(asked.data.buffer, asked.data.message)
+      if (!asked.success) return
+      const { buffer, message, receipt } = asked.data
+      if (receipt !== undefined) {
+        event.source?.postMessage(receipt)
+        if (receipt === received) return
+        received = receipt
+      }
+      session.queueNotification(buffer, message)
     })
+    navigator.serviceWorker.controller?.postMessage("snug-listening")
   }
 }

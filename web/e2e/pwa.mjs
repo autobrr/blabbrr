@@ -187,9 +187,36 @@ try {
     })
     await landed("the latest tap during startup waits for the room list")
 
-    await worker.push(JSON.stringify(note))
     const other = new URL("unrelated/", baseUrl)
     await context.route(other.href, (route) => route.fulfill({ contentType: "text/html", body: '<link rel="icon" href="data:,"><title>Other page</title>' }))
+    const peer = await context.newPage()
+    await peer.goto(other.href)
+    const starting = new URL("?starting", baseUrl)
+    await context.route(starting.href, async route => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace('type="module"', 'type="delayed"')
+      await route.fulfill({ response, body })
+    }, { times: 1 })
+    await page.goto(starting.href)
+    await page.evaluate(() => {
+      navigator.serviceWorker.addEventListener("message", () => { window.early = true }, { once: true })
+      navigator.serviceWorker.startMessages()
+    })
+    await worker.push(JSON.stringify(note))
+    async function startApp() {
+      await page.waitForFunction(() => window.early, undefined, { timeout: 5000 })
+      await peer.evaluate(() => {
+        navigator.serviceWorker.onmessage = () => { window.routed = true }
+        navigator.serviceWorker.controller.postMessage("snug-listening")
+      })
+      await page.evaluate(async () => { await import(document.querySelector('script[type="delayed"]').src) })
+    }
+    await Promise.all([worker.tap(), startApp()])
+    await landed("a tap reaches the app even when the window opens before its scripts have run")
+    check(!await peer.evaluate(() => window.routed), "a different window cannot collect that tap")
+    await peer.close()
+
+    await worker.push(JSON.stringify(note))
     await page.goto(other.href)
     check(await page.title() === "Other page", "the app window is closed")
     const launch = await worker.tap({ captureLaunch: true })
