@@ -92,6 +92,7 @@ impl Window {
     pub fn sign_out(&mut self) {
         let mut settings = self.settings.take();
         settings["remember"] = json!(false);
+        settings["notificationSession"] = Value::Null;
         *self = Self {
             settings,
             handle: self.handle.take(),
@@ -175,10 +176,10 @@ impl Window {
                 let server = self.form.get("server");
                 let username = self.chat.username.clone().unwrap_or_default();
                 let sends = std::mem::take(&mut self.interrupted_sends);
-                if username.is_empty()
-                    || !blabbrr_core::same_server(string(&self.settings["server"]), server)
-                    || self.settings["username"] != username
-                {
+                let same = !username.is_empty()
+                    && blabbrr_core::same_server(string(&self.settings["server"]), server)
+                    && self.settings["username"] == username;
+                if !same {
                     self.drafts.clear();
                     self.settings["folded"] = json!([]);
                     self.settings["active"] = Value::Null;
@@ -187,6 +188,9 @@ impl Window {
                 }
                 self.settings["server"] = json!(server);
                 self.settings["username"] = json!(username);
+                if !same || self.signing_in || !self.settings["notificationSession"].is_string() {
+                    self.reset_notification_session();
+                }
                 if self.signing_in {
                     self.settings["remember"] = json!(self.form.on("remember"));
                 }
@@ -235,17 +239,16 @@ pub fn notifications(handle: rune::AppHandle<Window>) {
     });
     rune_notify::on_click(move |click: rune_notify::Click| {
         let get = |key: &str| click.get(key).and_then(|v| v.parse::<u64>().ok());
-        if let (Some(session), Some(room), Some(id)) = (get("session"), get("room"), get("id")) {
+        if let (Some(session), Some(room), Some(id)) =
+            (click.get("session"), get("room"), get("id"))
+        {
             if let Some(token) = click.activation_token() {
                 handle.activate(token)
             } else {
                 handle.focus()
             }
-            handle.update(move |s, tx| {
-                if s.session == session && s.chat.channels.iter().any(|c| c.id == room) {
-                    s.jump(room, id, tx)
-                }
-            });
+            let session = session.to_owned();
+            handle.update(move |s, tx| s.open_notification(&session, room, id, tx));
         }
     });
 }

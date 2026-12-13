@@ -9,6 +9,7 @@ blabbrr-core = { path = "../core" }
 chrono = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d", features = ["woff2"] }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d", default-features = false, features = ["studio"] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d" }

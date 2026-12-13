@@ -428,6 +428,7 @@ dependencies = [
  "rune-kit-core",
  "rune-notify",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

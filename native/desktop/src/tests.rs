@@ -7928,7 +7928,8 @@ fn device_permission() {
         fn permission(&self, ask: bool, answer: alerts::Answer) {
             self.requests.send((ask, answer)).unwrap();
         }
-        fn post(&self, _: u64, _: bool, alert: Notification) {
+        fn post(&self, session: &str, _: bool, alert: Notification) {
+            assert_eq!(session, "saved login");
             self.posted.send(alert.message).unwrap();
         }
     }
@@ -7941,7 +7942,52 @@ fn device_permission() {
     };
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
-    wait_for(&mut rt, |s| s.chat.synced);
+    rt.state.settings["server"] = json!(rt.state.form.get("server"));
+    rt.state.settings["username"] = json!("fox");
+    rt.state.settings["remember"] = json!(true);
+    let restored = "saved login";
+    rt.state.settings["notificationSession"] = json!(restored);
+    rt.update(|s, tx| {
+        assert!(!s.chat.synced);
+        s.open_notification(restored, 3, 10, tx);
+        s.open_notification(restored, 3, 33, tx);
+    });
+    wait_for(&mut rt, |s| {
+        s.chat.synced && !s.chat.lines.is_empty() && !s.chat.loading
+    });
+    assert_eq!(rt.state.chat.flash, Some(33), "last tap before startup");
+    let visible = |rt: &Runtime<Window>, target: &str| {
+        let els = rt.elements();
+        let rect = |key| {
+            els.iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [_, y, _, h] = rect(target);
+        let [_, top, _, height] = rect("timeline");
+        assert!(
+            y >= top && y + h <= top + height,
+            "{target} at {y} in {top} + {height}"
+        );
+    };
+    visible(&rt, "line-33");
+    click(&mut rt, "room-4");
+    replace_input(&mut rt, "composer", "keep this");
+    click(&mut rt, "settings");
+    rt.update(|s, tx| {
+        s.open_notification("expired login", 3, 42, tx);
+        s.open_notification(restored, 999, 42, tx);
+    });
+    assert_eq!(rt.state.screen, Screen::Settings);
+    assert_eq!(rt.state.chat.active, Some(4));
+    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
+    wait_until(&mut rt, |rt| rt.find("line-42").is_some());
+    assert_eq!(rt.state.screen, Screen::None);
+    assert_eq!(rt.state.chat.active, Some(3));
+    assert_eq!(rt.state.chat.flash, Some(42));
+    visible(&rt, "line-42");
+    assert_eq!(rt.state.drafts[&4].0.text, "keep this");
     rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
     click(&mut rt, "settings");
     let initial = next(false);
@@ -8172,8 +8218,10 @@ fn device_permission() {
     );
     rt.state.sign_out();
     let stale = next(false);
+    assert!(rt.state.settings["notificationSession"].is_null());
     rt.state.sign_out();
     let current = next(false);
+    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
     stale(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
@@ -8184,6 +8232,11 @@ fn device_permission() {
     current(Permission::Denied);
     rt.frame(0.016);
     assert_eq!(rt.state.device_state(), DeviceState::Blocked);
+    wait_for(&mut rt, |s| {
+        s.chat.synced && !s.chat.lines.is_empty() && !s.chat.loading
+    });
+    assert_ne!(rt.state.settings["notificationSession"], restored);
+    assert!(rt.state.chat.flash.is_none(), "tap crossed sign-out");
 }
 
 fn visit_room(rt: &mut Runtime<Window>, id: u64) {
