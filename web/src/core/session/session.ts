@@ -396,15 +396,18 @@ export function createSession(options: SessionOptions): Session {
   const hasDivider = (timeline: Timeline, id: MessageId) =>
     timeline.divider === id && rowBlocks(timeline, state.preferences.statusMessages).some(block => block.divider === id)
 
+  const seekingUnread = (timeline: Timeline) =>
+    timeline.target?.unread === true && timeline.target.row === timeline.divider && timeline.edge.kind === "detached" &&
+    timeline.edge.behind && !hasDivider(timeline, timeline.target.row)
+
   const dispatch = (buffer: BufferId, event: TimelineEvent) => {
     const current = state.timelines.get(buffer)
     if (current === undefined) {
       return
     }
+    if (event.type === "follow" && event.following && !current.following && seekingUnread(current)) return
     const next = reduce(current, event)
-    const seek = next !== current && event.type === "page" && event.fetch.slot !== "older" &&
-      next.target?.unread === true && next.target.row === next.divider && next.edge.kind === "detached" &&
-      next.edge.behind && !hasDivider(next, next.target.row)
+    const seek = next !== current && event.type === "page" && event.fetch.slot !== "older" && seekingUnread(next)
     if (next !== current) {
       const timelines = new Map(state.timelines)
       timelines.set(buffer, next)
@@ -478,8 +481,9 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
+    if (!attending || state.active !== buffer || notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
-    return attending && state.active === buffer && timeline !== undefined && timeline.following && timeline.edge.kind === "attached" ? timeline : undefined
+    return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
 
   const considerRead = (buffer: BufferId) => {

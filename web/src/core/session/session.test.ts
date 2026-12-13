@@ -157,6 +157,23 @@ function shown(built: Rig, target = 1): number[] {
 }
 
 describe("notification taps", () => {
+  it("keeps the active room unread when focus returns before the notification handler", async () => {
+    const built = await started([])
+    const { session } = built
+    session.attend(false)
+    built.emit({ type: "message", message: message(5) })
+    built.emit({ type: "message", message: message(6) })
+    session.queueNotification(1, 5)
+    session.attend(true)
+    expect(session.followNotification()).toBe(true)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    expect(session.getState().buffers[0]).toMatchObject({ readUpTo: 0, unread: 2 })
+    session.follow(1, true)
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 6 }])
+  })
+
   it("leaves later messages unread when the tapped conversation is preloaded", async () => {
     const built = await started([message(5, { buffer: 2 }), message(6, { buffer: 2 })], {
       buffers: [buffer(1), buffer(2, { readUpTo: 4, newest: 6, unread: 2 })],
@@ -678,13 +695,15 @@ describe("session", () => {
   })
 
   it("fetches the unread side of a detached window even far from its newest line", async () => {
+    const newer = Promise.withResolvers<undefined>()
     const log = Array.from({ length: 300 }, (_, i) => message(i + 1, i >= 100 && i < 150 ? { kind: "join" } : {}))
     const requests: unknown[] = []
     const built = rig(log, {
-      page: (_, cursor) => {
+      page: async (_, cursor) => {
         requests.push(cursor)
+        if ("after" in cursor) await newer.promise
         const start = "around" in cursor ? cursor.around - 50 : "after" in cursor ? cursor.after : 200
-        return Promise.resolve({ head: 300, hasOlder: start > 0, hasNewer: start < 200, messages: log.slice(start, start + 100) })
+        return { head: 300, hasOlder: start > 0, hasNewer: start < 200, messages: log.slice(start, start + 100) }
       },
     })
     built.session.start()
@@ -701,6 +720,11 @@ describe("session", () => {
     await built.flush()
     expect(shown(built).at(-1)).toBe(100)
     built.session.jump(1, 100, true)
+    await built.flush()
+    expect(shown(built).at(-1)).toBe(150)
+    built.session.follow(1, true)
+    built.emit({ type: "reset", head: 300 })
+    newer.resolve(undefined)
     await built.flush()
     expect(shown(built)).toContain(151)
     expect(requests).toHaveLength(4)
