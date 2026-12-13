@@ -6037,6 +6037,16 @@ fn history_retries() {
     compare(&mut rt, "ready");
 }
 
+#[track_caller]
+fn check_warning_anchor(rt: &Runtime<Window>, web: &Value) {
+    let reading = web["reading"].as_f64().unwrap() as f32;
+    let y = line_offset(rt, 36);
+    assert!(
+        (y - reading).abs() <= 1.,
+        "Line 36 at {y}, expected {reading}"
+    );
+}
+
 fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
     let views = items(&web[name]);
     assert_eq!(views.len(), 2);
@@ -6093,6 +6103,9 @@ fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
         if matches!(name, "waiting" | "offline") {
             assert_eq!(find("connection-status").role, "status");
             assert_eq!(find("banner-text").text, find("connection-status").label);
+        }
+        if name == "offline" {
+            check_warning_anchor(rt, web);
         }
     }
 }
@@ -6155,9 +6168,14 @@ fn connection_warning() {
     assert!(rt.set_network_status(rune::NetworkStatus::UNKNOWN));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
+    rt.update(|_, tx| tx.scroll_key_to("msg-36", -2.));
+    rt.frame(0.016);
+    check_warning_anchor(&rt, &web);
     assert!(rt.find("connection-status").is_none());
     advance_fixture();
     wait_until(&mut rt, |rt| rt.find("connection-status").is_some());
+    rt.frame(0.016);
+    check_warning_anchor(&rt, &web);
     compare_stage(&mut rt, &web, "offline");
     assert!(rt.find("timeline").is_some() && rt.find("compose-area").is_some());
     assert_eq!(rt.state.chat.lines.len(), 84);
@@ -6166,6 +6184,8 @@ fn connection_warning() {
     wait_until(&mut rt, |rt| {
         rt.state.chat.link == Link::Live && rt.find("connection-status").is_none()
     });
+    rt.frame(0.016);
+    check_warning_anchor(&rt, &web);
     assert_eq!(rt.state.draft.text, "still writing");
     rt.set_live_visible(false);
     rt.set_live_visible(true);

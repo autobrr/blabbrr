@@ -65,7 +65,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const bufferId = buffer.id
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const anchor = useRef<Anchor | null>(timeline.following ? null : scrollMemory.anchor(bufferId))
+  const anchor = useRef<Anchor | null>(null)
   const speed = useRef<Speed>(stillSpeed)
   const heldJustBefore = useRef(false)
   const shownDetached = useRef(timeline.edge.kind === "detached")
@@ -155,6 +155,18 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     report()
   }, [capture, report])
 
+  const recall = useEffectEvent(() => {
+    if (!timeline.following) anchor.current ??= scrollMemory.anchor(bufferId)
+  })
+
+  useLayoutEffect(() => {
+    recall()
+    return () => {
+      const held = anchor.current
+      scrollMemory.remember(bufferId, held === null ? null : { ...held, scrollTop: 0 })
+    }
+  }, [bufferId])
+
   useLayoutEffect(() => {
     const box = scroller.current
     const inner = content.current
@@ -206,14 +218,6 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     observer.observe(inner)
     return () => observer.disconnect()
   }, [])
-
-  useEffect(
-    () => () => {
-      const held = anchor.current
-      scrollMemory.remember(bufferId, held === null ? null : { ...held, scrollTop: 0 })
-    },
-    [bufferId],
-  )
 
   useEffect(() => {
     if (flash !== null) return scheduleFlashEnd(() => setLanding(null))

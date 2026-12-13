@@ -353,6 +353,10 @@ function controlledStream(steps) {
       stream = res
       res.writeHead(200, { "Content-Type": "text/event-stream" })
       res.flushHeaders()
+      const heartbeat = setInterval(() => {
+        if (stream === res && steps[frame]) emit("ping", { at: Date.now() })
+      }, 15_000)
+      res.once("close", () => clearInterval(heartbeat))
       send()
     } else if (path === "/advance") {
       advance()
@@ -3008,12 +3012,13 @@ async function advance(url) {
   assert.equal((await fetch(url + "/advance", { method: "POST" })).status, 204)
 }
 
-async function captureStage(page) {
+async function captureStage(page, checkPosition) {
   const views = []
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     await page.locator(width === 1280 ? ".app[data-wide]" : ".panes").waitFor()
     await page.evaluate(() => document.fonts.ready)
+    await checkPosition?.()
     views.push(await page.locator(".stage").evaluate((root) => {
       const boxes = {}
       const labels = {}
@@ -3171,17 +3176,29 @@ async function dropped(url) {
   try {
     const field = page.locator(".composer textarea")
     await field.fill("still writing")
+    const row = page.locator('.row[data-row="m36"]')
+    const offset = () => row.evaluate((node) => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+    await row.evaluate((node) => {
+      const box = node.closest(".scroller")
+      box.scrollTop += node.getBoundingClientRect().top - box.getBoundingClientRect().top + 2
+    })
+    const reading = await offset()
+    assert.ok(Math.abs(reading + 2) <= 1)
     const banner = page.locator(".banner[role=status]")
     assert.equal(await banner.count(), 0)
     await advance(url)
     await banner.waitFor()
-    const offline = await captureStage(page)
+    assert.ok(Math.abs(await offset() - reading) <= 1, "The connection warning keeps the first visible message in place")
+    const offline = await captureStage(page, async () => {
+      assert.ok(Math.abs(await offset() - reading) <= 1, "Resizing the offline chat keeps its position")
+    })
     assert(await page.locator(".row .body").count())
     assert.equal(await field.inputValue(), "still writing")
     await advance(url)
     await banner.waitFor({ state: "detached" })
     assert.equal(await field.inputValue(), "still writing")
-    return { offline }
+    assert.ok(Math.abs(await offset() - reading) <= 1, "Reconnecting keeps the first visible message in place")
+    return { offline, reading }
   } finally {
     await browser.close()
   }
@@ -3354,6 +3371,8 @@ try {
   }
   await run("message_highlights", messageHighlights, [north], marked.slice(-8))
   delayed = undefined
+  await run("connection_warning", dropped, [snapshot, null, snapshot])
+  await run("moving_panels", movingPanels, [channel], wrapped)
   const dm = { ...north.buffers[0], name: "CopperComet" }
   await run("sidebar::direct_names", directNames, [{ ...north, buffers: [dm] }, { ...dm, name: "Spruce" }],
     messages.map(line => line.id === head ? { ...line, text: "hey [coppercomet], hello Spruce" } : line))
@@ -3421,12 +3440,10 @@ try {
   await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
-  await run("moving_panels", movingPanels, [channel], wrapped)
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)
   relay = undefined
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
-  await run("connection_warning", dropped, [snapshot, null, snapshot])
   await run("confirmed_send", confirmedSend, lostAcknowledgement)
   await run("preview_exceptions", previewChoices, [choices])
   checkResets()

@@ -562,7 +562,6 @@ fn timeline(s: &Window, compact: bool) -> El {
         .scroll(ScrollSpec {
             stick_bottom: !s.away,
         })
-        .scroll_anchor()
         .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), Window::set_away)
         .child(history::content(s, compact));
     let Some(handle) = s.handle.clone().filter(|_| s.away) else {
@@ -629,6 +628,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .as_ref()
                 .is_some_and(|panel| !panel.options.is_empty());
             let mut chat = col()
+                .key("transcript")
                 .grow(1.)
                 .min_h(0.)
                 .w_full()
