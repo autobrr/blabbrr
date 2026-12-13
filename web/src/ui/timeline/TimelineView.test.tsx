@@ -45,11 +45,9 @@ it("expires a jump into a cached conversation when React replays mount effects",
   }
 })
 
-it.each([
-  [limits.tail, 0, limits.page],
-  [limits.page + 1, 0, limits.page + 1],
-  [limits.page, limits.page, limits.page],
-] as const)("opens a complete page on touch from %i messages and %i grouped joins", (size, joins, firstPage) => {
+const message = (id: number): Message => ({ id, ts: id * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false })
+
+function renderPhone(room: Buffer) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   let resize: (() => void) | undefined
   vi.stubGlobal("ResizeObserver", class {
@@ -64,14 +62,6 @@ it.each([
   })
   const host = document.createElement("div")
   const root = createRoot(host)
-  const message = (id: number): Message => ({ id, ts: id * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false })
-  const tail = Array.from({ length: size + joins }, (_, i): Message =>
-    i < size ? message(i + 2) : { ...message(i + 2), kind: "join", text: "" })
-  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
-  const reading: Timeline = {
-    ...createTimeline(null, null), status: "ready", following: false, edge: { kind: "detached", floor: 1, tail, behind: true },
-    chunks: [{ key: "first", messages: [message(1)] }],
-  }
   const rendered: string[][] = []
   const reports: number[] = []
   const report = () => { reports.push(host.querySelectorAll("article.row").length) }
@@ -81,14 +71,66 @@ it.each([
     rendered.push(Array.from(host.querySelectorAll("article.row"), row => row.getAttribute("data-row") ?? ""))
     resize?.()
   }
-  const show = (timeline: Timeline) => act(() => root.render(
-    <Profiler id="history" onRender={sample}>
-      <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
-    </Profiler>,
-  ))
+  const show = (timeline: Timeline) => {
+    act(() => root.render(
+      <Profiler id="history" onRender={sample}>
+        <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+      </Profiler>,
+    ))
+    expect(resize).toBeDefined()
+  }
+  const cleanup = () => {
+    act(() => root.unmount())
+    session.follow.mockReset()
+    session.near.mockReset()
+    vi.unstubAllGlobals()
+  }
+  return { host, rendered, reports, show, cleanup }
+}
+
+it.each(["older", "newer"] as const)("shows the nearest %s chunk first while keeping the reader's row", (edge) => {
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 5, newest: 5, unread: 0, mentions: 0 }
+  const chunks = [1, 2, 3, 4, 5].map((id) => ({ key: "m" + String(id), messages: [message(id)] }))
+  const reading: Timeline = { ...createTimeline(null, null), status: "ready", following: false, chunks: chunks.slice(2, 3) }
+  const { host, rendered, reports, show, cleanup } = renderPhone(room)
   try {
     show(reading)
-    expect(resize).toBeDefined()
+    const before = host.querySelector("article.row")
+    rendered.length = 0
+    reports.length = 0
+    const expanded = { ...reading, chunks: edge === "older" ? chunks.slice(0, 3) : chunks.slice(2) }
+    show(expanded)
+    expect(rendered[0]).toEqual(edge === "older" ? ["m2", "m3"] : ["m3", "m4"])
+    expect(rendered.at(-1)).toEqual(edge === "older" ? ["m1", "m2", "m3"] : ["m3", "m4", "m5"])
+    expect(host.querySelector("[data-row=m3]")).toBe(before)
+    expect(new Set(reports)).toEqual(new Set([2, 3]))
+
+    show(reading)
+    rendered.length = 0
+    const row = edge === "older" ? 1 : 5
+    show({ ...expanded, target: { row } })
+    expect(rendered[0]).toContain("m" + String(row))
+    expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m" + String(row))
+  } finally {
+    cleanup()
+  }
+})
+
+it.each([
+  [limits.tail, 0, limits.chunk],
+  [limits.page + 1, 0, limits.chunk + 1],
+  [limits.page, limits.page, limits.chunk],
+] as const)("opens a full chunk of visible rows on touch from %i messages and %i grouped joins", (size, joins, firstPage) => {
+  const tail = Array.from({ length: size + joins }, (_, i): Message =>
+    i < size ? message(i + 2) : { ...message(i + 2), kind: "join", text: "" })
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
+  const reading: Timeline = {
+    ...createTimeline(null, null), status: "ready", following: false, edge: { kind: "detached", floor: 1, tail, behind: true },
+    chunks: [{ key: "first", messages: [message(1)] }],
+  }
+  const { host, rendered, reports, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
     rendered.length = 0
     reports.length = 0
     const live = reduce(reading, { type: "latest" })
@@ -108,10 +150,7 @@ it.each([
     show(reduce(loading, { type: "pageFailed", fetch: { slot: "window", load: loading.load, cursor: { latest: true } } }))
     expect(host.querySelector("article.row")).toBe(first)
   } finally {
-    act(() => root.unmount())
-    session.follow.mockReset()
-    session.near.mockReset()
-    vi.unstubAllGlobals()
+    cleanup()
   }
 })
 

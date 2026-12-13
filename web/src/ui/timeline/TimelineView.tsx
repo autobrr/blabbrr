@@ -27,15 +27,22 @@ type Props = {
 
 const { followSlackPx, targetOffsetRatio } = layout
 
-function newestPage(blocks: RowBlock[], mode: StatusMode) {
+function newestRows(blocks: RowBlock[], mode: StatusMode) {
   let count = 0
   const first = blocks.findLastIndex(({ chunk, before, divider }) => {
     for (const row of buildRows(chunk.messages, before, divider, mode)) {
       if ("message" in row) count++
     }
-    return count >= limits.page
+    return count >= limits.chunk
   })
   return first > 0 ? blocks.slice(first) : blocks
+}
+
+function nearestRows(blocks: RowBlock[], start?: string, end?: string) {
+  const first = blocks.findIndex(block => block.chunk.key === start)
+  if (first > 1) return blocks.slice(first - 1)
+  const last = blocks.findLastIndex(block => block.chunk.key === end)
+  return last >= 0 && last < blocks.length - 2 ? blocks.slice(0, last + 2) : blocks
 }
 
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
@@ -75,10 +82,23 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const [seenDivider, setSeenDivider] = useState<MessageId | null>(null)
   const [now] = useState(() => Date.now())
   const statusMode = useSessionState((state) => state.preferences.statusMessages)
-  const readyLoad = useDeferredValue(timeline.load)
-  const openingLatest = noHover && timeline.load !== readyLoad && timeline.status === "ready" &&
-    timeline.edge.kind === "attached" && timeline.target?.row === "latest" && timeline.following
-  const shape = useMemo(() => ({ timeline, statusMode, openingLatest }), [timeline, statusMode, openingLatest])
+  const blocks = rowBlocks(timeline, statusMode)
+  const { chunks, load, target } = timeline
+  const start = chunks[0]?.key
+  const end = chunks.at(-1)?.key
+  const page = useMemo(() => noHover ? { start, end, load, target } : null, [noHover, start, end, load, target])
+  const ready = useDeferredValue(page)
+  let shown = blocks
+  if (page && ready && ready !== page && timeline.status === "ready") {
+    if (ready.load !== load && timeline.edge.kind === "attached" && target?.row === "latest" && timeline.following) {
+      shown = newestRows(blocks, statusMode)
+    } else if (ready.load === load && target === ready.target && !timeline.following) {
+      shown = nearestRows(blocks, ready.start, ready.end)
+    }
+  }
+  const partial = shown !== blocks
+  const openingLatest = partial && timeline.following
+  const shape = useMemo(() => ({ timeline, statusMode, partial }), [timeline, statusMode, partial])
 
   const capture = useCallback(() => {
     const box = scroller.current
@@ -247,8 +267,6 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
-  const blocks = rowBlocks(timeline, statusMode)
-  const shown = openingLatest ? newestPage(blocks, statusMode) : blocks
   const { before, after, settling } = historyPanel(timeline, name)
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
