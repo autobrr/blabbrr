@@ -468,12 +468,28 @@ now = await settle()
 check(now.shown === "chat" && aligned(now), "a cancelled gesture returns to the chat", JSON.stringify(now))
 
 await page.mouse.move(200, 390)
-await page.mouse.wheel(330, 0)
+await page.evaluate(() => {
+  window.wheelTimes = []
+  document.querySelector(".pane-track").addEventListener("wheel", (event) => window.wheelTimes.push(event.timeStamp), { passive: true })
+})
+const wheelStart = Date.now() / 1000 - 1
+const wheel = (deltaX, ms) => cdp.send("Input.dispatchMouseEvent", {
+  type: "mouseWheel", x: 200, y: 390, deltaX, deltaY: 0, timestamp: wheelStart + ms / 1000,
+})
+await wheel(330, 0)
 await shownAs("end")
-await page.mouse.wheel(-330, 0)
-await page.mouse.wheel(-330, 0)
+await wheel(-330, 300)
+await wheel(-330, 310)
 now = await settle()
 check(now.shown === "chat" && aligned(now), "one trackpad gesture and its momentum stop at chat", JSON.stringify(now))
+await wheel(-330, 510)
+now = await settle()
+check(now.shown === "start" && aligned(now), "a separate trackpad gesture opens channels", JSON.stringify(now))
+const wheelTimes = await page.evaluate(() => window.wheelTimes.map((at) => Math.round(at - window.wheelTimes[0])))
+check(wheelTimes.length === 4 && [0, 300, 310, 510].every((at, i) => Math.abs(at - wheelTimes[i]) <= 1),
+  "the browser received the intended trackpad intervals", JSON.stringify(wheelTimes))
+await page.keyboard.press("Escape")
+await settle()
 
 const layout = () =>
   page.evaluate(() => {
