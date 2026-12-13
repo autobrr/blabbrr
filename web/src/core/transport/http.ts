@@ -22,7 +22,9 @@ import {
   setupState,
   sojuImport,
   sojuNetworks,
+  uploaded,
   type Account,
+  type Attachment,
   type Buffer,
   type BufferId,
   type MemberList,
@@ -48,10 +50,12 @@ import {
   type SendResult,
   type SetupState,
   type SojuNetwork,
+  type Uploaded,
 } from "@/protocol"
 
 const defaultTimeoutMs = 15_000
 const sendTimeoutMs = 25_000
+const uploadTimeoutMs = 600_000
 
 export type ApiFailure = "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
 
@@ -146,6 +150,7 @@ export type Api = {
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
+  readonly upload: (file: Attachment) => Promise<Uploaded>
 }
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
@@ -158,11 +163,11 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { session?: "save" | "clear"; body?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
-export type ApiOptions = { readonly root?: string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
+export type ApiOptions = { readonly root?: string; readonly site?: () => string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
 
 function browserExchange({ root = "", fetch: request = (input, init) => fetch(input, init) }: ApiOptions): Exchange {
   return async (method, path, options, timeoutMs) => {
@@ -174,8 +179,13 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
         method,
         signal,
         credentials: "same-origin",
-        headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        ...(options.file === undefined ? {
+          headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
+          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        } : {
+          headers: { ...requestedWith, "Content-Type": "application/octet-stream" },
+          body: options.file as BodyInit,
+        }),
       })
     } catch (cause) {
       if (options.signal?.aborted) {
@@ -283,5 +293,9 @@ export function createApi(options: ApiOptions = {}): Api {
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
+    upload: async ({ name, file }) => {
+      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, timeoutMs: uploadTimeoutMs })
+      return { ...saved, url: /^https?:\/\//i.test(saved.url) ? saved.url : `${options.site?.() ?? ""}${saved.url}` }
+    },
   }
 }

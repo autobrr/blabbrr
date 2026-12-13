@@ -1857,6 +1857,12 @@
     outline-offset: 0;
   }
 
+  .composer-row > .attach {
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    border-radius: var(--radius-xl);
+  }
+
   .send {
     display: grid;
     place-items: center;

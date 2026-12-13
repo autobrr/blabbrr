@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot } from "@/protocol"
+import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
 import { ApiError, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
@@ -13,6 +13,8 @@ function message(id: number, extra: Partial<Message> = {}): Message {
 function buffer(id: number, extra: Partial<Buffer> = {}): Buffer {
   return { id, network: 1, name: `#room${id}`, kind: "channel", muted: false, closed: false, readUpTo: 0, newest: 0, unread: 0, mentions: 0, ...extra }
 }
+
+const uploadLimit = 2 << 20
 
 const network: NetworkStatus = { id: 1, name: "Simnet", phase: "ready", nick: "silt", muted: false, revision: 5 }
 
@@ -29,6 +31,7 @@ type Rig = {
   choices: Array<{ buffer: number; choice: PreviewChoice } & Deferred<unknown>>
   orders: Array<{ order: readonly number[] } & Deferred<number[]>>
   settings: Array<{ change: PreferencesChange } & Deferred<Preferences>>
+  uploads: Array<{ file: Attachment } & Deferred<Uploaded>>
   timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
   probes: { count: number }
   log: Message[]
@@ -45,6 +48,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
   const choices: Rig["choices"] = []
   const orders: Rig["orders"] = []
   const settings: Rig["settings"] = []
+  const uploads: Rig["uploads"] = []
   const timers: Rig["timers"] = []
   const probes = { count: 0 }
   const page = (cursorBuffer: number): Page => ({
@@ -54,12 +58,12 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     head: log.at(-1)?.id ?? 0,
   })
   const api: SessionOptions["api"] = {
-    me: () => Promise.resolve({ username: "silt" }),
+    me: () => Promise.resolve({ username: "silt", uploadLimit }),
     setupState: () => Promise.resolve({ setupRequired: false }),
-    setUp: (credentials) => Promise.resolve({ username: credentials.username }),
-    signIn: (signIn) => Promise.resolve({ username: signIn.username }),
+    setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
+    signIn: (signIn) => Promise.resolve({ username: signIn.username, uploadLimit }),
     signOut: () => Promise.resolve(undefined),
-    changePassword: () => Promise.resolve({ username: "silt" }),
+    changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
@@ -81,6 +85,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     importSoju: (_login, names) => Promise.resolve(names.map((name, index) => ({ ...network, id: 100 + index, name, phase: "connecting" as const }))),
     saveMentionWords: (words) => Promise.resolve([...words]),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
+    upload: (file) => new Promise<Uploaded>((resolve, reject) => uploads.push({ file, resolve, reject })),
     ...accounts,
   }
   let tags = 0
@@ -123,6 +128,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     choices,
     orders,
     settings,
+    uploads,
     timers,
     probes,
     log,
@@ -1329,7 +1335,7 @@ describe("signing in", () => {
   })
 
   it("asks to sign in once the account exists, and opens with the name the server knows", async () => {
-    const built = rig([], { me: signedOut, signIn: () => Promise.resolve({ username: "Silt" }) })
+    const built = rig([], { me: signedOut, signIn: () => Promise.resolve({ username: "Silt", uploadLimit }) })
     built.session.start()
     await built.flush()
     expect(built.session.getState().auth).toBe("locked")
@@ -1359,7 +1365,7 @@ describe("signing in", () => {
 
   it("goes back to the sign-in form when the stream returns after the sign-in ended elsewhere", async () => {
     let signedIn = true
-    const built = rig([], { me: () => (signedIn ? Promise.resolve({ username: "silt" }) : signedOut()) })
+    const built = rig([], { me: () => (signedIn ? Promise.resolve({ username: "silt", uploadLimit }) : signedOut()) })
     built.session.start()
     await built.flush()
     built.link("live")
@@ -1475,7 +1481,7 @@ describe("signing in", () => {
     const late = Promise.withResolvers<never>()
     let checking = false
     const built = rig([message(8, { buffer: 2 })], {
-      me: () => checking ? late.promise : Promise.resolve({ username: "silt" }),
+      me: () => checking ? late.promise : Promise.resolve({ username: "silt", uploadLimit }),
       markRead: () => late.promise,
       moderate: () => late.promise,
     })
@@ -1643,5 +1649,148 @@ describe("signing in", () => {
       await built.flush()
       expect(order(built)).toEqual([1, 3, 2])
     })
+  })
+})
+
+describe("uploads", () => {
+  const file = (name: string, size = 3): Attachment => ({ name, size, file: name })
+  const link = (name: string): Uploaded => ({ url: `https://chat.example/uploads/k3wq9d2mzp7abc5x/${name}`, name, size: 3 })
+  const progress = (built: Rig, room = 1) => built.session.getState().uploads.get(room)
+
+  it("sends files one at a time and hands back each link as it is ready", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("a.png"), file("b.txt")], (url) => links.push(url))
+    await built.flush()
+    expect(built.uploads.map((upload) => upload.file.name)).toEqual(["a.png"])
+    expect(progress(built)).toEqual({ name: "a.png", index: 1, total: 2 })
+    built.uploads[0]?.resolve(link("a.png"))
+    await built.flush()
+    expect(links).toEqual([link("a.png").url])
+    expect(progress(built)).toEqual({ name: "b.txt", index: 2, total: 2 })
+    built.uploads[1]?.resolve(link("b.txt"))
+    await done
+    expect(links).toEqual([link("a.png").url, link("b.txt").url])
+    expect(built.session.getState().uploads.size).toBe(0)
+    expect(built.session.getState().notice).toBeNull()
+  })
+
+  it("lines up files added while others are on their way, and keeps rooms apart", async () => {
+    const built = await started([])
+    const links: string[] = []
+    void built.session.attach(1, [file("a.png")], (url) => links.push(`1 ${url}`))
+    void built.session.attach(1, [file("b.png")], (url) => links.push(`1 ${url}`))
+    void built.session.attach(2, [file("c.png")], (url) => links.push(`2 ${url}`))
+    await built.flush()
+    expect(built.uploads.map((upload) => upload.file.name)).toEqual(["a.png", "c.png"])
+    expect(progress(built)).toEqual({ name: "a.png", index: 1, total: 2 })
+    expect(progress(built, 2)).toEqual({ name: "c.png", index: 1, total: 1 })
+    built.uploads[1]?.resolve(link("c.png"))
+    built.uploads[0]?.resolve(link("a.png"))
+    await built.flush()
+    expect(progress(built, 2)).toBeUndefined()
+    expect(progress(built)).toEqual({ name: "b.png", index: 2, total: 2 })
+    built.uploads[2]?.resolve(link("b.png"))
+    await built.flush()
+    expect(links).toEqual([`2 ${link("c.png").url}`, `1 ${link("a.png").url}`, `1 ${link("b.png").url}`])
+    expect(built.session.getState().uploads.size).toBe(0)
+
+    void built.session.attach(1, [file("d.png")], () => undefined)
+    await built.flush()
+    expect(progress(built)).toEqual({ name: "d.png", index: 1, total: 1 })
+  })
+
+  it("holds back a file past the limit of the server and carries on with the next", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("film.mkv", uploadLimit + 1), file("fits.bin", uploadLimit)], (url) => links.push(url))
+    await built.flush()
+    expect(built.session.getState().notice).toBe("film.mkv is larger than the 2 MB this server takes.")
+    expect(built.uploads.map((upload) => upload.file.name)).toEqual(["fits.bin"])
+    expect(progress(built)).toEqual({ name: "fits.bin", index: 2, total: 2 })
+    built.uploads[0]?.resolve(link("fits.bin"))
+    await done
+    expect(links).toEqual([link("fits.bin").url])
+  })
+
+  it.each([
+    [new ApiError("rejected", "the file is empty", 400), "a.png was not uploaded: the file is empty."],
+    [new ApiError("rejected", "The server answered 413.", 413), "a.png was not uploaded: it is larger than the proxy in front of this server lets through."],
+    [new ApiError("rejected", "the file is larger than the 2 MB this server takes", 413), "a.png was not uploaded: the file is larger than the 2 MB this server takes."],
+    [new ApiError("offline", "The server cannot be reached."), "a.png was not uploaded: The server cannot be reached."],
+    [new Error("boom"), "a.png was not uploaded."],
+  ])("says why a file did not arrive and sends the rest: %s", async (failure, notice) => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("a.png"), file("b.png")], (url) => links.push(url))
+    await built.flush()
+    built.uploads[0]?.reject(failure)
+    await built.flush()
+    expect(built.session.getState().notice).toBe(notice)
+    expect(built.session.getState().auth).toBe("open")
+    built.uploads[1]?.resolve(link("b.png"))
+    await done
+    expect(links).toEqual([link("b.png").url])
+    expect(built.session.getState().uploads.size).toBe(0)
+  })
+
+  it("says so instead of sending when the server takes no uploads", async () => {
+    const built = rig([], { me: () => Promise.resolve({ username: "silt", uploadLimit: 0 }) })
+    built.session.start()
+    await built.flush()
+    await built.session.attach(1, [file("a.png")], () => { throw new Error("no link was expected") })
+    expect(built.uploads).toEqual([])
+    expect(built.session.getState()).toMatchObject({ uploadLimit: 0, notice: "Uploads are turned off on this server." })
+    expect(built.session.getState().uploads.size).toBe(0)
+  })
+
+  it("stops at an expired sign-in and asks for a new one", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("a.png"), file("b.png")], (url) => links.push(url))
+    await built.flush()
+    built.uploads[0]?.reject(new ApiError("unauthorized", "expired", 401))
+    await done
+    expect(built.uploads).toHaveLength(1)
+    expect(links).toEqual([])
+    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload a.png." })
+    expect(built.session.getState().uploads.size).toBe(0)
+  })
+
+  it("drops a link that arrives after signing out, and starts the next account clean", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("a.png"), file("b.png")], (url) => links.push(url))
+    await built.flush()
+    await built.session.signOut()
+    expect(built.session.getState()).toMatchObject({ uploadLimit: 0, auth: "locked" })
+    expect(built.session.getState().uploads.size).toBe(0)
+    built.uploads[0]?.resolve(link("a.png"))
+    await done
+    expect(links).toEqual([])
+    expect(built.uploads).toHaveLength(1)
+    expect(built.session.getState().notice).toBeNull()
+    expect(built.session.getState().uploads.size).toBe(0)
+
+    await built.session.signIn({ username: "mira", password: "hunter22", rememberMe: false })
+    expect(built.session.getState().uploadLimit).toBe(uploadLimit)
+    const next = built.session.attach(1, [file("c.png")], (url) => links.push(url))
+    await built.flush()
+    expect(progress(built)).toEqual({ name: "c.png", index: 1, total: 1 })
+    built.uploads[1]?.resolve(link("c.png"))
+    await next
+    expect(links).toEqual([link("c.png").url])
+  })
+
+  it("ignores an empty pick and a pick made before signing in", async () => {
+    const built = await started([])
+    await built.session.attach(1, [], () => undefined)
+    expect(built.session.getState().uploads.size).toBe(0)
+    const fresh = rig([], { me: () => Promise.reject(new ApiError("unauthorized", "sign in first", 401)) })
+    fresh.session.start()
+    await fresh.flush()
+    await fresh.session.attach(1, [file("a.png")], () => undefined)
+    expect(fresh.uploads).toEqual([])
+    expect(fresh.session.getState().notice).toBeNull()
   })
 })

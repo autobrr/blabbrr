@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
+import { statSync } from "node:fs"
 import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 
@@ -2506,8 +2507,42 @@ let roster
 let may = []
 let stageStream
 let failure
+let uploadLimit = 0
+let uploads = []
+let heldUpload
+
+async function takeUpload(req, res) {
+  const name = new URL(req.url, "http://fixture").searchParams.get("name")
+  let size = 0
+  for await (const chunk of req) size += chunk.length
+  uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
+  if (name === "notices.mjs") await new Promise(resolve => { heldUpload = resolve })
+  res.setHeader("Content-Type", "application/json")
+  if (name === "calendar.json") {
+    res.writeHead(500)
+    return res.end('{"error":"internal error"}')
+  }
+  const saved = name.replaceAll(" ", "-")
+  res.writeHead(201)
+  res.end(JSON.stringify({ url: "uploads/k3wq9d2mzp7abc5x/" + encodeURIComponent(saved), name: saved, size }))
+}
+
+function uploadStream(start) {
+  const stream = controlledStream([start])
+  return (path, res) => {
+    if (path !== "/advance") return stream(path, res)
+    assert.ok(heldUpload, "no upload is waiting")
+    heldUpload()
+    heldUpload = undefined
+    res.writeHead(204)
+    res.end()
+    return true
+  }
+}
+
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0].replace(/^\/other(?=\/api\/)/, "")
+  if (path === "/api/uploads" && req.method === "POST") return void takeUpload(req, res)
   if (path === "/empty/api/auth/me") {
     res.writeHead(401)
     return res.end('{"error":"Sign in again."}')
@@ -2526,7 +2561,7 @@ const server = createServer((req, res) => {
   res.setHeader("Content-Type", "application/json")
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
-    case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
+    case "/api/auth/me": return res.end(JSON.stringify({ username: "fox", uploadLimit }))
     case "/api/preferences":
     case "/api/buffers/3/previews":
     case "/api/buffers/4/previews": return saveSetting(req, res, path)
@@ -3036,6 +3071,94 @@ async function retries(url) {
   }
 }
 
+async function composerUploads(url) {
+  uploads = []
+  const { browser, page, context } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const attach = page.locator(".composer .attach")
+    const toast = page.locator("[data-sonner-toast] [data-title]")
+    const room = name => page.locator(".sidebar .room", { hasText: name })
+    const fixture = name => fileURLToPath(new URL("./" + name, import.meta.url))
+    const link = name => url + "/uploads/k3wq9d2mzp7abc5x/" + name
+    const session = await context.newCDPSession(page)
+    const drop = async (target, names) => {
+      const { x, y, width, height } = await target.boundingBox()
+      for (const type of ["dragEnter", "dragOver", "drop"]) {
+        await session.send("Input.dispatchDragEvent", {
+          type, x: x + width / 2, y: y + height / 2, data: { dragOperationsMask: 1, items: [], files: names.map(fixture) },
+        })
+      }
+    }
+    const reads = async (text) => {
+      await page.waitForFunction(wanted => document.querySelector(".composer textarea")?.value === wanted, text)
+      return text
+    }
+    const box = async (target) => {
+      const { x, y, width, height } = await target.boundingBox()
+      return [x, y, width, height]
+    }
+    const control = { label: await attach.getAttribute("aria-label"), hint: await attach.getAttribute("title") }
+    const boxes = { attach: await box(attach), field: await box(field), send: await box(page.locator(".composer .send")) }
+
+    await field.fill("look at this")
+    await field.evaluate(node => node.setSelectionRange(4, 4))
+    const chooser = page.waitForEvent("filechooser")
+    await attach.click()
+    await (await chooser).setFiles(fixture("picker-keys.json"))
+    const picked = await reads("look " + link("picker-keys.json") + " at this")
+    assert.equal(await field.evaluate(node => node.selectionStart), picked.length - " at this".length)
+    assert.equal(await field.evaluate(node => node === document.activeElement), true)
+
+    await drop(page.locator('[data-row="m84"] .text'), ["panel-cases.json"])
+    const dropped = await reads("look " + link("picker-keys.json") + " " + link("panel-cases.json") + " at this")
+
+    await field.evaluate((node) => {
+      node.setSelectionRange(node.value.length, node.value.length)
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }))
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+    const pasted = await reads(dropped + " " + link("image.png") + " ")
+    const sent = uploads.length
+
+    await drop(field, ["activity.mjs"])
+    await toast.filter({ hasText: "activity.mjs" }).waitFor()
+    const large = await toast.textContent()
+    await drop(field, ["calendar.json"])
+    await toast.filter({ hasText: "calendar.json" }).waitFor()
+    const failed = await toast.textContent()
+    assert.equal(await field.inputValue(), pasted)
+    assert.deepEqual(uploads.slice(sent).map(upload => upload.name), ["calendar.json"])
+
+    await drop(field, ["notices.mjs"])
+    const status = page.locator(".composer .composer-note")
+    await status.waitFor()
+    const note = await status.textContent()
+    await room("spruce").click()
+    await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+    assert.equal(await status.count(), 0)
+    await field.fill("spruce draft")
+    await advance(url)
+    await room("maple").click()
+    await page.locator(".stage-title h1", { hasText: "maple" }).waitFor()
+    const maple = await reads(pasted + link("notices.mjs") + " ")
+    assert.equal(await status.count(), 0)
+    await room("spruce").click()
+    await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+    assert.equal(await field.inputValue(), "spruce draft")
+    const sizes = Object.fromEntries(["picker-keys.json", "panel-cases.json", "calendar.json", "notices.mjs"].map(name => [name, statSync(fixture(name)).size]))
+    assert.deepEqual(uploads, [
+      ...["picker-keys.json", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
+      { name: "image.png", size: 4 },
+      ...["calendar.json", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
+    ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
+    return { control, boxes, picked, dropped, pasted, large, failed, note, maple, requests: uploads.splice(0) }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function advance(url) {
   assert.equal((await fetch(url + "/advance", { method: "POST" })).status, 204)
 }
@@ -3406,6 +3529,11 @@ try {
     messages.map(line => line.id === head ? { ...line, text: "hey [coppercomet], hello Spruce" } : line))
   await run("sidebar::unread_badges", unreadBadges, badgeStream)
   await run("transfers::composer_transfers", composerTransfers, [{ ...north, buffers: [north.buffers[0], directRoom] }])
+  uploadLimit = 64 << 10
+  let web
+  await run("transfers::composer_uploads", async (url) => web = await composerUploads(url), () => uploadStream({ ...north, buffers: [north.buffers[0], directRoom] }))
+  assert.deepEqual(uploads, web.requests)
+  uploadLimit = 0
   await run("mention_focus", mentionFocus, [channel])
   await run("chat_controls", chatControls, [channel])
   await run("chat_shadows", chatShadows, [{ ...channel, buffers: [{ ...snapshot.buffers[0], kind: "channel", name: "#test" }] }])

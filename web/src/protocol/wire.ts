@@ -255,7 +255,8 @@ export const mentionPreview = z.object({
   count: z.number().int().nonnegative(),
   hits: z.array(z.object({ message, before: z.string(), match: z.string(), after: z.string() })),
 })
-export const account = z.object({ username: z.string().min(1) })
+export const account = z.object({ username: z.string().min(1), uploadLimit: z.number().int().nonnegative().catch(0) })
+export const uploaded = z.object({ url: z.string().min(1), name: z.string().min(1), size: z.number().int().positive() })
 export const setupState = z.object({ setupRequired: z.boolean() })
 export const resetNotice = z.object({ head: id })
 
@@ -349,6 +350,8 @@ export type Preset = z.infer<typeof preset>
 export type PresetField = z.infer<typeof presetField>
 export type PresetCatalog = z.infer<typeof presetCatalog>
 export type Account = z.infer<typeof account>
+export type Uploaded = z.infer<typeof uploaded>
+export type Attachment = { readonly name: string; readonly size: number; readonly file: unknown }
 export type SetupState = z.infer<typeof setupState>
 export const quoteModes = ["auto", "always", "never"] as const
 export type QuoteMode = (typeof quoteModes)[number]

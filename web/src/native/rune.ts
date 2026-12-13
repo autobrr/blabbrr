@@ -61,6 +61,7 @@ import {
   appendMention,
   appendSearchFilter,
   insertMention,
+  insertLink,
   composerPanel,
   createComposer,
   createCopyFeedback,
@@ -117,6 +118,7 @@ let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
 let pings: PingEditor
 let session: Session
+let site = ""
 let last: { state: SessionState; name: string; me: string } | undefined
 const transcript = createTranscript()
 const copies = createCopyFeedback()
@@ -181,9 +183,10 @@ const stream: StreamPlatform = {
 type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
 const api = createApi({
-  exchange: (method, path, { body, session: change }, timeoutMs) => new Promise((resolve, reject) => {
+  site: () => site,
+  exchange: (method, path, { body, file, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
-    effects.push({ kind: "http", id, method, path, body, session: change, timeoutMs })
+    effects.push({ kind: "http", id, method, path, body, file, session: change, timeoutMs })
     outstanding.set(id, (response) => {
       if (response.status === 0) reject(new ApiError("offline", "The server cannot be reached."))
       else if (response.status === -1) reject(new ApiError("timeout", "The server took too long to answer."))
@@ -193,7 +196,7 @@ const api = createApi({
 })
 
 type Input =
-  | { op: "start"; preferred: number | null }
+  | { op: "start"; preferred: number | null; site: string }
   | { op: "authenticate"; login: SignIn }
   | { op: "restoreSends"; sends: ReturnType<Session["interruptedSends"]> }
   | { op: "channel"; room: number | null }
@@ -207,6 +210,7 @@ type Input =
   | ({ op: "response"; id: number } & Response)
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
+  | { op: "attach"; room: number; files: { path: string; name: string; size: number }[] }
   | { op: "mark"; rooms: number[] }
   | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number; unread?: boolean }
@@ -274,6 +278,7 @@ export function input(raw: string) {
   const event = JSON.parse(raw) as Input
   switch (event.op) {
     case "start": {
+      site = event.site
       session = createSession({
         api, newTag, preferred: event.preferred,
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
@@ -337,6 +342,13 @@ export function input(raw: string) {
     case "command":
       session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
       return
+    case "attach": {
+      const { room } = event
+      const files = event.files.map(({ path, name, size }) => ({ name, size, file: path }))
+      void session.attach(room, files, (link) => effects.push({ kind: "attached", room, link }))
+        .finally(() => effects.push({ kind: "released", paths: event.files.map((file) => file.path) }))
+      return
+    }
     case "mark":
       for (const room of event.rooms) session.markRead(room)
       return
@@ -452,6 +464,7 @@ type QueryInput =
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
   | { kind: "composer"; text: string; prefix: string | null }
+  | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
@@ -501,6 +514,10 @@ function answer(request: QueryInput) {
       title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
       form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
     }
+  }
+  if (request.kind === "attachLink") {
+    const next = insertLink(request.text, request.caret ?? request.text.length, request.link)
+    return { text: next.text, before: next.text.slice(0, next.caret) }
   }
   if (request.kind === "pingDraft") return pings.get().draft
   if (request.kind === "isWordList") return isWordList(request.text)
@@ -617,7 +634,8 @@ function answer(request: QueryInput) {
   if (request.kind === "composer") {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
-    const panel = composerPanel(room, network, request.text, running)
+    const state = session.getState()
+    const panel = composerPanel(room, network, request.text, running, { limit: state.uploadLimit, progress: state.uploads.get(room.id) ?? null })
     return { ...panel, error: refusal, reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) } }
   }
   if (request.kind === "people" || request.kind === "moderation") {

@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest"
 import { createDrafts } from "./drafts"
 
 it("keeps a selection only when the same text and room survive a composer resize", () => {
-  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn() })
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
   const mount = (room: number) => {
     const field = document.createElement("textarea")
     field.value = drafts.read(room).text
@@ -34,4 +34,46 @@ it("keeps a selection only when the same text and room survive a composer resize
   resized.unmount?.()
   const other = mount(2)
   expect(other.field.selectionStart).toBe(other.field.selectionEnd)
+})
+
+it("puts an uploaded link at the caret of the room on screen and at the end of a draft elsewhere", () => {
+  const attach = vi.fn<(room: number, files: readonly { name: string; size: number; file: unknown }[], attached: (link: string) => void) => Promise<void>>(() => Promise.resolve())
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach })
+  const field = document.createElement("textarea")
+  drafts.input.current = field
+  drafts.change(1, { text: "look at this" })
+  drafts.change(2, { text: "elsewhere" })
+  field.value = "look at this"
+  field.setSelectionRange(4, 4)
+  const unmount = drafts.restoreSelection(1)
+
+  const file = new File(["png"], "cat.png")
+  void drafts.attach(1, [file])
+  void drafts.attach(2, [file])
+  expect(attach.mock.calls.map(([room, files]) => [room, files])).toEqual([
+    [1, [{ name: "cat.png", size: 3, file }]],
+    [2, [{ name: "cat.png", size: 3, file }]],
+  ])
+
+  attach.mock.calls[1]![2]("https://chat.example/b.png")
+  expect(drafts.read(2).text).toBe("elsewhere https://chat.example/b.png ")
+  expect(drafts.takeCaret(2, drafts.read(2).text)).toBeNull()
+
+  attach.mock.calls[0]![2]("https://chat.example/a.png")
+  expect(drafts.read(1).text).toBe("look https://chat.example/a.png at this")
+  expect(drafts.takeCaret(2, drafts.read(1).text)).toBeNull()
+  expect(drafts.takeCaret(1, drafts.read(1).text)).toBe(31)
+  expect(drafts.takeCaret(1, drafts.read(1).text)).toBeNull()
+
+  field.value = "typed since"
+  attach.mock.calls[0]![2]("https://chat.example/c.png")
+  expect(drafts.read(1).text).toBe("look https://chat.example/a.png at this https://chat.example/c.png ")
+  expect(drafts.takeCaret(1, "typed since")).toBeNull()
+
+  unmount?.()
+  field.value = drafts.read(1).text
+  field.setSelectionRange(0, 0)
+  attach.mock.calls[0]![2]("https://chat.example/d.png")
+  expect(drafts.read(1).text.endsWith("c.png https://chat.example/d.png ")).toBe(true)
+  expect(drafts.takeCaret(1, drafts.read(1).text)).toBeNull()
 })
