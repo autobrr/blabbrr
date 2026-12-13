@@ -114,6 +114,19 @@ it("lets the user type after a mention while the member list closes", () => {
   expect(document.activeElement).toBe(field)
 })
 
+it.each(["start", "end"] as const)("keeps chat non-inert while opening %s and marks it inert once settled", (side) => {
+  const { field, move, advance, enabled, pane, scrim } = mount()
+  move(side)
+  expect(enabled()).toEqual([side])
+  expect(scrim.hasAttribute("inert")).toBe(false)
+  expect(field.closest("[inert]")).toBeNull()
+  advance(95)
+  expect(field.closest("[inert]")).toBeNull()
+  advance(125)
+  expect(pane()).toBe(side)
+  expect(field.closest("[inert]")).not.toBeNull()
+})
+
 it("dismisses a missing member list while keeping the draft", () => {
   const { move, advance, render, pane, host, field } = mount()
   move("end")

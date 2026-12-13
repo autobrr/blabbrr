@@ -223,12 +223,17 @@ it.each(["start", "end"] as const)("includes delayed touch release in the journe
     vi.advanceTimersByTime(delay)
     track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
   }
-  const offset = () => Math.abs(Number(track.style.getPropertyValue("--pane-offset")))
+  const offset = () => {
+    const match = track.style.transform.match(/^translate3d\((-?[\d.]+)px, 0(?:px)?, 0(?:px)?\)$/)
+    if (match) return Math.abs(Number(match[1]) / 304 + 1)
+    return Math.abs(Number(track.style.getPropertyValue("--pane-offset")))
+  }
   for (const pane of [side, "chat"] as const) {
     const right = (side === "start") === (pane === side)
     touch("touchstart", right ? 50 : 340)
     vi.advanceTimersByTime(60)
     touch("touchmove", right ? 150 : 240)
+    vi.advanceTimersByTime(16)
     const before = offset()
     touch("touchend", undefined, 95)
     if (pane === "chat") expect(offset()).toBeLessThan(before)
@@ -237,5 +242,141 @@ it.each(["start", "end"] as const)("includes delayed touch release in the journe
     expect(settled.at(-1)).toBe(pane)
   }
   expect(settled).toEqual([side, "chat"])
+  expect(track.style.transform).toBe("")
+  expect(track.style.getPropertyValue("--pane-offset")).toBe("0")
+  slide.destroy()
+})
+
+it("coalesces multiple touch moves into one animation frame and writes transform directly", () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal("requestAnimationFrame", (tick: FrameRequestCallback) => frames.push(tick))
+  const track = document.createElement("div")
+  const start = document.createElement("aside")
+  start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
+  const scrim = document.createElement("button")
+  const settled: Pane[] = []
+  const slide = paneMotion({
+    track, start, scrim, land: vi.fn(),
+    settle: (pane) => settled.push(pane), choose: (pane) => slide.sync(pane, true),
+  })
+  slide.sync("chat", true)
+  const touch = (type: string, x?: number) => {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, "timeStamp", { value: performance.now() })
+    track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
+  }
+  touch("touchstart", 40)
+  vi.advanceTimersByTime(4)
+  touch("touchmove", 80)
+  vi.advanceTimersByTime(4)
+  touch("touchmove", 140)
+  vi.advanceTimersByTime(4)
+  touch("touchmove", 192)
+  expect(frames).toHaveLength(1)
+  expect(track.style.transform).toBe("")
+  expect(track.style.getPropertyValue("--pane-offset")).toBe("")
+  frames[0]?.(performance.now())
+  expect(track.style.transform).toMatch(/^translate3d\(-152px, 0(?:px)?, 0(?:px)?\)$/)
+  expect(track.style.getPropertyValue("--pane-offset")).toBe("")
+  expect(Number(scrim.style.opacity)).toBeCloseTo(0.5, 5)
+  touch("touchend")
+  expect(track.style.transform).not.toBe("")
+  vi.advanceTimersByTime(200)
+  while (frames.length > 1) {
+    const next = frames.pop()
+    next?.(performance.now())
+    if (settled.length > 0) break
+  }
+  expect(settled).toEqual(["start"])
+  expect(track.style.transform).toBe("")
+  expect(track.style.getPropertyValue("--pane-offset")).toBe("1")
+  slide.destroy()
+})
+
+it("releases from the latest touch position before a drag frame paints", () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const frames = new Map<number, FrameRequestCallback>()
+  let nextId = 1
+  vi.stubGlobal("requestAnimationFrame", (tick: FrameRequestCallback) => {
+    const id = nextId++
+    frames.set(id, tick)
+    return id
+  })
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    frames.delete(id)
+  })
+  const track = document.createElement("div")
+  const start = document.createElement("aside")
+  start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
+  const slide = paneMotion({
+    track, start, scrim: document.createElement("button"), land: vi.fn(),
+    settle: vi.fn(), choose: (pane) => slide.sync(pane, true),
+  })
+  slide.sync("chat", true)
+  const touch = (type: string, x?: number) => {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, "timeStamp", { value: performance.now() })
+    track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
+  }
+  touch("touchstart", 40)
+  vi.advanceTimersByTime(10)
+  touch("touchmove", 192)
+  expect(frames.size).toBe(1)
+  const queuedDragId = [...frames.keys()][0]
+  touch("touchend")
+  expect(queuedDragId !== undefined && frames.has(queuedDragId)).toBe(false)
+  expect(track.style.transform).toMatch(/^translate3d\(-152px, 0(?:px)?, 0(?:px)?\)$/)
+  slide.destroy()
+})
+
+it("releases smoothly from a fling without jumping on normal touch latency", () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const track = document.createElement("div")
+  const start = document.createElement("aside")
+  start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
+  const settled: Pane[] = []
+  const slide = paneMotion({
+    track, start, scrim: document.createElement("button"), land: vi.fn(),
+    settle: (pane) => settled.push(pane), choose: (pane) => slide.sync(pane, true),
+  })
+  slide.sync("chat", true)
+  const pixels = () => {
+    const match = track.style.transform.match(/^translate3d\((-?[\d.]+)px, 0(?:px)?, 0(?:px)?\)$/)
+    if (match) return Math.round((Number(match[1]) + 304) * 10) / 10
+    return Math.round(Number(track.style.getPropertyValue("--pane-offset")) * 304 * 10) / 10
+  }
+  const touch = (type: string, x?: number, lagMs = 0) => {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, "timeStamp", { value: performance.now() - lagMs })
+    track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
+  }
+  touch("touchstart", 60, 16)
+  vi.advanceTimersByTime(16)
+  touch("touchmove", 96, 16)
+  vi.advanceTimersByTime(16)
+  touch("touchmove", 132, 16)
+  vi.advanceTimersByTime(16)
+  const atDrag = pixels()
+  expect(atDrag).toBe(72)
+  touch("touchend", undefined, 18)
+  expect(pixels()).toBe(atDrag)
+  vi.advanceTimersByTime(16)
+  const firstStep = pixels() - atDrag
+  expect(firstStep).toBeGreaterThan(40)
+  expect(firstStep).toBeLessThan(80)
+  let previous = pixels()
+  for (let i = 0; i < 12 && settled.length === 0; i++) {
+    vi.advanceTimersByTime(16)
+    const next = pixels()
+    expect(next).toBeGreaterThanOrEqual(previous)
+    expect(next).toBeLessThanOrEqual(304)
+    previous = next
+  }
+  expect(settled).toEqual(["start"])
+  expect(pixels()).toBe(304)
   slide.destroy()
 })
