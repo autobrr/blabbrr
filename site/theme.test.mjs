@@ -37,13 +37,16 @@ test("the lookout and clouds keep their proportions as the valley widens", async
   }
 })
 
-test("the selected screenshot follows the theme in the gallery and the viewer", async (t) => {
+test("the selected screenshot follows the theme without speculative downloads on Save-Data", async (t) => {
   const downloads = new Set()
   const { browser, page, problems } = await openPage(
     { width: 1440, height: 900 }, { offline: true, colorScheme: "light", reducedMotion: "reduce" },
     {
       url, signedIn: false, ready: ".theme-toggle:enabled",
-      prepare(context) {
+      async prepare(context) {
+        await context.addInitScript(() => {
+          Object.defineProperty(navigator, "connection", { value: { saveData: true } })
+        })
         context.on("request", (request) => {
           if (request.url().endsWith(".png")) downloads.add(request.url().split("/").pop())
         })
@@ -87,6 +90,45 @@ test("the selected screenshot follows the theme in the gallery and the viewer", 
   await check(gallery.locator(".scenes [aria-current]"), "jump-thumb-light", "jump-light")
   assert.deepEqual(problems, [])
 })
+
+for (const [width, scheme, shots] of [
+  [390, "dark", ["chat-phone"]],
+  [800, "light", ["chat"]],
+  [1440, "dark", ["chat", "chat-phone"]],
+]) {
+  test(`the first theme switch uses preloaded screenshots at ${width}px`, async (t) => {
+    const downloads = []
+    const { browser, page, problems } = await openPage(
+      { width, height: 800 }, { offline: true, colorScheme: "dark", reducedMotion: "reduce" },
+      {
+        url, signedIn: false, ready: ".theme-toggle:enabled",
+        async prepare(context) {
+          if (scheme === "light") {
+            await context.addInitScript(() => localStorage.setItem("blabbrr.site.theme", "light"))
+          }
+          context.on("requestfinished", (request) => {
+            if (request.url().endsWith(".png")) downloads.push(request.url().split("/").pop())
+          })
+        },
+      },
+    )
+    t.after(() => browser.close())
+    const files = (mode) => shots.map((shot) => shot + (mode === "light" ? "-light.png" : ".png"))
+    const other = scheme === "dark" ? "light" : "dark"
+    const alternate = files(other).sort()
+    await t.waitFor(() => assert.ok(alternate.every((name) => downloads.includes(name))), { timeout: 5000 })
+    const opposite = downloads.filter((file) => file.endsWith("-light.png") === (other === "light"))
+    const first = downloads.indexOf(opposite[0])
+    assert.deepEqual(opposite.sort(), alternate)
+    for (const file of files(scheme)) assert.ok(downloads.slice(0, first).includes(file))
+    await page.locator(".theme-toggle").click()
+    const shown = await page.locator(".preview:visible img").evaluateAll((images) =>
+      images.map((image) => image.currentSrc.split("/").pop())
+    )
+    assert.deepEqual(shown.sort(), alternate)
+    assert.deepEqual(problems, [])
+  })
+}
 
 for (const [width, height, system] of [[390, 844, "light"], [1440, 900, "dark"]]) {
   test(`landing page theme and motion at ${width}px`, async (t) => {
