@@ -64,17 +64,19 @@ function renderPhone(room: Buffer) {
   const root = createRoot(host)
   const rendered: string[][] = []
   const reports: number[] = []
-  const report = () => { reports.push(host.querySelectorAll("article.row").length) }
+  const rows = host.getElementsByTagName("article")
+  const report = () => { reports.push(rows.length) }
+  const controls = { nicks: () => [], onReply: vi.fn(), onEdit: vi.fn() }
   session.near.mockImplementation(report)
   session.follow.mockImplementation(report)
   const sample = () => {
-    rendered.push(Array.from(host.querySelectorAll("article.row"), row => row.getAttribute("data-row") ?? ""))
+    rendered.push(Array.from(rows, row => row.dataset.row ?? ""))
     resize?.()
   }
   const show = (timeline: Timeline) => {
     act(() => root.render(
       <Profiler id="history" onRender={sample}>
-        <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+        <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" {...controls} />
       </Profiler>,
     ))
     expect(resize).toBeDefined()
