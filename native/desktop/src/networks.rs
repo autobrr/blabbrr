@@ -1,4 +1,6 @@
 use super::*;
+mod drag;
+pub(super) use drag::NetworkDrag;
 mod editor;
 mod picker;
 mod removal;
@@ -7,9 +9,7 @@ mod setup;
 mod soju;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::{NetworkContext, Overlay};
-use rune_kit_core::{
-    Kit, Menu, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
-};
+use rune_kit_core::{Kit, Menu, SortableItem, SortableKeyboardMode, SortableList};
 
 const FOLLOWING: &str = "following-networks";
 const QUIET: &str = "quiet-networks";
@@ -123,17 +123,26 @@ impl Window {
             if quiet && self.settings["showMuted"] != true && !section.holds_active {
                 continue;
             }
-            if let Some(item) = self.network_section(section) {
+            if let Some(item) = self.network_section(section, quiet) {
                 ids.push(section.id);
                 list = list.item(item);
             }
         }
-        list.on_move(move |s, change| {
-            if let (Ok(id), Some(&over)) = (change.item_id.parse(), ids.get(change.to_index)) {
-                s.move_network(id, over)
-            }
-        })
-        .build(kit)
+        let list = list
+            .on_move(move |s, change| {
+                if let (Ok(id), Some(&over)) = (change.item_id.parse(), ids.get(change.to_index)) {
+                    s.move_network(id, over)
+                }
+            })
+            .build(kit);
+        if state.is_active() {
+            list.on_drawn_layout_tx(|s: &mut Window, _, tx| {
+                tx.recheck_held_drag(&s.network_drag.key);
+                tx.live_only();
+            })
+        } else {
+            list
+        }
     }
     pub fn sidebar_rooms(&self) -> El {
         let sidebar = &self.chat.sidebar;
@@ -186,14 +195,14 @@ impl Window {
             }
             list = list.child(muted);
         }
-        let active = if self.quiet_sort.is_held() {
-            QUIET
-        } else {
-            FOLLOWING
-        };
-        watch_scroll_viewport(list, active)
+        let scroll = self.network_drag.scroll.clone();
+        list.on_scroll_offset(move |at| scroll.set(at))
+            .on_layout_tx(|s: &mut Window, rect, tx| {
+                s.network_drag.viewport = rect;
+                tx.live_only();
+            })
     }
-    fn network_section(&self, section: &NetworkSection) -> Option<SortableItem> {
+    fn network_section(&self, section: &NetworkSection, quiet: bool) -> Option<SortableItem> {
         let id = section.id;
         let n = self.chat.networks.iter().find(|n| n.id == id)?;
         let rem = self.rem();
@@ -218,6 +227,7 @@ impl Window {
             )
             .color(sidebar_colors().quiet)
             .group_opacity(if lifted { 1. } else { 0. }, 1.);
+        let grip_control = drag::Grip { id, quiet };
         let row_key = format!("network-row-{id}");
         let scope = row_key.clone();
         let mut header = group()
@@ -279,20 +289,22 @@ impl Window {
             name = name.expanded(!folded).child(arrow);
         } else {
             header = header.child(
-                row()
-                    .size(layout::FOLDWIDTH * rem, layout::SIDEROW * rem)
-                    .center()
-                    .key(format!("fold-{id}"))
-                    .role("button")
-                    .label(format!("{} channels", n.name))
-                    .expanded(!folded)
-                    .help(if folded { "Expand" } else { "Collapse" })
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .radius(7.)
-                    .hover(hover())
-                    .child(arrow)
-                    .on_press(move |s: &mut Window| s.fold_network(id)),
+                grip_control.bind(
+                    row()
+                        .size(layout::FOLDWIDTH * rem, layout::SIDEROW * rem)
+                        .center()
+                        .key(format!("fold-{id}"))
+                        .role("button")
+                        .label(format!("{} channels", n.name))
+                        .expanded(!folded)
+                        .help(if folded { "Expand" } else { "Collapse" })
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .radius(7.)
+                        .hover(hover())
+                        .child(arrow)
+                        .on_press(move |s: &mut Window| s.fold_network(id)),
+                ),
             );
             name = name.disabled(server.is_none());
             if selected {
@@ -408,8 +420,19 @@ impl Window {
             sort_key,
             &n.name,
             move |handle| {
-                let header = header.child(handle.bind(name)).children(actions);
-                col().w_full().child(header).children(rooms)
+                let row = header
+                    .child(grip_control.bind(name))
+                    .children(actions.into_iter().map(|button| grip_control.bind(button)));
+                let header = grip_control
+                    .bind(handle.bind(row))
+                    .focusable(false)
+                    .on_key(move |s: &mut Window, event, tx| grip_control.key(s, event, tx));
+                col().w_full().child(header).children(rooms).on_layout_tx(
+                    move |s: &mut Window, rect, tx| {
+                        s.network_drag.bounds.insert(id, rect);
+                        tx.live_only();
+                    },
+                )
             },
         ))
     }

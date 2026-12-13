@@ -85,6 +85,7 @@ struct Window {
     ticket: u64,
     settings: Value,
     folded: std::collections::HashSet<u64>,
+    network_drag: networks::NetworkDrag,
     following_sort: rune_kit_core::SortableState,
     quiet_sort: rune_kit_core::SortableState,
     reply: Option<PendingReply>,

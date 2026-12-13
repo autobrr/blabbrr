@@ -5474,6 +5474,173 @@ fn compare_network_menu_style(rt: &mut Runtime<Window>, style: &Value) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs compares reordering from network header controls"]
+fn order_headers() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("fold-2").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    let active = rt.state.chat.active;
+    assert_eq!(items(&web).len(), 6);
+    rt.update(|_, tx| tx.focus("fold-1", true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.chat.networks[0].id, 1,
+        "Alt+Shift should not reorder"
+    );
+    for (i, (control, key)) in [
+        ("fold", Some(Key::Down)),
+        ("network", Some(Key::Up)),
+        ("network", None),
+        ("fold", None),
+        ("fold", Some(Key::Down)),
+        ("fold", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 4 {
+            check_drag_scroll(&mut rt);
+            advance_fixture();
+            wait_until(&mut rt, |rt| rt.find("muted-networks").is_some());
+            assert!(rt.find("fold-2").is_none());
+        }
+        if i == 5 {
+            click(&mut rt, "muted-networks");
+        }
+        let sort = |s: &Window| {
+            if i >= 4 {
+                s.quiet_sort.clone()
+            } else {
+                s.following_sort.clone()
+            }
+        };
+        rt.settle_all();
+        rt.frame(0.016);
+        let from = format!("{control}-1");
+        if let Some(key) = key {
+            rt.update(|_, tx| tx.focus(from.clone(), true));
+            rt.frame(0.016);
+            rt.key(KeyEvent {
+                key,
+                mods: rune::Mods {
+                    alt: true,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.016);
+            assert_focused(&rt, &from);
+            assert!(
+                sort(&rt.state)
+                    .announcement()
+                    .is_some_and(|line| line.contains("North")),
+                "announce the move"
+            );
+        } else {
+            let (x, y) = rt.find(&from).unwrap();
+            let (_, dy) = rt.find(&format!("{control}-2")).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + layout::DRAGSLACKPX + 2., y);
+            rt.frame(0.016);
+            assert_eq!(
+                sort(&rt.state).dragging_id(),
+                Some("1"),
+                "sideways start from {control}"
+            );
+            for step in 1..=12 {
+                rt.pointer_move(x, y + (dy - y) * step as f32 / 12.);
+                rt.frame(0.016);
+                if step == 3 || step == 9 {
+                    let shifted = step == 9;
+                    assert_eq!(
+                        sort(&rt.state).target().unwrap().index,
+                        usize::from(shifted == (dy > y)),
+                        "target crossing from {control}"
+                    );
+                }
+            }
+            assert_eq!(
+                sort(&rt.state).dragging_id(),
+                Some("1"),
+                "lift from {control}"
+            );
+            rt.pointer_up(x, dy);
+            rt.frame(0.016);
+        }
+        let order: Vec<_> = rt
+            .state
+            .chat
+            .networks
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        assert_eq!(
+            json!(order),
+            web[i],
+            "network order at step {i} from {control}"
+        );
+        assert_eq!(rt.state.chat.active, active);
+        assert!(!rt.state.folded.contains(&1));
+        wait_for(&mut rt, |s| s.chat.networks[0].revision == i as u64 + 2);
+    }
+}
+
+fn check_drag_scroll(rt: &mut Runtime<Window>) {
+    let active = rt.state.chat.active;
+    rt.settle_all();
+    rt.update(|_, tx| tx.focus("fold-1", true));
+    rt.frame(0.016);
+    rt.key(Key::Text(" ".into()).into());
+    rt.frame(0.016);
+    assert!(rt.state.folded.contains(&1));
+    click(rt, "fold-1");
+    assert!(!rt.state.folded.contains(&1));
+    rt.set_viewport((1280., 280.), 1.);
+    rt.settle_all();
+    rt.frame(0.016);
+    let (x, y) = rt.find("network-1").unwrap();
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("rooms"))
+        .unwrap()
+        .rect;
+    let edge = rect[1] + rect[3] - 2.;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, edge);
+    for _ in 0..25 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.scroll_at_bottom("rooms") == Some(true),
+        "stationary edge scroll {rect:?} y {y} edge {edge}"
+    );
+    assert!(
+        (rt.find("network-1").unwrap().1 - edge).abs() < 2.,
+        "lift tracks pointer"
+    );
+    rt.key(Key::Escape.into());
+    rt.pointer_up(x, edge);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chat.networks[0].id, 1, "cancel after scrolling");
+    assert_eq!(rt.state.chat.active, active);
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies two networks and captures their menus"]
 fn sidebar_read_network() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();

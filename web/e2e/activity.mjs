@@ -57,6 +57,13 @@ async function saveSetting(req, res, path) {
   let body = ""
   for await (const part of req) body += part
   const change = JSON.parse(body)
+  if (path === "/api/networks/order") {
+    assert.equal(req.method, "PUT")
+    orders.push(change.networks)
+    assert.deepEqual(change.networks, expectedOrders[orders.length - 1])
+    stageStream.advance()
+    return res.end(body)
+  }
   if (preferenceSession) {
     assert.equal(path, "/api/preferences")
     assert.equal(req.method, "PATCH")
@@ -339,24 +346,28 @@ function controlledStream(steps) {
       stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
     }
   }
-  return (path, res) => {
+  const advance = () => {
+    frame++
+    assert(frame < steps.length)
+    if (steps[frame] === null) {
+      stream?.end()
+      stream = undefined
+    } else send()
+  }
+  const respond = (path, res) => {
     if (path === "/api/events") {
       stream = res
       res.writeHead(200, { "Content-Type": "text/event-stream" })
       res.flushHeaders()
       send()
     } else if (path === "/advance") {
-      frame++
-      assert(frame < steps.length)
-      if (steps[frame] === null) {
-        stream?.end()
-        stream = undefined
-      } else send()
+      advance()
       res.writeHead(204)
       res.end()
     } else return false
     return true
   }
+  return Object.assign(respond, { advance })
 }
 
 const north = {
@@ -1825,6 +1836,81 @@ async function movingPanels(url) {
   }
 }
 
+const orderedRooms = {
+  ...bothNetworks,
+  buffers: [{ ...bothNetworks.buffers[0], kind: "channel", name: "#test" }, ...bothNetworks.buffers.slice(1), { ...bothNetworks.buffers[4], id: 8, network: 1, name: "North" }],
+}
+const orders = []
+const expectedOrders = [[2, 1], [1, 2], [2, 1], [1, 2], [2, 1], [1, 2]]
+
+function orderStream() {
+  const steps = expectedOrders.map((ids, i) => ({
+    ...orderedRooms,
+    networks: ids.map(id => ({ ...orderedRooms.networks.find(n => n.id === id), muted: i >= 4, revision: i + 2 })),
+  }))
+  steps.splice(4, 0, { ...orderedRooms, networks: orderedRooms.networks.map(n => ({ ...n, muted: true, revision: 5 })) })
+  return controlledStream([orderedRooms, ...steps])
+}
+
+async function orderHeaders(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const row = name => page.locator(".sidebar .network-row", { hasText: name })
+    const names = page.locator(".sidebar .network-name")
+    const active = page.locator('.sidebar .room[aria-current="page"]')
+    const before = await active.textContent()
+    const results = []
+    const move = async (action, control, direction) => {
+      const target = row("North").locator(control)
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/networks/order"), { timeout: 4000 })
+      if (action === "drag") {
+        const a = await target.boundingBox()
+        const b = await row("South").locator(control).boundingBox()
+        const x = a.x + a.width / 2
+        await page.mouse.move(x, a.y + a.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(x + layout.dragSlackPx + 2, a.y + a.height / 2)
+        await page.locator(".network-slot[data-lifted]", { hasText: "North" }).waitFor({ state: "attached", timeout: 3000 })
+        await page.mouse.move(x, b.y + b.height / 2, { steps: 12 })
+        await page.mouse.up()
+      } else {
+        await target.press("Alt+Arrow" + direction)
+      }
+      assert((await saved).ok())
+      const order = await names.allTextContents()
+      assert.deepEqual(order, direction === "Down" ? ["South", "North"] : ["North", "South"])
+      assert.equal(await active.textContent(), before)
+      assert.equal(await row("North").locator(".network-fold").getAttribute("aria-expanded"), "true")
+      if (action === "keys") await target.and(page.locator(":focus")).waitFor()
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)))
+      results.push(order)
+    }
+    const fold = row("North").locator(".network-fold")
+    await fold.press("Alt+Shift+ArrowDown")
+    assert.deepEqual(await names.allTextContents(), ["North", "South"])
+    await move("keys", ".network-fold", "Down")
+    await move("keys", ".network-head", "Up")
+    await move("drag", ".network-head", "Down")
+    await move("drag", ".network-fold", "Up")
+    await page.waitForTimeout(100)
+    await fold.dispatchEvent("click", { detail: 1 })
+    assert.equal(await fold.getAttribute("aria-expanded"), "true", "release click")
+    await fold.press("Space")
+    assert.equal(await fold.getAttribute("aria-expanded"), "false", "keyboard after drag")
+    await fold.click()
+    assert.equal(await fold.getAttribute("aria-expanded"), "true", "new click after drag")
+    await page.request.post(url + "/advance")
+    await page.locator(".muted-head[aria-expanded=false]").waitFor()
+    await move("keys", ".network-fold", "Down")
+    await page.locator(".muted-head").click()
+    await move("drag", ".network-fold", "Up")
+    assert.deepEqual(orders.splice(0), expectedOrders)
+    return results
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
@@ -1993,6 +2079,7 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
+    case "/api/networks/order":
     case "/api/preferences":
     case "/api/buffers/3/previews":
     case "/api/buffers/4/previews": return saveSetting(req, res, path)
@@ -2877,6 +2964,8 @@ try {
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)
+  await run("order_headers", orderHeaders, orderStream)
+  assert.deepEqual(orders.splice(0), expectedOrders)
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)

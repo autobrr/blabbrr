@@ -1,7 +1,7 @@
 import { closestCenter, DndContext, MouseSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { createContext, useContext, useState, type HTMLAttributes, type KeyboardEvent, type KeyboardEventHandler, type MouseEventHandler, type ReactNode, type TouchEventHandler } from "react"
+import { createContext, useContext, useRef, useState, type HTMLAttributes, type KeyboardEvent, type KeyboardEventHandler, type MouseEventHandler, type PointerEventHandler, type ReactNode, type TouchEventHandler } from "react"
 
 import { layout, moved, stepped } from "@/core/presentation"
 
@@ -9,6 +9,8 @@ type Id = number
 
 export type Grip = {
   readonly ref: (element: HTMLElement | null) => void
+  readonly onPointerDownCapture: PointerEventHandler<HTMLElement>
+  readonly onClickCapture: MouseEventHandler<HTMLElement>
   readonly onMouseDown: MouseEventHandler<HTMLElement>
   readonly onTouchStart: TouchEventHandler<HTMLElement>
   readonly onKeyDown: KeyboardEventHandler<HTMLElement>
@@ -18,6 +20,8 @@ type List = {
   readonly items: readonly Id[]
   readonly step: (id: Id, by: number, event: KeyboardEvent<HTMLElement>) => void
   readonly pressing: Id | null
+  readonly press: () => void
+  readonly dropped: (id: Id) => boolean
 }
 
 const ListContext = createContext<List | null>(null)
@@ -42,6 +46,9 @@ type ListProps = {
 
 export function SortableList({ items, name, onMove, children }: ListProps) {
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: mouseSlackPx } }), useSensor(TouchSensor, { activationConstraint: { delay: holdMs, tolerance: holdSlackPx } }))
+  const dragged = useRef<Id | null>(null)
+  const press = () => { dragged.current = null }
+  const dropped = (id: Id) => dragged.current === id
   const [pressing, setPressing] = useState<Id | null>(null)
   const [said, setSaid] = useState("")
   const place = (id: Id, order: readonly Id[]) => `${name(id)} is now ${order.indexOf(id) + 1} of ${order.length}.`
@@ -88,7 +95,8 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
       accessibility={{ announcements, screenReaderInstructions: { draggable: "Press and hold, then drag to move it. Alt and the arrow keys move it too." } }}
       onDragPending={({ id, constraint }) => setPressing("delay" in constraint ? asId(id) : null)}
       onDragAbort={() => setPressing(null)}
-      onDragStart={({ activatorEvent }) => {
+      onDragStart={({ active, activatorEvent }) => {
+        dragged.current = asId(active.id)
         setPressing(null)
         if ("touches" in activatorEvent && "vibrate" in navigator) {
           navigator.vibrate(8)
@@ -98,7 +106,7 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
       onDragCancel={() => setPressing(null)}
     >
       <SortableContext items={[...items]} strategy={verticalListSortingStrategy}>
-        <ListContext value={{ items, step, pressing }}>{children}</ListContext>
+        <ListContext value={{ items, step, pressing, press, dropped }}>{children}</ListContext>
       </SortableContext>
       <p className="sr-only" aria-live="polite">
         {said}
@@ -122,6 +130,13 @@ export function SortableItem({ id, children, ...rest }: ItemProps) {
   const sensed = (listeners ?? {}) as Partial<Pick<Grip, "onMouseDown" | "onTouchStart">>
   const grip: Grip = {
     ref: setActivatorNodeRef,
+    onPointerDownCapture: () => list?.press(),
+    onClickCapture: (event) => {
+      if (event.detail > 0 && list?.dropped(id)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    },
     onMouseDown: (event) => sensed.onMouseDown?.(event),
     onTouchStart: (event) => sensed.onTouchStart?.(event),
     onKeyDown: (event) => {
