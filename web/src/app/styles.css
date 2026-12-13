@@ -1570,6 +1570,7 @@
       position: static;
       grid-area: actions;
       align-self: stretch;
+      contain: size layout style;
       inline-size: 5.5rem;
       margin-block: -2px;
       padding: 0;

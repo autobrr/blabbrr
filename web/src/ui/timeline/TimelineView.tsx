@@ -39,11 +39,11 @@ function newestRows(blocks: RowBlock[], mode: StatusMode) {
   return first > 0 ? blocks.slice(first) : blocks
 }
 
-function nearestRows(blocks: RowBlock[], start?: string, end?: string) {
+function retainedRows(blocks: RowBlock[], start?: string, end?: string) {
   const first = blocks.findIndex(block => block.chunk.key === start)
-  if (first > 1) return blocks.slice(first - 1)
+  if (first > 0) return blocks.slice(first)
   const last = blocks.findLastIndex(block => block.chunk.key === end)
-  return last >= 0 && last < blocks.length - 2 ? blocks.slice(0, last + 2) : blocks
+  return last >= 0 && last < blocks.length - 1 ? blocks.slice(0, last + 1) : blocks
 }
 
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
@@ -96,7 +96,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     if (ready.load !== load && timeline.edge.kind === "attached" && target?.row === "latest" && timeline.following) {
       shown = newestRows(blocks, statusMode)
     } else if (ready.load === load && target === ready.target && !timeline.following) {
-      shown = nearestRows(blocks, ready.start, ready.end)
+      shown = retainedRows(blocks, ready.start, ready.end)
     }
   }
   const partial = shown !== blocks
@@ -162,9 +162,9 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     const fromTop = box.scrollHeight - box.clientHeight - fromBottom
     const towardOlder = currentSpeed(speed.current, performance.now())
     session.follow(bufferId, fromBottom < followSlackPx)
-    session.near(bufferId, "older", fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
-    session.near(bufferId, "newer", fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
-  }, [session, bufferId, openingLatest])
+    session.near(bufferId, "older", !partial && fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
+    session.near(bufferId, "newer", !partial && fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
+  }, [session, bufferId, openingLatest, partial])
 
   const onScroll = useCallback(() => {
     const box = scroller.current
