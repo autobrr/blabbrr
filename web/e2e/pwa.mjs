@@ -244,16 +244,39 @@ try {
     await Promise.all([worker.tap(), startApp()])
     await landed("a tap reaches the app even when the window opens before its scripts have run")
     check(!await peer.evaluate(() => window.routed), "a different window cannot collect that tap")
-    await peer.close()
 
     await worker.push(JSON.stringify(note))
     await page.goto(other.href)
     check(await page.title() === "Other page", "the app window is closed")
-    const launch = await worker.tap({ captureLaunch: true })
-    check(launch === new URL(`?buffer=${target.buffer}&message=${target.message}`, baseUrl).href, "the worker opens the app when only an unrelated tab remains", launch)
-    await page.goto(launch)
+    await page.addInitScript(() => {
+      window.taps = 0
+      navigator.serviceWorker.addEventListener("message", event => {
+        if (event.data?.type === "snug-open") window.taps++
+      })
+    })
+    await worker.tap(async launch => {
+      check(launch === new URL(`?buffer=${target.buffer}&message=${target.message}`, baseUrl).href, "the worker opens the app when only an unrelated tab remains", launch)
+      await page.goto(launch)
+    })
     await landed("a new app window highlights the requested message")
+    check(await page.evaluate(() => window.taps === 0), "the worker does not repeat a tap delivered by URL")
     check(new URL(page.url()).search === "", "reloading will not repeat the notification jump")
+
+    await page.getByRole("button", { name: "Show networks and channels" }).click()
+    await page.locator(".sidebar .room:not([aria-current])").first().click()
+    await page.waitForFunction(buffer => Number(localStorage.getItem("snug.lastRoom")) !== buffer, target.buffer)
+    await worker.push(JSON.stringify(note))
+    await page.goto(other.href)
+    await worker.tap(async () => {
+      await peer.evaluate(() => {
+        navigator.serviceWorker.controller.postMessage("snug-listening")
+      })
+      await page.goto(baseUrl)
+    })
+    await landed("a dismissed phone app that opens without URL parameters gets the tap")
+    check(await page.evaluate(() => window.taps === 1), "the worker sends the missing target once")
+    check(!await peer.evaluate(() => window.routed), "a different page cannot claim the cold launch")
+    await peer.close()
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.locator(".sidebar .room", { hasText: "#lounge" }).click()

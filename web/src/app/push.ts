@@ -104,6 +104,6 @@ export function followNotifications(session: Session, first: ReturnType<typeof o
       }
       session.queueNotification(buffer, message)
     })
-    navigator.serviceWorker.controller?.postMessage("snug-listening")
+    navigator.serviceWorker.controller?.postMessage(first === null ? "snug-listening" : { type: "snug-listening", ...first })
   }
 }

@@ -130,29 +130,37 @@ export async function workerOf(context, page, origin) {
     }
   }
 
-  function tap(captureLaunch) {
-    return worker.evaluate(async (captureLaunch) => {
+  async function tap(openWindow) {
+    const launch = openWindow && await worker.evaluateHandle(() => {
+      const { promise, resolve } = Promise.withResolvers()
+      self.clients.openWindow = async (url) => {
+        resolve(url)
+        return null
+      }
+      return { promise }
+    })
+    const activate = () => worker.evaluate(async () => {
       const [notification] = await self.registration.getNotifications()
       if (!notification) throw new Error("No notification to tap")
       const event = new NotificationEvent("notificationclick", { notification })
       const work = []
       event.waitUntil = (task) => { work.push(task) }
-      let launch = null
-      if (captureLaunch) self.clients.openWindow = async (url) => { launch = url }
-      try {
-        self.dispatchEvent(event)
-        if (!work.length) throw new Error("The worker did not handle notificationclick")
-        await Promise.all(work)
-        return launch
-      } finally {
-        if (captureLaunch) delete self.clients.openWindow
-      }
-    }, captureLaunch)
+      self.dispatchEvent(event)
+      if (!work.length) throw new Error("The worker did not handle notificationclick")
+      await Promise.all(work)
+    })
+    if (!launch) return activate()
+    try {
+      await Promise.all([activate(), launch.evaluate(({ promise }) => promise).then(openWindow)])
+    } finally {
+      await worker.evaluate(() => { delete self.clients.openWindow })
+      await launch.dispose()
+    }
   }
 
   return {
     push: (data) => deliver("push", () => push(data)),
-    tap: ({ captureLaunch = false } = {}) => deliver("notificationclick", () => tap(captureLaunch)),
+    tap: (openWindow) => deliver("notificationclick", () => tap(openWindow)),
     shown: () =>
       page.evaluate(async () => {
         const [first] = await (await navigator.serviceWorker.ready).getNotifications()

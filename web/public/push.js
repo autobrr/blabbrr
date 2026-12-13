@@ -22,10 +22,21 @@ async function show(event) {
 
 let pending
 
+function appWindow(client) {
+  if (client?.type !== "window") return false
+  const home = new URL(self.registration.scope)
+  const page = new URL(client.url)
+  return page.origin === home.origin && (page.pathname === home.pathname || page.pathname === home.pathname + "index.html")
+}
+
 self.addEventListener("message", ({ source, data }) => {
-  if (!pending || source?.id !== pending.client) return
-  if (data === "snug-listening") source.postMessage(pending.request)
-  if (data === pending.request.receipt) pending.finish()
+  if (!pending || !appWindow(source)) return
+  if (pending.client !== undefined && source.id !== pending.client) return
+  if (data === "snug-listening" || data?.type === "snug-listening") {
+    pending.client = source.id
+    if (data.buffer === pending.request.buffer && data.message === pending.request.message) pending.finish()
+    else source.postMessage(pending.request)
+  } else if (pending.client === source.id && data === pending.request.receipt) pending.finish()
 })
 
 function deliver(client, target) {
@@ -38,8 +49,8 @@ function deliver(client, target) {
       resolve()
     }
     const expiry = setTimeout(finish, 10000)
-    pending = { client: client.id, request, finish }
-    client.postMessage(request)
+    pending = { client: client?.id, request, finish }
+    client?.postMessage(request)
   })
 }
 
@@ -47,19 +58,12 @@ async function open(target) {
   const known = target !== null && typeof target === "object" && whole(target.buffer) && whole(target.message)
   const home = new URL(self.registration.scope)
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
-  const client = windows.find(({ url }) => {
-    const page = new URL(url)
-    return page.origin === home.origin && (page.pathname === home.pathname || page.pathname === home.pathname + "index.html")
-  })
-  if (client === undefined) {
-    if (known) {
-      home.search = new URLSearchParams({ buffer: String(target.buffer), message: String(target.message) }).toString()
-    }
-    await self.clients.openWindow(home.href)
-    return
+  const client = windows.find(appWindow)
+  if (!client && known) {
+    home.search = new URLSearchParams({ buffer: String(target.buffer), message: String(target.message) }).toString()
   }
   const delivered = known ? deliver(client, target) : undefined
-  await Promise.all([delivered, client.focus().catch(() => undefined)])
+  await Promise.all([delivered, client ? client.focus().catch(() => undefined) : self.clients.openWindow(home.href)])
 }
 
 self.addEventListener("push", (event) => {
