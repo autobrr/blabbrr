@@ -333,7 +333,5 @@ pub fn rich_text(
     for link in line.links {
         text = text.link(link);
     }
-    text.on_link(|_: &mut Window, url, tx| {
-        let _ = tx.open_url(url);
-    })
+    text.on_link(open_web_link)
 }

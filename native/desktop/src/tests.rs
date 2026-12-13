@@ -7394,3 +7394,110 @@ fn swatch_styles() {
         );
     }
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs checks preview and inline link activation"]
+fn activate_links() {
+    let expected: Vec<String> =
+        serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("card-84").is_some());
+    rt.settle_all();
+    rt.frame(0.016);
+    let middle = |rt: &mut Runtime<Window>, key| {
+        let (mut x, y) = rt.find(key).unwrap();
+        if key == "text-84" {
+            let [left, _, width, _] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect;
+            x = (1..width as usize)
+                .map(|i| left + i as f32)
+                .find(|&x| rt.text_offset_at(key, x, y) == Some(10))
+                .unwrap();
+        }
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.button_down(x, y, rune::PointerButton::Middle);
+        rt.button_up(x, y, rune::PointerButton::Middle);
+        rt.frame(0.016);
+    };
+    middle(&mut rt, "preview-84-trigger");
+    assert!(
+        rt.take_url_requests().is_empty(),
+        "options opened the preview"
+    );
+    middle(&mut rt, "card-84");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[0..1],
+        "middle click on card"
+    );
+    click(&mut rt, "card-84");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[1..2],
+        "primary click on card"
+    );
+    rt.update(|_, tx| tx.focus("card-84", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.take_url_requests(), expected[2..3], "Enter on card");
+    middle(&mut rt, "text-84");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[3..],
+        "middle click on inline link"
+    );
+    let url = rt.state.chat.lines.last().unwrap().text.clone();
+    rt.update(|s, tx| s.preview(3, &url, tx));
+    rt.frame(0.016);
+    click(&mut rt, "open-url");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[0..1],
+        "mixed case link in drawer"
+    );
+    rt.update(|s, _| s.form.set("url", "mailto:example@example.invalid"));
+    rt.frame(0.016);
+    click(&mut rt, "open-url");
+    assert!(rt.take_url_requests().is_empty(), "only browser links");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs opens setup help from a local preset"]
+fn setup_link() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    click(&mut rt, "add-network");
+    settled(&mut rt);
+    rt.key(picker_event("Meta+ArrowDown"));
+    rt.frame(0.016);
+    click(&mut rt, "preset-1");
+    rt.settle_all();
+    rt.frame(0.016);
+    let help = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("help-token-IRCKEY"))
+        .unwrap();
+    assert_eq!(help.text.as_deref(), web["text"].as_str());
+    let [left, top, width, height] = help.rect;
+    let y = top + height / 2.;
+    let x = (1..width as usize)
+        .map(|i| left + i as f32)
+        .find(|&x| rt.text_offset_at("help-token-IRCKEY", x, y) == Some(15))
+        .unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(
+        json!(rt.take_url_requests()),
+        json!([web["link"]]),
+        "setup help link"
+    );
+}

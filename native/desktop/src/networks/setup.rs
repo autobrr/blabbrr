@@ -232,11 +232,7 @@ impl Window {
                         address,
                     ))
                     .spans(vec![span])
-                    .on_link(|_: &mut Window, url, tx| {
-                        if url.starts_with("https://") || url.starts_with("http://") {
-                            let _ = tx.open_url(url);
-                        }
-                    }),
+                    .on_link(open_web_link),
             );
         }
         if let Some(parts) = field.parts {

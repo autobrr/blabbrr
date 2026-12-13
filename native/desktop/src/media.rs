@@ -325,6 +325,7 @@ impl Window {
             s.open_preview_menu(room, id, &keyboard, None);
             true
         })
+        .on_middle_press(|_: &mut Window| {})
         .on_press(move |s: &mut Window| s.open_preview_menu(room, id, &target, None));
         if picture {
             button = button.fill(bg().alpha(0.75));
@@ -348,10 +349,9 @@ impl Window {
                         .cursor(Cursor::Pointer)
                         .role("link")
                         .label(link.clone())
+                        .pointer_buttons([rune::PointerButton::Middle])
                         .focusable(true)
-                        .on_press(move |_: &mut Window, tx: &mut Tx| {
-                            let _ = tx.open_url(&link);
-                        })
+                        .on_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &link, tx))
                         .on_secondary_press(move |s: &mut Window, point, _| {
                             s.open_preview_menu(room, id, &site, Some(point))
                         })

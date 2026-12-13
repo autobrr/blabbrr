@@ -71,13 +71,17 @@ pub fn stack() -> El {
 pub fn nav(key: &str, title: &str, screen: Screen) -> El {
     action(key, title).on_press(move |s: &mut Window, tx: &mut Tx| s.show(screen, tx))
 }
+pub fn open_web_link(_: &mut Window, url: &str, tx: &mut Tx) {
+    if let Some((scheme, _)) = url.split_once("://")
+        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+    {
+        let _ = tx.open_url(url);
+    }
+}
+
 pub fn link(key: &str, title: &str, url: &str) -> El {
     let url = url.to_owned();
-    action(key, title).on_press(move |_: &mut Window, tx: &mut Tx| {
-        if url.starts_with("https://") || url.starts_with("http://") {
-            let _ = tx.open_url(&url);
-        }
-    })
+    action(key, title).on_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &url, tx))
 }
 
 type Callback = fn(&mut Window, Value, &mut Tx);

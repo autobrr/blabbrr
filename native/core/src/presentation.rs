@@ -1219,7 +1219,13 @@ impl SetupInput {
         Some(
             reqwest::Url::parse(address)
                 .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
+                .and_then(|url| {
+                    let host = url.host_str()?;
+                    Some(match url.port() {
+                        Some(port) => format!("{host}:{port}"),
+                        None => host.to_owned(),
+                    })
+                })
                 .unwrap_or_else(|| address.clone()),
         )
     }

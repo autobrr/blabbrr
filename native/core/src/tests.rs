@@ -1064,3 +1064,16 @@ fn a_relay_revision_updates_grouping_without_rebuilding_its_neighbors() {
     assert_eq!(chat.lines[24].text, "Updated text");
     assert_eq!(chat.rows[24].pieces[0].text, "Updated text");
 }
+
+#[test]
+fn setup_links_display_the_browser_host() {
+    for (address, expected) in [
+        ("HTTPS://Example.test:8443/path", "example.test:8443"),
+        ("http://example.test:80/help", "example.test"),
+        ("https://[::1]:8123/", "[::1]:8123"),
+        ("invalid", "invalid"),
+    ] {
+        let field: SetupInput = serde_json::from_value(json!({"key":"x","label":"x","link":address,"secret":false,"required":false,"fallback":"","placeholder":""})).unwrap();
+        assert_eq!(field.link_host().as_deref(), Some(expected), "{address}");
+    }
+}

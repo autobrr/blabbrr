@@ -472,6 +472,56 @@ async function draftCommands(url) {
   }
 }
 
+const previewLink = "HtTpS://example.invalid:8443/Path"
+
+async function setupLink(url) {
+  const { browser, page } = await openHistory(url, ".room")
+  try {
+    await page.getByRole("button", { name: "Add a network", exact: true }).click()
+    const field = page.getByPlaceholder("Find your tracker")
+    await field.press("Meta+ArrowDown")
+    await page.locator("[cmdk-item]").first().click()
+    const help = page.locator('[data-panel="setup"] small a')
+    const result = await help.evaluate(node => ({ text: node.parentElement.textContent, link: node.href }))
+    assert.equal(result.link, new URL(previewLink).href)
+    assert.equal(result.text, "Find it on example.invalid:8443.")
+    return result
+  } finally {
+    await browser.close()
+  }
+}
+
+async function activateLinks(url) {
+  const { browser, page } = await openHistory(url, ".link-preview-card")
+  try {
+    await page.evaluate(() => {
+      window.activation = []
+      const capture = event => {
+        const anchor = event.target.closest("a")
+        if (anchor && !event.defaultPrevented) window.activation.push([anchor.href, anchor.target])
+        event.preventDefault()
+      }
+      document.addEventListener("click", capture)
+      document.addEventListener("auxclick", capture)
+    })
+    const row = page.locator('[data-row="m84"]')
+    const card = row.locator(".link-preview-card")
+    await card.hover()
+    await row.locator(".link-preview-menu").click({ button: "middle" })
+    assert.deepEqual(await page.evaluate(() => window.activation), [])
+    await card.click({ button: "middle" })
+    await card.click()
+    await card.press("Enter")
+    await row.locator(".text a").click({ button: "middle" })
+    const opened = await page.evaluate(() => window.activation)
+    const target = new URL(previewLink).href
+    assert.deepEqual(opened, Array.from({ length: 4 }, () => [target, "_blank"]))
+    return opened.map(([href]) => href)
+  } finally {
+    await browser.close()
+  }
+}
+
 async function copyFeedback(url) {
   const { browser, page, problems } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -1486,6 +1536,7 @@ const server = createServer((req, res) => {
     case "/api/preferences":
     case "/api/buffers/3/previews":
     case "/api/buffers/4/previews": return saveSetting(req, res, path)
+    case "/api/buffers/3/preview": return res.end(JSON.stringify({ link: previewLink, site: "example.invalid", kind: "page", title: "A local preview" }))
     case "/api/buffers/3/muted":
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
@@ -1507,7 +1558,9 @@ const server = createServer((req, res) => {
     case "/api/presets": return res.end(JSON.stringify({
       source: "fixture",
       presets: Array.from({ length: 20 }, (_, i) => ({
-        id: "fixture-" + i, name: "Fixture " + i, network: "Network " + i, address: "irc.example.test", tls: true, fields: [], announce: [],
+        id: "fixture-" + i, name: "Fixture " + i, network: "Network " + i, address: "irc.example.test", tls: true, announce: [],
+        keyPage: previewLink,
+        fields: [{ name: "invite_command", label: "Invite", default: "Bot join IRCKEY", fill: ["IRCKEY"], required: true, secret: true }],
       })),
       custom: { id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true, fields: [], announce: [] },
     }))
@@ -2032,6 +2085,9 @@ try {
   Object.assign(excerpt[80], { nick: "pine", role: "op", via: "bridge" })
   Object.assign(excerpt[81], { nick: "oak", role: "voice", kind: "action", text: "waves" })
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
+  const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }
+  await run("setup_link", setupLink, [channel])
+  await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
   await run("copy_feedback", copyFeedback, [channel])
   await run("copy_selection", copySelection, [channel], excerpt)
   const longName = "W".repeat(32)
