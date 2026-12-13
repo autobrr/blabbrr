@@ -29,18 +29,29 @@ function appWindow(client) {
   return page.origin === home.origin && (page.pathname === home.pathname || page.pathname === home.pathname + "index.html")
 }
 
-self.addEventListener("message", ({ source, data, ports }) => {
-  const ready = data === "snug-listening" || data?.type === "snug-listening"
-  const reply = ready ? ports[0] : undefined
-  if (!pending || !appWindow(source) || (pending.client !== undefined && source.id !== pending.client)) {
+async function collect({ source, data, ports: [reply] }) {
+  const tap = pending
+  if (!tap || !appWindow(source)) {
     reply?.postMessage(null)
     return
   }
-  if (ready) {
-    pending.client = source.id
-    if (data.buffer === pending.request.buffer && data.message === pending.request.message) pending.finish()
-    else (reply ?? source).postMessage(pending.request)
-  } else if (pending.client === source.id && data === pending.request.receipt) pending.finish()
+  const previous = tap.client
+  if (previous !== undefined && previous !== source.id) {
+    const original = await self.clients.get(previous)
+    if (appWindow(original) || pending !== tap || tap.client !== previous) {
+      reply?.postMessage(null)
+      return
+    }
+  }
+  tap.client = source.id
+  if (data.buffer === tap.request.buffer && data.message === tap.request.message) tap.finish()
+  else (reply ?? source).postMessage(tap.request)
+}
+
+self.addEventListener("message", event => {
+  const { source, data } = event
+  if (data === "snug-listening" || data?.type === "snug-listening") event.waitUntil(collect(event))
+  else if (pending && source?.id === pending.client && data === pending.request.receipt) pending.finish()
 })
 
 function deliver(client, target) {

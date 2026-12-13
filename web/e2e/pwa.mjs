@@ -274,23 +274,45 @@ try {
       const response = await route.fetch()
       const body = (await response.text()).replace('type="module"', 'type="delayed"')
       await route.fulfill({ response, body })
-    }, { times: 1 })
-    await page.goto(starting.href)
-    await page.evaluate(() => {
-      navigator.serviceWorker.addEventListener("message", () => { window.early = true }, { once: true })
-      navigator.serviceWorker.startMessages()
-    })
-    await worker.push(JSON.stringify(note))
-    async function startApp() {
+    }, { times: 2 })
+    async function earlyTap(startApp) {
+      await page.goto(starting.href)
+      await page.evaluate(() => {
+        navigator.serviceWorker.addEventListener("message", () => { window.early = true }, { once: true })
+        navigator.serviceWorker.startMessages()
+      })
+      await worker.push(JSON.stringify(note))
+      await Promise.all([worker.tap(), boot(startApp)])
+    }
+    async function boot(startApp) {
       await page.waitForFunction(() => window.early, undefined, { timeout: 5000 })
       await peer.evaluate(() => {
         navigator.serviceWorker.onmessage = () => { window.routed = true }
         navigator.serviceWorker.controller.postMessage("snug-listening")
       })
-      await page.evaluate(async () => { await import(document.querySelector('script[type="delayed"]').src) })
+      await startApp()
     }
-    await Promise.all([worker.tap(), startApp()])
+    await earlyTap(async () => {
+      const sibling = new URL("?sibling", baseUrl)
+      await context.route(sibling.href, route => route.fulfill({ contentType: "text/html", body: "<title>Another app window</title>" }), { times: 1 })
+      await peer.goto(sibling.href)
+      const claimed = await peer.evaluate(() => new Promise(resolve => {
+        const { port1, port2 } = new MessageChannel()
+        const timer = setTimeout(() => resolve("no answer"), 2000)
+        port1.onmessage = ({ data }) => {
+          clearTimeout(timer)
+          port1.close()
+          resolve(data)
+        }
+        navigator.serviceWorker.controller.postMessage("snug-listening", [port2])
+      }))
+      check(claimed === null, "another app window cannot take a tap from its live recipient")
+      await peer.goto(other.href)
+      await page.evaluate(async () => { await import(document.querySelector('script[type="delayed"]').src) })
+    })
     await landed("a tap reaches the app even when the window opens before its scripts have run")
+    await earlyTap(() => page.reload())
+    await landed("a tap reaches the replacement window after a reload during startup")
     check(!await peer.evaluate(() => window.routed), "a different window cannot collect that tap")
 
     await worker.push(JSON.stringify(note))
