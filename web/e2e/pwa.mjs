@@ -243,10 +243,13 @@ try {
       }
       await page.locator(".topic-line").click()
       await tapHere("topic")
-      if (!await page.locator("[data-panel=members]").isVisible()) await page.locator(".head-people").click()
-      await page.getByRole("searchbox", { name: /Find someone in #lounge/ }).fill(visitor)
-      await page.getByRole("button", { name: `Moderate ${visitor}` }).click()
-      await page.getByRole("menuitem", { name: "Kick…" }).click()
+      const askToKick = async () => {
+        if (!await page.locator("[data-panel=members]").isVisible()) await page.locator(".head-people").click()
+        await page.getByRole("searchbox", { name: /Find someone in #lounge/ }).fill(visitor)
+        await page.getByRole("button", { name: `Moderate ${visitor}` }).click()
+        await page.getByRole("menuitem", { name: "Kick…" }).click()
+      }
+      await askToKick()
       const actions = []
       const record = (request) => {
         if (request.url().endsWith("/moderate")) actions.push(request.method())
@@ -255,14 +258,39 @@ try {
       await tapHere("moderate")
       page.off("request", record)
       check(actions.length === 0, "a notification dismisses the confirmation without kicking anyone")
+      const delayed = Promise.withResolvers()
+      const earlier = "Earlier request finished"
+      const reason = page.locator("[data-panel=moderate] input")
+      await page.route("**/moderate", async route => {
+        await delayed.promise
+        await route.fulfill({ json: { confirmed: true, note: earlier } })
+      }, { times: 1 })
+      try {
+        await askToKick()
+        await reason.fill("First reason")
+        await Promise.all([page.waitForRequest("**/moderate"), reason.press("Enter")])
+        await tapHere("moderate")
+        await askToKick()
+        await reason.fill("Second reason")
+      } finally {
+        delayed.resolve()
+      }
+      await page.getByText(earlier, { exact: true }).waitFor()
+      check(await reason.isVisible() && await reason.inputValue() === "Second reason", "a late reply leaves the new confirmation and its reason open")
+      if (await reason.isVisible()) await page.locator("[data-panel=moderate]").getByRole("button", { name: "Cancel" }).click()
       const nick = await demoNick(page)
       const dm = await beforeSnapshot(() => page.evaluate(() => window.dispatchEvent(new Event("online"))), async () => {
         guest.send(`PRIVMSG ${nick} :${visitor} first message`)
-        const hit = await page.waitForFunction(async (visitor) => {
-          const result = await (await fetch("/api/search?q=" + visitor)).json()
-          return result.hits.find(entry => entry.text === visitor + " first message")
-        }, visitor, { polling: 100, timeout: 10_000 })
-        const { buffer, id: message } = await hit.jsonValue()
+        const { buffer, id: message } = await page.evaluate(async visitor => {
+          const end = performance.now() + 10_000
+          do {
+            const result = await (await fetch("/api/search?q=" + visitor)).json()
+            const hit = result.hits.find(entry => entry.text === visitor + " first message")
+            if (hit) return hit
+            await new Promise(resolve => setTimeout(resolve, 100))
+          } while (performance.now() < end)
+          throw new Error("The new message did not reach history")
+        }, visitor)
         await worker.push(JSON.stringify({ ...note, buffer, message }))
         await worker.tap()
         return { buffer, message }
