@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 
+import { deviceAlert } from "@/core/presentation"
 import type { Standing } from "@/core/alerts"
 
 import { useAlerts, useAlertsState } from "../kit"
@@ -9,8 +10,8 @@ const explanations: Record<Standing["kind"], string> = {
   checking: "Checking this device.",
   unsupported: "",
   blocked: "Notifications are blocked for blabbrr in this browser. Allow them in the site settings, then come back here.",
-  off: "Get a notification on this device when someone mentions you or sends you a private message.",
-  on: "This device gets a notification when someone mentions you or sends you a private message.",
+  off: deviceAlert(false, false).hint,
+  on: deviceAlert(true, false).hint,
 }
 
 const reasons = {
@@ -18,14 +19,6 @@ const reasons = {
   install: "On an iPhone or iPad, add blabbrr to the Home Screen first. Then open it from there and turn notifications on.",
   browser: "This browser cannot show notifications for blabbrr.",
 } as const
-
-const summaries: Record<Standing["kind"], string> = {
-  checking: "Checking this device",
-  unsupported: "Not available here",
-  blocked: "Blocked in this browser",
-  off: "Off on this device",
-  on: "On for this device",
-}
 
 export function DeviceAlerts() {
   const alerts = useAlerts()
@@ -44,23 +37,23 @@ export function DeviceAlerts() {
       </p>
       {standing.kind === "off" && (
         <Button type="button" disabled={busy} onClick={() => void alerts.turnOn()}>
-          {busy ? "Turning on" : "Notify me on this device"}
+          {deviceAlert(false, busy).action}
         </Button>
       )}
       {standing.kind === "on" && (
         <Button type="button" variant="outline" disabled={busy} onClick={() => void alerts.turnOff()}>
-          {busy ? "Turning off" : "Stop notifying this device"}
+          {deviceAlert(true, busy).action}
         </Button>
       )}
     </div>
   )
 }
 
-export function useAlertsSummary(): string {
+export function useDeviceStatus(): Standing["kind"] {
   const alerts = useAlerts()
   const { standing } = useAlertsState()
   useEffect(() => {
     void alerts.refresh()
   }, [alerts])
-  return summaries[standing.kind]
+  return standing.kind
 }

@@ -49,11 +49,12 @@ var fastTiming = ircconn.Timing{
 }
 
 type rig struct {
-	handler http.Handler
-	raw     http.Handler
-	chat    *bouncer.Bouncer
-	reader  *history.Reader
-	irc     *simnet.Server
+	notifier *push.Notifier
+	handler  http.Handler
+	raw      http.Handler
+	chat     *bouncer.Bouncer
+	reader   *history.Reader
+	irc      *simnet.Server
 }
 
 var owner = `{"username":"silt","password":"correct horse"}`
@@ -72,7 +73,7 @@ func (s signedIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs.FS) Parts {
 	t.Helper()
-	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{})
+	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{Hold: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +130,9 @@ func startRig(t *testing.T, config Config) rig {
 		"assets/app.js":   {Data: []byte("1")},
 		"themes/nord.css": {Data: []byte(`[data-theme="nord"] {}`)},
 	}
-	raw := New(newParts(t, store, chat, site), config)
-	return rig{handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
+	parts := newParts(t, store, chat, site)
+	raw := New(parts, config)
+	return rig{notifier: parts.Notifier, handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
 }
 
 func (r rig) joinLounge(t *testing.T) {
@@ -1099,5 +1101,61 @@ func TestNetworksAreReorderedAndEveryDeviceHearsTheNewOrder(t *testing.T) {
 	}
 	if code, body := call(http.MethodPut, "/api/networks/order", `{"networks":"first"}`); code != http.StatusBadRequest {
 		t.Errorf("an order that is not a list answered %d %s, want 400", code, body)
+	}
+}
+
+func TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	desktop := openStream(t, server, "?notifications=1")
+	browser := openStream(t, server, "")
+	desktop.next(t, "snapshot")
+	browser.next(t, "snapshot")
+
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = started.notifier.Run(t.Context(), func(ctx context.Context) (push.Feed, error) {
+			_, feed, err := started.chat.Watch(ctx)
+			if err == nil {
+				started.irc.Say("zeph", "#lounge", "reader: hello")
+			}
+			return feed, err
+		})
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-done:
+			if runErr != nil {
+				t.Error(runErr)
+			}
+		case <-time.After(waitLimit):
+			t.Error("notifier did not stop after cancellation")
+		}
+	})
+	browser.lineIDs(t, "reader: hello")
+	ids := desktop.lineIDs(t, "reader: hello")
+	event := desktop.next(t, "notification")
+	var got push.Note
+	if event.id != "" || json.Unmarshal([]byte(event.data), &got) != nil || got.Message != ids[len(ids)-1] || got.Buffer == 0 || got.Title != "zeph in #lounge" || got.Body != "reader: hello" {
+		t.Fatalf("expected a notification without a replay cursor, got %+v", event)
+	}
+	started.irc.Say("zeph", "#lounge", "next line")
+	deadline := time.After(waitLimit)
+	for {
+		select {
+		case event := <-browser.events:
+			if event.kind == "notification" {
+				t.Fatalf("a browser using push received an extra event: %+v", event)
+			}
+			if event.kind == "message" && strings.Contains(event.data, "next line") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("browser missed the next line")
+		}
 	}
 }

@@ -1,1 +1,1 @@
-export { AppShell } from "./AppShell"
+export { AppNotices, AppShell } from "./AppShell"

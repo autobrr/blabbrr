@@ -1,0 +1,739 @@
+#![forbid(unsafe_code)]
+
+use blabbrr_core::{
+    Auth, Chat, Event, Link, Message, NetworkDraft, RosterState, SetupDraft, SojuLogin,
+};
+use chrono::Local;
+use rune::{
+    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
+    el, row, spacer, text, text_input,
+};
+use std::{collections::HashMap, env};
+
+mod account;
+mod activity;
+mod appearance;
+mod channel;
+mod chrome;
+mod composer;
+mod confirmation;
+mod conversation;
+mod drawer;
+mod gate;
+mod history;
+mod media;
+mod mentions;
+mod menus;
+mod message;
+mod moderation;
+mod networks;
+mod notices;
+mod palette;
+mod pending;
+mod picker;
+mod rooms;
+mod search;
+mod settings;
+mod stage;
+mod theme;
+mod topic;
+use blabbrr_core::{
+    PendingReply, QuoteMode, RoleMark,
+    layout::{self, Placement},
+};
+use drawer::*;
+use picker::PickerKey;
+use serde_json::{Value, json};
+use theme::*;
+
+include!(concat!(env!("BLABBRR_BINDINGS"), "/desktop.rs"));
+
+#[derive(Default)]
+struct Window {
+    chat: Chat,
+    media: media::Media,
+    handle: Option<rune::AppHandle<Window>>,
+    signing_in: bool,
+    demo: bool,
+    session: u64,
+    signing_out: Option<u64>,
+    requesting_notifications: bool,
+    notices: notices::Notices,
+    copied: HashMap<u64, f64>,
+    draft: TextEdit,
+    cycle: Value,
+    mentions: blabbrr_core::MentionCursor,
+    people_filter: TextEdit,
+    drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
+    away: bool,
+    seen_divider: Option<u64>,
+    anchors: HashMap<u64, (u64, f32)>,
+    timeline_top: f32,
+    timeline_height: f32,
+
+    focused: bool,
+    form: Form,
+    screen: Screen,
+    overlay: Option<menus::Overlay>,
+    ticket: u64,
+    settings: Value,
+    folded: std::collections::HashSet<u64>,
+    following_sort: rune_kit_core::SortableState,
+    quiet_sort: rune_kit_core::SortableState,
+    reply: Option<PendingReply>,
+    quote: QuoteMode,
+    prefix: String,
+    plan_id: Option<u64>,
+    expanded: std::collections::HashSet<u64>,
+    version: u64,
+}
+
+impl Window {
+    fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
+        self.focused = focused;
+        self.read();
+    }
+
+    fn set_away(&mut self, away: bool) -> bool {
+        if self.away == away {
+            return false;
+        }
+        self.away = away;
+        self.read();
+        true
+    }
+    fn following_live(&self) -> bool {
+        !self.away && !self.chat.has_newer
+    }
+
+    fn read(&mut self) {
+        self.chat.read(self.following_live(), self.focused);
+    }
+    fn receive(&mut self, event: Event, tx: &mut Tx) {
+        let input = match event {
+            Event::Response(id, result) => {
+                if self.signing_out == Some(id) {
+                    self.signing_out = None;
+                    match result {
+                        Ok(_) => self.sign_out(),
+                        Err(reason) => {
+                            if self.form.section() == Some(layout::Section::Account) {
+                                self.form.account.logout_error = reason;
+                            } else {
+                                self.chat.problem = reason;
+                            }
+                        }
+                    }
+                } else if let Some(key) = self.media_response(id) {
+                    self.save_card(key, result.unwrap_or_default())
+                } else {
+                    self.respond(id, result, tx);
+                }
+                return;
+            }
+            Event::LoginFailed(reason) => {
+                if self.chat.auth == Auth::Open {
+                    self.sign_out();
+                }
+                self.signing_in = false;
+                self.form.error = reason;
+                tx.scroll_into_view("gate-feedback");
+                return;
+            }
+            Event::Notice(reason) => {
+                self.chat.problem = reason;
+                return;
+            }
+            Event::Input(input) => input,
+        };
+        let auth = self.chat.auth;
+        let previous = self.chat.active;
+        let synced = self.chat.synced;
+        let Some(change) = self.chat.apply(input) else {
+            return;
+        };
+        if auth != self.chat.auth {
+            self.auth_changed(auth, tx);
+        }
+        if self.chat.auth != Auth::Open {
+            return;
+        }
+        if let Screen::Remove(id) = self.screen
+            && !self.chat.networks.iter().any(|network| network.id == id)
+        {
+            self.show(Screen::None, tx);
+        }
+        if let Screen::Topic(room) = self.screen
+            && (self.chat.active != Some(room) || self.chat.sidebar.topic.is_none())
+        {
+            self.show(Screen::None, tx);
+        }
+        if let Screen::Modes(room) = self.screen {
+            self.sync_modes(room, tx);
+        }
+        self.reconcile_menu();
+        if let Some(cmd) = change.completed {
+            if previous == Some(cmd.room) && self.draft.text == cmd.text {
+                self.draft.clear();
+                self.clear_reply();
+                self.quote = QuoteMode::Auto;
+            } else if self
+                .drafts
+                .get(&cmd.room)
+                .is_some_and(|(draft, _, _)| draft.text == cmd.text)
+            {
+                self.drafts.remove(&cmd.room);
+            }
+        }
+        for note in change.notifications {
+            self.notify(note);
+        }
+        if change.preferences {
+            self.invalidate_cards()
+        }
+        if !synced && self.chat.synced {
+            self.persist();
+            self.folded = items(&self.settings["folded"])
+                .iter()
+                .filter_map(Value::as_u64)
+                .collect();
+        }
+        if previous != self.chat.active {
+            self.switch(previous, tx)
+        }
+        if change.media {
+            self.load_media()
+        }
+        self.land(tx);
+        self.read();
+        tx.instant();
+    }
+    fn land(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.chat.target.take()
+            && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
+        {
+            tx.scroll_key_to(
+                format!("msg-{}", m.id),
+                self.timeline_height * layout::TARGETOFFSETRATIO,
+            );
+            self.away = true;
+        }
+    }
+    fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
+        self.overlay = None;
+        if let Some(previous) = previous {
+            self.drafts.insert(
+                previous,
+                (
+                    std::mem::take(&mut self.draft),
+                    self.reply.take(),
+                    std::mem::take(&mut self.quote),
+                ),
+            );
+        }
+        let (draft, reply, quote) = self
+            .chat
+            .active
+            .and_then(|v| self.drafts.remove(&v))
+            .unwrap_or_default();
+        self.draft = draft;
+        self.reset_completion();
+        self.settings["active"] = json!(self.chat.active);
+        self.persist();
+        self.people_filter.clear();
+        tx.scroll_to_instant("people", 0., 0.);
+        self.away = false;
+        self.clear_reply();
+        self.quote = quote;
+        if let Some(target) = reply {
+            self.restore_reply(target, tx)
+        }
+        self.seen_divider = None;
+        self.expanded.clear();
+        self.copied.clear();
+        let anchor = self.chat.active.and_then(|id| self.anchors.remove(&id));
+        if self.chat.target.is_none() {
+            if !self.chat.following
+                && let Some((id, offset)) = anchor
+            {
+                tx.scroll_key_to(format!("msg-{id}"), offset);
+                self.away = true;
+            } else {
+                tx.scroll_to_bottom_instant("timeline");
+            }
+        }
+    }
+    fn open(&mut self, id: u64, tx: &mut Tx) {
+        let previous = self.chat.active;
+        if previous != Some(id) {
+            self.chat.open(id);
+            self.switch(previous, tx)
+        }
+        self.show(Screen::None, tx);
+    }
+    fn jump(&mut self, room: u64, id: u64, tx: &mut Tx) {
+        let previous = self.chat.active;
+        self.chat.jump(room, Some(id));
+        if previous != Some(room) {
+            self.switch(previous, tx)
+        }
+        self.land(tx);
+        self.show(Screen::None, tx);
+    }
+    fn latest(&mut self, tx: &mut Tx) {
+        if self.chat.has_newer
+            && let Some(id) = self.chat.active
+        {
+            self.chat.jump(id, None);
+        }
+        self.away = false;
+        tx.scroll_to_bottom_instant("timeline");
+        self.read();
+    }
+    fn submit(&mut self, tx: &mut Tx) {
+        if self.chat.send_reply(
+            &self.draft.text,
+            self.reply.as_ref().map(|target| (target, self.quote)),
+        ) && !self.chat.running
+        {
+            self.draft.clear();
+            self.clear_reply();
+            self.quote = QuoteMode::Auto;
+            self.latest(tx);
+        }
+        tx.focus("composer", false);
+    }
+}
+fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
+    Typeface::default().label(value, size, weight, color)
+}
+
+fn action(key: &str, title: &str) -> El {
+    let primary = matches!(
+        key,
+        "login" | "create" | "save-network" | "import" | "discover"
+    );
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .h(30.0)
+        .px(11.0)
+        .center()
+        .radius(7.0)
+        .fill(if primary { blue() } else { panel() })
+        .hover(if primary {
+            mix(blue(), foreground(), 0.14)
+        } else {
+            hover()
+        })
+        .child(label(
+            title,
+            14.,
+            500.,
+            if primary { bg() } else { foreground() },
+        ))
+}
+
+fn role_ink(mark: &RoleMark) -> Color {
+    if mark.accent { blue() } else { dim() }
+}
+
+fn role_label(mark: &RoleMark, size: f32) -> El {
+    label(&mark.symbol, size, 650., role_ink(mark))
+        .label(&mark.title)
+        .help(&mark.title)
+}
+
+fn nick_color(nick: &str) -> Color {
+    let hash = nick
+        .to_lowercase()
+        .chars()
+        .fold(0u32, |n, c| n.wrapping_mul(31).wrapping_add(c as u32));
+    rune::oklch(
+        foreground().to_oklab()[0].clamp(0.45, 0.82),
+        0.11,
+        (20 + (hash % 12) * 28) as f32,
+    )
+}
+
+struct TranscriptLine {
+    compact: bool,
+    lead: bool,
+    rem: f32,
+    size: f32,
+    gap: f32,
+}
+
+fn timestamp(ts: i64, rem: f32) -> El {
+    label(blabbrr_core::clock_time(ts), 0.75 * rem, 400., dim()).help(blabbrr_core::full_time(ts))
+}
+
+fn grid_length(px: f32) -> f32 {
+    (px * 64.).floor() / 64.
+}
+
+impl TranscriptLine {
+    fn new(s: &Window, compact: bool, lead: bool) -> Self {
+        let rem = s.rem();
+        let size = if compact { rem } else { s.text_size() };
+        let gap = if compact {
+            layout::COMPACTGAP
+        } else {
+            layout::GAP
+        } * rem;
+        Self {
+            compact,
+            lead,
+            rem,
+            size,
+            gap: grid_length(gap),
+        }
+    }
+
+    fn style(&self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size, weight).lh((self.size * layout::LINEHEIGHT).round())
+    }
+
+    fn render(&self, time: El, author: El, body: El) -> El {
+        let Self {
+            compact,
+            lead,
+            rem,
+            gap,
+            ..
+        } = *self;
+        let time = time.font(self.style(0.75 * rem, 400.));
+        let entry = row()
+            .w_full()
+            .pl(layout::GUTTER * rem)
+            .pr(layout::GUTTER * rem + gap)
+            .mt(if !lead {
+                0.
+            } else if compact {
+                9.
+            } else {
+                3.
+            })
+            .py(1.)
+            .gap(gap);
+        if compact {
+            let mut block = col().key("compact-line").grow(1.).min_w(0.);
+            if lead {
+                block = block.child(row().items_baseline().gap(gap).child(author).child(time));
+            }
+            entry.child(block.child(body.w_full()))
+        } else {
+            let time = time.mt(if cfg!(target_os = "macos") && rem == 16. {
+                2.
+            } else {
+                1.
+            });
+            let time = if lead {
+                time
+            } else {
+                time.group_opacity(0., 1.)
+            };
+            entry
+                .child(time.w(grid_length(layout::TIME * rem)))
+                .child(author.w(grid_length(layout::NICK * rem)).justify_end())
+                .child(body.grow(1.).self_start())
+        }
+    }
+}
+
+fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El {
+    let id = m.id;
+    let layout = TranscriptLine::new(s, compact, item.lead);
+    let size = layout.size;
+    let rem = layout.rem;
+    let mut author = row().min_w(0.);
+    let action = m.kind == "action";
+    if item.lead && (compact || !action) {
+        if let Some(mark) = &item.mark {
+            author = author.child(
+                role_label(mark, size)
+                    .font(layout.style(size, 650.))
+                    .key(format!("author-role-{id}"))
+                    .selectable(!action),
+            );
+        }
+        author = author.child(
+            label(
+                &m.nick,
+                size,
+                700.,
+                if m.mine {
+                    foreground()
+                } else {
+                    nick_color(&m.nick)
+                },
+            )
+            .font(layout.style(size, 700.))
+            .key(format!("author-{id}"))
+            .truncate()
+            .help_when_truncated(&m.nick)
+            .selectable(!action),
+        );
+        if action {
+            author = author.inert().opacity(0.);
+        } else if item.relay.is_some() {
+            author = author.on_secondary_press(move |s: &mut Window, point, _| {
+                if let Some((room, action)) = s.relay_target(id) {
+                    s.overlay = Some(menus::Overlay::Relay {
+                        id,
+                        room,
+                        action: action.clone(),
+                        point,
+                    });
+                }
+            });
+        }
+        if let Some(via) = &m.via {
+            author = author.child(
+                label(format!("via {via}"), 0.75 * rem, 500., dim())
+                    .key(format!("via-{id}"))
+                    .selectable(!action)
+                    .ml(0.4 * rem)
+                    .pt(3.)
+                    .truncate(),
+            );
+        }
+    }
+    let body = s
+        .message_text(m, item, size)
+        .key(format!("body-{id}"))
+        .min_w(0.);
+    let mut entry = layout
+        .render(
+            timestamp(m.ts, rem)
+                .key(format!("message-time-{id}"))
+                .selectable(item.lead),
+            author,
+            body,
+        )
+        .key(format!("line-{id}-{compact}"))
+        .hover_group()
+        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
+        .hover(hover());
+    if m.highlight || s.chat.flash == Some(id) {
+        entry = entry.fill(tint());
+        entry = entry.child(
+            el().key(format!("mark-{id}"))
+                .pin(Some(0.), Some(0.), None, Some(0.))
+                .w(3.)
+                .fill(blue()),
+        );
+    }
+    if let Some(actions) = &item.actions {
+        entry = entry.child(message::buttons(s, m, actions, rem));
+    }
+    entry
+}
+
+fn chat_list(key: &'static str) -> El {
+    col()
+        .key(key)
+        .grow(1.)
+        .min_h(0.)
+        .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
+}
+
+fn timeline(s: &Window, compact: bool) -> El {
+    let list = chat_list("timeline")
+        .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
+            s.timeline_top = top;
+            s.timeline_height = height;
+            tx.live_only();
+        })
+        .w_full()
+        .scroll(ScrollSpec {
+            stick_bottom: !s.away,
+        })
+        .scroll_anchor()
+        .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), Window::set_away)
+        .child(history::content(s, compact));
+    let Some(handle) = s.handle.clone().filter(|_| s.away) else {
+        return list;
+    };
+    let room = s.chat.active;
+    list.on_scroll_offset(move |position| {
+        if position.max[1] - position.offset[1] < layout::FOLLOWSLACKPX {
+            handle.update_if(move |s, _| s.chat.active == room && s.set_away(false));
+        }
+    })
+}
+
+enum Dock {
+    Channels,
+    People,
+}
+
+impl Window {
+    fn side_panels(&self, width: f32) -> layout::SidePanels {
+        layout::side_panels(
+            width / 16.,
+            self.settings["hideChannels"] != true,
+            self.settings["hidePeople"] != true,
+            !matches!(self.chat.roster.state, RosterState::None),
+        )
+    }
+}
+
+fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    cx.press_on_return();
+    let appearance = (s.screen == Screen::Themes)
+        .then(|| {
+            s.chat
+                .appearance(&s.settings, s.form.picker.preview, cx.system_dark())
+        })
+        .flatten();
+    let fonts = theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
+    if s.chat.auth != Auth::Open {
+        return s.gate(cx.window_size()).child(fonts);
+    }
+    let width = cx.window_size().0;
+    let drawer = s.screen != Screen::None;
+    let sides = s.side_panels(width);
+    let channels = sides.channels == Placement::Dock;
+    let people = sides.people == Placement::Dock;
+    let transcript = width / s.rem()
+        - if channels { layout::SIDEBAR } else { 0. }
+        - if people { layout::PEOPLE } else { 0. };
+    let compact = transcript < layout::TRANSCRIPT;
+    let mut main = col()
+        .h_full()
+        .min_w(0.0)
+        .grow(1.0)
+        .child(chrome::header(s, sides).key("header"))
+        .child(el().w_full().h(1.0).fill(edge()));
+    if let Some(banner) = &s.chat.banner {
+        main = main.child(stage::banner(banner, s.rem()));
+    }
+    main = match &s.chat.stage {
+        blabbrr_core::Stage::Conversation => {
+            let suggestions = s.suggestions();
+            let expanded = suggestions
+                .as_ref()
+                .is_some_and(|panel| !panel.options.is_empty());
+            let mut chat = col()
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .child(timeline(s, compact));
+            chat = s.timeline_jumps(chat);
+            if let Some(panel) = suggestions {
+                chat = chat.child(mentions::popup(
+                    panel,
+                    transcript,
+                    cx.window_size().1,
+                    s.rem(),
+                ));
+            }
+            main.child(chat)
+                .child(el().key("composer-border").w_full().h(1.0).fill(edge()))
+                .child(composer::view(s, transcript, expanded).key("compose-area"))
+        }
+        blabbrr_core::Stage::Welcome {
+            title,
+            description,
+            action,
+        } => main.child(stage::welcome(
+            title,
+            description,
+            action,
+            width,
+            transcript,
+            s.rem(),
+        )),
+        blabbrr_core::Stage::Waiting => main.child(stage::blank(true)),
+        blabbrr_core::Stage::Blank => main.child(stage::blank(false)),
+    };
+    let mut root = row()
+        .w_full()
+        .h_full()
+        .fill(bg())
+        .on_key_preview(Window::key);
+    if !drawer && sides.channels == Placement::Pane && s.overlay.is_none() {
+        root = root.on_wheel(Window::wheel_pane);
+    }
+    if channels {
+        root = root
+            .child(chrome::sidebar(s).key("sidebar"))
+            .child(el().w(1.).h_full().fill(sidebar_colors().border))
+    }
+    let side = if drawer {
+        s.side_overlay(width, sides)
+    } else {
+        None
+    };
+    if let Some((offset, _)) = &side
+        && *offset != 0.
+    {
+        main = main.w(width).pin(Some(*offset), Some(0.), None, Some(0.));
+    }
+    root = root.child(main.key("conversation"));
+    if people && let Some(room) = s.chat.active {
+        root = root.child(chrome::people(s, room, chrome::PeoplePanel::Dock))
+    }
+    if let Some(panel) = appearance {
+        root = root.child(s.appearance_panel(&panel, width, cx.window_size().1))
+    } else if let Some((_, panel)) = side {
+        root = root.child(panel);
+    } else if drawer {
+        root = root.child(s.dialog(width, cx.window_size().1, sides))
+    }
+    if let Some(region) = s.notices.view(width, s.rem()) {
+        root = root.child(region);
+    }
+    s.overlay_layer(root, width, cx.window_size().1)
+        .child(fonts)
+}
+
+fn app() -> App<Window> {
+    let app = App::new(AppSpec {
+        fonts: theme::FONTS,
+        poll: Some(|s: &mut Window, now, tx| {
+            let preview = s.poll_preview(now, tx);
+            let copied = s.poll_copies(now, tx);
+            s.poll_notices(now, tx) || preview || copied
+        }),
+        ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
+    })
+    .on_focus(Window::focus_changed)
+    .on_key_capture(Window::panel_shortcut)
+    .chrome(rune::Chrome {
+        full_size_content: false,
+        ..rune::Chrome::DEFAULT
+    });
+    let app = app.on_close_request(|s: &mut Window, tx: &mut Tx| {
+        if s.chat.auth == Auth::Open && s.settings["background"] == true {
+            s.focus_changed(false, tx);
+            tx.minimize();
+            rune::CloseResponse::Defer
+        } else {
+            rune::CloseResponse::Close
+        }
+    });
+    let handle = app.handle();
+    if !cfg!(test) && env::var_os("BLABBRR_DEMO_PASSWORD").is_none() {
+        account::notifications(handle.clone())
+    }
+    app.init(move || Window::initialize(handle))
+}
+
+fn main() {
+    if env::args_os().nth(1).as_deref() == Some("--font-licenses".as_ref()) {
+        print!("{}", theme::LICENSES);
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    rune::set_app_icon(include_bytes!("../../../web/public/icon-512.png").as_slice())
+        .expect("bundled blabbrr icon");
+    app().run();
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,13 +1,9 @@
 import { useState, type CSSProperties } from "react"
 
+import { initialOf } from "@/core/presentation"
 import type { NetworkStatus } from "@/protocol"
 
 import { nickHue } from "../kit"
-
-export function initialOf(name: string): string {
-  const letter = Array.from(name).find((char) => /[\p{L}\p{N}]/u.test(char))
-  return (letter ?? "?").toLocaleUpperCase()
-}
 
 export function NetworkMark({ network }: { readonly network: NetworkStatus }) {
   const [broken, setBroken] = useState<string | null>(null)

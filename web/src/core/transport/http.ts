@@ -102,6 +102,10 @@ export type SojuLogin = {
   password: string
 }
 
+function sojuCredentials(login: SojuLogin): SojuLogin {
+  return { ...login, address: login.address.trim(), username: login.username.trim() }
+}
+
 export type Credentials = { readonly username: string; readonly password: string }
 
 export type SignIn = Credentials & { readonly rememberMe: boolean }
@@ -146,7 +150,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "members" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown): T }
 
@@ -154,39 +158,48 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { body?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { session?: "save" | "clear"; body?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
-export type ApiOptions = { readonly root?: string; readonly fetch?: typeof fetch }
+type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
-async function send<T>(platform: Required<ApiOptions>, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? defaultTimeoutMs)
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
-  let response: Response
-  try {
-    response = await platform.fetch(`${platform.root}${path}`, {
-      method,
-      signal,
-      credentials: "same-origin",
-      headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    })
-  } catch (cause) {
-    if (options.signal?.aborted) {
-      throw cause
+export type ApiOptions = { readonly root?: string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
+
+function browserExchange({ root = "", fetch: request = (input, init) => fetch(input, init) }: ApiOptions): Exchange {
+  return async (method, path, options, timeoutMs) => {
+    const timeout = AbortSignal.timeout(timeoutMs)
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+    let response: Response
+    try {
+      response = await request(`${root}${path}`, {
+        method,
+        signal,
+        credentials: "same-origin",
+        headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      })
+    } catch (cause) {
+      if (options.signal?.aborted) {
+        throw cause
+      }
+      if (timeout.aborted) {
+        throw new ApiError("timeout", "The server took too long to answer.")
+      }
+      throw new ApiError("offline", "The server cannot be reached.")
     }
-    if (timeout.aborted) {
-      throw new ApiError("timeout", "The server took too long to answer.")
-    }
-    throw new ApiError("offline", "The server cannot be reached.")
+    const payload: unknown = await response.json().catch(() => null)
+    return { status: response.status, payload }
   }
-  const payload: unknown = await response.json().catch(() => null)
-  if (!response.ok) {
-    throw new ApiError(failureFor(response.status), errorText(payload) ?? `The server answered ${response.status}.`, response.status)
+}
+
+async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
+  const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
+  if (status < 200 || status >= 300) {
+    throw new ApiError(failureFor(status), errorText(payload) ?? `The server answered ${status}.`, status)
   }
   try {
     return parser.parse(payload)
   } catch {
-    throw new ApiError("malformed", "The server sent an answer this client cannot read.", response.status)
+    throw new ApiError("malformed", "The server sent an answer this client cannot read.", status)
   }
 }
 
@@ -223,15 +236,15 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
 }
 
 export function createApi(options: ApiOptions = {}): Api {
-  const platform: Required<ApiOptions> = { root: options.root ?? "", fetch: options.fetch ?? ((input, init) => fetch(input, init)) }
-  const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(platform, method, path, parser, extra)
+  const exchange = options.exchange ?? browserExchange(options)
+  const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
   return {
     me: () => request("GET", "/api/auth/me", account),
     setupState: () => request("GET", "/api/auth/check-setup", setupState),
-    setUp: (credentials) => request("POST", "/api/auth/setup", account, { body: credentials }),
-    signIn: (signIn) => request("POST", "/api/auth/login", account, { body: signIn }),
-    signOut: () => request("POST", "/api/auth/logout", nothing),
-    changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { body: { currentPassword, newPassword } }),
+    setUp: (credentials) => request("POST", "/api/auth/setup", account, { session: "save", body: credentials }),
+    signIn: (signIn) => request("POST", "/api/auth/login", account, { session: "save", body: signIn }),
+    signOut: () => request("POST", "/api/auth/logout", nothing, { session: "clear" }),
+    changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { session: "save", body: { currentPassword, newPassword } }),
     page: (buffer, cursor, limit, signal) => request("GET", `/api/buffers/${buffer}/messages?${cursorQuery(cursor, limit)}`, page, { signal }),
     send: (buffer, body) => request("POST", `/api/buffers/${buffer}/messages`, sendResult, { body, timeoutMs: sendTimeoutMs }),
     markRead: (buffer, upTo) => request("PUT", `/api/buffers/${buffer}/read`, readState, { body: { upTo } }),
@@ -261,8 +274,8 @@ export function createApi(options: ApiOptions = {}): Api {
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
-    sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: login, signal, timeoutMs: 20_000 })).networks,
-    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...login, names }, timeoutMs: 60_000 })).networks,
+    sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
+    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
     pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),

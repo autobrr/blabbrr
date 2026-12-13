@@ -44,7 +44,7 @@
     --radius: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="white"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="white"]:not([data-scheme="light"]) {
         --background: oklch(0.2178 0 0);
         --foreground: oklch(0.9310 0 0);
         --card: oklch(0.1900 0 0);
@@ -87,7 +87,7 @@
         --radius: 0.25rem
     }
 }
-[data-theme="white"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="white"][data-scheme="dark"] {
     --background: oklch(0.2178 0 0);
     --foreground: oklch(0.9310 0 0);
     --card: oklch(0.1900 0 0);

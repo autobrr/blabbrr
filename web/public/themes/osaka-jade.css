@@ -44,7 +44,7 @@
     --radius: 0.375rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="osaka-jade"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="osaka-jade"]:not([data-scheme="light"]) {
         --background: oklch(0.2143 0.0177 170.0743);
         --foreground: oklch(0.8065 0.0606 110.8417);
         --card: oklch(0.1855 0.0148 171.9955);
@@ -87,7 +87,7 @@
         --radius: 0.375rem
     }
 }
-[data-theme="osaka-jade"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="osaka-jade"][data-scheme="dark"] {
     --background: oklch(0.2143 0.0177 170.0743);
     --foreground: oklch(0.8065 0.0606 110.8417);
     --card: oklch(0.1855 0.0148 171.9955);

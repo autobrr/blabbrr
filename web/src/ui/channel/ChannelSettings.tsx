@@ -1,25 +1,26 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type SubmitEvent } from "react"
+import { useEffect, useId, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type SubmitEvent } from "react"
 
-import type { BufferId, ChannelList, ChannelSettings as Reading, Moderation, ModerationKind } from "@/protocol"
+import { channelSettings, channelTitle, layout, topicEditor, topicText } from "@/core/presentation"
+import type { BufferId, Moderation, ModerationKind } from "@/protocol"
 
-import { Panel, TextInput, useLookups, useSession, useSessionState, useThrottled } from "../kit"
+import { Panel, TextInput, useLookups, useSession, useSessionState } from "../kit"
 import { Button, Checkbox, Label, toast } from "../primitives"
-import { applied, changed, entryCredit, entrySlot, lastOutsideChange, limitText, listWords, shown, switches, type Change, type Changes, type Settings, type Slot, type Switch } from "./settings"
+import { entryCredit } from "./settings"
+
+type Change = channelSettings.Change
+type Changes = channelSettings.Changes
+type Slot = channelSettings.Slot
 
 type Props = { readonly buffer: BufferId | null; readonly onClose: () => void }
 
-const outsideSettleMs = 1_000
-const landedMs = 900
-const failedWords = "That did not work. Try again."
 const nothing: readonly ModerationKind[] = []
 
 export function ChannelSettings({ buffer, onClose }: Props) {
   const name = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer && entry.kind === "channel")?.name ?? "")
-  const title = `${name} settings`
+  const title = channelTitle(name)
   return (
-    <Panel open={buffer !== null && name !== ""} onClose={onClose} name="channel" title={title} phone="drawer">
+    <Panel open={buffer !== null && name !== ""} onClose={onClose} name="channel" title={title}>
       <header className="sheet-head">
         <p className="sheet-title" aria-hidden>
           {title}
@@ -35,92 +36,79 @@ export function ChannelSettings({ buffer, onClose }: Props) {
 
 type Act = (slot: Slot, action: Moderation) => void
 
+function openEditor(id: BufferId, session: ReturnType<typeof useSession>, lookups: ReturnType<typeof useLookups>) {
+  let request: AbortController | undefined
+  const read = () => {
+    request?.abort()
+    request = new AbortController()
+    return lookups.channelSettings(id, request.signal)
+  }
+  const panel = channelSettings.editor(read, (action) => session.moderate(id, action), toast)
+  return {
+    ...panel,
+    close() {
+      panel.close()
+      request?.abort()
+    },
+  }
+}
+
 function Body({ id }: { readonly id: BufferId }) {
   const session = useSession()
   const lookups = useLookups()
-  const client = useQueryClient()
   const topic = useSessionState((state) => state.buffers.find((entry) => entry.id === id)?.topic?.text ?? "")
-  const read = useQuery({
-    queryKey: ["channel-settings", id],
-    queryFn: ({ signal }) => lookups.channelSettings(id, signal),
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  })
-  const [changes, setChanges] = useState<Changes>(new Map())
-  const outside = useThrottled(
-    useSessionState((state) => lastOutsideChange(state.timelines.get(id))),
-    outsideSettleMs,
-  )
-  const seen = useRef(outside)
+  const editor = useMemo(() => openEditor(id, session, lookups), [id, lookups, session])
+  const { data, error, changes } = useSyncExternalStore(editor.subscribe, editor.get)
+  const outside = useSessionState((state) => channelSettings.lastOutsideChange(state.timelines.get(id)))
+  useEffect(() => editor.observe(outside), [editor, outside])
   useEffect(() => {
-    if (outside !== seen.current) {
-      seen.current = outside
-      void client.invalidateQueries({ queryKey: ["channel-settings", id] })
+    const refresh = () => {
+      if (!document.hidden) void editor.refresh()
     }
-  }, [outside, client, id])
+    const shown = () => {
+      if (!document.hasFocus()) refresh()
+    }
+    editor.start(session.onResume)
+    document.addEventListener("visibilitychange", shown)
+    window.addEventListener("online", refresh)
+    return () => {
+      document.removeEventListener("visibilitychange", shown)
+      window.removeEventListener("online", refresh)
+      editor.close()
+    }
+  }, [editor, session])
 
-  const act: Act = (slot, action) => {
-    const settle = (change: Change | null) => setChanges((current) => changed(current, slot, change))
-    settle({ state: "sending", action })
-    void (async () => {
-      try {
-        const result = await session.moderate(id, action)
-        const queryKey = ["channel-settings", id]
-        const reading = client.isFetching({ queryKey }) > 0
-        if (reading) {
-          await client.cancelQueries({ queryKey })
-        }
-        if (result.confirmed) {
-          client.setQueryData<Reading>(queryKey, (data) => (data === undefined ? data : { ...data, settings: applied(data.settings, action) }))
-          const landed: Change = { state: "landed", action }
-          settle(landed)
-          setTimeout(() => setChanges((current) => (current.get(slot) === landed ? changed(current, slot, null) : current)), landedMs)
-        } else {
-          settle(null)
-        }
-        if (reading || !result.confirmed) {
-          void client.invalidateQueries({ queryKey })
-        }
-        if (result.note !== undefined) {
-          toast(result.note)
-        }
-      } catch (error) {
-        settle({ state: "failed", reason: error instanceof Error ? error.message : failedWords })
-      }
-    })()
-  }
-
-  const may = read.data?.may ?? nothing
-  const settings = read.data === undefined ? null : shown(read.data.settings, changes)
-  const topicLocked = settings !== null && settings.topicLock && !may.includes("topicLock")
+  const act: Act = (slot, action) => void editor.act(slot, action)
+  const may = data?.may ?? nothing
+  const settings = data && channelSettings.shown(data.settings, changes)
+  const modes = settings && channelSettings.modes(settings, may)
   return (
     <div className="sheet-body channel-settings">
-      <TopicField current={topic} locked={topicLocked} change={changes.get("topic")} act={act} />
-      {read.isPending && (
+      <TopicField current={topic} topicLock={settings?.topicLock ?? false} may={may} change={changes.get("topic")} act={act} />
+      {!data && error === undefined && (
         <div className="skeleton" role="status" aria-label="Asking the server how the channel is set">
           <span />
           <span />
           <span />
         </div>
       )}
-      {read.isError && (
+      {error !== undefined && (
         <div className="search-message" role="alert">
-          <p>{read.error.message}</p>
-          <Button type="button" variant="outline" onClick={() => void read.refetch()}>
+          <p>{error}</p>
+          <Button type="button" variant="outline" onClick={() => void editor.refresh()}>
             Try again
           </Button>
         </div>
       )}
-      {settings !== null && <Modes settings={settings} may={may} changes={changes} act={act} />}
-      {settings !== null && settings.lists.length > 0 && <Lists lists={settings.lists} may={may} changes={changes} act={act} />}
+      {modes && <Modes modes={modes} changes={changes} act={act} />}
+      {modes && modes.lists.length > 0 && <Lists lists={modes.lists} changes={changes} act={act} />}
     </div>
   )
 }
 
 function useDraft(current: string): readonly [string, (text: string) => void] {
   const [draft, setDraft] = useState({ text: current, base: current })
-  if (draft.base !== current && (draft.text === draft.base || draft.text === current)) {
+  if (channelSettings.followDraft(draft.base, draft.text, current)) {
     setDraft({ text: current, base: current })
   }
   return [draft.text, (text: string) => setDraft((was) => ({ ...was, text }))]
@@ -139,14 +127,15 @@ const stateOf = (change: Change | undefined) => ({
   "data-landed": change?.state === "landed" ? "" : undefined,
 })
 
-function TopicField({ current, locked, change, act }: { readonly current: string; readonly locked: boolean; readonly change: Change | undefined; readonly act: Act }) {
+function TopicField({ current, topicLock, may, change, act }: { readonly current: string; readonly topicLock: boolean; readonly may: readonly ModerationKind[]; readonly change: Change | undefined; readonly act: Act }) {
   const headingId = useId()
   const [draft, setDraft] = useDraft(current)
+  const { locked, hint, placeholder, action, request } = topicEditor(current, draft, topicLock, may)
   const sending = change?.state === "sending"
   const save = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault()
-    if (!locked && !sending && draft.trim() !== current.trim()) {
-      act("topic", { kind: "topic", text: draft.trim() })
+    if (!sending && request !== null) {
+      act("topic", request)
     }
   }
   const enter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -163,17 +152,18 @@ function TopicField({ current, locked, change, act }: { readonly current: string
         className="channel-topic-text"
         value={draft}
         rows={2}
+        style={{ minBlockSize: `${layout.topicMinLines}lh`, maxBlockSize: `${layout.topicMaxLines}lh` }}
         readOnly={locked || sending}
-        placeholder={locked ? "No topic." : "What the channel is about."}
-        onChange={(event) => setDraft(event.target.value.replace(/[\r\n]+/g, " "))}
+        placeholder={placeholder}
+        onChange={(event) => setDraft(topicText(event.target.value))}
         onKeyDown={enter}
       />
       {locked ? (
-        <p className="settings-hint">The topic is locked. Only channel operators can change it.</p>
+        <p className="settings-hint">{hint}</p>
       ) : (
         <div className="channel-actions">
-          <Button type="submit" size="sm" disabled={sending || draft.trim() === current.trim()}>
-            {sending ? "Saving…" : draft.trim() === "" && current !== "" ? "Clear the topic" : "Save the topic"}
+          <Button type="submit" size="sm" disabled={sending || request === null}>
+            {sending ? "Saving…" : action}
           </Button>
         </div>
       )}
@@ -182,48 +172,39 @@ function TopicField({ current, locked, change, act }: { readonly current: string
   )
 }
 
-function Modes({ settings, may, changes, act }: { readonly settings: Settings; readonly may: readonly ModerationKind[]; readonly changes: Changes; readonly act: Act }) {
+function Modes({ modes, changes, act }: { readonly modes: channelSettings.Modes; readonly changes: Changes; readonly act: Act }) {
   const headingId = useId()
-  const anyAllowed = switches.some((each) => may.includes(each.kind)) || may.includes("key") || may.includes("limit")
   return (
     <section className="setting" aria-labelledby={headingId}>
-      <h3 id={headingId}>Who can join and talk</h3>
-      {!anyAllowed && <p className="settings-hint">Only channel operators can change these.</p>}
-      {settings.note !== undefined && <p className="settings-hint">{settings.note}</p>}
+      <h3 id={headingId}>{modes.title}</h3>
+      {modes.hint && <p className="settings-hint">{modes.hint}</p>}
+      {modes.note !== undefined && <p className="settings-hint">{modes.note}</p>}
       <ul className="channel-switches">
-        {switches.map((each) => (
-          <SwitchRow key={each.kind} kind={each.kind} label={each.label} hint={each.hint} on={settings[each.kind]} allowed={may.includes(each.kind)} change={changes.get(each.kind)} act={act} />
+        {modes.toggles.map((each) => (
+          <SwitchRow key={each.kind} {...each} change={changes.get(each.kind)} act={act} />
         ))}
       </ul>
-      <KeyField current={settings.key} allowed={may.includes("key")} change={changes.get("key")} act={act} />
-      <LimitField current={settings.limit} allowed={may.includes("limit")} change={changes.get("limit")} act={act} />
+      {modes.fields.map((field) => <ModeField key={field.kind} field={field} change={changes.get(field.kind)} act={act} />)}
     </section>
   )
 }
 
-type SwitchProps = {
-  readonly kind: Switch
-  readonly label: string
-  readonly hint: string
-  readonly on: boolean
-  readonly allowed: boolean
+type SwitchProps = channelSettings.Modes["toggles"][number] & {
   readonly change: Change | undefined
   readonly act: Act
 }
 
-function SwitchRow({ kind, label, hint, on, allowed, change, act }: SwitchProps) {
+function SwitchRow({ kind, label, hint, on, request, change, act }: SwitchProps) {
   const hintId = useId()
   return (
     <li className="channel-row" {...stateOf(change)}>
       <Label className="form-check">
         <Checkbox
           checked={on}
-          disabled={!allowed}
+          disabled={!request || change?.state === "sending"}
           aria-describedby={hintId}
-          onCheckedChange={(checked) => {
-            if (change?.state !== "sending") {
-              act(kind, { kind, on: checked === true })
-            }
+          onCheckedChange={() => {
+            if (request) act(kind, request)
           }}
         />
         <span>{label}</span>
@@ -239,124 +220,74 @@ function Waiting({ id, hint }: { readonly id?: string; readonly hint: string }) 
     <p id={id} className="channel-hint">
       <span>{hint}</span>
       <span className="channel-wait" aria-hidden>
-        Waiting for the server…
+        {channelSettings.waiting}
       </span>
     </p>
   )
 }
 
-function KeyField({ current, allowed, change, act }: { readonly current: string | undefined; readonly allowed: boolean; readonly change: Change | undefined; readonly act: Act }) {
+function ModeField({ field, change, act }: { readonly field: channelSettings.Field; readonly change: Change | undefined; readonly act: Act }) {
   const fieldId = useId()
+  const { kind, current, allowed, label, hint, placeholder } = field
   const [draft, setDraft] = useDraft(current ?? "")
-  const sending = change?.state === "sending"
-  const set = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    act("key", { kind: "key", on: true, text: draft })
-  }
-  return (
-    <form className="channel-row channel-field" onSubmit={set} {...stateOf(change)}>
-      <Label htmlFor={fieldId}>Key</Label>
-      {allowed ? (
-        <div className="channel-inline">
-          <TextInput id={fieldId} value={draft} readOnly={sending} placeholder="No key" onChange={(event) => setDraft(event.target.value)} />
-          <Button type="submit" size="sm" disabled={sending || draft.trim() === "" || draft.trim() === current}>
-            Set
-          </Button>
-          {current !== undefined && (
-            <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => act("key", { kind: "key", text: current })}>
-              Remove
-            </Button>
-          )}
-        </div>
-      ) : (
-        <p id={fieldId} className="channel-value">
-          {current ?? "No key"}
-        </p>
-      )}
-      <Waiting hint="People need it to join." />
-      <Failure change={change} />
-    </form>
-  )
-}
-
-function LimitField({ current, allowed, change, act }: { readonly current: number | undefined; readonly allowed: boolean; readonly change: Change | undefined; readonly act: Act }) {
-  const fieldId = useId()
-  const shownLimit = current === undefined ? "" : String(current)
-  const [draft, setDraft] = useDraft(shownLimit)
   const [wrong, setWrong] = useState(false)
   const sending = change?.state === "sending"
-  const set = (event: SubmitEvent<HTMLFormElement>) => {
+  const { set, remove, dirty, error } = channelSettings.fieldEdit(field, draft)
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const limit = limitText(draft)
-    setWrong(limit === null)
-    if (limit !== null) {
-      act("limit", { kind: "limit", on: true, text: limit })
-    }
+    setWrong(error !== null)
+    if (!sending && set) act(kind, set)
   }
   return (
-    <form className="channel-row channel-field" onSubmit={set} {...stateOf(change)}>
-      <Label htmlFor={fieldId}>User limit</Label>
+    <form className="channel-row channel-field" onSubmit={submit} {...stateOf(change)}>
+      <Label htmlFor={fieldId}>{label}</Label>
       {allowed ? (
         <div className="channel-inline">
           <TextInput
             id={fieldId}
-            inputMode="numeric"
+            inputMode={kind === "limit" ? "numeric" : undefined}
             value={draft}
             readOnly={sending}
-            placeholder="No limit"
+            placeholder={placeholder}
             aria-invalid={wrong || undefined}
             onChange={(event) => {
               setWrong(false)
               setDraft(event.target.value)
             }}
           />
-          <Button type="submit" size="sm" disabled={sending || draft.trim() === "" || draft.trim() === shownLimit}>
-            Set
-          </Button>
-          {current !== undefined && (
-            <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => act("limit", { kind: "limit" })}>
-              Remove
-            </Button>
+          <Button type="submit" size="sm" disabled={sending || !dirty}>Set</Button>
+          {remove && (
+            <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => act(kind, remove)}>Remove</Button>
           )}
         </div>
       ) : (
-        <p id={fieldId} className="channel-value">
-          {current ?? "No limit"}
-        </p>
+        <p id={fieldId} className="channel-value">{current ?? placeholder}</p>
       )}
-      <Waiting hint="Nobody else can join once this many people are in." />
-      {wrong ? (
-        <p className="form-error" role="alert" data-shown="">
-          A user limit has to be a whole number above zero.
-        </p>
-      ) : (
-        <Failure change={change} />
-      )}
+      <Waiting hint={hint} />
+      {wrong && error ? <p className="form-error" role="alert" data-shown="">{error}</p> : <Failure change={change} />}
     </form>
   )
 }
 
-function Lists({ lists, may, changes, act }: { readonly lists: readonly ChannelList[]; readonly may: readonly ModerationKind[]; readonly changes: Changes; readonly act: Act }) {
+function Lists({ lists, changes, act }: { readonly lists: channelSettings.Modes["lists"]; readonly changes: Changes; readonly act: Act }) {
   const headingId = useId()
   const [now] = useState(() => Date.now())
   return (
     <section className="setting" aria-labelledby={headingId}>
       <h3 id={headingId}>Lists</h3>
       {lists.map((list) => {
-        const words = listWords[list.name]
-        const lifts = may.includes(words.lift)
         return (
           <details key={list.name} className="channel-list" data-list={list.name}>
             <summary>
-              <span>{words.title}</span>
-              <span className="channel-count">{list.note === undefined ? list.entries.length : "?"}</span>
+              <span>{list.title}</span>
+              <span className="channel-count">{list.count}</span>
             </summary>
-            <p className="settings-hint">{list.note ?? words.hint}</p>
-            {list.note === undefined && list.entries.length === 0 && <p className="channel-empty">{words.empty}</p>}
+            <p className="settings-hint">{list.hint}</p>
+            {list.empty && <p className="channel-empty">{list.empty}</p>}
             {list.entries.length > 0 && (
               <ul className="channel-entries">
                 {list.entries.map((entry) => {
-                  const slot = entrySlot(list.name, entry.mask)
+                  const { slot, remove } = entry
                   const change = changes.get(slot)
                   const sending = change?.state === "sending"
                   const credit = entryCredit(entry, now)
@@ -366,14 +297,14 @@ function Lists({ lists, may, changes, act }: { readonly lists: readonly ChannelL
                         <code>{entry.mask}</code>
                         {credit !== "" && <small>{credit}</small>}
                       </div>
-                      {lifts && (
+                      {remove && (
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
                           disabled={sending}
-                          aria-label={`Remove ${entry.mask} from ${words.title.toLowerCase()}`}
-                          onClick={() => act(slot, { kind: words.lift, mask: entry.mask })}
+                          aria-label={entry.label}
+                          onClick={() => act(slot, remove)}
                         >
                           {sending ? "Removing…" : "Remove"}
                         </Button>

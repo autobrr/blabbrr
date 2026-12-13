@@ -7,24 +7,14 @@ import type { Message, MessageId } from "@/protocol"
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { statusLine } from "./rows"
-import { firstLink, quoteCut } from "./styled"
-import { messageText } from "./text"
+import { layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
+import { messagePieces } from "./text"
 
-type Props = {
-  readonly message: Message
-  readonly lead: boolean
-  readonly showReply: boolean
+type Props = MessageLayout & {
   readonly flash: boolean
   readonly nicks: NickFinder
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
-}
-
-const copiedMs = 1400
-
-function shownOf(message: Message, showReply: boolean): string {
-  return (showReply ? message.reply?.body : undefined) ?? message.text
 }
 
 function sameNames(before: Props, after: Props): boolean {
@@ -44,9 +34,7 @@ function sameNames(before: Props, after: Props): boolean {
 
 function sameRow(before: Props, after: Props): boolean {
   return (
-    before.message === after.message &&
-    before.lead === after.lead &&
-    before.showReply === after.showReply &&
+    sameMessageLayout(before, after) &&
     before.flash === after.flash &&
     before.onReply === after.onReply &&
     before.onJump === after.onJump &&
@@ -61,28 +49,13 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     if (!copied) {
       return
     }
-    const timer = setTimeout(() => setCopied(false), copiedMs)
+    const timer = setTimeout(() => setCopied(false), layout.copiedMs)
     return () => clearTimeout(timer)
   }, [copied])
 
-  const said = shownOf(message, showReply)
-  const cut = quoteCut(said)
-  const text = said.slice(cut)
-  const reply = showReply ? message.reply : undefined
-  const conversational = message.kind === "message" || message.kind === "action" || message.kind === "notice"
-  const link = conversational ? firstLink(text) : null
-
-  if (!conversational) {
-    return (
-      <div className="row row-event" data-row={`m${message.id}`} data-kind={message.kind}>
-        <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
-          {clockTime(message.ts)}
-        </time>
-        <p className="body">{statusLine(message)}</p>
-      </div>
-    )
-  }
-
+  const { context: reply, replyLabel } = messageActions(message, showReply)
+  const body = messageBody(message, showReply, nicks)
+  const link = body.links[0] ?? null
   const setRelay = (nick: string, relay: boolean) => {
     session.setRelay(message.buffer, nick, relay).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${nick}.`))
   }
@@ -103,7 +76,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
       data-self={message.self ? "" : undefined}
       data-highlight={message.highlight ? "" : undefined}
       data-flash={flash ? "" : undefined}
-      data-quote={cut > 0 ? "" : undefined}
+      data-quote={body.quote ? "" : undefined}
     >
       <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
         {clockTime(message.ts)}
@@ -121,7 +94,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
             type="button"
             className="reply-context"
             data-certainty={reply.certainty}
-            title={reply.certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to"}
+            title={reply.hint}
             onClick={() => onJump(reply.to)}
           >
             <CornerDownRight size={13} aria-hidden />
@@ -136,15 +109,15 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
               {message.nick}{" "}
             </span>
           )}
-          {messageText(message.text, message.style, text, nicks)}
+          {messagePieces(body)}
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
       <div className="row-actions">
-        <button type="button" tabIndex={-1} aria-label={`Reply to ${message.nick}`} title="Reply" onClick={() => onReply(message)}>
+        <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
           <Reply size={15} aria-hidden />
         </button>
-        <button type="button" tabIndex={-1} className="copy" aria-label="Copy message text" title={copied ? "Copied" : "Copy text"} onClick={copy}>
+        <button type="button" tabIndex={-1} className="copy" aria-label={messageLabels.copy} title={copied ? messageLabels.copied : messageLabels.idle} onClick={copy}>
           {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
         </button>
       </div>

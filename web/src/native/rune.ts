@@ -1,0 +1,598 @@
+import {
+  catalog,
+  matchingThemes,
+  resolveTarget,
+  themeModes,
+  type Choice,
+  paletteGroups,
+  paneWheel,
+  type Pane,
+  behind,
+  previewMenuLabel,
+  previewOptions,
+  completeNick,
+  type Completion,
+  completionNames,
+  controlsFor,
+  accountPanel,
+  networkEditor,
+  networkSetup,
+  checkPassword,
+  gatePanel,
+  gateProblem,
+  unavailable,
+  createPingEditor,
+  deviceAlert,
+  isWordList,
+  pingPanel,
+  type PingAction,
+  type PingEditor,
+  settingsPanel,
+  settingsSummaries,
+  type SettingsSection,
+  sections,
+  textSizes,
+  textSetting,
+  statusExample,
+  historyPanel,
+  stageBanner,
+  stageContent,
+  timelineJumps,
+  buildRows,
+  type Docking,
+  memberButton,
+  placeName,
+  mentionCount,
+  searchPanel,
+  type SearchStatus,
+  hiddenSite,
+  highlight,
+  initialOf,
+  networkOrder,
+  networkMenu,
+  channelSettings,
+  networkControls,
+  sidebarFor,
+  roomBadge,
+  roomMenu,
+  layout,
+  searchPlan,
+  appendMention,
+  appendSearchFilter,
+  insertMention,
+  composerPanel,
+  createComposer,
+  draftReply,
+  delivery,
+  replyBar,
+  mentionAt,
+  previewExceptions,
+  canLoadPreviews,
+  activeMention,
+  mentionPanel,
+  steerMention,
+  type MentionPoint,
+  type ModerationDraft,
+  recentSpeakers,
+  replyTarget,
+  shapeOf,
+  targetMemory,
+  trackerPicker,
+  importedNetworks,
+  sojuLogin,
+  sojuPicker,
+  waiting,
+  withoutSite,
+  withSite,
+} from "@/core/presentation"
+import { createSession, type Session, type SessionState } from "@/core/session"
+import { messagesOf, type PendingReply } from "@/core/timeline"
+import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
+import type { ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+
+import type { DialogApi, DialogMethod } from "./calls"
+import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
+import { openChannel, type ChannelDrafts } from "./channel"
+import { moderation, people as groupPeople } from "./members"
+import { createTranscript } from "./rows"
+import { copySelection } from "./selection"
+import { sidebar } from "./sidebar"
+
+declare function commandScore(value: string, query: string, keywords?: string[]): number
+declare function canParseUrl(url: string): boolean
+declare function newTag(): string
+
+let next = 0
+const timers = new Map<number, { due: number; run: () => void }>()
+const effects: unknown[] = []
+const notifications: ChatNotification[] = []
+let streamId = 0
+const listeners = new Map<string, (event: StreamFrame) => void>()
+let composer: ReturnType<typeof createComposer>
+let completed: { room: number; text: string } | undefined
+let problem: string | undefined
+let channel: ReturnType<typeof openChannel> | undefined
+let pings: PingEditor
+let session: Session
+let previous: SessionState | undefined
+const transcript = createTranscript()
+const scrollPane = paneWheel()
+let flash: number | undefined
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+const takeTarget = targetMemory()
+
+class Query {
+  private pairs: [string, string][]
+  constructor(init: Record<string, string> | [string, string][] = []) {
+    this.pairs = Array.isArray(init) ? init : Object.entries(init)
+  }
+  set(key: string, value: string) {
+    this.pairs = this.pairs.filter(([name]) => name !== key)
+    this.pairs.push([key, value])
+  }
+  toString() {
+    return this.pairs.map(([key, value]) => encodeURIComponent(key) + "=" + encodeURIComponent(value)).join("&")
+  }
+}
+
+Object.assign(globalThis, {
+  URL: { canParse: canParseUrl },
+  URLSearchParams: Query,
+  setTimeout(run: () => void, ms: number) {
+    const id = ++next
+    timers.set(id, { run, due: Date.now() + ms })
+    return id
+  },
+  clearTimeout(id: number) { timers.delete(id) },
+  console: { warn: () => { problem = "Couldn’t read a server event." } },
+})
+
+const stream: StreamPlatform = {
+  visible: () => true,
+  onShow: () => () => {},
+  onNetworkChange: () => () => {},
+  open(path) {
+    streamId = ++next
+    effects.push({ kind: "stream", id: streamId, path })
+    return {
+      addEventListener: (type, listener) => listeners.set(type, listener),
+      close() {
+        listeners.clear()
+        streamId = 0
+      },
+    }
+  },
+}
+
+type Response = { status: number; payload: unknown }
+const outstanding = new Map<number, (response: Response) => void>()
+const api = createApi({
+  exchange: (method, path, { body, session: change }, timeoutMs) => new Promise((resolve, reject) => {
+    const id = ++next
+    effects.push({ kind: "http", id, method, path, body, session: change, timeoutMs })
+    outstanding.set(id, (response) => {
+      if (response.status === 0) reject(new ApiError("offline", "The server cannot be reached."))
+      else if (response.status === -1) reject(new ApiError("timeout", "The server took too long to answer."))
+      else resolve(response)
+    })
+  }),
+})
+
+type Input =
+  | { op: "start"; preferred: number | null }
+  | { op: "authenticate"; login: SignIn }
+  | { op: "channel"; room: number | null }
+  | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
+  | { op: "retryMembers" }
+  | { op: "refreshModes" }
+  | { op: "pings"; action: PingAction }
+  | { op: "tick" }
+  | { op: "frame"; id: number; type: string; data: string }
+  | ({ op: "response"; id: number } & Response)
+  | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
+  | { op: "command"; room: number; text: string }
+  | { op: "mark"; rooms: number[] }
+  | { op: "open" | "warm"; room: number }
+  | { op: "jump"; room: number; id: number }
+  | { op: "latest" | "retry" | "dismiss" }
+  | { op: "near"; older: boolean; newer: boolean }
+  | { op: "read"; following: boolean; attending: boolean }
+  | { op: "resume" | "edited" }
+  | { op: "send"; text: string; reply: PendingReply | null; quote: QuoteMode }
+  | { op: "discard" | "resend"; tag: string }
+
+function failed(error: unknown): string {
+  return error instanceof Error ? error.message : "Request failed"
+}
+
+async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
+  try {
+    const handlers = {
+      ...api,
+      ...session,
+      signOut: api.signOut,
+      addNetwork: (draft) => session.addNetwork(networkSetup.request(draft)),
+      editNetwork: (id, draft) => session.editNetwork(id, networkEditor.change(draft)),
+      search: async (text, scope, before) => {
+        const result = await api.search(text, scope, before)
+        const { terms, words } = result.query
+        const { buffers, networks } = session.getState()
+        const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
+        const now = Date.now()
+        return {
+          ...result,
+          hits: result.hits.map((hit) => ({
+            ...hit,
+            dayLabel: dayLabel(hit.ts, now),
+            time: clockTime(hit.ts),
+            place: names.get(hit.buffer) ?? "another channel",
+            segments: highlight(hit.text, terms, words),
+          })),
+        }
+      },
+      linkPreview: async (id, url) => {
+        const preview = await api.linkPreview(id, url)
+        const state = session.getState()
+        const room = state.buffers.find((buffer) => buffer.id === id)
+        if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
+        return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
+      },
+      importSoju: async (login, names) => ({ note: importedNetworks(await session.importSoju(login, names)) }),
+      muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
+      muteNetwork: (network, muted) => session.mute({ network }, muted),
+      choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
+    } satisfies { [K in DialogMethod]: (...params: Parameters<DialogApi[K]>) => unknown }
+    const data: unknown = await Reflect.apply(handlers[method], undefined, args)
+    const value = method === "sojuNetworks" ? { networks: data } : data
+    effects.push({ kind: "result", id, value })
+  } catch (error) {
+    effects.push({ kind: "result", id, error: failed(error) })
+  }
+}
+
+export function input(raw: string) {
+  const event = JSON.parse(raw) as Input
+  switch (event.op) {
+    case "start": {
+      session = createSession({
+        api, newTag, preferred: event.preferred,
+        openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
+      })
+      composer = createComposer(session)
+      pings = createPingEditor({
+        read: () => api.mentionWords(),
+        save: (words) => session.saveMentionWords(words),
+        preview: (words) => api.previewMentions(words),
+      })
+      session.attend(false)
+      session.start()
+      return
+    }
+    case "authenticate": {
+      const mode = session.getState().auth
+      if (mode !== "locked" && mode !== "setup") return
+      const { username, password } = event.login
+      const login = mode === "setup" ? session.setUp({ username, password }) : session.signIn(event.login)
+      login.catch((error: unknown) => effects.push({ kind: "refused", error: failed(error) }))
+      return
+    }
+    case "pings":
+      pings.dispatch(event.action)
+      return
+    case "channel":
+      channel?.editor.close()
+      channel = event.room === null ? undefined : openChannel(event.room, session, api, (message) => { problem = message })
+      return
+    case "retryMembers":
+      session.retryMembers()
+      return
+    case "refreshModes":
+      return void channel?.editor.refresh()
+    case "changeMode":
+      if (channel?.room === event.room) void channel.editor.act(event.slot, event.action)
+      return
+    case "tick":
+      for (const [id, timer] of timers) {
+        if (timer.due <= Date.now()) {
+          timers.delete(id)
+          timer.run()
+        }
+      }
+      return
+    case "frame":
+      if (event.id === streamId) listeners.get(event.type)?.(event)
+      return
+    case "response":
+      outstanding.get(event.id)?.(event)
+      outstanding.delete(event.id)
+      return
+    case "call": return void call(event)
+    case "command":
+      session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
+      return
+    case "mark":
+      for (const room of event.rooms) session.markRead(room)
+      return
+    case "warm": { session.warm(event.room); return; }
+    case "open": { session.open(event.room); return; }
+    case "jump": { session.jump(event.room, event.id); return; }
+    case "dismiss": { session.dismissNotice(); return; }
+    case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
+  }
+  const state = session.getState()
+  const room = state.active
+  if (room === null) return
+  const timeline = state.timelines.get(room)
+  switch (event.op) {
+    case "latest": { session.latest(room); return; }
+    case "retry": { session.retry(room); return; }
+    case "near":
+      if (timeline?.want.older !== event.older) session.near(room, "older", event.older)
+      if (timeline?.want.newer !== event.newer) session.near(room, "newer", event.newer)
+      return
+    case "read":
+      session.attend(event.attending)
+      if (timeline?.following !== event.following) session.follow(room, event.following)
+      return
+    case "edited": composer.edited(room); return
+    case "resume":
+    case "send": {
+      const buffer = state.buffers.find((entry) => entry.id === room)
+      if (!buffer) return
+      const network = state.networks.find((entry) => entry.id === buffer.network) ?? null
+      const draft = event.op === "send" ? { text: event.text, quote: event.quote, replyTo: event.reply ?? undefined } : null
+      void composer.submit(buffer, network, draft, () => {
+        if (draft) completed = { room, text: draft.text }
+      })
+      return
+    }
+    case "resend": { session.resend(room, event.tag); return; }
+    case "discard": { session.discard(room, event.tag); return; }
+  }
+}
+
+export function drain() {
+  const state = session.getState()
+  if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
+  const { active, roster, preferences, buffers, networks } = state
+  const timeline = active === null ? undefined : state.timelines.get(active)
+  const target = active !== null && timeline ? takeTarget(timeline.status, timeline.target) : null
+  let landing: number | undefined
+  if (active !== previous?.active) {
+    flash = undefined
+  }
+  if (target !== null) {
+    landing = typeof target.row === "number" ? target.row : undefined
+    flash = landing
+    clearTimeout(flashTimer)
+    if (flash !== undefined) flashTimer = setTimeout(() => { flash = undefined }, layout.flashMs)
+  }
+  const room = buffers.find((b) => b.id === active)
+  const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
+  const members = roster.data?.members
+  const rosterChanged = roster !== previous?.roster || networks !== previous.networks || room?.name !== previous.buffers.find((b) => b.id === previous?.active)?.name
+  const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
+  const command = active === null ? null : composer.state(active)
+  const result = JSON.stringify({
+    roster: rosterChanged ? {
+      state: roster.state,
+      button: memberButton(room ? placeName(room, networks) : "", members?.length),
+      members, invite: roster.data?.may.includes("invite"),
+    } : undefined,
+    completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
+    effects: effects.splice(0), notifications: notifications.splice(0),
+    delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
+    problem,
+    transcript: transcript(timeline, preferences.statusMessages, members, me),
+    sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
+      preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
+    networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
+    channels: buffers !== previous?.buffers || preferences !== previous.preferences || state.pendingPreviews !== previous.pendingPreviews ? buffers.map((b) => ({
+      ...b, badge: roomBadge(b), behind: behind(b), waiting: waiting(b), previewsShown: canLoadPreviews(state, b),
+    })) : undefined,
+    controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
+    preferences: preferences !== previous?.preferences ? preferences : undefined,
+    target: landing, flash,
+    view: state !== previous ? {
+      auth: state.auth, active, link: state.link, synced: state.synced,
+      stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
+      jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
+      pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
+      loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
+      history: historyPanel(timeline, room ? placeName(room, networks) : ""),
+      hasNewer: timeline?.edge.kind === "detached",
+      following: timeline?.following ?? true,
+      unseen: timeline?.unseen.count ?? 0,
+    } : undefined,
+  })
+  completed = undefined
+  previous = state
+  problem = undefined
+  return result
+}
+
+type QueryInput =
+  | { kind: "copySelection"; parts: [string, string][] }
+  | { kind: "draftReply"; id: number }
+  | { kind: "composer"; text: string; replying: boolean }
+  | { kind: "initialNetwork"; settings: NetworkSettings }
+  | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
+  | { kind: "pingDraft" }
+  | { kind: "isWordList"; text: string }
+  | { kind: "gate"; checking: boolean }
+  | { kind: "gateProblem"; lengths: Parameters<typeof gateProblem>[1]; same: boolean }
+  | { kind: "unavailable" }
+  | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; notifications: boolean; requesting: boolean; now: number }
+  | { kind: "themes"; query: string }
+  | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
+  | { kind: "networkMenu"; id: number; folded: boolean }
+  | { kind: "order"; id: number; over: number }
+  | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
+  | { kind: "search"; text: string; place: string; move: number }
+  | { kind: "site"; site: string; hide: boolean }
+  | { kind: "previewOptions"; id: number; site: string }
+  | { kind: "roomMenu"; id: number }
+  | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
+  | { kind: "people"; filter: string }
+  | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
+  | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
+  | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
+  | { kind: "initialSetup"; preset: Preset }
+  | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
+  | { kind: "whole"; draft: networkSetup.Draft; key: string }
+  | { kind: "wheel"; origin: Pane; dx: number; at: number }
+  | { kind: "jump"; query: string; docking: Docking | null }
+  | { kind: "appendSearchFilter"; text: string; example: string }
+  | { kind: "appendMention"; text: string; nick: string }
+  | { kind: "mentionStart"; text: string; caret: number }
+  | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
+  | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
+  | { kind: "reply"; direction: -1 | 1; current: number | null }
+
+function answer(request: QueryInput) {
+  if (request.kind === "copySelection") return copySelection(request.parts)
+  if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
+  if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
+  if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)
+  if (request.kind === "networkEditor") {
+    return {
+      title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
+      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
+    }
+  }
+  if (request.kind === "pingDraft") return pings.get().draft
+  if (request.kind === "isWordList") return isWordList(request.text)
+  if (request.kind === "unavailable") return unavailable
+  if (request.kind === "gate" || request.kind === "gateProblem") {
+    const mode = session.getState().auth
+    if (mode !== "locked" && mode !== "setup") return null
+    if (request.kind === "gate") return gatePanel(mode, request.checking)
+    const problem = gateProblem(mode, request.lengths, request.same)
+    return problem ? { invalid: problem } : "valid"
+  }
+  if (request.kind === "checkPassword") return checkPassword(request.lengths, request.same)
+  if (request.kind === "settings") {
+    const state = session.getState()
+    const panel = settingsPanel(request.chosen, request.split)
+    const size = textSizes[request.size] ?? "default"
+    const summaries = settingsSummaries(state, size, pings.get().words.length, request.notifications ? "on" : "off")
+    const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
+    const example = panel.shown === "chat"
+      ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
+          switch (row.kind) {
+            case "message": return [{ nick: row.message.nick, ts: row.message.ts, text: row.message.text }]
+            case "activity": return [{ nick: "", ts: row.message.ts, text: row.activity.text, folded: row.activity.kind === "group" }]
+            case "day": case "unread": return []
+          }
+        })
+      : []
+    const account = panel.shown === "account" ? accountPanel(state.username) : null
+    const alerts = panel.shown === "notifications"
+      ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: deviceAlert(request.notifications, request.requesting) }
+      : null
+    const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
+    return { ...panel, menu, textSetting, account, alerts, example, exceptions, problem: state.preferencesProblem }
+  }
+  if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
+  if (request.kind === "appearance") {
+    const { choice, preview, dark } = request
+    const chosen = resolveTarget(catalog, choice, null, dark)
+    const { theme, scheme, variation } = resolveTarget(catalog, choice, preview, dark)
+    const system = dark ? "dark" : "light"
+    return {
+      chosen: chosen.theme.id,
+      shown: theme.id,
+      scheme,
+      variation,
+      swatch: choice.mode === "system" ? system : choice.mode,
+      modes: themeModes(theme, choice.mode, system),
+    }
+  }
+  if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
+  if (request.kind === "appendMention") return appendMention(request.text, request.nick)
+  if (request.kind === "soju") {
+    return request.networks === null
+      ? sojuLogin(request.working)
+      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working)
+  }
+  if (request.kind === "trackers") {
+    const picker = trackerPicker(request.trackers, request.open, request.query)
+    return { ...picker, choices: picker.choices.map(({ index }) => index) }
+  }
+  if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
+  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
+  if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
+  const { active, timelines, buffers, networks, preferences, roster } = session.getState()
+  if (request.kind === "networkMenu") {
+    const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
+    const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
+    return section ? networkMenu(section, request.folded) : []
+  }
+  if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
+  if (request.kind === "searchPanel") {
+    const room = buffers.find((entry) => entry.id === active)
+    const plan = searchPlan(request.text, room?.id ?? null, request.place)
+    const name = room ? placeName(room, networks) : ""
+    return { where: plan.where, ...searchPanel(plan, name, room?.kind === "channel", mentionCount(buffers), filterDate, request.status) }
+  }
+  if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
+  if (request.kind === "site") {
+    const change = request.hide ? withSite : withoutSite
+    return { neverPreview: change(preferences.neverPreview, request.site) }
+  }
+  if (request.kind === "channelPanel") return channel?.room === request.id ? channel.panel(request.drafts) : null
+  if (request.kind === "roomMenu") {
+    const room = buffers.find((entry) => entry.id === request.id)
+    const network = networks.find((entry) => entry.id === room?.network)
+    return room && network ? roomMenu(room, network, preferences) : null
+  }
+  if (request.kind === "previewOptions") {
+    const chat = buffers.find((entry) => entry.id === request.id)
+    return chat ? previewOptions(preferences, chat, request.site) : null
+  }
+  const room = buffers.find((b) => b.id === active)
+  if (request.kind === "jump") {
+    const channel = room?.kind === "channel" && !room.closed
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
+  }
+  if (!room) return null
+  if (request.kind === "draftReply") {
+    const timeline = timelines.get(room.id)
+    const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
+    return message ? draftReply(message) : null
+  }
+  if (request.kind === "composer") {
+    const network = networks.find((entry) => entry.id === room.network) ?? null
+    const { running, refusal } = composer.state(room.id)
+    const panel = composerPanel(room, network, request.text, running)
+    return { ...panel, error: refusal, reply: request.replying ? replyBar : null }
+  }
+  if (request.kind === "people" || request.kind === "moderation") {
+    if (request.kind === "moderation" && (request.room !== room.id || !roster.data)) return request.draft ? null : []
+    if (!roster.data) return { rows: [], summary: "", searchable: false, empty: "" }
+    const me = networks.find((n) => n.id === room.network)?.nick ?? ""
+    return request.kind === "people" ? groupPeople(roster.data, me, request.filter, room.name) : moderation(roster.data, me, room.name, request.nick, request.draft)
+  }
+  const speakers = recentSpeakers(timelines.get(room.id) ?? null)
+  const members = roster.data?.members
+  if (request.kind === "reply") return replyTarget(speakers, request.current, request.direction)?.id ?? null
+  const { text, caret } = request
+  const mention = room.kind === "server" ? null : mentionAt(text, caret)
+  if (request.kind === "complete") {
+    const next = mention && request.nick
+      ? insertMention(text, mention, request.nick)
+      : completeNick(text, caret, completionNames(speakers, members), request.previous)
+    return next && { text: next.text, before: next.text.slice(0, next.caret), cycle: "stem" in next ? next : null }
+  }
+  if (!mention || mention.start === request.dismissed) return null
+  const self = networks.find((n) => n.id === room.network)?.nick ?? ""
+  const panel = mentionPanel(room, mention, members, speakers.map((m) => m.nick), self, roster.state === "loading")
+  if (!panel) return null
+  const selected = activeMention(panel, request.point)
+  return request.key === null ? { ...panel, active: selected < 0 ? null : selected } : steerMention(panel, selected, request.key, request.plain)
+}
+
+export function query(raw: string) {
+  return JSON.stringify(answer(JSON.parse(raw) as QueryInput))
+}

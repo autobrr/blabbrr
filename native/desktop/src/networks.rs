@@ -1,0 +1,502 @@
+use super::*;
+mod editor;
+mod picker;
+mod removal;
+pub(super) use removal::Removal;
+mod setup;
+mod soju;
+use blabbrr_core::{NetworkCommand, NetworkSection};
+use menus::{NetworkContext, Overlay};
+use rune_kit_core::{
+    Kit, Menu, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
+};
+
+const FOLLOWING: &str = "following-networks";
+const QUIET: &str = "quiet-networks";
+
+impl Window {
+    fn fold_network(&mut self, id: u64) {
+        if !self.folded.remove(&id) {
+            self.folded.insert(id);
+        }
+        self.settings["folded"] = json!(self.folded);
+        self.persist();
+    }
+    fn move_network(&mut self, id: u64, over: u64) {
+        if let Some(order) = self.chat.network_order(id, over) {
+            self.ticket += 1;
+            self.chat.request(self.ticket, Call::Order(order));
+        }
+    }
+    pub fn network_menu(&self, mut menu: Menu, id: u64, context: Option<&NetworkContext>) -> Menu {
+        if let Some(context) = context {
+            menu = menu
+                .at(context.point.x, context.point.y)
+                .focus_return(&context.trigger);
+        } else {
+            menu = menu
+                .placement(rune_kit_core::Placement::BottomEnd)
+                .gutter(4.);
+        }
+        menus::commands(
+            menu,
+            "network",
+            self.chat.network_menu(id, self.folded.contains(&id)),
+            chrome::network_icon,
+            move |s, command, tx| s.network_command(id, command, tx),
+        )
+    }
+    pub(super) fn network_command(&mut self, id: u64, command: NetworkCommand, tx: &mut Tx) {
+        use NetworkCommand::*;
+        self.overlay = None;
+        let Some(section) = self.chat.sidebar.section(id) else {
+            return;
+        };
+        match command {
+            Server => {
+                if let Some(room) = section.server {
+                    self.open(room, tx)
+                }
+            }
+            Collapse | Expand => {
+                if self.folded.contains(&id) != (command == Collapse) {
+                    self.fold_network(id)
+                }
+            }
+            Read => self.chat.mark_read(&section.unread.clone()),
+            Mute | Unmute => self.fetch(Call::Mute(id, command == Mute), Self::finish),
+            Up | Down => {
+                if let Some(over) = if command == Up {
+                    section.up
+                } else {
+                    section.down
+                } {
+                    self.move_network(id, over)
+                }
+            }
+            Edit => self.show(Screen::Network(id), tx),
+            Connect | Disconnect if self.screen == Screen::Settings => {
+                if self.form.switching.contains_key(&id) {
+                    return;
+                }
+                self.ticket += 1;
+                self.form.error.clear();
+                self.form.switching.insert(id, self.ticket);
+                self.chat
+                    .request(self.ticket, Call::Connect(id, command == Connect));
+            }
+            Connect | Disconnect => self.fetch(Call::Connect(id, command == Connect), Self::finish),
+            Remove => self.show(Screen::Remove(id), tx),
+        }
+    }
+    fn sortable_networks(&self, quiet: bool, sections: &[NetworkSection], kit: &Kit) -> El {
+        let state = if quiet {
+            &self.quiet_sort
+        } else {
+            &self.following_sort
+        };
+        let mut ids = Vec::new();
+        let mut list = SortableList::new(if quiet { QUIET } else { FOLLOWING })
+            .gap(0.375 * self.rem())
+            .scroll_viewport_key("rooms")
+            .keyboard_mode(SortableKeyboardMode::AltArrowsOnly)
+            .state(state, move |s: &mut Window| {
+                if quiet {
+                    &mut s.quiet_sort
+                } else {
+                    &mut s.following_sort
+                }
+            });
+        for section in sections {
+            if quiet && self.settings["showMuted"] != true && !section.holds_active {
+                continue;
+            }
+            if let Some(item) = self.network_section(section) {
+                ids.push(section.id);
+                list = list.item(item);
+            }
+        }
+        list.on_move(move |s, change| {
+            if let (Ok(id), Some(&over)) = (change.item_id.parse(), ids.get(change.to_index)) {
+                s.move_network(id, over)
+            }
+        })
+        .build(kit)
+    }
+    pub fn sidebar_rooms(&self) -> El {
+        let sidebar = &self.chat.sidebar;
+        let rem = self.rem();
+        let mut kit = Kit::neutral(scheme(selected(&self.settings)) == "dark");
+        kit.c.layer_02 = sidebar_colors().bg;
+        kit.c.bg_accent = blue();
+        let mut list = chat_list("rooms")
+            .mx(-layout::SIDEINSET * rem)
+            .px(layout::SIDEINSET * rem)
+            .gap(0.375 * rem)
+            .scroll(ScrollSpec::default());
+        if !sidebar.following.is_empty() {
+            list = list.child(self.sortable_networks(false, &sidebar.following, &kit));
+        }
+        if !sidebar.quiet.is_empty() {
+            let open = self.settings["showMuted"] == true;
+            let mut muted = col()
+                .key("muted-group")
+                .role("region")
+                .label(layout::GROUP_MUTED)
+                .w_full()
+                .gap(0.375 * rem)
+                .child(
+                    group()
+                        .key("muted-networks")
+                        .label(format!("Muted {}", sidebar.quiet.len()))
+                        .expanded(open)
+                        .role("button")
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .h(layout::SIDEROW * rem)
+                        .gap(0.5 * rem)
+                        .hover(hover())
+                        .radius(7.)
+                        .child(
+                            rune::icon(if open { &chrome::DOWN } else { &chrome::RIGHT }, rem)
+                                .color(sidebar_colors().quiet),
+                        )
+                        .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet))
+                        .child(label("Muted", 0.875 * rem, 700., sidebar_colors().quiet))
+                        .child(hint(sidebar.quiet.len().to_string()))
+                        .on_press(|s: &mut Window| {
+                            s.settings["showMuted"] = json!(s.settings["showMuted"] != true);
+                            s.persist()
+                        }),
+                );
+            if open || sidebar.quiet.iter().any(|section| section.holds_active) {
+                muted = muted.child(self.sortable_networks(true, &sidebar.quiet, &kit));
+            }
+            list = list.child(muted);
+        }
+        let active = if self.quiet_sort.is_held() {
+            QUIET
+        } else {
+            FOLLOWING
+        };
+        watch_scroll_viewport(list, active)
+    }
+    fn network_section(&self, section: &NetworkSection) -> Option<SortableItem> {
+        let id = section.id;
+        let n = self.chat.networks.iter().find(|n| n.id == id)?;
+        let rem = self.rem();
+        let folded = self.folded.contains(&id);
+        let folding = self.chat.preferences["networkClick"] == "fold";
+        let server = section.server;
+        let selected = server.is_some() && server == self.chat.active;
+        let open =
+            matches!(self.overlay, Some(Overlay::Network { id: target, .. }) if target == id);
+        let sort_key = id.to_string();
+        let lifted = [&self.following_sort, &self.quiet_sort]
+            .iter()
+            .any(|sort| sort.dragging_id() == Some(sort_key.as_str()));
+        let inset = layout::SIDEINSET * rem;
+        let grip = rune::icon(&chrome::GRIP, inset)
+            .key(format!("network-grip-{id}"))
+            .pin(
+                Some(-inset),
+                Some((layout::SIDEROW * rem - inset) * 0.5),
+                None,
+                None,
+            )
+            .color(sidebar_colors().quiet)
+            .group_opacity(if lifted { 1. } else { 0. }, 1.);
+        let row_key = format!("network-row-{id}");
+        let scope = row_key.clone();
+        let mut header = group()
+            .key(row_key.clone())
+            .on_secondary_press(move |s: &mut Window, point, tx| {
+                let trigger = tx
+                    .focused()
+                    .filter(|_| tx.focus_within(&scope))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        if folding || server.is_some() {
+                            format!("network-{id}")
+                        } else {
+                            format!("fold-{id}")
+                        }
+                    });
+                s.overlay = Some(Overlay::Network {
+                    id,
+                    context: Some(NetworkContext { point, trigger }),
+                })
+            })
+            .h(layout::SIDEROW * rem)
+            .hover_group_pointer()
+            .child(grip)
+            .gap(0.125 * rem);
+        let arrow = rune::icon(
+            if folded {
+                &chrome::RIGHT
+            } else {
+                &chrome::DOWN
+            },
+            rem,
+        )
+        .color(sidebar_colors().quiet);
+        let mut name = row()
+            .grow(1.)
+            .min_w(0.)
+            .h_full()
+            .center_y()
+            .pl(0.25 * rem)
+            .gap(0.5 * rem)
+            .key(format!("network-{id}"))
+            .role("button")
+            .label(n.name.clone())
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .radius(7.)
+            .hover(hover())
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                if folding {
+                    s.fold_network(id)
+                } else if let Some(room) = server {
+                    s.open(room, tx)
+                }
+            });
+        if folding {
+            name = name.expanded(!folded).child(arrow);
+        } else {
+            header = header.child(
+                row()
+                    .size(1.5 * rem, layout::SIDEROW * rem)
+                    .center()
+                    .key(format!("fold-{id}"))
+                    .role("button")
+                    .label(format!("{} channels", n.name))
+                    .expanded(!folded)
+                    .help(if folded { "Expand" } else { "Collapse" })
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .radius(7.)
+                    .hover(hover())
+                    .child(arrow)
+                    .on_press(move |s: &mut Window| s.fold_network(id)),
+            );
+            name = name.disabled(server.is_none());
+            if selected {
+                name = name.fill(sidebar_colors().active);
+            }
+        }
+        if !n.detail.is_empty() {
+            name = name.help(n.detail.clone());
+        }
+        if self.chat.preferences["networkIcons"] != false {
+            name = name.child(self.icon(n).unwrap_or_else(|| {
+                let ink = nick_color(&n.name);
+                row()
+                    .size(rem, rem)
+                    .center()
+                    .radius(0.25 * rem)
+                    .fill(mix(sidebar_colors().bg, ink, 0.18))
+                    .child(label(&n.initial, 0.625 * rem, 650., ink))
+            }));
+        }
+        let color = if n.phase == "ready" && self.chat.link == Link::Live {
+            sidebar_colors().connected
+        } else {
+            sidebar_colors().quiet
+        };
+        name = name
+            .child(
+                label(
+                    &n.name,
+                    0.875 * rem,
+                    700.,
+                    if n.muted {
+                        sidebar_colors().quiet
+                    } else {
+                        sidebar_colors().fg
+                    },
+                )
+                .min_w(0.)
+                .truncate(),
+            )
+            .child(
+                el().size(0.5 * rem, 0.5 * rem)
+                    .radius(0.25 * rem)
+                    .fill(color),
+            );
+        if !section.label.is_empty() {
+            name = name.child(hint(&section.label));
+        }
+        if n.muted {
+            name = name
+                .child(spacer())
+                .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet));
+        }
+        let mut actions = Vec::new();
+        if folding && let Some(room) = server {
+            let waiting = section.server_waiting;
+            let mut button = chrome::button(
+                &format!("server-{id}"),
+                &format!("{} server messages", n.name),
+                &chrome::TERMINAL,
+            )
+            .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.open(room, tx));
+            if selected {
+                button = button.fill(sidebar_colors().active);
+            } else if !waiting {
+                button = button
+                    .group_focus_within(row_key.clone())
+                    .group_opacity(0., 1.);
+            }
+            if waiting {
+                button = button.child(chrome::dot(rem));
+            }
+            actions.push(button);
+        }
+        let options = chrome::button(
+            &format!("manage-{id}-trigger"),
+            &format!("{} options", n.name),
+            &chrome::OPTIONS,
+        )
+        .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
+        .radius(radius_lg(rem))
+        .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, context: None }));
+        actions.push(if open {
+            options.fill(hover())
+        } else {
+            options.group_focus_within(row_key).group_opacity(0., 1.)
+        });
+        let mut rooms = Vec::new();
+        if let Some(detail) = &section.detail {
+            rooms.push(hint(detail));
+        }
+        let mut private = false;
+        for entry in &section.rooms {
+            if folded && !entry.pinned {
+                continue;
+            }
+            let c = &self.chat.channels[entry.index];
+            if c.kind == "query" && !private {
+                private = true;
+                rooms.push(hint("Private").pt(6.))
+            }
+            rooms.push(self.room_button(c))
+        }
+        Some(SortableItem::with_handle(
+            sort_key,
+            &n.name,
+            move |handle| {
+                let header = header.child(handle.bind(name)).children(actions);
+                col().w_full().child(header).children(rooms)
+            },
+        ))
+    }
+    fn room_button(&self, c: &blabbrr_core::Channel) -> El {
+        let id = c.id;
+        let selected = self.chat.active == Some(id);
+        let rem = self.rem();
+        let name = &c.name;
+        let mut button = group()
+            .key(format!("room-{id}"))
+            .on_hover(move |s: &mut Window| s.chat.warm(id))
+            .on_focus_change(move |s: &mut Window, focused, _| {
+                if focused {
+                    s.chat.warm(id)
+                }
+            })
+            .on_secondary_press(move |s: &mut Window, point, _| {
+                s.overlay = Some(Overlay::Room { id, point })
+            })
+            .role("button")
+            .label(name.to_owned())
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .h(layout::SIDEROW * rem)
+            .pl(1.875 * rem)
+            .pr(0.5 * rem)
+            .radius(radius_lg(rem))
+            .fill(if selected {
+                sidebar_colors().active
+            } else {
+                sidebar_colors().bg
+            })
+            .hover(hover())
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx))
+            .child(
+                label(
+                    name,
+                    rem,
+                    if c.waiting { 700. } else { 400. },
+                    if c.muted {
+                        sidebar_colors().quiet
+                    } else if c.waiting {
+                        sidebar_colors().fg
+                    } else if selected {
+                        sidebar_colors().active_fg
+                    } else {
+                        sidebar_colors().dim
+                    },
+                )
+                .min_w(0.)
+                .grow(1.)
+                .truncate(),
+            );
+        if c.muted {
+            button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
+        } else if let Some(badge) = &c.badge {
+            button = button.child(chrome::badge(badge, rem))
+        }
+        button
+    }
+    fn network_header(
+        &self,
+        mut drawer: El,
+        key: &'static str,
+        name: &str,
+        small: bool,
+        back: Option<&str>,
+    ) -> El {
+        let rem = self.rem();
+        if small {
+            drawer = drawer.child(
+                row()
+                    .key("network-handle")
+                    .w_full()
+                    .h(rem + 1.)
+                    .pt(0.625 * rem + 1.)
+                    .center()
+                    .child(el().w(3. * rem).h(0.375 * rem).radius(rem).fill(edge())),
+            );
+        } else {
+            drawer = drawer.padding(1.);
+        }
+        drawer.child(
+            group()
+                .key(key)
+                .h(if small {
+                    3. * rem + 1.
+                } else {
+                    3.25 * rem + 1.
+                })
+                .gap(0.5 * rem)
+                .pl(rem)
+                .pr(0.5 * rem)
+                .pb(if small { 0.25 * rem + 1. } else { 1. })
+                .children(back.map(|label| {
+                    chrome::button("back", label, &chrome::BACK)
+                        .size(2.25 * rem, 2.25 * rem)
+                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx))
+                }))
+                .child(
+                    settings::title(name, rem)
+                        .key("panel-title")
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate(),
+                )
+                .child(chrome::close().size(2.25 * rem, 2.25 * rem))
+                .border_sides(BOTTOM_DIVIDER, edge()),
+        )
+    }
+}

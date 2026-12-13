@@ -1,4 +1,5 @@
 import { openPage } from "./browser.mjs"
+import { visitLounge } from "./visitor.mjs"
 
 const viewport = process.argv.includes("--phone") ? { width: 390, height: 844 } : { width: 1280, height: 800 }
 const options = process.argv.includes("--phone") ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}
@@ -84,6 +85,10 @@ if (trace !== undefined) {
   })
 }
 
+const guest = process.env.BLABBRR_SIM ? await visitLounge(page, "scrollGuest") : null
+if (guest) {
+  await page.exposeFunction("sendWhileReading", () => guest.send("PRIVMSG #lounge :a new line while reading"))
+}
 let start = await state()
 check(start.scrollTop === 0, "opens at the newest message")
 
@@ -94,6 +99,7 @@ const holdStill = () => page.evaluate(() => new Promise((resolve) => {
   const origin = row.getBoundingClientRect().top
   const rowsBefore = box.querySelectorAll("[data-row^='m']").length
   let worst = 0
+  window.sendWhileReading?.()
   const until = performance.now() + 6000
   const tick = () => {
     worst = Math.max(worst, Math.abs(row.getBoundingClientRect().top - origin))
@@ -194,6 +200,7 @@ check(far.lastId < start.lastId, "newer messages were dropped from the page whil
 check(start.firstId - far.firstId > 1600, "scrolled thousands of messages back", `${start.firstId - far.firstId} ids`)
 
 const held = await holdStill()
+guest?.close()
 check(held.worst <= 0.5, "nothing moves while the reader holds still and the channel keeps talking", `worst ${held.worst.toFixed(2)} px in 6 s`)
 
 const contiguous = async () => {
@@ -266,5 +273,5 @@ if (trace !== undefined) {
   await browser.stopTracing()
 }
 await browser.close()
-console.log(failures.length === 0 ? "scroll check passed" : `scroll check failed: ${failures.length}`)
+console.log(failures.length === 0 ? `scroll${page.viewportSize().width === 390 ? " --phone" : ""} check passed` : `scroll check failed: ${failures.length}`)
 process.exit(failures.length === 0 ? 0 : 1)

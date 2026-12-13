@@ -54,7 +54,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="perpetuity"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="perpetuity"]:not([data-scheme="light"]) {
         --background: oklch(0.2068 0.0247 224.4533);
         --foreground: oklch(0.8520 0.1269 195.0354);
         --card: oklch(0.2293 0.0276 216.0674);
@@ -104,7 +104,7 @@
         --shadow-2xl: 1px 1px 2px 0px hsl(180 70% 60% / 0.50)
     }
 }
-[data-theme="perpetuity"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="perpetuity"][data-scheme="dark"] {
     --background: oklch(0.2068 0.0247 224.4533);
     --foreground: oklch(0.8520 0.1269 195.0354);
     --card: oklch(0.2293 0.0276 216.0674);

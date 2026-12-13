@@ -1,5 +1,6 @@
 import { useState } from "react"
 
+import { networkControls } from "@/core/presentation"
 import type { NetworkStatus } from "@/protocol"
 
 import { useSession } from "../kit"
@@ -21,7 +22,7 @@ type Step = { readonly kind: "asking" } | { readonly kind: "working"; readonly a
 function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => void }) {
   const session = useSession()
   const [step, setStep] = useState<Step>({ kind: "asking" })
-  const connected = network.phase !== "stopped"
+  const { title, warning, cancel, disconnect, remove } = networkControls(network).removal
 
   const run = async (action: "remove" | "disconnect") => {
     setStep({ kind: "working", action })
@@ -35,25 +36,22 @@ function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => vo
 
   return (
     <>
-      <AlertDialogTitle>Remove {network.name}?</AlertDialogTitle>
-      <AlertDialogDescription>
-        blabbrr leaves {network.name} and deletes its channels and all their history. You cannot undo this.
-        {connected && " To keep the history, disconnect instead."}
-      </AlertDialogDescription>
+      <AlertDialogTitle>{title}</AlertDialogTitle>
+      <AlertDialogDescription>{warning}</AlertDialogDescription>
       {step.kind === "failed" && (
         <p className="text-sm text-destructive" role="alert">
           {step.reason}
         </p>
       )}
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={step.kind === "working"}>Cancel</AlertDialogCancel>
-        {connected && (
+        <AlertDialogCancel disabled={step.kind === "working"}>{cancel}</AlertDialogCancel>
+        {disconnect && (
           <Button type="button" variant="outline" disabled={step.kind === "working"} onClick={() => void run("disconnect")}>
-            {step.kind === "working" && step.action === "disconnect" ? "Disconnecting" : "Disconnect instead"}
+            {step.kind === "working" && step.action === "disconnect" ? disconnect.pending : disconnect.label}
           </Button>
         )}
         <Button type="button" variant="destructive" disabled={step.kind === "working"} onClick={() => void run("remove")}>
-          {step.kind === "working" && step.action === "remove" ? "Removing" : "Remove"}
+          {step.kind === "working" && step.action === "remove" ? remove.pending : remove.label}
         </Button>
       </AlertDialogFooter>
     </>

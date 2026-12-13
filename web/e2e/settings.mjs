@@ -1,4 +1,4 @@
-import { openPage, openSettings } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings, savePreference } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -29,7 +29,7 @@ await page.reload()
 await page.waitForSelector(".row[data-row]")
 await page.click(".room:has-text('#lounge')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
-await until(page, () => document.querySelectorAll(".timeline .status-fold").length > 0)
+await page.locator(".timeline .status-fold").first().waitFor({ state: "attached" })
 
 const foot = await page.locator(".sidebar-foot").evaluate((element) => [...element.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim()))
 check(
@@ -41,7 +41,7 @@ check(
 const second = await openPage()
 await second.page.click(".room:has-text('#lounge')")
 await second.page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
-await until(second.page, () => document.querySelectorAll(".timeline .status-fold").length > 0)
+await second.page.locator(".timeline .status-fold").first().waitFor({ state: "attached" })
 
 await page.keyboard.press("Control+Comma")
 const panel = page.locator("[data-panel='settings']")
@@ -85,21 +85,23 @@ if (shots !== null) {
   await page.screenshot({ path: `${shots}/settings-chat.png` })
 }
 
-await panel.getByRole("radio", { name: "Show each" }).click()
-const each = await example()
-check(each.status === 4 && each.folds === 0, "Show each gives every join and leave its own line in the example", JSON.stringify(each))
-check(
-  await until(page, (count) => document.querySelectorAll(".timeline .status-fold").length === 0 && document.querySelectorAll(".timeline [data-row^='s']").length > count, before.rows),
-  "the chat shows each join and leave on its own line",
-  JSON.stringify({ before, now: await statusRows(page) }),
-)
-
-await page.keyboard.press("Escape")
-await panel.waitFor({ state: "detached" })
+await savePreference(page, "statusMessages", "each", async () => {
+  await panel.getByRole("radio", { name: "Show each" }).click()
+  const each = await example()
+  check(each.status === 4 && each.folds === 0, "Show each gives every join and leave its own line in the example", JSON.stringify(each))
+  check(
+    await until(page, (count) => document.querySelectorAll(".timeline .status-fold").length === 0 && document.querySelectorAll(".timeline [data-row^='s']").length > count, before.rows),
+    "the chat shows each join and leave on its own line",
+    JSON.stringify({ before, now: await statusRows(page) }),
+  )
+  await dismissPanel(page, "settings")
+})
 await page.reload()
-await page.waitForSelector(".row[data-row]")
-await until(page, () => document.querySelectorAll(".timeline [data-row^='s']").length > 0)
-check((await statusRows(page)).folds === 0, "the choice is still there after a reload", JSON.stringify(await statusRows(page)))
+await page.click(".room:has-text('#lounge')")
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
+await page.locator(".timeline [data-row^='s']").first().waitFor({ state: "attached" })
+const restored = await statusRows(page)
+check(restored.rows > 0 && restored.folds === 0, "the choice is still there after a reload", JSON.stringify(restored))
 
 await openSettings(page, "notifications")
 const headings = await panel.locator(".settings-section h3").allTextContents()
@@ -120,19 +122,17 @@ const editor = page.locator("[data-panel='edit-network']")
 await editor.waitFor({ timeout: 3_000 }).catch(() => {})
 await panel.waitFor({ state: "detached", timeout: 3_000 }).catch(() => {})
 check((await panel.count()) === 0 && (await editor.count()) === 1, "Edit opens the network editor in place of Settings")
-await page.keyboard.press("Escape")
-await editor.waitFor({ state: "detached", timeout: 3_000 }).catch(() => {})
+await dismissPanel(page, "edit-network")
 await panel.waitFor({ timeout: 3_000 }).catch(() => {})
 check((await panel.locator(".settings-section[data-section='networks']").count()) === 1, "closing the editor goes back to Networks in Settings")
-await page.keyboard.press("Escape")
-await panel.waitFor({ state: "detached" })
+await dismissPanel(page, "settings")
 
 await page.keyboard.press("Control+k")
 await page.keyboard.type("joins")
 await page.getByRole("option", { name: "Show or hide joins and leaves" }).click()
 await panel.waitFor({ timeout: 3_000 }).catch(() => {})
 check((await panel.locator(".settings-section[data-section='chat']").count()) === 1, "the palette finds the joins and leaves setting")
-await page.keyboard.press("Escape")
+await dismissPanel(page, "settings")
 
 await second.browser.close()
 await browser.close()

@@ -1,0 +1,48 @@
+import type { networkEditor, networkSetup } from "@/core/presentation"
+import type { Api, SojuLogin } from "@/core/transport"
+import type { QuoteMode } from "@/protocol"
+
+export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
+  addNetwork: (draft: networkSetup.Draft) => Promise<void>
+  editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
+}
+
+type Rust<T> = [T] extends [number] ? "u64"
+  : [T] extends [number | null] ? "Option<u64>"
+  : [T] extends [boolean] ? "bool"
+  : [T] extends [QuoteMode] ? "QuoteMode"
+  : [T] extends [string | undefined] ? "String"
+  : [T] extends [readonly number[]] ? "Vec<u64>"
+  : [T] extends [readonly string[]] ? "Vec<String>"
+  : [T] extends [SojuLogin] ? "SojuLogin"
+  : [T] extends [networkSetup.Draft] ? "SetupDraft"
+  : [T] extends [networkEditor.Draft] ? "NetworkDraft"
+  : "Value"
+
+type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
+type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions"
+type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
+export type DialogMethod = Exclude<keyof Api, Internal | BrowserPush>
+
+export const calls = {
+  signOut: ["Logout"],
+  changePassword: ["Password", "String", "String"],
+  moderate: ["Moderate", "u64", "Value"],
+  muteBuffer: ["MuteRoom", "u64", "bool"],
+  choosePreviews: ["Previews", "u64", "String"],
+  linkPreview: ["Preview", "u64", "String"],
+  setRelay: ["Relay", "u64", "String", "bool"],
+  replyPlan: ["Reply", "u64", "QuoteMode"],
+  search: ["Search", "String", "Option<u64>", "Option<u64>"],
+  presets: ["Presets"],
+  addNetwork: ["Create", "SetupDraft"],
+  networkSettings: ["Network", "u64"],
+  editNetwork: ["Edit", "u64", "NetworkDraft"],
+  setConnected: ["Connect", "u64", "bool"],
+  muteNetwork: ["Mute", "u64", "bool"],
+  orderNetworks: ["Order", "Vec<u64>"],
+  removeNetwork: ["Remove", "u64"],
+  sojuNetworks: ["Soju", "SojuLogin"],
+  importSoju: ["Import", "SojuLogin", "Vec<String>"],
+  changePreferences: ["Preferences", "Value"],
+} satisfies { [K in DialogMethod]: [string, ...Args<Parameters<DialogApi[K]>>] }

@@ -2,8 +2,11 @@
 
 build: web backend
 
-web:
-	cd web && pnpm install --frozen-lockfile && pnpm build
+web-deps:
+	cd web && pnpm install --frozen-lockfile
+
+web: web-deps
+	cd web && pnpm build
 
 backend:
 	go build -o blabbrr ./cmd/blabbrr
@@ -48,4 +51,34 @@ presets:
 themes:
 	cd web && pnpm themes
 
-precommit: lint test
+precommit: lint-go test-go test-web parity
+
+.PHONY: rune-demo rune-check desktop mac-app parity web-deps
+
+desktop: web-deps
+	cargo run --config native/runner.toml --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+
+mac-app: web-deps
+	cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
+	bash native/macos.sh --package "$${CARGO_TARGET_DIR:-native/target}/release/blabbrr-desktop"
+
+rune-demo: backend web-deps
+	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+	bash native/demo.sh cargo run --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop -- $(RUNE_ARGS)
+
+rune-check: web
+	$(MAKE) backend
+	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
+	node native/parity.mjs
+	node native/browser.mjs
+
+parity: web-deps
+	cd web && node scripts/lint/presentation.mjs
+	go test ./internal/archtest
+	go test ./internal/simnet -run '^TestChurnKeepsDemoRoles$$'
+	go test ./internal/api -run '^TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory$$'
+	go test ./internal/push -run '^(TestWithNoDeviceNothingIsSentAndNothingFails|TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest|TestALineThatIsReadInTimeDoesNotNotify|TestOnlyALineForMeInAChannelThatIsNotMutedNotifies)$$'
+	$(MAKE) lint-web
+	cargo fmt --manifest-path native/Cargo.toml --all --check
+	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+	$(MAKE) rune-check

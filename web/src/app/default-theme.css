@@ -34,7 +34,7 @@
     --sidebar-ring: #85560a
 }
 @media (prefers-color-scheme: dark) {
-    :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    :root:not([data-scheme="light"]) {
         --background: #10211c;
         --foreground: #efe8d8;
         --card: #18302a;
@@ -67,7 +67,7 @@
         --sidebar-ring: #e0a53c
     }
 }
-:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+:root[data-scheme="dark"] {
     --background: #10211c;
     --foreground: #efe8d8;
     --card: #18302a;

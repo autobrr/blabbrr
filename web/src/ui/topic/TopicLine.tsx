@@ -1,9 +1,10 @@
 import { SlidersHorizontal } from "lucide-react"
-import { useId, useState } from "react"
+import { useId, useState, type CSSProperties } from "react"
 
+import { layout, motdHint, topicSettings } from "@/core/presentation"
 import type { Buffer } from "@/protocol"
 
-import { Button, cn, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Tooltip, TooltipContent, TooltipTrigger, useReturnFocus } from "../primitives"
+import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Tooltip, TooltipContent, TooltipTrigger, useReturnFocus } from "../primitives"
 import { RichText } from "../timeline"
 import { topicView } from "./topic"
 
@@ -54,11 +55,17 @@ export function TopicLine({ buffer, place, onSettings }: Props) {
             </p>
           )}
           {view.credit !== "" && <p className="topic-tip-credit">{view.credit}</p>}
-          {view.motd && <p>Click to read it.</p>}
+          {view.motd && <p>{motdHint}</p>}
         </TooltipContent>
       </Tooltip>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent {...focus} data-panel="topic" aria-describedby={view.credit === "" ? undefined : creditId} className={cn("topic-dialog", view.motd && "sm:max-w-3xl")}>
+        <DialogContent
+          {...focus}
+          data-panel="topic"
+          aria-describedby={view.credit === "" ? undefined : creditId}
+          className="topic-dialog sm:max-w-[var(--topic-width)]"
+          style={{ "--topic-width": `${view.motd ? layout.motdWidth : layout.topicWidth}rem`, "--topic-height": `${layout.topicHeight}rem` } as CSSProperties}
+        >
           <DialogHeader>
             <DialogTitle>{view.title}</DialogTitle>
             {view.credit !== "" && <DialogDescription id={creditId}>{view.credit}</DialogDescription>}
@@ -78,7 +85,7 @@ export function TopicLine({ buffer, place, onSettings }: Props) {
                 }}
               >
                 <SlidersHorizontal aria-hidden />
-                Edit the topic and settings
+                {topicSettings}
               </Button>
             </div>
           )}

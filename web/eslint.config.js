@@ -47,7 +47,7 @@ const memberReads = [{
 
 const pingCalls = [{
   selector: "CallExpression[callee.property.name=/^(mentionWords|previewMentions|saveMentionWords)$/]",
-  message: "Read and change the words that ping you with usePingWords from ui/mentions. It saves one list at a time and only the newest, so a quick add and remove cannot land out of order.",
+  message: "Read and change the words that ping you with usePingEditor from ui/mentions. It saves one list at a time and only the newest, so a quick add and remove cannot land out of order.",
 }]
 
 const impureMessage = "The timeline model is pure, so the same events always give the same timeline. Pass the time or the random value in as a field of the event."

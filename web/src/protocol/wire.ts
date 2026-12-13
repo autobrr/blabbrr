@@ -8,6 +8,9 @@ export const statusModes = ["grouped", "each", "hidden"] as const
 
 const id = z.number().int().nonnegative()
 
+export const notification = z.object({ title: z.string(), body: z.string(), buffer: id, message: id })
+export type ChatNotification = z.infer<typeof notification>
+
 const reply = z.object({
   to: id,
   nick: z.string(),
@@ -347,7 +350,8 @@ export type PresetField = z.infer<typeof presetField>
 export type PresetCatalog = z.infer<typeof presetCatalog>
 export type Account = z.infer<typeof account>
 export type SetupState = z.infer<typeof setupState>
-export type QuoteMode = "auto" | "always" | "never"
+export const quoteModes = ["auto", "always", "never"] as const
+export type QuoteMode = (typeof quoteModes)[number]
 
 export function isConversational(kind: MessageKind): boolean {
   return kind === "message" || kind === "action" || kind === "notice"

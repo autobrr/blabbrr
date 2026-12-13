@@ -1,0 +1,980 @@
+use super::*;
+
+fn line(id: u64) -> Value {
+    json!({"id":id,"buffer":3,"ts":0,"nick":"bitowl","text":format!("Line {id}"),"kind":"message","highlight":true})
+}
+
+fn snapshot(head: u64) -> Value {
+    json!({"head":head,"networks":[
+        {"id":1,"name":"North","nick":"fox","phase":"ready","revision":1},
+        {"id":2,"name":"South","nick":"fox","phase":"ready","revision":1}],
+        "buffers":[
+        {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
+        {"id":3,"network":2,"kind":"query","name":"bitowl","readUpTo":0,"newest":0,"unread":0,"mentions":0}]})
+}
+fn page(messages: Vec<Value>, head: u64, newer: bool) -> Value {
+    json!({"head":head,"messages":messages,"hasOlder":true,"hasNewer":newer})
+}
+
+impl Chat {
+    fn input(&mut self, input: Value) {
+        assert!(self.apply(input).is_some(), "{}", self.problem);
+    }
+    fn http(&mut self, path: &str) -> u64 {
+        let i = self
+            .effects
+            .iter()
+            .position(|e| matches!(e,Effect::Http{path:p,..} if p.contains(path)))
+            .unwrap_or_else(|| panic!("missing {path}: {:?} {}", self.effects, self.problem));
+        let Effect::Http { id, .. } = self.effects.remove(i) else {
+            unreachable!()
+        };
+        id
+    }
+    fn response(&mut self, id: u64, payload: Value) {
+        self.input(json!({"op":"response","id":id,"status":200,"payload":payload}));
+    }
+    fn frame(&mut self, kind: &str, value: Value) -> Changes {
+        let id = self
+            .effects
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Effect::Stream { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        self.apply(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}))
+            .expect("accepted frame")
+    }
+    fn ids(&self) -> Vec<u64> {
+        self.lines.iter().map(|m| m.id).collect()
+    }
+}
+
+fn connected() -> Chat {
+    connected_with(snapshot(6))
+}
+
+fn connected_with(initial: Value) -> Chat {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":3}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    chat.frame("snapshot", initial);
+    assert_eq!(chat.active, Some(3), "{}", chat.problem);
+    chat
+}
+
+#[test]
+fn history_live_events_and_send_confirmations_converge_in_any_order() {
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut chat = connected();
+        let history = chat.http("/messages?");
+        assert!(chat.send("Line 7"));
+        let send = chat.http("/messages");
+        let mut echo = line(7);
+        echo["clientTag"] = json!(chat.pending[0].tag);
+        for step in order {
+            match step {
+                0 => chat.response(history, page(vec![line(4), echo.clone()], 7, false)),
+                1 => {
+                    chat.frame("message", echo.clone());
+                    chat.frame("message", line(10));
+                }
+                _ => chat.response(send, json!({"messages":[echo],"partial":false})),
+            }
+        }
+        assert_eq!(chat.ids(), [4, 7, 10], "{order:?}");
+        assert!(chat.pending.is_empty());
+    }
+}
+
+#[test]
+fn a_late_page_cannot_replace_history_after_switching_channels_or_resetting() {
+    let mut chat = connected();
+    let stale = chat.http("/messages?");
+    chat.open(1);
+    chat.response(stale, page(vec![line(3)], 6, false));
+    assert!(chat.lines.is_empty());
+    chat.open(3);
+    chat.jump(3, Some(9));
+    let older = chat.http("around=9");
+    chat.jump(3, Some(20));
+    let newer = chat.http("around=20");
+    chat.response(newer, page(vec![line(20)], 20, true));
+    chat.response(older, page(vec![line(9)], 9, true));
+    assert_eq!(chat.ids(), [20]);
+    chat.frame("reset", json!({"head":30}));
+    chat.frame("message", line(31));
+    assert!(!chat.ids().contains(&9));
+}
+
+#[test]
+fn live_messages_do_not_bridge_a_history_gap() {
+    let mut chat = connected();
+    chat.jump(3, Some(7));
+    let around = chat.http("around=7");
+    chat.response(around, page(vec![line(7)], 10, true));
+    chat.frame("message", line(20));
+    assert_eq!(chat.ids(), [7]);
+    chat.near(false, true);
+    let after = chat.http("after=7");
+    chat.frame("message", line(22));
+    chat.response(after, page(vec![line(10), line(20)], 20, false));
+    chat.frame("message", line(20));
+    assert_eq!(chat.ids(), [7, 10, 20, 22]);
+    assert!(!chat.has_newer);
+}
+
+#[test]
+fn networks_queries_and_read_receipts_keep_their_own_state() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![], 6, false));
+    chat.frame("networks-ordered", json!({"networks":[2,1]}));
+    assert_eq!(chat.networks[0].name, "South");
+    chat.frame("message", line(7));
+    chat.frame("message", line(7));
+    assert_eq!(chat.channel().unwrap().mentions, 1);
+    for (id, count) in [(7, 0), (6, 1)] {
+        chat.frame(
+            "read",
+            json!({"buffer":3,"readUpTo":id,"unread":count,"mentions":count}),
+        );
+    }
+    assert_eq!(chat.channel().unwrap().mentions, 0);
+    let mut updated = line(7);
+    updated["text"] = json!("revised");
+    chat.frame("revised", json!({"buffer":3,"messages":[updated]}));
+    assert_eq!(chat.lines[0].text, "revised");
+    chat.frame("network-removed", json!({"id":2}));
+    assert_eq!(chat.active, Some(1));
+    assert!(chat.lines.is_empty());
+}
+
+#[test]
+fn pending_sends_belong_to_their_room_and_settle_independently() {
+    let mut chat = connected();
+    chat.http("/messages?");
+    assert!(chat.send("first"));
+    let first = chat.http("/messages");
+    assert!(chat.send("second"));
+    let _second = chat.http("/messages");
+    assert_eq!(chat.pending.len(), 2);
+    let tag = chat.pending[1].tag.clone();
+    chat.open(1);
+    chat.http("/messages?");
+    assert!(chat.pending.is_empty());
+    let mut echo = line(7);
+    echo["clientTag"] = json!(tag);
+    chat.frame("message", echo);
+    chat.open(3);
+    assert_eq!(chat.pending.len(), 1);
+    assert_eq!(chat.pending[0].text, "first");
+    chat.input(json!({"op":"response","id":first,"status":400,"payload":{"error":"rejected"}}));
+    assert_eq!(chat.pending[0].nick, "fox");
+    assert!(
+        matches!(&chat.pending[0].delivery, Delivery::Failed {note,actions} if note=="Not sent: rejected" && actions.len()==3)
+    );
+    let version = chat.row_version();
+    let tag = chat.pending[0].tag.clone();
+    chat.retry(&tag);
+    assert_eq!(chat.pending[0].tag, tag);
+    assert!(chat.row_version() > version);
+    assert!(matches!(chat.pending[0].delivery, Delivery::Sending { .. }));
+    chat.discard(&tag);
+    assert_eq!(chat.pending.len(), 1);
+    let retry = chat.http("/messages");
+    chat.input(json!({"op":"response","id":retry,"status":400,"payload":{"error":"rejected"}}));
+    chat.discard(&tag);
+    assert!(chat.pending.is_empty());
+}
+
+#[test]
+fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
+    let mut chat = connected();
+    for (head, cursor) in [(72, 6), (83, 53), (99, 90)] {
+        chat.frame("error", Value::Null);
+        chat.model.as_ref().unwrap().0.with(|ctx| {
+            ctx.eval::<(), _>("Date.now = ((now) => () => now + 1000)(Date.now())")
+                .unwrap()
+        });
+        chat.input(json!({"op":"tick"}));
+        assert!(chat.effects.iter().any(
+            |e| matches!(e,Effect::Stream{path,..} if path==&format!("/api/events?after={cursor}&notifications=1"))
+        ));
+        chat.frame("snapshot", snapshot(head));
+        if head == 72 {
+            chat.frame("message", line(53));
+        }
+        if head == 83 {
+            chat.frame("reset", json!({"head":90}));
+        }
+    }
+}
+
+#[test]
+fn activity_stops_at_a_new_day_and_replies_keep_styled_links() {
+    let mut chat = connected();
+    let id = chat.http("/messages?");
+    let mut events = Vec::new();
+    for (id, time) in [(1, 0), (2, 1), (3, 86400000)] {
+        let mut event = line(id);
+        event["kind"] = json!("join");
+        event["ts"] = json!(time);
+        events.push(event);
+    }
+    let mut message = line(4);
+    message["text"] = json!("fox: see https://example.org/a,");
+    message["reply"] = json!({"to":1,"nick":"fox","snippet":"question","body":"see https://example.org/a,","certainty":"explicit"});
+    message["style"] = json!([{"text":"fox: see ","bold":true},{"text":"https://example.org/a,"}]);
+    events.push(message);
+    chat.response(id, page(events, 6, false));
+    assert_eq!(chat.rows.len(), 3);
+    let Some(Activity::Group { text, lines }) = &chat.rows[0].activity else {
+        panic!("expected grouped joins")
+    };
+    assert_eq!(lines.len(), 2);
+    assert_eq!(text, "bitowl joined");
+    assert!(
+        chat.rows[1]
+            .day_label
+            .as_ref()
+            .is_some_and(|day| day.contains("1970"))
+    );
+    let row = &chat.rows[2];
+    assert!(row.lead);
+    let actions = row.actions.as_ref().unwrap();
+    let reply = actions.context.as_ref().unwrap();
+    assert_eq!(reply.to, 1);
+    assert_eq!(reply.snippet, "question");
+    assert_eq!(reply.hint, "Jump to the message this replies to");
+    assert_eq!(row.links, ["https://example.org/a"]);
+    assert_eq!(row.pieces[0].text, "see ");
+    assert!(row.pieces[0].look.as_ref().unwrap().bold);
+}
+
+#[test]
+fn only_relay_candidates_and_existing_relays_get_a_relay_action() {
+    let mut chat = connected();
+    let id = chat.http("/messages?");
+    let mut lines: Vec<_> = (1..=6).map(line).collect();
+    lines[1]["text"] = json!("[ivy] hi");
+    lines[2]["via"] = json!("bridge");
+    lines[3]["text"] = json!("[ivy] hi");
+    lines[3]["self"] = json!(true);
+    lines[4]["kind"] = json!("notice");
+    lines[4]["text"] = json!("[ivy] hi");
+    lines[5]["reply"] = json!({"to":1,"nick":"fox","snippet":"a question","certainty":"addressed"});
+    chat.response(id, page(lines, 6, false));
+    let add = chat.rows[1].relay.as_ref().unwrap();
+    assert!(add.enable);
+    assert_eq!(add.nick, "bitowl");
+    let remove = chat.rows[2].relay.as_ref().unwrap();
+    assert!(!remove.enable);
+    assert_eq!(remove.nick, "bridge");
+    for i in [0, 3, 4, 5] {
+        assert!(chat.rows[i].relay.is_none());
+    }
+    let context = chat.rows[5]
+        .actions
+        .as_ref()
+        .unwrap()
+        .context
+        .as_ref()
+        .unwrap();
+    assert_eq!(context.certainty, "addressed");
+    assert_eq!(
+        context.hint,
+        "Probably a reply to this message. Jump to it."
+    );
+}
+
+#[test]
+fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
+    let mut chat = connected();
+    let id = chat.http("/messages?");
+    let mut next = line(6);
+    next["nick"] = json!("bitfox");
+    chat.response(id, page(vec![line(5), next], 6, false));
+    let first = chat.complete("bi", 2, None, &Value::Null).unwrap();
+    assert_eq!(first.text, "bitfox: ");
+    let second = chat
+        .complete(&first.text, first.before.len(), None, &first.cycle)
+        .unwrap();
+    assert_eq!(second.text, "bitowl: ");
+    let text = "🦀 @itowzzz ok";
+    let pos = "🦀 @itow".len();
+    let mut cursor = MentionCursor::default();
+    let panel = chat.mentions(text, pos, &cursor).unwrap();
+    assert_eq!(panel.options.len(), 1);
+    let hit = &panel.options[0];
+    assert_eq!(hit.nick, "bitowl");
+    assert_eq!(hit.activity.as_deref(), Some("talked lately"));
+    let matched = hit.highlight.as_ref().unwrap();
+    assert_eq!((&*matched.before, &*matched.text), ("b", "itow"));
+    assert_eq!(chat.mention_start(text, pos), Some(3));
+    assert!(
+        chat.mention_key(text, pos, &cursor, "Enter", false)
+            .is_none()
+    );
+    assert!(
+        matches!(chat.mention_key(text,pos,&cursor,"Enter",true),Some(MentionAction::Pick{nick}) if nick=="bitowl")
+    );
+    cursor.dismissed = Some(3);
+    assert!(chat.mentions(text, pos, &cursor).is_none());
+    let mention = chat
+        .complete(text, pos, Some("bitowl"), &Value::Null)
+        .unwrap();
+    assert_eq!(mention.text, "🦀 bitowl ok");
+    assert_eq!(mention.before, "🦀 bitowl ");
+}
+
+#[test]
+fn jump_offers_matching_actions_and_excludes_the_current_room() {
+    let chat = connected();
+    let palette = chat.palette("", Some((true, None)));
+    let all: Vec<_> = palette.choices().collect();
+    assert!(all.iter().any(|c| c.target == Destination::Add));
+    assert!(all.iter().any(|c| c.target == Destination::Channels));
+    assert!(!all.iter().any(|c| c.room == Some(3)
+        || c.target == Destination::People
+        || c.target == Destination::Modes));
+    assert_eq!(
+        chat.palette("stngs", None).choices().next().unwrap().target,
+        Destination::Settings
+    );
+    let palette = chat.palette("dark", None);
+    let matches: Vec<_> = palette.choices().collect();
+    assert_eq!(matches[0].target, Destination::Themes);
+    assert_eq!(matches.last().unwrap().target, Destination::SearchFor);
+}
+
+#[test]
+fn jump_keeps_the_selected_room_when_a_mention_changes_the_order() {
+    let mut chat = connected();
+    let mut state = snapshot(6);
+    state["buffers"].as_array_mut().unwrap().push(json!({
+        "id":4,"network":2,"kind":"channel","name":"#garden","readUpTo":0,"newest":0,"unread":0,"mentions":0
+    }));
+    chat.frame("snapshot", state);
+    let before = chat.palette("", None);
+    let first = before.choices().next().unwrap();
+    assert_eq!(first.room, Some(1));
+    let mut message = line(7);
+    message["buffer"] = json!(4);
+    chat.frame("message", message);
+    let after = chat.palette("", None);
+    assert_eq!(after.choices().next().unwrap().room, Some(4));
+    for choice in before.choices() {
+        let selected = after.choices().nth(after.selected(&choice.key)).unwrap();
+        assert_eq!(selected.key, choice.key);
+    }
+    assert_eq!(after.selected("missing"), 0);
+}
+
+#[test]
+fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
+    let chat = connected();
+    let list = [
+        json!({"id":"pine","name":"Pîne Forest","network":"West Shore"}),
+        json!({"id":"hill","name":"Hill","network":"West Shore"}),
+    ];
+    assert!(chat.tracker_picker(&list, false, "").choices.is_empty());
+    assert_eq!(chat.tracker_picker(&list, true, "pine sho").choices, [0]);
+}
+
+#[test]
+fn setup_drafts_keep_unfilled_parts_and_mask_completed_keys() {
+    let chat = connected();
+    let preset = json!({"id":"example","name":"Example","tls":true,"chat":["#test"],"address":"irc.example.test:6697","announce":[],
+        "fields":[{"name":"invite_command","label":"Invite","secret":true,"required":true,"default":"invite  USERNAME KEY","fill":["USERNAME","KEY"]}]});
+    let mut draft = chat.initial_setup(&preset).unwrap();
+    draft.fields.insert("field-nick".into(), "fox".into());
+    let panel = chat.setup_panel(&draft, false).unwrap();
+    assert_eq!(panel.invalid.unwrap().field, "token-KEY");
+    draft.fields.insert("token-KEY".into(), "demo".into());
+    let panel = chat.setup_panel(&draft, false).unwrap();
+    assert!(panel.invalid.is_none());
+    let SetupControl::Invite { preview, .. } = &panel.main[1] else {
+        panic!("invite")
+    };
+    assert_eq!(
+        preview.iter().map(|s| s.text.as_str()).collect::<String>(),
+        "invite  fox ••••••"
+    );
+    assert_eq!(
+        chat.setup_command(&draft, "invite_command").unwrap().value,
+        "invite  fox demo"
+    );
+}
+
+fn in_channel() -> Chat {
+    let mut initial = snapshot(6);
+    initial["buffers"][1]["kind"] = json!("channel");
+    initial["buffers"][1]["name"] = json!("#test");
+    connected_with(initial)
+}
+
+#[test]
+fn roster_follows_changes_during_a_read_and_ignores_late_results_after_returning() {
+    let mut chat = in_channel();
+    let first = chat.http("/members");
+    chat.frame("members", json!({"buffer":3}));
+    chat.response(first, json!({"members":[{"nick":"old"}],"may":[]}));
+    let refresh = chat.http("/members");
+    chat.open(1);
+    chat.open(3);
+    let current = chat.http("/members");
+    chat.response(current, json!({"members":[{"nick":"new"}],"may":["voice"]}));
+    chat.response(refresh, json!({"members":[{"nick":"old"}],"may":["voice"]}));
+    assert_eq!(chat.roster.button.show, "Show the 1 person in #test");
+    assert_eq!(chat.roster.members()[0].nick, "new");
+    assert!(!chat.member_moves(3, "new").is_empty());
+    assert!(chat.member_moves(3, "old").is_empty());
+    assert!(
+        chat.people("new")
+            .rows
+            .iter()
+            .any(|row| row.key == "member-new")
+    );
+}
+
+#[test]
+fn member_actions_respect_standing_identity_and_available_masks() {
+    let mut chat = in_channel();
+    let id = chat.http("/members");
+    chat.response(
+        id,
+        json!({"members":[
+        {"nick":"fox","role":"op"},{"nick":"Deer","role":"owner"},
+        {"nick":"bitowl","account":"owl"}],
+        "may":["kick","ban","quiet","op","deop"],
+        "byAccount":{"ban":"$a:"}}),
+    );
+    assert!(chat.member_moves(3, "deer").is_empty());
+    assert!(chat.member_moves(3, "FOX").is_empty());
+    let options = chat.member_moves(3, "bitowl");
+    assert_eq!(
+        options
+            .iter()
+            .flatten()
+            .map(|v| v.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["op", "quiet", "kick", "ban"]
+    );
+    let mut draft = ModerationDraft {
+        action: "ban".into(),
+        reach: Some("account".into()),
+        ..Default::default()
+    };
+    let prompt = chat.moderation_prompt(3, "bitowl", &draft).unwrap();
+    assert_eq!(prompt.scope.unwrap().mask.as_deref(), Some("$a:owl"));
+    assert_eq!(
+        prompt.request.unwrap(),
+        json!({"kind":"ban","nick":"bitowl","reach":"account","kick":true})
+    );
+    assert!(chat.moderation_prompt(1, "bitowl", &draft).is_none());
+    assert!(chat.moderation_prompt(3, "Deer", &draft).is_none());
+    draft.action = "quiet".into();
+    assert!(
+        chat.moderation_prompt(3, "bitowl", &draft)
+            .unwrap()
+            .request
+            .is_none()
+    );
+    let filtered = chat.people("OW");
+    assert_eq!(filtered.summary, "1 of 3 people");
+    assert_eq!(filtered.rows[1].key, "member-bitowl");
+    assert_eq!(chat.people("").rows.len(), 6);
+}
+
+#[test]
+fn warming_a_second_room_loads_history_once_without_selecting_it() {
+    let mut chat = connected();
+    let first = chat.http("/messages?");
+    chat.response(first, page(vec![line(4)], 6, false));
+    chat.warm(1);
+    let next = chat.http("/buffers/1/messages?");
+    chat.warm(1);
+    let mut other = line(5);
+    other["buffer"] = json!(1);
+    chat.response(next, page(vec![other], 6, false));
+    assert_eq!(chat.active, Some(3));
+    assert_eq!(chat.ids(), [4]);
+    chat.open(1);
+    assert_eq!(chat.ids(), [5]);
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e,Effect::Http{path,..} if path.contains("/buffers/1/messages?")))
+    );
+}
+
+#[test]
+fn reading_another_room_keeps_the_current_conversation_open() {
+    let mut chat = connected();
+    chat.frame("message", line(7));
+    chat.open(1);
+    assert!(chat.channels.iter().any(|c| c.id == 3 && c.waiting));
+    chat.mark_read(&[3]);
+    assert_eq!(chat.active, Some(1));
+    assert!(!chat.channels.iter().any(|c| c.behind));
+    chat.frame("preferences", json!({"revision":3,"linkPreviews":true}));
+    assert!(chat.channels.iter().any(|c| c.id == 3 && c.previews_shown));
+    assert!(!chat.channel().unwrap().previews_shown);
+}
+
+#[test]
+fn link_cards_wait_for_permission_even_while_the_switch_shows_the_new_choice() {
+    let mut chat = connected();
+    chat.request(8, Call::Preferences(json!({"linkPreviews":true})));
+    let id = chat.http("/preferences");
+    assert_eq!(chat.preferences["linkPreviews"], true);
+    assert!(!chat.channel().unwrap().previews_shown);
+    chat.response(id, json!({"revision":3,"linkPreviews":true}));
+    assert!(chat.channel().unwrap().previews_shown);
+    chat.request(9, Call::Preferences(json!({"linkPreviews":false})));
+    assert!(!chat.channel().unwrap().previews_shown);
+}
+
+#[test]
+fn link_cards_wait_for_the_room_choice_to_save() {
+    let mut chat = connected();
+    chat.request(8, Call::Previews(3, "on".into()));
+    let id = chat.http("/buffers/3/previews");
+    assert!(!chat.channel().unwrap().previews_shown);
+    let mut room = snapshot(6)["buffers"][1].clone();
+    room["previews"] = json!("on");
+    chat.response(id, room);
+    assert!(chat.channel().unwrap().previews_shown);
+}
+
+#[test]
+fn a_preview_in_flight_respects_a_new_site_exclusion() {
+    let mut chat = connected();
+    let url = "https://example.invalid/photo";
+    chat.frame("preferences", json!({"revision":3,"linkPreviews":true}));
+    chat.request(8, Call::Preview(3, url.into()));
+    let id = chat.http("/preview?");
+    chat.frame(
+        "preferences",
+        json!({"revision":4,"linkPreviews":true,"neverPreview":["example.invalid"]}),
+    );
+    chat.response(id, json!({"link":url,"site":"example.invalid","kind":"image","picture":{"token":"test","width":600,"height":200}}));
+    assert!(
+        chat.effects.iter().any(|e| matches!(
+            e,
+            Effect::Result {
+                id: 8,
+                error: None,
+                value: Value::Null
+            }
+        )),
+        "{:?}",
+        chat.effects
+    );
+}
+
+#[test]
+fn reordering_follows_the_visible_network_group() {
+    let mut chat = connected();
+    let mut state = snapshot(6);
+    state["networks"][1]["muted"] = json!(true);
+    state["networks"].as_array_mut().unwrap().push(json!({
+        "id": 3, "name": "#West", "nick": "fox", "phase": "ready", "revision": 1
+    }));
+    chat.frame("snapshot", state);
+    assert_eq!(chat.sidebar.section(1).unwrap().down, Some(3));
+    assert_eq!(chat.network_order(1, 3), Some(vec![3, 2, 1]));
+    assert_eq!(chat.network_order(1, 2), None);
+    chat.frame("preferences", json!({"revision":3,"gatherMuted":false}));
+    assert_eq!(chat.sidebar.section(1).unwrap().down, Some(2));
+    assert_eq!(chat.network_order(1, 3), Some(vec![2, 3, 1]));
+}
+
+#[test]
+fn notifications_come_from_the_server_instead_of_each_incoming_message() {
+    let mut chat = connected();
+    assert!(
+        chat.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Stream{path,..} if path=="/api/events?notifications=1"))
+    );
+    assert!(chat.frame("message", line(7)).notifications.is_empty());
+    assert!(chat.frame("message", line(8)).notifications.is_empty());
+    let update = chat.frame(
+        "notification",
+        json!({"title":"bitowl", "body":"Line 8","buffer":3,"message":8}),
+    );
+    let [note] = update.notifications.as_slice() else {
+        panic!("missing grouped notification")
+    };
+    assert_eq!(
+        (
+            note.buffer,
+            note.message,
+            note.title.as_str(),
+            note.body.as_str()
+        ),
+        (3, 8, "bitowl", "Line 8")
+    );
+    assert!(chat.frame("message", line(8)).notifications.is_empty());
+}
+
+#[test]
+fn a_reply_keeps_its_target_when_it_leaves_the_window() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![line(4)], 6, false));
+    let target = chat.draft_reply(4).unwrap();
+    chat.jump(3, Some(150));
+    let newer = chat.http("around=150");
+    chat.response(newer, page(vec![line(150)], 150, false));
+    assert!(chat.draft_reply(4).is_none());
+    chat.frame("error", Value::Null);
+    assert_ne!(chat.link, Link::Live);
+    assert!(chat.send_reply("answer", Some((&target, QuoteMode::Never))));
+    let queued = &chat.pending[0];
+    assert_eq!(queued.quote, QuoteMode::Never);
+    let reply = queued.reply.as_ref().unwrap();
+    assert_eq!(reply.to, 4);
+    assert_eq!(reply.nick, "bitowl");
+    assert_eq!(reply.snippet, "Line 4");
+    assert!(chat.effects.iter().any(|e|matches!(e,Effect::Http{body:Some(body),..} if body["replyTo"]==4 && body["quote"]=="never")));
+}
+
+#[test]
+fn a_refused_command_keeps_the_draft_and_clears_the_error_on_edit() {
+    let mut chat = connected();
+    chat.http("/messages?");
+    let command = "/join #locked";
+    assert!(chat.send(command));
+    assert!(chat.composer(command, false).unwrap().disabled);
+    assert!(!chat.send(command));
+    let request = chat.http("/messages");
+    chat.input(
+        json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
+    );
+    let composer = chat.composer(command, false).unwrap();
+    assert!(!composer.disabled);
+    assert_eq!(composer.error.as_deref(), Some("channel locked"));
+    chat.edited();
+    assert!(chat.composer(command, false).unwrap().error.is_none());
+}
+
+#[test]
+fn resume_connects_the_network_once_without_submitting_a_draft() {
+    let mut initial = snapshot(6);
+    initial["networks"][1]["phase"] = json!("stopped");
+    let mut chat = connected_with(initial);
+    chat.http("/messages?");
+    assert!(matches!(
+        chat.composer("draft", false).unwrap().body,
+        ComposerBody::Connect
+    ));
+    chat.resume_conversation();
+    assert!(chat.composer("draft", false).unwrap().disabled);
+    chat.resume_conversation();
+    let request = chat.http("/networks/2/connected");
+    assert!(!chat.effects.iter().any(|effect|matches!(effect,Effect::Http{path,..} if path.ends_with("/connected") || path.ends_with("/messages"))));
+    let mut network = snapshot(7)["networks"][1].clone();
+    network["revision"] = json!(2);
+    chat.response(request, network);
+    let panel = chat.composer("draft", false).unwrap();
+    assert!(matches!(panel.body, ComposerBody::Write { .. }));
+    assert!(!panel.disabled);
+}
+
+#[test]
+fn the_server_selects_the_form_before_submission() {
+    for setup in [true, false] {
+        let mut chat = Chat {
+            model: Some(Model::new().unwrap()),
+            ..Default::default()
+        };
+        chat.input(json!({"op":"start","preferred":null}));
+        assert_eq!(chat.auth, Auth::Checking);
+        let me = chat.http("/auth/me");
+        chat.input(json!({"op":"response","id":me,"status":401,"payload":null}));
+        let check = chat.http("/auth/check-setup");
+        chat.response(check, json!({"setupRequired":setup}));
+        assert_eq!(chat.auth, if setup { Auth::Setup } else { Auth::Locked });
+        let panel = chat.gate_panel(false).unwrap();
+        assert_eq!(panel.remember.is_none(), setup);
+        assert!(!panel.disabled);
+        assert!(chat.gate_panel(true).unwrap().disabled);
+        let short = "🦀".repeat(7);
+        if setup {
+            assert_eq!(
+                chat.authenticate("demo", &short, &short, None)
+                    .unwrap_err()
+                    .field,
+                GateField::Password
+            );
+            assert_eq!(
+                chat.authenticate("demo", "abcdefgh", "abcdEfgh", None)
+                    .unwrap_err()
+                    .field,
+                GateField::Again
+            );
+        }
+        assert_eq!(
+            chat.authenticate("   ", "abcdefgh", "abcdefgh", None)
+                .unwrap_err()
+                .field,
+            GateField::Username
+        );
+        assert!(
+            !chat
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::Http { .. }))
+        );
+        let password = if setup { "  test  " } else { " x " };
+        chat.authenticate(" demo ", password, if setup { password } else { "" }, None)
+            .unwrap();
+        let request = chat
+            .effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Http {
+                    path,
+                    body: Some(body),
+                    session: Some(transport::SessionChange::Save),
+                    ..
+                } => Some((path, body)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            request.0,
+            if setup {
+                "/api/auth/setup"
+            } else {
+                "/api/auth/login"
+            }
+        );
+        assert_eq!(request.1["username"], "demo");
+        assert!(request.1["password"] == password);
+        assert_eq!(request.1.get("rememberMe").is_none(), setup);
+        assert!(request.1.get("again").is_none());
+    }
+}
+
+#[test]
+fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
+    use transport::SessionChange;
+    for (call, change) in [
+        (
+            Call::Password("before".into(), "after".into()),
+            SessionChange::Save,
+        ),
+        (Call::Logout, SessionChange::Clear),
+    ] {
+        let mut chat = connected();
+        chat.effects.clear();
+        chat.request(1, call);
+        assert!(
+            matches!(&chat.effects[..], [Effect::Http { session: Some(actual), .. }] if actual == &change)
+        );
+    }
+}
+
+#[test]
+fn unreachable_servers_do_not_offer_login_or_setup() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":null}));
+    let me = chat.http("/auth/me");
+    chat.input(json!({"op":"response","id":me,"status":503,"payload":null}));
+    assert_eq!(chat.auth, Auth::Unreachable);
+    assert!(chat.gate_panel(false).is_none());
+    assert_eq!(chat.unavailable().unwrap().retry, "Try again");
+    assert!(
+        chat.authenticate("demo", "abcdefgh", "abcdefgh", None)
+            .is_err()
+    );
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { .. }))
+    );
+}
+
+#[test]
+#[ignore = "make rune-check starts the local IRC simulator"]
+fn startup_only_reads_the_session() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Keyring {
+        cookie: Mutex<Option<String>>,
+        writes: Mutex<Vec<bool>>,
+    }
+
+    impl SessionStore for Keyring {
+        fn load(&self, _: &str) -> Option<String> {
+            self.cookie.lock().unwrap().clone()
+        }
+        fn save(&self, _: &str, cookie: Option<&str>) -> bool {
+            self.writes.lock().unwrap().push(cookie.is_some());
+            *self.cookie.lock().unwrap() = cookie.map(str::to_owned);
+            true
+        }
+    }
+
+    let server = std::env::var("BLABBRR_URL").unwrap();
+    assert!(server.starts_with("http://127.0.0.1:"));
+    let store = Arc::new(Keyring::default());
+    for launch in 0..3 {
+        let (tx, rx) = mpsc::channel();
+        let mut chat = Chat::connect(
+            Login {
+                server: server.clone(),
+                store: Some(store.clone()),
+                preferred: None,
+            },
+            move |event| {
+                let _ = tx.send(event);
+            },
+        )
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let next = || {
+            rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap()
+        };
+        while chat.auth == Auth::Checking {
+            let Event::Input(input) = next() else {
+                panic!("startup failed")
+            };
+            chat.input(input);
+        }
+        if launch == 0 {
+            assert_eq!(chat.auth, Auth::Locked);
+            assert!(store.writes.lock().unwrap().is_empty());
+            chat.authenticate(
+                "demo",
+                &std::env::var("BLABBRR_DEMO_PASSWORD").unwrap(),
+                "",
+                Some(store.clone()),
+            )
+            .unwrap();
+            while chat.auth != Auth::Open {
+                let Event::Input(input) = next() else {
+                    panic!("login failed")
+                };
+                chat.input(input);
+            }
+        }
+        assert_eq!(chat.auth, Auth::Open);
+        assert_eq!(*store.writes.lock().unwrap(), [true]);
+        if launch == 2 {
+            chat.request(1, Call::Logout);
+            loop {
+                match next() {
+                    Event::Input(input) => chat.input(input),
+                    Event::Response(1, Ok(_)) => break,
+                    _ => panic!("logout failed"),
+                }
+            }
+            assert_eq!(*store.writes.lock().unwrap(), [true, false]);
+        }
+    }
+}
+
+#[test]
+fn paging_reuses_unchanged_messages_and_recomputes_day_boundaries() {
+    let mut chat = connected_with(snapshot(1100));
+    let history = chat.http("/messages?");
+    chat.response(history, page((901..=1100).map(line).collect(), 1100, false));
+    chat.read(false, true);
+    for page_number in 1..=8 {
+        let start = 901 - page_number * 100;
+        let text = chat.lines[125].text.as_ptr();
+        let pieces = chat.rows[125].pieces.as_ptr();
+        chat.near(true, false);
+        let older = chat.http(&format!("before={}", start + 100));
+        chat.near(false, false);
+        let messages = (start..start + 100)
+            .map(|id| {
+                let mut message = line(id);
+                message["ts"] = json!(-(page_number as i64) * 86_400_000);
+                message
+            })
+            .collect();
+        chat.response(older, page(messages, 1100, true));
+        let end = (start + 799).min(1100);
+        assert_eq!(chat.ids(), (start..=end).collect::<Vec<_>>());
+        assert_eq!(chat.rows.len(), chat.lines.len());
+        for (i, row) in chat.rows.iter().enumerate() {
+            assert_eq!(row.first, i);
+            assert_eq!(
+                row.day_label.is_some(),
+                i > 0 && i % 100 == 0 && start + i as u64 <= 901,
+                "day at {start} + {i}"
+            );
+        }
+        assert_eq!(text, chat.lines[225].text.as_ptr());
+        assert_eq!(pieces, chat.rows[225].pieces.as_ptr());
+    }
+    assert!(chat.has_newer);
+}
+
+#[test]
+fn a_relay_revision_updates_grouping_without_rebuilding_its_neighbors() {
+    let mut chat = connected_with(snapshot(800));
+    let history = chat.http("/messages?");
+    chat.response(history, page((1..=800).map(line).collect(), 800, false));
+    let kept: Vec<_> = chat.lines.iter().map(|line| line.text.as_ptr()).collect();
+    let edits: Vec<_> = (25..=800)
+        .step_by(50)
+        .map(|id| {
+            let mut edited = line(id);
+            edited["nick"] = json!("maple");
+            edited["via"] = json!("bridge");
+            edited
+        })
+        .collect();
+    chat.frame("revised", json!({"buffer":3,"messages":edits}));
+    assert_eq!(chat.ids(), (1..=800).collect::<Vec<_>>());
+    assert_eq!(chat.rows.len(), 800);
+    for (i, row) in chat.rows.iter().enumerate() {
+        let offset = i % 50;
+        assert_eq!(row.first, i);
+        assert_eq!(
+            chat.lines[row.first].nick,
+            if offset == 24 { "maple" } else { "bitowl" }
+        );
+        assert_eq!(row.lead, matches!(offset, 0 | 24 | 25));
+        if !matches!(offset, 24 | 25) {
+            assert_eq!(
+                kept[i],
+                chat.lines[i].text.as_ptr(),
+                "unchanged message {i}"
+            );
+        }
+    }
+    let mut corrected = edits[0].clone();
+    corrected["text"] = json!("Updated text");
+    chat.frame("revised", json!({"buffer":3,"messages":[corrected]}));
+    assert_eq!(chat.lines[24].text, "Updated text");
+    assert_eq!(chat.rows[24].pieces[0].text, "Updated text");
+}

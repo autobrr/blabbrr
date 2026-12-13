@@ -1,0 +1,175 @@
+use super::*;
+use blabbrr_core::{HistoryEdge, Pending};
+use rune::{Anim, Beat, Curve, Easing, Sequence, Transition};
+
+const BREATHE: &[Beat] = &[
+    Beat::new(0.).opacity(0.35),
+    Beat::new(0.9).opacity(1.).easing(Easing::EASE_IN_OUT),
+    Beat::new(1.8).opacity(0.35).easing(Easing::EASE_IN_OUT),
+];
+
+fn skeleton(widths: &[u8], rem: f32) -> El {
+    col()
+        .w_full()
+        .px(layout::GUTTER * rem)
+        .py(layout::MSGSKELETONPAD * rem)
+        .gap(layout::MSGSKELETONGAP * rem)
+        .transition(Transition::opacity())
+        .transition_motion(Curve::tween(0.2, Easing::EASE_OUT), Anim::INSTANT)
+        .enter_delay(0.22)
+        .children(widths.iter().enumerate().map(|(i, width)| {
+            el().key(format!("placeholder-{i}"))
+                .w_frac(f32::from(*width) / 100.)
+                .h(layout::MSGSKELETONHEIGHT * rem)
+                .radius(4.)
+                .fill(foreground().alpha(0.06))
+        }))
+}
+
+fn edge_view(edge: &HistoryEdge, side: &str, rem: f32) -> El {
+    let bar = row().w_full().justify_center().px(layout::GUTTER * rem);
+    let (value, color) = match edge {
+        HistoryEdge::Skeleton { widths } => return skeleton(widths, rem),
+        HistoryEdge::Empty { text } => {
+            return bar.py(layout::MSGEMPTYPAD * rem).child(
+                label(text, rem, 400., dim())
+                    .key("history-empty")
+                    .font(TextStyle::new(rem, 400.).lh((rem * layout::LINEHEIGHT).round()))
+                    .min_w(0.)
+                    .wrap(),
+            );
+        }
+        HistoryEdge::Quiet { text } | HistoryEdge::Busy { text } => (text, dim()),
+        HistoryEdge::Error { text, .. } => (text, danger_ink()),
+    };
+    let mut notice = text(value.clone())
+        .key(format!("history-{side}-text"))
+        .color(color)
+        .font(note_style(rem, 400.))
+        .min_w(0.)
+        .wrap()
+        .wrap_anywhere();
+    if matches!(edge, HistoryEdge::Busy { .. }) {
+        notice = notice.sequence(Sequence::new(BREATHE).repeating());
+    }
+    let bar = bar
+        .gap(layout::MSGEDGEGAP * rem)
+        .py(layout::MSGEDGEPAD)
+        .child(notice);
+    let HistoryEdge::Error { action, .. } = edge else {
+        return bar;
+    };
+    bar.role("alert").child(
+        text(action.clone())
+            .font(note_style(rem, 650.))
+            .color(blue())
+            .spans(vec![rune::Span::new(0, action.len()).underline(blue())])
+            .key(format!("retry-{side}"))
+            .role("button")
+            .label(action.clone())
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .on_press(|s: &mut Window| s.chat.retry_history()),
+    )
+}
+
+pub(super) fn note_style(rem: f32, weight: f32) -> TextStyle {
+    let size = layout::MSGEDGESIZE * rem;
+    TextStyle::new(size, weight).lh((size * layout::LINEHEIGHT).round())
+}
+
+enum Item<'a> {
+    Edge(&'static str, &'a HistoryEdge),
+    Message(usize),
+    Pending(&'a Pending),
+}
+
+fn item(chat: &Chat, index: usize) -> Item<'_> {
+    let mut i = index;
+    if let Some(before) = &chat.history.before {
+        if i == 0 {
+            return Item::Edge("before", before);
+        }
+        i -= 1;
+    }
+    if i < chat.rows.len() {
+        return Item::Message(i);
+    }
+    i -= chat.rows.len();
+    if let Some(after) = &chat.history.after {
+        if i == 0 {
+            return Item::Edge("after", after);
+        }
+        i -= 1;
+    }
+    Item::Pending(&chat.pending[i])
+}
+
+pub(super) fn content(s: &Window, compact: bool) -> El {
+    let history = &s.chat.history;
+    let count = s.chat.rows.len()
+        + s.chat.pending.len()
+        + usize::from(history.before.is_some())
+        + usize::from(history.after.is_some());
+    let copy = s.chat.transcript_copy();
+    let rows = col()
+        .key("messages")
+        .w_full()
+        .pt(12.)
+        .pb(10.)
+        .selection_group(true)
+        .selection_copy(move |selection| {
+            let parts: Vec<_> = selection
+                .texts()
+                .iter()
+                .filter(|part| part.is_selected())
+                .map(|part| (part.key().unwrap_or_default(), part.text()))
+                .collect();
+            if parts.len() < 2 {
+                return None;
+            }
+            copy(&parts)
+        })
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            count,
+            30.,
+            |s: &Window, i| match item(&s.chat, i) {
+                Item::Edge(side, _) => format!("history-{side}").into(),
+                Item::Message(index) => {
+                    format!("msg-{}", s.chat.lines[s.chat.rows[index].first].id).into()
+                }
+                Item::Pending(p) => format!("pending-{}", p.tag).into(),
+            },
+            move |s: &Window, i| match item(&s.chat, i) {
+                Item::Edge(side, edge) => edge_view(edge, side, s.rem()).no_scroll_anchor(),
+                Item::Message(0) => s.render_row(0, compact).no_scroll_anchor(),
+                Item::Message(index) => s.render_row(index, compact),
+                Item::Pending(p) => pending::view(s, p, compact),
+            },
+        )
+        .virtual_rows_version((s.version + s.chat.row_version()) * 2 + u64::from(compact))
+        .virtual_rows_append_only()
+        .on_visible_rows(|s: &mut Window, range| {
+            let offset = usize::from(s.chat.history.before.is_some());
+            let rows = s.chat.rows.len();
+            let index = |i: usize| i.saturating_sub(offset).min(rows);
+            let visible = index(range.start)..index(range.end);
+            s.media.visible = visible.clone();
+            s.load_media();
+            if range.is_empty() || s.chat.lines.is_empty() {
+                return false;
+            }
+            s.chat.near(visible.start < 15, visible.end + 8 >= rows)
+        });
+    col()
+        .w_full()
+        .min_h_frac(1.)
+        .justify_end()
+        .opacity(if history.settling {
+            layout::MSGSETTLING
+        } else {
+            1.
+        })
+        .child(rows)
+}

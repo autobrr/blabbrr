@@ -1,0 +1,142 @@
+import { messagesOf, type Draft, type PendingReply, type Timeline } from "@/core/timeline"
+import { isConversational, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
+
+import { isCommand } from "./command"
+
+export function recentSpeakers(timeline: Timeline | null) {
+  return timeline === null ? [] : messagesOf(timeline).filter((message) => isConversational(message.kind) && !message.self).reverse()
+}
+
+export function draftReply(message: Message): PendingReply {
+  return { to: message.id, nick: message.nick, snippet: message.reply?.body ?? message.text }
+}
+
+export function replyTarget(speakers: readonly Message[], reply: number | null, direction: -1 | 1) {
+  const current = speakers.findIndex((message) => message.id === reply)
+  if (direction === 1 && current <= 0) return null
+  return speakers[Math.max(current - direction, 0)]
+}
+
+export function completionNames(speakers: readonly Message[], members: readonly Member[] | undefined) {
+  return [...speakers.map((message) => message.nick), ...(members ?? []).map((member) => member.nick)]
+}
+
+const quoteChoices: ReadonlyArray<{ mode: QuoteMode; label: string; hint: string }> = [
+  { mode: "auto", label: "Auto", hint: "Quote only when the message is far up" },
+  { mode: "always", label: "Quote", hint: "Always include a short quote" },
+  { mode: "never", label: "Name only", hint: "Only put the nick in front" },
+]
+
+const waitingPhases = {
+  connecting: "is connecting",
+  authenticating: "is signing in",
+  joining: "is joining channels",
+  waiting: "is reconnecting",
+} as const
+
+export const replyBar = {
+  target: "Replying to",
+  before: "The channel sees",
+  after: "before your text.",
+  label: "How to point at the message",
+  cancel: "Stop replying",
+  cancelHint: "Stop replying (Esc)",
+  choices: quoteChoices,
+}
+
+export function composerPanel(
+  buffer: Pick<Buffer, "kind" | "name" | "closed">,
+  network: Pick<NetworkStatus, "name" | "phase"> | null,
+  text: string,
+  running: boolean,
+) {
+  const phase = network?.phase ?? "connecting"
+  const name = network?.name ?? "This network"
+  if (phase === "stopped") {
+    return { kind: "connect", note: `${name} is disconnected.`, action: "Connect", disabled: running } as const
+  }
+  if (buffer.closed) {
+    return { kind: "rejoin", note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
+  }
+  const server = buffer.kind === "server"
+  const message = `Message ${buffer.name}`
+  return {
+    kind: "write",
+    server,
+    command: server || isCommand(text),
+    placeholder: server ? "Type a command, like /join" : message,
+    label: server ? `Command for ${name}` : message,
+    action: server ? "Run command" : "Send message",
+    hint: "Send (Enter)",
+    disabled: running || text.trim() === "",
+    note: phase === "ready" ? null : `${network?.name ?? "The network"} ${waitingPhases[phase]}. What you send now goes out when it is back.`,
+  } as const
+}
+
+type ComposerPort = {
+  send(room: BufferId, draft: Draft): void
+  command(room: BufferId, text: string): Promise<void>
+  setConnected(network: NetworkId, connected: boolean): Promise<void>
+}
+type CommandState =
+  | { running: true; refusal: null }
+  | { running: false; refusal: string | null }
+
+const idle = { running: false, refusal: null } as const
+const editedWhileRunning = { running: true, refusal: null } as const
+
+export function createComposer(port: ComposerPort) {
+  const states = new Map<BufferId, CommandState>()
+  const listeners = new Set<() => void>()
+  const state = (room: BufferId) => states.get(room) ?? idle
+
+  function publish(room: BufferId, next: CommandState) {
+    if (next === idle) states.delete(room)
+    else states.set(room, next)
+    listeners.forEach((listener) => listener())
+  }
+
+  function edited(room: BufferId) {
+    const current = state(room)
+    if (current === idle || current === editedWhileRunning) return
+    publish(room, current.running ? editedWhileRunning : idle)
+  }
+
+  async function submit(buffer: Buffer, network: NetworkStatus | null, draft: Draft | null, clear: () => void) {
+    const room = buffer.id
+    const text = draft?.text ?? ""
+    const panel = composerPanel(buffer, network, text, state(room).running)
+    if (panel.disabled) return
+    if (panel.kind === "write") {
+      if (!draft) return
+      if (!panel.command) {
+        edited(room)
+        port.send(room, draft)
+        clear()
+        return
+      }
+    } else if (draft) return
+
+    const pending = { running: true, refusal: null } as const
+    publish(room, pending)
+    try {
+      if (panel.kind === "connect") await port.setConnected(buffer.network, true)
+      else await port.command(room, panel.kind === "rejoin" ? panel.command : text)
+    } catch (error) {
+      const refusal = error instanceof Error ? error.message : "That did not work."
+      publish(room, state(room) === pending ? { running: false, refusal } : idle)
+      return
+    }
+    const sent = draft && state(room) === pending
+    publish(room, idle)
+    if (sent) clear()
+  }
+
+  return {
+    state, edited, submit,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+}

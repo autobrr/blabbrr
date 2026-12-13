@@ -55,7 +55,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="claude"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="claude"]:not([data-scheme="light"]) {
         --background: oklch(0.2679 0.0036 106.6427);
         --foreground: oklch(0.8074 0.0142 93.0137);
         --card: oklch(0.2679 0.0036 106.6427);
@@ -105,7 +105,7 @@
         --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25)
     }
 }
-[data-theme="claude"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="claude"][data-scheme="dark"] {
     --background: oklch(0.2679 0.0036 106.6427);
     --foreground: oklch(0.8074 0.0142 93.0137);
     --card: oklch(0.2679 0.0036 106.6427);

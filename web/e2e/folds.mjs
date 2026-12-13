@@ -1,4 +1,5 @@
 import { openPage } from "./browser.mjs"
+import { visitLounge } from "./visitor.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -11,6 +12,11 @@ const check = (ok, label, detail = "") => {
 
 const { browser, context, page, problems } = await openPage()
 
+let guest
+if (process.env.BLABBRR_SIM) {
+  await page.click(".room:has-text('#lounge')")
+  guest = await visitLounge(page, "foldsGuest")
+}
 await page.click(".room:has-text('#help')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
 const section = page.locator(".sidebar .network").first()
@@ -48,7 +54,13 @@ const keptRooms = () =>
       })),
     )
 const followsRule = (kept) => kept.some((room) => room.here) && kept.every((room) => !room.muted && (room.here || room.counted))
-await page.waitForFunction(() => document.querySelector(".network-rooms .room:not([aria-current]):not([data-muted]) .badge") !== null, null, { timeout: 30_000 })
+if (guest) {
+  guest.send("PRIVMSG #lounge :a line to keep in view")
+  guest.close()
+  await section.locator(".room:has-text('#lounge') .badge").waitFor()
+} else {
+  await section.locator(".network-rooms .room:not([aria-current]):not([data-muted]) .badge").first().waitFor()
+}
 let matched = false
 let seen = ""
 let kept = []

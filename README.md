@@ -31,9 +31,11 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 | Command | Action |
 | --- | --- |
 | `make demo` | Start the web demo at <http://127.0.0.1:7478> |
-| `make precommit` | Run linters and unit tests for Go and the web client |
+| `make rune-demo` | Open the Rune desktop prototype on the simulated network |
+| `make rune-check` | Test the desktop and web clients without opening a window |
+| `make precommit` | Run linters, unit tests and client parity checks |
 
-Install `golangci-lint` for `make precommit`.
+The desktop demo needs Rust, Bash, curl and OpenSSL. Install Chromium for `make rune-check` and add `golangci-lint` for `make precommit`.
 
 ## Licence
 

@@ -1,4 +1,4 @@
-import { openPage } from "./browser.mjs"
+import { openPage, withMessageActions } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, context, page, problems } = await openPage()
@@ -32,7 +32,10 @@ await frames(5)
 const bufferId = await page.evaluate(() => Number(localStorage.getItem("snug.lastRoom")))
 const newest = async () => (await page.evaluate(async (buffer) => (await fetch(`/api/buffers/${buffer}/messages?limit=1`)).json(), bufferId)).messages[0]
 
-const pickedKey = await page.locator(".row[data-row^='m']:not([data-self])").nth(-14).getAttribute("data-row")
+const direct = page.locator(".row[data-row^='m']:not([data-self])", {
+  hasNot: page.locator(".nick", { hasText: "SiteBridge" }),
+})
+const pickedKey = await direct.nth(-14).getAttribute("data-row")
 const targetRow = page.locator(`.row[data-row='${pickedKey}']`)
 const targetNick = await targetRow.evaluate((row) => {
   const nick = row.querySelector(".nick").cloneNode(true)
@@ -40,9 +43,7 @@ const targetNick = await targetRow.evaluate((row) => {
   return nick.textContent
 })
 const targetKey = await targetRow.getAttribute("data-row")
-await targetRow.scrollIntoViewIfNeeded()
-await targetRow.hover()
-await targetRow.locator("button[aria-label^='Reply to']").click()
+await withMessageActions(targetRow, (row) => row.locator("button[aria-label^='Reply to']").click())
 const bar = page.locator(".reply-bar")
 await bar.waitFor()
 check((await bar.locator(".reply-bar-target strong").textContent()) === targetNick, "reply bar names the person being answered", targetNick)
@@ -57,15 +58,20 @@ const said = `that worked for me too, thanks ${Date.now().toString(36)}`
 await page.keyboard.type(said)
 const typed = await page.evaluate(
   (said) =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
       const box = document.querySelector(".scroller")
       const seen = new MutationObserver(() => {
         const mine = [...box.querySelectorAll(".row[data-self]")].at(-1)
         if (mine?.textContent.includes(said)) {
+          clearTimeout(deadline)
           seen.disconnect()
           resolve(performance.now() - started)
         }
       })
+      const deadline = setTimeout(() => {
+        seen.disconnect()
+        reject(new Error("Enter did not add a sent message"))
+      }, 5000)
       seen.observe(box, { childList: true, subtree: true })
       const started = performance.now()
       document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))

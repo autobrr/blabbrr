@@ -1,72 +1,71 @@
 import { useId, useState, type SubmitEvent } from "react"
 
+import { accountPanel, checkPassword, layout } from "@/core/presentation"
+
 import { useSession, useSessionState } from "../kit"
 import { Button, toast } from "../primitives"
-import { Field, minPasswordLength, useWork } from "./fields"
+import { Field, useWork } from "./fields"
 
-export function useAccountSummary(): string {
-  const username = useSessionState((state) => state.username)
-  return username === null ? "Your account" : `Signed in as ${username}`
-}
+const empty = { current: "", next: "", again: "" }
 
 export function AccountSettings() {
   const session = useSession()
   const username = useSessionState((state) => state.username)
   const passwordId = useId()
   const deviceId = useId()
-  const [current, setCurrent] = useState("")
-  const [next, setNext] = useState("")
-  const [again, setAgain] = useState("")
+  const panel = accountPanel(username)
+  const [draft, setDraft] = useState(empty)
   const [changing, change] = useWork()
   const [leaving, leave] = useWork()
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     change(async () => {
-      if (next !== again) {
-        throw new Error("The two new passwords are not the same.")
+      const { current, next, again } = draft
+      const lengths = {
+        current: Array.from(current).length,
+        next: Array.from(next).length,
+        again: Array.from(again).length,
       }
+      const check = checkPassword(lengths, next === again)
+      if (check.kind === "invalid") throw new Error(check.reason)
       await session.changePassword(current, next)
-      setCurrent("")
-      setNext("")
-      setAgain("")
-      toast.success("Password changed. Every other device is signed out.")
+      setDraft(empty)
+      toast.success(check.success, { duration: layout.toastMs })
     })
   }
 
   return (
     <>
       <section className="setting" aria-labelledby={passwordId}>
-        <h3 id={passwordId}>Password</h3>
+        <h3 id={passwordId}>{panel.password}</h3>
         <form className="account-form" aria-busy={changing.kind === "checking"} onSubmit={submit}>
           <input type="text" name="username" autoComplete="username" value={username ?? ""} readOnly hidden />
-          <Field label="Current password" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
-          <Field
-            label="New password"
-            type="password"
-            autoComplete="new-password"
-            minLength={minPasswordLength}
-            hint={`At least ${minPasswordLength} characters. Changing it signs out every other device.`}
-            value={next}
-            onChange={(event) => setNext(event.target.value)}
-          />
-          <Field label="New password again" type="password" autoComplete="new-password" minLength={minPasswordLength} value={again} onChange={(event) => setAgain(event.target.value)} />
+          {panel.fields.map(({ name, ...field }) => (
+            <Field
+              key={name}
+              {...field}
+              type="password"
+              value={draft[name]}
+              onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
+            />
+          ))}
           <p className="form-error" role="alert" data-shown={changing.kind === "refused" ? "" : undefined}>
             {changing.kind === "refused" ? changing.reason : " "}
           </p>
           <Button type="submit" disabled={changing.kind === "checking"}>
-            {changing.kind === "checking" ? "Changing the password" : "Change password"}
+            {changing.kind === "checking" ? panel.changing : panel.change}
           </Button>
         </form>
       </section>
       <section className="setting" aria-labelledby={deviceId}>
-        <h3 id={deviceId}>This device</h3>
-        <p className="settings-hint">{username === null ? "You are signed in." : `You are signed in as ${username}.`}</p>
+        <h3 id={deviceId}>{panel.device}</h3>
+        <p className="settings-hint">{panel.signedIn}</p>
         <p className="form-error" role="alert" data-shown={leaving.kind === "refused" ? "" : undefined}>
           {leaving.kind === "refused" ? leaving.reason : " "}
         </p>
         <Button type="button" variant="outline" disabled={leaving.kind === "checking"} onClick={() => leave(() => session.signOut())}>
-          {leaving.kind === "checking" ? "Signing out" : "Sign out"}
+          {leaving.kind === "checking" ? panel.leaving : panel.logout}
         </Button>
       </section>
     </>

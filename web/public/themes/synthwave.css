@@ -53,7 +53,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="synthwave"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="synthwave"]:not([data-scheme="light"]) {
         --background: oklch(0.1874 0.0651 304.5716);
         --foreground: oklch(0.9775 0.0079 106.5450);
         --card: oklch(0.2230 0.0834 303.7609);
@@ -103,7 +103,7 @@
         --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
     }
 }
-[data-theme="synthwave"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="synthwave"][data-scheme="dark"] {
     --background: oklch(0.1874 0.0651 304.5716);
     --foreground: oklch(0.9775 0.0079 106.5450);
     --card: oklch(0.2230 0.0834 303.7609);

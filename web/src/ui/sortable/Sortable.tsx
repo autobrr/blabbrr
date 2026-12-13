@@ -3,7 +3,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities"
 import { createContext, useContext, useState, type HTMLAttributes, type KeyboardEvent, type KeyboardEventHandler, type MouseEventHandler, type ReactNode, type TouchEventHandler } from "react"
 
-import { moved, stepped } from "./order"
+import { layout, moved, stepped } from "@/core/presentation"
 
 type Id = number
 
@@ -24,7 +24,7 @@ const ListContext = createContext<List | null>(null)
 
 const holdMs = 250
 const holdSlackPx = 6
-const mouseSlackPx = 4
+const mouseSlackPx = layout.dragSlackPx
 const slideMs = 180
 
 const upAndDown: Modifier = ({ transform }) => ({ ...transform, x: 0 })

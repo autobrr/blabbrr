@@ -1,14 +1,12 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import type { Buffer, BufferId, Message, MessageId, SearchQuery } from "@/protocol"
+import { appendSearchFilter, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
-import { clockTime, dayLabel, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
+import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
 import { Button, DialogClose, Kbd, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { highlight } from "./highlight"
-
-export type SearchScope = "here" | "everywhere" | "mentions"
 
 export type SearchRequest = { readonly text: string; readonly scope?: SearchScope }
 
@@ -19,37 +17,14 @@ type Props = {
   readonly onJump: (buffer: BufferId, message: MessageId) => void
 }
 
-const typingPauseMs = 90
-
 const lastPlace = stored<"here" | "everywhere">("snug.search.place", (value) => (value === "here" ? "here" : "everywhere"), "everywhere")
-
-const tips: ReadonlyArray<{ example: string; meaning: string }> = [
-  { example: "from:zeph", meaning: "what one nick said" },
-  { example: "in:#help", meaning: "one channel" },
-  { example: '"whole words"', meaning: "only those words, in that order" },
-  { example: "-word", meaning: "leave out a word" },
-  { example: "has:link", meaning: "lines with a link" },
-  { example: "after:7d", meaning: "the last 7 days, or a date" },
-]
 
 export function SearchDialog({ request, scope, onClose, onJump }: Props) {
   return (
-    <Panel open={request !== null} onClose={onClose} name="search" title="Search history" className="sm:h-[min(42rem,calc(100dvh-2*var(--panel-gap)))]">
+    <Panel open={request !== null} onClose={onClose} name="search" title="Search history">
       {request !== null && <SearchBody request={request} scope={scope} onJump={onJump} />}
     </Panel>
   )
-}
-
-function filters(query: SearchQuery): string[] {
-  return [
-    ...query.from.map((nick) => `from ${nick}`),
-    ...query.in.map((name) => `in ${name}`),
-    ...query.excluded.map((term) => `without "${term}"`),
-    ...(query.hasLink ? ["with a link"] : []),
-    ...(query.mentions ? ["mentions you"] : []),
-    ...(query.after === undefined ? [] : [`after ${new Date(query.after).toLocaleDateString()}`]),
-    ...(query.before === undefined ? [] : [`before ${new Date(query.before).toLocaleDateString()}`]),
-  ]
 }
 
 type Day = { readonly label: string; readonly hits: ReadonlyArray<{ readonly hit: Message; readonly index: number }> }
@@ -72,22 +47,23 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const lookups = useLookups()
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
-  const waiting = useSessionState((state) => state.buffers.reduce((total, entry) => total + (entry.muted ? 0 : entry.mentions), 0))
+  const waiting = useSessionState((state) => mentionCount(state.buffers))
   const fine = useMediaQuery("(hover: hover) and (pointer: fine)")
-  const places: readonly SearchScope[] = scope === null ? ["everywhere", "mentions"] : ["here", "everywhere", "mentions"]
-  const [where, setWhere] = useState<SearchScope>(() => {
-    const wanted = request.scope ?? lastPlace.read()
-    return places.includes(wanted) ? wanted : "everywhere"
-  })
+  const room = scope?.id ?? null
+  const [where, setWhere] = useState<SearchScope>(() => searchPlan("", room, request.scope ?? lastPlace.read()).where)
   const [text, setText] = useState(request.text)
   const [cursor, setCursor] = useState(0)
   const [now] = useState(() => Date.now())
   const listId = useId()
   const hintId = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const resumeTyping = () => {
+    if (fine) input.current?.focus({ preventScroll: true })
+  }
   const results = useRef<HTMLDivElement>(null)
-  const settled = useDebounced(text.trim(), typingPauseMs)
-  const asked = where === "mentions" ? `is:mention ${settled}`.trim() : settled
-  const inside = where === "here" && scope !== null ? scope.id : null
+  const settled = useDebounced(text.trim(), layout.searchDelayMs)
+  const plan = searchPlan(settled, room, where)
+  const { places, asked, inside } = plan
   const here = scope === null ? "" : placeName(scope, networks)
 
   const search = useInfiniteQuery({
@@ -106,11 +82,19 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const first = pages[0]
   const terms = first?.query.terms ?? []
   const words = first?.query.words ?? []
-  const chips = first === undefined ? [] : filters(first.query).filter((chip) => where !== "mentions" || chip !== "mentions you")
+  const { tabs, placeholder, chips, showPlace, body } = searchPanel(plan, here, scope?.kind === "channel", waiting, filterDate, {
+    failed: search.isError,
+    count: first === undefined ? null : hits.length,
+    empty: first?.empty ?? false,
+    more: search.hasNextPage,
+    loadingMore: search.isFetchingNextPage,
+    query: first?.query ?? null,
+  })
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
   const active = Math.min(cursor, Math.max(hits.length - 1, 0))
   const busy = asked !== "" && (search.isFetching || text.trim() !== settled)
-  const selected = hits[active]
+  const stale = text.trim() !== settled || search.isPlaceholderData
+  const selected = body.kind === "hits" && !stale ? hits[active] : undefined
 
   useEffect(() => {
     if (selected !== undefined) {
@@ -133,7 +117,9 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
       event.preventDefault()
       event.stopPropagation()
       const step = event.shiftKey ? -1 : 1
-      choose(places[(places.indexOf(where) + step + places.length) % places.length] ?? "everywhere")
+      choose(searchPlan("", room, where, step).where)
+    } else if (selected === undefined) {
+      return
     } else if (event.key === "ArrowDown") {
       event.preventDefault()
       if (active >= hits.length - 1 && search.hasNextPage && !search.isFetchingNextPage) {
@@ -143,13 +129,11 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     } else if (event.key === "ArrowUp") {
       event.preventDefault()
       setCursor(Math.max(active - 1, 0))
-    } else if (event.key === "Enter" && selected !== undefined) {
+    } else if (event.key === "Enter") {
       event.preventDefault()
       pick(selected)
     }
   }
-
-  const placeholder = where === "mentions" ? "Search the lines that mention you" : where === "here" ? `Search ${here}` : "Search every channel and chat"
 
   return (
     <>
@@ -158,6 +142,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
         <input
           {...noAutofill}
           type="text"
+          ref={input}
           role="searchbox"
           className="search-input"
           value={text}
@@ -183,7 +168,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
         <ToggleGroup
           type="single"
           className="search-places"
-          aria-label="Where to search"
+          aria-label={groupLabels.scope}
           value={where}
           onValueChange={(next) => {
             if (places.includes(next as SearchScope)) {
@@ -191,21 +176,16 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
             }
           }}
         >
-          {scope !== null && (
-            <ToggleGroupItem value="here" className="search-place">
-              {scope.kind === "channel" ? <Hash aria-hidden /> : <Search aria-hidden />}
-              <span className="truncate">{scope.kind === "channel" ? here.replace(/^#/, "") : here}</span>
-            </ToggleGroupItem>
-          )}
-          <ToggleGroupItem value="everywhere" className="search-place">
-            <Globe aria-hidden />
-            Everywhere
-          </ToggleGroupItem>
-          <ToggleGroupItem value="mentions" className="search-place">
-            <AtSign aria-hidden />
-            Mentions
-            {waiting > 0 && <span className="search-count">{waiting}</span>}
-          </ToggleGroupItem>
+          {tabs.map((tab) => {
+            const Icon = { hash: Hash, search: Search, globe: Globe, at: AtSign }[tab.icon]
+            return (
+              <ToggleGroupItem key={tab.place} value={tab.place} className="search-place" onClick={resumeTyping}>
+                <Icon aria-hidden />
+                <span className="truncate">{tab.label}</span>
+                {tab.count > 0 && <span className="search-count">{tab.count}</span>}
+              </ToggleGroupItem>
+            )
+          })}
         </ToggleGroup>
         <p id={hintId} className="search-switch" aria-live="polite">
           <span className="sr-only">Searching {where === "here" ? here : where === "everywhere" ? "everywhere" : "your mentions"}. </span>
@@ -227,36 +207,32 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
         )}
       </div>
       <div className="search-results" ref={results}>
-        {asked === "" ? (
+        {body.kind === "tips" ? (
           <div className="search-tips">
-            <p>{where === "here" ? `Words or parts of words in ${here}, newest first.` : "Words or parts of words, newest first, from every channel and chat."}</p>
-            <div className="search-filters">
-              {tips.map((tip) => (
-                <button key={tip.example} type="button" className="search-filter" onClick={() => setText(`${text}${text === "" || text.endsWith(" ") ? "" : " "}${tip.example} `)}>
+            <p>{body.text}</p>
+            <div className="search-filters" style={{ "--tip-width": `${String(layout.searchTipMin)}rem` } as CSSProperties}>
+              {searchTips.map((tip) => (
+                <button key={tip.example} type="button" className="search-filter" onClick={() => {
+                  setText(appendSearchFilter(text, tip.example))
+                  resumeTyping()
+                }}>
                   <code>{tip.example}</code>
                   <span>{tip.meaning}</span>
                 </button>
               ))}
             </div>
           </div>
-        ) : search.isError ? (
-          <div className="search-message" role="alert">
-            <p>The search did not finish.</p>
-            <Button type="button" variant="outline" onClick={() => void search.refetch()}>
-              Search again
-            </Button>
-          </div>
-        ) : first === undefined ? (
-          <p className="search-message">Searching</p>
-        ) : first.empty ? (
-          <p className="search-message">Add a word to look for, or a filter such as from:nick.</p>
-        ) : hits.length === 0 ? (
-          <div className="search-message">
-            {where === "mentions" ? <p>{settled === "" ? "No one has mentioned you yet." : "No mention of you has those words."}</p> : <p>Nothing matches{where === "here" ? ` in ${here}` : ""}.</p>}
-            {where === "here" && (
-              <Button type="button" variant="outline" onClick={() => choose("everywhere")}>
-                Search everywhere
-                {fine && <Kbd>Tab</Kbd>}
+        ) : body.kind === "message" ? (
+          <div className="search-message" role={body.action?.kind === "retry" ? "alert" : undefined}>
+            <p>{body.text}</p>
+            {body.action !== undefined && (
+              <Button type="button" variant="outline" onClick={() => {
+                resumeTyping()
+                if (body.action?.kind === "expand") choose("everywhere")
+                else void search.refetch()
+              }}>
+                {body.action.label}
+                {body.action.kind === "expand" && fine && <Kbd>Tab</Kbd>}
               </Button>
             )}
           </div>
@@ -273,17 +249,18 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
                       key={hit.id}
                       id={`${listId}-${hit.id}`}
                       role="option"
-                      aria-selected={index === active}
+                      aria-selected={index === active && !stale}
+                      aria-disabled={stale}
                       data-index={index}
                       className="hit"
-                      onPointerMove={() => setCursor(index)}
-                      onClick={() => pick(hit)}
+                      onPointerMove={stale ? undefined : () => setCursor(index)}
+                      onClick={stale ? undefined : () => pick(hit)}
                     >
                       <p className="hit-meta">
                         <span className="hit-nick" style={{ "--hue": nickHue(hit.nick) } as CSSProperties}>
                           {hit.nick}
                         </span>
-                        {where !== "here" && <span className="hit-place">{names.get(hit.buffer) ?? "another channel"}</span>}
+                        {showPlace && <span className="hit-place">{names.get(hit.buffer) ?? "another channel"}</span>}
                         <time dateTime={new Date(hit.ts).toISOString()}>{clockTime(hit.ts)}</time>
                       </p>
                       <p className="hit-text">{highlight(hit.text, terms, words).map((segment, part) => (segment.hit ? <mark key={part}>{segment.text}</mark> : segment.text))}</p>
@@ -292,9 +269,9 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
                 </div>
               ))}
             </div>
-            {search.hasNextPage && (
-              <Button type="button" variant="ghost" className="more" disabled={search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
-                {search.isFetchingNextPage ? "Loading older results" : "Show older results"}
+            {body.button !== null && (
+              <Button type="button" variant="ghost" className="more" disabled={stale || search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
+                {body.button}
               </Button>
             )}
           </>
@@ -302,15 +279,12 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
       </div>
       {fine && (
         <p className="search-keys">
-          <Kbd>↑</Kbd>
-          <Kbd>↓</Kbd>
-          <span>move</span>
-          <Kbd>Enter</Kbd>
-          <span>open</span>
-          <Kbd>Tab</Kbd>
-          <span>where</span>
-          <Kbd>Esc</Kbd>
-          <span>close</span>
+          {searchKeys.map(({ keys, meaning }) => (
+            <Fragment key={meaning}>
+              {keys.map((key) => <Kbd key={key}>{key}</Kbd>)}
+              <span>{meaning}</span>
+            </Fragment>
+          ))}
         </p>
       )}
     </>

@@ -54,7 +54,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="nightwalker"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="nightwalker"]:not([data-scheme="light"]) {
         --background: oklch(0.3121 0.0176 262.2397);
         --foreground: oklch(0.9288 0.0126 255.5078);
         --card: oklch(0.3473 0.0209 262.5870);
@@ -104,7 +104,7 @@
         --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
     }
 }
-[data-theme="nightwalker"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="nightwalker"][data-scheme="dark"] {
     --background: oklch(0.3121 0.0176 262.2397);
     --foreground: oklch(0.9288 0.0126 255.5078);
     --card: oklch(0.3473 0.0209 262.5870);

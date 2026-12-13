@@ -44,7 +44,7 @@
     --radius: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="vantablack"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="vantablack"]:not([data-scheme="light"]) {
         --background: oklch(0.0000 0 0);
         --foreground: oklch(1.0000 0 0);
         --card: oklch(0.1398 0 0);
@@ -87,7 +87,7 @@
         --radius: 0.25rem
     }
 }
-[data-theme="vantablack"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="vantablack"][data-scheme="dark"] {
     --background: oklch(0.0000 0 0);
     --foreground: oklch(1.0000 0 0);
     --card: oklch(0.1398 0 0);

@@ -11,7 +11,7 @@ const web = path.resolve(import.meta.dirname, "..", "..")
 const ownTheme = path.join(web, "themes", "blabbrr.css")
 const sheets = path.join(web, "public", "themes")
 const defaultSheet = path.join(web, "src", "app", "default-theme.css")
-const catalogFile = path.join(web, "src", "ui", "theme", "catalog.gen.ts")
+const catalogFile = path.join(web, "src", "core", "presentation", "catalog.gen.ts")
 
 function quiThemeFiles() {
   const downloaded = JSON.parse(

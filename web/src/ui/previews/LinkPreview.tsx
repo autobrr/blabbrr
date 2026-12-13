@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
-import { EyeOff, Globe } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties } from "react"
 
-import type { BufferId, LinkPreview as Preview, PreviewChoice } from "@/protocol"
+import type { BufferId, LinkPreview as Preview } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, useLookups, useSession, useSessionState, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, previewIcons, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { choiceFor, previewsShown, shapeOf, withoutSite, withSite } from "./previews"
+import { canLoadPreviews, hiddenSite, previewMenuLabel, previewOptions, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
@@ -16,8 +15,8 @@ type Props = { readonly buffer: BufferId; readonly link: string }
 
 export function LinkPreview({ buffer, link }: Props) {
   const shown = useSessionState((state) =>
-    previewsShown(
-      state.preferences,
+    canLoadPreviews(
+      state,
       state.buffers.find((entry) => entry.id === buffer),
     ),
   )
@@ -58,7 +57,7 @@ function Fetched({ buffer, link }: Props) {
     retry: false,
   })
   const preview = read.data
-  const hidden = useSessionState((state) => preview !== undefined && state.preferences.neverPreview.includes(preview.site))
+  const hidden = useSessionState((state) => preview !== undefined && hiddenSite(state.preferences, preview))
   if (preview === undefined || hidden) {
     return <div ref={spot} className="link-preview-spot" aria-hidden />
   }
@@ -68,6 +67,9 @@ function Fetched({ buffer, link }: Props) {
 function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview: Preview }) {
   const session = useSession()
   const [broken, setBroken] = useState(false)
+  const chat = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer))
+  const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
+  if (!chat) return null
   const shape = shapeOf(preview)
   const look = broken ? "words" : shape.look
   const picture =
@@ -84,34 +86,22 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
         onError={() => setBroken(true)}
       />
     )
-  if (look === "picture" && broken) {
-    return null
-  }
-
+  const menu = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
     session.changePreferences({ neverPreview: withSite(before, preview.site) })
-    toast(`Links to ${preview.site} stay plain now`, {
-      action: { label: "Undo", onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
+    toast(menu.siteNotice, {
+      action: { label: menu.undo, onClick: () => session.changePreferences({ neverPreview: withoutSite(session.getState().preferences.neverPreview, preview.site) }) },
     })
   }
   const hideHere = () => {
-    const state = session.getState()
-    const chat = state.buffers.find((entry) => entry.id === buffer)
-    if (chat === undefined) {
-      return
-    }
-    const before: PreviewChoice = chat.previews
-    session.choosePreviews(buffer, choiceFor(state.preferences, chat, false))
-    toast(`Link previews are off in ${chat.name}`, { action: { label: "Undo", onClick: () => session.choosePreviews(buffer, before) } })
+    session.choosePreviews(buffer, menu.choice)
+    toast(menu.roomNotice, { action: { label: menu.undo, onClick: () => session.choosePreviews(buffer, menu.before) } })
   }
-  const chatName = session.getState().buffers.find((entry) => entry.id === buffer)?.name ?? "this chat"
-  const actions: Actions = [
-    [
-      { label: `Never preview ${preview.site}`, icon: Globe, run: hideSite },
-      { label: `Hide link previews in ${chatName}`, icon: EyeOff, run: hideHere },
-    ],
-  ]
+  const run: Record<PreviewCommand, () => void> = { site: hideSite, room: hideHere }
+  const actions: Actions = menu.groups.map((group) =>
+    group.map(({ command, ...item }) => ({ ...item, icon: previewIcons[command], run: run[command] })),
+  )
   const size = { "--preview-width": `${shape.width}px`, "--preview-height": `${shape.height}px` } as CSSProperties
 
   return (
@@ -129,7 +119,7 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
           {look === "thumb" && picture}
         </a>
       </ActionMenu>
-      <ActionMenuButton actions={actions} label={`Options for the preview of ${preview.site}`} className="link-preview-menu" />
+      <ActionMenuButton actions={actions} label={previewMenuLabel(preview.site)} className="link-preview-menu" />
     </div>
   )
 }
