@@ -93,6 +93,9 @@ pub fn edge() -> Color {
 pub fn muted() -> Color {
     THEME.get().muted
 }
+pub fn radius_xl(rem: f32) -> f32 {
+    radius_lg(rem) + layout::RADIUSXLOUTSET
+}
 pub fn radius_lg(rem: f32) -> f32 {
     THEME.get().radius * rem
 }

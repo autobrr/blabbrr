@@ -2496,6 +2496,7 @@ fn platform_family(name: &Value) -> &str {
 fn accent_choices() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
+    rt.state.settings["variations"] = json!([]);
     wait_until(&mut rt, |rt| rt.find("appearance").is_some());
     click(&mut rt, "appearance");
     assert!(!items(&web).is_empty());
@@ -7266,4 +7267,69 @@ fn reply_styles() {
             .iter()
             .any(|e| e.key.as_deref() == Some("reply-plan") && e.text.as_deref() == Some(""))
     );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs measures the theme swatches in both schemes"]
+fn swatch_styles() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("appearance").is_some());
+    click(&mut rt, "appearance");
+    for case in measured_cases(&web, &[json!([1280, "light"]), json!([720, "dark"])], |v| {
+        json!([v["width"], v["mode"]])
+    }) {
+        let width = case["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        click(&mut rt, case["mode"].as_str().unwrap());
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let node = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let ids: Vec<_> = theme::catalog().iter().map(|t| t["id"].clone()).collect();
+        for sample in measured_cases(&case["colors"], &ids, |v| v["id"].clone()) {
+            let id = sample["id"].as_str().unwrap();
+            let swatch = node(&format!("swatch-{id}"));
+            let part = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.path.starts_with(&swatch.path)
+                            && e.key.as_deref() == Some(key)
+                    })
+                    .unwrap_or_else(|| panic!("missing {key} in {id}"))
+            };
+            compare_ink(swatch.fill, &sample["background"], id);
+            compare_ink(
+                part("swatch-label").text_color.unwrap(),
+                &sample["foreground"],
+                id,
+            );
+            compare_ink(part("swatch-sidebar").fill, &sample["sidebar"], id);
+            compare_ink(part("swatch-dot").fill, &sample["primary"], id);
+        }
+        let icon = elements
+            .iter()
+            .find(|e| !e.exiting && e.label.as_deref() == Some(layout::THEME_INUSE))
+            .unwrap();
+        compare_ink(icon.text_color.unwrap(), &case["icon"], "In use");
+        let sheet = node("panel-frame");
+        let corners: [f32; 4] = serde_json::from_value(case["corners"].clone()).unwrap();
+        assert!(
+            rt.instances().iter().any(|p| p
+                .rect
+                .iter()
+                .zip(sheet.rect)
+                .all(|(a, b)| (a - b).abs() <= 1.)
+                && p.radii == corners),
+            "Appearance corners at {width}: {corners:?}"
+        );
+    }
 }

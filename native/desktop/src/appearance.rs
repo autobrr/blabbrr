@@ -112,6 +112,7 @@ impl Window {
                 drawer
                     .w(width)
                     .h(layout::THEMEHEIGHT * height / 100.)
+                    .corners([radius_xl(rem), radius_xl(rem), 0., 0.])
                     .pt(1.)
                     .border_sides(TOP_DIVIDER, edge()),
             )
@@ -272,6 +273,9 @@ impl Picker {
                         return;
                     }
                     s.settings["theme"] = json!(id);
+                    if !s.settings["variations"].is_object() {
+                        s.settings["variations"] = json!({});
+                    }
                     s.settings["variations"][id] = json!(variation);
                     s.version += 1;
                     s.persist();
@@ -352,7 +356,7 @@ impl Picker {
         if panel.chosen == id {
             item = item.child(
                 rune::icon(&chrome::CHECK, rem)
-                    .color(foreground())
+                    .color(dim())
                     .label(layout::THEME_INUSE),
             );
         }
@@ -374,15 +378,25 @@ impl Picker {
             .padding(1.)
             .border(1., edge())
             .fill(color("background"))
-            .child(el().w(0.75 * rem).h_full().fill(color("sidebar")))
+            .child(
+                el().key("swatch-sidebar")
+                    .w(0.75 * rem)
+                    .h_full()
+                    .fill(color("sidebar")),
+            )
             .child(
                 row()
                     .grow(1.)
                     .center()
                     .gap(0.25 * rem)
-                    .child(self.font.label("Aa", 0.7 * rem, 600., color("foreground")))
                     .child(
-                        el().size(0.375 * rem, 0.375 * rem)
+                        self.font
+                            .label("Aa", 0.7 * rem, 600., color("foreground"))
+                            .key("swatch-label"),
+                    )
+                    .child(
+                        el().key("swatch-dot")
+                            .size(0.375 * rem, 0.375 * rem)
                             .radius(rem)
                             .fill(color("primary")),
                     ),

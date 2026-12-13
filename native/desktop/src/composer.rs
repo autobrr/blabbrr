@@ -112,7 +112,7 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .pl(0.7 * rem)
         .pr(0.25 * rem)
         .py(0.35 * rem)
-        .radius(radius_lg(rem) + layout::RADIUSXLOUTSET)
+        .radius(radius_xl(rem))
         .fill(primary().alpha(layout::WASHALPHA))
         .child(top.child(close));
     if !wide {

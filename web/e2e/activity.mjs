@@ -870,6 +870,36 @@ async function accentPixels(page, selected, first) {
   return pixels
 }
 
+async function swatchStyles(url) {
+  const { browser, page } = await openHistory(url, ".composer textarea")
+  try {
+    const views = []
+    const panel = page.locator('[data-panel="appearance"]')
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    for (const [width, mode] of [[1280, "Light"], [720, "Dark"]]) {
+      await page.setViewportSize({ width, height: 800 })
+      await panel.getByRole("radio", { name: mode, exact: true }).click()
+      await panel.getByRole("radio", { name: mode, checked: true, exact: true }).waitFor()
+      await panel.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)))
+      const ids = await panel.locator("[cmdk-item]").evaluateAll(nodes => nodes.map(node => node.dataset.value))
+      assert.deepEqual(ids, catalog.themes.map(theme => theme.id))
+      const swatches = panel.locator('[cmdk-item] > span[aria-hidden]')
+      const backgrounds = await measureControls(swatches)
+      const sidebars = await measureControls(swatches.locator(":scope > span:first-child"))
+      const dots = await measureControls(swatches.locator(":scope > span:last-child > span"))
+      const colors = ids.map((id, i) => ({
+        id, background: backgrounds[i].fill, foreground: backgrounds[i].ink, sidebar: sidebars[i].fill, primary: dots[i].fill,
+      }))
+      const [icon] = await measureControls(panel.locator('[aria-label="In use"]'))
+      const [sheet] = await measureControls(panel)
+      views.push({ width, mode: mode.toLowerCase(), colors, icon: icon.ink, corners: sheet.corners })
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
+}
+
 async function accentChoices(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -1953,6 +1983,7 @@ try {
   roster = undefined
   await run("search_edits", searchEdits, [channel])
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
+  await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
   await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
