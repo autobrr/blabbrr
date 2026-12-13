@@ -6,11 +6,13 @@ import { run } from "./fixtures.mjs"
 const paired = ["activity", "client-parity", "gate"]
 const helpers = ["browser", "notices", "preview-cards", "push", "visitor"]
 const external = ["real-server"]
-const suites = [
+const timing = ["panes", "scroll", "viewport"]
+const remaining = [
   "account", "channel", "chat", "clicks", "colours", "docks", "folds", "interface", "marks", "members",
-  "menus", "moderation", "networks", "nicks", "order", "panes", "phone", "picker", "pings", "previews",
-  "pwa", "quotes", "relays", "runs", "scroll", "search", "settings", "sidebar", "smoke", "themes", "topics", "viewport",
+  "menus", "moderation", "networks", "nicks", "order", "phone", "picker", "pings", "previews",
+  "pwa", "quotes", "relays", "runs", "search", "settings", "sidebar", "smoke", "themes", "topics",
 ]
+const suites = [...timing, ...remaining]
 const known = [...paired, ...helpers, ...external, ...suites].map(name => name + ".mjs")
 const files = globSync("**/*.{mjs,js,cjs,ts,mts,cts}", { cwd: "web/e2e" })
 assert.deepEqual(known.sort(), files.sort(), "Register every browser scenario in native/browser.mjs")
@@ -39,16 +41,25 @@ async function check(name, variant) {
   completed.add(id)
 }
 
-if (process.argv.includes("--macos-gestures")) {
+const [mode, ...extra] = process.argv.slice(2)
+assert.deepEqual(extra, [])
+if (mode === "--macos-gestures") {
   await check("panes")
   await check("viewport")
   await check("viewport", "--webkit")
   assert.deepEqual(completed, new Set(["panes", "viewport", "viewport --webkit"]))
 } else {
-  for (const name of suites) {
-    await check(name)
+  assert.ok(mode === undefined || mode === "--timing" || mode === "--remaining", "Unknown browser suite: " + mode)
+  const selected = mode === "--timing" ? timing : mode === "--remaining" ? remaining : suites
+  for (const name of selected) {
     if (variants.has(name)) await check(name, variants.get(name))
+    await check(name)
   }
-  assert.equal(completed.size, suites.length + variants.size, "Missing browser scenarios")
+  const expected = new Set(selected)
+  for (const [name, flag] of variants) {
+    assert.ok(suites.includes(name), "Unknown browser variant: " + name)
+    if (selected.includes(name)) expected.add(name + " " + flag)
+  }
+  assert.deepEqual(completed, expected, "Missing browser scenarios")
 }
 console.log("All " + completed.size + " local browser scenarios passed")
