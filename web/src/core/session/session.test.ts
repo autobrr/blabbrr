@@ -21,7 +21,7 @@ type Deferred<T> = { resolve(value: T): void; reject(error: unknown): void }
 type Rig = {
   session: Session
   emit: (event: StreamEvent) => void
-  link(status: "connecting" | "live" | "reconnecting"): void
+  link: (status: "connecting" | "live" | "reconnecting") => void
   sends: Array<{ buffer: number; body: SendBody } & Deferred<SendResult>>
   reads: Array<{ buffer: number; upTo: number }>
   adds: Array<Deferred<NetworkStatus>>
@@ -155,6 +155,207 @@ function shown(built: Rig, target = 1): number[] {
   const timeline = built.session.getState().timelines.get(target)
   return timeline === undefined ? [] : messagesOf(timeline).map((entry) => entry.id)
 }
+
+describe("notification taps", () => {
+  it.each(["open", "missing", "dismissed", "signed out"] as const)("reports a late failure only for a form a tap dismissed (%s)", async status => {
+    const { session } = await started([message(1)])
+    const reply = Promise.withResolvers<never>()
+    const submitted = session.submitForm(reply.promise)
+    if (status !== "open") {
+      session.queueNotification(status === "missing" ? 9 : 1, 1)
+      expect(session.followNotification()).toBe(status !== "missing")
+    }
+    if (status === "signed out") {
+      await session.signOut()
+      await session.signIn({ username: "reed", password: "example", rememberMe: false })
+    }
+    reply.reject(new Error("Network changed"))
+    await expect(submitted).rejects.toThrow("Network changed")
+    expect(session.getState().notice).toBe(status === "dismissed" ? "Network changed" : null)
+  })
+
+  it("keeps the active room unread when focus returns before the notification handler", async () => {
+    const built = await started([])
+    const { session } = built
+    session.attend(false)
+    built.emit({ type: "message", message: message(5) })
+    built.emit({ type: "message", message: message(6) })
+    session.queueNotification(1, 5)
+    session.attend(true)
+    expect(session.followNotification()).toBe(true)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    expect(session.getState().buffers[0]).toMatchObject({ readUpTo: 0, unread: 2 })
+    session.landed(1, session.getState().timelines.get(1)!.target!)
+    session.follow(1, true)
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 6 }])
+  })
+
+  it("leaves later messages unread when the tapped conversation is preloaded", async () => {
+    const built = await started([message(5, { buffer: 2 }), message(6, { buffer: 2 })], {
+      buffers: [buffer(1), buffer(2, { readUpTo: 4, newest: 6, unread: 2 })],
+    })
+    const { session } = built
+    session.attend(true)
+    session.warm(2)
+    await built.flush()
+    expect(shown(built, 2)).toEqual([5, 6])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.attend(true)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    expect(session.getState().buffers.find(entry => entry.id === 2)).toMatchObject({ readUpTo: 4, unread: 2 })
+    session.landed(2, session.getState().timelines.get(2)!.target!)
+    session.follow(2, true)
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 2, upTo: 6 }])
+  })
+
+  it("keeps the tapped message through a reset while its history is loading", async () => {
+    const { session, emit, link, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    link("reconnecting")
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.follow(2, true)
+    link("live")
+    emit({ type: "reset", head: 3000 })
+    await flush()
+    expect(session.getState().active).toBe(2)
+    expect(session.getState().timelines.get(2)?.target?.row).toBe(5)
+    expect(session.followNotification()).toBe(false)
+  })
+
+  it("clears the tap only when the matching timeline has shown it", async () => {
+    const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    await flush()
+    const first = session.getState().timelines.get(2)!.target!
+    expect(first.row).toBe(5)
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    const second = session.getState().timelines.get(2)!.target!
+    expect(second).not.toBe(first)
+    session.landed(2, first)
+    session.landed(1, second)
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5 })
+    session.landed(2, second)
+    expect(session.getState().notification).toBeNull()
+  })
+
+  it.each(["open", "jump", "latest", "send", "sign out"] as const)("drops the in-progress tap on %s", async action => {
+    const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5 })
+    if (action === "open") session.open(1)
+    if (action === "jump") session.jump(2, 4)
+    if (action === "latest") session.latest(2)
+    if (action === "send") session.send(2, { text: "hello", quote: "auto" })
+    if (action === "sign out") await session.signOut()
+    await flush()
+    expect(session.getState().notification).toBeNull()
+  })
+
+  it("resumes reading after a send supersedes a pending notification", async () => {
+    const built = await started([message(5, { buffer: 2 }), message(3000)])
+    const { session } = built
+    session.attend(true)
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    expect(session.getState().timelines.get(2)?.load.kind).toBe("around")
+    session.send(2, { text: "hello", quote: "auto" })
+    await built.flush()
+    built.emit({ type: "message", message: message(3001, { buffer: 2 }) })
+    built.runTimers()
+    expect(built.reads).toContainEqual({ buffer: 2, upTo: 3001 })
+    expect(session.getState().timelines.get(2)?.target?.row).toBe("latest")
+  })
+
+  it("keeps the active jump when sending in another room", async () => {
+    const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.send(1, { text: "hello", quote: "auto" })
+    await flush()
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5 })
+    expect(session.getState().timelines.get(2)?.target?.row).toBe(5)
+  })
+
+  it.each(["timeout", "rejected"] as const)("keeps a failed history jump for reload only if it can be retried (%s)", async failure => {
+    const { session, emit, link, flush } = rig([], {
+      page: (_, cursor) => "around" in cursor
+        ? Promise.reject(new ApiError(failure, "History failed"))
+        : Promise.resolve({ messages: [], hasOlder: false, hasNewer: false, head: 5 }),
+    })
+    session.start()
+    await flush()
+    link("live")
+    emit({
+      type: "snapshot", resumed: false,
+      snapshot: { networks: [network], buffers: [buffer(1)], head: 5, preferences: defaultPreferences },
+    })
+    await flush()
+    session.queueNotification(1, 5)
+    expect(session.followNotification()).toBe(true)
+    await flush()
+    expect(session.getState().timelines.get(1)?.status).toBe("failed")
+    expect(session.getState().notification?.message).toBe(failure === "timeout" ? 5 : undefined)
+  })
+
+  it("uses only the latest tap once after the room list catches up", async () => {
+    const { session, emit, link, log } = await started([message(1)])
+    link("reconnecting")
+    log.push(message(5, { buffer: 3 }))
+    session.queueNotification(2, 1)
+    session.queueNotification(3, 5)
+    expect(session.getState().notification).toEqual({ buffer: 3, message: 5 })
+    expect(session.followNotification()).toBe(false)
+    link("live")
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+    emit({
+      type: "snapshot", resumed: true,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2), buffer(3, { kind: "query" })], head: 5, preferences: defaultPreferences },
+    })
+    expect(session.followNotification()).toBe(true)
+    expect(session.getState().active).toBe(3)
+    expect(session.getState().notification).toMatchObject({ buffer: 3, message: 5 })
+    expect(session.followNotification()).toBe(false)
+    session.open(1)
+    expect(session.getState().notification).toBeNull()
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+  })
+
+  it("drops taps for a missing room once the stream has reached that message", async () => {
+    const { session, emit } = await started([message(5)])
+    session.queueNotification(3, 5)
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().notification).toBeNull()
+    emit({ type: "buffer", buffer: buffer(3) })
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+  })
+
+  it("does not carry taps across sign-out or take them while signed out", async () => {
+    const { session, emit, link } = await started([message(1), message(2, { buffer: 2 })])
+    session.queueNotification(2, 1)
+    await session.signOut()
+    session.queueNotification(2, 2)
+    expect(session.getState().notification).toBeNull()
+    await session.signIn({ username: "reed", password: "example", rememberMe: false })
+    link("live")
+    emit({
+      type: "snapshot", resumed: false,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 2, preferences: defaultPreferences },
+    })
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+  })
+})
 
 describe("channel members", () => {
   const roster = (nick: string): MemberList => ({ members: [{ nick }], may: [], byAccount: { ban: undefined, quiet: undefined } })
@@ -597,13 +798,15 @@ describe("session", () => {
   })
 
   it("fetches the unread side of a detached window even far from its newest line", async () => {
+    const newer = Promise.withResolvers<undefined>()
     const log = Array.from({ length: 300 }, (_, i) => message(i + 1, i >= 100 && i < 150 ? { kind: "join" } : {}))
     const requests: unknown[] = []
     const built = rig(log, {
-      page: (_, cursor) => {
+      page: async (_, cursor) => {
         requests.push(cursor)
+        if ("after" in cursor) await newer.promise
         const start = "around" in cursor ? cursor.around - 50 : "after" in cursor ? cursor.after : 200
-        return Promise.resolve({ head: 300, hasOlder: start > 0, hasNewer: start < 200, messages: log.slice(start, start + 100) })
+        return { head: 300, hasOlder: start > 0, hasNewer: start < 200, messages: log.slice(start, start + 100) }
       },
     })
     built.session.start()
@@ -620,6 +823,11 @@ describe("session", () => {
     await built.flush()
     expect(shown(built).at(-1)).toBe(100)
     built.session.jump(1, 100, true)
+    await built.flush()
+    expect(shown(built).at(-1)).toBe(150)
+    built.session.follow(1, true)
+    built.emit({ type: "reset", head: 300 })
+    newer.resolve(undefined)
     await built.flush()
     expect(shown(built)).toContain(151)
     expect(requests).toHaveLength(4)

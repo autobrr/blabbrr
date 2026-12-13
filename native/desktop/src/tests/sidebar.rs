@@ -1,0 +1,302 @@
+use super::*;
+
+#[test]
+#[ignore = "web/e2e/activity.mjs renames an open DM"]
+fn direct_names() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    rt.state.settings["theme"] = json!("meridian");
+    rt.state.settings["light"] = json!(false);
+    for sample in measured_cases(&web, &["CopperComet", "Spruce"].map(Value::from), |v| {
+        v["recipient"].clone()
+    }) {
+        if sample["recipient"] == "Spruce" {
+            advance_fixture();
+        }
+        wait_until(&mut rt, |rt| {
+            rt.find("text-84").is_some()
+                && rt
+                    .state
+                    .chat
+                    .channel()
+                    .is_some_and(|c| c.name == sample["recipient"])
+        });
+        rt.settle_all();
+        rt.frame(0.016);
+        let chat = &rt.state.chat;
+        assert!(chat.roster.members().is_empty());
+        let row = chat.rows.last().unwrap();
+        let line =
+            conversation::inline(&row.pieces, &row.links, None, rt.state.rem(), foreground());
+        let pieces: Vec<_> = line
+            .spans
+            .iter()
+            .map(|span| {
+                if let Some(color) = span.color {
+                    compare_ink(color, &sample["ink"], "DM recipient");
+                }
+                (
+                    &line.body[span.start as usize..span.end as usize],
+                    span.color.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(json!(pieces), sample["pieces"]);
+    }
+}
+
+fn compare_badge(rt: &mut Runtime<Window>, key: &str, expected: &Value) {
+    let elements = rt.elements();
+    let parent = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap();
+    let badge = elements
+        .iter()
+        .find(|e| {
+            !e.exiting
+                && e.path.starts_with(&parent.path)
+                && matches!(e.label.as_deref(), Some("1 unread" | "1 mentions"))
+        })
+        .unwrap();
+    let digit = elements
+        .iter()
+        .find(|e| !e.exiting && e.path.starts_with(&badge.path) && e.text.as_deref() == Some("1"))
+        .unwrap();
+    compare_ink(badge.fill, &expected["fill"], key);
+    let ink = digit.text_color.unwrap();
+    compare_ink(ink, &expected["ink"], key);
+    check_contrast(ink, badge.fill, key);
+    let font = digit.text_style.as_ref().unwrap();
+    for (name, value) in [
+        ("size", font.size),
+        ("weight", font.weight),
+        ("line", font.line_height),
+    ] {
+        assert!(
+            (value - expected[name].as_f64().unwrap() as f32).abs() < 0.1,
+            "{key} {name}"
+        );
+    }
+    let [x, y, w, h] = badge.rect;
+    assert!((h - expected["height"].as_f64().unwrap() as f32).abs() < 0.1);
+    assert!((badge.radius - expected["corners"][0].as_f64().unwrap() as f32).abs() < 0.1);
+    let (width, _, pixels) = rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap();
+    let left = (x - parent.rect[0]).round() as usize;
+    let top = (y - parent.rect[1]).round() as usize;
+    let at = 4 * ((top + (h / 2.) as usize) * width as usize + left + 3);
+    let fill: [u8; 4] = serde_json::from_value(expected["pixel"].clone()).unwrap();
+    assert!(
+        pixels[at..at + 4]
+            .iter()
+            .zip(fill)
+            .all(|(a, b)| a.abs_diff(b) <= 3),
+        "{key} Rune {:?} Chromium {fill:?}",
+        &pixels[at..at + 4]
+    );
+    assert!(w >= h - 0.1);
+    let ink = ink.premul_srgb(1.);
+    let painted = (top + 3..top + h as usize - 3).any(|y| {
+        let start = 4 * (y * width as usize + left + 4);
+        pixels[start..start + 4 * (w as usize - 8)]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| {
+                pixel
+                    .iter()
+                    .zip(ink)
+                    .all(|(&value, color)| (value as f32 / 255. - color).abs() < 0.2)
+            })
+    });
+    assert!(painted, "Missing digit in {key}");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs delivers unread and highlighted private messages"]
+fn unread_badges() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    let cases = [
+        ("meridian", "dark"),
+        ("meridian", "light"),
+        ("kanagawa-wave", "dark"),
+        ("bubblegum", "light"),
+    ];
+    let expected: Vec<_> = [false, true]
+        .into_iter()
+        .flat_map(|mention| cases.map(|(theme, mode)| json!([mention, theme, mode])))
+        .collect();
+    for sample in measured_cases(&web["styles"], &expected, |v| {
+        json!([v["mention"], v["theme"], v["scheme"]])
+    }) {
+        let mention = sample["mention"].as_bool().unwrap();
+        if sample["theme"] == "meridian" && sample["scheme"] == "dark" {
+            advance_fixture();
+            wait_for(&mut rt, |s| {
+                s.chat
+                    .channels
+                    .iter()
+                    .any(|c| c.id == 4 && c.badge.as_ref().is_some_and(|b| b.mention == mention))
+            });
+        }
+        rt.state.settings["theme"] = sample["theme"].clone();
+        rt.state.settings["light"] = json!(sample["scheme"] == "light");
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_eq!(rt.state.chat.sidebar.mentions, u64::from(mention));
+        compare_badge(&mut rt, "room-4", &sample["sidebar"]);
+        if mention {
+            compare_badge(&mut rt, "mentions", &sample["sidebar"]);
+        }
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        compare_badge(&mut rt, "goto-4", &sample["jump"]);
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+    }
+    assert_eq!(items(&web["actions"]).len(), 3);
+    for (i, action) in ["Mute", "Unmute", "Read"].iter().enumerate() {
+        room_menu(&mut rt, 4);
+        assert_eq!(menu_labels(&rt, "room-action-"), web["actions"][i]);
+        click(&mut rt, &format!("room-action-{action}"));
+        let shown = i == 1;
+        wait_for(&mut rt, |s| s.chat.networks[0].revision == i as u64 + 2);
+        assert_eq!(rt.state.chat.sidebar.mentions, u64::from(shown));
+        assert_eq!(rt.state.chat.active, Some(3));
+        assert_eq!(
+            rt.state
+                .chat
+                .channels
+                .iter()
+                .find(|c| c.id == 4)
+                .unwrap()
+                .badge
+                .is_some(),
+            shown
+        );
+    }
+    room_menu(&mut rt, 4);
+    assert!(rt.find("room-action-Read").is_none());
+    assert!(rt.find("room-action-Mute").is_some());
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs drags through a folded network and the muted group"]
+fn scroll_headers() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("muted-networks").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    let active = rt.state.chat.active;
+    click(&mut rt, "muted-networks");
+    click(&mut rt, "fold-2");
+    assert!(rt.state.folded.contains(&2));
+    rt.set_viewport((1280., 320.), 1.);
+    let order = |rt: &Runtime<Window>| {
+        let sidebar = &rt.state.chat.sidebar;
+        let names = sidebar
+            .following
+            .iter()
+            .chain(&sidebar.quiet)
+            .map(|section| {
+                rt.state
+                    .chat
+                    .networks
+                    .iter()
+                    .find(|n| n.id == section.id)
+                    .unwrap()
+                    .name
+                    .as_str()
+            })
+            .collect::<Vec<_>>();
+        json!(names)
+    };
+    let toggle = |rt: &mut Runtime<Window>, folded: bool| {
+        rt.update(|_, tx| tx.scroll_into_view("network-row-2"));
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        click(rt, "fold-2");
+        assert_eq!(
+            rt.state.folded.contains(&2),
+            folded,
+            "ordinary click after drag"
+        );
+        assert_eq!(rt.state.chat.active, active);
+    };
+    for (down, cancel, step) in [(true, true, 0), (true, false, 0), (false, false, 1)] {
+        let (from, neighbor) = if down {
+            ("network-1", "network-2")
+        } else {
+            ("network-4", "network-3")
+        };
+        rt.update(|_, tx| {
+            if down {
+                tx.scroll_to_instant("rooms", 0., 0.)
+            } else {
+                tx.scroll_to_bottom_instant("rooms")
+            }
+        });
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let before = order(&rt);
+        let (x, y) = rt.find(from).unwrap();
+        let rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("rooms"))
+            .unwrap()
+            .rect;
+        let edge = rect[1] + if down { rect[3] - 2. } else { 2. };
+        assert!(
+            y > rect[1] && y < rect[1] + rect[3],
+            "visible grip {from} y={y} in {rect:?}"
+        );
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + layout::DRAGSLACKPX + 2., y);
+        rt.frame(0.016);
+        rt.pointer_move(x, edge);
+        for _ in 0..60 {
+            rt.frame(0.016);
+        }
+        let sort = if down {
+            &rt.state.following_sort
+        } else {
+            &rt.state.quiet_sort
+        };
+        assert_eq!(sort.target().unwrap().index, usize::from(down));
+        assert_eq!(rt.scroll_at_bottom("rooms"), Some(down));
+        let lifted = rt.find(from).unwrap().1;
+        assert!(
+            (lifted - edge).abs() < 2.,
+            "{from} at {lifted}, expected {edge}"
+        );
+        assert_eq!(rt.find(neighbor).unwrap().1 < lifted, down);
+        assert_eq!(order(&rt), before);
+        if cancel {
+            rt.key(Key::Escape.into());
+        }
+        rt.pointer_up(x, edge);
+        rt.frame(0.016);
+        if cancel {
+            assert_eq!(order(&rt), before);
+            toggle(&mut rt, false);
+            toggle(&mut rt, true);
+        } else {
+            wait_for(&mut rt, |s| s.chat.networks[0].revision == step as u64 + 2);
+            assert_eq!(order(&rt), web[step]);
+        }
+        assert_eq!(rt.state.chat.active, active);
+        assert!(rt.state.folded.contains(&2));
+    }
+    toggle(&mut rt, false);
+}

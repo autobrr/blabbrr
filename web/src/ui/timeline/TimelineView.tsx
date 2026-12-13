@@ -1,10 +1,10 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
+import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
-import { rowBlocks, type Pending, type Target, type Timeline } from "@/core/timeline"
-import type { Buffer, Message, MessageId } from "@/protocol"
+import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
+import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
 import { BeforeCommit } from "./BeforeCommit"
@@ -15,7 +15,7 @@ import { PendingRow } from "./PendingRow"
 import { copySelection } from "./selection"
 
 type Props = {
-  readonly touch: boolean
+  readonly noHover: boolean
   readonly buffer: Buffer
   readonly name: string
   readonly timeline: Timeline
@@ -27,12 +27,54 @@ type Props = {
 
 const { followSlackPx, targetOffsetRatio } = layout
 
-export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
+function newestRows(blocks: RowBlock[], mode: StatusMode) {
+  let count = 0
+  const first = blocks.findLastIndex(({ chunk, before, divider }) => {
+    for (const row of buildRows(chunk.messages, before, divider, mode)) {
+      if ("message" in row) count++
+    }
+    return count >= limits.instantTail
+  })
+  return first > 0 ? blocks.slice(first) : blocks
+}
+
+function nearestRows(blocks: RowBlock[], start?: string, end?: string) {
+  const first = blocks.findIndex(block => block.chunk.key === start)
+  if (first > 1) return blocks.slice(first - 1)
+  const last = blocks.findLastIndex(block => block.chunk.key === end)
+  return last >= 0 && last < blocks.length - 2 ? blocks.slice(0, last + 2) : blocks
+}
+
+function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
+  let low = 0
+  let high = rows.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    const row = rows[middle]
+    if (row && row.getBoundingClientRect().bottom > top) high = middle
+    else low = middle + 1
+  }
+  return rows[low]
+}
+
+function firstVisible(content: HTMLElement, top: number) {
+  for (let block = firstBelow(content.children, top); block; block = block.nextElementSibling ?? undefined) {
+    if (block.hasAttribute("data-row")) return block
+    if (!block.classList.contains("chunk")) continue
+    const group = firstBelow(block.children, top)
+    if (!group) continue
+    const row = firstBelow(group.children, top)
+    const anchor = row?.hasAttribute("data-unread-line") ? row.nextElementSibling : row
+    if (anchor) return anchor
+  }
+}
+
+export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
   const bufferId = buffer.id
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const anchor = useRef<Anchor | null>(timeline.following ? null : scrollMemory.anchor(bufferId))
+  const anchor = useRef<Anchor | null>(null)
   const speed = useRef<Speed>(stillSpeed)
   const heldJustBefore = useRef(false)
   const shownDetached = useRef(timeline.edge.kind === "detached")
@@ -42,7 +84,23 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
   const [seenDivider, setSeenDivider] = useState<MessageId | null>(null)
   const [now] = useState(() => Date.now())
   const statusMode = useSessionState((state) => state.preferences.statusMessages)
-  const shape = useMemo(() => ({ timeline, statusMode }), [timeline, statusMode])
+  const blocks = rowBlocks(timeline, statusMode)
+  const { chunks, load, target } = timeline
+  const start = chunks[0]?.key
+  const end = chunks.at(-1)?.key
+  const page = useMemo(() => noHover ? { start, end, load, target } : null, [noHover, start, end, load, target])
+  const ready = useDeferredValue(page)
+  let shown = blocks
+  if (page && ready && ready !== page && timeline.status === "ready") {
+    if (ready.load !== load && timeline.edge.kind === "attached" && target?.row === "latest" && timeline.following) {
+      shown = newestRows(blocks, statusMode)
+    } else if (ready.load === load && target === ready.target && !timeline.following) {
+      shown = nearestRows(blocks, ready.start, ready.end)
+    }
+  }
+  const partial = shown !== blocks
+  const openingLatest = partial && timeline.following
+  const shape = useMemo(() => ({ timeline, statusMode, partial }), [timeline, statusMode, partial])
 
   const capture = useCallback(() => {
     const box = scroller.current
@@ -50,29 +108,16 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
     if (box === null || inner === null) {
       return
     }
-    if (-box.scrollTop < 2 && !shownDetached.current) {
+    if (openingLatest || (-box.scrollTop < 2 && !shownDetached.current)) {
       anchor.current = null
       return
     }
-    const rows = inner.querySelectorAll<HTMLElement>("[data-row]:not([data-unread-line])")
     const top = box.getBoundingClientRect().top
-    let low = 0
-    let high = rows.length - 1
-    let first: HTMLElement | undefined
-    while (low <= high) {
-      const middle = (low + high) >> 1
-      const row = rows[middle]
-      if (row !== undefined && row.getBoundingClientRect().bottom > top + 1) {
-        first = row
-        high = middle - 1
-      } else {
-        low = middle + 1
-      }
-    }
-    const key = first?.dataset.row
+    const first = firstVisible(inner, top + 1)
+    const key = first?.getAttribute("data-row") ?? undefined
     anchor.current =
       first === undefined || key === undefined ? null : { key, offset: first.getBoundingClientRect().top - top, scrollTop: box.scrollTop }
-  }, [])
+  }, [openingLatest])
 
   const restore = useCallback(() => {
     const justBefore = heldJustBefore.current
@@ -109,7 +154,7 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
 
   const report = useCallback(() => {
     const box = scroller.current
-    if (box === null) {
+    if (box === null || openingLatest) {
       return
     }
     const fromBottom = -box.scrollTop
@@ -118,7 +163,7 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
     session.follow(bufferId, fromBottom < followSlackPx)
     session.near(bufferId, "older", fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
     session.near(bufferId, "newer", fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
-  }, [session, bufferId])
+  }, [session, bufferId, openingLatest])
 
   const onScroll = useCallback(() => {
     const box = scroller.current
@@ -132,12 +177,25 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
     report()
   }, [capture, report])
 
+  const recall = useEffectEvent(() => {
+    if (!timeline.following) anchor.current ??= scrollMemory.anchor(bufferId)
+  })
+
+  useLayoutEffect(() => {
+    recall()
+    return () => {
+      const held = anchor.current
+      scrollMemory.remember(bufferId, held === null ? null : { ...held, scrollTop: 0 })
+    }
+  }, [bufferId])
+
   useLayoutEffect(() => {
     const box = scroller.current
     const inner = content.current
     if (box === null || inner === null) {
       return
     }
+    if (partial && timeline.target?.row !== "latest") return
     const next = scrollMemory.takeTarget(timeline, statusMode)
     if (next !== null) {
       const { target, hit } = next
@@ -156,7 +214,8 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
       }
       capture()
     }
-  }, [timeline, statusMode, capture])
+    if (timeline.status === "ready" && target) session.landed(bufferId, target)
+  }, [timeline, statusMode, capture, partial, target, session, bufferId])
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"
@@ -183,14 +242,6 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
     observer.observe(inner)
     return () => observer.disconnect()
   }, [])
-
-  useEffect(
-    () => () => {
-      const held = anchor.current
-      scrollMemory.remember(bufferId, held === null ? null : { ...held, scrollTop: 0 })
-    },
-    [bufferId],
-  )
 
   useEffect(() => {
     if (flash !== null) return scheduleFlashEnd(() => setLanding(null))
@@ -220,7 +271,6 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
-  const blocks = rowBlocks(timeline, statusMode)
   const { before, after, settling } = historyPanel(timeline, name)
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
@@ -231,11 +281,11 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
-            {blocks.map(({ chunk, before, divider }) => (
+            {shown.map(({ chunk, before, divider }) => (
               <ChunkView
                 key={chunk.key}
                 chunk={chunk}
-                touch={touch}
+                noHover={noHover}
                 previous={before}
                 divider={divider}
                 flash={flash !== null && chunk.messages.some((message) => message.id === flash) ? flash : null}

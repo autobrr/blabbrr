@@ -231,35 +231,37 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
         </button>
       </div>
       <div className="sidebar-scroll">
-        <SortableList items={followingIds} name={nameOf} onMove={reorder}>
-          {following.map((section) => (
-            <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
-              {(grip) => networkSection(section, grip)}
-            </SortableItem>
-          ))}
-        </SortableList>
-        {quiet.length > 0 && (
-          <section className="muted-group" aria-label={groupLabels.muted}>
-            <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
-              <ChevronDown className="network-chevron" data-state={mutedOpen ? "open" : "closed"} aria-hidden />
-              <BellOff size={13} aria-hidden />
-              <span>Muted</span>
-              <span className="muted-count">{quiet.length}</span>
-            </button>
-            <div className="muted-networks" id={`${listId}-muted`}>
-              <SortableList items={quietIds} name={nameOf} onMove={reorder}>
-                {quiet.map((section) => {
-                  const shown = mutedOpen || section.holdsActive
-                  return (
-                    <SortableItem key={section.network.id} id={section.network.id} className="tuck-row network-slot" data-tucked={shown ? undefined : ""} inert={!shown}>
-                      {(grip) => <div className="tuck">{networkSection(section, grip)}</div>}
-                    </SortableItem>
-                  )
-                })}
-              </SortableList>
-            </div>
-          </section>
-        )}
+        <div className="network-groups">
+          <SortableList items={followingIds} name={nameOf} onMove={reorder}>
+            {following.map((section) => (
+              <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
+                {(grip) => networkSection(section, grip)}
+              </SortableItem>
+            ))}
+          </SortableList>
+          {quiet.length > 0 && (
+            <section className="muted-group" aria-label={groupLabels.muted}>
+              <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
+                <ChevronDown className="network-chevron" data-state={mutedOpen ? "open" : "closed"} aria-hidden />
+                <BellOff size={13} aria-hidden />
+                <span>Muted</span>
+                <span className="muted-count">{quiet.length}</span>
+              </button>
+              <div className="muted-networks" id={`${listId}-muted`}>
+                <SortableList items={quietIds} name={nameOf} onMove={reorder}>
+                  {quiet.map((section) => {
+                    const shown = mutedOpen || section.holdsActive
+                    return (
+                      <SortableItem key={section.network.id} id={section.network.id} className="tuck-row network-slot" data-tucked={shown ? undefined : ""} inert={!shown}>
+                        {(grip) => <div className="tuck">{networkSection(section, grip)}</div>}
+                      </SortableItem>
+                    )
+                  })}
+                </SortableList>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
       <div className="sidebar-foot">
         <button type="button" className="tool add-network" onClick={onAddNetwork}>

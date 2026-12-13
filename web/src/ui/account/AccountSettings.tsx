@@ -29,7 +29,7 @@ export function AccountSettings() {
       }
       const check = checkPassword(lengths, next === again)
       if (check.kind === "invalid") throw new Error(check.reason)
-      await session.changePassword(current, next)
+      await session.submitForm(session.changePassword(current, next))
       setDraft(empty)
       toast.success(check.success, { duration: layout.toastMs })
     })
@@ -64,7 +64,7 @@ export function AccountSettings() {
         <p className="form-error" role="alert" data-shown={leaving.kind === "refused" ? "" : undefined}>
           {leaving.kind === "refused" ? leaving.reason : " "}
         </p>
-        <Button type="button" variant="outline" disabled={leaving.kind === "checking"} onClick={() => leave(() => session.signOut())}>
+        <Button type="button" variant="outline" disabled={leaving.kind === "checking"} onClick={() => leave(() => session.submitForm(session.signOut()))}>
           {leaving.kind === "checking" ? panel.leaving : panel.logout}
         </Button>
       </section>

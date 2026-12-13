@@ -32,6 +32,7 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 | --- | --- |
 | `make demo` | Start the web demo at <http://127.0.0.1:7478> |
 | `make rune-demo` | Open the Rune desktop prototype on the simulated network |
+| `make parity-timing` | Check pane gestures, phone and desktop scrolling, and viewport changes in Chromium before building Rust |
 | `make rune-check` | Test the desktop and web clients without opening a window |
 | `make precommit` | Run linters, unit tests and client parity checks |
 

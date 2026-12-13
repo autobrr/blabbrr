@@ -83,27 +83,66 @@ export function openTarget(search: string): { buffer: number; message: number } 
   return parsed.success ? { buffer: parsed.data.buffer, message: parsed.data.message } : null
 }
 
-export function followNotifications(session: Session, first: { buffer: number; message: number } | null) {
-  const go = (buffer: number, message: number) => {
-    if (session.getState().buffers.some((entry) => entry.id === buffer)) {
-      session.jump(buffer, message)
+export function followNotifications(session: Session, first: ReturnType<typeof openTarget>) {
+  let previous = first
+  session.subscribe(() => {
+    const { notification } = session.getState()
+    if (notification === previous) return
+    previous = notification
+    const url = new URL(location.href)
+    if (notification) {
+      url.searchParams.set("buffer", String(notification.buffer))
+      url.searchParams.set("message", String(notification.message))
+    } else {
+      url.searchParams.delete("buffer")
+      url.searchParams.delete("message")
     }
+    if (url.href !== location.href) history.replaceState(history.state, "", url)
+  })
+  if (first !== null) session.queueNotification(first.buffer, first.message)
+  const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null
+  let received: string | undefined
+  const receive = (data: unknown, source: MessageEventSource | null) => {
+    const asked = openRequest.safeParse(data)
+    if (!asked.success) return
+    const { buffer, message, receipt } = asked.data
+    if (receipt === undefined || receipt !== received) {
+      received = receipt
+      session.queueNotification(buffer, message)
+    }
+    if (receipt !== undefined) source?.postMessage(receipt)
   }
-  if (first !== null) {
-    history.replaceState(null, "", location.pathname)
-    const stop = session.subscribe(() => {
-      if (session.getState().synced) {
-        stop()
-        go(first.buffer, first.message)
-      }
-    })
+  worker?.addEventListener("message", event => receive(event.data, event.source))
+  const standalone = matchMedia("(display-mode: standalone)").matches
+  worker?.controller?.postMessage({ type: "snug-listening", ...first, standalone })
+
+  let cancel: (() => void) | undefined
+  const report = () => {
+    cancel?.()
+    const focused = document.visibilityState === "visible" && document.hasFocus()
+    const controller = worker?.controller
+    const { active, buffers } = session.getState()
+    if (!focused || !controller || !buffers.some(entry => entry.id === active && entry.unread > 0)) {
+      session.attend(focused)
+      return
+    }
+    const { port1, port2 } = new MessageChannel()
+    const resume = (data?: unknown) => {
+      cancel?.()
+      if (data) receive(data, controller)
+      session.attend(true)
+    }
+    const timer = setTimeout(resume, 500)
+    cancel = () => {
+      clearTimeout(timer)
+      port1.close()
+      cancel = undefined
+    }
+    port1.onmessage = event => resume(event.data)
+    controller.postMessage("snug-listening", [port2])
   }
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener("message", (event) => {
-      const asked = openRequest.safeParse(event.data)
-      if (asked.success) {
-        go(asked.data.buffer, asked.data.message)
-      }
-    })
-  }
+  report()
+  document.addEventListener("visibilitychange", report)
+  window.addEventListener("focus", report)
+  window.addEventListener("blur", report)
 }

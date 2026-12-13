@@ -1,7 +1,7 @@
 import { startOfDay, buildRows, messageActions, relayAction, messageBody, sameMessageLayout, type MessageLayout, type Activity } from "@/core/presentation"
-import { nickIndex, roleMark, trackNicks, type RoleMark } from "@/core/roster"
+import { nickIndex, roleMark, trackNicks, transcriptNames, type RoleMark } from "@/core/roster"
 import { rowBlocks, type RowBlock, type Timeline } from "@/core/timeline"
-import type { Message, Member, StatusMode } from "@/protocol"
+import type { Buffer, Message, Member, StatusMode } from "@/protocol"
 import { dayLabel } from "./calendar"
 
 type NativeRow = Partial<ReturnType<typeof messageBody>> & {
@@ -30,7 +30,10 @@ type Block = RowBlock & { start: number }
 
 type Retained = Block & { rows: Map<number, CachedMessage> }
 
+type Room = Pick<Buffer, "kind" | "name">
+
 type Snapshot = {
+  room: Room | undefined
   index: ReturnType<typeof nickIndex>
   blocks: Map<string, Retained>
   timeline: Timeline
@@ -42,7 +45,7 @@ type Snapshot = {
 
 export function createTranscript() {
   let last: Snapshot | undefined
-  return (timeline: Timeline | undefined, mode: StatusMode, members: readonly Member[] | undefined, self: string) => {
+  return (timeline: Timeline | undefined, mode: StatusMode, members: readonly Member[] | undefined, self: string, room?: Room) => {
     if (!timeline) {
       if (!last) return
       last = undefined
@@ -51,7 +54,9 @@ export function createTranscript() {
     const now = Date.now()
     const day = startOfDay(now)
     const prior = last && last.mode === mode && last.day === day ? last : undefined
-    const index = prior && prior.members === members ? prior.index : nickIndex(members?.map((m) => m.nick) ?? [])
+    const index = prior && prior.members === members && prior.room?.kind === room?.kind && prior.room?.name === room?.name
+      ? prior.index
+      : nickIndex(transcriptNames(room, members))
     const sameNames = index === prior?.index && self === prior.self
     if (prior?.timeline.chunks === timeline.chunks && sameNames && prior.timeline.divider === timeline.divider && prior.timeline.hasOlder === timeline.hasOlder) return
     const context = { index, self, sameNames, now, mode }
@@ -74,7 +79,7 @@ export function createTranscript() {
       }
       start += messages.length
     }
-    last = { timeline, mode, members, self, day, index, blocks }
+    last = { timeline, mode, members, self, day, index, blocks, room }
     if (prior?.timeline.chunks !== timeline.chunks || segments.some((s) => "insert" in s)) return segments
   }
 }

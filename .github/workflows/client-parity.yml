@@ -71,11 +71,6 @@ jobs:
           node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: native
-          key: ${{ github.ref_type == 'tag' && 'release' || 'test' }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -84,12 +79,25 @@ jobs:
         run: |
           make web-deps
           pnpm --dir web exec playwright-core install --with-deps chromium --no-shell
-      - if: runner.os == 'Linux' && github.ref_type != 'tag'
-        run: make -o web-deps parity
-      - if: runner.os == 'macOS' && github.ref_type != 'tag'
+      - name: Check pane timing, scrolling and viewport changes
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
+        run: make -o web-deps parity-timing
+      - name: Check pane timing and viewport changes in Chromium and WebKit
+        if: runner.os == 'macOS' && github.ref_type != 'tag'
         run: |
           pnpm --dir web exec playwright-core install webkit
-          make -o web-deps parity-macos
+          make -o web-deps parity-macos-timing
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: native
+          key: ${{ github.ref_type == 'tag' && 'release' || 'test' }}
+      - name: Check shared code, Rune and remaining browser scenarios
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
+        run: make -o web-deps parity-shared rune-remaining
+      - name: Check Rune on macOS
+        if: runner.os == 'macOS' && github.ref_type != 'tag'
+        run: make -o web-deps parity-macos-remaining
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         run: bash .github/package-desktop.sh
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'

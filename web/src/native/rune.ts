@@ -210,6 +210,7 @@ type Input =
   | { op: "mark"; rooms: number[] }
   | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number; unread?: boolean }
+  | { op: "notification"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "read"; following: boolean; attending: boolean }
@@ -227,8 +228,11 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
-      addNetwork: (draft) => session.addNetwork(networkSetup.request(draft)),
-      editNetwork: (id, draft) => session.editNetwork(id, networkEditor.change(draft)),
+      moderate: (room, action) => session.submitForm(session.moderate(room, action)),
+      removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
+      setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
+      addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
+      editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
       search: async (text, scope, before) => {
         const result = await api.search(text, scope, before)
         const { terms, words } = result.query
@@ -253,7 +257,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
-      importSoju: async (login, names) => ({ note: importedNetworks(await session.importSoju(login, names)) }),
+      importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
@@ -278,6 +282,7 @@ export function input(raw: string) {
       pings = createPingEditor({
         read: () => api.mentionWords(),
         save: (words) => session.saveMentionWords(words),
+        formFailure: session.formFailure,
         preview: (words) => api.previewMentions(words),
       })
       session.attend(false)
@@ -338,6 +343,7 @@ export function input(raw: string) {
     case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
     case "jump": { session.jump(event.room, event.id, event.unread); return; }
+    case "notification": { session.queueNotification(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
     case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
@@ -374,12 +380,14 @@ export function input(raw: string) {
 }
 
 export function drain() {
+  const opened = session.followNotification()
   const previous = last?.state
   const state = session.getState()
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
   const jump = active !== null && timeline ? takeTarget(timeline, preferences.statusMessages) : null
+  if (timeline?.status === "ready" && timeline.target && active !== null) session.landed(active, timeline.target)
   let landing: { id: number; unread: boolean } | undefined
   if (mentionPicker && (active !== previous?.active || state.auth !== previous.auth ||
       roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {
@@ -406,10 +414,10 @@ export function drain() {
       members, invite: roster.data?.may.includes("invite"),
     } : undefined,
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
-    effects: effects.splice(0), notifications: notifications.splice(0),
+    effects: effects.splice(0), notifications: notifications.splice(0), opened,
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
-    transcript: transcript(timeline, preferences.statusMessages, members, me),
+    transcript: transcript(timeline, preferences.statusMessages, members, me, room),
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
       preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,

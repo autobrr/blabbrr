@@ -1,16 +1,17 @@
-import { act, StrictMode } from "react"
+import { act, Profiler, StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 
 import { layout } from "@/core/presentation"
-import { createTimeline, type Timeline } from "@/core/timeline"
+import { createTimeline, limits, reduce, type Timeline } from "@/core/timeline"
 import type { Buffer, Message } from "@/protocol"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
+const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
 vi.mock("../kit/context", () => ({
-  useSession: () => ({ follow: vi.fn(), near: vi.fn() }),
-  useSessionState: () => "grouped",
+  useSession: () => session,
+  useSessionState: session.status,
 }))
 
 it("expires a jump into a cached conversation when React replays mount effects", () => {
@@ -31,7 +32,7 @@ it("expires a jump into a cached conversation when React replays mount effects",
   try {
     act(() => root.render(
       <StrictMode>
-        <TimelineView touch={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+        <TimelineView noHover={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
       </StrictMode>,
     ))
     expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m7")
@@ -40,6 +41,181 @@ it("expires a jump into a cached conversation when React replays mount effects",
   } finally {
     act(() => root.unmount())
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+const message = (id: number): Message => ({ id, ts: id * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false })
+
+function renderPhone(room: Buffer) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  let resize: (() => void) | undefined
+  vi.stubGlobal("ResizeObserver", class {
+    readonly callback: () => void
+    constructor(callback: () => void) { this.callback = callback }
+    observe(target: Element) {
+      if (target.classList.contains("scroller")) resize = this.callback
+    }
+    disconnect() {
+      if (resize === this.callback) resize = undefined
+    }
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const rendered: string[][] = []
+  const reports: number[] = []
+  const rows = host.getElementsByTagName("article")
+  const report = () => { reports.push(rows.length) }
+  const controls = { nicks: () => [], onReply: vi.fn(), onEdit: vi.fn() }
+  session.near.mockImplementation(report)
+  session.follow.mockImplementation(report)
+  const sample = () => {
+    rendered.push(Array.from(rows, row => row.dataset.row ?? ""))
+    resize?.()
+  }
+  const show = (timeline: Timeline) => {
+    act(() => root.render(
+      <Profiler id="history" onRender={sample}>
+        <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" {...controls} />
+      </Profiler>,
+    ))
+    expect(resize).toBeDefined()
+  }
+  const cleanup = () => {
+    act(() => root.unmount())
+    session.follow.mockReset()
+    session.near.mockReset()
+    vi.unstubAllGlobals()
+  }
+  return { host, rendered, reports, show, cleanup }
+}
+
+it("waits for the unread marker beyond a chunk of hidden joins", () => {
+  session.status.mockReturnValue("hidden")
+  vi.stubGlobal("IntersectionObserver", class {
+    observe() {}
+    disconnect() {}
+  })
+  const room: Buffer = { id: 1, network: 2, name: "#help", kind: "channel", muted: false, closed: false, readUpTo: 1, newest: 4, unread: 1, mentions: 0 }
+  const join = (id: number): Message => ({ ...message(id), kind: "join", text: "" })
+  const reading: Timeline = {
+    ...createTimeline(null, 1), status: "ready", following: false, target: { row: 1, unread: true },
+    chunks: [{ key: "first", messages: [message(1), join(2)] }],
+  }
+  const { host, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
+    expect(host.querySelector("[data-unread-line]")).toBeNull()
+    show({ ...reading, chunks: [...reading.chunks, { key: "second", messages: [join(3)] }, { key: "third", messages: [message(4)] }] })
+    expect(host.querySelector("[data-unread-line]")?.getAttribute("data-row")).toBe("unread-4")
+    expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m1")
+  } finally {
+    cleanup()
+    session.status.mockReset()
+  }
+})
+
+it.each(["older", "newer"] as const)("shows the nearest %s chunk first while keeping the reader's row", (edge) => {
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 5, newest: 5, unread: 0, mentions: 0 }
+  const chunks = [1, 2, 3, 4, 5].map((id) => ({ key: "m" + String(id), messages: [message(id)] }))
+  const reading: Timeline = { ...createTimeline(null, null), status: "ready", following: false, chunks: chunks.slice(2, 3) }
+  const { host, rendered, reports, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
+    const before = host.querySelector("article.row")
+    rendered.length = 0
+    reports.length = 0
+    const expanded = { ...reading, chunks: edge === "older" ? chunks.slice(0, 3) : chunks.slice(2) }
+    show(expanded)
+    expect(rendered[0]).toEqual(edge === "older" ? ["m2", "m3"] : ["m3", "m4"])
+    expect(rendered.at(-1)).toEqual(edge === "older" ? ["m1", "m2", "m3"] : ["m3", "m4", "m5"])
+    expect(host.querySelector("[data-row=m3]")).toBe(before)
+    expect(new Set(reports)).toEqual(new Set([2, 3]))
+
+    show(reading)
+    rendered.length = 0
+    const row = edge === "older" ? 1 : 5
+    show({ ...expanded, target: { row } })
+    expect(rendered[0]).toContain("m" + String(row))
+    expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m" + String(row))
+  } finally {
+    cleanup()
+  }
+})
+
+it.each([
+  [limits.tail, 0, limits.chunk],
+  [limits.page + 1, 0, limits.chunk + 1],
+  [limits.page + limits.instantTail, 0, limits.instantTail],
+  [190, 10, 40],
+  [188, 12, 88],
+  [limits.page, limits.page, limits.chunk],
+] as const)("first shows enough visible rows for an instant jump from %i messages and %i grouped joins", (size, joins, firstPage) => {
+  const tail = Array.from({ length: size + joins }, (_, i): Message =>
+    i < size ? message(i + 2) : { ...message(i + 2), kind: "join", text: "" })
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
+  const reading: Timeline = {
+    ...createTimeline(null, null), status: "ready", following: false, edge: { kind: "detached", floor: 1, tail, behind: true },
+    chunks: [{ key: "first", messages: [message(1)] }],
+  }
+  const { host, rendered, reports, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
+    rendered.length = 0
+    reports.length = 0
+    const scroller = host.querySelector<HTMLElement>(".scroller")
+    if (!scroller) throw new Error("Missing transcript")
+    scroller.scrollTop = -500
+    const measure = vi.spyOn(scroller, "getBoundingClientRect")
+    const live = reduce(reading, { type: "latest" })
+    show(live)
+    expect(scroller.scrollTop).toBe(0)
+    expect(measure).not.toHaveBeenCalled()
+    const keys = tail.slice(0, size).map(message => "m" + String(message.id))
+    expect(rendered[0]).toEqual(keys.slice(-firstPage))
+    expect(rendered.at(-1)).toEqual(keys)
+    expect(new Set(reports)).toEqual(new Set([size]))
+
+    const detached = reduce(reduce(live, { type: "follow", following: false }), { type: "gap", head: room.newest + 1 })
+    show(detached)
+    const first = host.querySelector("article.row")
+    const loading = reduce(detached, { type: "latest" })
+    expect(loading.status).toBe("loading")
+    show(loading)
+    expect(host.querySelector("article.row")).toBe(first)
+    show(reduce(loading, { type: "pageFailed", fetch: { slot: "window", load: loading.load, cursor: { latest: true } } }))
+    expect(host.querySelector("article.row")).toBe(first)
+  } finally {
+    cleanup()
+  }
+})
+
+it("keeps the unread line with its message and the reply button focused when joins disappear", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  const messages = Array.from({ length: limits.chunk }, (_, i): Message =>
+    i === 1 ? { ...message(2), kind: "join", text: "" } : message(i + 1))
+  const props = {
+    chunk: { key: "first", messages }, previous: null, divider: 10, flash: null, noHover: true,
+    now: 100_000, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
+  }
+  try {
+    act(() => root.render(<ChunkView {...props} statusMode="grouped" />))
+    const row = host.querySelector("[data-row=m11]")!
+    expect(row.previousElementSibling?.hasAttribute("data-unread-line")).toBe(true)
+    const reply = row.querySelector("button")!
+    act(() => reply.focus())
+    expect(document.activeElement).toBe(reply)
+    act(() => root.render(<ChunkView {...props} statusMode="hidden" />))
+    expect(host.querySelector("[data-row=m11]")).toBe(row)
+    expect(row.previousElementSibling?.hasAttribute("data-unread-line")).toBe(true)
+    expect(document.activeElement).toBe(reply)
+    expect(row.parentElement?.querySelectorAll(".row")).toHaveLength(10)
+  } finally {
+    act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })
@@ -56,7 +232,7 @@ it("builds desktop actions only for messages the reader visits", () => {
     now: 100_000, statusMode: "grouped" as const, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
   }
   try {
-    act(() => root.render(<ChunkView {...props} touch={false} />))
+    act(() => root.render(<ChunkView {...props} noHover={false} />))
     const rows = host.querySelectorAll("article.row")
     expect(rows).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(0)
@@ -65,10 +241,12 @@ it("builds desktop actions only for messages the reader visits", () => {
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(2)
     act(() => { rows[1]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
     expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(2)
-    act(() => root.render(<ChunkView {...props} touch />))
+    act(() => root.render(<ChunkView {...props} noHover />))
     expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
+    expect(host.querySelectorAll(".row-actions button[aria-label='Reply to birch']")).toHaveLength(messages.length)
+    expect(host.querySelectorAll(".row-actions .copy")).toHaveLength(0)
     act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
-    act(() => root.render(<ChunkView {...props} touch={false} />))
+    act(() => root.render(<ChunkView {...props} noHover={false} />))
     expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(2)
     expect(host.querySelectorAll(".row-actions")).toHaveLength(3)
   } finally {

@@ -4,7 +4,11 @@ import type { Alerts, AlertsState } from "@/core/alerts"
 import type { Session, SessionState } from "@/core/session"
 import type { Lookups } from "@/core/transport"
 
-type Services = { readonly session: Session; readonly lookups: Lookups; readonly alerts: Alerts }
+type Services = {
+  readonly session: Session
+  readonly lookups: Lookups
+  readonly alerts: Alerts
+}
 
 const ServicesContext = createContext<Services | null>(null)
 

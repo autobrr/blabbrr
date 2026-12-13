@@ -28,12 +28,14 @@ export function useModeration(buffer: Buffer | null, channel: string, byAccount:
   const [pending, setPending] = useState<(Asking & { readonly buffer: BufferId }) | null>(null)
   const asking = pending?.buffer === buffer?.id ? pending : null
   if (pending !== asking) setPending(null)
+  const close = () => setPending(current => current === asking ? null : current)
 
   return {
+    cancel: () => setPending(null),
     onAsk: (question: Asking) => {
       if (buffer) setPending({ ...question, buffer: buffer.id })
     },
-    dialog: buffer && <ModerateDialog key={buffer.id} asking={asking} buffer={buffer.id} channel={channel} byAccount={byAccount} onClose={() => setPending(null)} />,
+    dialog: buffer && <ModerateDialog key={buffer.id} asking={asking} buffer={buffer.id} channel={channel} byAccount={byAccount} onClose={close} />,
   }
 }
 
@@ -75,7 +77,7 @@ function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
     if (working || request === null) return
     setStep({ kind: "working" })
     try {
-      const result = await session.moderate(buffer, request)
+      const result = await session.submitForm(session.moderate(buffer, request))
       onDone()
       if (result.note !== undefined) {
         toast(result.note)

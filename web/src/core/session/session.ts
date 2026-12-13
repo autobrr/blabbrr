@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -61,6 +61,7 @@ export type SessionState = {
   readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
   readonly preferencesProblem: string | null
   readonly notice: string | null
+  readonly notification: { readonly buffer: BufferId; readonly message: MessageId; readonly opening?: true } | null
 }
 
 export type Cancel = () => void
@@ -121,6 +122,11 @@ export type Session = {
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
   readonly follow: (buffer: BufferId, following: boolean) => void
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
+  readonly queueNotification: (buffer: BufferId, message: MessageId) => void
+  readonly followNotification: () => boolean
+  readonly landed: (buffer: BufferId, target: Target) => void
+  readonly formFailure: () => (error: unknown) => void
+  readonly submitForm: <T>(request: Promise<T>) => Promise<T>
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
   readonly send: (buffer: BufferId, draft: Draft) => void
@@ -160,6 +166,7 @@ const initial: SessionState = {
   pendingPreviews: new Map(),
   preferencesProblem: null,
   notice: null,
+  notification: null,
 }
 
 const kindOrder = { server: 0, channel: 1, query: 2 } as const
@@ -202,6 +209,7 @@ export function createSession(options: SessionOptions): Session {
   let leaving: Promise<void> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
+  let openedNotifications = 0
   let attending = true
   let recency: BufferId[] = []
   const preloads = new Map<Timeline["load"], number>()
@@ -229,6 +237,7 @@ export function createSession(options: SessionOptions): Session {
     if (next === state) {
       return
     }
+    if (next.notification && (next.auth === "locked" || next.auth === "setup")) next = { ...next, notification: null }
     if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
       const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
       state = { ...next, roster: next.auth === "open" ? roster.select(room, next.roster) : roster.clear() }
@@ -392,15 +401,18 @@ export function createSession(options: SessionOptions): Session {
   const hasDivider = (timeline: Timeline, id: MessageId) =>
     timeline.divider === id && rowBlocks(timeline, state.preferences.statusMessages).some(block => block.divider === id)
 
+  const seekingUnread = (timeline: Timeline) =>
+    timeline.target?.unread === true && timeline.target.row === timeline.divider && timeline.edge.kind === "detached" &&
+    timeline.edge.behind && !hasDivider(timeline, timeline.target.row)
+
   const dispatch = (buffer: BufferId, event: TimelineEvent) => {
     const current = state.timelines.get(buffer)
     if (current === undefined) {
       return
     }
+    if (event.type === "follow" && event.following && !current.following && seekingUnread(current)) return
     const next = reduce(current, event)
-    const seek = next !== current && event.type === "page" && event.fetch.slot !== "older" &&
-      next.target?.unread === true && next.target.row === next.divider && next.edge.kind === "detached" &&
-      next.edge.behind && !hasDivider(next, next.target.row)
+    const seek = next !== current && event.type === "page" && event.fetch.slot !== "older" && seekingUnread(next)
     if (next !== current) {
       const timelines = new Map(state.timelines)
       timelines.set(buffer, next)
@@ -424,7 +436,12 @@ export function createSession(options: SessionOptions): Session {
     const request = api.page(buffer, fetch.cursor, limits.page).then(
       (page) => dispatch(buffer, { type: "page", fetch, page }),
       (error: unknown) => {
-        if (state.timelines.get(buffer)?.load === fetch.load) refused(error)
+        if (state.timelines.get(buffer)?.load !== fetch.load) return
+        refused(error)
+        if (fetch.slot === "window" && fetch.load.kind === "around" && error instanceof ApiError && !error.retryable) {
+          const { notification } = state
+          if (notification?.buffer === buffer && notification.message === fetch.load.id) cancelNotificationJump()
+        }
         dispatch(buffer, { type: "pageFailed", fetch })
       },
     )
@@ -474,8 +491,9 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
+    if (!attending || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
-    return attending && state.active === buffer && timeline !== undefined && timeline.following && timeline.edge.kind === "attached" ? timeline : undefined
+    return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
 
   const considerRead = (buffer: BufferId) => {
@@ -790,7 +808,7 @@ export function createSession(options: SessionOptions): Session {
     )
   }
 
-  const open = (buffer: BufferId) => {
+  const enter = (buffer: BufferId) => {
     waitingRoom = null
     const entering = state.active !== buffer
     if (entering) patch({ active: buffer })
@@ -800,7 +818,39 @@ export function createSession(options: SessionOptions): Session {
       const known = bufferOf(buffer)
       dispatch(buffer, { type: "divider", at: known !== undefined && known.unread > 0 ? known.readUpTo : null })
     }
+  }
+
+  const cancelNotificationJump = () => {
+    if (state.notification?.opening) patch({ notification: null })
+  }
+
+  const open = (buffer: BufferId) => {
+    cancelNotificationJump()
+    enter(buffer)
     considerRead(buffer)
+  }
+
+  const jump = (buffer: BufferId, id: MessageId, unread = false) => {
+    enter(buffer)
+    const timeline = state.timelines.get(buffer)
+    const marker = unread && timeline ? (hasDivider(timeline, id) ? "visible" : "missing") : undefined
+    dispatch(buffer, { type: "jump", id, marker })
+  }
+
+  const latest = (buffer: BufferId) => {
+    if (state.notification?.buffer === buffer) cancelNotificationJump()
+    dispatch(buffer, { type: "latest" })
+    considerRead(buffer)
+  }
+
+  const formFailure = () => {
+    const owner = accountRevision
+    const opened = openedNotifications
+    return (error: unknown) => {
+      if (opened !== openedNotifications && owner === accountRevision && state.auth === "open") {
+        patch({ notice: error instanceof Error ? error.message : "That did not work. Try again." })
+      }
+    }
   }
 
   return {
@@ -860,16 +910,45 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "follow", following })
       considerRead(buffer)
     },
-    jump(buffer, id, unread = false) {
-      open(buffer)
+    jump(buffer, id, unread) {
+      cancelNotificationJump()
+      jump(buffer, id, unread)
+    },
+    queueNotification(buffer, message) {
+      if (state.auth === "locked" || state.auth === "setup") return
+      patch({ notification: { buffer, message } })
+    },
+    followNotification() {
+      const { notification } = state
+      if (!notification || state.auth !== "open" || !state.synced) return false
+      const { buffer, message } = notification
+      if (!bufferOf(buffer)) {
+        if (countedUpTo >= message) patch({ notification: null })
+        return false
+      }
+      if (notification.opening) return false
+      openedNotifications++
+      patch({ notification: { ...notification, opening: true } })
+      jump(buffer, message)
+      return true
+    },
+    landed(buffer, target) {
+      const { notification } = state
+      if (!notification?.opening || notification.buffer !== buffer || notification.message !== target.row) return
       const timeline = state.timelines.get(buffer)
-      const marker = unread && timeline ? (hasDivider(timeline, id) ? "visible" : "missing") : undefined
-      dispatch(buffer, { type: "jump", id, marker })
+      if (timeline?.status === "ready" && timeline.target === target) patch({ notification: null })
     },
-    latest(buffer) {
-      dispatch(buffer, { type: "latest" })
-      considerRead(buffer)
+    formFailure,
+    async submitForm(request) {
+      const failed = formFailure()
+      try {
+        return await request
+      } catch (error) {
+        failed(error)
+        throw error
+      }
     },
+    latest,
     retry: (buffer) => dispatch(buffer, { type: "retry" }),
     send(buffer, draft) {
       const text = draft.text.trim()
@@ -877,7 +956,7 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       ensure(buffer)
-      dispatch(buffer, { type: "latest" })
+      latest(buffer)
       const pending: Pending = {
         tag: newTag(),
         text,

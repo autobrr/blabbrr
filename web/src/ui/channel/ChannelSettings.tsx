@@ -43,7 +43,7 @@ function openEditor(id: BufferId, session: ReturnType<typeof useSession>, lookup
     request = new AbortController()
     return lookups.channelSettings(id, request.signal)
   }
-  const panel = channelSettings.editor(read, (action) => session.moderate(id, action), toast)
+  const panel = channelSettings.editor(read, (action) => session.submitForm(session.moderate(id, action)), toast)
   return {
     ...panel,
     close() {

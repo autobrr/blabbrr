@@ -22,8 +22,8 @@ function phone(height: number) {
     scrollTo: (x: number, y: number) => void scrolls.push([x, y]),
     document: {
       activeElement: null as Element | null,
-      documentElement: {
-        clientHeight: height,
+      documentElement: { clientHeight: height },
+      body: {
         style: {
           setProperty: (name: string, value: string | null) => void style.set(name, value ?? ""),
           removeProperty: (name: string) => {

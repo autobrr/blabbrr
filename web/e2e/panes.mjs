@@ -92,9 +92,11 @@ const live = await page.locator(".scroller").evaluate(box => ({
 }))
 check(live.rows > 0 && live.bottom === 0, "pane timing starts at the newest messages in a populated chat", JSON.stringify(live))
 
+const rate = Number(process.env.BLABBRR_PANE_CPU ?? 1)
 const slide = async (tap) => {
+  if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate })
   await page.evaluate(() => {
-    window.slideDone = new Promise((done) => {
+    window.slideDone = new Promise((done, reject) => {
       let touched = null
       let received = null
       let clicked = null
@@ -121,7 +123,13 @@ const slide = async (tap) => {
       }
       const observer = new MutationObserver(measure)
       observer.observe(panes.querySelector(".pane-track"), { attributeFilter: ["style"] })
+      const deadline = performance.now() + 5000
       const tick = () => {
+        if (performance.now() > deadline) {
+          observer.disconnect()
+          reject(new Error(touched === null ? "The tap never arrived" : "The pane kept moving"))
+          return
+        }
         if (touched !== null) quiet++
         measure()
         if (touched !== null && quiet >= 30) {
@@ -141,18 +149,21 @@ const slide = async (tap) => {
   })
   await tap()
   const times = await page.evaluate(() => window.slideDone)
+  if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 })
   return { ...times, ...(await state()) }
 }
 const scrim = (x) => () => page.touchscreen.tap(x, height / 2)
+const channels = page.getByRole("button", { name: "Show networks and channels" })
 const slides = [
-  ["channels", await slide(() => page.getByRole("button", { name: "Show networks and channels" }).tap()), "start"],
+  ["channels", await slide(() => channels.tap()), "start"],
   ["back", await slide(scrim(width - 30)), "chat"],
   ["people", await slide(() => page.getByRole("button", { name: /people in #help/ }).tap()), "end"],
   ["back", await slide(scrim(30)), "chat"],
 ]
 const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane === "end" ? at.end.right === width : at.chat.left === 0)
+const timely = (at, pane) => at.click !== null && at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)
 check(
-  slides.every(([, at, pane]) => at.click !== null && at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
+  slides.every(([, at, pane]) => timely(at, pane)),
   "a tap slides a pane fully in or out within a quarter second, and it then stays still",
   slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (touch delivered at ${at.received}ms, click at ${at.click}ms, first motion at ${at.first}ms)`).join(", "),
 )
@@ -208,7 +219,6 @@ await page.keyboard.press("Escape")
 now = await settle()
 check(now.shown === "chat" && now.chat.left === 0, "Escape goes back to the chat", JSON.stringify(now))
 
-const channels = page.getByRole("button", { name: "Show networks and channels" })
 await channels.focus()
 await page.locator("[data-slot='tooltip-content']:not([data-state='closed'])").waitFor()
 const holdExit = await page.addStyleTag({ content: "[data-slot='tooltip-content'][data-state='closed'] { animation-play-state: paused !important }" })
@@ -504,6 +514,16 @@ check(wheelTimes.length === 4 && [0, 300, 310, 510].every((at, i) => Math.abs(at
 await page.keyboard.press("Escape")
 await settle()
 
+const rows = page.locator(".scroller .row[data-row]")
+await page.waitForFunction(() => {
+  const box = document.querySelector(".scroller")
+  if (box.querySelectorAll(".row[data-row]").length >= 500) return true
+  box.scrollTop = -box.scrollHeight
+  return false
+}, undefined, { timeout: 5000 })
+await settle()
+const beforeTab = await rows.count()
+check(beforeTab >= 500, "tabbing starts with at least 500 messages loaded", `${beforeTab} rows`)
 await page.locator(".composer textarea").focus()
 const reached = new Set()
 for (let step = 0; step < 60; step++) {
@@ -513,6 +533,42 @@ for (let step = 0; step < 60; step++) {
 check(!reached.has("start") && !reached.has("end"), "Tab stays in the chat and never lands in a hidden pane", [...reached].join(", "))
 
 await page.evaluate(() => document.activeElement?.blur())
+await settle()
+const loaded = await rows.count()
+const opened = await slide(() => channels.tap())
+check(
+  loaded >= 500 && opened.title === "#help" && timely(opened, "start"),
+  "channels open within a quarter second after tabbing through a long transcript",
+  JSON.stringify({ rows: loaded, rate, ...opened }),
+)
+await scrim(width - 30)()
+await shownAs("chat")
+await settle()
+
+async function closeKeyboard(field, move, destination) {
+  await field.tap()
+  await field.evaluate(input => {
+    if (document.activeElement !== input) throw new Error("Keyboard check needs a focused field")
+    window.blurPane = null
+    input.addEventListener("blur", () => { window.blurPane = document.querySelector(".panes").dataset.shown }, { once: true })
+  })
+  await move()
+  await shownAs(destination)
+  await page.waitForFunction(() => window.blurPane !== null, undefined, { timeout: 5000 })
+  const atBlur = await page.evaluate(() => window.blurPane)
+  check(atBlur === destination, `the ${destination} pane finishes moving before keyboard dismissal`, atBlur)
+}
+const draft = page.locator(".composer textarea")
+const filter = page.getByRole("searchbox", { name: /Find someone in #help/ })
+await draft.fill("Keep this draft")
+await closeKeyboard(draft, () => channels.tap(), "start")
+await scrim(width - 30)()
+await shownAs("chat")
+await closeKeyboard(draft, () => swipe(-168, { x: 305, steps: 5 }), "end")
+await closeKeyboard(filter, scrim(30), "chat")
+await closeKeyboard(draft, () => page.getByRole("button", { name: /people in #help/ }).tap(), "end")
+await closeKeyboard(filter, () => swipe(164, { x: 40, steps: 5 }), "chat")
+check(await draft.inputValue() === "Keep this draft", "keyboard dismissal keeps the draft")
 
 const layout = () =>
   page.evaluate(() => {

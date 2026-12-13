@@ -57,13 +57,6 @@ async function saveSetting(req, res, path) {
   let body = ""
   for await (const part of req) body += part
   const change = JSON.parse(body)
-  if (path === "/api/networks/order") {
-    assert.equal(req.method, "PUT")
-    orders.push(change.networks)
-    assert.deepEqual(change.networks, expectedOrders[orders.length - 1])
-    stageStream.advance()
-    return res.end(body)
-  }
   if (preferenceSession) {
     assert.equal(path, "/api/preferences")
     assert.equal(req.method, "PATCH")
@@ -339,11 +332,12 @@ async function recoverDrafts(url) {
 function controlledStream(steps) {
   let stream
   let frame = 0
+  const emit = (event, value) => stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
   const send = () => {
     const value = steps[frame]
     if (value) {
-      const event = value.kind === "message" ? "message" : "snapshot"
-      stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
+      const event = value.kind === "message" ? "message" : value.kind === "query" ? "buffer" : "snapshot"
+      emit(event, value)
     }
   }
   const advance = () => {
@@ -359,6 +353,10 @@ function controlledStream(steps) {
       stream = res
       res.writeHead(200, { "Content-Type": "text/event-stream" })
       res.flushHeaders()
+      const heartbeat = setInterval(() => {
+        if (stream === res && steps[frame]) emit("ping", { at: Date.now() })
+      }, 15_000)
+      res.once("close", () => clearInterval(heartbeat))
       send()
     } else if (path === "/advance") {
       advance()
@@ -367,7 +365,7 @@ function controlledStream(steps) {
     } else return false
     return true
   }
-  return Object.assign(respond, { advance })
+  return Object.assign(respond, { advance, emit })
 }
 
 const north = {
@@ -712,6 +710,15 @@ function shadows(locator) {
   })
 }
 
+async function switchTheme(page, id, mode) {
+  await page.evaluate(({ id, mode }) => {
+    const newValue = JSON.stringify({ theme: id, mode, variations: {} })
+    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+  }, { id, mode })
+  await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
+    document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+}
+
 async function chatShadows(url) {
   const { browser, page } = await openHistory(url, '[data-row="m84"]')
   try {
@@ -725,16 +732,14 @@ async function chatShadows(url) {
     await row.locator(".row-actions").waitFor()
     for (const { id, swatch } of catalog.themes) {
       for (const mode of Object.keys(swatch)) {
-        await page.evaluate(({ id, mode }) => {
-          const newValue = JSON.stringify({ theme: id, mode, variations: {} })
-          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-        }, { id, mode })
-        await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
-          document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+        await switchTheme(page, id, mode)
         if (!await row.locator(".row-actions").isVisible()) await row.hover()
         const pill = page.locator(".pill-top")
+        const [send] = await measureControls(page.locator(".send:enabled"))
+        assert(send)
         const sample = {
           id, mode, size: textSizes.indexOf("large"), actions: await shadows(row.locator(".row-actions")), popup: await shadows(popup),
+          send: { fill: send.fill, ink: send.ink },
           pill: await shadows(pill), radius: await pill.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius)),
         }
         if (id === "napster") {
@@ -904,6 +909,128 @@ async function copyFeedback(url) {
   }
 }
 
+async function directNames(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"] .nick-ref')
+  try {
+    const row = page.locator('[data-row="m84"] .text')
+    const samples = []
+    for (const [recipient, match] of [["CopperComet", "coppercomet"], ["Spruce", "Spruce"]]) {
+      if (samples.length) await advance(url)
+      await page.locator(".stage-title h1", { hasText: recipient }).waitFor()
+      assert.equal(await row.textContent(), "hey [coppercomet], hello Spruce")
+      assert.deepEqual(await row.locator(".nick-ref").allTextContents(), [match])
+      const pieces = await row.evaluate(node => Array.from(node.childNodes, part => [part.textContent, part.nodeType === Node.ELEMENT_NODE]))
+      const [style] = await measureControls(row.locator(".nick-ref"))
+      samples.push({ recipient, pieces, ink: style.ink })
+    }
+    return samples
+  } finally {
+    await browser.close()
+  }
+}
+
+const directRoom = { ...north.buffers[0], id: 4, name: "spruce" }
+function badgeStream() {
+  const line = { ...messages.at(-1), buffer: 4, id: head + 1, nick: "spruce" }
+  const alert = { ...line, id: head + 2, highlight: true }
+  const stream = controlledStream([{ ...north, buffers: [north.buffers[0], directRoom] }, line, alert])
+  const muted = (value) => ({ ...directRoom, newest: alert.id, unread: 2, mentions: 1, muted: value })
+  return menuRequests(stream, [
+    ["/api/buffers/4/muted", { muted: true }, muted(true)],
+    ["/api/buffers/4/muted", { muted: false }, muted(false)],
+    ["/api/buffers/4/read", { upTo: alert.id }, { buffer: 4, readUpTo: alert.id, unread: 0, mentions: 0 }],
+  ], acknowledgeWrites(stream))
+}
+
+function acknowledgeWrites(stream) {
+  const network = north.networks[0]
+  let revision = network.revision
+  return () => stream.emit("network", { ...network, revision: ++revision })
+}
+
+function menuRequests(stream, writes, onWrite) {
+  const receive = (path, res) => {
+    if (res.req.method !== "PUT") return stream(path, res)
+    let body = ""
+    res.req.on("data", chunk => { body += chunk })
+    res.req.on("end", () => {
+      const index = writes.findIndex(([target]) => target === path)
+      assert.notEqual(index, -1, "Unexpected PUT " + path)
+      const [, expected, reply] = writes.splice(index, 1)[0]
+      assert.deepEqual(JSON.parse(body), expected, path)
+      const result = typeof reply === "function" ? reply() : reply
+      res.end(JSON.stringify(result))
+      onWrite?.(result)
+    })
+    return true
+  }
+  return Object.assign(receive, { verify: () => assert.deepEqual(writes, [], "Missing menu requests") })
+}
+
+async function unreadBadges(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const room = page.locator(".sidebar .room", { hasText: "spruce" })
+    const badge = room.locator(".badge")
+    const total = page.locator(".sidebar-tools .badge")
+    const styles = []
+    const sample = async (target) => {
+      assert.equal(await target.textContent(), "1")
+      const [style] = await measureControls(target)
+      const { x, y, width, height } = await target.boundingBox()
+      const clip = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+      const pixels = await readPixels(page, clip, "all")
+      const ink = await target.evaluate(node => {
+        const context = new OffscreenCanvas(1, 1).getContext("2d")
+        context.fillStyle = getComputedStyle(node).color
+        context.fillRect(0, 0, 1, 1)
+        return [...context.getImageData(0, 0, 1, 1).data]
+      })
+      const painted = pixels.some((_, at) => {
+        const x = (at / 4) % clip.width
+        const y = Math.floor(at / 4 / clip.width)
+        return at % 4 === 0 && x >= 4 && x < clip.width - 4 && y >= 3 && y < clip.height - 3 &&
+          ink.every((value, i) => Math.abs(value - pixels[at + i]) < 51)
+      })
+      assert.ok(painted, "Missing badge digit in Chromium")
+      const at = 4 * (Math.floor(height / 2) * clip.width + 3)
+      return { ...style, pixel: pixels.slice(at, at + 4) }
+    }
+    await page.evaluate(() => document.fonts.ready)
+    for (const mention of [false, true]) {
+      await advance(url)
+      await room.locator(mention ? ".badge-mention" : ".badge:not(.badge-mention)").waitFor()
+      assert.equal(await total.count(), Number(mention))
+      for (const [theme, scheme] of [["meridian", "dark"], ["meridian", "light"], ["kanagawa-wave", "dark"], ["bubblegum", "light"]]) {
+        await switchTheme(page, theme, scheme)
+        const sidebar = await sample(badge)
+        if (mention) assert.deepEqual(await sample(total), sidebar)
+        await page.keyboard.press("Control+k")
+        const jump = await sample(page.locator('[data-panel="palette"] .badge'))
+        await dismissPanel(page, "palette")
+        styles.push({ theme, scheme, mention, sidebar, jump })
+      }
+    }
+    const actions = []
+    for (const [action, shown] of [["Mute spruce", false], ["Unmute spruce", true], ["Mark as read", false]]) {
+      await room.click({ button: "right" })
+      await page.getByRole("menuitem").first().waitFor()
+      actions.push(await page.getByRole("menuitem").allTextContents())
+      const response = page.waitForResponse(r => r.request().method() === "PUT" && r.url().includes("/api/buffers/4/"))
+      await page.getByRole("menuitem", { name: action, exact: true }).click()
+      assert((await response).ok())
+      for (const target of [badge, total]) await target.waitFor({ state: shown ? "visible" : "detached" })
+      assert.equal(await page.locator('.sidebar .room[aria-current="page"] .room-name').textContent(), "maple")
+    }
+    await room.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews"])
+    return { styles, actions }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function styledLines(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m84"] .irc .nick-ref')
   try {
@@ -926,6 +1053,116 @@ async function styledLines(url) {
       views.push({ width, samples })
     }
     return views
+  } finally {
+    await browser.close()
+  }
+}
+
+async function composerTransfers(url) {
+  const { browser, page, context } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const room = name => page.locator(".sidebar .room", { hasText: name })
+    const session = await context.newCDPSession(page)
+    const drop = async (target, data) => {
+      const { x, y, width, height } = await target.boundingBox()
+      for (const type of ["dragEnter", "dragOver", "drop"]) {
+        await session.send("Input.dispatchDragEvent", {
+          type, x: x + width / 2, y: y + height / 2, data: { dragOperationsMask: 1, items: [], ...data },
+        })
+      }
+    }
+    await field.fill("new draft")
+    await field.selectText()
+    await page.keyboard.press("ControlOrMeta+c")
+    await field.fill("maple draft")
+    await room("spruce").evaluate(destination => {
+      const composer = document.querySelector(".composer textarea")
+      composer.addEventListener("paste", event => {
+        document.body.dataset.paste = event.clipboardData.getData("text/plain")
+        destination.click()
+      }, { once: true })
+    })
+    await field.press("ControlOrMeta+v")
+    assert.equal(await page.locator("body").getAttribute("data-paste"), "new draft")
+    await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+    assert.equal(await field.inputValue(), "")
+    await field.press("ControlOrMeta+v")
+    assert.equal(await field.inputValue(), "new draft")
+    const text = { items: [{ mimeType: "text/plain", data: " with tea ☕\nsecond line" }] }
+    await drop(field, text)
+    const draft = await field.inputValue()
+    assert.equal(draft, "new draft with tea ☕\nsecond line")
+    await room("maple").click()
+    await page.locator(".stage-title h1", { hasText: "maple" }).waitFor()
+    assert.equal(await field.inputValue(), "maple draft")
+    const files = { files: [fileURLToPath(new URL("./picker-keys.json", import.meta.url))] }
+    for (const target of [field, page.locator('[data-row="m84"] .text')]) {
+      await drop(target, files)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(page.url(), url + "/")
+      assert.equal(await field.inputValue(), "maple draft")
+    }
+    await room("spruce").click()
+    await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+    assert.equal(await field.inputValue(), draft)
+    return { draft }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function historySelection(url) {
+  const pending = once(server, "paging", { signal: AbortSignal.timeout(15000) })
+  const { browser, page } = await openHistory(url, '.row[data-row="m103"]')
+  try {
+    const log = page.getByRole("log")
+    const point = (id, offset) => page.locator('[data-row="m' + id + '"] .text').evaluate((node, at) => {
+      const range = document.createRange()
+      range.setStart(node.firstChild, at)
+      range.collapse(true)
+      const box = range.getBoundingClientRect()
+      return { x: box.x, y: box.y + box.height / 2 }
+    }, offset)
+    const select = async (from, to) => {
+      const start = await point(from, 2)
+      const end = await point(to, 4)
+      await page.mouse.move(start.x, start.y)
+      await page.mouse.down()
+      await page.mouse.move(end.x, end.y, { steps: 4 })
+      await page.mouse.up()
+    }
+    const copy = async () => {
+      await page.evaluate(() => {
+        document.body.dataset.copied = ""
+        document.addEventListener("copy", event => {
+          document.body.dataset.copied = event.clipboardData.getData("text/plain")
+          event.preventDefault()
+        }, { once: true })
+      })
+      await page.keyboard.press("ControlOrMeta+c")
+      return page.evaluate(() => document.body.dataset.copied)
+    }
+    const top = () => log.evaluate(node => { node.scrollTop = -node.scrollHeight })
+    await top()
+    await pending
+    await page.evaluate(() => document.fonts.ready)
+    await select(8, 11)
+    const initial = await copy()
+    assert.equal(initial, "ne 8\nLine 9\nLine 10\nLine")
+    await advance(url)
+    await page.locator('[data-row="m1"]').waitFor()
+    assert.equal(await copy(), initial)
+    await log.evaluate(node => { node.scrollTop = 0 })
+    assert.ok((await point(11, 4)).y < 0)
+    assert.equal(await copy(), initial)
+    await top()
+    assert.equal(await copy(), initial)
+    await select(2, 8)
+    const across = await copy()
+    const time = await page.locator('[data-row="m4"] time').innerText()
+    assert.equal(across, "ne 2\nLine 3\n" + time + "\tmaple\tLine 4\nLine 5\nLine 6\nLine 7\nLine")
+    return { initial, across }
   } finally {
     await browser.close()
   }
@@ -1112,7 +1349,7 @@ async function choiceKeys(url) {
       }))
     }
     await page.setViewportSize({ width: 390, height: 280 })
-    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--visible-height").trim() === "280px", null, { timeout: 3000 })
+    await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue("--visible-height").trim() === "280px", null, { timeout: 3000 })
     const bounds = await prompt.boundingBox()
     assert.deepEqual(bounds, { x: 16, y: 16, width: 358, height: 248 })
     assert.ok(await reason.evaluate((field) => {
@@ -1183,6 +1420,14 @@ async function replyStyles(url) {
         await page.locator(width === 320 ? ".panes" : ".app[data-wide]").waitFor()
         await page.locator(".reply-bar-plan code").waitFor()
         await page.evaluate(() => document.fonts.ready)
+        await field.click()
+        assert(await field.evaluate(node => node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px"))
+        const [editor, send] = await measureControls(page.locator(".composer-row textarea, .composer-row .send"))
+        const box = await field.boundingBox()
+        const focus = await readPixels(page, {
+          x: Math.round(box.x) - 3, y: Math.round(box.y + box.height / 2), width: 2, height: 1,
+        }, "all")
+        assert.notDeepEqual(focus.slice(0, 4), focus.slice(4, 8))
         await page.mouse.move(0, 0)
         await inline.scrollIntoViewIfNeeded()
         for (const group of [inline, bar.locator(".reply-bar-main")]) {
@@ -1223,7 +1468,7 @@ async function replyStyles(url) {
         const press = await measureControls(inline)
         await page.mouse.move(0, 0)
         await page.mouse.up()
-        views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan })
+        views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan, editor, send, focus })
       }
       const plan = page.waitForResponse(response => new URL(response.url()).pathname === "/api/messages/83/reply-plan")
       await field.press("Alt+ArrowUp")
@@ -1840,16 +2085,117 @@ const orderedRooms = {
   ...bothNetworks,
   buffers: [{ ...bothNetworks.buffers[0], kind: "channel", name: "#test" }, ...bothNetworks.buffers.slice(1), { ...bothNetworks.buffers[4], id: 8, network: 1, name: "North" }],
 }
-const orders = []
-const expectedOrders = [[2, 1], [1, 2], [2, 1], [1, 2], [2, 1], [1, 2]]
+function orderRequests(steps, expected) {
+  const stream = controlledStream(steps)
+  return menuRequests(stream, expected.map(networks => ["/api/networks/order", { networks }, () => {
+    stream.advance()
+    return { networks }
+  }]))
+}
+
+function scrollingNetworks() {
+  const networks = [
+    orderedRooms.networks[0], { ...orderedRooms.networks[1], id: 3, name: "West", muted: true },
+    orderedRooms.networks[1], { ...orderedRooms.networks[1], id: 4, name: "East", muted: true },
+  ]
+  const buffers = [
+    ...orderedRooms.buffers,
+    ...[3, 4].flatMap(network => [
+      { ...orderedRooms.buffers[4], network, id: network * 10, name: network === 3 ? "West" : "East" },
+      { ...orderedRooms.buffers[1], network, id: network * 10 + 1, name: "spruce" + network },
+    ]),
+  ]
+  const expected = [[2, 3, 1, 4], [2, 4, 1, 3]]
+  const steps = [[1, 3, 2, 4], ...expected].map((ids, i) => ({
+    ...orderedRooms, buffers, networks: ids.map(id => ({ ...networks.find(n => n.id === id), revision: i + 1 })),
+  }))
+  return orderRequests(steps, expected)
+}
+
+async function scrollHeaders(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "meridian", { viewport: { width: 1280, height: 320 } })
+  try {
+    const row = name => page.locator(".sidebar .network-row", { hasText: name })
+    const fold = row("South").locator(".network-fold")
+    const active = page.locator('.sidebar .room[aria-current="page"]')
+    const before = await active.textContent()
+    const scroller = page.locator(".sidebar-scroll")
+    const names = page.locator(".sidebar .network-name")
+    await page.locator(".muted-head").click()
+    await fold.click()
+    assert.equal(await fold.getAttribute("aria-expanded"), "false")
+    await page.evaluate(() => document.fonts.ready)
+    const drag = async (moving, neighbor, down, cancel) => {
+      await scroller.evaluate((box, down) => { box.scrollTop = down ? 0 : box.scrollHeight }, down)
+      const handle = row(moving).locator(".network-head")
+      const bounds = await scroller.boundingBox()
+      const a = await handle.boundingBox()
+      const x = a.x + a.width / 2
+      const y = a.y + a.height / 2
+      const edge = bounds.y + (down ? bounds.height - 2 : 2)
+      const prior = await names.allTextContents()
+      const extent = await scroller.evaluate(box => box.scrollHeight)
+      assert.ok(y > bounds.y && y < bounds.y + bounds.height)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + layout.dragSlackPx + 2, y)
+      await page.locator(".network-slot[data-lifted]", { hasText: moving }).waitFor()
+      await page.mouse.move(x, edge, { steps: 12 })
+      await page.waitForFunction(down => {
+        const box = document.querySelector(".sidebar-scroll")
+        const end = box.scrollHeight - box.clientHeight
+        return end > 0 && Math.abs(box.scrollTop - (down ? end : 0)) <= 1
+      }, down, { timeout: 5000 })
+      await page.waitForFunction(({ name, down }) => {
+        const row = [...document.querySelectorAll(".network-name")].find(node => node.textContent === name)
+        const transform = getComputedStyle(row.closest(".network-slot")).transform
+        return transform !== "none" && new DOMMatrix(transform).m42 * (down ? -1 : 1) > 1
+      }, { name: neighbor, down }, { timeout: 3000 })
+      assert.deepEqual(await names.allTextContents(), prior)
+      assert.equal(await scroller.evaluate(box => box.scrollHeight), extent, "a lifted header cannot extend the list")
+      await page.waitForFunction(edge => {
+        const grip = document.querySelector(".network-slot[data-lifted] .network-head").getBoundingClientRect()
+        return Math.abs(grip.y + grip.height / 2 - edge) < 2
+      }, edge, { timeout: 3000 })
+      const preview = await names.evaluateAll((headers, pair) => {
+        const moved = headers.filter(header => pair.includes(header.textContent))
+          .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+        return headers.map(header => pair.includes(header.textContent) ? moved.shift().textContent : header.textContent)
+      }, [moving, neighbor])
+      assert.notDeepEqual(preview, prior)
+      if (cancel) await page.keyboard.press("Escape")
+      const saved = cancel ? null : page.waitForResponse(r => r.url().endsWith("/api/networks/order"))
+      await page.mouse.up()
+      if (saved) assert.ok((await saved).ok())
+      await page.locator(".network-slot[data-lifted]").waitFor({ state: "detached" })
+      assert.deepEqual(await names.allTextContents(), cancel ? prior : preview)
+      assert.equal(await active.textContent(), before)
+      assert.equal(await fold.getAttribute("aria-expanded"), "false")
+      return preview
+    }
+    const cancelled = await drag("North", "South", true, true)
+    await fold.click()
+    assert.equal(await fold.getAttribute("aria-expanded"), "true")
+    await fold.click()
+    const followed = await drag("North", "South", true, false)
+    assert.deepEqual(followed, cancelled)
+    const muted = await drag("East", "West", false, false)
+    await fold.click()
+    assert.equal(await fold.getAttribute("aria-expanded"), "true")
+    return [followed, muted]
+  } finally {
+    await browser.close()
+  }
+}
 
 function orderStream() {
+  const expectedOrders = [[2, 1], [1, 2], [2, 1], [1, 2], [2, 1], [1, 2]]
   const steps = expectedOrders.map((ids, i) => ({
     ...orderedRooms,
     networks: ids.map(id => ({ ...orderedRooms.networks.find(n => n.id === id), muted: i >= 4, revision: i + 2 })),
   }))
   steps.splice(4, 0, { ...orderedRooms, networks: orderedRooms.networks.map(n => ({ ...n, muted: true, revision: 5 })) })
-  return controlledStream([orderedRooms, ...steps])
+  return orderRequests([orderedRooms, ...steps], expectedOrders)
 }
 
 async function orderHeaders(url) {
@@ -1860,6 +2206,7 @@ async function orderHeaders(url) {
     const active = page.locator('.sidebar .room[aria-current="page"]')
     const before = await active.textContent()
     const results = []
+    const announcements = async () => (await page.locator('.sidebar p[aria-live="polite"]').allTextContents()).filter(Boolean)
     const move = async (action, control, direction) => {
       const target = row("North").locator(control)
       const saved = page.waitForResponse(r => r.url().endsWith("/api/networks/order"), { timeout: 4000 })
@@ -1881,7 +2228,13 @@ async function orderHeaders(url) {
       assert.deepEqual(order, direction === "Down" ? ["South", "North"] : ["North", "South"])
       assert.equal(await active.textContent(), before)
       assert.equal(await row("North").locator(".network-fold").getAttribute("aria-expanded"), "true")
-      if (action === "keys") await target.and(page.locator(":focus")).waitFor({ timeout: 4000 })
+      if (action === "keys") {
+        await target.and(page.locator(":focus")).waitFor({ timeout: 4000 })
+        const status = "North is now " + (order.indexOf("North") + 1) + " of " + order.length + "."
+        assert.deepEqual(await announcements(), [status])
+      } else {
+        assert.deepEqual(await announcements(), [], "clear the keyboard announcement after a pointer move")
+      }
       await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)))
       results.push(order)
     }
@@ -1900,8 +2253,16 @@ async function orderHeaders(url) {
     await gesture(layout.dragSlackPx, 0, 0)
     assert.equal(await fold.getAttribute("aria-expanded"), "false", "click at threshold")
     await fold.click()
+    const now = Date.now()
+    await page.clock.install({ time: new Date(now) })
+    await page.clock.pauseAt(new Date(now + 2000))
     await gesture(3, 3, 1)
     assert.equal(await fold.getAttribute("aria-expanded"), "true", "diagonal drag release")
+    await page.mouse.down()
+    await page.mouse.up()
+    assert.equal(await fold.getAttribute("aria-expanded"), "false", "a fresh press immediately after a drag")
+    await page.clock.resume()
+    await fold.click()
     await row("North").locator(".network-menu").press("Alt+ArrowDown")
     await page.getByRole("menu").waitFor({timeout:2000})
     assert.deepEqual(await names.allTextContents(), ["North", "South"], "options open without reordering")
@@ -1933,11 +2294,42 @@ async function orderHeaders(url) {
     await page.locator(".muted-head[aria-expanded=true]").waitFor({ timeout: 2000 })
     await row("South").locator(".network-fold").waitFor({ timeout: 2000 })
     await move("drag", ".network-fold", "Up")
-    assert.deepEqual(orders.splice(0), expectedOrders)
     return results
   } finally {
     await browser.close()
   }
+}
+
+function networkStream() {
+  const initial = { ...bothNetworks, preferences: { revision: 1, gatherMuted: false } }
+  const stream = controlledStream([initial, north])
+  const south = initial.networks[1]
+  const read = id => ["/api/buffers/" + id + "/read", { upTo: head }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]
+  const muted = (value, revision) => ({
+    network: { ...south, muted: value, revision },
+    buffers: initial.buffers.filter(b => b.network === south.id).map(b => ({ ...b, muted: value || !!b.muted, readUpTo: b.newest, unread: 0 })),
+  })
+  const acknowledgeRead = acknowledgeWrites(stream)
+  return menuRequests((path, res) => {
+    if (path !== "/api/buffers/7/messages") return stream(path, res)
+    assert.equal(res.req.method, "GET")
+    res.end(JSON.stringify({ head, messages: [{ ...messages.at(-1), buffer: 7, text: "Welcome to South" }], hasOlder: false, hasNewer: false }))
+    return true
+  }, [
+    read(5), read(6),
+    ["/api/networks/2/connected", { connected: false }, { ...south, phase: "stopped", revision: 2 }],
+    ["/api/networks/2/connected", { connected: true }, { ...south, revision: 3 }],
+    ["/api/networks/2/muted", { muted: true }, muted(true, 4)],
+    ["/api/networks/2/muted", { muted: false }, muted(false, 5)],
+  ], reply => {
+    if ("readUpTo" in reply) {
+      stream.emit("read", reply)
+      acknowledgeRead()
+    } else {
+      stream.emit("network", reply.network ?? reply)
+      for (const buffer of reply.buffers ?? []) stream.emit("buffer", buffer)
+    }
+  })
 }
 
 async function readNetwork(url) {
@@ -1999,7 +2391,9 @@ async function readNetwork(url) {
       probe.remove()
       return style
     })
+    const reads = Promise.all([5, 6].map(id => page.waitForResponse(r => r.url().endsWith("/api/buffers/" + id + "/read"))))
     await choose("Mark all as read")
+    assert.ok((await reads).every(response => response.ok()))
     const after = await menu("South")
     assert.deepEqual(after, before.filter((text) => text !== "Mark all as read"))
     await choose("Collapse channels")
@@ -2010,11 +2404,31 @@ async function readNetwork(url) {
     assert.ok((await menu("North")).includes("Mark all as read"))
     await page.keyboard.press("Escape")
     await entries.first().waitFor({ state: "detached" })
+    const changes = []
+    assert.deepEqual(await menu("South"), after)
+    for (const [label, next, endpoint] of [
+      ["Disconnect", "Connect", "connected"], ["Connect", "Disconnect", "connected"],
+      ["Mute South", "Unmute South", "muted"], ["Unmute South", "Mute South", "muted"],
+    ]) {
+      const updated = page.waitForResponse(r => r.url().endsWith("/api/networks/2/" + endpoint))
+      await choose(label)
+      assert.ok((await updated).ok())
+      const muted = label === "Mute South"
+      await room.and(page.locator(muted ? "[data-muted]" : ":not([data-muted])")).waitFor({ timeout: 3000 })
+      assert.equal(await page.locator(".sidebar .room[data-muted]", { hasText: "elm" }).count(), 1)
+      const actions = await menu("South")
+      assert.deepEqual(actions, after.map(item => item === label ? next : item))
+      assert.equal(await page.locator(".stage-title h1").textContent(), "maple")
+      changes.push({ actions, muted })
+    }
+    await choose("Open server messages")
+    await page.locator(".row .text", { hasText: "Welcome to South" }).waitFor()
+    assert.equal(await page.locator(".stage-title h1").textContent(), "South")
     await menu("South")
     await advance(url)
     await row("South").waitFor({ state: "detached" })
     await entries.first().waitFor({ state: "detached" })
-    return { before, after, folded, style, focused, roomActions }
+    return { before, after, folded, style, focused, roomActions, changes }
   } finally {
     await browser.close()
   }
@@ -2113,7 +2527,6 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
-    case "/api/networks/order":
     case "/api/preferences":
     case "/api/buffers/3/previews":
     case "/api/buffers/4/previews": return saveSetting(req, res, path)
@@ -2164,6 +2577,27 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
       await context.addInitScript((theme) => localStorage.setItem("snug.theme", JSON.stringify({ theme, mode: "dark", variations: {} })), theme)
     },
   })
+}
+
+function deviceStream(unreadChannel) {
+  const stream = controlledStream([unreadChannel])
+  const changes = [Promise.withResolvers(), Promise.withResolvers()]
+  let submitted = 0
+  let answered = 0
+  return (path, res) => {
+    if (path === "/api/auth/password") {
+      const index = submitted++
+      void changes[index].promise.then(() => {
+        res.writeHead(index ? 200 : 409, { "Content-Type": "application/json" })
+        res.end(JSON.stringify(index ? { username: "fox" } : { error: "The password change was refused" }))
+      })
+    } else if (path === "/advance") {
+      changes[answered++].resolve()
+      res.writeHead(204)
+      res.end()
+    } else return stream(path, res)
+    return true
+  }
 }
 
 async function devicePermission(url) {
@@ -2606,12 +3040,13 @@ async function advance(url) {
   assert.equal((await fetch(url + "/advance", { method: "POST" })).status, 204)
 }
 
-async function captureStage(page) {
+async function captureStage(page, checkPosition) {
   const views = []
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     await page.locator(width === 1280 ? ".app[data-wide]" : ".panes").waitFor()
     await page.evaluate(() => document.fonts.ready)
+    await checkPosition?.()
     views.push(await page.locator(".stage").evaluate((root) => {
       const boxes = {}
       const labels = {}
@@ -2769,17 +3204,29 @@ async function dropped(url) {
   try {
     const field = page.locator(".composer textarea")
     await field.fill("still writing")
+    const row = page.locator('.row[data-row="m36"]')
+    const offset = () => row.evaluate((node) => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+    await row.evaluate((node) => {
+      const box = node.closest(".scroller")
+      box.scrollTop += node.getBoundingClientRect().top - box.getBoundingClientRect().top + 2
+    })
+    const reading = await offset()
+    assert.ok(Math.abs(reading + 2) <= 1)
     const banner = page.locator(".banner[role=status]")
     assert.equal(await banner.count(), 0)
     await advance(url)
     await banner.waitFor()
-    const offline = await captureStage(page)
+    assert.ok(Math.abs(await offset() - reading) <= 1, "The connection warning keeps the first visible message in place")
+    const offline = await captureStage(page, async () => {
+      assert.ok(Math.abs(await offset() - reading) <= 1, "Resizing the offline chat keeps its position")
+    })
     assert(await page.locator(".row .body").count())
     assert.equal(await field.inputValue(), "still writing")
     await advance(url)
     await banner.waitFor({ state: "detached" })
     assert.equal(await field.inputValue(), "still writing")
-    return { offline }
+    assert.ok(Math.abs(await offset() - reading) <= 1, "Reconnecting keeps the first visible message in place")
+    return { offline, reading }
   } finally {
     await browser.close()
   }
@@ -2919,6 +3366,7 @@ async function run(test, read, steps, lines = messages, history) {
   stageStream = startStream()
   settingsReads = 0
   const layout = await read("http://127.0.0.1:" + port)
+  stageStream?.verify?.()
   stageStream = startStream()
   settingsReads = 0
   failure = history?.()
@@ -2926,6 +3374,7 @@ async function run(test, read, steps, lines = messages, history) {
   await checkNative("blabbrr-desktop", "tests::" + test, {
     BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
   })
+  stageStream?.verify?.()
 }
 
 server.listen(0, "127.0.0.1")
@@ -2935,6 +3384,28 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("order_headers", orderHeaders, orderStream)
+  await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
+  await run("sidebar_read_network", readNetwork, networkStream)
+  const marked = messages.slice()
+  marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
+  marked[78] = { ...marked[78], highlight: true }
+  for (const id of [83, 84]) {
+    marked[id - 1] = { ...marked[id - 1], reply: { to: id - 4, nick: "maple", snippet: "Line " + (id - 4), certainty: "explicit" } }
+  }
+  delayed = (_, res) => {
+    res.writeHead(400)
+    res.end('{"error":"Not sent"}')
+  }
+  await run("message_highlights", messageHighlights, [north], marked.slice(-8))
+  delayed = undefined
+  await run("connection_warning", dropped, [snapshot, null, snapshot])
+  await run("moving_panels", movingPanels, [channel], wrapped)
+  const dm = { ...north.buffers[0], name: "CopperComet" }
+  await run("sidebar::direct_names", directNames, [{ ...north, buffers: [dm] }, { ...dm, name: "Spruce" }],
+    messages.map(line => line.id === head ? { ...line, text: "hey [coppercomet], hello Spruce" } : line))
+  await run("sidebar::unread_badges", unreadBadges, badgeStream)
+  await run("transfers::composer_transfers", composerTransfers, [{ ...north, buffers: [north.buffers[0], directRoom] }])
   await run("mention_focus", mentionFocus, [channel])
   await run("chat_controls", chatControls, [channel])
   await run("chat_shadows", chatShadows, [{ ...channel, buffers: [{ ...snapshot.buffers[0], kind: "channel", name: "#test" }] }])
@@ -2985,7 +3456,8 @@ try {
   may = ["ban"]
   await run("recover_drafts", recoverDrafts, expiringSession)
   await run("recover_pending", recoverPending, interruptedSession)
-  await run("device_permission", devicePermission, [channel])
+  const unreadChannel = { ...channel, buffers: [{ ...channel.buffers[0], readUpTo: 2, unread: head - 2 }, channel.buffers[1]] }
+  await run("device_permission", devicePermission, () => deviceStream(unreadChannel))
   await run("choice_keys", choiceKeys, [channel])
   may = []
   roster = undefined
@@ -2997,15 +3469,10 @@ try {
   await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
-  await run("moving_panels", movingPanels, [channel], wrapped)
-  await run("order_headers", orderHeaders, orderStream)
-  assert.deepEqual(orders.splice(0), expectedOrders)
-  await run("sidebar_read_network", readNetwork, [bothNetworks, north])
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)
   relay = undefined
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
-  await run("connection_warning", dropped, [snapshot, null, snapshot])
   await run("confirmed_send", confirmedSend, lostAcknowledgement)
   await run("preview_exceptions", previewChoices, [choices])
   checkResets()
@@ -3018,24 +3485,13 @@ try {
     [29, 30, 31, 32, 49, 50, 51].includes(line.id) ? { ...line, kind: "join", text: "" } :
       line.id === 23 ? { ...line, text: "A long message that wraps. ".repeat(200) } : line)
   await run("unread_landings", unreadLandings, unreadHistory, unreadLines)
-  const marked = messages.slice()
-  marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
-  marked[78] = { ...marked[78], highlight: true }
-  for (const id of [83, 84]) {
-    marked[id - 1] = { ...marked[id - 1], reply: { to: id - 4, nick: "maple", snippet: "Line " + (id - 4), certainty: "explicit" } }
-  }
-  delayed = (_, res) => {
-    res.writeHead(400)
-    res.end('{"error":"Not sent"}')
-  }
-  await run("message_highlights", messageHighlights, [north], marked.slice(-8))
-  delayed = undefined
   const replies = messages.slice()
   for (const [id, to] of [[84, 80], [83, 43]]) {
     replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }
   }
   await run("return_to_start", returnToStart, [north])
   await run("follow_replies", followReplies, [north, ...arrivals], replies)
+  await run("transfers::history_selection", historySelection, undefined, messages, replyHistory)
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {

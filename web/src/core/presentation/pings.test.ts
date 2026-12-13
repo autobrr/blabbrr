@@ -50,6 +50,31 @@ describe("the mention editor", () => {
     expect(save.mock.calls).toEqual([[["rain", "snow"]], [["rain", "sun", "wind"]]])
   })
 
+  it("reports only the latest refused save when a notification closes the editor", async () => {
+    const first = Promise.withResolvers<never>()
+    const last = Promise.withResolvers<never>()
+    const save = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise)
+    const earlier = vi.fn()
+    const current = vi.fn()
+    const formFailure = vi.fn().mockReturnValueOnce(earlier).mockReturnValueOnce(current)
+    const editor = createPingEditor({ read: () => saved([]), save, preview, formFailure })
+    editor.dispatch({ kind: "refresh" })
+    editor.dispatch({ kind: "enter" })
+    await Promise.resolve()
+    editor.dispatch({ kind: "type", text: "snow," })
+    editor.dispatch({ kind: "type", text: "rain," })
+    editor.dispatch({ kind: "leave" })
+    first.reject(new Error("superseded"))
+    await Promise.resolve()
+    expect(earlier).not.toHaveBeenCalled()
+    expect(current).not.toHaveBeenCalled()
+    const refusal = new Error("not saved")
+    last.reject(refusal)
+    await Promise.resolve()
+    expect(current).toHaveBeenCalledExactlyOnceWith(refusal)
+    expect(earlier).not.toHaveBeenCalled()
+  })
+
   it("restores the server list and explains a refused save", async () => {
     const editor = createPingEditor({
       read: () => saved(["snow"]), save: () => Promise.reject(new Error("offline")), preview,

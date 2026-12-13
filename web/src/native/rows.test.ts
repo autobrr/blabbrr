@@ -79,6 +79,21 @@ it("refreshes only the messages that gain or lose a nick match", () => {
   expect(refresh("fox")).toEqual(["keep", "plain", "keep"])
 })
 
+it("tracks the current DM recipient across renames without colouring unrelated names", () => {
+  const project = createTranscript()
+  const text = "hey [coppercomet], hello Spruce"
+  const message: Message = { id: 1, buffer: 3, ts: 0, nick: "fox", kind: "message", text, self: true, highlight: false }
+  const timeline = { ...createTimeline(null, null), chunks: [{ key: "m1", messages: [message, { ...message, id: 2, text: "unrelated" }] }] }
+  const show = (name: string) => project(timeline, "each", undefined, "fox", { kind: "query", name })
+  const initial = apply(show("CopperComet"))
+  const spans = ({ rows }: Insert) => rows[0]?.pieces?.map(piece => [piece.text, piece.nick?.name])
+  expect(spans(initial)).toEqual([["hey [", undefined], ["coppercomet", "CopperComet"], ["], hello Spruce", undefined]])
+  expect(show("CopperComet")).toBeUndefined()
+  const renamed = show("Spruce")
+  expect(renamed?.at(-1)).toEqual({ keep: { start: 1, count: 1 } })
+  expect(spans(apply(renamed, initial))).toEqual([["hey [coppercomet], hello ", undefined], ["Spruce", "Spruce"]])
+})
+
 it("removes a reply preview when paging brings its target next to it", () => {
   const project = createTranscript()
   const target: Message = { id: 1, buffer: 1, ts: 0, nick: "maple", kind: "message", text: "hello", self: false, highlight: false }

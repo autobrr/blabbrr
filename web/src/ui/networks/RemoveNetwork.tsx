@@ -27,7 +27,7 @@ function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => vo
   const run = async (action: "remove" | "disconnect") => {
     setStep({ kind: "working", action })
     try {
-      await (action === "remove" ? session.removeNetwork(network.id) : session.setConnected(network.id, false))
+      await session.submitForm(action === "remove" ? session.removeNetwork(network.id) : session.setConnected(network.id, false))
       onDone()
     } catch (error) {
       setStep({ kind: "failed", reason: error instanceof Error ? error.message : "That did not work. Try again." })

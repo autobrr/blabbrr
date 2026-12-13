@@ -34,21 +34,25 @@ pub fn dot(rem: f32) -> El {
         .fill(blue())
         .pin(None, Some(rem * 0.45), Some(rem * 0.45), None)
 }
-pub fn badge(value: &blabbrr_core::Badge, rem: f32) -> El {
+pub fn sidebar_badge(value: &blabbrr_core::Badge, rem: f32) -> El {
+    let side = sidebar_colors();
+    badge(value, rem, side.primary, side.border)
+}
+pub fn badge(value: &blabbrr_core::Badge, rem: f32, accent: Color, border: Color) -> El {
+    let fill = if value.mention { accent } else { border };
     row()
         .min_w(1.35 * rem)
         .h(1.35 * rem)
         .px(0.4 * rem)
         .center()
-        .radius(0.7 * rem)
+        .radius(radius_xl(rem))
         .label(value.title.clone())
-        .fill(if value.mention { blue() } else { edge() })
-        .child(label(
-            &value.label,
-            0.75 * rem,
-            650.,
-            if value.mention { bg() } else { foreground() },
-        ))
+        .fill(fill)
+        .child(
+            text(value.label.clone())
+                .font(TextStyle::new(0.75 * rem, 650.).lh(1.35 * rem))
+                .color(contrast_text(fill)),
+        )
 }
 fn icon_button(rem: f32, key: &str, title: &str, glyph: &'static Icon) -> El {
     let size = layout::ICONBUTTON * rem;
@@ -238,7 +242,7 @@ pub fn sidebar(s: &Window) -> El {
     let count = s.chat.sidebar.mentions;
     let mut mentions = tool(rem, "mentions", "Mentions", &AT, None).on_press(Window::mentions);
     if count > 0 {
-        mentions = mentions.child(badge(
+        mentions = mentions.child(sidebar_badge(
             &blabbrr_core::Badge {
                 label: count.to_string(),
                 title: format!("{count} mentions"),

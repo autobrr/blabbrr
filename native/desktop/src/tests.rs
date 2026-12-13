@@ -1,6 +1,8 @@
 use super::*;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
+mod sidebar;
+mod transfers;
 
 fn focused_window(size: (f32, f32)) -> Runtime<Window> {
     let mut rt = app().headless_runtime(size, Env::new(true, 1.));
@@ -721,6 +723,16 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
     rt.frame(0.016);
     rt.state.settings = before;
     rt.state.version += 1;
+}
+
+fn menu_labels(rt: &Runtime<Window>, prefix: &str) -> Value {
+    let labels: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(prefix)))
+        .map(|e| e.label)
+        .collect();
+    json!(labels)
 }
 
 fn room_menu(rt: &mut Runtime<Window>, id: u64) -> Value {
@@ -3187,6 +3199,12 @@ fn inspect_suggestions(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
 }
 
+fn check_contrast(ink: Color, fill: Color, name: &str) {
+    let (a, b) = (ink.luminance(), fill.luminance());
+    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    assert!(ratio >= 4.5, "Low contrast in {name}, {ratio:.2} to 1");
+}
+
 fn compare_ink(native: Color, web: &Value, name: &str) {
     let lab: [f32; 4] = serde_json::from_value(web.clone()).unwrap();
     let expected = Color::from_oklab(lab).to_oklab();
@@ -5155,6 +5173,12 @@ fn message_highlights() {
     rt.state.version += 1;
     rt.frame(0.016);
     rt.settle_all();
+    rt.state.chat.advance_clock(0);
+    let advance = |rt: &mut Runtime<Window>, ms: u64| {
+        rt.state.chat.advance_clock(ms);
+        rt.update(|s, tx| s.receive(Event::Input(json!({"op":"tick"})), tx));
+        rt.frame(ms as f64 / 1000.);
+    };
     for case in measured_cases(&web["results"], &[79, 80], |v| v["id"].as_u64().unwrap()) {
         let id = case["id"].as_u64().unwrap();
         let key = format!("line-{id}");
@@ -5211,16 +5235,16 @@ fn message_highlights() {
         rt.frame(0.016);
         check(&rt, &case["hover"], "hover");
         rt.click(&reply);
-        let start = rt.clock();
-        rt.frame(0.016);
+        rt.frame(0.);
+        let mut elapsed = 0;
         check(&rt, &case["start"], "start");
         for frame in measured_cases(&case["frames"], &[100, 450, 900, 1500], |v| {
             v["time"].as_u64().unwrap()
         }) {
-            let time = frame["time"].as_f64().unwrap();
-            let due = start + time / 1000.;
-            rt.frame(due - rt.clock());
-            if time >= 450. {
+            let time = frame["time"].as_u64().unwrap();
+            advance(&mut rt, time - elapsed);
+            elapsed = time;
+            if time >= 450 {
                 assert_eq!(
                     rt.next_wake(),
                     Some(Duration::ZERO),
@@ -5235,12 +5259,13 @@ fn message_highlights() {
         rt.update(|_, tx| tx.focus(&reply, true));
         rt.frame(0.016);
         rt.key(Key::Enter.into());
-        rt.frame(0.016);
+        rt.frame(0.);
         check(&rt, &case["start"], "repeated");
-        rt.frame(1.5);
+        advance(&mut rt, 1500);
         check(&rt, &case["over"], "stationary hover");
         rt.pointer_move(0., 0.);
-        wait_for(&mut rt, |s| s.chat.flash.is_none());
+        advance(&mut rt, layout::FLASHMS as u64 - 1500);
+        assert_eq!(rt.state.chat.flash, None, "Repeated jump never expired");
         rt.frame(0.016);
         check(&rt, &case["idle"], "expired");
     }
@@ -5575,6 +5600,7 @@ fn order_headers() {
         rt.frame(0.016);
         let from = format!("{control}-1");
         if let Some(key) = key {
+            let position = if key == Key::Down { 2 } else { 1 };
             rt.update(|_, tx| tx.focus(from.clone(), true));
             rt.frame(0.016);
             rt.key(KeyEvent {
@@ -5586,11 +5612,15 @@ fn order_headers() {
             });
             rt.frame(0.016);
             assert_focused(&rt, &from);
+            let announcement = format!("Moved North to position {position} of 2");
             assert!(
-                sort(&rt.state)
-                    .announcement()
-                    .is_some_and(|line| line.contains("North")),
-                "announce the move"
+                rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+                    node.live() == Some(rune::accesskit::Live::Polite)
+                        && node
+                            .label()
+                            .is_some_and(|text| text.trim_end_matches('\u{200b}') == announcement)
+                }),
+                "expected a polite announcement: {announcement}"
             );
         } else {
             let (x, y) = rt.find(&from).unwrap();
@@ -5694,15 +5724,6 @@ fn sidebar_read_network() {
     wait_until(&mut rt, |rt| rt.find("network-2").is_some());
     rt.state.settings["theme"] = json!("darcula");
     rt.state.version += 1;
-    let actions = |rt: &Runtime<Window>, prefix: &str| {
-        let labels: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(prefix)))
-            .map(|e| e.label)
-            .collect();
-        json!(labels)
-    };
     let open = |rt: &mut Runtime<Window>| {
         rt.settle_all();
         rt.frame(0.016);
@@ -5711,7 +5732,7 @@ fn sidebar_read_network() {
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(0.016);
-        actions(rt, "network-action-")
+        menu_labels(rt, "network-action-")
     };
     rt.pointer_move(900., 650.);
     for key in ["room-5", "network-2", "fold-2"] {
@@ -5736,9 +5757,9 @@ fn sidebar_read_network() {
         }
         keyboard_menu(&mut rt);
         if key == "room-5" {
-            assert_eq!(actions(&rt, "room-action-"), web["roomActions"]);
+            assert_eq!(menu_labels(&rt, "room-action-"), web["roomActions"]);
         } else {
-            assert_eq!(actions(&rt, "network-action-"), web["before"]);
+            assert_eq!(menu_labels(&rt, "network-action-"), web["before"]);
         }
         rt.key(Key::Escape.into());
         rt.frame(0.016);
@@ -5747,6 +5768,7 @@ fn sidebar_read_network() {
     assert_eq!(open(&mut rt), web["before"]);
     compare_network_menu_style(&mut rt, &web["style"]);
     click(&mut rt, "network-action-Read");
+    wait_for(&mut rt, |s| s.chat.networks[0].revision == 3);
     assert_eq!(rt.state.chat.active, Some(3));
     assert_eq!(rt.state.chat.sidebar.section(1).unwrap().unread, vec![4]);
     assert!(rt.state.chat.sidebar.section(2).unwrap().unread.is_empty());
@@ -5757,6 +5779,45 @@ fn sidebar_read_network() {
     click(&mut rt, "network-action-Expand");
     assert_eq!(open(&mut rt), web["after"]);
     assert!(rt.find("room-5").is_some());
+    let changes = ["Disconnect", "Connect", "Mute", "Unmute"];
+    assert_eq!(items(&web["changes"]).len(), changes.len());
+    for (i, action) in changes.iter().enumerate() {
+        click(&mut rt, &format!("network-action-{action}"));
+        wait_for(&mut rt, |s| {
+            s.chat.networks.iter().any(|n| {
+                n.id == 2
+                    && n.revision == i as u64 + 2
+                    && n.controls.stopped == (i == 0)
+                    && n.muted == (i == 2)
+            }) && s
+                .chat
+                .channels
+                .iter()
+                .any(|c| c.id == 5 && c.muted == (i == 2))
+        });
+        assert_eq!(rt.state.chat.active, Some(3));
+        let muted = |id| {
+            rt.state
+                .chat
+                .channels
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .muted
+        };
+        assert_eq!(muted(5), web["changes"][i]["muted"]);
+        assert!(
+            muted(6),
+            "elm should stay individually muted after {action}"
+        );
+        assert_eq!(open(&mut rt), web["changes"][i]["actions"]);
+    }
+    click(&mut rt, "network-action-Server");
+    wait_for(&mut rt, |s| {
+        s.chat.active == Some(7) && s.chat.lines.iter().any(|m| m.text == "Welcome to South")
+    });
+    assert_eq!(rt.state.chat.channel().unwrap().name, "South");
+    open(&mut rt);
     advance_fixture();
     wait_for(&mut rt, |s| s.chat.sidebar.section(2).is_none());
     assert!(
@@ -5982,6 +6043,16 @@ fn history_retries() {
     compare(&mut rt, "ready");
 }
 
+#[track_caller]
+fn check_warning_anchor(rt: &Runtime<Window>, web: &Value) {
+    let reading = web["reading"].as_f64().unwrap() as f32;
+    let y = line_offset(rt, 36);
+    assert!(
+        (y - reading).abs() <= 1.,
+        "Line 36 at {y}, expected {reading}"
+    );
+}
+
 fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
     let views = items(&web[name]);
     assert_eq!(views.len(), 2);
@@ -6038,6 +6109,9 @@ fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
         if matches!(name, "waiting" | "offline") {
             assert_eq!(find("connection-status").role, "status");
             assert_eq!(find("banner-text").text, find("connection-status").label);
+        }
+        if name == "offline" {
+            check_warning_anchor(rt, web);
         }
     }
 }
@@ -6100,9 +6174,14 @@ fn connection_warning() {
     assert!(rt.set_network_status(rune::NetworkStatus::UNKNOWN));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
+    rt.update(|_, tx| tx.scroll_key_to("msg-36", -2.));
+    rt.frame(0.016);
+    check_warning_anchor(&rt, &web);
     assert!(rt.find("connection-status").is_none());
     advance_fixture();
     wait_until(&mut rt, |rt| rt.find("connection-status").is_some());
+    rt.frame(0.016);
+    check_warning_anchor(&rt, &web);
     compare_stage(&mut rt, &web, "offline");
     assert!(rt.find("timeline").is_some() && rt.find("compose-area").is_some());
     assert_eq!(rt.state.chat.lines.len(), 84);
@@ -6111,6 +6190,8 @@ fn connection_warning() {
     wait_until(&mut rt, |rt| {
         rt.state.chat.link == Link::Live && rt.find("connection-status").is_none()
     });
+    rt.frame(0.016);
+    check_warning_anchor(&rt, &web);
     assert_eq!(rt.state.draft.text, "still writing");
     rt.set_live_visible(false);
     rt.set_live_visible(true);
@@ -7460,11 +7541,27 @@ fn chat_shadows() {
         compare_shadows(&rt, "message-actions-75", &sample["actions"]);
         compare_shadows(&rt, "suggestions", &sample["popup"]);
         compare_shadows(&rt, "jump-unread", &sample["pill"]);
-        let pill = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("jump-unread"))
+        let els = rt.elements();
+        let find = |key| {
+            els.iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let send = find("send");
+        assert!(!send.disabled);
+        let icon = els
+            .iter()
+            .find(|e| !e.exiting && e.path.starts_with(&send.path) && e.text_color.is_some())
             .unwrap();
+        let ink = icon.text_color.unwrap();
+        compare_ink(send.fill, &sample["send"]["fill"], "Send");
+        compare_ink(ink, &sample["send"]["ink"], "Send icon");
+        check_contrast(
+            ink,
+            send.fill,
+            &format!("Send {} {}", sample["id"], sample["mode"]),
+        );
+        let pill = find("jump-unread");
         let radius = sample["radius"].as_f64().unwrap() as f32;
         assert!(
             (pill.radius - radius).abs() < 0.01,
@@ -7719,6 +7816,34 @@ fn copy_feedback() {
     assert_eq!(labels, web, "clipboard confirmation order");
 }
 
+fn text_point(rt: &Runtime<Window>, key: &str, offset: usize) -> (f32, f32) {
+    let elements = rt.elements();
+    let [left, top, width, height] = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap()
+        .rect;
+    let y = top + height / 2.;
+    let x = (1..width as usize)
+        .map(|delta| left + delta as f32)
+        .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
+        .unwrap();
+    (x, y)
+}
+
+fn copy_selected(rt: &mut Runtime<Window>) -> String {
+    rt.key(KeyEvent {
+        key: Key::Command('c'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    let write = rt.take_copy_request().unwrap();
+    write.content().text().to_owned()
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies selected chat lines"]
 fn copy_selection() {
@@ -7778,20 +7903,7 @@ fn copy_selection() {
             ("single", "text-79", 2, "text-79", 4, false),
             ("author", "author-80", 1, "author-80", 3, false),
         ] {
-            let elements = rt.elements();
-            let point = |key: &str, offset| {
-                let [left, top, width, height] = elements
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some(key))
-                    .unwrap()
-                    .rect;
-                let y = top + height / 2.;
-                let x = (1..width as usize)
-                    .map(|delta| left + delta as f32)
-                    .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
-                    .unwrap();
-                (x, y)
-            };
+            let point = |key, offset| text_point(&rt, key, offset);
             let from = point(first, start);
             let to = point(last, end);
             let inside = point(first, start + 1);
@@ -7818,16 +7930,7 @@ fn copy_selection() {
                 let (x, y) = author;
                 assert!(selected(&rt, x, y), "Author selection paint {width}");
             }
-            rt.key(KeyEvent {
-                key: Key::Command('c'),
-                mods: rune::Mods {
-                    cmd: true,
-                    ..Default::default()
-                },
-            });
-            rt.frame(0.016);
-            let write = rt.take_copy_request().unwrap();
-            assert_eq!(write.content().text(), case[name], "{name} at {width}");
+            assert_eq!(copy_selected(&mut rt), case[name], "{name} at {width}");
         }
     }
 }
@@ -7847,7 +7950,8 @@ fn device_permission() {
         fn permission(&self, ask: bool, answer: alerts::Answer) {
             self.requests.send((ask, answer)).unwrap();
         }
-        fn post(&self, _: u64, _: bool, alert: Notification) {
+        fn post(&self, session: &str, _: bool, alert: Notification) {
+            assert_eq!(session, "saved login");
             self.posted.send(alert.message).unwrap();
         }
     }
@@ -7860,7 +7964,78 @@ fn device_permission() {
     };
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
-    wait_for(&mut rt, |s| s.chat.synced);
+    rt.state.settings["server"] = json!(rt.state.form.get("server"));
+    rt.state.settings["username"] = json!("fox");
+    rt.state.settings["remember"] = json!(true);
+    let restored = "saved login";
+    rt.state.settings["notificationSession"] = json!(restored);
+    rt.update(|s, tx| {
+        assert!(!s.chat.synced);
+        s.open_notification(restored, 3, 10, tx);
+        s.open_notification(restored, 3, 33, tx);
+    });
+    wait_for(&mut rt, |s| {
+        s.chat.synced && !s.chat.lines.is_empty() && !s.chat.loading
+    });
+    assert_eq!(rt.state.chat.flash, Some(33), "last tap before startup");
+    let visible = |rt: &Runtime<Window>, target: &str| {
+        let els = rt.elements();
+        let rect = |key| {
+            els.iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [_, y, _, h] = rect(target);
+        let [_, top, _, height] = rect("timeline");
+        assert!(
+            y >= top && y + h <= top + height,
+            "{target} at {y} in {top} + {height}"
+        );
+    };
+    visible(&rt, "line-33");
+    assert_eq!(rt.state.chat.channel().unwrap().read_up_to, 2);
+    click(&mut rt, "room-4");
+    replace_input(&mut rt, "composer", "keep this");
+    click(&mut rt, "settings");
+    rt.update(|s, tx| {
+        s.open_notification("expired login", 3, 42, tx);
+        s.open_notification(restored, 999, 42, tx);
+    });
+    assert_eq!(rt.state.screen, Screen::Settings);
+    assert_eq!(rt.state.chat.active, Some(4));
+    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
+    wait_until(&mut rt, |rt| rt.find("line-42").is_some());
+    assert_eq!(rt.state.screen, Screen::None);
+    assert_eq!(rt.state.chat.active, Some(3));
+    assert_eq!(rt.state.chat.flash, Some(42));
+    visible(&rt, "line-42");
+    assert_eq!(
+        rt.state.chat.channel().unwrap().read_up_to,
+        2,
+        "opening an alert marked newer lines read"
+    );
+    assert_eq!(rt.state.drafts[&4].0.text, "keep this");
+    for (line, result) in [
+        (43, "The password change was refused"),
+        (44, "Password changed. Every other device is signed out."),
+    ] {
+        click(&mut rt, "settings");
+        click(&mut rt, "section-Account");
+        replace_input(&mut rt, "password-input-0", "fixture current");
+        replace_input(&mut rt, "password-input-1", "fixture replacement");
+        replace_input(&mut rt, "password-input-2", "fixture replacement");
+        click(&mut rt, "save-password");
+        rt.update(|s, tx| s.open_notification(restored, 3, line, tx));
+        assert_eq!(rt.state.screen, Screen::None);
+        assert_eq!(rt.state.chat.flash, Some(line));
+        advance_fixture();
+        wait_until(&mut rt, |rt| {
+            rt.elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some(result))
+        });
+    }
     rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
     click(&mut rt, "settings");
     let initial = next(false);
@@ -8091,8 +8266,10 @@ fn device_permission() {
     );
     rt.state.sign_out();
     let stale = next(false);
+    assert!(rt.state.settings["notificationSession"].is_null());
     rt.state.sign_out();
     let current = next(false);
+    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
     stale(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
@@ -8103,6 +8280,11 @@ fn device_permission() {
     current(Permission::Denied);
     rt.frame(0.016);
     assert_eq!(rt.state.device_state(), DeviceState::Blocked);
+    wait_for(&mut rt, |s| {
+        s.chat.synced && !s.chat.lines.is_empty() && !s.chat.loading
+    });
+    assert_ne!(rt.state.settings["notificationSession"], restored);
+    assert!(rt.state.chat.flash.is_none(), "tap crossed sign-out");
 }
 
 fn visit_room(rt: &mut Runtime<Window>, id: u64) {
@@ -8295,6 +8477,8 @@ fn reply_styles() {
         for view in at_widths(&theme["views"], &[320, 1280]) {
             let width = view["width"].as_f64().unwrap() as f32;
             rt.set_viewport((width, 800.), 1.);
+            edit_click(&mut rt, "composer");
+            assert_focused(&rt, "composer");
             rt.pointer_move(0., 0.);
             for state in ["normal", "hover", "press"] {
                 if state == "press" {
@@ -8321,6 +8505,32 @@ fn reply_styles() {
                     state,
                 );
                 if state == "normal" {
+                    let [left, top, ..] = control("compose-area").rect;
+                    let [x, y, _, h] = control("composer-scroll").rect;
+                    let (stride, _, pixels) = rt
+                        .capture_subtree_pixels("compose-area")
+                        .unwrap()
+                        .to_rgba()
+                        .unwrap();
+                    let start = 4
+                        * (((y + h / 2. - top).round() as usize) * stride as usize
+                            + (x - left).round() as usize
+                            - 3);
+                    let expected: [u8; 8] = serde_json::from_value(view["focus"].clone()).unwrap();
+                    assert_eq!(&pixels[start..start + 4], &[0; 4]);
+                    let actual = &pixels[start + 4..start + 8];
+                    assert!(
+                        actual
+                            .iter()
+                            .zip(&expected[4..])
+                            .all(|(a, b)| a.abs_diff(*b) <= 3),
+                        "Composer ring at {width}, Rune {actual:?}, Chromium {expected:?}"
+                    );
+                    for (key, style) in [("composer", "editor"), ("send", "send")] {
+                        let corners: [f32; 4] =
+                            serde_json::from_value(view[style]["corners"].clone()).unwrap();
+                        assert_eq!([control(key).radius; 4], corners, "{key} at {width}");
+                    }
                     for (key, nick, snippet) in [
                         (inline, "reply-nick", "reply-snippet"),
                         ("reply-main", "reply-bar-nick", "reply-bar-snippet"),

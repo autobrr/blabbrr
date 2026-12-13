@@ -10,6 +10,7 @@ export function usePingEditor(open: boolean) {
   const editor = useMemo(() => createPingEditor({
     read: () => lookups.mentionWords(),
     save: (words) => session.saveMentionWords(words),
+    formFailure: session.formFailure,
     preview: (words) => lookups.previewMentions(words),
   }), [lookups, session])
   useEffect(() => {

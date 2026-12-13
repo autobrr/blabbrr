@@ -72,6 +72,45 @@ fn connected_with(initial: Value) -> Chat {
 }
 
 #[test]
+fn a_form_dismissed_by_a_notification_still_reports_a_rejection() {
+    let mut chat = connected();
+    chat.request(1, Call::Remove(1));
+    let request = chat.http("/networks/1");
+    let change = chat
+        .apply(json!({"op":"notification","room":3,"id":5}))
+        .unwrap();
+    assert!(change.opened_notification);
+    chat.input(
+        json!({"op":"response","id":request,"status":409,"payload":{"error":"Network changed"}}),
+    );
+    assert_eq!(chat.session_notice.as_deref(), Some("Network changed"));
+}
+
+#[test]
+fn a_notification_for_a_new_conversation_waits_for_the_room() {
+    let mut chat = connected();
+    let tap = chat
+        .apply(json!({"op":"notification","room":8,"id":7}))
+        .unwrap();
+    assert!(!tap.opened_notification);
+    assert_eq!(chat.active, Some(3));
+    let room = json!({"id":8,"network":2,"kind":"query","name":"reed","readUpTo":0,"newest":7,"unread":1,"mentions":1});
+    let change = chat.frame("buffer", room.clone());
+    assert!(change.opened_notification);
+    assert_eq!(chat.active, Some(8));
+    let history = chat.http("around=7");
+    chat.read(true, true);
+    chat.frame("reset", json!({"head":3000}));
+    let mut first = line(7);
+    first["buffer"] = json!(8);
+    chat.response(history, page(vec![first], 3000, true));
+    assert_eq!(chat.flash, Some(7));
+    chat.open(3);
+    assert!(!chat.frame("buffer", room).opened_notification);
+    assert_eq!(chat.active, Some(3));
+}
+
+#[test]
 fn history_live_events_and_send_confirmations_converge_in_any_order() {
     for order in [
         [0, 1, 2],
@@ -209,11 +248,7 @@ fn repeated_jump_restarts_the_flash_deadline() {
     let request = chat.http("/messages?");
     chat.response(request, page((1..=6).map(line).collect(), 6, false));
     let tick = |chat: &mut Chat, ms: u64| {
-        chat.model
-            .as_ref()
-            .unwrap()
-            .0
-            .with(|ctx| ctx.eval::<(), _>(format!("Date.now = () => {ms}")).unwrap());
+        chat.advance_clock(ms);
         chat.input(json!({"op":"tick"}));
     };
     let duration = layout::FLASHMS as u64;
@@ -235,9 +270,9 @@ fn repeated_jump_restarts_the_flash_deadline() {
             unread: false
         })
     ));
-    tick(&mut chat, duration + duration / 2 - 1);
+    tick(&mut chat, duration - 1);
     assert_eq!(chat.flash, Some(3), "Repeated jump expired early");
-    tick(&mut chat, duration + duration / 2);
+    tick(&mut chat, 1);
     assert_eq!(chat.flash, None, "Repeated jump never expired");
 }
 
@@ -246,10 +281,7 @@ fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
     let mut chat = connected();
     for (head, cursor) in [(72, 6), (83, 53), (99, 90)] {
         chat.frame("error", Value::Null);
-        chat.model.as_ref().unwrap().0.with(|ctx| {
-            ctx.eval::<(), _>("Date.now = ((now) => () => now + 1000)(Date.now())")
-                .unwrap()
-        });
+        chat.advance_clock(1000);
         chat.input(json!({"op":"tick"}));
         assert!(chat.effects.iter().any(
             |e| matches!(e,Effect::Stream{path,..} if path==&format!("/api/events?after={cursor}&notifications=1"))
@@ -946,11 +978,18 @@ fn unreachable_servers_do_not_offer_login_or_setup() {
 #[test]
 #[ignore = "make rune-check starts the local IRC simulator"]
 fn startup_only_reads_the_session() {
+    check_session_storage(true);
+    check_session_storage(false);
+}
+
+fn check_session_storage(writable: bool) {
+    use std::cell::Cell;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     #[derive(Default)]
     struct Keyring {
+        writable: bool,
         cookie: Mutex<Option<String>>,
         writes: Mutex<Vec<bool>>,
     }
@@ -961,6 +1000,9 @@ fn startup_only_reads_the_session() {
         }
         fn save(&self, _: &str, cookie: Option<&str>) -> bool {
             self.writes.lock().unwrap().push(cookie.is_some());
+            if !self.writable {
+                return false;
+            }
             *self.cookie.lock().unwrap() = cookie.map(str::to_owned);
             true
         }
@@ -968,8 +1010,12 @@ fn startup_only_reads_the_session() {
 
     let server = std::env::var("BLABBRR_URL").unwrap();
     assert!(server.starts_with("http://127.0.0.1:"));
-    let store = Arc::new(Keyring::default());
-    for launch in 0..3 {
+    let store = Arc::new(Keyring {
+        writable,
+        ..Default::default()
+    });
+    let restarts = if writable { 2 } else { 0 };
+    for launch in 0..=restarts {
         let (tx, rx) = mpsc::channel();
         let mut chat = Chat::connect(
             Login {
@@ -983,9 +1029,17 @@ fn startup_only_reads_the_session() {
         )
         .unwrap();
         let until = Instant::now() + Duration::from_secs(10);
-        let next = || {
-            rx.recv_timeout(until.saturating_duration_since(Instant::now()))
-                .unwrap()
+        let notices = Cell::new(0);
+        let next = || loop {
+            let event = rx
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            if let Event::Notice(reason) = event {
+                assert_eq!(reason, "Couldn’t update the system keyring.");
+                notices.set(notices.get() + 1);
+            } else {
+                break event;
+            }
         };
         while chat.auth == Auth::Checking {
             let Event::Input(input) = next() else {
@@ -1018,7 +1072,9 @@ fn startup_only_reads_the_session() {
             chat.input(input);
         }
         assert_eq!(*store.writes.lock().unwrap(), [true]);
-        if launch == 2 {
+        assert_eq!(store.cookie.lock().unwrap().is_some(), writable);
+        assert_eq!(notices.get(), usize::from(!writable));
+        if launch == restarts {
             chat.request(1, Call::Logout);
             loop {
                 match next() {
@@ -1031,6 +1087,8 @@ fn startup_only_reads_the_session() {
                 }
             }
             assert_eq!(*store.writes.lock().unwrap(), [true, false]);
+            assert_eq!(notices.get(), 2 * usize::from(!writable));
+            assert!(store.cookie.lock().unwrap().is_none());
         }
     }
 }
@@ -1128,6 +1186,88 @@ fn setup_links_display_the_browser_host() {
 }
 
 #[test]
+fn waiting_send_is_confirmed_once_after_reconnecting() {
+    #[derive(Debug)]
+    enum Interruption {
+        Disconnect,
+        Wake,
+        Network,
+    }
+    use Interruption::*;
+    for interruption in [Disconnect, Wake, Network] {
+        for echo_first in [true, false] {
+            let mut chat = connected();
+            let history = chat.http("/messages?");
+            chat.response(history, page(vec![line(6)], 6, false));
+            assert!(chat.send("Line 7"));
+            let tag = chat.pending[0].tag.clone();
+            let sent = |chat: &Chat| {
+                chat.effects
+                    .iter()
+                    .filter_map(|effect| match effect {
+                        Effect::Http {
+                            id,
+                            path,
+                            body: Some(body),
+                            ..
+                        } if path.ends_with("/messages") => Some((*id, body.clone())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = sent(&chat);
+            assert_eq!(first.len(), 1);
+            let request = &first[0].1;
+            assert_eq!(request["clientTag"], tag);
+            chat.input(json!({"op":"response","id":first[0].0,"status":0,"payload":null}));
+            assert!(matches!(chat.pending[0].delivery, Delivery::Waiting { .. }));
+            let old = chat.stream_id();
+            match interruption {
+                Disconnect => {
+                    chat.frame("error", Value::Null);
+                    chat.input(json!({"op":"visibility","visible":true}));
+                }
+                Wake => {
+                    chat.input(json!({"op":"visibility","visible":false}));
+                    chat.advance_clock(25000);
+                    chat.input(json!({"op":"visibility","visible":true}));
+                }
+                Network => chat.input(json!({"op":"network"})),
+            }
+            chat.input(json!({"op":"tick"}));
+            assert_ne!(chat.stream_id(), old, "{interruption:?}");
+            chat.frame("snapshot", snapshot(6));
+            let attempts = sent(&chat);
+            assert_eq!(attempts.len(), 2, "{interruption:?}");
+            let (retry, body) = &attempts[1];
+            assert_eq!(body, request);
+            let mut echo = line(7);
+            echo["clientTag"] = json!(tag);
+            if echo_first {
+                chat.frame("message", echo.clone());
+                assert!(chat.pending.is_empty());
+            }
+            chat.response(*retry, json!({"messages":[echo],"partial":false}));
+            chat.frame("message", echo.clone());
+            chat.frame("message", echo.clone());
+            chat.advance_clock(25000);
+            chat.input(json!({"op":"tick"}));
+            assert_eq!(
+                sent(&chat),
+                attempts,
+                "unexpected retry after {interruption:?}"
+            );
+            assert!(chat.pending.is_empty());
+            assert_eq!(
+                chat.ids(),
+                [6, 7],
+                "{interruption:?}, echo first {echo_first}"
+            );
+        }
+    }
+}
+
+#[test]
 fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     let mut chat = connected();
     let streams = |chat: &Chat| {
@@ -1136,16 +1276,10 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
             .filter(|effect| matches!(effect, Effect::Stream { .. }))
             .count()
     };
-    let elapse = |chat: &Chat| {
-        chat.model.as_ref().unwrap().0.with(|ctx| {
-            ctx.eval::<(), _>("Date.now = ((now) => () => now + 25000)(Date.now())")
-                .unwrap()
-        });
-    };
     chat.input(json!({"op":"visibility","visible":false}));
     chat.input(json!({"op":"visibility","visible":true}));
     assert_eq!(chat.link, Link::Live);
-    elapse(&chat);
+    chat.advance_clock(25000);
     chat.input(json!({"op":"visibility","visible":false}));
     assert_eq!(chat.link, Link::Live);
     chat.input(json!({"op":"visibility","visible":true}));

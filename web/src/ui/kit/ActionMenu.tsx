@@ -1,5 +1,5 @@
 import { Ellipsis, type LucideIcon } from "lucide-react"
-import { useRef, type ComponentType, type ReactElement, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react"
 
 import {
   ContextMenu,
@@ -27,9 +27,26 @@ export type Actions = ReadonlyArray<ReadonlyArray<Action>>
 
 type ItemProps = { readonly variant: "default" | "destructive"; readonly onSelect: () => void; readonly children: ReactNode }
 
-function useAfterClose() {
+const openMenus = new Set<() => void>()
+
+export function dismissActionMenus() {
+  for (const dismiss of openMenus) dismiss()
+}
+
+function useActionMenu() {
+  const [open, setOpen] = useState(false)
   const after = useRef<Action | null>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const dismiss = () => {
+      after.current = null
+      setOpen(false)
+    }
+    openMenus.add(dismiss)
+    return () => { openMenus.delete(dismiss) }
+  }, [open])
   return {
+    open, setOpen,
     run: (action: Action) => {
       if (action.opensDialog === true || action.takesFocus === true) {
         after.current = action
@@ -69,7 +86,7 @@ type ActionMenuProps = {
 }
 
 export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuProps) {
-  const after = useAfterClose()
+  const menu = useActionMenu()
   const touched = useRef(false)
   if (!hasAny(actions)) {
     return children
@@ -80,7 +97,7 @@ export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuPr
     }
   }
   return (
-    <ContextMenu>
+    <ContextMenu open={menu.open} onOpenChange={menu.setOpen}>
       <ContextMenuTrigger
         asChild
         onKeyDown={(event) => {
@@ -107,23 +124,23 @@ export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuPr
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent onCloseAutoFocus={after.closed}>{entries(actions, ContextMenuItem, ContextMenuSeparator, after.run)}</ContextMenuContent>
+      <ContextMenuContent onCloseAutoFocus={menu.closed}>{entries(actions, ContextMenuItem, ContextMenuSeparator, menu.run)}</ContextMenuContent>
     </ContextMenu>
   )
 }
 
 export function ActionMenuButton({ actions, label, className }: { readonly actions: Actions; readonly label: string; readonly className?: string }) {
-  const after = useAfterClose()
+  const menu = useActionMenu()
   if (!hasAny(actions)) {
     return null
   }
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
       <DropdownMenuTrigger className={className} aria-label={label}>
         <Ellipsis aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onCloseAutoFocus={after.closed}>
-        {entries(actions, DropdownMenuItem, DropdownMenuSeparator, after.run)}
+      <DropdownMenuContent align="end" onCloseAutoFocus={menu.closed}>
+        {entries(actions, DropdownMenuItem, DropdownMenuSeparator, menu.run)}
       </DropdownMenuContent>
     </DropdownMenu>
   )

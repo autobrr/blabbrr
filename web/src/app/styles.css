@@ -124,7 +124,6 @@
     --font-sans: "Recursive Variable", ui-sans-serif, system-ui, sans-serif;
     --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     --radius: 0.55rem;
-    --bottom-inset: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
     --shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
     --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
     --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
@@ -168,6 +167,19 @@
   body {
     height: 100%;
     overflow: clip;
+  }
+
+  body {
+    --bottom-inset: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
+  }
+
+  .timeline,
+  .sidebar-scroll,
+  .members-list {
+    --visible-height: initial;
+    --visible-top: initial;
+    --keyboard-height: initial;
+    --bottom-inset: initial;
   }
 
   #root {
@@ -348,6 +360,10 @@
     border-inline-start: 1px solid var(--border);
   }
 
+  .pane-side[aria-modal="false"] {
+    pointer-events: none;
+  }
+
   .pane-side[data-pane="start"] .sidebar {
     border-inline-end: 0;
   }
@@ -408,11 +424,12 @@
   }
 
   .badge {
+    --fill: var(--border);
     flex: none;
     min-inline-size: 1.35rem;
     padding: 0 0.4rem;
     border-radius: var(--radius-xl);
-    background: var(--border);
+    background: var(--fill);
     color: var(--foreground);
     font-size: 0.75rem;
     font-weight: 650;
@@ -423,7 +440,6 @@
 
   .badge-mention {
     --fill: var(--primary);
-    background: var(--fill);
     color: var(--primary-foreground);
   }
 
@@ -505,11 +521,16 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-block: contain;
+    margin-inline: calc(-1 * var(--side-inset));
+  }
+
+  .network-groups {
+    overflow: clip;
+    min-block-size: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 0.375rem;
-    margin-inline: calc(-1 * var(--side-inset));
     padding-inline: var(--side-inset);
   }
 
@@ -532,6 +553,7 @@
       0 0 0 1px var(--border),
       0 14px 28px -12px oklch(0 0 0 / 0.5);
     scale: 1.02;
+    transform-origin: center top;
     cursor: grabbing;
     @media (prefers-reduced-motion: no-preference) {
       transition:
@@ -1201,7 +1223,8 @@
     opacity: var(--msg-settling);
   }
 
-  .chunk {
+  .chunk,
+  .row-group {
     contain: layout style;
   }
 
@@ -2881,7 +2904,7 @@
   }
 
   @supports (color: color(from red xyz x y z)) and (opacity: sign(1)) {
-    .badge-mention,
+    .badge,
     .pill[data-mentions],
     .send,
     .room[aria-current="page"],
@@ -2892,7 +2915,7 @@
   }
 
   @supports (color: contrast-color(red)) {
-    .badge-mention,
+    .badge,
     .pill[data-mentions],
     .send,
     .room[aria-current="page"],

@@ -108,7 +108,7 @@ export function MembersList({ buffer, members, name, me, closeLabel = "Close", o
             {name}
           </p>
         )}
-        <IconAction label={closeLabel} onClick={onClose}>
+        <IconAction label={closeLabel} data-pane-toggle="" onClick={onClose}>
           <X aria-hidden />
         </IconAction>
       </header>

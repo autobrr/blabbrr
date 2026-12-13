@@ -6,7 +6,7 @@ pub(super) type Answer = Box<dyn FnOnce(Permission) + Send>;
 
 pub(super) trait Device {
     fn permission(&self, ask: bool, answer: Answer);
-    fn post(&self, session: u64, silent: bool, alert: Notification);
+    fn post(&self, session: &str, silent: bool, alert: Notification);
 }
 
 pub(super) struct System;
@@ -20,10 +20,10 @@ impl Device for System {
         }
     }
 
-    fn post(&self, session: u64, silent: bool, alert: Notification) {
+    fn post(&self, session: &str, silent: bool, alert: Notification) {
         let note = rune_notify::Notification::new(format!("room-{}", alert.buffer), alert.title)
             .body(&alert.body)
-            .info("session", session.to_string())
+            .info("session", session)
             .info("room", alert.buffer.to_string())
             .info("id", alert.message.to_string())
             .sound(!silent);
@@ -52,9 +52,36 @@ pub(super) struct Alerts {
     request: Option<u64>,
     retry: Option<Retry>,
     waiting: HashMap<u64, Waiting>,
+    launch: Option<(u64, u64)>,
 }
 
 impl Window {
+    pub(super) fn reset_notification_session(&mut self) {
+        self.alerts.launch = None;
+        self.settings["notificationSession"] = json!(uuid::Uuid::new_v4().to_string());
+    }
+
+    pub(super) fn restore_notification(&mut self) {
+        if let Some((room, id)) = self.alerts.launch.take() {
+            self.chat
+                .apply(json!({"op":"notification","room":room,"id":id}));
+        }
+    }
+
+    pub(super) fn open_notification(&mut self, session: &str, room: u64, id: u64, tx: &mut Tx) {
+        if self.settings["notificationSession"] != session || self.signing_out.is_some() {
+            return;
+        }
+        if self.chat.auth != Auth::Open {
+            self.alerts.launch = Some((room, id));
+            return;
+        }
+        self.receive(
+            Event::Input(json!({"op":"notification","room":room,"id":id})),
+            tx,
+        );
+    }
+
     pub(super) fn device_state(&self) -> DeviceState {
         if self
             .alerts
@@ -148,7 +175,11 @@ impl Window {
         {
             for Waiting { alert, expires } in waiting.into_values() {
                 if now < expires && self.needs_alert(&alert) {
-                    device.post(self.session, self.settings["silent"] == true, alert);
+                    device.post(
+                        string(&self.settings["notificationSession"]),
+                        self.settings["silent"] == true,
+                        alert,
+                    );
                 }
             }
         }

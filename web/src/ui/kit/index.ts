@@ -1,4 +1,4 @@
-export { ActionMenu, ActionMenuButton, type Action, type Actions } from "./ActionMenu"
+export { ActionMenu, ActionMenuButton, dismissActionMenus, type Action, type Actions } from "./ActionMenu"
 export { ServicesProvider, useAlerts, useAlertsState, useLookups, useSession, useSessionState } from "./context"
 export { showFailure } from "./failure"
 export { clockTime, dayLabel, fullTime, checkedDay, filterDate } from "./calendar"

@@ -1,5 +1,5 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
 import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
@@ -8,7 +8,7 @@ import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
-import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
@@ -33,6 +33,7 @@ type Panel =
   | { readonly kind: "edit"; readonly from?: SettingsSection }
   | { readonly kind: "remove"; readonly from?: SettingsSection }
   | { readonly kind: "members" }
+  | { readonly kind: "topic"; readonly buffer: BufferId }
   | { readonly kind: "channel"; readonly buffer: BufferId }
   | null
 
@@ -58,19 +59,6 @@ export function AppShell() {
   useEffect(() => {
     session.start()
     return () => session.stop()
-  }, [session])
-
-  useEffect(() => {
-    const report = () => session.attend(document.visibilityState === "visible" && document.hasFocus())
-    report()
-    document.addEventListener("visibilitychange", report)
-    window.addEventListener("focus", report)
-    window.addEventListener("blur", report)
-    return () => {
-      document.removeEventListener("visibilitychange", report)
-      window.removeEventListener("focus", report)
-      window.removeEventListener("blur", report)
-    }
   }, [session])
 
   return <AccountView key={username ?? ""} />
@@ -111,6 +99,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const roomy = useMediaQuery("(min-width: " + String(layout.roomy) + "rem)")
   const docked = useDocked()
   const peopleButton = useRef<HTMLButtonElement>(null)
+  const noHover = useMediaQuery("(hover: none)")
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
   const showPane = useRef<ShowPane>(null)
@@ -128,7 +117,12 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const mentions = useSessionState((state) => mentionCount(state.buffers))
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
-  const close = useCallback(() => setPanel((current) => (current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null)), [])
+  const close = useCallback(() => {
+    setPanel((current) => {
+      if (current !== panel) return current
+      return current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null
+    })
+  }, [panel])
   const openSettings = useCallback((section: SettingsSection | null) => setPanel({ kind: "settings", section }), [])
   const openSearch = useCallback((request: SearchRequest) => setPanel({ kind: "search", request }), [])
   const searching = panel?.kind === "search"
@@ -163,21 +157,23 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     toast(notice, { id: noticeToast, duration: layout.sessionNoticeMs, onDismiss: seen, onAutoClose: seen })
   }, [notice, session])
 
+  const showChat = useCallback(() => {
+    setPanel(null)
+    showPane.current?.("chat")
+  }, [])
   const pick = useCallback(
     (id: BufferId) => {
       session.open(id)
-      setPanel(null)
-      showPane.current?.("chat")
+      showChat()
     },
-    [session],
+    [session, showChat],
   )
   const jump = useCallback(
     (id: BufferId, message: MessageId) => {
       session.jump(id, message)
-      setPanel(null)
-      showPane.current?.("chat")
+      showChat()
     },
-    [session],
+    [session, showChat],
   )
   const bufferId = buffer?.id
   const reply = useCallback(
@@ -205,10 +201,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (bufferId !== undefined) {
         drafts.mention(bufferId, nick, touch ? "skip" : peopleDocked ? "now" : "onReturn")
       }
-      setPanel(null)
-      showPane.current?.("chat")
+      showChat()
     },
-    [bufferId, drafts, peopleDocked, touch],
+    [bufferId, drafts, peopleDocked, showChat, touch],
   )
 
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
@@ -236,9 +231,26 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const moderation = useModeration(buffer, name, members.byAccount)
+  const followNotification = useEffectEvent(() => {
+    if (document.hidden || !session.followNotification()) return
+    dismissActionMenus()
+    moderation.cancel()
+    showChat()
+  })
+  useEffect(() => {
+    const deliver = () => followNotification()
+    const unsubscribe = session.subscribe(deliver)
+    document.addEventListener("visibilitychange", deliver)
+    deliver()
+    return () => {
+      unsubscribe()
+      document.removeEventListener("visibilitychange", deliver)
+    }
+  }, [session])
   const memberProps = { buffer, members, name, me: network?.nick ?? "", onMention: mention, onAsk: moderation.onAsk }
   const people = memberButton(name, members.list?.length)
   if (panel?.kind === "members" && sides.people !== "Sheet") setPanel(null)
+  if (panel?.kind === "topic" && panel.buffer !== bufferId) setPanel(null)
   const hidePeople = () => {
     docked.toggle("people")
     requestAnimationFrame(() => {
@@ -257,7 +269,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
-          <IconAction label="Show networks and channels" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
+          <IconAction label="Show networks and channels" data-pane-toggle="" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
             <Menu aria-hidden />
             {mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
@@ -270,7 +282,16 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
                 {location.where}
                 {location.note !== "" && <span className="stage-phase"> is {location.note}</span>}
               </span>
-              {buffer !== null && <TopicLine key={buffer.id} buffer={buffer} place={name} onSettings={channelSettings ?? undefined} />}
+              {buffer !== null && (
+                <TopicLine
+                  key={buffer.id}
+                  buffer={buffer}
+                  place={name}
+                  open={panel?.kind === "topic" && panel.buffer === buffer.id}
+                  onOpenChange={(open) => setPanel(open ? { kind: "topic", buffer: buffer.id } : null)}
+                  onSettings={channelSettings ?? undefined}
+                />
+              )}
             </p>
           )}
         </div>
@@ -280,6 +301,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             label={peopleDocked ? people.hide : people.show}
             size="sm"
             className="head-people h-9"
+            data-pane-toggle=""
             aria-busy={members.state === "loading"}
             onClick={(event) => (sides.people === "Pane" ? showPane.current?.("end", event.timeStamp) : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
           >
@@ -298,7 +320,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {banner !== null && <p className="banner" role="status">{banner}</p>}
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
-          <TimelineView touch={touch} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
+          <TimelineView noHover={noHover} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
           <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
         </>
       ) : content.kind === "welcome" ? (

@@ -52,7 +52,7 @@ fi
     --sim-listen "127.0.0.1:$sim_port" --seed "$seed" &
 server=$!
 
-for ((attempt=0; attempt<300; attempt++)); do
+for ((attempt=0; attempt<1200; attempt++)); do
     if ! kill -0 "$server" 2>/dev/null; then
         echo "The demo server stopped during startup." >&2
         exit 1

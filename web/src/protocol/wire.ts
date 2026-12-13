@@ -297,7 +297,7 @@ export const preset = z.object({
 
 export const presetCatalog = z.object({ source: z.string(), presets: z.array(preset), custom: preset })
 export const pushKey = z.object({ publicKey: z.string().min(1) })
-export const openRequest = z.object({ type: z.literal("snug-open"), buffer: id.positive(), message: id.positive() })
+export const openRequest = z.object({ type: z.literal("snug-open"), buffer: id.positive(), message: id.positive(), receipt: z.string().optional() })
 
 export type MessageId = number
 export type BufferId = number

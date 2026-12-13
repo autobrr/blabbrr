@@ -100,7 +100,7 @@ export async function workerOf(context, page, origin) {
       timer = setTimeout(() => reject(new Error("The worker did not finish " + type)), 5000)
     })
     try {
-      await Promise.race([dispatch(), timeout])
+      return await Promise.race([dispatch(), timeout])
     } finally {
       clearTimeout(timer)
     }
@@ -130,8 +130,17 @@ export async function workerOf(context, page, origin) {
     }
   }
 
-  function tap() {
-    return worker.evaluate(async () => {
+  async function tap(openWindow, returnClient) {
+    const launch = openWindow && await worker.evaluateHandle(returnClient => {
+      const { promise, resolve } = Promise.withResolvers()
+      const opened = Promise.withResolvers()
+      self.clients.openWindow = async (url) => {
+        resolve(url)
+        return returnClient ? opened.promise : null
+      }
+      return { promise, opened }
+    }, returnClient)
+    const activate = () => worker.evaluate(async () => {
       const [notification] = await self.registration.getNotifications()
       if (!notification) throw new Error("No notification to tap")
       const event = new NotificationEvent("notificationclick", { notification })
@@ -141,11 +150,24 @@ export async function workerOf(context, page, origin) {
       if (!work.length) throw new Error("The worker did not handle notificationclick")
       await Promise.all(work)
     })
+    if (!launch) return activate()
+    try {
+      const bind = url => launch.evaluate(async ({ opened }, url) => {
+        const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+        const client = windows.find(window => window.url === url)
+        if (!client) throw new Error("Missing launched window at " + url)
+        opened.resolve(client)
+      }, url)
+      await Promise.all([activate(), launch.evaluate(({ promise }) => promise).then(url => openWindow(url, bind))])
+    } finally {
+      await worker.evaluate(() => { delete self.clients.openWindow })
+      await launch.dispose()
+    }
   }
 
   return {
     push: (data) => deliver("push", () => push(data)),
-    tap: () => deliver("notificationclick", tap),
+    tap: (openWindow, { returnClient = false } = {}) => deliver("notificationclick", () => tap(openWindow, returnClient)),
     shown: () =>
       page.evaluate(async () => {
         const [first] = await (await navigator.serviceWorker.ready).getNotifications()
