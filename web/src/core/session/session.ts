@@ -673,7 +673,9 @@ export function createSession(options: SessionOptions): Session {
     dispatch(buffer, { type: "resend", tag })
     api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote }).then(
       (result) => {
-        dispatch(buffer, { type: "sendSettled", tag, status: "sent" })
+        const first = result.messages[0]
+        const beforeReplay = first !== undefined && floor !== null && first.id <= floor
+        dispatch(buffer, beforeReplay ? { type: "discard", tag } : { type: "sendSettled", tag, status: "sent" })
         if (result.partial) {
           patch({ notice: "Only the first lines of that message were sent." })
         }

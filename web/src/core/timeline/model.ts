@@ -206,13 +206,14 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
 function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
   const { slot, cursor } = fetch
   const settled = { ...timeline, inflight: { ...timeline.inflight, [slot]: false } }
+  const accepted = () => timeline.pending.length === 0 ? settled : page.messages.reduce(acknowledge, settled)
   switch (slot) {
     case "window": {
       if (timeline.status !== "loading") {
         return settled
       }
       const shown: Timeline = {
-        ...settled,
+        ...accepted(),
         status: "ready",
         chunks: chunked(page.messages),
         hasOlder: page.hasOlder,
@@ -230,16 +231,16 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
         return settled
       }
       if (page.messages.length === 0) {
-        return { ...settled, hasOlder: false }
+        return { ...accepted(), hasOlder: false }
       }
-      return trimNewest({ ...settled, chunks: [...chunked(page.messages), ...timeline.chunks], hasOlder: page.hasOlder })
+      return trimNewest({ ...accepted(), chunks: [...chunked(page.messages), ...timeline.chunks], hasOlder: page.hasOlder })
     }
     case "newer": {
       if (timeline.edge.kind === "attached" || !("after" in cursor) || cursor.after !== (newestId(timeline) ?? 0)) {
         return settled
       }
       const grown: Timeline = {
-        ...settled,
+        ...accepted(),
         chunks: appended(timeline.chunks, page.messages),
         edge: { ...timeline.edge, behind: page.hasNewer },
       }
@@ -259,7 +260,7 @@ function applyFailure(timeline: Timeline, slot: Slot): Timeline {
 }
 
 function applyLive(timeline: Timeline, message: Message): Timeline {
-  const echoed = message.clientTag === undefined ? timeline : withoutPending(timeline, message.clientTag)
+  const echoed = acknowledge(timeline, message)
   const counted =
     echoed.following || message.self || !isConversational(message.kind)
       ? echoed
@@ -419,7 +420,8 @@ function mapPending(timeline: Timeline, tag: string, change: (pending: Pending) 
   return { ...timeline, pending: timeline.pending.map((pending) => (pending.tag === tag ? change(pending) : pending)) }
 }
 
-function withoutPending(timeline: Timeline, clientTag: string): Timeline {
+function acknowledge(timeline: Timeline, { clientTag }: Message): Timeline {
+  if (clientTag === undefined) return timeline
   const base = clientTag.split("#")[0]
   if (!timeline.pending.some((pending) => pending.tag === base)) {
     return timeline
