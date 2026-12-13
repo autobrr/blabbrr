@@ -11,6 +11,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/moderation"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -267,6 +268,30 @@ func TestAnEchoGoesToTheSendThatWaitsForIt(t *testing.T) {
 	sent, err := session.Say(t.Context(), "mira", "knock", ircconn.SayOptions{})
 	if err != nil || len(sent) != 1 || sent[0].MsgID == "" {
 		t.Fatalf("sent = %+v (%v), want the echo to confirm this send, not the raw line that was refused before it", sent, err)
+	}
+}
+
+func TestARefusedRawLineDoesNotHideWhatAnotherClientOfYoursSaysNext(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, sink := chatting(t, kind, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Access: map[string]string{"boss": "o"}}}}, time.Minute)
+			boss, watching := startSession(t, server, ircconn.Config{Nick: "boss", Channels: []ircconn.Channel{{Name: "#chat"}}})
+			watching.waitFor(t, "op for boss", func([]ircconn.Line, []ircconn.Status) bool {
+				return slices.ContainsFunc(boss.Members("#chat"), func(member domain.Member) bool { return member.Nick == "boss" && member.Role == domain.RoleOp })
+			})
+			if err := boss.Moderate(t.Context(), "#chat", moderation.Action{Kind: moderation.Moderated, On: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := session.Quote(t.Context(), "PRIVMSG #chat :knock"); err != nil {
+				t.Fatal(err)
+			}
+			sink.waitFor(t, "the refusal of the raw line", hasLine(func(line ircconn.Line) bool {
+				return line.Kind == domain.KindError && line.Target == "#chat"
+			}))
+			server.Mode("ChanServ", "#chat", "+v", "silt")
+			server.Say("silt", "#chat", "from the phone")
+			sink.waitFor(t, "the line of the other client", hasLine(func(line ircconn.Line) bool { return line.Self && line.Text == "from the phone" }))
+		})
 	}
 }
 

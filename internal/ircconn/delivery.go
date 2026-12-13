@@ -128,6 +128,7 @@ func (s *Session) claim(message ircmsg.Message) bool {
 
 func (s *Session) claimedLocked(command, target, payload string) int {
 	plain := Plain(payload)
+	recent := time.Now().Add(-echoMemory)
 	quiet, late, hidden := -1, -1, -1
 	for index, entry := range s.awaited {
 		if entry.command != command || entry.target != target {
@@ -141,7 +142,7 @@ func (s *Session) claimedLocked(command, target, payload string) int {
 			quiet = index
 		case same && !entry.waiting && late < 0:
 			late = index
-		case !same && entry.waiting && entry.hidden && hidden < 0:
+		case !same && entry.waiting && entry.hidden && hidden < 0 && entry.sent.After(recent):
 			hidden = index
 		}
 	}
@@ -157,11 +158,15 @@ func (s *Session) release(target string) {
 	folded := domain.Fold(target)
 	s.mu.Lock()
 	var unsure []*awaited
-	for _, entry := range s.awaited {
-		if entry.target == folded && entry.waiting && entry.result != nil {
+	s.awaited = slices.DeleteFunc(s.awaited, func(entry *awaited) bool {
+		if entry.target != folded || !entry.waiting {
+			return false
+		}
+		if entry.result != nil {
 			unsure = append(unsure, entry)
 		}
-	}
+		return entry.hidden
+	})
 	s.mu.Unlock()
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
