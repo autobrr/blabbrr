@@ -3,8 +3,8 @@ import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffe
 
 import { historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
-import { limits, rowBlocks, type Pending, type Target, type Timeline } from "@/core/timeline"
-import type { Buffer, Message, MessageId } from "@/protocol"
+import { isFoldable, limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
+import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
 import { BeforeCommit } from "./BeforeCommit"
@@ -26,6 +26,17 @@ type Props = {
 }
 
 const { followSlackPx, targetOffsetRatio } = layout
+
+function newestPage(blocks: RowBlock[], mode: StatusMode) {
+  let count = 0
+  const first = blocks.findLastIndex(({ chunk }) => {
+    for (const message of chunk.messages) {
+      if (mode !== "hidden" || !isFoldable(message.kind)) count++
+    }
+    return count >= limits.page
+  })
+  return first > 0 ? blocks.slice(first) : blocks
+}
 
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
   let low = 0
@@ -65,7 +76,8 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const [now] = useState(() => Date.now())
   const statusMode = useSessionState((state) => state.preferences.statusMessages)
   const readyLoad = useDeferredValue(timeline.load)
-  const openingLatest = noHover && timeline.load !== readyLoad && timeline.target?.row === "latest" && timeline.following
+  const openingLatest = noHover && timeline.load !== readyLoad && timeline.status === "ready" &&
+    timeline.edge.kind === "attached" && timeline.target?.row === "latest" && timeline.following
   const shape = useMemo(() => ({ timeline, statusMode, openingLatest }), [timeline, statusMode, openingLatest])
 
   const capture = useCallback(() => {
@@ -232,7 +244,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
   const blocks = rowBlocks(timeline, statusMode)
-  const shown = openingLatest ? blocks.slice(-Math.ceil(limits.page / limits.chunk)) : blocks
+  const shown = openingLatest ? newestPage(blocks, statusMode) : blocks
   const { before, after, settling } = historyPanel(timeline, name)
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)

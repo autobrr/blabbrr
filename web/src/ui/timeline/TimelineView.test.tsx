@@ -8,8 +8,9 @@ import type { Buffer, Message } from "@/protocol"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
+const session = vi.hoisted(() => ({ follow: vi.fn(), near: vi.fn() }))
 vi.mock("../kit/context", () => ({
-  useSession: () => ({ follow: vi.fn(), near: vi.fn() }),
+  useSession: () => session,
   useSessionState: () => "grouped",
 }))
 
@@ -44,24 +45,39 @@ it("expires a jump into a cached conversation when React replays mount effects",
   }
 })
 
-it("opens the latest page on touch before mounting the rest of the cached messages", () => {
+it.each([
+  [limits.tail, limits.page],
+  [limits.page + 1, limits.page + 1],
+] as const)("opens a complete page on touch from a cache of %i messages", (size, firstPage) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  let resize: (() => void) | undefined
   vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    disconnect() {}
+    readonly callback: () => void
+    constructor(callback: () => void) { this.callback = callback }
+    observe(target: Element) {
+      if (target.classList.contains("scroller")) resize = this.callback
+    }
+    disconnect() {
+      if (resize === this.callback) resize = undefined
+    }
   })
   const host = document.createElement("div")
   const root = createRoot(host)
   const message = (id: number): Message => ({ id, ts: id * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false })
-  const tail = Array.from({ length: limits.tail }, (_, i) => message(i + 2))
+  const tail = Array.from({ length: size }, (_, i) => message(i + 2))
   const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
   const reading: Timeline = {
     ...createTimeline(null, null), status: "ready", following: false, edge: { kind: "detached", floor: 1, tail, behind: true },
     chunks: [{ key: "first", messages: [message(1)] }],
   }
   const rendered: string[][] = []
+  const reports: number[] = []
+  const report = () => { reports.push(host.querySelectorAll("article.row").length) }
+  session.near.mockImplementation(report)
+  session.follow.mockImplementation(report)
   const sample = () => {
     rendered.push(Array.from(host.querySelectorAll("article.row"), row => row.getAttribute("data-row") ?? ""))
+    resize?.()
   }
   const show = (timeline: Timeline) => act(() => root.render(
     <Profiler id="history" onRender={sample}>
@@ -70,13 +86,29 @@ it("opens the latest page on touch before mounting the rest of the cached messag
   ))
   try {
     show(reading)
+    expect(resize).toBeDefined()
     rendered.length = 0
-    show(reduce(reading, { type: "latest" }))
+    reports.length = 0
+    const live = reduce(reading, { type: "latest" })
+    show(live)
     const keys = tail.map(message => "m" + String(message.id))
-    expect(rendered[0]).toEqual(keys.slice(-limits.page))
+    expect(rendered[0]).toEqual(keys.slice(-firstPage))
     expect(rendered.at(-1)).toEqual(keys)
+    expect(new Set(reports)).toEqual(new Set([size]))
+
+    const detached = reduce(reduce(live, { type: "follow", following: false }), { type: "gap", head: room.newest + 1 })
+    show(detached)
+    const first = host.querySelector("article.row")
+    const loading = reduce(detached, { type: "latest" })
+    expect(loading.status).toBe("loading")
+    show(loading)
+    expect(host.querySelector("article.row")).toBe(first)
+    show(reduce(loading, { type: "pageFailed", fetch: { slot: "window", load: loading.load, cursor: { latest: true } } }))
+    expect(host.querySelector("article.row")).toBe(first)
   } finally {
     act(() => root.unmount())
+    session.follow.mockReset()
+    session.near.mockReset()
     vi.unstubAllGlobals()
   }
 })
