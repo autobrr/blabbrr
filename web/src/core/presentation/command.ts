@@ -64,9 +64,10 @@ export function commandSuggestions(prefix: string, room: string) {
     name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")))
 }
 
-export function recallable(text: string) {
+export function recallable(text: string, room: string) {
   const line = text.trim()
-  if (!line || line.includes("\n")) return false
+  if (!line || /[\r\n]/.test(text)) return false
+  if (room === "query" && /^(?:identify|register|ghost|recover|release|regain|login|auth|set\s+password)\s/i.test(line)) return false
   if (!line.startsWith("/") || line.startsWith("//")) return true
   return /^\/(?:me|part|leave|invite|topic|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close)(?:\s|$)/i.test(line)
     || /^\/(?:join|j|query)\s+\S+$/i.test(line)

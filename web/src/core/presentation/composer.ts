@@ -94,8 +94,9 @@ const editedWhileRunning = { running: true, refusal: null } as const
 export function createComposer(port: ComposerPort) {
   type Recent = { lines: string[]; position: number; draft: string }
   const history = new Map<BufferId, Recent>()
-  function remember(room: BufferId, text: string) {
-    if (!recallable(text)) return
+  function remember(buffer: Buffer, text: string) {
+    if (!recallable(text, buffer.kind)) return
+    const room = buffer.id
     const recent = history.get(room) ?? { lines: [], position: 0, draft: "" }
     if (text !== recent.lines.at(-1)) recent.lines.push(text)
     if (recent.lines.length > 50) recent.lines.shift()
@@ -106,7 +107,7 @@ export function createComposer(port: ComposerPort) {
 
   function recall(room: BufferId, text: string, direction: -1 | 1) {
     const recent = history.get(room)
-    if (!recent || text.includes("\n") || state(room).running) return null
+    if (!recent || /[\r\n]/.test(text) || state(room).running) return null
     if (recent.lines[recent.position] !== text) recent.position = recent.lines.length
     const next = recent.position + direction
     if (next < 0 || next > recent.lines.length) return null
@@ -146,7 +147,7 @@ export function createComposer(port: ComposerPort) {
       if (!panel.command) {
         edited(room)
         port.send(room, draft)
-        remember(room, text)
+        remember(buffer, text)
         clear()
         return
       }
@@ -162,7 +163,7 @@ export function createComposer(port: ComposerPort) {
       publish(room, state(room) === pending ? { running: false, refusal } : idle)
       return
     }
-    if (draft) remember(room, text)
+    if (draft) remember(buffer, text)
     const sent = draft && state(room) === pending
     publish(room, idle)
     if (sent) clear()

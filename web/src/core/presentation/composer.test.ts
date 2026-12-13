@@ -78,6 +78,16 @@ it("allows one command per conversation and applies its result only to the submi
   expect(clearOther).toHaveBeenCalledOnce()
 })
 
+it("skips private service commands and multiline sends without trapping the history cursor", async () => {
+  const service = buffer.parse({ kind: "query", name: "NickServ", closed: false, id: 2, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const composer = createComposer({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn() })
+  for (const text of ["help", "  IdEntify sample", "AUTH nick sample", "register sample", "SET PASSWORD sample", "a\nb", "trailing\n"]) {
+    await composer.submit(service, null, { text, quote: "auto" }, () => {})
+  }
+  expect(composer.recall(2, "draft", -1)).toBe("help")
+  expect(composer.recall(2, "help", 1)).toBe("draft")
+})
+
 it("recalls local input in order and restores unfinished text without replaying secret commands", async () => {
   const first = buffer.parse({ ...room, id: 1, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
   const command = vi.fn().mockResolvedValue(undefined)
