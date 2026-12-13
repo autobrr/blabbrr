@@ -18,6 +18,9 @@ if [[ ${1:-} == --account ]]; then
 elif [[ ${1:-} == --quiet ]]; then
     shift
     demo+=(--talk-every 1h)
+elif [[ ${1:-} == --still ]]; then
+    shift
+    demo+=(--still)
 fi
 export BLABBRR_URL="http://$address$base"
 cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/blabbrr

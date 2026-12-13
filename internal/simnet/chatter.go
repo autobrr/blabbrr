@@ -198,6 +198,7 @@ type ChatterOptions struct {
 	UserNick  string
 	HoldNick  time.Duration
 	TalkEvery time.Duration
+	Still     bool
 }
 
 func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
@@ -213,6 +214,10 @@ func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
 	server.Join(BridgeBot, LoungeChannel)
 	for _, role := range demoRoles {
 		server.Mode("ChanServ", role.channel, role.change, role.nick)
+	}
+	if options.Still {
+		<-ctx.Done()
+		return
 	}
 
 	replies := make(chan Heard, 64)
