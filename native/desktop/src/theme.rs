@@ -114,6 +114,25 @@ pub fn message_ink() -> Color {
 pub fn dim() -> Color {
     THEME.get().quiet
 }
+
+fn selection_fill() -> Color {
+    primary().alpha(layout::MSGSELECTIONALPHA)
+}
+
+pub(super) fn text_input(edit: &TextEdit, style: TextStyle) -> El {
+    rune::text_input(edit, style).selection_color(selection_fill())
+}
+
+pub(super) trait SelectableText {
+    fn selectable_text(self, enabled: bool) -> Self;
+}
+
+impl SelectableText for El {
+    fn selectable_text(self, enabled: bool) -> Self {
+        self.selectable(enabled).selection_color(selection_fill())
+    }
+}
+
 pub fn selection() -> Color {
     THEME.get().selection
 }

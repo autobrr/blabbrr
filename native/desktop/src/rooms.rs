@@ -181,7 +181,7 @@ impl Window {
         let room = m.buffer;
         let mut body = stack()
             .child(heading(&m.nick))
-            .child(hint(&m.text).selectable(true));
+            .child(hint(&m.text).selectable_text(true));
         body = body.child(
             group()
                 .child(
@@ -230,7 +230,7 @@ impl Window {
                 let mut body = stack()
                     .child(heading(string(&f.data["title"])))
                     .child(hint(string(&f.data["description"])))
-                    .child(hint(f.get("url")).selectable(true))
+                    .child(hint(f.get("url")).selectable_text(true))
                     .child(link("open-url", "Open in browser", f.get("url")));
                 if let Some(site) = f.data["site"].as_str()
                     && let Some(options) = self.chat.preview_options(room, site)

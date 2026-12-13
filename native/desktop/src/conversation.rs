@@ -324,7 +324,7 @@ pub fn rich_text(
         .color(ink)
         .w_full()
         .wrap_anywhere()
-        .selectable(true)
+        .selectable_text(true)
         .spans(line.spans)
         .strikes(line.strikes);
     if let Some((_, Some(mark))) = author {

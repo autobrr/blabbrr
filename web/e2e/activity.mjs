@@ -596,22 +596,63 @@ async function copySelection(url) {
     for (const width of [1440, 1140]) {
       await page.setViewportSize({ width, height: 900 })
       await page.evaluate(() => document.fonts.ready)
+      await page.locator('[data-row="m84"] .text').scrollIntoViewIfNeeded()
+      const scheme = width === 1440 ? "dark" : "light"
+      const ink = await page.evaluate(scheme => {
+        document.documentElement.dataset.scheme = scheme
+        const node = document.querySelector('[data-row="m79"] .text')
+        const selection = element => getComputedStyle(element, "::selection").backgroundColor
+        const color = selection(node)
+        if (color !== selection(document.querySelector(".composer textarea"))) throw new Error("Composer selection differs from chat")
+        const side = document.querySelector(".sidebar .room")
+        const probe = side.appendChild(document.createElement("span"))
+        probe.style.color = "color-mix(in oklab, var(--primary) var(--msg-selection-alpha), transparent)"
+        if (selection(side) !== getComputedStyle(probe).color) throw new Error("Selection ignores sidebar accent")
+        probe.style.color = "oklab(from " + color + " l a b / alpha)"
+        const lab = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+        probe.remove()
+        return lab
+      }, scheme)
       const copy = async (mode) => {
+        const { down, up } = await page.evaluate(mode => {
+          window.getSelection().removeAllRanges()
+          const point = (id, offset) => {
+            const row = document.querySelector('[data-row="m' + id + '"]')
+            const text = id === 80 ? row.querySelector(".via").previousSibling : row.querySelector(".text").firstChild
+            const range = document.createRange()
+            range.setStart(text, offset)
+            range.collapse(true)
+            const rect = range.getBoundingClientRect()
+            return { x: rect.left + (offset === 0 ? 1 : 0), y: rect.top + rect.height / 2 }
+          }
+          if (mode === "author") return { down: point(80, 1), up: point(80, 3) }
+          const from = point(79, mode === "selection" ? 0 : 2)
+          const to = point(mode === "single" ? 79 : 84, mode === "selection" ? 7 : 4)
+          return mode === "partial" ? { down: to, up: from } : { down: from, up: to }
+        }, mode)
+        await page.mouse.move(down.x, down.y)
+        await page.mouse.down()
+        await page.mouse.move(up.x, up.y, { steps: 8 })
+        await page.mouse.up()
         const expected = await page.evaluate((mode) => {
-          const backward = mode === "partial"
+          const author = mode === "author"
           const single = mode === "single"
           const row = (id) => document.querySelector(`[data-row="m${id}"]`)
-          const start = row(79).querySelector(".text").firstChild
-          const end = single ? start : row(84).querySelector(".text").lastChild
-          const from = mode === "selection" ? 0 : 2
-          const to = mode === "selection" ? end.length : 4
+          const start = author ? row(80).querySelector(".via").previousSibling : row(79).querySelector(".text").firstChild
+          const end = single || author ? start : row(84).querySelector(".text").lastChild
+          const from = author ? 1 : mode === "selection" ? 0 : 2
+          const to = author ? 3 : mode === "selection" ? end.length : 4
           const sel = window.getSelection()
-          if (backward) sel.setBaseAndExtent(end, to, start, from)
-          else sel.setBaseAndExtent(start, from, end, to)
+          const backward = mode === "partial"
+          if (sel.anchorNode !== (backward ? end : start) || sel.focusNode !== (backward ? start : end) ||
+              sel.anchorOffset !== (backward ? to : from) || sel.focusOffset !== (backward ? from : to)) {
+            throw new Error("Drag missed the expected endpoints for " + mode)
+          }
           document.addEventListener("copy", (event) => {
             document.body.dataset.copied = event.defaultPrevented ? event.clipboardData.getData("text/plain") : sel.toString()
             event.preventDefault()
           }, { once: true })
+          if (author) return "in"
           if (single) return "ne"
           const time = row(80).querySelector("time").innerText
           return [
@@ -628,7 +669,18 @@ async function copySelection(url) {
         assert.equal(copied, expected)
         return copied
       }
-      results.push({ width, selection: await copy("selection"), partial: await copy("partial"), single: await copy("single") })
+      const selection = await copy("selection")
+      const partial = await copy("partial")
+      const single = await copy("single")
+      const author = await copy("author")
+      const field = page.locator(".composer textarea")
+      await field.fill("Draft selection")
+      await field.press("ControlOrMeta+a")
+      const draft = await field.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd))
+      assert.equal(draft, "Draft selection")
+      await field.fill("")
+      await field.blur()
+      results.push({ width, scheme, ink, draft, selection, partial, single, author })
     }
     return results
   } finally {

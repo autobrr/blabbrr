@@ -74,6 +74,7 @@
 @layer base {
   :root {
     --contrast-threshold: 0.17913;
+    --msg-selection-alpha: 40%;
     --msg-edge-gap: 0.75rem;
     --msg-edge-pad: 18px;
     --msg-edge-size: 0.8125rem;
@@ -203,7 +204,7 @@
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--primary) 40%, transparent);
+    background: color-mix(in oklab, var(--primary) var(--msg-selection-alpha), transparent);
   }
 
   :where(button) {

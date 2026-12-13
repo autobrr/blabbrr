@@ -6834,14 +6834,51 @@ fn copy_selection() {
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     for case in at_widths(&web, &[1440, 1140]) {
         let width = case["width"].as_f64().unwrap() as f32;
+        rt.state.settings["theme"] = json!("meridian");
+        rt.state.settings["light"] = json!(case["scheme"] == "light");
+        rt.state.version += 1;
         rt.set_viewport((width, 900.), 1.);
         rt.frame(0.016);
         rt.settle_all();
         rt.frame(0.016);
-        for (name, start, last, end, backwards) in [
-            ("selection", 0, "text-84", 7, false),
-            ("partial", 2, "text-84", 4, true),
-            ("single", 2, "text-79", 4, false),
+        let ink =
+            Color::from_oklab(serde_json::from_value(case["ink"].clone()).unwrap()).premul_srgb(1.);
+        let selected = |rt: &Runtime<Window>, x: f32, y: f32| {
+            rt.instances().iter().any(|p| {
+                let [left, top, w, h] = p.rect;
+                left <= x
+                    && left + w > x
+                    && top <= y
+                    && top + h > y
+                    && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+            })
+        };
+        replace_input(&mut rt, "composer", "Draft selection");
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.draft.text, case["draft"]);
+        let [left, top, _, height] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("composer"))
+            .unwrap()
+            .rect;
+        assert!(
+            selected(&rt, left + 32., top + height / 2.),
+            "Composer selection paint {width}"
+        );
+        replace_input(&mut rt, "composer", "");
+        for (name, first, start, last, end, backwards) in [
+            ("selection", "text-79", 0, "text-84", 7, false),
+            ("partial", "text-79", 2, "text-84", 4, true),
+            ("single", "text-79", 2, "text-79", 4, false),
+            ("author", "author-80", 1, "author-80", 3, false),
         ] {
             let elements = rt.elements();
             let point = |key: &str, offset| {
@@ -6857,14 +6894,31 @@ fn copy_selection() {
                     .unwrap();
                 (x, y)
             };
-            let from = point("text-79", start);
+            let from = point(first, start);
             let to = point(last, end);
+            let original = point(first, 0);
+            let author = point("author-80", 1);
             let (down, up) = if backwards { (to, from) } else { (from, to) };
             rt.pointer_down(down.0, down.1);
             rt.pointer_move(up.0, up.1);
             rt.pointer_up(up.0, up.1);
             rt.frame(0.016);
             assert_eq!(rt.selection().unwrap().backward(), backwards);
+            assert!(
+                selected(&rt, from.0 + 5., from.1),
+                "Selection paint {name} {width}"
+            );
+            if start != 0 {
+                let (x, y) = original;
+                assert!(
+                    !selected(&rt, x + 2., y),
+                    "Selection crossed its start at {width}"
+                );
+            }
+            if last == "text-84" {
+                let (x, y) = author;
+                assert!(selected(&rt, x, y), "Author selection paint {width}");
+            }
             rt.key(KeyEvent {
                 key: Key::Command('c'),
                 mods: rune::Mods {

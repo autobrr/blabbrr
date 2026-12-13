@@ -6,7 +6,7 @@ use blabbrr_core::{
 use chrono::Local;
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
-    el, row, spacer, text, text_input,
+    el, row, spacer, text,
 };
 use std::{collections::HashMap, env};
 
@@ -462,7 +462,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
                 role_label(mark, size)
                     .font(layout.style(size, 650.))
                     .key(format!("author-role-{id}"))
-                    .selectable(!action),
+                    .selectable_text(!action),
             );
         }
         author = author.child(
@@ -480,7 +480,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             .key(format!("author-{id}"))
             .truncate()
             .help_when_truncated(&m.nick)
-            .selectable(!action),
+            .selectable_text(!action),
         );
         if action {
             author = author.inert().opacity(0.);
@@ -500,7 +500,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             author = author.child(
                 label(format!("via {via}"), 0.75 * rem, 500., dim())
                     .key(format!("via-{id}"))
-                    .selectable(!action)
+                    .selectable_text(!action)
                     .ml(0.4 * rem)
                     .pt(3.)
                     .truncate(),
@@ -515,7 +515,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .render(
             timestamp(m.ts, rem)
                 .key(format!("message-time-{id}"))
-                .selectable(item.lead),
+                .selectable_text(item.lead),
             author,
             body,
         )

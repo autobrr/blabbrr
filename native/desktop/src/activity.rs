@@ -110,7 +110,7 @@ impl Window {
                     )
                     .child(
                         body(text)
-                            .selectable(true)
+                            .selectable_text(true)
                             .min_w(0.)
                             .grow(1.)
                             .group_color(foreground()),
@@ -129,7 +129,7 @@ impl Window {
                             body(&line.text)
                                 .key(format!("activity-{}", line.id))
                                 .w_full()
-                                .selectable(true),
+                                .selectable_text(true),
                         );
                     }
                     block = block.child(list);
@@ -157,7 +157,7 @@ impl Window {
                             .key(format!("activity-{id}"))
                             .grow(1.)
                             .min_w(0.)
-                            .selectable(true),
+                            .selectable_text(true),
                     ),
                 );
             }

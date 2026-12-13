@@ -109,7 +109,7 @@ pub(super) fn context(nick: &str, snippet: &str, rem: f32, certainty: Option<&st
     };
     let caption = |value: &str, weight| {
         ink(label(value, size, weight, message_ink()).font(TextStyle::new(size, weight)))
-            .selectable(true)
+            .selectable_text(true)
             .min_w(0.)
             .truncate()
     };

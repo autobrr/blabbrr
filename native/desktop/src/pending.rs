@@ -67,7 +67,7 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
         label(&p.nick, size, 700., foreground())
             .font(layout.style(size, 700.))
             .key(format!("pending-nick-{tag}"))
-            .selectable(true)
+            .selectable_text(true)
             .truncate(),
     );
     let mut body = col().key(format!("pending-body-{tag}")).min_w(0.);
@@ -90,7 +90,7 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
             .font(TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()))
             .color(foreground())
             .opacity(if muted { 0.62 } else { 1. })
-            .selectable(true)
+            .selectable_text(true)
             .w_full()
             .wrap()
             .wrap_anywhere(),
@@ -104,7 +104,9 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
         400.,
         dim(),
     );
-    let time = time.key(format!("pending-time-{tag}")).selectable(true);
+    let time = time
+        .key(format!("pending-time-{tag}"))
+        .selectable_text(true);
     let mut row = layout.render(time, author, body);
     if matches!(p.delivery, Delivery::Failed { .. }) {
         row = row.child(
