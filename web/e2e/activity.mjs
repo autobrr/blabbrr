@@ -1952,6 +1952,80 @@ async function returnToStart(url) {
   }
 }
 
+async function messageHighlights(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"] .reply-context', "darcula")
+  try {
+    await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
+    await page.clock.pauseAt(new Date("2026-02-02T12:00:02Z"))
+    const results = []
+    for (const id of [79, 80]) {
+      const row = page.locator('[data-row="m' + id + '"]')
+      const reply = page.locator('[data-row="m' + (id + 4) + '"] .reply-context')
+      const sample = async time => {
+        const stripe = await row.evaluate((node, time) => {
+          if (time !== null) {
+            const animation = node.getAnimations().find(a => a.animationName === "landed")
+            animation.pause()
+            animation.currentTime = time
+          }
+          const shadow = getComputedStyle(node).boxShadow
+          if (shadow === "none") return null
+          const [color, width] = shadow.split(/(?<=\)) /)
+          if (!shadow.endsWith(" inset")) throw new Error("Expected an inset highlight " + shadow)
+          const probe = document.body.appendChild(document.createElement("span"))
+          probe.style.color = "oklab(from " + color + " l a b / alpha)"
+          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+          probe.remove()
+          return { width: parseFloat(width), ink: [l, a, b, alpha] }
+        }, time)
+        const [style] = await measureControls(row)
+        return { fill: style.fill, stripe }
+      }
+      await page.mouse.move(0, 0)
+      const idle = await sample(null)
+      await row.hover()
+      const hover = await sample(null)
+      assert.equal(!!idle.stripe, id === 79)
+      if (id === 79) assert.deepEqual(hover, idle)
+      else assert.notDeepEqual(hover, idle)
+      await reply.click()
+      await row.and(page.locator("[data-flash]")).waitFor()
+      const start = await sample(0)
+      assert.ok(start.stripe && start.stripe.width > 0)
+      const times = [100, 450, 900, 1500]
+      const frames = []
+      for (const time of times) frames.push({ time, ...await sample(time) })
+      assert.deepEqual(start.fill, frames[0].fill)
+      assert.notDeepEqual(start.fill, frames[2].fill)
+      await row.hover()
+      const over = await sample(1500)
+      await reply.press("Enter")
+      await row.and(page.locator("[data-flash]")).waitFor()
+      assert.deepEqual(await sample(0), start)
+      assert.deepEqual(await sample(1500), over)
+      await page.mouse.move(0, 0)
+      await page.clock.runFor(layout.flashMs + 50)
+      assert.deepEqual(await sample(null), idle)
+      results.push({ id, idle, hover, start, frames, over })
+    }
+    await page.clock.resume()
+    const hover = async row => {
+      await row.hover()
+      const [style] = await measureControls(row)
+      return style.fill
+    }
+    const event = await hover(page.locator('[data-row="m78"]'))
+    await page.locator(".composer textarea").fill("pending message")
+    await page.locator(".composer .send").click()
+    const pending = await hover(page.locator('[data-pending="failed"]'))
+    assert.deepEqual(event, results[1].hover.fill)
+    assert.deepEqual(pending, event)
+    return { results, event, pending }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function followReplies(url) {
   const { browser, page } = await openHistory(url, '[data-row="m84"]')
   try {
@@ -2383,6 +2457,18 @@ try {
     [29, 30, 31, 32, 49, 50, 51].includes(line.id) ? { ...line, kind: "join", text: "" } :
       line.id === 23 ? { ...line, text: "A long message that wraps. ".repeat(200) } : line)
   await run("unread_landings", unreadLandings, unreadHistory, unreadLines)
+  const marked = messages.slice()
+  marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
+  marked[78] = { ...marked[78], highlight: true }
+  for (const id of [83, 84]) {
+    marked[id - 1] = { ...marked[id - 1], reply: { to: id - 4, nick: "maple", snippet: "Line " + (id - 4), certainty: "explicit" } }
+  }
+  delayed = (_, res) => {
+    res.writeHead(400)
+    res.end('{"error":"Not sent"}')
+  }
+  await run("message_highlights", messageHighlights, [north], marked.slice(-8))
+  delayed = undefined
   const replies = messages.slice()
   for (const [id, to] of [[84, 80], [83, 43]]) {
     replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }

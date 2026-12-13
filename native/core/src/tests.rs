@@ -202,6 +202,32 @@ fn pending_sends_belong_to_their_room_and_settle_independently() {
 }
 
 #[test]
+fn repeated_jump_restarts_the_flash_deadline() {
+    let mut chat = connected();
+    let request = chat.http("/messages?");
+    chat.response(request, page((1..=6).map(line).collect(), 6, false));
+    let tick = |chat: &mut Chat, ms: u64| {
+        chat.model
+            .as_ref()
+            .unwrap()
+            .0
+            .with(|ctx| ctx.eval::<(), _>(format!("Date.now = () => {ms}")).unwrap());
+        chat.input(json!({"op":"tick"}));
+    };
+    let duration = layout::FLASHMS as u64;
+    tick(&mut chat, 0);
+    chat.jump(3, Some(3));
+    assert_eq!(chat.target.take(), Some(3));
+    tick(&mut chat, duration / 2);
+    chat.jump(3, Some(3));
+    assert_eq!(chat.target.take(), Some(3));
+    tick(&mut chat, duration + duration / 2 - 1);
+    assert_eq!(chat.flash, Some(3), "Repeated jump expired early");
+    tick(&mut chat, duration + duration / 2);
+    assert_eq!(chat.flash, None, "Repeated jump never expired");
+}
+
+#[test]
 fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
     let mut chat = connected();
     for (head, cursor) in [(72, 6), (83, 53), (99, 90)] {

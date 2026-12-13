@@ -2,7 +2,127 @@ use super::*;
 use blabbrr_core::MessageActions;
 use rune::{Anim, Curve, Easing, Icon};
 
+pub(super) struct Flash {
+    id: u64,
+    started: f64,
+    mention: bool,
+    hovered: bool,
+    color: rune::Live<Color>,
+}
+
+fn hover_ink() -> Color {
+    foreground().alpha(layout::HOVERALPHA)
+}
+
+pub(super) fn hover_row(row: El) -> El {
+    row.hover_fill(hover_ink())
+}
+
+impl Flash {
+    fn sample(&self, now: f64, tx: &mut Tx) {
+        let duration = f64::from(layout::FLASHMS) / 1000.;
+        let fade = duration * (1. - f64::from(layout::FLASHHOLD));
+        let end = self.started + duration;
+        let time = (1. - (end - now) / fade).clamp(0., 1.) as f32;
+        let progress = Easing::EASE_OUT.eval(time);
+        let start = layout::MSGFLASHALPHA * (1. - progress);
+        let base = if self.mention {
+            primary().alpha(layout::WASHALPHA)
+        } else if self.hovered {
+            hover_ink()
+        } else {
+            Color::TRANSPARENT
+        };
+        let tail = base.a * progress;
+        let alpha = start + tail;
+        let color = if alpha > 0. {
+            mix(primary(), base, tail / alpha).alpha(alpha)
+        } else {
+            Color::TRANSPARENT
+        };
+        self.color.set(color);
+        if now < end {
+            tx.wake_at((end - fade).max(now));
+        }
+    }
+}
+
 impl Window {
+    pub(super) fn start_flash(&mut self, tx: &mut Tx) {
+        let Some(id) = self.chat.flash else {
+            self.flash = None;
+            return;
+        };
+        let Some(row) = self
+            .chat
+            .rows
+            .iter()
+            .find(|row| row.activity.is_none() && self.chat.lines[row.first].id == id)
+        else {
+            self.flash = None;
+            return;
+        };
+        let mention = self.chat.lines[row.first].highlight;
+        let started = tx.clock();
+        if let Some(flash) = &mut self.flash
+            && flash.id == id
+        {
+            flash.started = started;
+            flash.mention = mention;
+        } else {
+            self.flash = Some(Flash {
+                id,
+                started,
+                mention,
+                hovered: [true, false]
+                    .into_iter()
+                    .any(|compact| tx.is_hovered(&format!("line-{id}-{compact}"))),
+                color: rune::Live::new(primary().alpha(layout::MSGFLASHALPHA)),
+            });
+        }
+        self.poll_flash(tx.clock(), tx);
+    }
+
+    pub(super) fn poll_flash(&mut self, now: f64, tx: &mut Tx) {
+        if let Some(flash) = &self.flash {
+            if self.chat.flash == Some(flash.id) {
+                flash.sample(now, tx);
+            } else {
+                self.flash = None;
+            }
+        }
+    }
+
+    pub(super) fn paint_line(&self, row: El, m: &Message) -> El {
+        let id = m.id;
+        let row = if let Some(flash) = self
+            .flash
+            .as_ref()
+            .filter(|f| f.id == id && self.chat.flash == Some(id))
+        {
+            row.live_fill(&flash.color)
+                .on_hover_change(move |s: &mut Window, over, tx| {
+                    if let Some(flash) = &mut s.flash
+                        && flash.id == id
+                    {
+                        flash.hovered = over;
+                        flash.sample(tx.clock(), tx);
+                    }
+                    tx.live_only();
+                })
+        } else if m.highlight {
+            row.fill(primary().alpha(layout::WASHALPHA))
+        } else {
+            return hover_row(row);
+        };
+        row.child(
+            el().key(format!("mark-{id}"))
+                .pin(Some(0.), Some(0.), None, Some(0.))
+                .w(layout::MSGMARKWIDTH)
+                .fill(blue()),
+        )
+    }
+
     pub(super) fn copy_message(&self, id: u64, tx: &mut Tx) {
         let Some(m) = self.chat.lines.iter().find(|m| m.id == id) else {
             return;

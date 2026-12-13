@@ -62,6 +62,7 @@ struct Window {
     device: Option<Box<dyn alerts::Device>>,
     notices: notices::Notices,
     copied: HashMap<u64, f64>,
+    flash: Option<message::Flash>,
     draft: TextEdit,
     cycle: Value,
     mentions: blabbrr_core::MentionCursor,
@@ -215,6 +216,7 @@ impl Window {
     }
     fn land(&mut self, tx: &mut Tx) {
         if let Some(id) = self.chat.target.take() {
+            self.start_flash(tx);
             tx.scroll_key_to(
                 format!("msg-{id}"),
                 self.timeline_height * layout::TARGETOFFSETRATIO,
@@ -521,17 +523,8 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         )
         .key(format!("line-{id}-{compact}"))
         .hover_group()
-        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
-        .hover(hover());
-    if m.highlight || s.chat.flash == Some(id) {
-        entry = entry.fill(tint());
-        entry = entry.child(
-            el().key(format!("mark-{id}"))
-                .pin(Some(0.), Some(0.), None, Some(0.))
-                .w(3.)
-                .fill(blue()),
-        );
-    }
+        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx));
+    entry = s.paint_line(entry, m);
     if let Some(actions) = &item.actions {
         entry = entry.child(message::buttons(s, m, actions, rem));
     }
@@ -704,6 +697,7 @@ fn app() -> App<Window> {
             let permission = s.poll_permission(now, tx);
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
+            s.poll_flash(now, tx);
             s.poll_notices(now, tx) || preview || copied || permission
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)

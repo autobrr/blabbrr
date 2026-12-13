@@ -89,7 +89,8 @@ const messageStyles = Object.fromEntries(Array.from(css.matchAll(/--msg-([a-z-]+
   ["msg" + name.replaceAll("-", ""), Number(value) / (unit === "%" ? 100 : 1)]))
 const utilities = postcss.parse(await readFile(new URL(import.meta.resolve("tailwindcss/theme.css")), "utf8"))
 const variables = new Map()
-postcss.parse(css).walkDecls(/^--/, ({ parent, prop, value }) => {
+const stylesheet = postcss.parse(css)
+stylesheet.walkDecls(/^--/, ({ parent, prop, value }) => {
   if (parent.selector === ":root" || parent.name === "theme") variables.set(prop, value)
 })
 const tokens = new Map()
@@ -115,7 +116,11 @@ function wash(name) {
 }
 const contrastThreshold = Number(variables.get("--contrast-threshold"))
 if (!(contrastThreshold > 0 && contrastThreshold < 1)) throw new Error("Set --contrast-threshold between zero and one")
+const landed = stylesheet.nodes.find(node => node.type === "atrule" && node.name === "keyframes" && node.params === "landed")
+const hold = landed?.first?.selectors
+if (hold?.length !== 2 || hold[0] !== "0%" || !/^\d+(?:\.\d+)?%$/.test(hold[1])) throw new Error("Keep the initial hold in the landed animation")
 const controls = {
+  flashHold: Number.parseFloat(hold[1]) / 100,
   contrastThreshold,
   spacing: token("spacing"), textXs: token("text-xs"), textSm: token("text-sm"), medium: token("font-weight-medium", ""),
   radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"), radiusXlOutset: -radiusInset("xl"),

@@ -107,7 +107,8 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     let time = time
         .key(format!("pending-time-{tag}"))
         .selectable_text(true);
-    let mut row = layout.render(time, author, body);
+    let mut row =
+        message::hover_row(layout.render(time, author, body)).key(format!("pending-row-{tag}"));
     if matches!(p.delivery, Delivery::Failed { .. }) {
         row = row.child(
             el().key(format!("pending-marker-{tag}"))

@@ -75,6 +75,8 @@
   :root {
     --contrast-threshold: 0.17913;
     --msg-selection-alpha: 40%;
+    --msg-flash-alpha: 36%;
+    --msg-mark-width: 3px;
     --msg-edge-gap: 0.75rem;
     --msg-edge-pad: 18px;
     --msg-edge-size: 0.8125rem;
@@ -1285,12 +1287,12 @@
 
   .row[data-highlight] {
     background: var(--primary-wash);
-    box-shadow: inset 3px 0 var(--accent-ink);
+    box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
   }
 
   .row[data-flash] {
     animation: landed var(--jump-flash) ease-out both;
-    box-shadow: inset 3px 0 var(--accent-ink);
+    box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
   }
 
   .row[data-kind="action"] .text {
@@ -3569,7 +3571,7 @@
 @keyframes landed {
   0%,
   8% {
-    background: color-mix(in oklab, var(--primary) 36%, transparent);
+    background: color-mix(in oklab, var(--primary) var(--msg-flash-alpha), transparent);
   }
 }
 

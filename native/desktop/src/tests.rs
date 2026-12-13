@@ -4831,6 +4831,11 @@ fn unread_landings() {
         let row = case["row"].as_str().unwrap();
         let id = row[1..].parse::<u64>().unwrap();
         assert_eq!(rt.state.chat.flash, Some(id), "Unread jump missed {row}");
+        assert_eq!(
+            rt.state.flash.is_some(),
+            row.starts_with('m'),
+            "Unexpected animation for {row}"
+        );
         if at == Some(30) {
             rt.update(|_, tx| tx.scroll_key_to("msg-31", -3.));
             rt.frame(0.016);
@@ -5077,6 +5082,133 @@ fn return_to_start() {
             "First line moved from {before} to {after}, Chromium {case}"
         );
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies highlight frames"]
+fn message_highlights() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-84").is_some());
+    rt.state.settings["theme"] = json!("darcula");
+    rt.state.settings["light"] = json!(false);
+    rt.state.version += 1;
+    rt.frame(0.016);
+    rt.settle_all();
+    for case in measured_cases(&web["results"], &[79, 80], |v| v["id"].as_u64().unwrap()) {
+        let id = case["id"].as_u64().unwrap();
+        let key = format!("line-{id}-false");
+        let reply = format!("reply-context-{}", id + 4);
+        let check = |rt: &Runtime<Window>, sample: &Value, label: &str| {
+            let elements = rt.elements();
+            let row = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+                .unwrap();
+            let [x, y, w, h] = row.rect;
+            let mark = format!("mark-{id}");
+            let stripe = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(&mark));
+            assert_eq!(
+                stripe.is_some(),
+                !sample["stripe"].is_null(),
+                "Stripe {label} {id}"
+            );
+            if let Some(stripe) = stripe {
+                let width = sample["stripe"]["width"].as_f64().unwrap() as f32;
+                assert_eq!(stripe.rect, [x, y, width, h], "Stripe bounds {label} {id}");
+                compare_ink(stripe.fill, &sample["stripe"]["ink"], "Stripe ink");
+            }
+            let fill = Color::from_oklab(serde_json::from_value(sample["fill"].clone()).unwrap())
+                .premul_srgb(1.);
+            let painted = rt
+                .instances()
+                .iter()
+                .filter(|p| {
+                    p.rect
+                        .iter()
+                        .zip([x, y, w, h])
+                        .all(|(a, b)| (a - b).abs() < 1.)
+                })
+                .map(|p| p.fill)
+                .collect::<Vec<_>>();
+            let actual = match painted.as_slice() {
+                [] => [0.; 4],
+                [only] => *only,
+                _ => panic!("Overlapping row fills {id} {painted:?}"),
+            };
+            assert!(
+                actual.iter().zip(fill).all(|(a, b)| (a - b).abs() < 0.004),
+                "Row fill {label} {id} {actual:?}, expected {fill:?}"
+            );
+        };
+        rt.pointer_move(0., 0.);
+        rt.frame(0.016);
+        check(&rt, &case["idle"], "idle");
+        let (x, y) = rt.find(&key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        check(&rt, &case["hover"], "hover");
+        rt.click(&reply);
+        let start = rt.clock();
+        rt.frame(0.016);
+        check(&rt, &case["start"], "start");
+        for frame in measured_cases(&case["frames"], &[100, 450, 900, 1500], |v| {
+            v["time"].as_u64().unwrap()
+        }) {
+            let time = frame["time"].as_f64().unwrap();
+            let due = start + time / 1000.;
+            rt.frame(due - rt.clock());
+            if time >= 450. {
+                assert_eq!(
+                    rt.next_wake(),
+                    Some(Duration::ZERO),
+                    "Flash stopped requesting frames"
+                );
+            }
+            check(&rt, frame, &format!("at {time}ms"));
+        }
+        rt.pointer_move(x, y);
+        rt.frame(0.001);
+        check(&rt, &case["over"], "during hover");
+        rt.update(|_, tx| tx.focus(&reply, true));
+        rt.frame(0.016);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        check(&rt, &case["start"], "repeated");
+        rt.frame(1.5);
+        check(&rt, &case["over"], "stationary hover");
+        rt.pointer_move(0., 0.);
+        wait_for(&mut rt, |s| s.chat.flash.is_none());
+        rt.frame(0.016);
+        check(&rt, &case["idle"], "expired");
+    }
+    let hover = |rt: &mut Runtime<Window>, key: &str, sample: &Value| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap();
+        compare_ink(row.effective_fill.expect(key), sample, key);
+    };
+    hover(&mut rt, "event-row-78", &web["event"]);
+    replace_input(&mut rt, "composer", "pending message");
+    click(&mut rt, "send");
+    wait_for(&mut rt, |s| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, blabbrr_core::Delivery::Failed { .. }))
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let tag = &rt.state.chat.pending[0].tag;
+    let key = format!("pending-row-{tag}");
+    hover(&mut rt, &key, &web["pending"]);
 }
 
 #[test]
