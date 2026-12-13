@@ -946,11 +946,18 @@ fn unreachable_servers_do_not_offer_login_or_setup() {
 #[test]
 #[ignore = "make rune-check starts the local IRC simulator"]
 fn startup_only_reads_the_session() {
+    check_session_storage(true);
+    check_session_storage(false);
+}
+
+fn check_session_storage(writable: bool) {
+    use std::cell::Cell;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     #[derive(Default)]
     struct Keyring {
+        writable: bool,
         cookie: Mutex<Option<String>>,
         writes: Mutex<Vec<bool>>,
     }
@@ -961,6 +968,9 @@ fn startup_only_reads_the_session() {
         }
         fn save(&self, _: &str, cookie: Option<&str>) -> bool {
             self.writes.lock().unwrap().push(cookie.is_some());
+            if !self.writable {
+                return false;
+            }
             *self.cookie.lock().unwrap() = cookie.map(str::to_owned);
             true
         }
@@ -968,8 +978,12 @@ fn startup_only_reads_the_session() {
 
     let server = std::env::var("BLABBRR_URL").unwrap();
     assert!(server.starts_with("http://127.0.0.1:"));
-    let store = Arc::new(Keyring::default());
-    for launch in 0..3 {
+    let store = Arc::new(Keyring {
+        writable,
+        ..Default::default()
+    });
+    let restarts = if writable { 2 } else { 0 };
+    for launch in 0..=restarts {
         let (tx, rx) = mpsc::channel();
         let mut chat = Chat::connect(
             Login {
@@ -983,9 +997,17 @@ fn startup_only_reads_the_session() {
         )
         .unwrap();
         let until = Instant::now() + Duration::from_secs(10);
-        let next = || {
-            rx.recv_timeout(until.saturating_duration_since(Instant::now()))
-                .unwrap()
+        let notices = Cell::new(0);
+        let next = || loop {
+            let event = rx
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            if let Event::Notice(reason) = event {
+                assert_eq!(reason, "Couldn’t update the system keyring.");
+                notices.set(notices.get() + 1);
+            } else {
+                break event;
+            }
         };
         while chat.auth == Auth::Checking {
             let Event::Input(input) = next() else {
@@ -1018,7 +1040,9 @@ fn startup_only_reads_the_session() {
             chat.input(input);
         }
         assert_eq!(*store.writes.lock().unwrap(), [true]);
-        if launch == 2 {
+        assert_eq!(store.cookie.lock().unwrap().is_some(), writable);
+        assert_eq!(notices.get(), usize::from(!writable));
+        if launch == restarts {
             chat.request(1, Call::Logout);
             loop {
                 match next() {
@@ -1031,6 +1055,8 @@ fn startup_only_reads_the_session() {
                 }
             }
             assert_eq!(*store.writes.lock().unwrap(), [true, false]);
+            assert_eq!(notices.get(), 2 * usize::from(!writable));
+            assert!(store.cookie.lock().unwrap().is_none());
         }
     }
 }
@@ -1127,6 +1153,88 @@ fn setup_links_display_the_browser_host() {
     }
 }
 
+fn elapse(chat: &Chat) {
+    chat.model.as_ref().unwrap().0.with(|ctx| {
+        ctx.eval::<(), _>("Date.now = ((now) => () => now + 25000)(Date.now())")
+            .unwrap()
+    });
+}
+
+#[test]
+fn waiting_send_is_confirmed_once_after_reconnecting() {
+    for interruption in ["disconnect", "wake", "network"] {
+        for echo_first in [true, false] {
+            let mut chat = connected();
+            let history = chat.http("/messages?");
+            chat.response(history, page(vec![line(6)], 6, false));
+            assert!(chat.send("Line 7"));
+            let tag = chat.pending[0].tag.clone();
+            let sent = |chat: &Chat| {
+                chat.effects
+                    .iter()
+                    .filter_map(|effect| match effect {
+                        Effect::Http {
+                            id,
+                            path,
+                            body: Some(body),
+                            ..
+                        } if path.ends_with("/messages") => Some((*id, body.clone())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = sent(&chat);
+            assert_eq!(first.len(), 1);
+            let request = &first[0].1;
+            assert_eq!(request["clientTag"], tag);
+            chat.input(json!({"op":"response","id":first[0].0,"status":0,"payload":null}));
+            assert!(matches!(chat.pending[0].delivery, Delivery::Waiting { .. }));
+            let old = chat.stream_id();
+            match interruption {
+                "disconnect" => {
+                    chat.frame("error", Value::Null);
+                    chat.input(json!({"op":"visibility","visible":true}));
+                }
+                "wake" => {
+                    chat.input(json!({"op":"visibility","visible":false}));
+                    elapse(&chat);
+                    chat.input(json!({"op":"visibility","visible":true}));
+                }
+                _ => chat.input(json!({"op":"network"})),
+            }
+            chat.input(json!({"op":"tick"}));
+            assert_ne!(chat.stream_id(), old, "{interruption}");
+            chat.frame("snapshot", snapshot(6));
+            let attempts = sent(&chat);
+            assert_eq!(attempts.len(), 2, "{interruption}");
+            let (retry, body) = &attempts[1];
+            assert_eq!(body, request);
+            let mut echo = line(7);
+            echo["clientTag"] = json!(tag);
+            if echo_first {
+                chat.frame("message", echo.clone());
+                assert!(chat.pending.is_empty());
+            }
+            chat.response(*retry, json!({"messages":[echo],"partial":false}));
+            chat.frame("message", echo.clone());
+            chat.frame("message", echo.clone());
+            elapse(&chat);
+            chat.input(json!({"op":"tick"}));
+            assert_eq!(
+                sent(&chat),
+                attempts,
+                "unexpected retry after {interruption}"
+            );
+            assert!(chat.pending.is_empty());
+            assert_eq!(
+                chat.ids(),
+                [6, 7],
+                "{interruption}, echo first {echo_first}"
+            );
+        }
+    }
+}
+
 #[test]
 fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     let mut chat = connected();
@@ -1135,12 +1243,6 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
             .iter()
             .filter(|effect| matches!(effect, Effect::Stream { .. }))
             .count()
-    };
-    let elapse = |chat: &Chat| {
-        chat.model.as_ref().unwrap().0.with(|ctx| {
-            ctx.eval::<(), _>("Date.now = ((now) => () => now + 25000)(Date.now())")
-                .unwrap()
-        });
     };
     chat.input(json!({"op":"visibility","visible":false}));
     chat.input(json!({"op":"visibility","visible":true}));
