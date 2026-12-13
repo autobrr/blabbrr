@@ -9,11 +9,10 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/client-parity.yml"
-      - "cmd/**"
-      - "internal/**"
       - "native/**"
-      - "go.*"
       - "web/**"
+      - "!web/**/*.go"
+      - "!**/*.md"
       - "Makefile"
 
 permissions:
@@ -29,7 +28,6 @@ jobs:
     timeout-minutes: 3
     outputs:
       desktop: ${{ steps.files.outputs.desktop }}
-      clients: ${{ steps.files.outputs.clients }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -39,23 +37,19 @@ jobs:
       - id: files
         run: |
           desktop=true
-          clients=true
           if [[ $GITHUB_EVENT_NAME == pull_request ]] &&
-            git diff --quiet HEAD^1 HEAD -- native web Makefile .github/package-desktop.sh .github/workflows/{client-parity,release}.yml .goreleaser.yaml; then
+            git diff --quiet HEAD^1 HEAD -- native web Makefile .github/package-desktop.sh \
+              .github/workflows/{client-parity,release}.yml .goreleaser.yaml ':(exclude)web/*.go' ':(exclude)*.md'; then
             desktop=false
-            if git diff --quiet HEAD^1 HEAD -- cmd internal go.mod go.sum; then
-              clients=false
-            fi
           fi
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
-          echo "clients=$clients" >> "$GITHUB_OUTPUT"
 
   clients:
     needs: changes
-    if: needs.changes.outputs.clients == 'true'
+    if: needs.changes.outputs.desktop == 'true'
     strategy:
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.desktop == 'true' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -96,9 +90,9 @@ jobs:
         run: |
           pnpm --dir web exec playwright-core install webkit
           make -o web-deps parity-macos
-      - if: needs.changes.outputs.desktop == 'true' && (github.event_name == 'pull_request' || github.ref_type == 'tag')
+      - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         run: bash .github/package-desktop.sh
-      - if: needs.changes.outputs.desktop == 'true' && (github.event_name == 'pull_request' || github.ref_type == 'tag')
+      - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-${{ runner.os }}

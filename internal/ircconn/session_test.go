@@ -202,12 +202,12 @@ func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 	server.Mode("ChanServ", "#chat", "-o", "zeph")
 	sink.waitFor(t, "zeph keeping voice after losing op", members(
 		domain.Member{Nick: "bitowl", Role: domain.RoleVoice}, domain.Member{Nick: "zeph", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
-	if sink.rosterChanges("#chat") <= before {
-		t.Error("a role change should tell the sink that the members of #chat changed")
-	}
 	sink.waitFor(t, "the role change shown in the channel", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindMode && line.Target == "#chat" && line.Nick == "ChanServ" && line.Text == "-o zeph" && !line.Self
 	}))
+	if sink.rosterChanges("#chat") <= before {
+		t.Error("a role change should tell the sink that the members of #chat changed")
+	}
 	server.Say("bitowl", "#chat", "hello")
 	sink.waitFor(t, "a line that carries the role of its sender", hasLine(func(line ircconn.Line) bool {
 		return line.Nick == "bitowl" && line.Text == "hello" && line.Role == domain.RoleVoice
