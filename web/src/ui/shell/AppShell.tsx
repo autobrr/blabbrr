@@ -11,7 +11,7 @@ import { Composer, createDrafts } from "../composer"
 import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { ConversationDialog, NetworkEditor, RemoveNetwork } from "../networks"
-import { Palette, Shortcuts } from "../palette"
+import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { Button, toast, Toaster } from "../primitives"
 import { SearchDialog, type SearchRequest } from "../search"
@@ -27,6 +27,7 @@ import { useDocked } from "./panels"
 type Panel =
   | { readonly kind: "search"; readonly request: SearchRequest }
   | { readonly kind: "setup"; readonly from?: SettingsSection }
+  | { readonly kind: "quiet"; readonly room: BufferId | null; readonly from?: SettingsSection }
   | { readonly kind: "conversation"; readonly privateChat: boolean }
   | { readonly kind: "palette" }
   | { readonly kind: "shortcuts" }
@@ -252,6 +253,10 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       onJump={() => setPanel({ kind: "palette" })}
       onSearch={() => openSearch({ text: "" })}
       onMentions={showMentions}
+      onQuiet={(room) => {
+        showPane.current?.("chat")
+        setPanel({ kind: "quiet", room })
+      }}
       onConversation={(id, privateChat) => {
         setSubject(id)
         showPane.current?.("chat")
@@ -412,6 +417,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         onSearch={(text) => openSearch(text === "" ? { text } : { text, scope: "everywhere" })}
         onMentions={showMentions}
         onUnread={() => moveUnread(false)}
+        onQuiet={() => setPanel({ kind: "quiet", room: null })}
         onShortcuts={() => setPanel({ kind: "shortcuts" })}
         onAddNetwork={() => setPanel({ kind: "setup" })}
         onAppearance={() => setPanel({ kind: "appearance" })}
@@ -419,6 +425,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         onChannelSettings={channelSettings}
         docking={sides.docking && { ...sides.docking, toggle: docked.toggle }}
       />
+      {panel?.kind === "quiet" && <QuietDialog room={panel.room} onClose={close} />}
       <Shortcuts open={panel?.kind === "shortcuts"} onClose={close} />
       <SearchDialog request={panel?.kind === "search" ? panel.request : null} scope={buffer} onClose={close} onJump={jump} />
       <SetupDialog open={panel?.kind === "setup"} onClose={close} />
@@ -433,6 +440,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         section={panel?.kind === "settings" ? panel.section : null}
         onClose={close}
         onJump={jump}
+        onQuiet={() => setPanel({ kind: "quiet", room: null, from: "notifications" })}
         onAddNetwork={() => setPanel({ kind: "setup", from: "networks" })}
         onEditNetwork={(id) => {
           setSubject(id)

@@ -3,7 +3,7 @@ import { globSync } from "node:fs"
 
 import { run } from "./fixtures.mjs"
 
-const paired = ["activity", "client-parity", "gate"]
+const paired = ["activity", "client-parity", "conversations", "gate"]
 const helpers = ["browser", "notices", "preview-cards", "push", "visitor"]
 const external = ["real-server"]
 const timing = ["panes", "scroll", "viewport"]

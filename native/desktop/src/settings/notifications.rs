@@ -104,7 +104,14 @@ impl Window {
                 }),
             );
         }
-        stack().gap(0.).child(words).child(device)
+        let quiet = settings_button("quiet-mode", layout::QUIET_TITLE, false, rem)
+            .w_full()
+            .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Quiet(None), tx));
+        stack()
+            .gap(0.)
+            .child(words)
+            .child(device)
+            .child(quiet.mt(1.5 * rem))
     }
 
     fn ping_input(&self, alerts: &AlertsPanel) -> El {

@@ -15,6 +15,7 @@ type Props = {
   readonly onPick: (buffer: BufferId) => void
   readonly onSearch: (text: string) => void
   readonly onUnread: () => void
+  readonly onQuiet: () => void
   readonly onShortcuts: () => void
   readonly onMentions: () => void
   readonly onAddNetwork: () => void
@@ -32,7 +33,7 @@ export function Palette({ open, onClose, ...actions }: Props) {
   )
 }
 
-function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
+function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
   const session = useSession()
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
@@ -66,6 +67,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onMentions, onAd
     Unread: onUnread,
     Bookmarks: () => onSearch("is:bookmark"),
     Shortcuts: onShortcuts,
+    Quiet: onQuiet,
     Modes: () => onChannelSettings?.(),
     Add: onAddNetwork,
     Themes: onAppearance,

@@ -144,6 +144,7 @@ type Buffer struct {
 	Name        string        `json:"name"`
 	Kind        BufferKind    `json:"kind"`
 	Muted       bool          `json:"muted,omitzero"`
+	MutedUntil  UnixMilli     `json:"mutedUntil,omitzero"`
 	Pinned      bool          `json:"pinned,omitzero"`
 	Position    int           `json:"position,omitzero"`
 	Closed      bool          `json:"closed,omitzero"`
@@ -254,22 +255,28 @@ const (
 )
 
 type Preferences struct {
-	Revision       int64        `json:"revision"`
-	StatusMessages StatusMode   `json:"statusMessages"`
-	NetworkClick   NetworkClick `json:"networkClick"`
-	NetworkIcons   bool         `json:"networkIcons"`
-	GatherMuted    bool         `json:"gatherMuted"`
-	LinkPreviews   bool         `json:"linkPreviews"`
-	NeverPreview   []string     `json:"neverPreview"`
+	DoNotDisturbUntil UnixMilli    `json:"doNotDisturbUntil,omitzero"`
+	Revision          int64        `json:"revision"`
+	StatusMessages    StatusMode   `json:"statusMessages"`
+	NetworkClick      NetworkClick `json:"networkClick"`
+	NetworkIcons      bool         `json:"networkIcons"`
+	GatherMuted       bool         `json:"gatherMuted"`
+	LinkPreviews      bool         `json:"linkPreviews"`
+	NeverPreview      []string     `json:"neverPreview"`
+}
+
+func (p Preferences) Quiet(now UnixMilli) bool {
+	return p.DoNotDisturbUntil == -1 || p.DoNotDisturbUntil > now
 }
 
 type PreferencesChange struct {
-	StatusMessages *StatusMode   `json:"statusMessages,omitzero"`
-	NetworkClick   *NetworkClick `json:"networkClick,omitzero"`
-	NetworkIcons   *bool         `json:"networkIcons,omitzero"`
-	GatherMuted    *bool         `json:"gatherMuted,omitzero"`
-	LinkPreviews   *bool         `json:"linkPreviews,omitzero"`
-	NeverPreview   *[]string     `json:"neverPreview,omitzero"`
+	DoNotDisturbUntil *UnixMilli    `json:"doNotDisturbUntil,omitzero"`
+	StatusMessages    *StatusMode   `json:"statusMessages,omitzero"`
+	NetworkClick      *NetworkClick `json:"networkClick,omitzero"`
+	NetworkIcons      *bool         `json:"networkIcons,omitzero"`
+	GatherMuted       *bool         `json:"gatherMuted,omitzero"`
+	LinkPreviews      *bool         `json:"linkPreviews,omitzero"`
+	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
 }
 
 type PreviewChoice string

@@ -61,6 +61,7 @@ impl Window {
             }
             Mentions => self.mentions(tx),
             Shortcuts => self.show(Screen::Shortcuts, tx),
+            Quiet => self.show(Screen::Quiet(None), tx),
             Unread => self.move_unread(false, tx),
             Bookmarks => {
                 self.show(Screen::Search, tx);

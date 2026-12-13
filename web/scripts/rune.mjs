@@ -52,6 +52,7 @@ const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase()
 const { nickIcons, networkIcons, previewIcons, roomIcons, relayIcon } = await import("../src/ui/kit/commandIcons.ts")
 const commandSets = { Nick: nickIcons, Network: networkIcons, Room: roomIcons, Preview: previewIcons }
 const commandNames = (icons) => Object.keys(icons).map((key) => key[0].toUpperCase() + key.slice(1))
+const { quietTitle, temporaryMuteTitle } = await import("../src/core/presentation/quiet.ts")
 const { destinations, jumpTitle, jumpPlaceholder, panelKeys, shortcuts, shortcutsTitle } = await import("../src/core/presentation/commands.ts")
 await writeFile(resolve(process.argv[2], "../destinations.rs"),
   Object.entries(commandSets).map(([name, icons]) =>
@@ -153,6 +154,8 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const BACK_TO_CHAT:&str=" + JSON.stringify(backToChat) + ";",
   ...Object.entries(groupLabels).map(([key, text]) => "pub const GROUP_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
+  "pub const QUIET_TITLE:&str=" + JSON.stringify(quietTitle) + ";",
+  "pub const TEMPORARY_MUTE:&str=" + JSON.stringify(temporaryMuteTitle) + ";",
   "pub const SHORTCUTS_TITLE:&str=" + JSON.stringify(shortcutsTitle) + ";",
   "pub const SHORTCUT_ROWS:&[(&str,&str,bool)]=&[" + shortcuts.map(([label, key, modifier]) => "(" + JSON.stringify(label) + "," + JSON.stringify(key) + "," + String(modifier) + ")").join(",") + "];",
   "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",

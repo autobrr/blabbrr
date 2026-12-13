@@ -73,7 +73,7 @@ func (s signedIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs.FS) Parts {
 	t.Helper()
-	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{Hold: 50 * time.Millisecond})
+	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{Hold: 50 * time.Millisecond, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		t.Fatal(err)
 	}

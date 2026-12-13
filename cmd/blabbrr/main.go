@@ -131,7 +131,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		}
 	}
 	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
-	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{Contact: config.PushContact})
+	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		return err
 	}

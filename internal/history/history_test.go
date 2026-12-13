@@ -867,7 +867,7 @@ func TestAChannelJoinedWhileItsNetworkIsMutedIsMutedToo(t *testing.T) {
 	if _, err := opened.store.MuteNetwork(ctx, 999, true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("muting a network that does not exist gave %v, want not found", err)
 	}
-	if _, err := opened.store.MuteBuffer(ctx, 999, true); !errors.Is(err, ErrNotFound) {
+	if _, err := opened.store.MuteBuffer(ctx, 999, true, 0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("muting a buffer that does not exist gave %v, want not found", err)
 	}
 }

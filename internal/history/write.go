@@ -375,13 +375,13 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 	}.Relayed(speaker, cut), nil
 }
 
-func (s *Store) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool) (domain.Buffer, error) {
+func (s *Store) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool, until domain.UnixMilli) (domain.Buffer, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("begin mute buffer: %w", err)
 	}
 	defer rollback(tx)
-	result, err := tx.ExecContext(ctx, `UPDATE buffers SET muted = ? WHERE id = ?`, muted, buffer)
+	result, err := tx.ExecContext(ctx, `UPDATE buffers SET muted = ?, muted_until = ? WHERE id = ?`, muted, until, buffer)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("mute buffer %d: %w", buffer, err)
 	}

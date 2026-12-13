@@ -274,9 +274,16 @@ func (b *Bouncer) SetRead(ctx context.Context, buffer domain.BufferID, change do
 	})
 }
 
-func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool) (domain.Buffer, error) {
+func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool, minutes int) (domain.Buffer, error) {
+	if minutes < 0 || minutes > 24*60 || (!muted && minutes != 0) {
+		return domain.Buffer{}, fmt.Errorf("%w: choose a mute duration up to 24 hours", ErrInvalid)
+	}
 	return perform(ctx, b, func(ctx context.Context) (domain.Buffer, error) {
-		changed, err := b.store.MuteBuffer(ctx, buffer, muted)
+		var until domain.UnixMilli
+		if minutes > 0 {
+			until = domain.UnixMilli(time.Now().Add(time.Duration(minutes) * time.Minute).UnixMilli())
+		}
+		changed, err := b.store.MuteBuffer(ctx, buffer, muted && minutes == 0, until)
 		if err != nil {
 			return domain.Buffer{}, err
 		}

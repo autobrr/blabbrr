@@ -36,7 +36,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -71,6 +71,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
       return Promise.resolve({ buffer: target, readUpTo: upTo, unread: 0, mentions: 0 })
     },
     addNetwork: () => new Promise<NetworkStatus>((resolve, reject) => adds.push({ resolve, reject })),
+    muteFor: (target, minutes) => Promise.resolve(buffer(target, { muted: true, mutedUntil: now() + minutes * 60_000 })),
     muteBuffer: (target, muted) => new Promise((resolve, reject) => mutes.push({ target: `buffer ${target}`, muted, resolve: () => resolve(buffer(target, { muted })), reject })),
     choosePreviews: (target, choice) => new Promise((resolve, reject) => choices.push({ buffer: target, choice, resolve: () => resolve(buffer(target, { previews: choice })), reject })),
     muteNetwork: (target, muted) =>
@@ -101,7 +102,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
       }
     },
     newTag: () => `tag-${++tags}`,
-    now: () => 42,
+    now,
     later: (run, delayMs) => {
       const timer = { run, delayMs, cancelled: false }
       timers.push(timer)
@@ -881,6 +882,24 @@ describe("session", () => {
     expect(built.reads).toEqual([{ buffer: 1, upTo: 4 }])
   })
 
+  it.each(["read", "snapshot", "buffer"])("resumes reading after another device clears a manual unread marker (%s)", async (path) => {
+    const built = await started([message(1), message(2), message(3)], { buffers: [buffer(1, { newest: 3 })] })
+    built.session.markUnread(1, 2)
+    await built.flush()
+    const saved = buffer(1, { newest: 3, readVersion: 1, readUpTo: 3, unread: 0 })
+    if (path === "read") built.emit({ type: "read", state: { ...saved, buffer: saved.id } })
+    if (path === "buffer") built.emit({ type: "buffer", buffer: saved })
+    if (path === "snapshot") {
+      built.link("reconnecting")
+      built.link("live")
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [saved], head: 3, preferences: defaultPreferences } })
+    }
+    built.emit({ type: "message", message: message(4) })
+    built.runTimers()
+    expect(built.session.getState().buffers[0]).toMatchObject({ readUpTo: 4, unread: 0, readVersion: 1 })
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 4 }])
+  })
+
   it.each(["replay", "reset", "menu"])("keeps unread counts until resumed history arrives or is marked read (%s)", async (path) => {
     const built = await started([message(1)])
     built.session.attend(false)
@@ -1602,6 +1621,42 @@ describe("signing in", () => {
     built.session.orderBuffer(3, false)
     expect(saves.at(-1)).toEqual([3, [3, 2], false])
     built.session.stop()
+  })
+
+  it("expires temporary mutes and Do Not Disturb without clearing permanent mutes or unread messages", async () => {
+    let now = 100
+    const built = rig([], {}, () => now)
+    const { session, emit } = built
+    session.start()
+    await built.flush()
+    built.link("live")
+    const buffers = [
+      buffer(1), buffer(2, { muted: true, mutedUntil: 200, unread: 2 }),
+      buffer(3, { muted: true }), buffer(4, { network: 2, muted: true, mutedUntil: 400 }),
+    ]
+    emit({ type: "snapshot", resumed: false, snapshot: {
+      networks: [network, { ...network, id: 2, muted: true }], buffers, head: 0,
+      preferences: { ...defaultPreferences, doNotDisturbUntil: 300 },
+    } })
+    const room = (id: number) => session.getState().buffers.find((entry) => entry.id === id)
+    expect(room(2)?.muted).toBe(true)
+    now = 200
+    built.runTimers()
+    expect(room(2)).toMatchObject({ muted: false, unread: 2 })
+    expect(session.getState().preferences.doNotDisturbUntil).toBe(300)
+    emit({ type: "buffer", buffer: buffer(2, { muted: true, mutedUntil: 900 }) })
+    now = 400
+    built.runTimers()
+    expect(session.getState().preferences.doNotDisturbUntil).toBe(0)
+    for (const id of [2, 3, 4]) expect(room(id)?.muted).toBe(true)
+    session.pause(null, -1)
+    expect(built.settings[0]?.change).toEqual({ doNotDisturbUntil: -1 })
+    now = 1000
+    built.runTimers()
+    expect(room(2)?.muted).toBe(false)
+    expect(session.getState().preferences.doNotDisturbUntil).toBe(-1)
+    session.stop()
+    expect(built.timers.every((timer) => timer.cancelled)).toBe(true)
   })
 
   describe("network order", () => {

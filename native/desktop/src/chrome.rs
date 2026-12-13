@@ -251,7 +251,7 @@ pub fn sidebar(s: &Window) -> El {
             rem,
         ));
     }
-    col()
+    let mut list = col()
         .role("navigation")
         .label(layout::GROUP_SIDEBAR)
         .w(layout::SIDEBAR * rem - 1.)
@@ -281,29 +281,35 @@ pub fn sidebar(s: &Window) -> El {
                 )
                 .child(mentions),
         )
-        .child(s.sidebar_rooms())
-        .child(
-            group()
-                .key("sidebar-tools")
-                .gap(0.25 * rem)
-                .child(
-                    tool(rem, "add-network", "Add a network", &PLUS, None)
-                        .py(layout::TOOLPAD * rem + 1.)
-                        .w(0.)
-                        .grow(1.)
-                        .border(1., edge())
-                        .border_dash(3., 3.)
-                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
-                )
-                .child(
-                    icon_button(rem, "appearance", "Change the theme", &PALETTE)
-                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
-                )
-                .child(
-                    icon_button(rem, "settings", "Settings", &GEAR)
-                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Settings, tx)),
-                ),
-        )
+        .child(s.sidebar_rooms());
+    if s.chat.alerts_paused() {
+        list = list.child(
+            tool(rem, "quiet-active", layout::QUIET_TITLE, &MUTE, None)
+                .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Quiet(None), tx)),
+        );
+    }
+    list.child(
+        group()
+            .key("sidebar-tools")
+            .gap(0.25 * rem)
+            .child(
+                tool(rem, "add-network", "Add a network", &PLUS, None)
+                    .py(layout::TOOLPAD * rem + 1.)
+                    .w(0.)
+                    .grow(1.)
+                    .border(1., edge())
+                    .border_dash(3., 3.)
+                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
+            )
+            .child(
+                icon_button(rem, "appearance", "Change the theme", &PALETTE)
+                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
+            )
+            .child(
+                icon_button(rem, "settings", "Settings", &GEAR)
+                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Settings, tx)),
+            ),
+    )
 }
 
 pub fn header(s: &Window, sides: layout::SidePanels) -> El {

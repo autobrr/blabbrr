@@ -10,6 +10,7 @@ pub enum Screen {
     Channels,
     Jump,
     Shortcuts,
+    Quiet(Option<u64>),
     Search,
     Settings,
     Themes,
@@ -39,6 +40,8 @@ impl Screen {
             Self::Channels => layout::GROUP_SIDEBAR,
             Self::Jump => layout::JUMP_TITLE,
             Self::Shortcuts => layout::SHORTCUTS_TITLE,
+            Self::Quiet(None) => layout::QUIET_TITLE,
+            Self::Quiet(Some(_)) => layout::TEMPORARY_MUTE,
             Self::Search => "Search history",
             Self::Settings => "Settings",
             Self::Themes => layout::THEME_TITLE,
@@ -333,7 +336,10 @@ impl Window {
         }
         let previous = self.screen;
         let networks = self.form.section == Some(layout::Section::Networks);
-        let returning = networks && self.screen != Screen::Settings && screen == Screen::None;
+        let alerts = self.form.section == Some(layout::Section::Notifications);
+        let returning = (networks || alerts && self.screen == Screen::Quiet(None))
+            && self.screen != Screen::Settings
+            && screen == Screen::None;
         let nested = matches!(
             screen,
             Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_)
@@ -342,7 +348,9 @@ impl Window {
         self.choose_section(None);
         self.screen = screen;
         self.form = Form::default();
-        if returning || (networks && nested) {
+        if alerts && (returning || screen == Screen::Quiet(None)) {
+            self.choose_section(Some(layout::Section::Notifications));
+        } else if returning || (networks && nested) {
             self.choose_section(Some(layout::Section::Networks));
         }
         tx.instant();
@@ -544,6 +552,7 @@ impl Window {
             Screen::Settings => Some(layout::SETTINGS),
             Screen::Jump => Some(layout::PALETTE),
             Screen::Shortcuts => Some(layout::SHORTCUTS),
+            Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),

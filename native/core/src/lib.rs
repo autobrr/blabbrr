@@ -660,6 +660,14 @@ impl Chat {
     pub fn row_version(&self) -> u64 {
         self.row_version
     }
+    pub fn alerts_paused(&self) -> bool {
+        self.preferences["doNotDisturbUntil"]
+            .as_i64()
+            .is_some_and(|until| until != 0)
+    }
+    pub fn pause(&mut self, room: Option<u64>, minutes: i64) {
+        self.apply(json!({"op":"pause","room":room,"minutes":minutes}));
+    }
     pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<u64>) {
         self.apply(json!({"op":"orderBuffer","room":room,"pinned":pinned,"over":over}));
     }

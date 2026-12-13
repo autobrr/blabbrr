@@ -1,4 +1,4 @@
-import { panelKeys, groupLabels, waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -28,6 +28,7 @@ type Props = {
   readonly onJump: () => void
   readonly onSearch: () => void
   readonly onMentions: () => void
+  readonly onQuiet: (room: BufferId | null) => void
   readonly onConversation: (network: NetworkId, privateChat: boolean) => void
   readonly onAddNetwork: () => void
   readonly onEditNetwork: (network: NetworkId) => void
@@ -37,7 +38,7 @@ type Props = {
   readonly onSettings: () => void
 }
 
-export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
+export function Sidebar({ onPick, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
   const session = useSession()
   const networks = useSessionState((state) => state.networks)
   const buffers = useSessionState((state) => state.buffers)
@@ -46,6 +47,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, 
   const { folded, setFolded } = useFolds()
   const folding = useSessionState((state) => state.preferences.networkClick) === "fold"
   const marked = useSessionState((state) => state.preferences.networkIcons)
+  const quietMode = useSessionState((state) => !!state.preferences.doNotDisturbUntil)
   const gather = useSessionState((state) => state.preferences.gatherMuted)
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
@@ -74,6 +76,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, 
       toast(preview.notice)
     }
     const run: Record<RoomCommand, () => void> = {
+      pause: () => onQuiet(buffer.id),
       pin: () => session.orderBuffer(buffer.id, true),
       unpin: () => session.orderBuffer(buffer.id, false),
       up: () => session.orderBuffer(buffer.id, pinned, up),
@@ -272,6 +275,12 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, 
           )}
         </div>
       </div>
+      {quietMode && (
+        <button type="button" className="tool" onClick={() => onQuiet(null)}>
+          <BellOff size={15} aria-hidden />
+          <span>{quietTitle}</span>
+        </button>
+      )}
       <div className="sidebar-foot">
         <button type="button" className="tool add-network" onClick={onAddNetwork}>
           <Plus size={15} aria-hidden />

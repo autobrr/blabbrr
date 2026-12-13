@@ -1507,7 +1507,8 @@
   }
 
   .row:hover > .row-actions,
-  .row:has(:focus-visible) > .row-actions {
+  .row:has(:focus-visible) > .row-actions,
+  .row-actions:has(.message-more[data-state="open"]) {
     display: flex;
     opacity: 1;
     transition: opacity var(--action-fade) ease-out;

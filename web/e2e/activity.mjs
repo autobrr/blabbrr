@@ -1024,7 +1024,7 @@ async function unreadBadges(url) {
     }
     await room.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews", "Pin conversation", "Move up", "Close private chat"])
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Mute for…", "Show link previews", "Pin conversation", "Move up", "Close private chat"])
     return { styles, actions }
   } finally {
     await browser.close()
@@ -2270,6 +2270,8 @@ async function orderHeaders(url) {
     await row("North").locator(".network-menu:focus").waitFor({ timeout: 3000 })
     await fold.press("Alt+Shift+ArrowDown")
     assert.deepEqual(await names.allTextContents(), ["North", "South"])
+    assert.equal(await active.locator(".room-name").textContent(), "spruce", "next unread from the network header")
+    await page.locator(".sidebar .room", { hasText: before }).click()
     await move("keys", ".network-fold", "Down")
     await move("keys", ".network-head", "Up")
     await move("drag", ".network-head", "Down")

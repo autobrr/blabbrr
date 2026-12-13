@@ -243,12 +243,13 @@ func (s *Server) muteBuffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Muted bool `json:"muted"`
+		Muted   bool `json:"muted"`
+		Minutes int  `json:"minutes"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	changed, err := s.chat.MuteBuffer(r.Context(), buffer, body.Muted)
+	changed, err := s.chat.MuteBuffer(r.Context(), buffer, body.Muted, body.Minutes)
 	if err != nil {
 		s.fail(w, err)
 		return

@@ -333,6 +333,9 @@ impl Palette {
 }
 
 impl Chat {
+    pub fn quiet_panel(&self, room: Option<u64>) -> QuietPanel {
+        self.query(json!({"kind":"quiet","room":room}))
+    }
     pub fn unread_target(&self, backwards: bool) -> Option<(u64, u64)> {
         self.query(json!({"kind":"unreadTarget","backwards":backwards}))
     }
@@ -903,6 +906,18 @@ pub struct NickAction {
     pub command: NickCommand,
     pub label: String,
     pub value: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct QuietPanel {
+    pub hint: String,
+    pub choices: Vec<QuietChoice>,
+}
+
+#[derive(Deserialize)]
+pub struct QuietChoice {
+    pub minutes: i64,
+    pub label: String,
 }
 
 #[derive(Deserialize)]

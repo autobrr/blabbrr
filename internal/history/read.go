@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -210,14 +211,14 @@ func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buf
 	buffer := domain.Buffer{ID: id}
 	var kind, topicStyle, previews string
 	err := db.QueryRowContext(ctx,
-		`SELECT b.network_id, b.name, b.kind, b.muted OR n.muted, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
+		`SELECT b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
 		        coalesce((SELECT max(id) FROM messages WHERE buffer_id = b.id), 0),
 		        (SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? = ? LIMIT ?)),
 		        (SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? != 0 LIMIT ?)),
 		        b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews
 		 FROM buffers b JOIN networks n ON n.id = b.network_id WHERE b.id = ?`,
 		flagConversational|flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap, id).
-		Scan(&buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
+		Scan(&buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
 			&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
@@ -225,6 +226,7 @@ func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buf
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("load buffer %d: %w", id, err)
 	}
+	buffer.Muted = buffer.Muted || buffer.MutedUntil > domain.UnixMilli(time.Now().UnixMilli())
 	buffer.Kind = domain.BufferKind(kind)
 	buffer.Previews = domain.PreviewChoice(previews)
 	if topicStyle != "" && json.Unmarshal([]byte(topicStyle), &buffer.Topic.Style) != nil {

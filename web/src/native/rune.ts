@@ -56,6 +56,7 @@ import {
   networkControls,
   sidebarFor,
   unreadTarget,
+  quietPanel,
   roomBadge,
   conversationForm,
   nickActions,
@@ -211,6 +212,7 @@ type Input =
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "mark"; rooms: number[] }
+  | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
   | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number; unread?: boolean }
@@ -344,6 +346,7 @@ export function input(raw: string) {
     case "command":
       session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
       return
+    case "pause": session.pause(event.room, event.minutes); return
     case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
     case "mark":
       for (const room of event.rooms) session.markRead(room)
@@ -493,6 +496,7 @@ type QueryInput =
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "wheel"; origin: Pane; dx: number; at: number }
+  | { kind: "quiet"; room: number | null }
   | { kind: "unreadTarget"; backwards: boolean }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
@@ -627,6 +631,10 @@ function answer(request: QueryInput) {
     return chat ? previewOptions(preferences, chat, request.site) : null
   }
   const room = buffers.find((b) => b.id === active)
+  if (request.kind === "quiet") {
+    const name = buffers.find((entry) => entry.id === request.room)?.name
+    return quietPanel(request.room === null ? null : name ?? "this conversation", preferences.doNotDisturbUntil)
+  }
   if (request.kind === "unreadTarget") {
     const target = unreadTarget(networks, buffers, active, preferences.gatherMuted, request.backwards)
     return target && [target.room, target.after]

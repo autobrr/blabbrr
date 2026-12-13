@@ -3,6 +3,7 @@ package prefs
 import (
 	"bytes"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,18 +24,22 @@ func Default() domain.Preferences {
 func Decode(document []byte) domain.Preferences {
 	decoded := Default()
 	var loose struct {
-		Revision       int64    `json:"revision"`
-		StatusMessages string   `json:"statusMessages"`
-		NetworkClick   string   `json:"networkClick"`
-		NetworkIcons   *bool    `json:"networkIcons"`
-		GatherMuted    *bool    `json:"gatherMuted"`
-		LinkPreviews   bool     `json:"linkPreviews"`
-		NeverPreview   []string `json:"neverPreview"`
+		DoNotDisturbUntil domain.UnixMilli `json:"doNotDisturbUntil"`
+		Revision          int64            `json:"revision"`
+		StatusMessages    string           `json:"statusMessages"`
+		NetworkClick      string           `json:"networkClick"`
+		NetworkIcons      *bool            `json:"networkIcons"`
+		GatherMuted       *bool            `json:"gatherMuted"`
+		LinkPreviews      bool             `json:"linkPreviews"`
+		NeverPreview      []string         `json:"neverPreview"`
 	}
 	if len(document) == 0 || json.Unmarshal(document, &loose) != nil {
 		return decoded
 	}
 	decoded.Revision = max(loose.Revision, 0)
+	if validPause(loose.DoNotDisturbUntil) {
+		decoded.DoNotDisturbUntil = loose.DoNotDisturbUntil
+	}
 	if mode := domain.StatusMode(loose.StatusMessages); validStatus(mode) {
 		decoded.StatusMessages = mode
 	}
@@ -58,8 +63,18 @@ func Encode(preferences domain.Preferences) ([]byte, error) {
 	return json.Marshal(preferences)
 }
 
+func validPause(until domain.UnixMilli) bool {
+	return until >= -1 && until <= 253402300799999
+}
+
 func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.Preferences, error) {
 	next := current
+	if change.DoNotDisturbUntil != nil {
+		if !validPause(*change.DoNotDisturbUntil) {
+			return current, errors.New("choose a valid time to resume alerts")
+		}
+		next.DoNotDisturbUntil = *change.DoNotDisturbUntil
+	}
 	if change.StatusMessages != nil {
 		if !validStatus(*change.StatusMessages) {
 			return current, fmt.Errorf("status messages can be %q, %q or %q, not %q", domain.StatusGrouped, domain.StatusEach, domain.StatusHidden, *change.StatusMessages)

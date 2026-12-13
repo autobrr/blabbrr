@@ -1,6 +1,6 @@
 import type { Preferences, PreferencesChange } from "@/protocol"
 
-type Setting = Exclude<keyof PreferencesChange, "neverPreview">
+type Setting = Exclude<keyof PreferencesChange, "neverPreview" | "doNotDisturbUntil">
 type Control<K extends Setting> = {
   section: "chat" | "interface"
   title: string

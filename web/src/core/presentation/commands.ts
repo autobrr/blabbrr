@@ -1,4 +1,5 @@
 import type { Buffer, NetworkStatus } from "@/protocol"
+import { quietTitle } from "./quiet.ts"
 import type { SettingsSection } from "./settings"
 
 export type Score = (value: string, query: string) => number
@@ -25,7 +26,7 @@ export const shortcuts = [
 export const jumpTitle = "Jump to a channel or an action"
 export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
-export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "Shortcuts", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
+export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "Shortcuts", "Quiet", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
 export type Docking = { channels: boolean; people: boolean | null }
 type Command = Exclude<Destination, "Room" | "Settings">
@@ -54,6 +55,7 @@ function entries(channel: boolean, docking: Docking | null) {
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
     entry("Unread", "unread", "Next unread conversation", "next unread conversation activity"),
     entry("Bookmarks", "bookmarks", "Show bookmarks", "bookmarks saved messages"),
+    entry("Quiet", "quiet", quietTitle, "do not disturb dnd pause resume alerts notifications"),
     entry("Shortcuts", "shortcuts", shortcutsTitle, "keyboard shortcuts keys help", panelKeys.shortcuts),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
     entry("Add", "add", "Add a network", "add a network tracker"),

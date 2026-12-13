@@ -82,6 +82,7 @@ export type SessionOptions = {
     | "markUnread"
     | "bookmark"
     | "muteBuffer"
+    | "muteFor"
     | "choosePreviews"
     | "setRelay"
     | "moderate"
@@ -140,6 +141,7 @@ export type Session = {
   readonly markRead: (buffer: BufferId) => void
   readonly bookmark: (message: MessageId, saved: boolean) => void
   readonly markUnread: (buffer: BufferId, from: MessageId) => void
+  readonly pause: (buffer: BufferId | null, minutes: number) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
@@ -310,9 +312,34 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  let quietTimer: Cancel | null = null
+  const refreshQuiet = () => {
+    quietTimer?.()
+    quietTimer = null
+    const instant = now()
+    let next = Infinity
+    const until = state.preferences.doNotDisturbUntil ?? 0
+    const preferences = until > 0 && until <= instant ? { ...state.preferences, doNotDisturbUntil: 0 } : state.preferences
+    if (until > instant) next = until
+    let refreshed: Buffer[] | undefined
+    for (const [index, room] of state.buffers.entries()) {
+      if (!room.mutedUntil) continue
+      if (room.mutedUntil > instant) {
+        next = Math.min(next, room.mutedUntil)
+        continue
+      }
+      refreshed ??= [...state.buffers]
+      const muted = state.networks.some((entry) => entry.id === room.network && entry.muted)
+      refreshed[index] = { ...room, muted, mutedUntil: undefined }
+    }
+    if (refreshed || preferences !== state.preferences) patch({ buffers: refreshed ?? state.buffers, preferences })
+    if (next !== Infinity) quietTimer = later(refreshQuiet, Math.min(next - instant, 86_400_000))
+  }
+
   const settle = (step: Step) => {
     book = step.book
     patch({ preferences: shown(book), savedPreferences: book.saved, preferencesProblem: book.problem })
+    refreshQuiet()
     const change = step.send
     if (change === null) {
       return
@@ -326,6 +353,7 @@ export function createSession(options: SessionOptions): Session {
         if (connection !== stream) return
         const signedOut = refused(error)
         settle(answered(book, { problem: preferencesProblem(error, signedOut) }))
+        if (change.doNotDisturbUntil !== undefined && !signedOut) patch({ notice: "Could not change Do Not Disturb." })
       },
     )
   }
@@ -371,6 +399,8 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const disconnect = () => {
+    quietTimer?.()
+    quietTimer = null
     orderSave = null
     muteTurns.clear()
     stream?.close()
@@ -553,9 +583,12 @@ export function createSession(options: SessionOptions): Session {
     }, readDelayMs)
   }
 
-  const newReadVersion = (id: BufferId, next: Pick<Buffer, "readVersion" | "unread" | "readUpTo">) => {
+  const reconcileRead = (id: BufferId, next: Pick<Buffer, "readVersion" | "unread" | "readUpTo">) => {
     const known = bufferOf(id)
-    if (!known || (next.readVersion ?? 0) <= (known.readVersion ?? 0)) return
+    const version = next.readVersion ?? 0
+    if (!known || version < (known.readVersion ?? 0)) return
+    if (heldUnread === id && (next.unread === 0 || next.readUpTo > known.readUpTo)) heldUnread = null
+    if (version === (known.readVersion ?? 0)) return
     reads.get(id)?.cancel?.()
     reads.delete(id)
     if (state.active === id && next.unread > 0) {
@@ -570,8 +603,7 @@ export function createSession(options: SessionOptions): Session {
     const version = read.readVersion ?? 0
     const previous = known.readVersion ?? 0
     if (version < previous || (version === previous && read.readUpTo < known.readUpTo)) return
-    newReadVersion(read.buffer, read)
-    if (heldUnread === read.buffer && read.unread === 0) heldUnread = null
+    reconcileRead(read.buffer, read)
     patch({
       buffers: state.buffers.map((entry) => entry.id === read.buffer
         ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions }
@@ -634,11 +666,12 @@ export function createSession(options: SessionOptions): Session {
 
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
-    newReadVersion(buffer.id, buffer)
+    reconcileRead(buffer.id, buffer)
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
       buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, unread: was.unread, mentions: was.mentions }
     }
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
+    if (was?.mutedUntil || buffer.mutedUntil) refreshQuiet()
     if (opening === buffer.id && !buffer.closed) {
       opening = null
       open(buffer.id)
@@ -704,7 +737,7 @@ export function createSession(options: SessionOptions): Session {
         roster.invalidate()
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
-        for (const buffer of event.snapshot.buffers) newReadVersion(buffer.id, buffer)
+        for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
@@ -715,6 +748,7 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        refreshQuiet()
         if (!event.resumed) {
           applyGap(event.snapshot.head)
         }
@@ -1122,6 +1156,16 @@ export function createSession(options: SessionOptions): Session {
       }
       patch({ buffers: state.buffers.map((entry) => (entry.id === buffer ? { ...entry, readUpTo: entry.newest, unread: 0, mentions: 0 } : entry)) })
       scheduleRead(buffer)
+    },
+    pause(buffer, minutes) {
+      if (buffer === null) {
+        settle(asked(book, { doNotDisturbUntil: minutes > 0 ? now() + minutes * 60_000 : minutes }))
+        return
+      }
+      const connection = stream
+      api.muteFor(buffer, minutes).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) patch({ notice: "Could not mute that conversation." })
+      })
     },
     mute(target, muted) {
       const key = "buffer" in target ? `buffer ${target.buffer}` : `network ${target.network}`

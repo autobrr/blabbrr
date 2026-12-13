@@ -17,7 +17,7 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
   return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
 }
 
-export type RoomCommand = "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close"
+export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close"
 
 export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, peers: readonly Buffer[] = [], index = -1) {
   const mute = roomMute(buffer, network)
@@ -33,12 +33,13 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
     notice: shown ? `Links in ${buffer.name} stay plain now` : `Links in ${buffer.name} show a preview now`,
   }
   const item = (command: RoomCommand, label: string) => ({
-    command, label, destructive: command === "leave", opensDialog: command === "settings",
+    command, label, destructive: command === "leave", opensDialog: command === "settings" || command === "pause",
   })
   const groups = [
     [
       ...(behind(buffer) ? [item("read", "Mark as read")] : []),
       item(mute.muted ? "mute" : "unmute", mute.label),
+      ...(mute.muted && buffer.kind !== "server" ? [item("pause", "Mute for…")] : []),
       ...(buffer.kind === "server" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
     ],
     buffer.kind === "server" || buffer.closed ? [] : [

@@ -24,6 +24,7 @@ impl Window {
             return;
         }
         match command {
+            RoomCommand::Pause => self.show(Screen::Quiet(Some(id)), tx),
             RoomCommand::Pin => self.chat.order_buffer(id, true, None),
             RoomCommand::Unpin => self.chat.order_buffer(id, false, None),
             RoomCommand::Up => self.chat.order_buffer(id, menu.pinned, menu.up),
@@ -272,6 +273,27 @@ impl Window {
         let f = &self.form;
         match self.screen {
             Screen::Shortcuts => self.shortcuts(),
+            Screen::Quiet(room) => {
+                let panel = self.chat.quiet_panel(room);
+                let mut options = stack().child(hint(panel.hint));
+                for choice in panel.choices {
+                    let minutes = choice.minutes;
+                    options = options.child(
+                        settings::settings_button(
+                            &format!("pause-{minutes}"),
+                            &choice.label,
+                            minutes == 0,
+                            self.rem(),
+                        )
+                        .w_full()
+                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                            s.chat.pause(room, minutes);
+                            s.show(Screen::None, tx);
+                        }),
+                    );
+                }
+                options
+            }
             Screen::Modes(room) => self.modes(room),
             Screen::Message(id) => self.message_actions(id),
             Screen::Preview(room) => {

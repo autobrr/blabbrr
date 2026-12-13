@@ -69,6 +69,7 @@ export const buffer = z.object({
   readUpTo: id,
   readVersion: id.optional(),
   pinned: z.boolean().optional(),
+  mutedUntil: id.optional(),
   position: id.optional(),
   newest: id,
   unread: z.number().int(),
@@ -133,6 +134,7 @@ export const defaultPreferences = {
 } as const
 
 export const preferences = z.object({
+  doNotDisturbUntil: z.number().int().min(-1).optional().catch(undefined),
   revision: z.number().int().nonnegative().catch(0),
   statusMessages: z.enum(statusModes).catch(defaultPreferences.statusMessages),
   networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),

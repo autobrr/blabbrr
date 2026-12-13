@@ -44,7 +44,9 @@ impl Window {
                 .gap(0.25 * rem)
                 .child(
                     label(name, 0.875 * rem, 500., foreground())
-                        .on_press(move |_: &mut Window, tx: &mut Tx| tx.focus(key, false)),
+                        .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
+                        .on_press(move |_: &mut Window, tx: &mut Tx| tx.focus(key, false))
+                        .tab_index(-1),
                 )
                 .child(self.network_input(
                     key,
