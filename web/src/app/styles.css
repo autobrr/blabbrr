@@ -77,6 +77,8 @@
     --msg-selection-alpha: 40%;
     --msg-flash-alpha: 36%;
     --msg-mark-width: 3px;
+    --msg-match-thickness: 2px;
+    --msg-match-offset: 0.2em;
     --msg-edge-gap: 0.75rem;
     --msg-edge-pad: 18px;
     --msg-edge-size: 0.8125rem;
@@ -1764,8 +1766,8 @@
     background: none;
     color: inherit;
     text-decoration: underline;
-    text-decoration-thickness: 2px;
-    text-underline-offset: 0.2em;
+    text-decoration-thickness: var(--msg-match-thickness);
+    text-underline-offset: var(--msg-match-offset);
   }
 
   .mention-active {

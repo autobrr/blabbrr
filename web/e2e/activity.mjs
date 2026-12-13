@@ -724,7 +724,23 @@ async function chatControls(url) {
       const [selected, other] = await measureControls(options)
       assert.equal(await options.first().getAttribute("aria-selected"), "true")
       const [nick] = await measureControls(options.first().locator(".mention-nick"))
-      results.push({ theme, surface, buttons, popup, selected, other, nick })
+      await menu.evaluate(node => node.getAnimations().forEach(animation => animation.finish()))
+      await input.fill("🦀 @irc")
+      const match = menu.locator(".mention-nick mark")
+      await match.waitFor()
+      assert.equal(await match.textContent(), "irc")
+      const box = await menu.locator(".mention-nick").boundingBox()
+      const [{ ink }] = await measureControls(match)
+      const range = await match.boundingBox()
+      const clip = { x: Math.floor(range.x + range.width / 2), y: Math.round(box.y), width: 1, height: Math.round(box.height) }
+      const painted = await pixelCross(page, clip)
+      await match.evaluate(node => { node.style.textDecoration = "none" })
+      const plain = await pixelCross(page, clip)
+      const rows = Array.from({ length: clip.height }, (_, y) => y).filter(y =>
+        painted.slice(4 + y * 4, 8 + y * 4).some((value, i) => value !== plain[4 + y * 4 + i]))
+      assert(rows.length > 0)
+      const underline = { ink, thickness: rows.length, offset: rows[0] - clip.height / 2 }
+      results.push({ theme, surface, buttons, popup, selected, other, nick, underline })
     } finally {
       await browser.close()
     }

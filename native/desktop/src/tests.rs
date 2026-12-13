@@ -7303,6 +7303,45 @@ fn chat_controls() {
             &view["nick"]["ink"],
             "Mention nickname",
         );
+        replace_input(&mut rt, "composer", "🦀 @irc");
+        rt.settle_all();
+        rt.frame(0.016);
+        let key = "mention-nick-0";
+        let name = control(&rt, key);
+        assert_eq!(name.text.as_deref(), Some("birch"));
+        let [left, top, width, height] = name.rect;
+        let ink = name.text_color.unwrap().premul_srgb(1.);
+        let line = rt
+            .instances()
+            .iter()
+            .find(|p| {
+                let [x, y, w, h] = p.rect;
+                x >= left
+                    && x < left + width
+                    && y >= top
+                    && y < top + height
+                    && w > 4.
+                    && h <= 4.
+                    && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+            })
+            .expect("painted mention match");
+        let [x, y, w, h] = line.rect;
+        let mark = &view["underline"];
+        compare_ink(name.text_color.unwrap(), &mark["ink"], "Mention match");
+        assert_eq!(
+            h as f64,
+            mark["thickness"].as_f64().unwrap(),
+            "mention underline thickness {:?}, label {:?}, browser {mark}",
+            line.rect,
+            name.rect
+        );
+        let offset = y - top - height / 2.;
+        assert!(
+            (offset - mark["offset"].as_f64().unwrap() as f32).abs() <= 1.,
+            "mention offset {offset}, browser {mark}"
+        );
+        assert_eq!(rt.text_offset_at(key, x, top + height / 2.), Some(1));
+        assert_eq!(rt.text_offset_at(key, x + w, top + height / 2.), Some(4));
     }
 }
 

@@ -56,9 +56,14 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         .truncate();
     if let Some(range) = hit.highlight {
         let start = range.before.len();
-        let mut span = rune::Span::new(start, start + range.text.len());
-        span.underline = Some(ink);
-        name = name.spans(vec![span]);
+        let bytes = start..start + range.text.len();
+        let style = Typeface::default().style(rem, 600.);
+        let line = match rune::text::primary_extents(style) {
+            Some((ascent, _)) => rune::TextDecoration::overline(bytes)
+                .offset((ascent + layout::MSGMATCHOFFSET) * rem),
+            None => rune::TextDecoration::underline(bytes),
+        };
+        name = name.text_decoration(line.color(ink).thickness(layout::MSGMATCHTHICKNESS));
     }
     let mut item = row()
         .key(format!("complete-{i}"))
