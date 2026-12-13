@@ -681,6 +681,7 @@ export function createSession(options: SessionOptions): Session {
         }
       },
       (error: unknown) => {
+        if (!state.timelines.get(buffer)?.pending.some((entry) => entry.tag === tag)) return
         if (refused(error)) {
           dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: "Sign in again to send this." })
           return

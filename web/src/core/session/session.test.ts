@@ -439,6 +439,24 @@ describe("session", () => {
     expect(pending?.map(line => line.tag)).toEqual(["tag-2"])
   })
 
+  it.each(["timeout", "offline"] as const)("ignores a late %s after history confirms a retry", async (failure) => {
+    const built = await started([message(1)])
+    built.session.send(1, { text: "confirmed", quote: "never" })
+    built.sends[0]?.reject(new ApiError("offline", "Lost connection"))
+    await built.flush()
+    built.link("reconnecting")
+    built.link("live")
+    built.log.push(message(2, { self: true, clientTag: "tag-1", text: "confirmed" }))
+    built.emit({ type: "reset", head: 2 })
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+    const timers = built.timers.length
+    built.sends[1]?.reject(new ApiError(failure, "Lost acknowledgement"))
+    await built.flush()
+    expect(built.probes.count).toBe(1)
+    expect(built.timers).toHaveLength(timers)
+  })
+
   it("retires a confirmed retry outside the reloaded window and waits for newer echoes", async () => {
     const built = await started([message(1)])
     built.session.send(1, { text: "before", quote: "auto" })
