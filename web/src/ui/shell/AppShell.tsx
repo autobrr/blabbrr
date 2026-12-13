@@ -130,7 +130,12 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const mentions = useSessionState((state) => mentionCount(state.buffers))
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
-  const close = useCallback(() => setPanel((current) => (current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null)), [])
+  const close = useCallback(() => {
+    setPanel((current) => {
+      if (current !== panel) return current
+      return current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null
+    })
+  }, [panel])
   const openSettings = useCallback((section: SettingsSection | null) => setPanel({ kind: "settings", section }), [])
   const openSearch = useCallback((request: SearchRequest) => setPanel({ kind: "search", request }), [])
   const searching = panel?.kind === "search"

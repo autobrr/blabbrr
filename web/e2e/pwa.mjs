@@ -14,6 +14,36 @@ const origin = new URL(baseUrl).origin
 const phone = makePhone("https://127.0.0.1:0/e2e-device")
 const { browser, context, page, problems } = await openPage(undefined, { serviceWorkers: "allow", permissions: ["notifications"] }, { prepare: phone.install })
 
+async function lateNetworkSave(tapHere) {
+  const panel = page.locator("[data-panel=edit-network][data-state=open]")
+  const field = panel.getByLabel("Nick", { exact: true })
+  const edit = async () => {
+    await page.locator(".network-head").hover()
+    await page.locator(".network-menu").click()
+    await page.getByRole("menuitem", { name: "Edit network" }).click()
+    await field.waitFor()
+  }
+  await edit()
+  const saved = { id: 1, name: "Updated network", phase: "ready", nick: await field.inputValue(), revision: 1000 }
+  const reply = Promise.withResolvers()
+  await page.route("**/api/networks/1", async route => {
+    await reply.promise
+    await route.fulfill({ json: saved })
+  }, { times: 1 })
+  try {
+    await Promise.all([page.waitForRequest("**/api/networks/1"), panel.getByRole("button", { name: "Save", exact: true }).click()])
+    await tapHere("edit-network")
+    await edit()
+    await field.fill("unsaved")
+  } finally {
+    reply.resolve()
+  }
+  await page.locator(".network-name", { hasText: saved.name }).waitFor()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  check(await field.isVisible() && await field.inputValue() === "unsaved", "a late save leaves the reopened network editor and its draft intact")
+  if (await field.isVisible()) await panel.getByRole("button", { name: "Close" }).click()
+}
+
 async function beforeSnapshot(reconnect, act) {
   const stream = Promise.withResolvers()
   const requested = page.waitForRequest("**/api/events**", { timeout: 10_000 })
@@ -279,6 +309,7 @@ try {
       check(await reason.isVisible() && await reason.inputValue() === "Second reason", "a late reply leaves the new confirmation and its reason open")
       if (await reason.isVisible()) await page.locator("[data-panel=moderate]").getByRole("button", { name: "Cancel" }).click()
       const nick = await demoNick(page)
+      await lateNetworkSave(tapHere)
       const dm = await beforeSnapshot(() => page.evaluate(() => window.dispatchEvent(new Event("online"))), async () => {
         guest.send(`PRIVMSG ${nick} :${visitor} first message`)
         const { buffer, id: message } = await page.evaluate(async visitor => {
