@@ -12,7 +12,7 @@ import { messagePieces } from "./text"
 
 type Props = MessageLayout & {
   readonly flash: boolean
-  readonly touch: boolean
+  readonly noHover: boolean
   readonly nicks: NickFinder
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
@@ -36,7 +36,7 @@ function sameNames(before: Props, after: Props): boolean {
 function sameRow(before: Props, after: Props): boolean {
   return (
     sameMessageLayout(before, after) &&
-    before.touch === after.touch &&
+    before.noHover === after.noHover &&
     before.flash === after.flash &&
     before.onReply === after.onReply &&
     before.onJump === after.onJump &&
@@ -44,10 +44,10 @@ function sameRow(before: Props, after: Props): boolean {
   )
 }
 
-export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, touch, nicks, onReply, onJump }: Props) {
+export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, noHover, nicks, onReply, onJump }: Props) {
   const session = useSession()
   const [visited, setVisited] = useState(false)
-  const controls = touch || visited
+  const controls = noHover || visited
   const visit = visited ? undefined : () => setVisited(true)
   const { context: reply, replyLabel } = messageActions(message, showReply)
   const body = messageBody(message, showReply, nicks)
@@ -67,7 +67,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   return (
     <article
       className="row"
-      onPointerEnter={touch ? undefined : visit}
+      onPointerEnter={noHover ? undefined : visit}
       onFocus={visit}
       data-row={`m${message.id}`}
       data-kind={message.kind}
@@ -111,7 +111,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
             <Reply size={15} aria-hidden />
           </button>
-          {!touch && <CopyMessage message={message} />}
+          {!noHover && <CopyMessage message={message} />}
         </div>
       )}
     </article>

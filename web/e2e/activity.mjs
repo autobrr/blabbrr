@@ -332,11 +332,12 @@ async function recoverDrafts(url) {
 function controlledStream(steps) {
   let stream
   let frame = 0
+  const emit = (event, value) => stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
   const send = () => {
     const value = steps[frame]
     if (value) {
       const event = value.kind === "message" ? "message" : value.kind === "query" ? "buffer" : "snapshot"
-      stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
+      emit(event, value)
     }
   }
   const advance = () => {
@@ -360,7 +361,7 @@ function controlledStream(steps) {
     } else return false
     return true
   }
-  return Object.assign(respond, { advance })
+  return Object.assign(respond, { advance, emit })
 }
 
 const north = {
@@ -921,19 +922,22 @@ const directRoom = { ...north.buffers[0], id: 4, name: "spruce" }
 function badgeStream() {
   const line = { ...messages.at(-1), buffer: 4, id: head + 1, nick: "spruce" }
   const alert = { ...line, id: head + 2, highlight: true }
-  const stream = controlledStream([
-    { ...north, buffers: [north.buffers[0], directRoom] }, line, alert,
-    { ...directRoom, readUpTo: alert.id, newest: alert.id, name: "Spruce" },
-  ])
+  const stream = controlledStream([{ ...north, buffers: [north.buffers[0], directRoom] }, line, alert])
   const muted = (value) => ({ ...directRoom, newest: alert.id, unread: 2, mentions: 1, muted: value })
   return menuRequests(stream, [
     ["/api/buffers/4/muted", { muted: true }, muted(true)],
     ["/api/buffers/4/muted", { muted: false }, muted(false)],
     ["/api/buffers/4/read", { upTo: alert.id }, { buffer: 4, readUpTo: alert.id, unread: 0, mentions: 0 }],
-  ], stream.advance)
+  ], acknowledgeWrites(stream))
 }
 
-function menuRequests(stream, writes, finished) {
+function acknowledgeWrites(stream) {
+  const network = north.networks[0]
+  let revision = network.revision
+  return () => stream.emit("network", { ...network, revision: ++revision })
+}
+
+function menuRequests(stream, writes, onWrite) {
   const receive = (path, res) => {
     if (res.req.method !== "PUT") return stream(path, res)
     let body = ""
@@ -944,7 +948,7 @@ function menuRequests(stream, writes, finished) {
       const [, expected, reply] = writes.splice(index, 1)[0]
       assert.deepEqual(JSON.parse(body), expected, path)
       res.end(JSON.stringify(typeof reply === "function" ? reply() : reply))
-      if (writes.length === 0) finished?.()
+      onWrite?.()
     })
     return true
   }
@@ -962,8 +966,22 @@ async function unreadBadges(url) {
       assert.equal(await target.textContent(), "1")
       const [style] = await measureControls(target)
       const { x, y, width, height } = await target.boundingBox()
-      const pixels = await readPixels(page, { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, "all")
-      const at = 4 * (Math.floor(height / 2) * Math.round(width) + 3)
+      const clip = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+      const pixels = await readPixels(page, clip, "all")
+      const ink = await target.evaluate(node => {
+        const context = new OffscreenCanvas(1, 1).getContext("2d")
+        context.fillStyle = getComputedStyle(node).color
+        context.fillRect(0, 0, 1, 1)
+        return [...context.getImageData(0, 0, 1, 1).data]
+      })
+      const painted = pixels.some((_, at) => {
+        const x = (at / 4) % clip.width
+        const y = Math.floor(at / 4 / clip.width)
+        return at % 4 === 0 && x >= 4 && x < clip.width - 4 && y >= 3 && y < clip.height - 3 &&
+          ink.every((value, i) => Math.abs(value - pixels[at + i]) < 51)
+      })
+      assert.ok(painted, "Missing badge digit in Chromium")
+      const at = 4 * (Math.floor(height / 2) * clip.width + 3)
       return { ...style, pixel: pixels.slice(at, at + 4) }
     }
     await page.evaluate(() => document.fonts.ready)
@@ -992,10 +1010,9 @@ async function unreadBadges(url) {
       for (const target of [badge, total]) await target.waitFor({ state: shown ? "visible" : "detached" })
       assert.equal(await page.locator('.sidebar .room[aria-current="page"] .room-name').textContent(), "maple")
     }
-    await room.getByText("Spruce", { exact: true }).waitFor()
     await room.click({ button: "right" })
-    await page.getByRole("menuitem", { name: "Mute Spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute Spruce", "Show link previews"])
+    await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews"])
     return { styles, actions }
   } finally {
     await browser.close()
@@ -1043,18 +1060,23 @@ async function composerTransfers(url) {
         })
       }
     }
+    await field.fill("new draft")
+    await field.selectText()
+    await page.keyboard.press("ControlOrMeta+c")
     await field.fill("maple draft")
-    const original = await field.elementHandle()
-    await room("spruce").click()
-    await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
-    await field.focus()
-    assert.equal(await original.evaluate(node => node.isConnected), false)
-    await original.evaluate(node => {
-      node.value = "late clipboard text"
-      node.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }))
+    await room("spruce").evaluate(destination => {
+      const composer = document.querySelector(".composer textarea")
+      composer.addEventListener("paste", event => {
+        document.body.dataset.paste = event.clipboardData.getData("text/plain")
+        destination.click()
+      }, { once: true })
     })
+    await field.press("ControlOrMeta+v")
+    assert.equal(await page.locator("body").getAttribute("data-paste"), "new draft")
+    await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await field.inputValue(), "")
-    await page.keyboard.insertText("new draft")
+    await field.press("ControlOrMeta+v")
+    assert.equal(await field.inputValue(), "new draft")
     const text = { items: [{ mimeType: "text/plain", data: " with tea ☕\nsecond line" }] }
     await drop(field, text)
     const draft = await field.inputValue()
@@ -2265,7 +2287,7 @@ function networkStream() {
     ["/api/networks/2/connected", { connected: true }, { ...south, revision: 3 }],
     ["/api/networks/2/muted", { muted: true }, muted(true)],
     ["/api/networks/2/muted", { muted: false }, muted(false)],
-  ])
+  ], acknowledgeWrites(stream))
 }
 
 async function readNetwork(url) {

@@ -103,7 +103,9 @@ fn compare_badge(rt: &mut Runtime<Window>, key: &str, expected: &Value) {
     let painted = (top + 3..top + h as usize - 3).any(|y| {
         let start = 4 * (y * width as usize + left + 4);
         pixels[start..start + 4 * (w as usize - 8)]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| {
                 pixel
                     .iter()
@@ -166,7 +168,8 @@ fn unread_badges() {
         assert_eq!(menu_labels(&rt, "room-action-"), web["actions"][i]);
         click(&mut rt, &format!("room-action-{action}"));
         let shown = i == 1;
-        wait_for(&mut rt, |s| s.chat.sidebar.mentions == u64::from(shown));
+        wait_for(&mut rt, |s| s.chat.networks[0].revision == i as u64 + 2);
+        assert_eq!(rt.state.chat.sidebar.mentions, u64::from(shown));
         assert_eq!(rt.state.chat.active, Some(3));
         assert_eq!(
             rt.state
@@ -180,12 +183,6 @@ fn unread_badges() {
             shown
         );
     }
-    wait_for(&mut rt, |s| {
-        s.chat
-            .channels
-            .iter()
-            .any(|c| c.id == 4 && c.name == "Spruce")
-    });
     room_menu(&mut rt, 4);
     assert!(rt.find("room-action-Read").is_none());
     assert!(rt.find("room-action-Mute").is_some());

@@ -111,6 +111,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const roomy = useMediaQuery("(min-width: " + String(layout.roomy) + "rem)")
   const docked = useDocked()
   const peopleButton = useRef<HTMLButtonElement>(null)
+  const noHover = useMediaQuery("(hover: none)")
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
   const showPane = useRef<ShowPane>(null)
@@ -298,7 +299,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {banner !== null && <p className="banner" role="status">{banner}</p>}
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
-          <TimelineView touch={touch} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
+          <TimelineView noHover={noHover} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
           <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
         </>
       ) : content.kind === "welcome" ? (

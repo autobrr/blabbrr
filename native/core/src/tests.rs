@@ -1162,7 +1162,14 @@ fn elapse(chat: &Chat) {
 
 #[test]
 fn waiting_send_is_confirmed_once_after_reconnecting() {
-    for interruption in ["disconnect", "wake", "network"] {
+    #[derive(Debug)]
+    enum Interruption {
+        Disconnect,
+        Wake,
+        Network,
+    }
+    use Interruption::*;
+    for interruption in [Disconnect, Wake, Network] {
         for echo_first in [true, false] {
             let mut chat = connected();
             let history = chat.http("/messages?");
@@ -1191,22 +1198,22 @@ fn waiting_send_is_confirmed_once_after_reconnecting() {
             assert!(matches!(chat.pending[0].delivery, Delivery::Waiting { .. }));
             let old = chat.stream_id();
             match interruption {
-                "disconnect" => {
+                Disconnect => {
                     chat.frame("error", Value::Null);
                     chat.input(json!({"op":"visibility","visible":true}));
                 }
-                "wake" => {
+                Wake => {
                     chat.input(json!({"op":"visibility","visible":false}));
                     elapse(&chat);
                     chat.input(json!({"op":"visibility","visible":true}));
                 }
-                _ => chat.input(json!({"op":"network"})),
+                Network => chat.input(json!({"op":"network"})),
             }
             chat.input(json!({"op":"tick"}));
-            assert_ne!(chat.stream_id(), old, "{interruption}");
+            assert_ne!(chat.stream_id(), old, "{interruption:?}");
             chat.frame("snapshot", snapshot(6));
             let attempts = sent(&chat);
-            assert_eq!(attempts.len(), 2, "{interruption}");
+            assert_eq!(attempts.len(), 2, "{interruption:?}");
             let (retry, body) = &attempts[1];
             assert_eq!(body, request);
             let mut echo = line(7);
@@ -1223,13 +1230,13 @@ fn waiting_send_is_confirmed_once_after_reconnecting() {
             assert_eq!(
                 sent(&chat),
                 attempts,
-                "unexpected retry after {interruption}"
+                "unexpected retry after {interruption:?}"
             );
             assert!(chat.pending.is_empty());
             assert_eq!(
                 chat.ids(),
                 [6, 7],
-                "{interruption}, echo first {echo_first}"
+                "{interruption:?}, echo first {echo_first}"
             );
         }
     }

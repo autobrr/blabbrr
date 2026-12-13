@@ -13,7 +13,7 @@ export function StatusPreview({ mode }: { readonly mode: StatusMode }) {
   const chunk = useMemo(() => ({ key: "example", messages: statusExample(now) }), [now])
   return (
     <div className="status-example" inert>
-      <ChunkView touch={false} chunk={chunk} previous={null} divider={null} flash={null} now={now} statusMode={mode} nicks={noNicks} onReply={ignore} onJump={ignore} />
+      <ChunkView noHover={false} chunk={chunk} previous={null} divider={null} flash={null} now={now} statusMode={mode} nicks={noNicks} onReply={ignore} onJump={ignore} />
     </div>
   )
 }

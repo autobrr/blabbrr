@@ -96,7 +96,7 @@ const rate = Number(process.env.BLABBRR_PANE_CPU ?? 1)
 const slide = async (tap) => {
   if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate })
   await page.evaluate(() => {
-    window.slideDone = new Promise((done) => {
+    window.slideDone = new Promise((done, reject) => {
       let touched = null
       let received = null
       let clicked = null
@@ -123,7 +123,13 @@ const slide = async (tap) => {
       }
       const observer = new MutationObserver(measure)
       observer.observe(panes.querySelector(".pane-track"), { attributeFilter: ["style"] })
+      const deadline = performance.now() + 5000
       const tick = () => {
+        if (performance.now() > deadline) {
+          observer.disconnect()
+          reject(new Error(touched === null ? "The tap never arrived" : "The pane kept moving"))
+          return
+        }
         if (touched !== null) quiet++
         measure()
         if (touched !== null && quiet >= 30) {

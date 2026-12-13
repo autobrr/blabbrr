@@ -31,7 +31,7 @@ it("expires a jump into a cached conversation when React replays mount effects",
   try {
     act(() => root.render(
       <StrictMode>
-        <TimelineView touch={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+        <TimelineView noHover={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
       </StrictMode>,
     ))
     expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m7")
@@ -56,7 +56,7 @@ it("builds desktop actions only for messages the reader visits", () => {
     now: 100_000, statusMode: "grouped" as const, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
   }
   try {
-    act(() => root.render(<ChunkView {...props} touch={false} />))
+    act(() => root.render(<ChunkView {...props} noHover={false} />))
     const rows = host.querySelectorAll("article.row")
     expect(rows).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(0)
@@ -65,12 +65,12 @@ it("builds desktop actions only for messages the reader visits", () => {
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(2)
     act(() => { rows[1]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
     expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(2)
-    act(() => root.render(<ChunkView {...props} touch />))
+    act(() => root.render(<ChunkView {...props} noHover />))
     expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button[aria-label='Reply to birch']")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions .copy")).toHaveLength(0)
     act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
-    act(() => root.render(<ChunkView {...props} touch={false} />))
+    act(() => root.render(<ChunkView {...props} noHover={false} />))
     expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(2)
     expect(host.querySelectorAll(".row-actions")).toHaveLength(3)
   } finally {

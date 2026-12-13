@@ -5755,6 +5755,7 @@ fn sidebar_read_network() {
     assert_eq!(open(&mut rt), web["before"]);
     compare_network_menu_style(&mut rt, &web["style"]);
     click(&mut rt, "network-action-Read");
+    wait_for(&mut rt, |s| s.chat.networks[0].revision == 3);
     assert_eq!(rt.state.chat.active, Some(3));
     assert_eq!(rt.state.chat.sidebar.section(1).unwrap().unread, vec![4]);
     assert!(rt.state.chat.sidebar.section(2).unwrap().unread.is_empty());
@@ -5770,10 +5771,11 @@ fn sidebar_read_network() {
     for (i, action) in changes.iter().enumerate() {
         click(&mut rt, &format!("network-action-{action}"));
         wait_for(&mut rt, |s| {
-            s.chat
-                .networks
-                .iter()
-                .any(|n| n.id == 2 && n.controls.stopped == (i == 0) && n.muted == (i == 2))
+            s.chat.networks[0].revision == i as u64 + 4
+                && s.chat
+                    .networks
+                    .iter()
+                    .any(|n| n.id == 2 && n.controls.stopped == (i == 0) && n.muted == (i == 2))
         });
         assert_eq!(rt.state.chat.active, Some(3));
         assert_eq!(open(&mut rt), web["changes"][i]);

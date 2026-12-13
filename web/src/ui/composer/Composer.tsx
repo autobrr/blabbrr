@@ -257,6 +257,11 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
           autoCapitalize={server ? "off" : "sentences"}
           autoCorrect={server ? "off" : undefined}
           spellCheck={!server}
+          onPasteCapture={({ currentTarget }) => {
+            window.addEventListener("beforeinput", (event) => {
+              if (event.inputType === "insertFromPaste" && event.target !== currentTarget) event.preventDefault()
+            }, { capture: true, once: true, signal: AbortSignal.timeout(0) })
+          }}
           onChange={(event) => {
             completion.current = null
             setCaret(event.target.selectionStart)

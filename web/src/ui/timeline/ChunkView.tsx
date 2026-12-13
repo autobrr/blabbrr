@@ -13,7 +13,7 @@ type Props = {
   readonly previous: Message | null
   readonly divider: MessageId | null
   readonly flash: MessageId | null
-  readonly touch: boolean
+  readonly noHover: boolean
   readonly now: number
   readonly statusMode: StatusMode
   readonly nicks: NickFinder
@@ -37,10 +37,10 @@ function rememberHeight(chunk: HTMLDivElement | null) {
   }
 }
 
-export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, touch, now, statusMode, nicks, onReply, onJump }: Props) {
+export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, noHover, now, statusMode, nicks, onReply, onJump }: Props) {
   const rows = useMemo(() => buildRows(chunk.messages, previous, divider, statusMode), [chunk.messages, previous, divider, statusMode])
   return (
-    <div className="chunk" ref={touch ? rememberHeight : undefined}>
+    <div className="chunk" ref={noHover ? rememberHeight : undefined}>
       {rows.map((row) => {
         switch (row.kind) {
           case "day":
@@ -81,7 +81,7 @@ export const ChunkView = memo(function ChunkView({ chunk, previous, divider, fla
                 key={row.key}
                 message={row.message}
                 lead={row.lead}
-                touch={touch}
+                noHover={noHover}
                 showReply={row.showReply}
                 flash={flash === row.message.id}
                 nicks={nicks}
