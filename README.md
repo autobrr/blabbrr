@@ -2,7 +2,7 @@
 
 blabbrr is a self-hosted IRC client for tracker chat. It stays connected when you close your browser and syncs chat history and read markers across devices.
 
-![blabbrr on a desktop with the Meridian theme](docs/screenshots/desktop-meridian.png)
+![The #lounge conversation in blabbrr on desktop](site/screenshots/showcase/chat.png)
 
 ## Run your own server
 
