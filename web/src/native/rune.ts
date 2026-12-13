@@ -71,7 +71,6 @@ import {
   previewExceptions,
   canLoadPreviews,
   activeMention,
-  mentionPanel,
   steerMention,
   type MentionPoint,
   type ModerationDraft,
@@ -95,7 +94,7 @@ import type { ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
-import { moderation, people as groupPeople } from "./members"
+import { createMentionPicker, moderation, people as groupPeople } from "./members"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
 import { sidebar } from "./sidebar"
@@ -118,6 +117,7 @@ let pings: PingEditor
 let session: Session
 let last: { state: SessionState; name: string; me: string } | undefined
 const transcript = createTranscript()
+let mentionPicker: ReturnType<typeof createMentionPicker> | undefined
 const scrollPane = paneWheel()
 let flash: number | undefined
 let flashTimer: ReturnType<typeof setTimeout> | undefined
@@ -361,6 +361,10 @@ export function drain() {
   const timeline = active === null ? undefined : state.timelines.get(active)
   const target = active !== null && timeline ? takeTarget(timeline.status, timeline.target) : null
   let landing: number | undefined
+  if (mentionPicker && (active !== previous?.active || state.auth !== previous.auth ||
+      roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {
+    mentionPicker = undefined
+  }
   if (active !== previous?.active) {
     flash = undefined
   }
@@ -589,20 +593,20 @@ function answer(request: QueryInput) {
     const me = networks.find((n) => n.id === room.network)?.nick ?? ""
     return request.kind === "people" ? groupPeople(roster.data, me, request.filter, room.name) : moderation(roster.data, me, room.name, request.nick, request.draft)
   }
-  const speakers = recentSpeakers(timelines.get(room.id) ?? null)
+  const timeline = timelines.get(room.id) ?? null
   const members = roster.data?.members
-  if (request.kind === "reply") return replyTarget(speakers, request.current, request.direction)?.id ?? null
-  const { text, caret } = request
-  const mention = room.kind === "server" ? null : mentionAt(text, caret)
+  if (request.kind === "reply") return replyTarget(recentSpeakers(timeline), request.current, request.direction)?.id ?? null
   if (request.kind === "complete") {
+    const { text, caret } = request
+    const mention = room.kind === "server" ? null : mentionAt(text, caret)
     const next = mention && request.nick
       ? insertMention(text, mention, request.nick)
-      : completeNick(text, caret, completionNames(speakers, members), request.previous)
+      : completeNick(text, caret, completionNames(recentSpeakers(timeline), members), request.previous)
     return next && { text: next.text, before: next.text.slice(0, next.caret), cycle: "stem" in next ? next : null }
   }
-  if (!mention || mention.start === request.dismissed) return null
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
-  const panel = mentionPanel(room, mention, members, speakers.map((m) => m.nick), self, roster.state === "loading")
+  mentionPicker ??= createMentionPicker()
+  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading")
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected } : steerMention(panel, selected, request.key, request.plain)
