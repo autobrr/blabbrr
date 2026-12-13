@@ -1428,6 +1428,58 @@ fn edit_click(rt: &mut Runtime<Window>, key: &str) {
     click(rt, key);
 }
 
+fn compare_tracker_field(rt: &mut Runtime<Window>, web: &Value, state: &str, width: f32) {
+    let png: Vec<u8> = serde_json::from_value(web[state].clone()).unwrap();
+    let browser = image::load_from_memory(&png).unwrap().into_rgba8();
+    let (w, h, pixels) = rt
+        .capture_subtree_pixels("tracker-field")
+        .unwrap()
+        .to_rgba()
+        .unwrap();
+    let native = image::RgbaImage::from_raw(w, h, pixels).unwrap();
+    assert_eq!(browser.dimensions(), native.dimensions());
+    let bounds =
+        |key: &str| -> [f32; 4] { serde_json::from_value(web["boxes"][key].clone()).unwrap() };
+    let [x, _, input_width, _] = bounds("filter");
+    let left = (x - bounds("tracker-field")[0]).round() as u32;
+    let right = left + input_width.round() as u32;
+    let channel_delta = |a: image::Rgba<u8>, b: image::Rgba<u8>| {
+        a.0.into_iter()
+            .zip(b.0)
+            .map(|(a, b)| a.abs_diff(b))
+            .max()
+            .unwrap()
+    };
+    let text_center = |client: &str, field: &image::RgbaImage| {
+        for y in [0, h - 1] {
+            let border = field[(h / 2, y)];
+            assert!(
+                border[3] > 0
+                    && channel_delta(border, field[(h / 2, 2)]) > 3
+                    && (left..right).all(|x| channel_delta(field[(x, y)], border) <= 3),
+                "{width}px {client} tracker {state} has a missing or broken border at row {y}"
+            );
+        }
+        let background = field[(right - 1, h / 2)];
+        let mut rows = (1..h - 1).filter(|&y| {
+            let ink = |&x: &u32| {
+                let pixel = field[(x, y)];
+                pixel[3] > 48 && channel_delta(pixel, background) > 48
+            };
+            (left..right).filter(ink).count() >= 3
+        });
+        let top = rows.next().expect("missing tracker text");
+        let bottom = rows.next_back().expect("clipped tracker text");
+        (top + bottom + 1) as f32 / 2.
+    };
+    let expected = text_center("Chromium", &browser);
+    let actual = text_center("Rune", &native);
+    assert!(
+        (actual - expected).abs() <= 2.,
+        "{width}px tracker {state} text center: Rune {actual}, Chromium {expected}"
+    );
+}
+
 fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     rt.settle_all();
     rt.frame(0.016);
@@ -1466,6 +1518,9 @@ fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
             "expected selection {i} at {width}"
         );
     };
+    press(rt, Key::Tab);
+    assert_focused(rt, "custom");
+    compare_tracker_field(rt, web, "placeholder", width);
     click(rt, "reveal");
     assert!(rt.find("presets").is_some());
     click(rt, "reveal");
@@ -1497,6 +1552,7 @@ fn inspect_picker(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     click(rt, "back");
     settled(rt);
     press(rt, Key::Text("absent-0000".into()));
+    compare_tracker_field(rt, web, "query", width);
     assert!(rt.find("preset-1").is_none());
     assert!(
         rt.elements()
