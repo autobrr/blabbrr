@@ -245,8 +245,5 @@ func CleanName(name string) string {
 }
 
 func nameLetter(letter rune) bool {
-	if letter == utf8.RuneError {
-		return false
-	}
 	return unicode.IsLetter(letter) || unicode.IsNumber(letter) || unicode.IsMark(letter) || strings.ContainsRune("._-", letter)
 }

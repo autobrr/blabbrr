@@ -80,7 +80,16 @@ func TestAFileThatIsNotThereIsNotFound(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, saved.Token, "folder.txt"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []struct{ token, name string }{
+	strays := []string{"abc", strings.Repeat("b", 17), "ABCDEFGHIJKLMNOP", "0189018901890189", "tmp-abcdefghijkl", "abcdefgh.ijklmno"}
+	for _, stray := range strays {
+		if err := os.Mkdir(filepath.Join(dir, stray), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, stray, "note.txt"), []byte("stray"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checks := []struct{ token, name string }{
 		{saved.Token, "other.txt"},
 		{saved.Token, ""},
 		{saved.Token, "folder.txt"},
@@ -94,7 +103,11 @@ func TestAFileThatIsNotThereIsNotFound(t *testing.T) {
 		{saved.Token + "a", "note.txt"},
 		{"tmp-" + saved.Token[4:], "note.txt"},
 		{strings.Repeat("a", 16), "note.txt"},
-	} {
+	}
+	for _, stray := range strays {
+		checks = append(checks, struct{ token, name string }{stray, "note.txt"})
+	}
+	for _, check := range checks {
 		if file, err := store.Open(check.token, check.name); !errors.Is(err, ErrNotFound) {
 			if err == nil {
 				_ = file.Close()
@@ -198,6 +211,9 @@ func TestOnlyPicturesSoundVideoAndTextOpenInTheBrowser(t *testing.T) {
 		{"data.bin", "\x00\x01\x02\x03", "application/octet-stream", false},
 		{"archive.zip", "PK\x03\x04\x14\x00", "application/octet-stream", false},
 		{"fake.avif.zip", "\x00\x01\x02\x03", "application/octet-stream", false},
+		{"clip.mov", "\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00", "video/quicktime", true},
+		{"zipped.mov", "PK\x03\x04\x14\x00", "application/octet-stream", false},
+		{"paper.avif", "%PDF-1.7\n", "application/octet-stream", false},
 	} {
 		saved, err := store.Save(check.name, strings.NewReader(check.body))
 		if err != nil {
@@ -234,6 +250,9 @@ func TestNamesAreMadeSafeForALinkAndAFolder(t *testing.T) {
 		{"100% <done> & \"quoted\"?.log", "100-done-quoted-.log"},
 		{"blåbærsyltetøy.jpg", "blåbærsyltetøy.jpg"},
 		{"写真 一.png", "写真-一.png"},
+		{"हिन्दी नोट.txt", "हिन्दी-नोट.txt"},
+		{"e\u0301te\u0301.txt", "e\u0301te\u0301.txt"},
+		{"swapped\ufffdletter.txt", "swapped-letter.txt"},
 		{"trailing.", "trailing"},
 		{"bad\xffbytes.txt", "bad-bytes.txt"},
 		{long + ".png", strings.Repeat("å", 48) + ".png"},

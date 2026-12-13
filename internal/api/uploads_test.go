@@ -31,6 +31,16 @@ type uploaded struct {
 
 type unsized struct{ io.Reader }
 
+type counted struct {
+	io.Reader
+	reads *int
+}
+
+func (c counted) Read(part []byte) (int, error) {
+	*c.reads++
+	return c.Reader.Read(part)
+}
+
 func send(t *testing.T, handler http.Handler, method, target string, body io.Reader, headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	response := httptest.NewRecorder()
@@ -160,6 +170,14 @@ func TestAnUploadOverTheLimitIsRefusedWithTheLimit(t *testing.T) {
 	}
 	if answer := send(t, member, http.MethodPost, "/api/uploads?name=big.txt", unsized{strings.NewReader(exact + "x")}); answer.Code != http.StatusRequestEntityTooLarge || strings.TrimSpace(answer.Body.String()) != refusal {
 		t.Fatalf("a file one byte over that did not say its size answered %d %s, want 413 and the limit", answer.Code, answer.Body.String())
+	}
+	reads := 0
+	announced := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/uploads?name=big.txt", counted{strings.NewReader("x"), &reads})
+	announced.ContentLength = uploadLimit + 1
+	early := httptest.NewRecorder()
+	member.ServeHTTP(early, announced)
+	if early.Code != http.StatusRequestEntityTooLarge || strings.TrimSpace(early.Body.String()) != refusal || reads != 0 {
+		t.Fatalf("a file that says it is over the limit answered %d %s after %d reads, want 413 before any of it is read", early.Code, early.Body.String(), reads)
 	}
 	if answer := send(t, member, http.MethodPost, "/api/uploads?name=empty.txt", strings.NewReader("")); answer.Code != http.StatusBadRequest || !strings.Contains(answer.Body.String(), `"the file is empty"`) {
 		t.Fatalf("an empty file answered %d %s, want 400", answer.Code, answer.Body.String())

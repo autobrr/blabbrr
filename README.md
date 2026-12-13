@@ -44,6 +44,16 @@ The importer never changes The Lounge's files, and it skips networks blabbrr alr
 
 Import before you add other networks. If blabbrr already has history, Mentions and searches across all networks list the imported messages above it.
 
+## Share files
+
+In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
+
+blabbrr uploads the file to your server and puts a link in the message box. Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML as plain text, never run). Everything else downloads.
+
+- blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline.
+- Uploads default to 25 MB per file (`--upload-limit` in MB or `BLABBRR_UPLOAD_LIMIT`; `--upload-limit 0` turns them off). Reverse proxies must accept request bodies that large. nginx stops at 1 MB without `client_max_body_size`.
+- Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url https://chat.example.com/` or `BLABBRR_PUBLIC_URL`.
+
 ## Development
 
 The demo uses a local IRC simulator with 250,000 messages. No tracker account needed.
