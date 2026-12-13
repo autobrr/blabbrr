@@ -1011,6 +1011,12 @@ fn startup_only_reads_the_session() {
             }
         }
         assert_eq!(chat.auth, Auth::Open);
+        while !chat.synced {
+            let Event::Input(input) = next() else {
+                panic!("startup failed before the first snapshot")
+            };
+            chat.input(input);
+        }
         assert_eq!(*store.writes.lock().unwrap(), [true]);
         if launch == 2 {
             chat.request(1, Call::Logout);
@@ -1018,7 +1024,10 @@ fn startup_only_reads_the_session() {
                 match next() {
                     Event::Input(input) => chat.input(input),
                     Event::Response(1, Ok(_)) => break,
-                    _ => panic!("logout failed"),
+                    Event::LoginFailed(reason) => panic!("session ended during logout: {reason}"),
+                    Event::Notice(reason) => panic!("notice during logout: {reason}"),
+                    Event::Response(1, Err(reason)) => panic!("logout failed: {reason}"),
+                    Event::Response(id, _) => panic!("unexpected response {id} during logout"),
                 }
             }
             assert_eq!(*store.writes.lock().unwrap(), [true, false]);

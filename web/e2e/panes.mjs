@@ -484,6 +484,7 @@ const wheel = async (deltaX, ms) => {
 await wheel(330, 0)
 await shownAs("end")
 await wheel(-330, 300)
+await shownAs("chat")
 await wheel(-330, 310)
 now = await settle()
 check(now.shown === "chat" && aligned(now), "one trackpad gesture and its momentum stop at chat", JSON.stringify(now))

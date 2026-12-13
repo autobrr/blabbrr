@@ -39,9 +39,16 @@ async function check(name, variant) {
   completed.add(id)
 }
 
-for (const name of suites) {
-  await check(name)
-  if (variants.has(name)) await check(name, variants.get(name))
+if (process.argv.includes("--macos-gestures")) {
+  await check("panes")
+  await check("viewport")
+  await check("viewport", "--webkit")
+  assert.deepEqual(completed, new Set(["panes", "viewport", "viewport --webkit"]))
+} else {
+  for (const name of suites) {
+    await check(name)
+    if (variants.has(name)) await check(name, variants.get(name))
+  }
+  assert.equal(completed.size, suites.length + variants.size, "Missing browser scenarios")
 }
-assert.equal(completed.size, suites.length + variants.size, "Missing browser scenarios")
 console.log("All " + completed.size + " local browser scenarios passed")

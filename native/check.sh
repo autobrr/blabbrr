@@ -24,7 +24,9 @@ case ${1:-} in
     chat) shift ;;
     *) exit 2 ;;
 esac
-(cd web && pnpm exec vitest run --allowOnly=false --reporter=default --reporter=./scripts/lint/parity.mjs)
+if [[ ${BLABBRR_DESKTOP_ONLY:-0} != 1 ]]; then
+    (cd web && pnpm exec vitest run --allowOnly=false --reporter=default --reporter=./scripts/lint/parity.mjs)
+fi
 export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/layout.json"
 node web/e2e/client-parity.mjs > "$BLABBRR_WEB_LAYOUT"
 exec "$@"
