@@ -1,0 +1,28 @@
+diff --git a/dist/core.esm.js b/dist/core.esm.js
+--- a/dist/core.esm.js
++++ b/dist/core.esm.js
+@@ -1477,5 +1477,9 @@
+     // This is necessary because we listen for `click` and `selection` events on the document
+
+-    setTimeout(this.documentListeners.removeAll, 50);
++    const cleanup = setTimeout(this.documentListeners.removeAll, 50);
++    this.documentListeners.add('pointerdown', () => {
++      clearTimeout(cleanup);
++      this.documentListeners.removeAll();
++    }, {capture: true});
+
+     if (this.timeoutId !== null) {
+diff --git a/dist/core.cjs.development.js b/dist/core.cjs.development.js
+--- a/dist/core.cjs.development.js
++++ b/dist/core.cjs.development.js
+@@ -1482,5 +1482,9 @@
+     // This is necessary because we listen for `click` and `selection` events on the document
+
+-    setTimeout(this.documentListeners.removeAll, 50);
++    const cleanup = setTimeout(this.documentListeners.removeAll, 50);
++    this.documentListeners.add('pointerdown', () => {
++      clearTimeout(cleanup);
++      this.documentListeners.removeAll();
++    }, {capture: true});
+
+     if (this.timeoutId !== null) {
