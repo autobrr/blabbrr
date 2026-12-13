@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, reduce, rowBlocks, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, newestId, reduce, rowBlocks, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -413,14 +413,15 @@ export function createSession(options: SessionOptions): Session {
     pump(buffer)
   }
 
-  const reading = (buffer: BufferId) => {
+  const readingTimeline = (buffer: BufferId) => {
     const timeline = state.timelines.get(buffer)
-    return attending && state.active === buffer && timeline !== undefined && timeline.following && timeline.edge.kind === "attached"
+    return attending && state.active === buffer && timeline !== undefined && timeline.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
 
   const considerRead = (buffer: BufferId) => {
     const known = bufferOf(buffer)
-    if (known === undefined || !reading(buffer) || known.newest <= known.readUpTo) {
+    const timeline = readingTimeline(buffer)
+    if (!known || !timeline || known.newest <= known.readUpTo || (newestId(timeline) ?? 0) < known.newest) {
       return
     }
     patch({ buffers: state.buffers.map((entry) => (entry.id === buffer ? { ...entry, readUpTo: entry.newest, unread: 0, mentions: 0 } : entry)) })
@@ -467,7 +468,7 @@ export function createSession(options: SessionOptions): Session {
   const applyMessage = (message: Message) => {
     if (message.id > countedUpTo) {
       countedUpTo = message.id
-      const seen = reading(message.buffer)
+      const seen = readingTimeline(message.buffer) !== undefined
       const counts = isConversational(message.kind) && !message.self && !seen
       patch({
         buffers: state.buffers.map((entry) =>

@@ -2387,6 +2387,86 @@ async function welcome(url) {
   }
 }
 
+function lostAcknowledgement() {
+  let echo
+  let retry
+  let advances = 0
+  const resume = Promise.withResolvers()
+  const resent = Promise.withResolvers()
+  return (path, res) => {
+    if (path === "/api/events") {
+      if (!echo) return controlledStream([north])(path, res)
+      assert.equal(new URL(res.req.url, "http://127.0.0.1").searchParams.get("after"), String(head))
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.flushHeaders()
+      resume.promise.then(async () => {
+        const buffers = north.buffers.map(room => room.id === echo.buffer ? { ...room, newest: echo.id } : room)
+        res.write("event: snapshot\ndata: " + JSON.stringify({ ...north, buffers, head: echo.id }) + "\n\n")
+        await resent.promise
+        res.write("event: reset\ndata: " + JSON.stringify({ head: echo.id }) + "\n\n")
+      })
+    } else if (path === "/api/buffers/3/messages" && res.req.method === "POST") {
+      let body = ""
+      res.req.on("data", (chunk) => { body += chunk })
+      res.req.on("end", () => {
+        const { clientTag, text } = JSON.parse(body)
+        assert(clientTag && text === "send once")
+        if (!echo) {
+          echo = { ...messages[83], id: head + 1, nick: "fox", text, clientTag, self: true }
+          res.writeHead(504)
+          res.end('{"error":"Lost acknowledgement"}')
+        } else {
+          assert.equal(clientTag, echo.clientTag)
+          assert(!retry)
+          retry = res
+          resent.resolve()
+        }
+      })
+    } else if (path === "/api/buffers/3/messages" && echo) {
+      res.end(JSON.stringify({ messages: [...messages, echo], head: echo.id, hasOlder: false, hasNewer: false }))
+    } else if (path === "/advance") {
+      if (++advances === 1) resume.resolve()
+      else {
+        assert.equal(advances, 2)
+        assert(retry)
+        retry.end(JSON.stringify({ messages: [echo], partial: false }))
+      }
+      res.writeHead(204)
+      res.end()
+    } else return false
+    return true
+  }
+}
+
+async function confirmedSend(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    await field.fill("send once")
+    await field.press("Enter")
+    const waiting = await page.waitForFunction(() => {
+      const row = document.querySelector('[data-pending="waiting"]')
+      return row && {
+        draft: document.querySelector(".composer textarea").value,
+        text: row.querySelector(".text").textContent,
+        actions: row.querySelectorAll("button").length,
+        note: row.querySelector('[role="status"]').textContent,
+      }
+    })
+    const { note, ...state } = await waiting.jsonValue()
+    assert.deepEqual(state, { draft: "", text: "send once", actions: 0 })
+    assert(note)
+    await advance(url)
+    await page.locator('[data-row="m85"]').waitFor()
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    assert.equal(await page.getByText("send once", { exact: true }).count(), 1)
+    await advance(url)
+    return { note }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function dropped(url) {
   const { browser, page } = await openHistory(url, ".row .body")
   try {
@@ -2593,6 +2673,7 @@ try {
   relay = undefined
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
   await run("connection_warning", dropped, [snapshot, null, snapshot])
+  await run("confirmed_send", confirmedSend, lostAcknowledgement)
   await run("preview_exceptions", previewChoices, [choices])
   checkResets()
   await run("failed_preference", failedPreference)

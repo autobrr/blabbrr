@@ -5862,6 +5862,53 @@ fn connection_warning() {
     assert_eq!(rt.state.draft.text, "still writing");
 }
 
+#[test]
+#[ignore = "web/e2e/activity.mjs resets history before acknowledging a retry"]
+fn confirmed_send() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    replace_input(&mut rt, "composer", "send once");
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, blabbrr_core::Delivery::Waiting { .. }))
+    });
+    assert!(rt.state.draft.text.is_empty());
+    let tag = rt.state.chat.pending[0].tag.clone();
+    let elements = rt.elements();
+    let key = format!("pending-note-{tag}");
+    let note = elements
+        .iter()
+        .find(|e| e.key.as_ref() == Some(&key))
+        .unwrap();
+    assert_eq!(note.role, "status");
+    assert_eq!(note.text.as_deref(), web["note"].as_str());
+    assert!(rt.find(&format!("pending-action-0-{tag}")).is_none());
+    advance_fixture();
+    wait_for(&mut rt, |s| {
+        s.chat.lines.last().is_some_and(|line| line.id == 85)
+    });
+    assert!(
+        rt.state.chat.pending.is_empty(),
+        "history still shows the pending send"
+    );
+    assert_eq!(
+        rt.state
+            .chat
+            .lines
+            .iter()
+            .filter(|line| line.text == "send once")
+            .count(),
+        1
+    );
+    assert!(rt.find(&format!("pending-row-{tag}")).is_none());
+    assert!(rt.find("msg-85").is_some());
+    advance_fixture();
+}
+
 fn compare_notice(rt: &Runtime<Window>, kind: &str, web: &Value) {
     let elements = rt.elements();
     let find = |key: &str| {

@@ -34,16 +34,18 @@ impl Chat {
     fn response(&mut self, id: u64, payload: Value) {
         self.input(json!({"op":"response","id":id,"status":200,"payload":payload}));
     }
-    fn frame(&mut self, kind: &str, value: Value) -> Changes {
-        let id = self
-            .effects
+    fn stream_id(&self) -> u64 {
+        self.effects
             .iter()
             .rev()
             .find_map(|e| match e {
                 Effect::Stream { id, .. } => Some(*id),
                 _ => None,
             })
-            .unwrap();
+            .unwrap()
+    }
+    fn frame(&mut self, kind: &str, value: Value) -> Changes {
+        let id = self.stream_id();
         self.apply(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}))
             .expect("accepted frame")
     }
@@ -1148,6 +1150,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     chat.input(json!({"op":"tick"}));
     assert_eq!(streams(&chat), 3, "show ends reconnect backoff");
     chat.frame("snapshot", snapshot(6));
+    let old = chat.stream_id();
     chat.input(json!({"op":"network"}));
     assert_eq!(
         chat.link,
@@ -1156,4 +1159,14 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     );
     chat.input(json!({"op":"tick"}));
     assert_eq!(streams(&chat), 4);
+    assert_ne!(chat.stream_id(), old);
+    chat.input(json!({"op":"frame","id":old,"type":"snapshot","data":snapshot(6).to_string()}));
+    assert_eq!(
+        chat.link,
+        Link::Reconnecting,
+        "discard the prior stream snapshot"
+    );
+    chat.frame("snapshot", snapshot(6));
+    chat.input(json!({"op":"frame","id":old,"type":"error","data":""}));
+    assert_eq!(chat.link, Link::Live, "discard the prior stream error");
 }

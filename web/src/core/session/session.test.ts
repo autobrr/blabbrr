@@ -439,7 +439,7 @@ describe("session", () => {
     expect(pending?.map(line => line.tag)).toEqual(["tag-2"])
   })
 
-  it.each(["timeout", "offline"] as const)("ignores a late %s after history confirms a retry", async (failure) => {
+  it.each(["timeout", "offline", "unauthorized"] as const)("ignores a late %s after history confirms a retry", async (failure) => {
     const built = await started([message(1)])
     built.session.send(1, { text: "confirmed", quote: "never" })
     built.sends[0]?.reject(new ApiError("offline", "Lost connection"))
@@ -450,11 +450,13 @@ describe("session", () => {
     built.emit({ type: "reset", head: 2 })
     await built.flush()
     expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+    expect(built.sends[1]?.body.clientTag).toBe("tag-1")
     const timers = built.timers.length
     built.sends[1]?.reject(new ApiError(failure, "Lost acknowledgement"))
     await built.flush()
     expect(built.probes.count).toBe(1)
     expect(built.timers).toHaveLength(timers)
+    expect(built.session.getState().auth).toBe("open")
   })
 
   it("retires a confirmed retry outside the reloaded window and waits for newer echoes", async () => {
@@ -648,6 +650,38 @@ describe("session", () => {
     expect(built.session.getState().buffers[0]).toMatchObject({ unread: 1, readUpTo: 0 })
     built.session.attend(true)
     expect(built.session.getState().buffers[0]).toMatchObject({ unread: 0, readUpTo: 5 })
+  })
+
+  it.each(["replay", "reset", "menu"])("keeps unread counts until resumed history arrives or is marked read (%s)", async (path) => {
+    const built = await started([message(1)])
+    built.session.attend(false)
+    built.link("reconnecting")
+    built.link("live")
+    const room = buffer(1, { newest: 8, readUpTo: 1, unread: 7, mentions: 1 })
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [room], head: 8, preferences: defaultPreferences } })
+    built.session.attend(true)
+    expect(shown(built)).toEqual([1])
+    expect(built.session.getState().buffers[0]).toMatchObject(room)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    if (path === "menu") {
+      built.session.markRead(1)
+    } else if (path === "reset") {
+      built.log.push(...Array.from({ length: 7 }, (_, i) => message(2 + i)))
+      built.emit({ type: "reset", head: 8 })
+      built.session.attend(true)
+      expect(built.session.getState().buffers[0]).toMatchObject(room)
+      await built.flush()
+      built.session.follow(1, true)
+    } else {
+      for (let id = 2; id <= 8; id++) {
+        expect(built.session.getState().buffers[0]).toMatchObject(room)
+        built.emit({ type: "message", message: message(id) })
+      }
+    }
+    expect(built.session.getState().buffers[0]).toMatchObject({ readUpTo: 8, unread: 0, mentions: 0 })
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 8 }])
   })
 
   it("never moves the read marker back for a late answer", async () => {
