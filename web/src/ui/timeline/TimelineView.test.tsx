@@ -1,0 +1,44 @@
+import { act, StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import { expect, it, vi } from "vitest"
+
+import { layout } from "@/core/presentation"
+import { createTimeline, type Timeline } from "@/core/timeline"
+import type { Buffer, Message } from "@/protocol"
+import { TimelineView } from "./TimelineView"
+
+vi.mock("../kit/context", () => ({
+  useSession: () => ({ follow: vi.fn(), near: vi.fn() }),
+  useSessionState: () => "grouped",
+}))
+
+it("expires a jump into a cached conversation when React replays mount effects", () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const line: Message = { id: 7, ts: 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false }
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 7, newest: 7, unread: 0, mentions: 0 }
+  const timeline: Timeline = {
+    ...createTimeline(null, null), status: "ready", target: { row: 7 }, edge: { kind: "attached" },
+    chunks: [{ key: "first", messages: [line] }],
+  }
+  try {
+    act(() => root.render(
+      <StrictMode>
+        <TimelineView buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+      </StrictMode>,
+    ))
+    expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m7")
+    act(() => { vi.advanceTimersByTime(layout.flashMs) })
+    expect(host.querySelectorAll("[data-flash]").length).toBe(0)
+  } finally {
+    act(() => root.unmount())
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})

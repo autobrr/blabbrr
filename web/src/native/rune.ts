@@ -56,7 +56,6 @@ import {
   sidebarFor,
   roomBadge,
   roomMenu,
-  layout,
   searchPlan,
   appendMention,
   appendSearchFilter,
@@ -78,6 +77,7 @@ import {
   recentSpeakers,
   replyTarget,
   shapeOf,
+  scheduleFlashEnd,
   targetMemory,
   trackerPicker,
   importedNetworks,
@@ -122,7 +122,7 @@ const copies = createCopyFeedback()
 let mentionPicker: ReturnType<typeof createMentionPicker> | undefined
 const scrollPane = paneWheel()
 let flash: number | undefined
-let flashTimer: ReturnType<typeof setTimeout> | undefined
+let cancelFlash: (() => void) | undefined
 const takeTarget = targetMemory()
 
 class Query {
@@ -368,14 +368,11 @@ export function drain() {
     mentionPicker = undefined
   }
   if (active !== previous?.active || state.auth !== previous.auth) copies.clear()
-  if (active !== previous?.active) {
-    flash = undefined
-  }
-  if (target !== null) {
-    landing = typeof target.row === "number" ? target.row : undefined
+  if (target !== null || active !== previous?.active) {
+    landing = typeof target?.row === "number" ? target.row : undefined
+    cancelFlash?.()
     flash = landing
-    clearTimeout(flashTimer)
-    if (flash !== undefined) flashTimer = setTimeout(() => { flash = undefined }, layout.flashMs)
+    cancelFlash = flash === undefined ? undefined : scheduleFlashEnd(() => { flash = undefined })
   }
   const room = buffers.find((b) => b.id === active)
   const me = networks.find((n) => n.id === room?.network)?.nick ?? ""

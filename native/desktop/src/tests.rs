@@ -4974,6 +4974,11 @@ fn follow_replies() {
             "Reply {id} moved {before} to {after}, web {case}"
         );
     }
+    click(&mut rt, "jump");
+    assert_eq!(
+        rt.state.chat.flash, None,
+        "Latest retained a reply highlight"
+    );
 }
 
 #[test]

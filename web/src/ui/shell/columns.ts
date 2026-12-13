@@ -4,6 +4,7 @@ export const columns = {
   "--action-size": String(layout.actionSize) + "rem",
   "--action-offset": String(-layout.actionOffset) + "rem",
   "--action-fade": String(layout.actionFadeMs) + "ms",
+  "--jump-flash": String(layout.flashMs) + "ms",
   "--side-inset": String(layout.sideInset) + "rem",
   "--side-gap": String(layout.sideGap) + "rem",
   "--brand-size": String(layout.brandSize) + "rem",

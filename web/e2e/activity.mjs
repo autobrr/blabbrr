@@ -1800,10 +1800,25 @@ async function followReplies(url) {
   const { browser, page } = await openHistory(url, '[data-row="m84"]')
   try {
     const results = []
+    await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
+    await page.clock.pauseAt(new Date("2026-02-02T12:00:02Z"))
     for (const [id, target, next] of [[84, 80, 85], [83, 43, 86]]) {
       await page.locator('[data-row="m' + id + '"] .reply-context').click()
       const row = page.locator('[data-row="m' + target + '"]')
       await row.and(page.locator("[data-flash]")).waitFor()
+      if (id === 84) {
+        const first = await row.evaluateHandle(line => line.getAnimations().find(item => item.animationName === "landed"))
+        assert.equal(await first.evaluate(animation => animation.effect.getTiming().duration), layout.flashMs)
+        await page.clock.runFor(1100)
+        await page.locator('[data-row="m84"] .reply-context').click()
+        const restarted = await row.evaluate((line, old) => line.getAnimations().some(item => item.animationName === "landed" && item !== old), first)
+        assert.ok(restarted, "Repeated reply did not restart its animation")
+        await page.clock.runFor(1100)
+        assert.ok(await row.evaluate(line => line.hasAttribute("data-flash")), "Repeated reply lost its highlight")
+        await page.clock.runFor(800)
+        assert.ok(await row.evaluate(line => !line.hasAttribute("data-flash")), "Reply highlight never expired")
+        await page.clock.resume()
+      }
       const offset = () => row.evaluate((line) => line.getBoundingClientRect().top - line.closest(".scroller").getBoundingClientRect().top)
       const before = await offset()
       await advance(url)
@@ -1815,6 +1830,10 @@ async function followReplies(url) {
       const after = await offset()
       if (!bottom) assert.ok(Math.abs(after - before) <= 1)
       results.push({ id, target, next, bottom, pill, before, after })
+      if (!bottom) {
+        await page.locator(".pill-bottom").click()
+        assert.equal(await page.locator("[data-flash]").count(), 0, "Latest retained a reply highlight")
+      }
     }
     return results
   } finally {

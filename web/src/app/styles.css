@@ -1288,7 +1288,7 @@
   }
 
   .row[data-flash] {
-    animation: landed 1.8s ease-out;
+    animation: landed var(--jump-flash) ease-out both;
     box-shadow: inset 3px 0 var(--accent-ink);
   }
 

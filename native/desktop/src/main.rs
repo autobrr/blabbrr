@@ -289,9 +289,7 @@ impl Window {
         self.show(Screen::None, tx);
     }
     fn latest(&mut self, tx: &mut Tx) {
-        if self.chat.has_newer
-            && let Some(id) = self.chat.active
-        {
+        if let Some(id) = self.chat.active {
             self.chat.jump(id, None);
         }
         self.away = false;

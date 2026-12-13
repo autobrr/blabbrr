@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { historyPanel, layout, timelineJumps, type HistoryEdge } from "@/core/presentation"
+import { historyPanel, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
-import type { Pending, Timeline } from "@/core/timeline"
+import type { Pending, Target, Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
@@ -24,7 +24,7 @@ type Props = {
   readonly onEdit: (pending: Pending) => void
 }
 
-const { followSlackPx, flashMs, targetOffsetRatio } = layout
+const { followSlackPx, targetOffsetRatio } = layout
 
 export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
@@ -35,7 +35,9 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   const speed = useRef<Speed>(stillSpeed)
   const heldJustBefore = useRef(false)
   const shownDetached = useRef(timeline.edge.kind === "detached")
-  const [flash, setFlash] = useState<MessageId | null>(null)
+  const [landing, setLanding] = useState<Target | null>(null)
+  const activeLanding = landing === timeline.target ? landing : null
+  const flash = typeof activeLanding?.row === "number" ? activeLanding.row : null
   const [seenDivider, setSeenDivider] = useState<MessageId | null>(null)
   const [now] = useState(() => Date.now())
   const statusMode = useSessionState((state) => state.preferences.statusMessages)
@@ -139,7 +141,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
         const row = inner.querySelector<HTMLElement>(`[data-row="m${target.row}"]`)
         if (row !== null) {
           box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * targetOffsetRatio
-          setFlash(target.row)
+          setLanding(target)
         }
       }
       capture()
@@ -179,11 +181,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   )
 
   useEffect(() => {
-    if (flash === null) {
-      return
-    }
-    const timer = setTimeout(() => setFlash(null), flashMs)
-    return () => clearTimeout(timer)
+    if (flash !== null) return scheduleFlashEnd(() => setLanding(null))
   }, [flash])
 
   const divider = timeline.divider
