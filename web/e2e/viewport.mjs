@@ -58,7 +58,7 @@ async function delayedRelease(side) {
       send("touchmove", start + 60, right ? 150 : 290)
       await new Promise(requestAnimationFrame)
       const before = offset()
-      send("touchend", performance.now() - 95)
+      send("touchend", start + 60)
       return { before, after: offset(), width, destination: opening ? width : 0 }
     }, { right: left === (target === side), opening: target !== "chat" })
     assert(result.before > 0 && result.before < result.width)
