@@ -358,6 +358,24 @@ fn at_widths<'a>(web: &'a Value, widths: &[u64]) -> &'a [Value] {
     measured_cases(web, widths, |v| v["width"].as_u64().unwrap())
 }
 
+fn compare_outline(rt: &Runtime<Window>, key: &str, rect: [f32; 4], style: &Value) {
+    let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
+    let sides: [f32; 4] = serde_json::from_value(style["sides"].clone()).unwrap();
+    assert!(
+        rt.instances().iter().any(|paint| {
+            paint
+                .rect
+                .iter()
+                .zip(rect)
+                .all(|(a, b)| (a - b).abs() <= 1.)
+                && paint.radii == radii
+                && (paint.uv == sides || [paint.params[0]; 4] == sides)
+        }),
+        "{key} should have corners {radii:?} and borders {sides:?} at {:?}",
+        rect
+    );
+}
+
 fn compare_controls(rt: &Runtime<Window>, keys: &[&str], web: &Value) {
     let elements = rt.elements();
     assert_eq!(keys.len(), items(web).len());
@@ -387,21 +405,7 @@ fn compare_controls(rt: &Runtime<Window>, keys: &[&str], web: &Value) {
             compare_ink(control.border_color.unwrap(), &style["border"], key);
         }
         if !style["border"].is_null() || style["fill"][3].as_f64().unwrap() > 0. {
-            let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
-            let sides: [f32; 4] = serde_json::from_value(style["sides"].clone()).unwrap();
-            assert!(
-                rt.instances().iter().any(|paint| {
-                    paint
-                        .rect
-                        .iter()
-                        .zip(control.rect)
-                        .all(|(a, b)| (a - b).abs() <= 1.)
-                        && paint.radii == radii
-                        && (paint.uv == sides || [paint.params[0]; 4] == sides)
-                }),
-                "{key} should have corners {radii:?} and borders {sides:?} at {:?}",
-                control.rect
-            );
+            compare_outline(rt, key, control.rect, style);
         }
         compare_ink(control.fill, &style["fill"], key);
         compare_ink(label.text_color.unwrap(), &style["ink"], key);
@@ -7003,6 +7007,136 @@ fn reply_keys() {
         rt.key(Key::Tab.into());
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, *expected);
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs measures chat controls"]
+fn chat_controls() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    for view in measured_cases(&web, &["meridian".to_owned(), "darcula".to_owned()], |v| {
+        v["theme"].as_str().unwrap().to_owned()
+    }) {
+        let mut rt = focused_window((1280., 800.));
+        wait_until(&mut rt, |rt| {
+            rt.find("msg-84").is_some() && rt.state.chat.roster.members().len() == 3
+        });
+        rt.state.settings["theme"] = view["theme"].clone();
+        rt.state.settings["light"] = json!(false);
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        let control = |rt: &Runtime<Window>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Missing {key}"))
+        };
+        let surface = |rt: &Runtime<Window>, key: &str, style: &Value| {
+            let node = control(rt, key);
+            let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
+            assert_eq!([node.radius; 4], radii, "{key} corners");
+            assert_eq!(
+                node.border_color.is_some(),
+                !style["border"].is_null(),
+                "{key} border"
+            );
+            if let Some(border) = node.border_color {
+                compare_ink(border, &style["border"], key);
+                compare_outline(rt, key, node.rect, style);
+            }
+            compare_ink(
+                node.effective_fill.unwrap_or(Color::TRANSPARENT),
+                &style["fill"],
+                key,
+            );
+        };
+        let (x, y) = rt.find("line-84").unwrap();
+        assert_eq!(items(&view["buttons"]).len(), 2);
+        for (key, button) in ["fast-reply-84", "copy-84"]
+            .into_iter()
+            .zip(items(&view["buttons"]))
+        {
+            rt.pointer_move(x, y);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            surface(&rt, "message-actions-84", &view["surface"]);
+            let (left, top) = rt.find(key).unwrap();
+            const EASE_OUT_HALF: f32 = 0.6846;
+            let half = layout::ACTIONFADEMS as f64 / 2000.;
+            let scale = button["scale"].as_f64().unwrap() as f32;
+            for state in ["normal", "hover", "press"] {
+                if state == "hover" {
+                    rt.pointer_move(left, top);
+                    rt.frame(half);
+                    let amount = control(&rt, key).hover;
+                    assert!(
+                        (amount - EASE_OUT_HALF).abs() < 0.01,
+                        "{key} hover halfway {amount}"
+                    );
+                    let ink = |state: &str| {
+                        Color::from_oklab(
+                            serde_json::from_value(button[state]["ink"].clone()).unwrap(),
+                        )
+                    };
+                    let halfway = ink("normal").mix(ink("hover"), EASE_OUT_HALF);
+                    compare_ink(
+                        control(&rt, &format!("{key}-icon")).text_color.unwrap(),
+                        &json!(halfway.to_oklab()),
+                        &format!("{key} icon halfway"),
+                    );
+                    rt.frame(half);
+                }
+                if state == "press" {
+                    rt.pointer_down(left, top);
+                    rt.frame(0.001);
+                    let node = control(&rt, key);
+                    assert_eq!(node.press, 1., "{key} instant press");
+                    assert!(
+                        (node.scale - scale).abs() < 0.001,
+                        "{key} scale {}",
+                        node.scale
+                    );
+                }
+                surface(&rt, key, &button[state]);
+                let icon = control(&rt, &format!("{key}-icon"));
+                compare_ink(
+                    icon.text_color.unwrap(),
+                    &button[state]["ink"],
+                    &format!("{key} {state} icon"),
+                );
+            }
+            rt.pointer_move(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(half);
+            let node = control(&rt, key);
+            assert!(
+                (node.press - (1. - EASE_OUT_HALF)).abs() < 0.01,
+                "{key} release halfway {}",
+                node.press
+            );
+            let expected = scale + (1. - scale) * EASE_OUT_HALF;
+            assert!(
+                (node.scale - expected).abs() < 0.001,
+                "{key} release scale {}",
+                node.scale
+            );
+            rt.frame(half);
+            surface(&rt, key, &button["normal"]);
+        }
+        replace_input(&mut rt, "composer", "@");
+        wait_until(&mut rt, |rt| rt.find("complete-2").is_some());
+        rt.settle_all();
+        rt.frame(0.016);
+        surface(&rt, "suggestions", &view["popup"]);
+        surface(&rt, "complete-0", &view["selected"]);
+        surface(&rt, "complete-1", &view["other"]);
+        compare_ink(
+            control(&rt, "mention-nick-0").text_color.unwrap(),
+            &view["nick"]["ink"],
+            "Mention nickname",
+        );
     }
 }
 

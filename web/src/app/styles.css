@@ -221,6 +221,10 @@
     transition-property: scale;
   }
 
+  :where(.row-actions button) {
+    transition-duration: var(--action-fade);
+  }
+
   :where(button):active {
     transition-duration: 0s;
   }
@@ -1503,7 +1507,7 @@
 
   .row-actions button:active {
     background: var(--press);
-    scale: 0.92;
+    scale: var(--action-press);
   }
 
   @media (hover: none) {

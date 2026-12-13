@@ -64,6 +64,7 @@ export const layout = {
   actionSize: 1.9,
   actionOffset: 0.7,
   actionFadeMs: 120,
+  actionPress: 0.92,
   targetOffsetRatio: 0.3,
 } as const
 

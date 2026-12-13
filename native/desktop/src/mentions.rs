@@ -71,8 +71,12 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         .gap(0.4 * rem)
         .pl(0.5 * rem)
         .pr(0.65 * rem)
-        .radius(6.)
-        .fill(if active { selection() } else { popover() })
+        .radius(radius_md(rem))
+        .fill(if active {
+            selection()
+        } else {
+            Color::TRANSPARENT
+        })
         .cursor(Cursor::Pointer)
         .child(role)
         .child(name)
@@ -105,7 +109,7 @@ pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> E
         )
         .w((width - 2. * layout::GUTTER).clamp(0., layout::MENTIONWIDTH) * rem)
         .padding(1.)
-        .radius(8.)
+        .radius(radius_lg(rem))
         .border(1., edge())
         .fill(popover())
         .shadow(10., 15., Color::BLACK.alpha(0.1))

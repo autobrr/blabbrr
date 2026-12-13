@@ -167,6 +167,7 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
     } else {
         (&chrome::COPY, layout::MESSAGE_IDLE)
     };
+    let fade = Curve::tween(layout::ACTIONFADEMS / 1000., Easing::EASE_OUT);
     let button = |key: &str, name: &str, hint: &str, glyph: &'static Icon| {
         let size = layout::ACTIONSIZE * rem;
         row()
@@ -178,12 +179,21 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
             .cursor(Cursor::Pointer)
             .size(size, size)
             .center()
-            .radius(6.)
-            .hover(hover())
-            .press_scale(0.92)
-            .child(rune::icon(glyph, 15.).color(dim()))
+            .radius(radius_md(rem))
+            .hover_group_pointer()
+            .hover_fill(hover_ink())
+            .hover_motion(fade, fade)
+            .press_motion(Anim::INSTANT, fade)
+            .press_fill(foreground().alpha(layout::PRESSALPHA))
+            .press_scale(layout::ACTIONPRESS)
+            .child(
+                rune::icon(glyph, 15.)
+                    .key(format!("{key}-{id}-icon"))
+                    .color(message_ink())
+                    .group_color(foreground())
+                    .group_motion(fade, fade),
+            )
     };
-    let fade = Curve::tween(layout::ACTIONFADEMS / 1000., Easing::EASE_OUT);
     row()
         .key(format!("message-actions-{id}"))
         .pin(
@@ -197,7 +207,7 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
         .padding(3.)
         .gap(1.)
         .border(1., edge())
-        .radius(8.)
+        .radius(radius_lg(rem))
         .fill(panel())
         .shadow(4., 6., Color::BLACK.alpha(0.1))
         .child(

@@ -524,6 +524,66 @@ async function activateLinks(url) {
   }
 }
 
+async function chatControls(url) {
+  const results = []
+  for (const theme of ["meridian", "darcula"]) {
+    const { browser, page } = await openHistory(url, '[data-row="m84"]', theme, { reducedMotion: "no-preference" })
+    try {
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme)
+      const row = page.locator('[data-row="m84"]')
+      const bar = row.locator(".row-actions")
+      await row.hover()
+      await bar.waitFor()
+      const [surface] = await measureControls(bar)
+      const buttons = []
+      for (const button of await bar.locator("button").all()) {
+        await row.hover()
+        const [normal] = await measureControls(button)
+        await button.hover()
+        const [hover] = await measureControls(button)
+        const motion = await button.evaluate(node => {
+          const style = getComputedStyle(node)
+          const durations = style.transitionDuration.split(", ")
+          const curves = style.transitionTimingFunction.split(", ")
+          return style.transitionProperty.split(", ").map((property, i) => ({
+            property, duration: parseFloat(durations[i % durations.length]) * 1000, curve: curves[i % curves.length],
+          }))
+        })
+        assert.deepEqual(motion, ["background-color", "color", "scale"].map(property => ({
+          property, duration: layout.actionFadeMs, curve: "ease-out",
+        })))
+        await page.mouse.down()
+        const scale = await button.evaluate(node => {
+          const style = getComputedStyle(node)
+          if (style.transitionDuration !== "0s") throw Error("Press must be instant")
+          return Number(style.scale)
+        })
+        const [press] = await measureControls(button)
+        assert.notDeepEqual(normal.ink, hover.ink)
+        assert.notDeepEqual(hover.fill, press.fill)
+        await page.mouse.move(0, 0)
+        await page.mouse.up()
+        buttons.push({ normal, hover, press, scale })
+      }
+      assert.equal(buttons.length, 2)
+      await page.mouse.move(0, 0)
+      const input = page.locator(".composer textarea")
+      await input.fill("@")
+      const menu = page.locator(".mentions")
+      const options = menu.getByRole("option")
+      await options.nth(2).waitFor()
+      const [popup] = await measureControls(menu)
+      const [selected, other] = await measureControls(options)
+      assert.equal(await options.first().getAttribute("aria-selected"), "true")
+      const [nick] = await measureControls(options.first().locator(".mention-nick"))
+      results.push({ theme, surface, buttons, popup, selected, other, nick })
+    } finally {
+      await browser.close()
+    }
+  }
+  return results
+}
+
 async function copyFeedback(url) {
   const { browser, page, problems } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -2389,6 +2449,7 @@ try {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
   await run("mention_focus", mentionFocus, [channel])
+  await run("chat_controls", chatControls, [channel])
   roster = ranked
   const speakers = messages.map((line, i) => i < 72 ? line : {
     ...line, ...ranked[i % 6], kind: i < 78 ? "message" : "action",

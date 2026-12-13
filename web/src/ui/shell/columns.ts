@@ -1,6 +1,7 @@
 import { layout } from "@/core/presentation"
 
 export const columns = {
+  "--action-press": String(layout.actionPress),
   "--action-size": String(layout.actionSize) + "rem",
   "--action-offset": String(-layout.actionOffset) + "rem",
   "--action-fade": String(layout.actionFadeMs) + "ms",
