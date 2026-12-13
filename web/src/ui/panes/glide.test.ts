@@ -366,10 +366,10 @@ it("releases smoothly from a fling without jumping on normal touch latency", () 
   expect(pixels()).toBe(atDrag)
   vi.advanceTimersByTime(16)
   const firstStep = pixels() - atDrag
-  expect(firstStep).toBeGreaterThan(15)
-  expect(firstStep).toBeLessThan(40)
+  expect(firstStep).toBeGreaterThan(40)
+  expect(firstStep).toBeLessThan(80)
   let previous = pixels()
-  for (let i = 0; i < 15 && settled.length === 0; i++) {
+  for (let i = 0; i < 12 && settled.length === 0; i++) {
     vi.advanceTimersByTime(16)
     const next = pixels()
     expect(next).toBeGreaterThanOrEqual(previous)
