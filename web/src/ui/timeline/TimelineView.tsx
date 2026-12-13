@@ -212,7 +212,8 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
       }
       capture()
     }
-  }, [timeline, statusMode, capture, partial])
+    if (timeline.status === "ready" && target) session.landed(bufferId, target)
+  }, [timeline, statusMode, capture, partial, target, session, bufferId])
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"

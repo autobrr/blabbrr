@@ -113,7 +113,8 @@ export function followNotifications(session: Session, first: ReturnType<typeof o
     if (receipt !== undefined) source?.postMessage(receipt)
   }
   worker?.addEventListener("message", event => receive(event.data, event.source))
-  worker?.controller?.postMessage(first === null ? "snug-listening" : { type: "snug-listening", ...first })
+  const standalone = matchMedia("(display-mode: standalone)").matches
+  worker?.controller?.postMessage({ type: "snug-listening", ...first, standalone })
 
   let cancel: (() => void) | undefined
   const report = () => {

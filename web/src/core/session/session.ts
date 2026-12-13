@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -61,7 +61,7 @@ export type SessionState = {
   readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
   readonly preferencesProblem: string | null
   readonly notice: string | null
-  readonly notification: { readonly buffer: BufferId; readonly message: MessageId } | null
+  readonly notification: { readonly buffer: BufferId; readonly message: MessageId; readonly opening?: true } | null
 }
 
 export type Cancel = () => void
@@ -124,6 +124,7 @@ export type Session = {
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
   readonly queueNotification: (buffer: BufferId, message: MessageId) => void
   readonly followNotification: () => boolean
+  readonly landed: (buffer: BufferId, target: Target) => void
   readonly formFailure: () => (error: unknown) => void
   readonly submitForm: <T>(request: Promise<T>) => Promise<T>
   readonly latest: (buffer: BufferId) => void
@@ -435,7 +436,12 @@ export function createSession(options: SessionOptions): Session {
     const request = api.page(buffer, fetch.cursor, limits.page).then(
       (page) => dispatch(buffer, { type: "page", fetch, page }),
       (error: unknown) => {
-        if (state.timelines.get(buffer)?.load === fetch.load) refused(error)
+        if (state.timelines.get(buffer)?.load !== fetch.load) return
+        refused(error)
+        if (fetch.slot === "window" && fetch.load.kind === "around" && error instanceof ApiError && !error.retryable) {
+          const { notification } = state
+          if (notification?.buffer === buffer && notification.message === fetch.load.id) cancelNotificationJump()
+        }
         dispatch(buffer, { type: "pageFailed", fetch })
       },
     )
@@ -814,7 +820,12 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const cancelNotificationJump = () => {
+    if (state.notification?.opening) patch({ notification: null })
+  }
+
   const open = (buffer: BufferId) => {
+    cancelNotificationJump()
     enter(buffer)
     considerRead(buffer)
   }
@@ -893,7 +904,10 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "follow", following })
       considerRead(buffer)
     },
-    jump,
+    jump(buffer, id, unread) {
+      cancelNotificationJump()
+      jump(buffer, id, unread)
+    },
     queueNotification(buffer, message) {
       if (state.auth === "locked" || state.auth === "setup") return
       patch({ notification: { buffer, message } })
@@ -906,10 +920,17 @@ export function createSession(options: SessionOptions): Session {
         if (countedUpTo >= message) patch({ notification: null })
         return false
       }
+      if (notification.opening) return false
       openedNotifications++
-      patch({ notification: null })
+      patch({ notification: { ...notification, opening: true } })
       jump(buffer, message)
       return true
+    },
+    landed(buffer, target) {
+      const { notification } = state
+      if (!notification?.opening || notification.buffer !== buffer || notification.message !== target.row) return
+      const timeline = state.timelines.get(buffer)
+      if (timeline?.status === "ready" && timeline.target === target) patch({ notification: null })
     },
     formFailure,
     async submitForm(request) {
@@ -922,6 +943,7 @@ export function createSession(options: SessionOptions): Session {
       }
     },
     latest(buffer) {
+      cancelNotificationJump()
       dispatch(buffer, { type: "latest" })
       considerRead(buffer)
     },

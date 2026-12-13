@@ -186,6 +186,7 @@ describe("notification taps", () => {
     built.runTimers()
     expect(built.reads).toEqual([])
     expect(session.getState().buffers[0]).toMatchObject({ readUpTo: 0, unread: 2 })
+    session.landed(1, session.getState().timelines.get(1)!.target!)
     session.follow(1, true)
     built.runTimers()
     expect(built.reads).toEqual([{ buffer: 1, upTo: 6 }])
@@ -206,6 +207,7 @@ describe("notification taps", () => {
     built.runTimers()
     expect(built.reads).toEqual([])
     expect(session.getState().buffers.find(entry => entry.id === 2)).toMatchObject({ readUpTo: 4, unread: 2 })
+    session.landed(2, session.getState().timelines.get(2)!.target!)
     session.follow(2, true)
     built.runTimers()
     expect(built.reads).toEqual([{ buffer: 2, upTo: 6 }])
@@ -225,6 +227,58 @@ describe("notification taps", () => {
     expect(session.followNotification()).toBe(false)
   })
 
+  it("clears the tap only when the matching timeline has shown it", async () => {
+    const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    await flush()
+    const first = session.getState().timelines.get(2)!.target!
+    expect(first.row).toBe(5)
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    const second = session.getState().timelines.get(2)!.target!
+    expect(second).not.toBe(first)
+    session.landed(2, first)
+    session.landed(1, second)
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5 })
+    session.landed(2, second)
+    expect(session.getState().notification).toBeNull()
+  })
+
+  it.each(["open", "jump", "latest", "sign out"] as const)("drops the in-progress tap on %s", async action => {
+    const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5 })
+    if (action === "open") session.open(1)
+    if (action === "jump") session.jump(2, 4)
+    if (action === "latest") session.latest(2)
+    if (action === "sign out") await session.signOut()
+    await flush()
+    expect(session.getState().notification).toBeNull()
+  })
+
+  it.each(["timeout", "rejected"] as const)("keeps a failed history jump for reload only if it can be retried (%s)", async failure => {
+    const { session, emit, link, flush } = rig([], {
+      page: (_, cursor) => "around" in cursor
+        ? Promise.reject(new ApiError(failure, "History failed"))
+        : Promise.resolve({ messages: [], hasOlder: false, hasNewer: false, head: 5 }),
+    })
+    session.start()
+    await flush()
+    link("live")
+    emit({
+      type: "snapshot", resumed: false,
+      snapshot: { networks: [network], buffers: [buffer(1)], head: 5, preferences: defaultPreferences },
+    })
+    await flush()
+    session.queueNotification(1, 5)
+    expect(session.followNotification()).toBe(true)
+    await flush()
+    expect(session.getState().timelines.get(1)?.status).toBe("failed")
+    expect(session.getState().notification?.message).toBe(failure === "timeout" ? 5 : undefined)
+  })
+
   it("uses only the latest tap once after the room list catches up", async () => {
     const { session, emit, link, log } = await started([message(1)])
     link("reconnecting")
@@ -242,8 +296,10 @@ describe("notification taps", () => {
     })
     expect(session.followNotification()).toBe(true)
     expect(session.getState().active).toBe(3)
-    expect(session.getState().notification).toBeNull()
+    expect(session.getState().notification).toMatchObject({ buffer: 3, message: 5 })
+    expect(session.followNotification()).toBe(false)
     session.open(1)
+    expect(session.getState().notification).toBeNull()
     expect(session.followNotification()).toBe(false)
     expect(session.getState().active).toBe(1)
   })

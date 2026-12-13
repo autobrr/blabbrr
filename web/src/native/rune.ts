@@ -387,6 +387,7 @@ export function drain() {
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
   const jump = active !== null && timeline ? takeTarget(timeline, preferences.statusMessages) : null
+  if (timeline?.status === "ready" && timeline.target && active !== null) session.landed(active, timeline.target)
   let landing: { id: number; unread: boolean } | undefined
   if (mentionPicker && (active !== previous?.active || state.auth !== previous.auth ||
       roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {

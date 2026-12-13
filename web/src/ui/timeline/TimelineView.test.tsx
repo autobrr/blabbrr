@@ -8,7 +8,7 @@ import type { Buffer, Message } from "@/protocol"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
-const session = vi.hoisted(() => ({ follow: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
+const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
 vi.mock("../kit/context", () => ({
   useSession: () => session,
   useSessionState: session.status,

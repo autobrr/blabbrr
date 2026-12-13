@@ -84,6 +84,19 @@ async function lateNetworkSave(tapHere, rejected) {
   if (await field.isVisible()) await panel.getByRole("button", { name: "Close" }).click()
 }
 
+async function collect(peer) {
+  return peer.evaluate(() => new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel()
+    const timer = setTimeout(() => resolve("no answer"), 2000)
+    port1.onmessage = ({ data }) => {
+      clearTimeout(timer)
+      port1.close()
+      resolve(data)
+    }
+    navigator.serviceWorker.controller.postMessage("snug-listening", [port2])
+  }))
+}
+
 async function focusBeforeTap(guest, visitor, current, worker, note, landed) {
   const active = page.locator(".sidebar .room[aria-current=page]")
   const unread = page.locator(".sidebar .room[aria-current=page][data-unread]")
@@ -100,15 +113,36 @@ async function focusBeforeTap(guest, visitor, current, worker, note, landed) {
   }
   const normal = await backgroundMessage(visitor + " while in the background")
   const readUrl = `/buffers/${current.buffer}/read`
-  const marked = page.waitForRequest(request => request.url().endsWith(readUrl) && request.postDataJSON().upTo >= normal)
-  await page.evaluate(() => {
+  const reads = []
+  const read = request => {
+    if (request.url().endsWith(readUrl)) reads.push(request.postDataJSON().upTo)
+  }
+  page.on("request", read)
+  const replied = await page.evaluate(async () => {
+    const controller = navigator.serviceWorker.controller
+    const post = controller.postMessage.bind(controller)
+    const response = Promise.withResolvers()
+    controller.postMessage = (data, ports) => {
+      if (data !== "snug-listening" || !ports?.length) return post(data, ports)
+      const { port1, port2 } = new MessageChannel()
+      port1.onmessage = event => {
+        ports[0].postMessage(event.data)
+        port1.close()
+        ports[0].close()
+        response.resolve(true)
+      }
+      post(data, [port2])
+    }
     Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true })
     window.dispatchEvent(new Event("focus"))
     Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
     window.dispatchEvent(new Event("blur"))
+    delete controller.postMessage
+    return Promise.race([response.promise, new Promise(resolve => setTimeout(() => resolve(false), 2000))])
   })
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  check(await unread.isVisible(), "a late worker response cannot mark a window read after it loses focus")
+  await page.waitForTimeout(500)
+  check(replied && await unread.isVisible() && !reads.some(id => id >= normal), "a late worker response cannot mark a window read after it loses focus")
+  const marked = page.waitForRequest(request => request.url().endsWith(readUrl) && request.postDataJSON().upTo >= normal)
   await page.evaluate(() => {
     Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true })
     window.dispatchEvent(new Event("focus"))
@@ -117,11 +151,7 @@ async function focusBeforeTap(guest, visitor, current, worker, note, landed) {
   check(await active.getAttribute("data-unread") === null, "ordinary focus marks the latest line read")
   const last = await backgroundMessage(visitor + " after the mention")
   await page.evaluate(() => { window.focusBeforeTap = true })
-  const reads = []
-  const read = request => {
-    if (request.url().endsWith(readUrl)) reads.push(request.postDataJSON().upTo)
-  }
-  page.on("request", read)
+  reads.length = 0
   await worker.push(JSON.stringify({ ...note, ...current }))
   await worker.tap()
   await landed("the mention opens even when focus reaches the app before the tap", current)
@@ -258,11 +288,13 @@ try {
   check(true, "the device is still on after a reload")
 
   const target = await page.evaluate(async () => {
-    const answer = await (await fetch("/api/search?q=the&limit=40")).json()
-    const shown = new Set([...document.querySelectorAll(".row[data-row]")].map((row) => row.dataset.row))
     const active = Number(localStorage.getItem("snug.lastRoom"))
-    const hit = answer.hits.find((entry) => entry.buffer !== active && !shown.has(`m${entry.id}`))
-    return hit === undefined ? null : { buffer: hit.buffer, message: hit.id }
+    const answer = await (await fetch("/api/search?q=the&limit=40")).json()
+    const hit = answer.hits.find(entry => entry.buffer !== active)
+    if (!hit) return null
+    const recent = await (await fetch("/api/buffers/" + hit.buffer + "/messages?limit=200")).json()
+    const older = recent.messages.slice(0, -100).find(message => message.kind === "message")
+    return older ? { buffer: hit.buffer, message: older.id } : null
   })
   check(target !== null, "an old message that is not on screen was found to notify about")
   if (target !== null) {
@@ -311,9 +343,38 @@ try {
       await page.reload()
     })
     await landed("the tap survives a reload after receipt but before the room list")
+    const around = url => url.pathname.endsWith("/buffers/" + target.buffer + "/messages") && url.searchParams.get("around") === String(target.message)
+    const clean = () => {
+      const query = new URL(page.url()).searchParams
+      return !query.has("buffer") && !query.has("message")
+    }
+    check(clean(), "the URL clears when the highlighted message is in view")
+    const arrivals = []
+    const observe = request => { if (around(new URL(request.url()))) arrivals.push(request.url()) }
+    page.on("request", observe)
     await page.reload()
     await page.locator(".row[data-row]").first().waitFor()
-    check(await page.locator(".row[data-flash]").count() === 0, "a reload after arrival does not replay the tap")
+    check(arrivals.length === 0 && await page.locator(".row[data-flash]").count() === 0, "a reload after arrival does not replay the tap")
+    page.off("request", observe)
+
+    const held = Promise.withResolvers()
+    await page.route(around, async route => {
+      await held.promise
+      await route.abort()
+    }, { times: 1 })
+    try {
+      await worker.push(JSON.stringify(note))
+      const requested = page.waitForRequest(request => around(new URL(request.url())), { timeout: 5000 })
+      await Promise.all([requested, worker.tap()])
+      const query = new URL(page.url()).searchParams
+      check(Number(query.get("buffer")) === target.buffer && Number(query.get("message")) === target.message,
+        "the URL still carries the tap while the message is loading")
+      await page.reload()
+    } finally {
+      held.resolve()
+    }
+    await landed("the tap survives a reload while its message is loading")
+    check(clean(), "the URL clears after the reloaded page reaches the message")
 
     for (const [kind, show] of [
       ["network menu", () => page.locator(".network-menu").first().click()],
@@ -364,17 +425,7 @@ try {
       const sibling = new URL("?sibling", baseUrl)
       await context.route(sibling.href, route => route.fulfill({ contentType: "text/html", body: "<title>Another app window</title>" }), { times: 1 })
       await peer.goto(sibling.href)
-      const claimed = await peer.evaluate(() => new Promise(resolve => {
-        const { port1, port2 } = new MessageChannel()
-        const timer = setTimeout(() => resolve("no answer"), 2000)
-        port1.onmessage = ({ data }) => {
-          clearTimeout(timer)
-          port1.close()
-          resolve(data)
-        }
-        navigator.serviceWorker.controller.postMessage("snug-listening", [port2])
-      }))
-      check(claimed === null, "another app window cannot take a tap from its live recipient")
+      check(await collect(peer) === null, "another app window cannot take a tap from its live recipient")
       await peer.goto(other.href)
       await page.evaluate(async () => { await import(document.querySelector('script[type="delayed"]').src) })
     })
@@ -406,6 +457,11 @@ try {
       })
     })
     await worker.tap(async launch => {
+      const otherApp = new URL("?another", baseUrl)
+      await context.route(otherApp.href, route => route.fulfill({ contentType: "text/html", body: "<title>Another app window</title>" }), { times: 1 })
+      await peer.goto(otherApp.href)
+      check(await collect(peer) === null, "another app tab cannot claim the tap before its launch URL opens")
+      await peer.goto(other.href)
       check(launch === new URL(`?buffer=${target.buffer}&message=${target.message}`, baseUrl).href, "the worker opens the app when only an unrelated tab remains", launch)
       await page.goto(launch)
     })
@@ -418,19 +474,24 @@ try {
     await page.waitForFunction(buffer => Number(localStorage.getItem("snug.lastRoom")) !== buffer, target.buffer)
     await worker.push(JSON.stringify(note))
     await page.goto(other.href)
+    await page.addInitScript(() => {
+      const match = window.matchMedia.bind(window)
+      window.matchMedia = query => query === "(display-mode: standalone)" ? { matches: true } : match(query)
+    })
     await worker.tap(async () => {
-      await peer.evaluate(() => {
-        navigator.serviceWorker.controller.postMessage("snug-listening")
-      })
+      check(await collect(peer) === null, "an unrelated page cannot claim the cold launch")
       await page.goto(baseUrl)
     })
     await landed("a dismissed phone app that opens without URL parameters gets the tap")
     check(await page.evaluate(() => window.taps === 1), "the worker sends the missing target once")
-    check(!await peer.evaluate(() => window.routed), "a different page cannot claim the cold launch")
     await peer.close()
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.locator(".sidebar .room", { hasText: "#lounge" }).click()
+    await page.locator(".stage-title h1", { hasText: "#lounge" }).waitFor()
+    const latest = page.locator(".pill-bottom")
+    if (await latest.isVisible()) await latest.click()
+    await page.waitForFunction(() => document.querySelector(".scroller").scrollTop === 0 && !document.querySelector(".pill-bottom"))
     const visitor = "alert" + process.pid
     const guest = await visitLounge(page, visitor)
     try {
@@ -523,6 +584,7 @@ try {
   const real = problems.filter((problem) => !problem.includes("net::ERR") && !problem.includes("status of 5"))
   check(real.length === 0, "no console errors", real.slice(0, 4).join(" | "))
 } catch (cause) {
+  console.error(cause)
   check(false, "the run finished", cause instanceof Error ? cause.message.split("\n")[0] : String(cause))
 } finally {
   await browser.close()

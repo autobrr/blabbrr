@@ -35,6 +35,15 @@ async function collect({ source, data, ports: [reply] }) {
     reply?.postMessage(null)
     return
   }
+  const addressed = data.buffer === tap.request.buffer && data.message === tap.request.message
+  if (tap.launch) {
+    const launched = await tap.launch
+    const intended = appWindow(launched) ? launched.id === source.id : addressed || data.standalone === true
+    if (pending !== tap || !intended) {
+      reply?.postMessage(null)
+      return
+    }
+  }
   const previous = tap.client
   if (previous !== undefined && previous !== source.id) {
     const original = await self.clients.get(previous)
@@ -44,7 +53,7 @@ async function collect({ source, data, ports: [reply] }) {
     }
   }
   tap.client = source.id
-  if (data.buffer === tap.request.buffer && data.message === tap.request.message) tap.finish()
+  if (addressed) tap.finish()
   else (reply ?? source).postMessage(tap.request)
 }
 
@@ -54,7 +63,7 @@ self.addEventListener("message", event => {
   else if (pending && source?.id === pending.client && data === pending.request.receipt) pending.finish()
 })
 
-function deliver(client, target) {
+function deliver(client, target, launch) {
   const request = { type: "snug-open", buffer: target.buffer, message: target.message, receipt: crypto.randomUUID() }
   pending?.finish()
   return new Promise(resolve => {
@@ -64,7 +73,7 @@ function deliver(client, target) {
       resolve()
     }
     const expiry = setTimeout(finish, 10000)
-    pending = { client: client?.id, request, finish }
+    pending = { client: client?.id, request, finish, launch }
     client?.postMessage(request)
   })
 }
@@ -77,8 +86,9 @@ async function open(target) {
   if (!client && known) {
     home.search = new URLSearchParams({ buffer: String(target.buffer), message: String(target.message) }).toString()
   }
-  const delivered = known ? deliver(client, target) : undefined
-  await Promise.all([delivered, client ? client.focus().catch(() => undefined) : self.clients.openWindow(home.href)])
+  const launch = client ? undefined : self.clients.openWindow(home.href)
+  const delivered = known ? deliver(client, target, launch) : undefined
+  await Promise.all([delivered, client ? client.focus().catch(() => undefined) : launch])
 }
 
 self.addEventListener("push", (event) => {
