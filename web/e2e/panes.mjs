@@ -514,16 +514,16 @@ check(wheelTimes.length === 4 && [0, 300, 310, 510].every((at, i) => Math.abs(at
 await page.keyboard.press("Escape")
 await settle()
 
-const transcript = page.locator(".scroller")
-const rows = transcript.locator(".row[data-row]")
-for (let pageIndex = 0; pageIndex < 8; pageIndex++) {
-  const count = await rows.count()
-  if (count >= 500) break
-  await transcript.evaluate(box => { box.scrollTop = -box.scrollHeight })
-  await rows.nth(count).waitFor({ state: "attached", timeout: 5000 })
-}
+const rows = page.locator(".scroller .row[data-row]")
+await page.waitForFunction(() => {
+  const box = document.querySelector(".scroller")
+  if (box.querySelectorAll(".row[data-row]").length >= 500) return true
+  box.scrollTop = -box.scrollHeight
+  return false
+}, undefined, { timeout: 5000 })
 await settle()
-check(await rows.count() >= 500, "tabbing starts with at least 500 messages loaded")
+const beforeTab = await rows.count()
+check(beforeTab >= 500, "tabbing starts with at least 500 messages loaded", `${beforeTab} rows`)
 await page.locator(".composer textarea").focus()
 const reached = new Set()
 for (let step = 0; step < 60; step++) {
