@@ -1,0 +1,28 @@
+{
+  "resizes": [
+    {"width": 1087, "channels": true, "people": false, "click": "members"},
+    {"width": 1088, "channels": true, "people": true},
+    {"width": 1087, "channels": true, "people": false},
+    {"width": 831, "channels": false, "people": false, "click": "channels"},
+    {"width": 832, "channels": true, "people": false},
+    {"width": 831, "channels": false, "people": false, "click": "members"},
+    {"width": 832, "channels": true, "people": false, "click": "channels"},
+    {"width": 832, "channels": false, "people": true, "click": "members"},
+    {"width": 1088, "channels": false, "people": false, "click": "channels"},
+    {"width": 1088, "channels": true, "people": false},
+    {"width": 320, "channels": false, "people": false, "click": "channels", "dismiss": true},
+    {"width": 320, "channels": false, "people": false, "click": "members", "dismiss": true}
+  ],
+  "gestures": [
+    {"deltas": [90], "dy": 100, "pane": "chat"},
+    {"deltas": [-90], "ctrl": true, "pane": "chat"},
+    {"deltas": [-18, -22], "pane": "start"},
+    {"deltas": [140, 140], "pane": "chat"},
+    {"deltas": [90], "pane": "end"},
+    {"deltas": [-140, -140], "pane": "chat"},
+    {"deltas": [-90], "x": 360, "pane": "start"},
+    {"deltas": [90], "x": 360, "pane": "chat"},
+    {"deltas": [90], "x": 30, "pane": "end"},
+    {"deltas": [-90], "x": 30, "pane": "chat"}
+  ]
+}

@@ -9,6 +9,7 @@ import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, textSizes } from "../src/core/presentation/layout.ts"
 import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
+import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -1160,7 +1161,8 @@ async function movingPanels(url) {
     await expectLayout(1088, true, true)
     await expectLayout(1087, true, false)
     const states = []
-    const resize = async (width, channels, people, click = null, dismiss = false) => {
+    for (const step of panelCases.resizes) {
+      const { width, channels, people, click, dismiss } = step
       await expectLayout(width, channels, people)
       await page.keyboard.press("Control+k")
       await page.locator("[cmdk-input]:focus").waitFor()
@@ -1168,8 +1170,7 @@ async function movingPanels(url) {
       const commands = await page.locator('[cmdk-item]:is([data-value="channels"], [data-value="people"])').allTextContents()
       await page.keyboard.press("Control+k")
       await page.locator("[cmdk-item]").first().waitFor({ state: "detached" })
-      const state = { width, channels, people, commands, click }
-      states.push(state)
+      const state = { step, commands }
       if (click === "channels") {
         await page.locator(".stage-head button").first().click()
         if (width < 832) await page.locator('.panes[data-shown="start"]').waitFor()
@@ -1193,37 +1194,15 @@ async function movingPanels(url) {
           assert.ok(await page.locator(".pane-chat").evaluate((node) => Math.abs(node.getBoundingClientRect().x) < 1))
         }
       }
+      states.push(state)
     }
-    await resize(1087, true, false, "members")
-    await resize(1088, true, true)
-    await resize(1087, true, false)
-    await resize(831, false, false, "channels")
-    await resize(832, true, false)
-    await resize(831, false, false, "members")
-    await resize(832, true, false, "channels")
-    await resize(832, false, true, "members")
-    await resize(1088, false, false, "channels")
-    await resize(1088, true, false)
     assert.deepEqual(states[0].commands, ["Hide the channel list"])
     assert.deepEqual(states[1].commands, ["Hide the channel list", "Hide the people list"])
     assert.deepEqual(states[3].commands, [])
-    assert.deepEqual(states.at(-1).commands, ["Hide the channel list", "Show the people list"])
-    await resize(320, false, false, "channels", true)
-    await resize(320, false, false, "members", true)
+    assert.deepEqual(states[9].commands, ["Hide the channel list", "Show the people list"])
     await expectLayout(390, false, false)
-    const gestures = [
-      { deltas: [90], dy: 100, pane: "chat" },
-      { deltas: [-90], ctrl: true, pane: "chat" },
-      { deltas: [-18, -22], pane: "start" },
-      { deltas: [140, 140], pane: "chat" },
-      { deltas: [90], pane: "end" },
-      { deltas: [-140, -140], pane: "chat" },
-      { deltas: [-90], x: 360, pane: "start" },
-      { deltas: [90], x: 360, pane: "chat" },
-      { deltas: [90], x: 30, pane: "end" },
-      { deltas: [-90], x: 30, pane: "chat" },
-    ]
-    for (const [index, gesture] of gestures.entries()) {
+    const gestures = []
+    for (const [index, gesture] of panelCases.gestures.entries()) {
       const claimed = await page.evaluate(({ index, gesture }) => gesture.deltas.map((deltaX, i) => {
         const event = new WheelEvent("wheel", { deltaX, deltaY: gesture.dy, ctrlKey: gesture.ctrl, bubbles: true, cancelable: true })
         Object.defineProperty(event, "timeStamp", { value: index * 300 + i * 10 })
@@ -1231,6 +1210,7 @@ async function movingPanels(url) {
       }), { index, gesture })
       assert.deepEqual(claimed, gesture.deltas.map(() => !gesture.ctrl && !gesture.dy))
       await page.locator(`.panes[data-shown="${gesture.pane}"]`).waitFor({ timeout: 2500 })
+      gestures.push(gesture)
     }
     return { width, height, labels, states, gestures }
   } finally {

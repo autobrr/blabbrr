@@ -5811,8 +5811,13 @@ fn moving_panels() {
             );
         }
     }
-    for state in web["states"].as_array().unwrap() {
-        let width = state["width"].as_f64().unwrap() as f32;
+    let cases: Value =
+        serde_json::from_str(include_str!("../../../web/e2e/panel-cases.json")).unwrap();
+    for state in measured_cases(&web["states"], items(&cases["resizes"]), |v| {
+        v["step"].clone()
+    }) {
+        let step = &state["step"];
+        let width = step["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, viewport.1), 1.);
         rt.frame(0.016);
         rt.settle_all();
@@ -5820,12 +5825,12 @@ fn moving_panels() {
         assert_eq!(rt.state.screen, Screen::None, "stale panel at {width}");
         assert_eq!(
             rt.find("sidebar").is_some(),
-            state["channels"],
+            step["channels"],
             "channel dock at {width}"
         );
         assert_eq!(
             rt.find("people-panel").is_some(),
-            state["people"],
+            step["people"],
             "people dock at {width}"
         );
         rt.key(Key::Command('k').into());
@@ -5845,20 +5850,32 @@ fn moving_panels() {
         rt.key(Key::Command('k').into());
         rt.frame(0.016);
         assert_eq!(rt.state.screen, Screen::None);
-        if let Some(key) = state["click"].as_str() {
+        if let Some(key) = step["click"].as_str() {
             click(&mut rt, key);
-            if key == "members" && state["people"] == false {
+            if key == "members" && step["people"] == false {
                 assert!(matches!(rt.state.screen, Screen::Members { .. }));
             }
-            if key == "channels" && state["channels"] == false && state["commands"] == json!([]) {
+            if key == "channels" && step["channels"] == false && state["commands"] == json!([]) {
                 assert_eq!(rt.state.screen, Screen::Channels);
             }
-            if !state["boxes"].is_null() {
+            if width < layout::WIDE * 16. {
+                let side = match key {
+                    "channels" => "channels-panel",
+                    "members" => "people-panel",
+                    _ => panic!("Unknown panel control {key}"),
+                };
+                for panel in ["conversation", side] {
+                    assert!(
+                        state["boxes"][panel].is_array(),
+                        "Missing {panel} at {width}"
+                    );
+                }
                 rt.settle_all();
                 rt.frame(0.016);
                 compare_boxes(&rt, &rt.elements(), &state["boxes"], width);
             }
-            if let Some(tap) = state["tap"].as_f64() {
+            if step["dismiss"] == true {
+                let tap = state["tap"].as_f64().unwrap();
                 let y = viewport.1 / 2.;
                 rt.pointer_down(tap as f32, y);
                 rt.pointer_up(tap as f32, y);
@@ -5872,7 +5889,7 @@ fn moving_panels() {
     let mut time = 10.;
     rt.set_viewport((390., viewport.1), 1.);
     rt.frame(0.016);
-    for gesture in web["gestures"].as_array().unwrap() {
+    for gesture in measured_cases(&web["gestures"], items(&cases["gestures"]), Value::clone) {
         rt.frame(0.3);
         time += 0.3;
         for dx in gesture["deltas"].as_array().unwrap() {
@@ -6439,9 +6456,11 @@ fn search_edits() {
         rt.settle_all();
         rt.frame(0.016);
     };
-    for (index, edit) in items(&web["edits"]).iter().enumerate() {
+    let tips: Vec<_> = layout::TIPS.iter().map(|tip| json!(tip.0)).collect();
+    let edits = measured_cases(&web["edits"], &tips, |edit| edit["example"].clone());
+    for (index, edit) in edits.iter().enumerate() {
         click(&mut rt, "find");
-        let prefix = string(&edit["prefix"]);
+        let prefix = edit["prefix"].as_str().unwrap();
         if !prefix.is_empty() {
             replace_input(&mut rt, "filter", prefix);
         }
@@ -6666,7 +6685,11 @@ fn reply_keys() {
     rt.frame(0.016);
     assert!(rt.state.reply.is_none());
     replace_input(&mut rt, "composer", "gue");
-    for expected in items(&web["completions"]) {
+    let completions = web["completions"]
+        .as_array()
+        .expect("Missing nickname completions");
+    assert_eq!(completions.len(), 2, "Must cycle to the next nickname");
+    for expected in completions {
         rt.key(Key::Tab.into());
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, *expected);
