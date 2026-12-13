@@ -22,10 +22,13 @@ async function show(event) {
 
 async function open(target) {
   const known = target !== null && typeof target === "object" && whole(target.buffer) && whole(target.message)
+  const home = new URL(self.registration.scope)
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
-  const [client] = windows
+  const client = windows.find(({ url }) => {
+    const page = new URL(url)
+    return page.origin === home.origin && (page.pathname === home.pathname || page.pathname === home.pathname + "index.html")
+  })
   if (client === undefined) {
-    const home = new URL(self.registration.scope)
     if (known) {
       home.search = new URLSearchParams({ buffer: String(target.buffer), message: String(target.message) }).toString()
     }

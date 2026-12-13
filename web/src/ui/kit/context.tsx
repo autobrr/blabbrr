@@ -1,10 +1,15 @@
-import { createContext, use, useSyncExternalStore, type ReactNode } from "react"
+import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react"
 
 import type { Alerts, AlertsState } from "@/core/alerts"
 import type { Session, SessionState } from "@/core/session"
 import type { Lookups } from "@/core/transport"
 
-type Services = { readonly session: Session; readonly lookups: Lookups; readonly alerts: Alerts }
+type Services = {
+  readonly session: Session
+  readonly lookups: Lookups
+  readonly alerts: Alerts
+  readonly onNotification: (jump: Session["jump"]) => () => void
+}
 
 const ServicesContext = createContext<Services | null>(null)
 
@@ -22,6 +27,17 @@ function useServices(): Services {
 
 export function useSession(): Session {
   return useServices().session
+}
+
+export function useNotificationJump(jump: Session["jump"]) {
+  const { session, onNotification } = useServices()
+  const synced = useSessionState((state) => state.synced)
+  useEffect(() => {
+    if (!synced) return
+    return onNotification((id, message) => {
+      if (session.getState().buffers.some((room) => room.id === id)) jump(id, message)
+    })
+  }, [jump, onNotification, session, synced])
 }
 
 export function useLookups(): Lookups {

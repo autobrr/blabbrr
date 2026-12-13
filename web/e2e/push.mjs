@@ -100,7 +100,7 @@ export async function workerOf(context, page, origin) {
       timer = setTimeout(() => reject(new Error("The worker did not finish " + type)), 5000)
     })
     try {
-      await Promise.race([dispatch(), timeout])
+      return await Promise.race([dispatch(), timeout])
     } finally {
       clearTimeout(timer)
     }
@@ -130,22 +130,29 @@ export async function workerOf(context, page, origin) {
     }
   }
 
-  function tap() {
-    return worker.evaluate(async () => {
+  function tap(captureLaunch) {
+    return worker.evaluate(async (captureLaunch) => {
       const [notification] = await self.registration.getNotifications()
       if (!notification) throw new Error("No notification to tap")
       const event = new NotificationEvent("notificationclick", { notification })
       const work = []
       event.waitUntil = (task) => { work.push(task) }
-      self.dispatchEvent(event)
-      if (!work.length) throw new Error("The worker did not handle notificationclick")
-      await Promise.all(work)
-    })
+      let launch = null
+      if (captureLaunch) self.clients.openWindow = async (url) => { launch = url }
+      try {
+        self.dispatchEvent(event)
+        if (!work.length) throw new Error("The worker did not handle notificationclick")
+        await Promise.all(work)
+        return launch
+      } finally {
+        if (captureLaunch) delete self.clients.openWindow
+      }
+    }, captureLaunch)
   }
 
   return {
     push: (data) => deliver("push", () => push(data)),
-    tap: () => deliver("notificationclick", tap),
+    tap: ({ captureLaunch = false } = {}) => deliver("notificationclick", () => tap(captureLaunch)),
     shown: () =>
       page.evaluate(async () => {
         const [first] = await (await navigator.serviceWorker.ready).getNotifications()

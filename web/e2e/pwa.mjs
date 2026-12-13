@@ -1,4 +1,4 @@
-import { activeWorker, baseUrl, dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { activeWorker, baseUrl, openPage, openSettings } from "./browser.mjs"
 import { makePhone, workerOf } from "./push.mjs"
 
 const failures = []
@@ -124,17 +124,27 @@ try {
   check(true, "the device is still on after a reload")
 
   const target = await page.evaluate(async () => {
-    const title = document.querySelector(".stage-title h1")?.textContent ?? ""
     const answer = await (await fetch("/api/search?q=the&limit=40")).json()
     const shown = new Set([...document.querySelectorAll(".row[data-row]")].map((row) => row.dataset.row))
-    const hit = answer.hits.find((entry) => !shown.has(`m${entry.id}`))
-    return hit === undefined ? null : { buffer: hit.buffer, message: hit.id, from: title }
+    const active = Number(localStorage.getItem("snug.lastRoom"))
+    const hit = answer.hits.find((entry) => entry.buffer !== active && !shown.has(`m${entry.id}`))
+    return hit === undefined ? null : { buffer: hit.buffer, message: hit.id }
   })
   check(target !== null, "an old message that is not on screen was found to notify about")
   if (target !== null) {
-    await dismissPanel(page, "settings")
     const worker = await workerOf(context, page, origin)
     const note = { title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
+    const landed = async (label) => {
+      const visible = await page.waitForFunction(({ buffer, message }) => {
+        const row = document.querySelector(`.row[data-row="m${message}"][data-flash]`)
+        if (!row || row.closest("[inert]") || document.querySelector("[data-panel=settings], .panes:not([data-shown=chat])")) return false
+        const { left, top, width, height } = row.getBoundingClientRect()
+        return Number(localStorage.getItem("snug.lastRoom")) === buffer &&
+          row.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+      }, target, { timeout: 10_000 }).then(() => true, () => false)
+      const left = await worker.left()
+      check(visible && left === 0, label, `message ${target.message}, ${left} notifications left`)
+    }
     await worker.push(JSON.stringify(note))
     const shown = await worker.shown()
     check(
@@ -143,12 +153,44 @@ try {
       JSON.stringify(shown),
     )
     await worker.tap()
-    const landed = await page
-      .waitForSelector(`.row[data-row="m${target.message}"]`, { timeout: 10_000 })
-      .then(() => true)
-      .catch(() => false)
-    const left = await worker.left()
-    check(landed && left === 0, "tapping the notification closes it and opens that line", `message ${target.message}, ${left} notifications left`)
+    await landed("a notification closes Settings and shows the highlighted line in the other room")
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator(".panes[data-shown=chat]").waitFor()
+    await page.getByRole("button", { name: "Show networks and channels" }).click()
+    await page.locator(".panes[data-shown=start]").waitFor()
+    await page.locator(".row[data-flash]").waitFor({ state: "detached" })
+    await worker.push(JSON.stringify(note))
+    await worker.tap()
+    await landed("a phone notification returns from Channels and highlights the same line again")
+
+    const stream = Promise.withResolvers()
+    const requested = page.waitForRequest("**/api/events**", { timeout: 10_000 })
+    await page.route("**/api/events**", async route => {
+      await stream.promise
+      await route.continue()
+    }, { times: 1 })
+    await page.reload()
+    try {
+      await requested
+      await worker.push(JSON.stringify({ ...note, message: target.message - 1 }))
+      await worker.tap()
+      await worker.push(JSON.stringify(note))
+      await worker.tap()
+    } finally {
+      stream.resolve()
+    }
+    await landed("the latest tap during startup waits for the room list")
+
+    await worker.push(JSON.stringify(note))
+    const other = new URL("unrelated/", baseUrl)
+    await context.route(other.href, (route) => route.fulfill({ contentType: "text/html", body: '<link rel="icon" href="data:,"><title>Other page</title>' }))
+    await page.goto(other.href)
+    check(await page.title() === "Other page", "the app window is closed")
+    const launch = await worker.tap({ captureLaunch: true })
+    check(launch === new URL(`?buffer=${target.buffer}&message=${target.message}`, baseUrl).href, "the worker opens the app when only an unrelated tab remains", launch)
+    await page.goto(launch)
+    await landed("a new app window highlights the requested message")
+    check(new URL(page.url()).search === "", "reloading will not repeat the notification jump")
     await worker.push("not json")
     const fallback = await worker.shown()
     await worker.dismiss()

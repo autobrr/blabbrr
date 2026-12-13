@@ -8,7 +8,7 @@ import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
-import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { IconAction, keys, placeName, useMediaQuery, useNotificationJump, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
@@ -180,6 +180,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     },
     [session],
   )
+  useNotificationJump(jump)
   const bufferId = buffer?.id
   const reply = useCallback(
     (message: Message) => {

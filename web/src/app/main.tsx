@@ -35,7 +35,7 @@ const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
 const session = createSession({ api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered })
-followNotifications(session, asked)
+const onNotification = followNotifications(asked)
 const alerts = createAlerts({ api, port: browserPushPort() })
 let previous = remembered
 session.subscribe(() => {
@@ -55,7 +55,7 @@ if (root === null) {
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
-      <ServicesProvider services={{ session, lookups: api, alerts }}>
+      <ServicesProvider services={{ session, lookups: api, alerts, onNotification }}>
         <ThemeProvider controller={theme}>
           <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
             <AppShell />
