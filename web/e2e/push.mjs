@@ -130,15 +130,16 @@ export async function workerOf(context, page, origin) {
     }
   }
 
-  async function tap(openWindow) {
-    const launch = openWindow && await worker.evaluateHandle(() => {
+  async function tap(openWindow, returnClient) {
+    const launch = openWindow && await worker.evaluateHandle(returnClient => {
       const { promise, resolve } = Promise.withResolvers()
+      const opened = Promise.withResolvers()
       self.clients.openWindow = async (url) => {
         resolve(url)
-        return null
+        return returnClient ? opened.promise : null
       }
-      return { promise }
-    })
+      return { promise, opened }
+    }, returnClient)
     const activate = () => worker.evaluate(async () => {
       const [notification] = await self.registration.getNotifications()
       if (!notification) throw new Error("No notification to tap")
@@ -151,7 +152,13 @@ export async function workerOf(context, page, origin) {
     })
     if (!launch) return activate()
     try {
-      await Promise.all([activate(), launch.evaluate(({ promise }) => promise).then(openWindow)])
+      const bind = url => launch.evaluate(async ({ opened }, url) => {
+        const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+        const client = windows.find(window => window.url === url)
+        if (!client) throw new Error("Missing launched window at " + url)
+        opened.resolve(client)
+      }, url)
+      await Promise.all([activate(), launch.evaluate(({ promise }) => promise).then(url => openWindow(url, bind))])
     } finally {
       await worker.evaluate(() => { delete self.clients.openWindow })
       await launch.dispose()
@@ -160,7 +167,7 @@ export async function workerOf(context, page, origin) {
 
   return {
     push: (data) => deliver("push", () => push(data)),
-    tap: (openWindow) => deliver("notificationclick", () => tap(openWindow)),
+    tap: (openWindow, { returnClient = false } = {}) => deliver("notificationclick", () => tap(openWindow, returnClient)),
     shown: () =>
       page.evaluate(async () => {
         const [first] = await (await navigator.serviceWorker.ready).getNotifications()

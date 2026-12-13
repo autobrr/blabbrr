@@ -38,8 +38,8 @@ async function collect({ source, data, ports: [reply] }) {
   const addressed = data.buffer === tap.request.buffer && data.message === tap.request.message
   if (tap.launch) {
     const launched = await tap.launch
-    const intended = appWindow(launched) ? launched.id === source.id : addressed || data.standalone === true
-    if (pending !== tap || !intended) {
+    if (appWindow(launched)) tap.client ??= launched.id
+    if (pending !== tap || launched === undefined || (source.id !== tap.client && !addressed && data.standalone !== true)) {
       reply?.postMessage(null)
       return
     }
@@ -68,11 +68,9 @@ function deliver(client, target, launch) {
   pending?.finish()
   return new Promise(resolve => {
     function finish() {
-      clearTimeout(expiry)
       pending = undefined
       resolve()
     }
-    const expiry = setTimeout(finish, 10000)
     pending = { client: client?.id, request, finish, launch }
     client?.postMessage(request)
   })
@@ -86,9 +84,18 @@ async function open(target) {
   if (!client && known) {
     home.search = new URLSearchParams({ buffer: String(target.buffer), message: String(target.message) }).toString()
   }
-  const launch = client ? undefined : self.clients.openWindow(home.href)
+  let timer
+  const expiry = new Promise(resolve => { timer = setTimeout(resolve, 10000) })
+  const launch = client ? undefined : Promise.race([self.clients.openWindow(home.href), expiry])
   const delivered = known ? deliver(client, target, launch) : undefined
-  await Promise.all([delivered, client ? client.focus().catch(() => undefined) : launch])
+  const tap = known ? pending : undefined
+  try {
+    const navigation = client ? client.focus().catch(() => undefined) : launch
+    await Promise.race([Promise.all([navigation, delivered]), expiry])
+  } finally {
+    clearTimeout(timer)
+    if (tap && pending === tap) tap.finish()
+  }
 }
 
 self.addEventListener("push", (event) => {

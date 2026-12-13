@@ -245,7 +245,7 @@ describe("notification taps", () => {
     expect(session.getState().notification).toBeNull()
   })
 
-  it.each(["open", "jump", "latest", "sign out"] as const)("drops the in-progress tap on %s", async action => {
+  it.each(["open", "jump", "latest", "send", "sign out"] as const)("drops the in-progress tap on %s", async action => {
     const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
     session.queueNotification(2, 5)
     expect(session.followNotification()).toBe(true)
@@ -253,9 +253,35 @@ describe("notification taps", () => {
     if (action === "open") session.open(1)
     if (action === "jump") session.jump(2, 4)
     if (action === "latest") session.latest(2)
+    if (action === "send") session.send(2, { text: "hello", quote: "auto" })
     if (action === "sign out") await session.signOut()
     await flush()
     expect(session.getState().notification).toBeNull()
+  })
+
+  it("resumes reading after a send supersedes a pending notification", async () => {
+    const built = await started([message(5, { buffer: 2 }), message(3000)])
+    const { session } = built
+    session.attend(true)
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    expect(session.getState().timelines.get(2)?.load.kind).toBe("around")
+    session.send(2, { text: "hello", quote: "auto" })
+    await built.flush()
+    built.emit({ type: "message", message: message(3001, { buffer: 2 }) })
+    built.runTimers()
+    expect(built.reads).toContainEqual({ buffer: 2, upTo: 3001 })
+    expect(session.getState().timelines.get(2)?.target?.row).toBe("latest")
+  })
+
+  it("keeps the active jump when sending in another room", async () => {
+    const { session, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.send(1, { text: "hello", quote: "auto" })
+    await flush()
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5 })
+    expect(session.getState().timelines.get(2)?.target?.row).toBe(5)
   })
 
   it.each(["timeout", "rejected"] as const)("keeps a failed history jump for reload only if it can be retried (%s)", async failure => {

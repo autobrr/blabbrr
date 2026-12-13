@@ -837,6 +837,12 @@ export function createSession(options: SessionOptions): Session {
     dispatch(buffer, { type: "jump", id, marker })
   }
 
+  const latest = (buffer: BufferId) => {
+    if (state.notification?.buffer === buffer) cancelNotificationJump()
+    dispatch(buffer, { type: "latest" })
+    considerRead(buffer)
+  }
+
   const formFailure = () => {
     const owner = accountRevision
     const opened = openedNotifications
@@ -942,11 +948,7 @@ export function createSession(options: SessionOptions): Session {
         throw error
       }
     },
-    latest(buffer) {
-      cancelNotificationJump()
-      dispatch(buffer, { type: "latest" })
-      considerRead(buffer)
-    },
+    latest,
     retry: (buffer) => dispatch(buffer, { type: "retry" }),
     send(buffer, draft) {
       const text = draft.text.trim()
@@ -954,7 +956,7 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       ensure(buffer)
-      dispatch(buffer, { type: "latest" })
+      latest(buffer)
       const pending: Pending = {
         tag: newTag(),
         text,

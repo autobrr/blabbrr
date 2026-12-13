@@ -84,8 +84,8 @@ async function lateNetworkSave(tapHere, rejected) {
   if (await field.isVisible()) await panel.getByRole("button", { name: "Close" }).click()
 }
 
-async function collect(peer) {
-  return peer.evaluate(() => new Promise(resolve => {
+async function collect(peer, standalone = false) {
+  return peer.evaluate(standalone => new Promise(resolve => {
     const { port1, port2 } = new MessageChannel()
     const timer = setTimeout(() => resolve("no answer"), 2000)
     port1.onmessage = ({ data }) => {
@@ -93,8 +93,8 @@ async function collect(peer) {
       port1.close()
       resolve(data)
     }
-    navigator.serviceWorker.controller.postMessage("snug-listening", [port2])
-  }))
+    navigator.serviceWorker.controller.postMessage({ type: "snug-listening", standalone }, [port2])
+  }), standalone)
 }
 
 async function focusBeforeTap(guest, visitor, current, worker, note, landed) {
@@ -484,6 +484,22 @@ try {
     })
     await landed("a dismissed phone app that opens without URL parameters gets the tap")
     check(await page.evaluate(() => window.taps === 1), "the worker sends the missing target once")
+    await worker.push(JSON.stringify(note))
+    await page.goto(other.href)
+    await worker.tap(async (_, bind) => {
+      const launched = new URL("?launched", baseUrl)
+      await context.route(launched.href, route => route.fulfill({ contentType: "text/html", body: "<title>Starting</title>" }), { times: 1 })
+      await page.goto(launched.href)
+      await bind(launched.href)
+      const sibling = new URL("?installed", baseUrl)
+      await context.route(sibling.href, route => route.fulfill({ contentType: "text/html", body: "<title>Another app window</title>" }), { times: 1 })
+      await peer.goto(sibling.href)
+      check(await collect(peer, true) === null, "a live cold launch keeps its tap when a second app window opens")
+      await peer.goto(other.href)
+      await page.goto(baseUrl)
+    }, { returnClient: true })
+    await landed("the replacement of a cold launch receives the tap when the first document is gone")
+    check(await page.evaluate(() => window.taps === 1), "only the replacement document gets the tap")
     await peer.close()
 
     await page.setViewportSize({ width: 1280, height: 800 })
