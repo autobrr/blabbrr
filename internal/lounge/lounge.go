@@ -44,6 +44,7 @@ type seat struct {
 	index   int
 	id      domain.NetworkID
 	buffers map[string]domain.BufferID
+	saved   map[string]domain.BufferID
 }
 
 type Request struct {
@@ -125,23 +126,34 @@ func sit(ctx context.Context, batch *history.Batch, each network) (*seat, error)
 	if err != nil {
 		return nil, err
 	}
-	seated := &seat{id: id, buffers: make(map[string]domain.BufferID)}
+	seated := &seat{id: id, buffers: make(map[string]domain.BufferID), saved: make(map[string]domain.BufferID)}
 	for _, channel := range each.config.Channels {
-		if _, err := seated.open(ctx, batch, history.BufferDraft{Name: channel.Name, Kind: domain.BufferChannel, Muted: channel.Muted}); err != nil {
+		if err := seated.save(ctx, batch, history.BufferDraft{Name: channel.Name, Kind: domain.BufferChannel, Muted: channel.Muted}); err != nil {
 			return nil, err
 		}
 	}
 	for _, query := range each.queries {
-		if _, err := seated.open(ctx, batch, history.BufferDraft{Name: query.Name, Kind: domain.BufferQuery, Muted: query.Muted}); err != nil {
+		if err := seated.save(ctx, batch, history.BufferDraft{Name: query.Name, Kind: domain.BufferQuery, Muted: query.Muted}); err != nil {
 			return nil, err
 		}
 	}
 	return seated, nil
 }
 
+func (s *seat) save(ctx context.Context, batch *history.Batch, draft history.BufferDraft) error {
+	id, err := s.open(ctx, batch, draft)
+	if err != nil {
+		return err
+	}
+	if _, taken := s.saved[loggedName(draft.Name)]; !taken {
+		s.saved[loggedName(draft.Name)] = id
+	}
+	return nil
+}
+
 func (s *seat) open(ctx context.Context, batch *history.Batch, draft history.BufferDraft) (domain.BufferID, error) {
-	key := loggedName(draft.Name)
-	if id, opened := s.buffers[key]; opened {
+	folded := domain.Fold(draft.Name)
+	if id, opened := s.buffers[folded]; opened {
 		return id, nil
 	}
 	draft.Network = s.id
@@ -149,24 +161,34 @@ func (s *seat) open(ctx context.Context, batch *history.Batch, draft history.Buf
 	if err != nil {
 		return 0, err
 	}
-	s.buffers[key] = id
+	s.buffers[folded] = id
 	return id, nil
 }
 
 func (s *seat) file(ctx context.Context, batch *history.Batch, line loggedLine) (history.Draft, error) {
-	draft, into := line.draft, history.BufferDraft{Name: line.channel, Kind: domain.BufferQuery}
+	draft, logged, into := line.draft, line.channel, history.BufferDraft{Name: line.channel, Kind: domain.BufferQuery}
 	switch {
 	case domain.IsChannelName(line.channel):
 		into.Kind, into.Closed = domain.BufferChannel, true
 	case draft.Kind == domain.KindNotice:
-		into.Name, into.Kind = domain.ServerBufferName, domain.BufferServer
+		logged, into.Name, into.Kind = domain.ServerBufferName, domain.ServerBufferName, domain.BufferServer
 		draft.Highlight = false
 	case !draft.Self && loggedName(draft.Nick) == loggedName(line.channel):
 		into.Name = draft.Nick
 	}
-	var err error
-	draft.Buffer, err = s.open(ctx, batch, into)
-	return draft, err
+	id, opened := s.buffers[domain.Fold(logged)]
+	if !opened {
+		id, opened = s.saved[loggedName(logged)]
+	}
+	if !opened {
+		var err error
+		if id, err = s.open(ctx, batch, into); err != nil {
+			return history.Draft{}, err
+		}
+	}
+	s.buffers[domain.Fold(logged)] = id
+	draft.Buffer = id
+	return draft, nil
 }
 
 func loggedName(name string) string {

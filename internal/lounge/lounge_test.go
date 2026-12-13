@@ -351,11 +351,15 @@ func TestImportReadsHistoryFromBeforeTheLoungeNumberedItsRows(t *testing.T) {
 func TestImportFindsChannelsThatJavaScriptLowercasesDifferently(t *testing.T) {
 	source := newHome(t, map[string]string{"soup": `{"networks": [{
 		"uuid": "` + libera + `", "name": "Libera", "host": "irc.libera.test", "nick": "soup",
-		"channels": [{"name": "#ΟΔΟΣ"}, {"name": "#İRC"}]
+		"channels": [{"name": "#ΟΔΟΣ"}, {"name": "#İRC"}, {"name": "#σ"}, {"name": "#ς"}]
 	}]}`})
 	source.log("soup", currentSchema,
 		row{libera, "#οδος", minute(1), "message", `{"from":{"mode":"","nick":"mira"},"text":"final sigma","self":false}`},
 		row{libera, "#i̇rc", minute(2), "message", `{"from":{"mode":"","nick":"mira"},"text":"dotted capital","self":false}`},
+		row{libera, "#ς", minute(3), "message", `{"from":{"mode":"","nick":"mira"},"text":"in the final sigma channel","self":false}`},
+		row{libera, "#σ", minute(4), "message", `{"from":{"mode":"","nick":"mira"},"text":"in the sigma channel","self":false}`},
+		row{libera, "χρηστος", minute(5), "message", `{"from":{"mode":"","nick":"ΧΡΗΣΤΟΣ"},"text":"private","self":false}`},
+		row{libera, "χρηστος", minute(6), "message", `{"from":{"mode":"","nick":"soup"},"text":"answer","self":true}`},
 	)
 	database := filepath.Join(t.TempDir(), "snug.db")
 	if _, err := Import(t.Context(), Request{Database: database, Home: source.dir}); err != nil {
@@ -367,6 +371,18 @@ func TestImportFindsChannelsThatJavaScriptLowercasesDifferently(t *testing.T) {
 	}
 	if got, want := after.lines("Libera", "#İRC"), []string{"message <mira> dotted capital"}; !slices.Equal(got, want) {
 		t.Fatalf("#İRC = %q, want %q", got, want)
+	}
+	if got, want := after.lines("Libera", "#σ"), []string{"message <mira> in the sigma channel"}; !slices.Equal(got, want) {
+		t.Fatalf("#σ = %q, want %q", got, want)
+	}
+	if got, want := after.lines("Libera", "#ς"), []string{"message <mira> in the final sigma channel"}; !slices.Equal(got, want) {
+		t.Fatalf("#ς = %q, want %q", got, want)
+	}
+	if got, want := after.lines("Libera", "ΧΡΗΣΤΟΣ"), []string{"message <ΧΡΗΣΤΟΣ> private", "message <soup> answer"}; !slices.Equal(got, want) {
+		t.Fatalf("private chat = %q, want %q", got, want)
+	}
+	if len(after.buffers) != 5 {
+		t.Fatalf("%d buffers, want four channels and a private chat", len(after.buffers))
 	}
 	for _, buffer := range after.buffers {
 		if buffer.Closed {
