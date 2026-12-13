@@ -83,34 +83,18 @@ export function openTarget(search: string): { buffer: number; message: number } 
   return parsed.success ? { buffer: parsed.data.buffer, message: parsed.data.message } : null
 }
 
-export function followNotifications(first: ReturnType<typeof openTarget>) {
-  let pending = first
-  let jump: Session["jump"] | undefined
-  const deliver = () => {
-    if (!pending || !jump || document.hidden) return
-    const target = pending
-    pending = null
-    jump(target.buffer, target.message)
-  }
+export function followNotifications(session: Session, first: ReturnType<typeof openTarget>) {
   if (first !== null) {
+    session.queueNotification(first.buffer, first.message)
     const url = new URL(location.href)
     url.searchParams.delete("buffer")
     url.searchParams.delete("message")
     history.replaceState(history.state, "", url)
   }
-  document.addEventListener("visibilitychange", deliver)
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", (event) => {
       const asked = openRequest.safeParse(event.data)
-      if (asked.success) {
-        pending = asked.data
-        deliver()
-      }
+      if (asked.success) session.queueNotification(asked.data.buffer, asked.data.message)
     })
-  }
-  return (open: Session["jump"]) => {
-    jump = open
-    deliver()
-    return () => { jump = undefined }
   }
 }

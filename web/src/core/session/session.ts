@@ -121,6 +121,8 @@ export type Session = {
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
   readonly follow: (buffer: BufferId, following: boolean) => void
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
+  readonly queueNotification: (buffer: BufferId, message: MessageId) => void
+  readonly followNotification: () => boolean
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
   readonly send: (buffer: BufferId, draft: Draft) => void
@@ -202,6 +204,7 @@ export function createSession(options: SessionOptions): Session {
   let leaving: Promise<void> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
+  let notification: { buffer: BufferId; message: MessageId } | null = null
   let attending = true
   let recency: BufferId[] = []
   const preloads = new Map<Timeline["load"], number>()
@@ -229,6 +232,7 @@ export function createSession(options: SessionOptions): Session {
     if (next === state) {
       return
     }
+    if (next.auth === "locked" || next.auth === "setup") notification = null
     if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
       const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
       state = { ...next, roster: next.auth === "open" ? roster.select(room, next.roster) : roster.clear() }
@@ -803,6 +807,13 @@ export function createSession(options: SessionOptions): Session {
     considerRead(buffer)
   }
 
+  const jump = (buffer: BufferId, id: MessageId, unread = false) => {
+    open(buffer)
+    const timeline = state.timelines.get(buffer)
+    const marker = unread && timeline ? (hasDivider(timeline, id) ? "visible" : "missing") : undefined
+    dispatch(buffer, { type: "jump", id, marker })
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener)
@@ -860,11 +871,22 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "follow", following })
       considerRead(buffer)
     },
-    jump(buffer, id, unread = false) {
-      open(buffer)
-      const timeline = state.timelines.get(buffer)
-      const marker = unread && timeline ? (hasDivider(timeline, id) ? "visible" : "missing") : undefined
-      dispatch(buffer, { type: "jump", id, marker })
+    jump,
+    queueNotification(buffer, message) {
+      if (state.auth === "locked" || state.auth === "setup") return
+      notification = { buffer, message }
+      tell()
+    },
+    followNotification() {
+      if (!notification || state.auth !== "open" || !state.synced) return false
+      const { buffer, message } = notification
+      if (!bufferOf(buffer)) {
+        if (countedUpTo >= message) notification = null
+        return false
+      }
+      notification = null
+      jump(buffer, message)
+      return true
     },
     latest(buffer) {
       dispatch(buffer, { type: "latest" })

@@ -52,33 +52,34 @@ pub(super) struct Alerts {
     request: Option<u64>,
     retry: Option<Retry>,
     waiting: HashMap<u64, Waiting>,
-    clicked: Option<(u64, u64)>,
+    launch: Option<(u64, u64)>,
 }
 
 impl Window {
     pub(super) fn reset_notification_session(&mut self) {
+        self.alerts.launch = None;
         self.settings["notificationSession"] = json!(uuid::Uuid::new_v4().to_string());
-        self.alerts.clicked = None;
+    }
+
+    pub(super) fn restore_notification(&mut self) {
+        if let Some((room, id)) = self.alerts.launch.take() {
+            self.chat
+                .apply(json!({"op":"notification","room":room,"id":id}));
+        }
     }
 
     pub(super) fn open_notification(&mut self, session: &str, room: u64, id: u64, tx: &mut Tx) {
         if self.settings["notificationSession"] != session || self.signing_out.is_some() {
             return;
         }
-        self.alerts.clicked = Some((room, id));
-        if self.chat.synced {
-            self.follow_notification(tx);
+        if self.chat.auth != Auth::Open {
+            self.alerts.launch = Some((room, id));
+            return;
         }
-    }
-
-    pub(super) fn follow_notification(&mut self, tx: &mut Tx) {
-        if let Some((room, id)) = self.alerts.clicked.take()
-            && self.chat.auth == Auth::Open
-            && self.chat.channels.iter().any(|c| c.id == room)
-        {
-            self.choose_section(None);
-            self.jump(room, id, tx);
-        }
+        self.receive(
+            Event::Input(json!({"op":"notification","room":room,"id":id})),
+            tx,
+        );
     }
 
     pub(super) fn device_state(&self) -> DeviceState {

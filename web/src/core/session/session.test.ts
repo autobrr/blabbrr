@@ -21,7 +21,7 @@ type Deferred<T> = { resolve(value: T): void; reject(error: unknown): void }
 type Rig = {
   session: Session
   emit: (event: StreamEvent) => void
-  link(status: "connecting" | "live" | "reconnecting"): void
+  link: (status: "connecting" | "live" | "reconnecting") => void
   sends: Array<{ buffer: number; body: SendBody } & Deferred<SendResult>>
   reads: Array<{ buffer: number; upTo: number }>
   adds: Array<Deferred<NetworkStatus>>
@@ -155,6 +155,53 @@ function shown(built: Rig, target = 1): number[] {
   const timeline = built.session.getState().timelines.get(target)
   return timeline === undefined ? [] : messagesOf(timeline).map((entry) => entry.id)
 }
+
+describe("notification taps", () => {
+  it("uses only the latest tap once after the room list catches up", async () => {
+    const { session, emit, link, log } = await started([message(1)])
+    link("reconnecting")
+    log.push(message(5, { buffer: 3 }))
+    session.queueNotification(2, 1)
+    session.queueNotification(3, 5)
+    expect(session.followNotification()).toBe(false)
+    link("live")
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+    emit({
+      type: "snapshot", resumed: true,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2), buffer(3, { kind: "query" })], head: 5, preferences: defaultPreferences },
+    })
+    expect(session.followNotification()).toBe(true)
+    expect(session.getState().active).toBe(3)
+    session.open(1)
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+  })
+
+  it("drops taps for a missing room once the stream has reached that message", async () => {
+    const { session, emit } = await started([message(5)])
+    session.queueNotification(3, 5)
+    expect(session.followNotification()).toBe(false)
+    emit({ type: "buffer", buffer: buffer(3) })
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+  })
+
+  it("does not carry taps across sign-out or take them while signed out", async () => {
+    const { session, emit, link } = await started([message(1), message(2, { buffer: 2 })])
+    session.queueNotification(2, 1)
+    await session.signOut()
+    session.queueNotification(2, 2)
+    await session.signIn({ username: "reed", password: "example", rememberMe: false })
+    link("live")
+    emit({
+      type: "snapshot", resumed: false,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 2, preferences: defaultPreferences },
+    })
+    expect(session.followNotification()).toBe(false)
+    expect(session.getState().active).toBe(1)
+  })
+})
 
 describe("channel members", () => {
   const roster = (nick: string): MemberList => ({ members: [{ nick }], may: [], byAccount: { ban: undefined, quiet: undefined } })

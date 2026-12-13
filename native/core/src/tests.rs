@@ -72,6 +72,28 @@ fn connected_with(initial: Value) -> Chat {
 }
 
 #[test]
+fn a_notification_for_a_new_conversation_waits_for_the_room() {
+    let mut chat = connected();
+    let tap = chat
+        .apply(json!({"op":"notification","room":8,"id":7}))
+        .unwrap();
+    assert!(!tap.opened_notification);
+    assert_eq!(chat.active, Some(3));
+    let room = json!({"id":8,"network":2,"kind":"query","name":"reed","readUpTo":0,"newest":7,"unread":1,"mentions":1});
+    let change = chat.frame("buffer", room.clone());
+    assert!(change.opened_notification);
+    assert_eq!(chat.active, Some(8));
+    let history = chat.http("around=7");
+    let mut first = line(7);
+    first["buffer"] = json!(8);
+    chat.response(history, page(vec![first], 7, false));
+    assert_eq!(chat.flash, Some(7));
+    chat.open(3);
+    assert!(!chat.frame("buffer", room).opened_notification);
+    assert_eq!(chat.active, Some(3));
+}
+
+#[test]
 fn history_live_events_and_send_confirmations_converge_in_any_order() {
     for order in [
         [0, 1, 2],

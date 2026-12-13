@@ -11,11 +11,12 @@ import { topicView } from "./topic"
 type Props = {
   readonly buffer: Pick<Buffer, "kind" | "topic">
   readonly place: string
+  readonly open: boolean
+  readonly onOpenChange: (open: boolean) => void
   readonly onSettings?: () => void
 }
 
-export function TopicLine({ buffer, place, onSettings }: Props) {
-  const [open, setOpen] = useState(false)
+export function TopicLine({ buffer, place, open, onOpenChange, onSettings }: Props) {
   const [now, setNow] = useState(() => Date.now())
   const focus = dialogFocus()
   const creditId = useId()
@@ -42,7 +43,7 @@ export function TopicLine({ buffer, place, onSettings }: Props) {
             data-fresh={seen.changes > 0 ? "" : undefined}
             onClick={() => {
               setNow(Date.now())
-              setOpen(true)
+              onOpenChange(true)
             }}
           >
             {view.line}
@@ -58,7 +59,7 @@ export function TopicLine({ buffer, place, onSettings }: Props) {
           {view.motd && <p>{motdHint}</p>}
         </TooltipContent>
       </Tooltip>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           {...focus}
           data-panel="topic"
@@ -79,10 +80,7 @@ export function TopicLine({ buffer, place, onSettings }: Props) {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setOpen(false)
-                  onSettings()
-                }}
+                onClick={onSettings}
               >
                 <SlidersHorizontal aria-hidden />
                 {topicSettings}

@@ -210,6 +210,7 @@ type Input =
   | { op: "mark"; rooms: number[] }
   | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number; unread?: boolean }
+  | { op: "notification"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "read"; following: boolean; attending: boolean }
@@ -338,6 +339,7 @@ export function input(raw: string) {
     case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
     case "jump": { session.jump(event.room, event.id, event.unread); return; }
+    case "notification": { session.queueNotification(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
     case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
@@ -374,6 +376,7 @@ export function input(raw: string) {
 }
 
 export function drain() {
+  const opened = session.followNotification()
   const previous = last?.state
   const state = session.getState()
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
@@ -406,7 +409,7 @@ export function drain() {
       members, invite: roster.data?.may.includes("invite"),
     } : undefined,
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
-    effects: effects.splice(0), notifications: notifications.splice(0),
+    effects: effects.splice(0), notifications: notifications.splice(0), opened,
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
     transcript: transcript(timeline, preferences.statusMessages, members, me, room),

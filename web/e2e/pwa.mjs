@@ -1,5 +1,6 @@
-import { activeWorker, baseUrl, openPage, openSettings } from "./browser.mjs"
+import { activeWorker, baseUrl, demoNick, openPage, openSettings } from "./browser.mjs"
 import { makePhone, workerOf } from "./push.mjs"
+import { visitLounge } from "./visitor.mjs"
 
 const failures = []
 const check = (ok, name, detail = "") => {
@@ -12,6 +13,21 @@ const check = (ok, name, detail = "") => {
 const origin = new URL(baseUrl).origin
 const phone = makePhone("https://127.0.0.1:0/e2e-device")
 const { browser, context, page, problems } = await openPage(undefined, { serviceWorkers: "allow", permissions: ["notifications"] }, { prepare: phone.install })
+
+async function beforeSnapshot(reconnect, act) {
+  const stream = Promise.withResolvers()
+  const requested = page.waitForRequest("**/api/events**", { timeout: 10_000 })
+  await page.route("**/api/events**", async route => {
+    await stream.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await Promise.all([requested, reconnect()])
+    return await act()
+  } finally {
+    stream.resolve()
+  }
+}
 
 try {
   const manifest = await page.evaluate(async () => {
@@ -134,16 +150,16 @@ try {
   if (target !== null) {
     const worker = await workerOf(context, page, origin)
     const note = { title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
-    const landed = async (label) => {
+    const landed = async (label, destination = target) => {
       const visible = await page.waitForFunction(({ buffer, message }) => {
         const row = document.querySelector(`.row[data-row="m${message}"][data-flash]`)
-        if (!row || row.closest("[inert]") || document.querySelector("[data-panel=settings], .panes:not([data-shown=chat])")) return false
+        if (!row || row.closest("[inert]") || document.querySelector("[data-panel]:is([role=dialog], [role=alertdialog]), .panes:not([data-shown=chat])")) return false
         const { left, top, width, height } = row.getBoundingClientRect()
         return Number(localStorage.getItem("snug.lastRoom")) === buffer &&
           row.contains(document.elementFromPoint(left + width / 2, top + height / 2))
-      }, target, { timeout: 10_000 }).then(() => true, () => false)
+      }, destination, { timeout: 10_000 }).then(() => true, () => false)
       const left = await worker.left()
-      check(visible && left === 0, label, `message ${target.message}, ${left} notifications left`)
+      check(visible && left === 0, label, `message ${destination.message}, ${left} notifications left`)
     }
     await worker.push(JSON.stringify(note))
     const shown = await worker.shown()
@@ -163,22 +179,12 @@ try {
     await worker.tap()
     await landed("a phone notification returns from Channels and highlights the same line again")
 
-    const stream = Promise.withResolvers()
-    const requested = page.waitForRequest("**/api/events**", { timeout: 10_000 })
-    await page.route("**/api/events**", async route => {
-      await stream.promise
-      await route.continue()
-    }, { times: 1 })
-    await page.reload()
-    try {
-      await requested
+    await beforeSnapshot(() => page.reload(), async () => {
       await worker.push(JSON.stringify({ ...note, message: target.message - 1 }))
       await worker.tap()
       await worker.push(JSON.stringify(note))
       await worker.tap()
-    } finally {
-      stream.resolve()
-    }
+    })
     await landed("the latest tap during startup waits for the room list")
 
     await worker.push(JSON.stringify(note))
@@ -191,6 +197,53 @@ try {
     await page.goto(launch)
     await landed("a new app window highlights the requested message")
     check(new URL(page.url()).search === "", "reloading will not repeat the notification jump")
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.locator(".sidebar .room", { hasText: "#lounge" }).click()
+    const visitor = "alert" + process.pid
+    const guest = await visitLounge(page, visitor)
+    try {
+      const current = await page.evaluate(() => ({
+        buffer: Number(localStorage.getItem("snug.lastRoom")),
+        message: Number(document.querySelector(".row[data-row^=m]:not(.row-event)").dataset.row.slice(1)),
+      }))
+      const tapHere = async (name) => {
+        await page.locator(`[data-panel="${name}"]`).waitFor()
+        await page.locator(".row[data-flash]").waitFor({ state: "detached" })
+        await worker.push(JSON.stringify({ ...note, ...current }))
+        await worker.tap()
+        await landed(`tapping a mention closes ${name} in the same room`, current)
+      }
+      await page.locator(".topic-line").click()
+      await tapHere("topic")
+      if (!await page.locator("[data-panel=members]").isVisible()) await page.locator(".head-people").click()
+      await page.getByRole("searchbox", { name: /Find someone in #lounge/ }).fill(visitor)
+      await page.getByRole("button", { name: `Moderate ${visitor}` }).click()
+      await page.getByRole("menuitem", { name: "Kick…" }).click()
+      const actions = []
+      const record = (request) => {
+        if (request.url().endsWith("/moderate")) actions.push(request.method())
+      }
+      page.on("request", record)
+      await tapHere("moderate")
+      page.off("request", record)
+      check(actions.length === 0, "a notification dismisses the confirmation without kicking anyone")
+      const nick = await demoNick(page)
+      const dm = await beforeSnapshot(() => page.evaluate(() => window.dispatchEvent(new Event("online"))), async () => {
+        guest.send(`PRIVMSG ${nick} :${visitor} first message`)
+        const hit = await page.waitForFunction(async (visitor) => {
+          const result = await (await fetch("/api/search?q=" + visitor)).json()
+          return result.hits.find(entry => entry.text === visitor + " first message")
+        }, visitor, { polling: 100, timeout: 10_000 })
+        const { buffer, id: message } = await hit.jsonValue()
+        await worker.push(JSON.stringify({ ...note, buffer, message }))
+        await worker.tap()
+        return { buffer, message }
+      })
+      await landed("the first DM from a new sender opens after a reconnect", dm)
+    } finally {
+      guest.close()
+    }
     await worker.push("not json")
     const fallback = await worker.shown()
     await worker.dismiss()

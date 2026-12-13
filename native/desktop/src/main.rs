@@ -216,8 +216,9 @@ impl Window {
         if previous != self.chat.active {
             self.switch(previous, tx)
         }
-        if !synced && self.chat.synced {
-            self.follow_notification(tx);
+        if change.opened_notification {
+            self.choose_section(None);
+            self.show(Screen::None, tx);
         }
         if change.media {
             self.load_media()

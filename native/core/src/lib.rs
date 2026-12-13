@@ -457,6 +457,7 @@ struct Update {
     completed: Option<Command>,
     effects: Vec<Effect>,
     notifications: Vec<Notification>,
+    opened: bool,
     delay: Option<u64>,
     problem: Option<String>,
     networks: Option<Vec<Network>>,
@@ -483,6 +484,7 @@ pub struct Notification {
 pub struct Changes {
     pub completed: Option<Command>,
     pub notifications: Vec<Notification>,
+    pub opened_notification: bool,
     pub media: bool,
     pub preferences: bool,
 }
@@ -790,6 +792,7 @@ impl Chat {
         Some(Changes {
             completed: update.completed,
             notifications: update.notifications,
+            opened_notification: update.opened,
             media,
             preferences,
         })

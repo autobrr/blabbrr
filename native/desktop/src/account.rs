@@ -190,6 +190,8 @@ impl Window {
                 self.settings["username"] = json!(username);
                 if !same || self.signing_in || !self.settings["notificationSession"].is_string() {
                     self.reset_notification_session();
+                } else {
+                    self.restore_notification();
                 }
                 if self.signing_in {
                     self.settings["remember"] = json!(self.form.on("remember"));

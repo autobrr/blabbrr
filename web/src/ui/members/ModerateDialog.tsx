@@ -28,12 +28,14 @@ export function useModeration(buffer: Buffer | null, channel: string, byAccount:
   const [pending, setPending] = useState<(Asking & { readonly buffer: BufferId }) | null>(null)
   const asking = pending?.buffer === buffer?.id ? pending : null
   if (pending !== asking) setPending(null)
+  const cancel = () => setPending(null)
 
   return {
+    cancel,
     onAsk: (question: Asking) => {
       if (buffer) setPending({ ...question, buffer: buffer.id })
     },
-    dialog: buffer && <ModerateDialog key={buffer.id} asking={asking} buffer={buffer.id} channel={channel} byAccount={byAccount} onClose={() => setPending(null)} />,
+    dialog: buffer && <ModerateDialog key={buffer.id} asking={asking} buffer={buffer.id} channel={channel} byAccount={byAccount} onClose={cancel} />,
   }
 }
 
