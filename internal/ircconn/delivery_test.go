@@ -333,7 +333,7 @@ func TestEchoesOfSignInAndInviteCommandsStayOutOfTheChat(t *testing.T) {
 			})
 			server.Join("zeph", "#chat")
 			session, sink := startSession(t, server, ircconn.Config{
-				Nick: "silt", AccountPassword: "hunter2", InviteCommands: []string{"Drone enter #vip silt irckey123"},
+				Nick: "silt", AccountPassword: "hunter2", InviteCommands: []string{"Drone,zeph enter #vip silt irckey123"},
 				Channels: []ircconn.Channel{{Name: "#vip"}, {Name: "#chat"}},
 			})
 			sink.waitFor(t, "join of the invite-only channel", hasLine(func(line ircconn.Line) bool {

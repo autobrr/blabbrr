@@ -746,40 +746,60 @@ func (s *Server) joinLocked(c *client, name, key string) {
 }
 
 func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(Heard)) {
-	target, text := message.Params[0], message.Params[1]
-	stamp := s.stampLocked(message.ClientOnlyTags())
 	label := ""
 	if present, value := message.GetTag("label"); present && c.caps["labeled-response"] && c.caps["batch"] {
 		label = value
 	}
-	refuse := func(code, reason string) (Heard, func(Heard)) {
-		s.answerLocked(c, label, ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason))
-		return Heard{}, nil
+	var (
+		answers  []ircmsg.Message
+		services []func()
+		heard    Heard
+		notify   func(Heard)
+	)
+	for target := range strings.SplitSeq(message.Params[0], ",") {
+		stamp := s.stampLocked(message.ClientOnlyTags())
+		got, service, delivered := s.sayLocked(c, target, message.Params[1], stamp)
+		answers = append(answers, got...)
+		switch {
+		case service != nil:
+			services = append(services, service)
+		case delivered:
+			heard, notify = Heard{From: c.nick, Target: target, Text: message.Params[1], Tags: stamp.client, ID: stamp.msgid}, s.heard
+		}
 	}
-	heard, notify := Heard{From: c.nick, Target: target, Text: text, Tags: stamp.client, ID: stamp.msgid}, s.heard
+	s.answerLocked(c, label, answers...)
+	for _, service := range services {
+		service()
+	}
+	return heard, notify
+}
+
+func (s *Server) sayLocked(c *client, target, text string, stamp stamp) ([]ircmsg.Message, func(), bool) {
 	if s.options.Rewrite != nil {
 		text = s.options.Rewrite(text)
+	}
+	refusal := func(code, reason string) ([]ircmsg.Message, func(), bool) {
+		return []ircmsg.Message{ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason)}, nil, false
 	}
 	var answers []ircmsg.Message
 	if c.caps["echo-message"] {
 		answers = append(answers, stamp.message(c, c.nick, "PRIVMSG", target, text))
 	}
-	var service func()
 	switch {
 	case domain.IsChannelName(target):
 		ch := s.channelLocked(target)
 		if _, present := ch.members[domain.Fold(c.nick)]; !present || ch.silenced(c.nick, c.account) {
-			return refuse("404", "Cannot send to channel")
+			return refusal("404", "Cannot send to channel")
 		}
 		s.relayLocked(ch, c, stamp, c.nick, "PRIVMSG", target, text)
 	case strings.EqualFold(target, "NickServ"):
-		service, notify = func() { s.nickServLocked(c, text) }, nil
+		return answers, func() { s.nickServLocked(c, text) }, true
 	case s.options.InviteBot != "" && strings.EqualFold(target, s.options.InviteBot):
-		service, notify = func() { s.inviteBotLocked(c, text) }, nil
+		return answers, func() { s.inviteBotLocked(c, text) }, true
 	default:
 		recipient := s.clientLocked(target)
 		if _, ghost := s.ghosts[domain.Fold(target)]; recipient == nil && !ghost {
-			return refuse("401", "No such nick/channel")
+			return refusal("401", "No such nick/channel")
 		}
 		if recipient != nil {
 			s.rawLocked(recipient, stamp.line(recipient, c.nick, "PRIVMSG", target, text))
@@ -788,14 +808,7 @@ func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(H
 			answers = append(answers, ircmsg.MakeMessage(nil, serverName, "301", cmpNick(c.nick), target, message))
 		}
 	}
-	s.answerLocked(c, label, answers...)
-	if service != nil {
-		service()
-	}
-	if notify == nil {
-		return Heard{}, nil
-	}
-	return heard, notify
+	return answers, nil, true
 }
 
 func (s *Server) answerLocked(c *client, label string, answers ...ircmsg.Message) {
