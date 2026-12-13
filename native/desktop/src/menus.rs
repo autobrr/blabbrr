@@ -7,11 +7,17 @@ pub struct NetworkContext {
     pub trigger: String,
 }
 
+#[derive(Clone, PartialEq)]
+pub struct Author {
+    room: u64,
+    nick: Option<String>,
+    relay: Option<blabbrr_core::RelayAction>,
+}
+
 pub enum Overlay {
-    Relay {
+    Author {
         id: u64,
-        room: u64,
-        action: blabbrr_core::RelayAction,
+        author: Author,
         point: rune::PointerPress,
     },
     Network {
@@ -93,9 +99,9 @@ impl Window {
             Some(Overlay::Room { id, .. }) => {
                 !self.chat.channels.iter().any(|c| c.id == *id && !c.closed)
             }
-            Some(Overlay::Relay {
-                id, room, action, ..
-            }) => self.relay_target(*id) != Some((*room, action)),
+            Some(Overlay::Author { id, author, .. }) => {
+                self.author_target(*id).as_ref() != Some(author)
+            }
             _ => false,
         };
         if stale {
@@ -103,14 +109,18 @@ impl Window {
         }
     }
 
-    pub(super) fn relay_target(&self, id: u64) -> Option<(u64, &blabbrr_core::RelayAction)> {
+    pub(super) fn author_target(&self, id: u64) -> Option<Author> {
         let row = self
             .chat
             .rows
             .iter()
             .find(|row| row.lead && self.chat.lines[row.first].id == id)?;
-        let room = self.chat.lines[row.first].buffer;
-        Some((room, row.relay.as_ref()?))
+        let line = &self.chat.lines[row.first];
+        Some(Author {
+            room: line.buffer,
+            nick: (!line.mine && line.via.is_none()).then(|| line.nick.clone()),
+            relay: row.relay.clone(),
+        })
     }
 
     pub fn overlay_layer(&self, root: El, width: f32, height: f32) -> El {
@@ -154,17 +164,19 @@ impl Window {
                     move |s, command, tx| s.preview_command(room, &site, command, tx),
                 )
             }
-            Some(Overlay::Relay {
-                id,
-                room,
-                action,
-                point,
-            }) => {
-                let (id, room, action) = (*id, *room, action.clone());
-                menu(format!("relay-{id}"))
+            Some(Overlay::Author { id, author, point }) => {
+                let (id, author) = (*id, author.clone());
+                let mut menu = menu(format!("author-menu-{id}"))
                     .at(point.x, point.y)
-                    .focus_return(format!("author-{id}"))
-                    .item(
+                    .focus_return(format!("author-{id}"));
+                if let Some(nick) = &author.nick {
+                    menu = self.nickname_menu(menu, author.room, nick);
+                    if author.relay.is_some() {
+                        menu = menu.separator();
+                    }
+                }
+                if let Some(action) = author.relay.clone() {
+                    menu = menu.item(
                         MenuItem::new(action.label.clone())
                             .key("relay-action")
                             .icon(if action.enable {
@@ -174,14 +186,20 @@ impl Window {
                             })
                             .on_select_tx(move |s: &mut Window, _| {
                                 s.overlay = None;
-                                if s.relay_target(id) == Some((room, &action)) {
+                                if s.author_target(id) == Some(author.clone()) {
                                     s.fetch(
-                                        Call::Relay(room, action.nick.clone(), action.enable),
+                                        Call::Relay(
+                                            author.room,
+                                            action.nick.clone(),
+                                            action.enable,
+                                        ),
                                         Self::finish,
                                     );
                                 }
                             }),
-                    )
+                    );
+                }
+                menu
             }
             Some(Overlay::Room { id, point }) => {
                 let id = *id;

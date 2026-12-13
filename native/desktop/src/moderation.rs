@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::ModerationDraft;
+use blabbrr_core::{ModerationDraft, NickCommand};
 use menus::Overlay;
 use rune_kit_core::{Menu, MenuItem};
 
@@ -51,6 +51,42 @@ impl Window {
             })
     }
 
+    pub fn nickname_menu(&self, mut menu: Menu, room: u64, nick: &str) -> Menu {
+        for entry in self.chat.nick_actions(nick) {
+            let command = entry.command;
+            let value = entry.value;
+            let key = match command {
+                NickCommand::Mention => "mention",
+                NickCommand::Message => "message-nick",
+                NickCommand::Search => "search-nick",
+            };
+            menu = menu.item(
+                MenuItem::new(entry.label)
+                    .key(key)
+                    .icon(chrome::nick_icon(command))
+                    .on_select_tx(move |s: &mut Window, tx| {
+                        s.overlay = None;
+                        if s.chat.active != Some(room) {
+                            return;
+                        }
+                        match command {
+                            NickCommand::Mention => s.mention_member(&value, tx),
+                            NickCommand::Message => {
+                                s.chat.command(room, &value);
+                                s.show(Screen::None, tx);
+                            }
+                            NickCommand::Search => {
+                                s.show(Screen::Search, tx);
+                                s.form.set("filter", &value);
+                                s.search(false);
+                            }
+                        }
+                    }),
+            );
+        }
+        menu
+    }
+
     pub fn member_menu(
         &self,
         mut menu: Menu,
@@ -59,16 +95,12 @@ impl Window {
         point: Option<rune::PointerPress>,
     ) -> Menu {
         if let Some(point) = point {
-            let target = nick.to_owned();
-            menu = menu
-                .at(point.x, point.y)
-                .focus_return(format!("member-{nick}"))
-                .item(
-                    MenuItem::new("Mention")
-                        .key("mention")
-                        .icon(&chrome::AT)
-                        .on_select_tx(move |s: &mut Window, tx| s.mention_member(&target, tx)),
-                );
+            menu = self.nickname_menu(
+                menu.at(point.x, point.y)
+                    .focus_return(format!("member-{nick}")),
+                room,
+                nick,
+            );
         }
         let mut separator = point.is_some();
         for group in self.chat.member_moves(room, nick) {

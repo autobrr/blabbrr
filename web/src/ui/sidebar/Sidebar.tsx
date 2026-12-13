@@ -27,6 +27,7 @@ type Props = {
   readonly onJump: () => void
   readonly onSearch: () => void
   readonly onMentions: () => void
+  readonly onConversation: (network: NetworkId, privateChat: boolean) => void
   readonly onAddNetwork: () => void
   readonly onEditNetwork: (network: NetworkId) => void
   readonly onRemoveNetwork: (network: NetworkId) => void
@@ -35,7 +36,7 @@ type Props = {
   readonly onSettings: () => void
 }
 
-export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
+export function Sidebar({ onPick, onJump, onSearch, onMentions, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
   const session = useSession()
   const networks = useSessionState((state) => state.networks)
   const buffers = useSessionState((state) => state.buffers)
@@ -59,9 +60,9 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
     if (order) session.orderNetworks(order)
   }
 
-  const leave = (buffer: Buffer) => {
-    session.command(buffer.id, "/part").catch((error: unknown) => {
-      toast.error(error instanceof Error ? error.message : `${buffer.name} was not left.`)
+  const leave = (buffer: Buffer, command: "/part" | "/close") => {
+    session.command(buffer.id, command).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : `Could not close ${buffer.name}.`)
     })
   }
   const roomActions = (buffer: Buffer, network: NetworkStatus): Actions => {
@@ -78,7 +79,8 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
       show: togglePreviews,
       hide: togglePreviews,
       settings: () => onChannelSettings(buffer.id),
-      leave: () => leave(buffer),
+      leave: () => leave(buffer, "/part"),
+      close: () => leave(buffer, "/close"),
     }
     return groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   }
@@ -120,6 +122,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
           shut={shut}
           onFold={(fold) => setFolded(network.id, fold)}
           onMarkAllRead={() => unread.forEach((id) => session.markRead(id))}
+          onConversation={(privateChat) => onConversation(network.id, privateChat)}
           onEdit={() => onEditNetwork(network.id)}
           onRemove={() => onRemoveNetwork(network.id)}
           onPick={onPick}
@@ -284,6 +287,7 @@ type NetworkRowProps = {
   readonly shut: boolean
   readonly onFold: (fold: boolean) => void
   readonly onMarkAllRead: () => void
+  readonly onConversation: (privateChat: boolean) => void
   readonly onEdit: () => void
   readonly onRemove: () => void
   readonly onPick: (buffer: BufferId) => void
@@ -292,11 +296,13 @@ type NetworkRowProps = {
   readonly children: ReactNode
 }
 
-function NetworkRow({ section, shut, onFold, onMarkAllRead, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
+function NetworkRow({ section, shut, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
   const session = useSession()
   const { network, server } = section
   const { toggle } = useNetworkSwitch(network)
   const run: Record<NetworkCommand, () => void> = {
+    join: () => onConversation(false),
+    chat: () => onConversation(true),
     server: () => { if (server) onPick(server.id) },
     expand: () => onFold(false),
     collapse: () => onFold(true),
@@ -317,6 +323,11 @@ function NetworkRow({ section, shut, onFold, onMarkAllRead, onEdit, onRemove, on
     <ActionMenu actions={actions} holdOpens={false}>
       <div className="network-row" {...grip}>
         {children}
+        {server && (
+          <IconAction label={`Join a channel on ${network.name}`} size="icon-sm" className="network-join pointer-fine:size-7" onClick={run.join}>
+            <Plus aria-hidden />
+          </IconAction>
+        )}
         <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" />
         <GripVertical className="network-grip" aria-hidden />
       </div>

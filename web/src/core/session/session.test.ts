@@ -1063,6 +1063,29 @@ describe("session", () => {
     expect(built.sends).toHaveLength(1)
   })
 
+  it("keeps a closed DM out of view through reconnects until it is chosen or receives a message", async () => {
+    const dm = buffer(7, { kind: "query", name: "Zeph" })
+    const home = buffer(5, { kind: "server", name: "Simnet" })
+    const closed = { ...dm, closed: true }
+    const built = await started([], { buffers: [buffer(1), home, dm] })
+    built.session.open(7)
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [home, closed], head: 0, preferences: defaultPreferences } })
+    expect(built.session.getState().active).toBe(5)
+    built.session.open(7)
+    expect(built.sends[0]).toMatchObject({ buffer: 7, body: { text: "/query" } })
+    built.sends[0]?.resolve({ messages: [], partial: false, opened: 7 })
+    await built.flush()
+    expect(built.session.getState().active).toBe(5)
+    built.emit({ type: "buffer", buffer: dm })
+    expect(built.session.getState().active).toBe(7)
+    built.emit({ type: "buffer", buffer: closed })
+    expect(built.session.getState().active).toBe(5)
+    built.emit({ type: "buffer", buffer: dm })
+    built.emit({ type: "message", message: message(1, { buffer: dm.id, highlight: true }) })
+    expect(built.session.getState().active).toBe(5)
+    expect(built.session.getState().buffers.find((entry) => entry.id === dm.id)).toMatchObject({ unread: 1, mentions: 1 })
+  })
+
   it("leaves a parted channel for the server buffer, but keeps a closed channel open when the user went there", async () => {
     const built = await started([], { buffers: [buffer(1), buffer(5, { kind: "server", name: "Simnet" })] })
     expect(built.session.getState().active).toBe(1)

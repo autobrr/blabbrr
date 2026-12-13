@@ -17,6 +17,10 @@ pub enum Screen {
     Soju,
     Network(u64),
     Remove(u64),
+    Conversation {
+        network: u64,
+        private_chat: bool,
+    },
     Room(u64),
     Topic(u64),
     Members {
@@ -38,6 +42,13 @@ impl Screen {
             Self::Themes => layout::THEME_TITLE,
             Self::Add | Self::Setup => "Add a network",
             Self::Network(_) => "Network settings",
+            Self::Conversation {
+                private_chat: true, ..
+            } => "Start a private chat",
+            Self::Conversation {
+                private_chat: false,
+                ..
+            } => "Join a channel",
             Self::Room(_) => "Conversation",
             Self::Topic(_) => "Topic",
             Self::Members { .. } => "Members",
@@ -377,6 +388,7 @@ impl Window {
                     false,
                 )
             }
+            Screen::Conversation { .. } => tx.focus("conversation-name", false),
             Screen::Topic(_) => tx.focus("close", false),
             Screen::Modes(id) => {
                 self.chat.watch_channel(Some(id));
@@ -530,6 +542,7 @@ impl Window {
             Screen::Settings => Some(layout::SETTINGS),
             Screen::Jump => Some(layout::PALETTE),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
             Screen::Modes(_) => Some(layout::CHANNEL),
             _ => None,
@@ -600,6 +613,14 @@ impl Window {
                 backdrop
             };
             return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
+        }
+        if let Screen::Conversation {
+            network,
+            private_chat,
+        } = self.screen
+        {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.conversation_drawer(drawer, network, private_chat, small));
         }
         if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };

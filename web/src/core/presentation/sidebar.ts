@@ -17,7 +17,7 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
   return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
 }
 
-export type RoomCommand = "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave"
+export type RoomCommand = "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close"
 
 export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">) {
   const mute = roomMute(buffer, network)
@@ -36,6 +36,7 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
       ...(buffer.kind === "server" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
     ],
     buffer.kind === "channel" && !buffer.closed ? [item("settings", "Channel settings")] : [],
+    buffer.kind === "query" && !buffer.closed ? [item("close", "Close private chat")] : [],
     buffer.kind === "channel" ? [item("leave", `Leave ${buffer.name}`)] : [],
   ].filter((group) => group.length > 0)
   return { groups, mute, preview }
@@ -102,7 +103,7 @@ const connectionStatus = {
 } as const
 
 const networkItem = <C extends NetworkCommand>(command: C, label: string) => ({
-  command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove",
+  command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove" || command === "join" || command === "chat",
 })
 
 export function networkControls(network: NetworkStatus) {
@@ -125,13 +126,13 @@ export function networkControls(network: NetworkStatus) {
   }
 }
 
-export type NetworkCommand = "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
+export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
 
 export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean) {
   const controls = networkControls(network)
   return [
     [
-      ...(server ? [networkItem("server", "Open server messages")] : []),
+      ...(server ? [networkItem("server", "Open server messages"), networkItem("join", "Join a channel…"), networkItem("chat", "Start a private chat…")] : []),
       folded ? networkItem("expand", "Expand channels") : networkItem("collapse", "Collapse channels"),
       ...(unread.length ? [networkItem("read", "Mark all as read")] : []),
       network.muted ? networkItem("unmute", `Unmute ${network.name}`) : networkItem("mute", `Mute ${network.name}`),

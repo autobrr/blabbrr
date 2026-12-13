@@ -58,6 +58,9 @@ export function composerPanel(
   if (phase === "stopped") {
     return { kind: "connect", note: `${name} is disconnected.`, action: "Connect", disabled: running } as const
   }
+  if (buffer.closed && buffer.kind === "query") {
+    return { kind: "rejoin", note: `Your chat with ${buffer.name} is closed.`, action: "Reopen chat", command: "/query", disabled: running } as const
+  }
   if (buffer.closed) {
     return { kind: "rejoin", note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
   }

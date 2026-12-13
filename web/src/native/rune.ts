@@ -56,6 +56,8 @@ import {
   networkControls,
   sidebarFor,
   roomBadge,
+  conversationForm,
+  nickActions,
   roomMenu,
   searchPlan,
   appendMention,
@@ -229,6 +231,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...session,
       signOut: api.signOut,
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
+      openConversation: (room, command) => session.submitForm(session.command(room, command)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
@@ -470,6 +473,8 @@ type QueryInput =
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
   | { kind: "anchor"; id: number }
+  | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
+  | { kind: "nickActions"; nick: string }
   | { kind: "roomMenu"; id: number }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -594,6 +599,12 @@ function answer(request: QueryInput) {
     return { neverPreview: change(preferences.neverPreview, request.site) }
   }
   if (request.kind === "channelPanel") return channel?.room === request.id ? channel.panel(request.drafts) : null
+  if (request.kind === "conversation") {
+    const network = networks.find((entry) => entry.id === request.id)
+    const server = buffers.find((room) => room.network === request.id && room.kind === "server")
+    return network && server ? { server: server.id, ...conversationForm(network.name, request.privateChat, request.name, request.key, request.saving) } : null
+  }
+  if (request.kind === "nickActions") return nickActions(request.nick)
   if (request.kind === "roomMenu") {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)

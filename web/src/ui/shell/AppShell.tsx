@@ -1,16 +1,16 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
-import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
-import { dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
-import { NetworkEditor, RemoveNetwork } from "../networks"
+import { ConversationDialog, NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { Button, toast, Toaster } from "../primitives"
@@ -27,6 +27,7 @@ import { useDocked } from "./panels"
 type Panel =
   | { readonly kind: "search"; readonly request: SearchRequest }
   | { readonly kind: "setup"; readonly from?: SettingsSection }
+  | { readonly kind: "conversation"; readonly privateChat: boolean }
   | { readonly kind: "palette" }
   | { readonly kind: "appearance" }
   | { readonly kind: "settings"; readonly section: SettingsSection | null }
@@ -206,6 +207,22 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     [bufferId, drafts, peopleDocked, showChat, touch],
   )
 
+  const forNick = useCallback((nick: string) => {
+    if (bufferId === undefined) return []
+    return [nickActions(nick).map(({ command, label, value }) => ({
+      label, icon: nickIcons[command], takesFocus: true,
+      run: () => {
+        if (command === "mention") {
+          mention(value)
+        } else {
+          showChat()
+          if (command === "search") openSearch({ text: value })
+          else session.command(bufferId, value).catch((error: unknown) => showFailure(error, `Could not open a chat with ${nick}.`))
+        }
+      },
+    }))]
+  }, [bufferId, mention, openSearch, session, showChat])
+
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
   const sidebar = (
     <Sidebar
@@ -213,6 +230,11 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       onJump={() => setPanel({ kind: "palette" })}
       onSearch={() => openSearch({ text: "" })}
       onMentions={showMentions}
+      onConversation={(id, privateChat) => {
+        setSubject(id)
+        showPane.current?.("chat")
+        setPanel({ kind: "conversation", privateChat })
+      }}
       onAddNetwork={() => setPanel({ kind: "setup" })}
       onEditNetwork={(id) => {
         setSubject(id)
@@ -337,7 +359,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     </main>
   )
 
-  return (
+  const app = (
     <div className="app" style={columns as React.CSSProperties} data-wide={wide ? "" : undefined} data-channels={channelsDocked ? "" : undefined} data-people={peopleDocked ? "" : undefined}>
       {wide ? (
         <>
@@ -375,6 +397,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       />
       <SearchDialog request={panel?.kind === "search" ? panel.request : null} scope={buffer} onClose={close} onJump={jump} />
       <SetupDialog open={panel?.kind === "setup"} onClose={close} />
+      {panel?.kind === "conversation" && subjectStatus && (
+        <ConversationDialog network={subjectStatus} privateChat={panel.privateChat} onClose={close} />
+      )}
       <NetworkEditor open={panel?.kind === "edit" && subjectStatus !== null} network={subject} name={subjectStatus?.name ?? ""} onClose={close} />
       <RemoveNetwork open={panel?.kind === "remove" && subjectStatus !== null} network={subjectStatus} onClose={close} />
       <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />
@@ -398,4 +423,5 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {moderation.dialog}
     </div>
   )
+  return <NickActions value={forNick}>{app}</NickActions>
 }

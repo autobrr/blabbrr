@@ -78,7 +78,7 @@ const voiced = await until(page, async () => (await roster(page)).members.find((
 check(voiced && heard(guest, new RegExp(`MODE #lounge \\+v ${visitor}`)), "Give voice gives voice at once", JSON.stringify(guest.lines.filter((line) => line.includes("MODE")).slice(-2)))
 labels = await menuLabels(() => row.locator(".member").click({ button: "right" }))
 check(
-  JSON.stringify(labels) === JSON.stringify(["Mention", "Give op", "Take voice", "Quiet…", "Kick…", "Ban…"]),
+  JSON.stringify(labels) === JSON.stringify(["Mention", "Message", "Search messages", "Give op", "Take voice", "Quiet…", "Kick…", "Ban…"]),
   "a right-click shows Mention and the moderation, now with Take voice",
   JSON.stringify(labels),
 )

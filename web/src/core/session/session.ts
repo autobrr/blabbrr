@@ -665,6 +665,7 @@ export function createSession(options: SessionOptions): Session {
       case "snapshot": {
         roster.invalidate()
         const first = !state.synced
+        const current = state.active === null ? undefined : bufferOf(state.active)
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
@@ -678,9 +679,12 @@ export function createSession(options: SessionOptions): Session {
         if (!event.resumed) {
           applyGap(event.snapshot.head)
         }
-        if (first && state.active === null) {
+        if (current?.kind === "query" && !current.closed && bufferOf(current.id)?.closed) {
+          const home = state.buffers.find((entry) => entry.network === current.network && entry.kind === "server")
+          if (home) open(home.id)
+        } else if (first && state.active === null) {
           const start =
-            state.buffers.find((buffer) => buffer.id === preferred) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers[0]
+            state.buffers.find((buffer) => buffer.id === preferred && !(buffer.closed && buffer.kind === "query")) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers.find((buffer) => !buffer.closed)
           if (start !== undefined) {
             open(start.id)
           }
@@ -824,6 +828,33 @@ export function createSession(options: SessionOptions): Session {
     if (state.notification?.opening) patch({ notification: null })
   }
 
+  const command = async (buffer: BufferId, text: string) => {
+    const line = text.trim()
+    if (line === "") {
+      return
+    }
+    const connection = stream
+    let result
+    try {
+      result = await api.send(buffer, { text: line, clientTag: newTag() })
+    } catch (error) {
+      if (connection === stream && refused(error)) {
+        throw new Error("Sign in again to send this.", { cause: error })
+      }
+      throw error
+    }
+    if (connection !== stream) return
+    if (result.partial) {
+      patch({ notice: "Only the first lines of that message were sent." })
+    }
+    if (result.note !== undefined) {
+      patch({ notice: result.note })
+    }
+    if (result.opened !== undefined) {
+      openWhenKnown(result.opened)
+    }
+  }
+
   const open = (buffer: BufferId) => {
     cancelNotificationJump()
     enter(buffer)
@@ -902,7 +933,14 @@ export function createSession(options: SessionOptions): Session {
     async changePassword(currentPassword, newPassword) {
       await api.changePassword(currentPassword, newPassword)
     },
-    open,
+    open(buffer) {
+      const room = bufferOf(buffer)
+      if (room?.kind === "query" && room.closed) {
+        command(buffer, "/query").catch((error: unknown) => patch({ notice: error instanceof Error ? error.message : "Could not reopen the chat." }))
+        return
+      }
+      open(buffer)
+    },
     retryMembers: () => roster.retry(),
     warm,
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
@@ -968,32 +1006,7 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)
     },
-    async command(buffer, text) {
-      const line = text.trim()
-      if (line === "") {
-        return
-      }
-      const connection = stream
-      let result
-      try {
-        result = await api.send(buffer, { text: line, clientTag: newTag() })
-      } catch (error) {
-        if (connection === stream && refused(error)) {
-          throw new Error("Sign in again to send this.", { cause: error })
-        }
-        throw error
-      }
-      if (connection !== stream) return
-      if (result.partial) {
-        patch({ notice: "Only the first lines of that message were sent." })
-      }
-      if (result.note !== undefined) {
-        patch({ notice: result.note })
-      }
-      if (result.opened !== undefined) {
-        openWhenKnown(result.opened)
-      }
-    },
+    command,
     resend(buffer, tag) {
       if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
     },

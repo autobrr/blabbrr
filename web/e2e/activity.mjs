@@ -1024,7 +1024,7 @@ async function unreadBadges(url) {
     }
     await room.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews"])
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews", "Close private chat"])
     return { styles, actions }
   } finally {
     await browser.close()
@@ -2482,15 +2482,18 @@ async function measureRelay(url) {
       const buttons = await page.locator('[data-row="m84"] .row-actions button').evaluateAll((rows) => rows.map((row) => row.title))
       assert.equal(buttons.length, 2)
       await author.click({ button: "right" })
-      await menu.waitFor()
-      result.push(await menu.evaluate((entry, buttons) => ({
+      const relayItem = menu.filter({ hasText: "relay" })
+      await relayItem.waitFor()
+      const choices = await menu.allTextContents()
+      assert.deepEqual(choices.slice(0, -1), nick === "ivy" ? [] : ["Mention", "Message", "Search messages"])
+      result.push(await relayItem.evaluate((entry, buttons) => ({
         actions: [...buttons, entry.textContent],
         label: entry.textContent,
         height: entry.getBoundingClientRect().height,
         icon: entry.querySelector("svg").getBoundingClientRect().width,
       }), buttons))
-      await menu.click()
-      await menu.waitFor({ state: "detached" })
+      await relayItem.click()
+      await relayItem.waitFor({ state: "detached" })
     }
     await page.locator('.row[data-row="m84"] .text', { hasText: "[ivy] hello" }).waitFor()
     return result

@@ -880,6 +880,26 @@ pub struct ModeEntry {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationForm {
+    pub server: u64,
+    pub title: String,
+    pub label: String,
+    pub placeholder: String,
+    pub key_label: Option<String>,
+    pub action: String,
+    pub error: Option<String>,
+    pub command: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct NickAction {
+    pub command: NickCommand,
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
 pub struct RoomMenu {
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
@@ -922,6 +942,19 @@ impl Chat {
     }
     pub fn refresh_modes(&mut self) {
         self.apply(json!({"op":"refreshModes"}));
+    }
+    pub fn conversation(
+        &self,
+        id: u64,
+        private_chat: bool,
+        name: &str,
+        key: &str,
+        saving: bool,
+    ) -> Option<ConversationForm> {
+        self.query(json!({"kind":"conversation","id":id,"privateChat":private_chat,"name":name,"key":key,"saving":saving}))
+    }
+    pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
+        self.query(json!({"kind":"nickActions","nick":nick}))
     }
     pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
         self.query(json!({"kind":"roomMenu","id":room}))

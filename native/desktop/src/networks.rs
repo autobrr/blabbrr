@@ -4,6 +4,7 @@ pub(super) use drag::NetworkDrag;
 mod editor;
 mod picker;
 mod removal;
+mod start;
 pub(super) use removal::Removal;
 mod setup;
 mod soju;
@@ -65,6 +66,13 @@ impl Window {
             return;
         };
         match command {
+            Join | Chat => self.show(
+                Screen::Conversation {
+                    network: id,
+                    private_chat: command == Chat,
+                },
+                tx,
+            ),
             Server => {
                 if let Some(room) = section.server {
                     self.open(room, tx)
@@ -381,6 +389,23 @@ impl Window {
                 button = button.child(chrome::dot(rem));
             }
             actions.push(button);
+        }
+        if server.is_some() {
+            let join = chrome::button(
+                &format!("join-{id}"),
+                &format!("Join a channel on {}", n.name),
+                &chrome::PLUS,
+            )
+            .size(layout::SIDEROW * rem, layout::SIDEROW * rem);
+            actions.push(grip_control.button(join, move |s, tx| {
+                s.show(
+                    Screen::Conversation {
+                        network: id,
+                        private_chat: false,
+                    },
+                    tx,
+                )
+            }));
         }
         let options = chrome::button(
             &format!("manage-{id}-trigger"),

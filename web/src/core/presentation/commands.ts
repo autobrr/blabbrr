@@ -68,7 +68,7 @@ function urgency(buffer: Buffer) {
 
 export function placesFor(score: Score, buffers: readonly Buffer[], networks: readonly NetworkStatus[], active: number | null, query: string) {
   const names = new Map(networks.map((n) => [n.id, n.name]))
-  const places = buffers.filter((b) => b.id !== active && !b.closed).map((buffer) => {
+  const places = buffers.filter((b) => b.id !== active && (!b.closed || (b.kind === "query" && query.trim() !== ""))).map((buffer) => {
     const network = names.get(buffer.network) ?? ""
     const title = buffer.kind === "server" ? network : buffer.name
     return { buffer, network, title, value: "goto-" + String(buffer.id) }

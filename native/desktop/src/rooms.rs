@@ -37,6 +37,9 @@ impl Window {
                 self.load_media();
             }
             RoomCommand::Settings => self.show(Screen::Modes(id), tx),
+            RoomCommand::Close => {
+                self.chat.command(id, "/close");
+            }
             RoomCommand::Leave => {
                 self.chat.command(id, "/part");
             }
@@ -338,22 +341,12 @@ impl Window {
                         "Network settings",
                         Screen::Network(c.network),
                     ))
-                    .child(f.input("join-name", "Channel name", false))
-                    .child(f.input("join-key", "Channel key (optional)", true))
-                    .child(action("join", "Join channel").on_press(
-                        move |s: &mut Window, tx: &mut Tx| {
-                            if !s.form.get("join-name").is_empty()
-                                && s.chat.command(
-                                    id,
-                                    &format!(
-                                        "/join {} {}",
-                                        s.form.get("join-name"),
-                                        s.form.get("join-key")
-                                    ),
-                                )
-                            {
-                                s.show(Screen::None, tx)
-                            }
+                    .child(nav(
+                        "join",
+                        "Join a channel…",
+                        Screen::Conversation {
+                            network: c.network,
+                            private_chat: false,
                         },
                     ));
                 if c.kind == "channel" {

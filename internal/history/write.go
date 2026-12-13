@@ -162,6 +162,19 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 	return buffer, changed > 0, err
 }
 
+func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1,
+		read_upto = (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)
+		WHERE id = ? AND kind = 'query'`, id)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("close private chat %d: %w", id, err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return domain.Buffer{}, errors.Join(ErrNotFound, err)
+	}
+	return loadBuffer(ctx, s.writer, id)
+}
+
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {
 	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ? WHERE id = ?`, closed, id); err != nil {
 		return domain.Buffer{}, fmt.Errorf("mark buffer %d closed=%v: %w", id, closed, err)

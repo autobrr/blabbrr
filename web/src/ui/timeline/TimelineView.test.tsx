@@ -5,11 +5,13 @@ import { expect, it, vi } from "vitest"
 import { layout } from "@/core/presentation"
 import { createTimeline, limits, reduce, type Timeline } from "@/core/timeline"
 import type { Buffer, Message } from "@/protocol"
+import type * as Context from "../kit/context"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
 const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
-vi.mock("../kit/context", () => ({
+vi.mock("../kit/context", async (original) => ({
+  ...await original<typeof Context>(),
   useSession: () => session,
   useSessionState: session.status,
 }))

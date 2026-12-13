@@ -856,7 +856,14 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(0.016);
-    assert!(rt.find("mention").is_some());
+    let actions = ["mention", "message-nick", "search-nick"].map(|key| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .label
+    });
+    assert_eq!(json!(actions), rosters["nickActions"]);
     assert!(rt.find("move-ban").is_some());
     rt.key(Key::Escape.into());
     rt.frame(0.016);
@@ -4126,6 +4133,13 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
     rt.set_viewport((1040., 760.), 1.);
     rt.frame(0.016);
+    click(rt, &format!("join-{network}"));
+    compare_dialog(rt, dialogs, "conversation");
+    click(rt, "conversation-key");
+    rt.key(Key::Text("masked".into()).into());
+    rt.frame(0.016);
+    assert!(!rt.state.form.fields["conversation-key"].is_revealed());
+    click(rt, "close");
     click(rt, "settings");
     compare_dialog(rt, dialogs, "settings");
     click(rt, "section-Interface");
@@ -4162,10 +4176,62 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     compare_private_rooms(rt, &web["privateRooms"], query);
     check_selection_hover(rt, &format!("room-{query}"));
     assert_eq!(room_menu(rt, query), web["conversations"]["query"]);
-    rt.key(Key::Escape.into());
-    rt.frame(0.016);
+    click(rt, "room-action-Close");
+    wait_for(rt, |s| {
+        s.chat.active != Some(query) && s.chat.channels.iter().any(|c| c.id == query && c.closed)
+    });
     assert!(rt.state.overlay.is_none());
-    assert_eq!(rt.state.chat.active, Some(query));
+    assert!(rt.find(&format!("room-{query}")).is_none());
+    click(rt, "composer");
+    rt.key(Key::Text("/query coppercomet".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| {
+        s.chat.active == Some(query) && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
+    });
+    click(rt, &format!("room-{room}"));
+    wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    for action in ["search-nick", "message-nick"] {
+        wait_for(rt, |s| {
+            matches!(s.chat.roster.state, RosterState::Ready { .. })
+        });
+        let (x, y) = rt.find("member-CopperComet").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        click(rt, action);
+        if action == "search-nick" {
+            assert_eq!(rt.state.screen, Screen::Search);
+            assert_eq!(rt.state.form.get("filter"), "from:CopperComet");
+            click(rt, "close");
+        }
+    }
+    wait_for(rt, |s| s.chat.active == Some(query));
+    click(rt, &format!("manage-{network}-trigger"));
+    click(rt, "network-action-Chat");
+    assert!(rt.find("conversation-key").is_none());
+    click(rt, "conversation-name");
+    rt.key(Key::Text("JuneBug".into()).into());
+    rt.frame(0.016);
+    click(rt, "open-conversation");
+    settled(rt);
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.name == "JuneBug")
+    });
+    click(rt, &format!("join-{network}"));
+    assert_eq!(rt.state.form.get("conversation-key"), "");
+    click(rt, "conversation-name");
+    rt.key(Key::Text("flowers".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    settled(rt);
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.name == "#flowers")
+    });
+    click(rt, &format!("room-{query}"));
+    wait_for(rt, |s| s.chat.active == Some(query));
     room_menu(rt, announce);
     click(rt, "room-action-Leave");
     wait_for(rt, |s| {
@@ -5926,6 +5992,8 @@ fn change_relay_on_author() {
         rt.key(Key::Escape.into());
         rt.frame(0.016);
         open_menu(&mut rt);
+        assert_eq!(rt.find("message-nick").is_some(), i == 0);
+        assert_eq!(rt.find("search-nick").is_some(), i == 0);
         let elements = rt.elements();
         let action = elements
             .iter()

@@ -1,3 +1,4 @@
+export { ConversationDialog } from "./ConversationDialog"
 export { NetworkEditor } from "./NetworkEditor"
 export { NetworkSettings } from "./NetworkSettings"
 export { RemoveNetwork } from "./RemoveNetwork"

@@ -638,12 +638,19 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	if bufferID, cached := running.buffers[domain.Fold(name)]; cached {
 		return bufferID, name, kind, nil
 	}
-	buffer, isNew, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
+	buffer, changed, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
 	if err != nil {
 		return 0, "", "", err
 	}
+	if kind == domain.BufferQuery && buffer.Closed {
+		buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false)
+		if err != nil {
+			return 0, "", "", err
+		}
+		changed = true
+	}
 	running.buffers[domain.Fold(name)] = buffer.ID
-	if isNew {
+	if changed {
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}
 	return buffer.ID, name, kind, nil

@@ -16,6 +16,7 @@ describe("roomMenu", () => {
             const commands = menu.groups.flat().map((entry) => entry.command)
             expect(commands.includes("read")).toBe(unread + mentions > 0)
             expect(commands.includes("settings")).toBe(kind === "channel")
+            expect(commands.includes("close")).toBe(kind === "query")
             expect(commands.includes("leave")).toBe(kind === "channel")
             expect(commands.includes("hide")).toBe(kind !== "server")
             expect(menu.mute.target).toEqual(muted ? { network: 4 } : { buffer: 2 })

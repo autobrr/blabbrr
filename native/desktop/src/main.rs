@@ -504,15 +504,10 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         );
         if action {
             author = author.inert().opacity(0.);
-        } else if item.relay.is_some() {
+        } else if !m.mine || item.relay.is_some() {
             author = author.on_secondary_press(move |s: &mut Window, point, _| {
-                if let Some((room, action)) = s.relay_target(id) {
-                    s.overlay = Some(menus::Overlay::Relay {
-                        id,
-                        room,
-                        action: action.clone(),
-                        point,
-                    });
+                if let Some(author) = s.author_target(id) {
+                    s.overlay = Some(menus::Overlay::Author { id, author, point });
                 }
             });
         }

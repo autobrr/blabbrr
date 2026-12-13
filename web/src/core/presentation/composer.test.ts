@@ -27,6 +27,11 @@ it("offers a single way back to a conversation before accepting a draft", () => 
   }
 })
 
+it("reopens private history without joining a channel or sending text", () => {
+  expect(composerPanel({ kind: "query", name: "zeph", closed: true }, ready, "", false))
+    .toMatchObject({ kind: "rejoin", action: "Reopen chat", command: "/query" })
+})
+
 it("distinguishes server commands from ordinary drafts while a network reconnects", () => {
   const network = { ...ready, phase: "waiting" } as const
   for (const text of ["hello", "/me waves", "//join"]) {

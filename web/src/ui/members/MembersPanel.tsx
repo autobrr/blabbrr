@@ -1,11 +1,11 @@
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { AtSign, Search, X } from "lucide-react"
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react"
+import { Search, X } from "lucide-react"
+import { use, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import { coarse, fine, memberList, sameNick } from "@/core/roster"
 import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
+import { NickActions, ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
 import { Button, Sheet, SheetContent, SheetTitle, toast, dialogFocus } from "../primitives"
 import { memberIcons } from "./icons"
 import type { Members } from "./members"
@@ -38,8 +38,9 @@ export function MembersPanel({ open, returnTarget, ...props }: Props & { readonl
   )
 }
 
-function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[], mine: Member["role"], onMention: (nick: string) => void, ask: (asking: Asking) => void) {
+function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[], mine: Member["role"], ask: (asking: Asking) => void) {
   const session = useSession()
+  const forNick = use(NickActions)
   const quick = (move: Move, member: Member) => {
     if (buffer === null) {
       return
@@ -59,13 +60,13 @@ function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[
         run: move.asks ? () => ask({ kind: move.kind, member }) : () => quick(move, member),
       })),
     )
-    return { all: [[{ label: "Mention", icon: AtSign, takesFocus: true, run: () => onMention(member.nick) }], ...moves], moves }
+    return { all: [...forNick(member.nick), ...moves], moves }
   }
 }
 
 export function MembersList({ buffer, members, name, me, closeLabel = "Close", onClose, onMention, onAsk }: Omit<Props, "open"> & { readonly closeLabel?: string }) {
   const mine = members.list?.find((member) => sameNick(member.nick, me))?.role
-  const actionsFor = useMemberActions(buffer?.id ?? null, members.may, mine, onMention, onAsk)
+  const actionsFor = useMemberActions(buffer?.id ?? null, members.may, mine, onAsk)
   const [query, setQuery] = useState("")
   const deferred = useDeferredValue(query)
   const headingId = useId()

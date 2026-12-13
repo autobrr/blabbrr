@@ -1,10 +1,10 @@
 import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
+import { memo, use, useEffect, useRef, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
 
-import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
+import { NickActions, ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
 import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
@@ -56,7 +56,9 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     session.setRelay(message.buffer, nick, relay).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${nick}.`))
   }
 
-  const actions = relayActions(message, setRelay)
+  const forNick = use(NickActions)
+  const relay = relayActions(message, setRelay)
+  const actions = lead && !message.self && !message.via && message.kind !== "action" ? [...forNick(message.nick), ...relay] : relay
   const author = (
     <span className="nick" style={{ "--hue": nickHue(message.nick) } as CSSProperties}>
       <RoleSymbol role={message.role} />
