@@ -3,6 +3,9 @@ import {
   AtSign,
   Bell,
   BellOff,
+  Bookmark,
+  Keyboard,
+  Mail,
   Hash,
   ImageIcon,
   MessageCircle,
@@ -23,6 +26,7 @@ import type { Buffer } from "@/protocol"
 
 export const paletteIcons = {
   channel: Hash, query: MessageCircle, server: Server,
+  unread: Mail, bookmarks: Bookmark, shortcuts: Keyboard,
   search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
   appearance: PaletteIcon, settings: Settings, notifications: Bell, status: MessagesSquare,
   size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, channels: PanelLeft, people: Users,

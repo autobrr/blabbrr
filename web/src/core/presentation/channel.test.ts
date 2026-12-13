@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest"
 
 import { buffer, type NetworkStatus } from "@/protocol"
 import { topicEditor } from "./channel"
-import { roomMenu } from "./sidebar"
+import { roomMenu, unreadTarget } from "./sidebar"
+
+it("walks unread conversations in both directions in sidebar order and skips closed and muted chats", () => {
+  const network: NetworkStatus = { id: 4, name: "Coast", phase: "ready", nick: "owl", muted: false, revision: 1 }
+  const networks = [{ ...network, id: 5 }, network]
+  const chat = buffer.parse({ id: 2, network: 4, name: "#lounge", kind: "channel", readUpTo: 4, newest: 9, unread: 2, mentions: 0 })
+  const buffers = [chat, { ...chat, id: 3, muted: true }, { ...chat, id: 4, closed: true }, { ...chat, id: 5, network: 5 }, { ...chat, id: 6, network: 5 }]
+  expect(unreadTarget(networks, buffers, 2, false, false)).toEqual({ room: 5, after: 4 })
+  expect(unreadTarget(networks, buffers, 5, false, true)?.room).toBe(2)
+  expect(unreadTarget(networks, buffers, 2, false, true)?.room).toBe(6)
+  expect(unreadTarget(networks, buffers.slice(0, 3), 2, false, false)).toBeNull()
+})
 
 describe("roomMenu", () => {
   const network: NetworkStatus = { id: 4, name: "Coast", phase: "ready", nick: "owl", muted: false, revision: 1 }

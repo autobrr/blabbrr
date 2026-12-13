@@ -1207,7 +1207,7 @@ async function measurePeople(selector) {
 
 try {
   await page.locator(".room").first().waitFor()
-  for (const [key, name] of [["k", "palette"], ["f", "search"], [",", "settings"]]) {
+  for (const [key, name] of [["k", "palette"], ["f", "search"], [",", "settings"], ["/", "shortcuts"]]) {
     await page.evaluate(() => document.activeElement.blur())
     await page.keyboard.press("Control+" + key)
     const panel = page.locator(`[data-panel="${name}"]`)
@@ -1454,7 +1454,7 @@ try {
   assert.equal(await form.getByLabel("Channel key (optional)").evaluate((field) => getComputedStyle(field).webkitTextSecurity), "disc")
   await page.keyboard.press("Escape")
   await form.waitFor({ state: "hidden" })
-  for (const [name, shortcut] of [["settings", "Control+,"], ["search", "Control+f"], ["palette", "Control+k"], ["setup", null]]) {
+  for (const [name, shortcut] of [["settings", "Control+,"], ["search", "Control+f"], ["palette", "Control+k"], ["shortcuts", "Control+/"], ["setup", null]]) {
     if (shortcut) await page.keyboard.press(shortcut)
     else await page.getByRole("button", { name: "Add a network", exact: true }).click()
     const panel = page.locator(`[data-panel="${name}"]`)
@@ -1463,6 +1463,10 @@ try {
     await panel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
     dialogs[name] = await panel.boundingBox()
     if (name === "palette") dialogs.jump = await measureJump(panel)
+    if (name === "shortcuts") {
+      const titles = await panel.locator("dt").allTextContents()
+      assert.ok(titles.includes("Next unread conversation") && titles.includes("Recall sent text"))
+    }
     await page.keyboard.press("Escape")
     await panel.waitFor({ state: "hidden" })
   }
@@ -1564,16 +1568,19 @@ try {
   await page.waitForSelector('html[data-theme="meridian"][data-scheme="dark"]')
   for (const [size, value] of textSizes.entries()) {
     await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)
-    const label = await heading.evaluate((node) => {
+    const { label, row, name } = await heading.evaluate((node) => {
       const box = node.getBoundingClientRect()
       const style = getComputedStyle(node)
-      return { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) }
+      const current = node.closest(".network-rooms").querySelector('.room[aria-current="page"]')
+      return {
+        label: { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) },
+        row: current.getBoundingClientRect().toJSON(),
+        name: current.querySelector(".room-name").getBoundingClientRect().toJSON(),
+      }
     })
-    const row = await query.boundingBox()
-    const name = await query.locator(".room-name").boundingBox()
     assert.equal(label.text, "Private")
     assert.ok(Math.abs(label.x - name.x) < 0.1)
-    assert.ok(Math.abs(label.bottom - row.y) < 0.1)
+    assert.ok(Math.abs(label.bottom - row.y) < 0.1, JSON.stringify({ label, row, value }))
     const [room] = await measureControls(query)
     privateRooms.push({ size, label, indent: name.x - row.x, ink: room.ink, style: await measureControls(heading) })
   }
@@ -1653,12 +1660,24 @@ try {
   assert.equal(link.origin, origin)
   assert.equal(link.searchParams.get("message"), key.slice(1))
   assert.ok(Number(link.searchParams.get("buffer")) > 0)
+  await page.keyboard.press("Control+k")
+  await palette.locator("input").fill("bookmarks")
+  await palette.getByText("Show bookmarks", { exact: true }).click()
+  const bookmarks = byNick.getByRole("listbox", { name: "Results" })
+  await bookmarks.waitFor()
+  assert.equal(await byNick.getByRole("searchbox").inputValue(), "is:bookmark")
+  assert.equal(await bookmarks.getByRole("option").count(), 1)
+  await page.keyboard.press("Escape")
+  await byNick.waitFor({ state: "hidden" })
   await more("Remove bookmark")
   await line.and(page.locator("[data-bookmarked]")).waitFor({ state: "detached" })
   const marked = page.waitForResponse(response => response.url().endsWith("/read") && response.request().postDataJSON().from === Number(key.slice(1)))
   await more("Mark as unread")
   const state = await (await marked).json()
   assert.ok(state.unread > 0 && state.readUpTo < Number(key.slice(1)))
+  await page.click(".room:has-text('#lounge')")
+  await page.keyboard.press("Alt+Shift+ArrowDown")
+  await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent !== "#lounge")
   await page.click(".room:has-text('#lounge')")
   console.log(JSON.stringify({ compose, pending, suggestions, messageActions, privateRooms, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {

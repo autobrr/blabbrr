@@ -55,6 +55,7 @@ import {
   channelSettings,
   networkControls,
   sidebarFor,
+  unreadTarget,
   roomBadge,
   conversationForm,
   nickActions,
@@ -388,6 +389,9 @@ export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
   const state = session.getState()
+  if (previous?.auth === "open" && (state.auth !== "open" || previous.username !== state.username)) {
+    composer = createComposer(session)
+  }
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
@@ -487,6 +491,7 @@ type QueryInput =
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "wheel"; origin: Pane; dx: number; at: number }
+  | { kind: "unreadTarget"; backwards: boolean }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
@@ -618,6 +623,10 @@ function answer(request: QueryInput) {
     return chat ? previewOptions(preferences, chat, request.site) : null
   }
   const room = buffers.find((b) => b.id === active)
+  if (request.kind === "unreadTarget") {
+    const target = unreadTarget(networks, buffers, active, preferences.gatherMuted, request.backwards)
+    return target && [target.room, target.after]
+  }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
     return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)

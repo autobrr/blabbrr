@@ -4133,6 +4133,17 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
     rt.set_viewport((1040., 760.), 1.);
     rt.frame(0.016);
+    rt.key(Key::Command('/').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Shortcuts);
+    compare_dialog(rt, dialogs, "shortcuts");
+    assert!(
+        layout::SHORTCUT_ROWS
+            .iter()
+            .any(|(title, _, _)| *title == "Next unread conversation")
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     click(rt, &format!("join-{network}"));
     compare_dialog(rt, dialogs, "conversation");
     click(rt, "conversation-key");
@@ -4284,6 +4295,16 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     click(rt, &more);
     click(rt, "bookmark");
     wait_for(rt, saved);
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    rt.key(Key::Text("bookmarks".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Search);
+    assert_eq!(rt.state.form.get("filter"), "is:bookmark");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     click(rt, &more);
     click(rt, "message-link");
     let write = rt.take_copy_request().unwrap();
@@ -4304,6 +4325,22 @@ fn inspect_client(rt: &mut Runtime<Window>) {
             .channel()
             .is_some_and(|c| c.unread > 0 && c.read_up_to < id)
     });
+    click(rt, &format!("room-{query}"));
+    wait_for(rt, |s| s.chat.active == Some(query));
+    let (to, _) = rt
+        .state
+        .chat
+        .unread_target(false)
+        .expect("a room is unread");
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    wait_for(rt, |s| s.chat.active == Some(to));
     click(rt, &format!("room-{query}"));
     wait_for(rt, |s| s.chat.active == Some(query));
     room_menu(rt, announce);

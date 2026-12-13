@@ -86,6 +86,16 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   return { following: following.map(section), quiet: quiet.map(section) }
 }
 
+export function unreadTarget(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean, backwards: boolean) {
+  const { following, quiet } = sidebarFor(networks, buffers, active, gather)
+  const rooms = [...following, ...quiet].flatMap(({ server, channels, queries }) =>
+    server ? [server, ...channels, ...queries] : [...channels, ...queries])
+  if (backwards) rooms.reverse()
+  const at = rooms.findIndex((entry) => entry.id === active)
+  const next = [...rooms.slice(at + 1), ...rooms.slice(0, Math.max(at, 0))].find(waiting)
+  return next ? { room: next.id, after: next.readUpTo } : null
+}
+
 export type NetworkSection = ReturnType<typeof sidebarFor>["following"][number]
 
 export function initialOf(name: string): string {

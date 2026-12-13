@@ -3,11 +3,29 @@ import type { SettingsSection } from "./settings"
 
 export type Score = (value: string, query: string) => number
 
-export const panelKeys = { jump: "K", search: "F", settings: "," } as const
+export const panelKeys = { jump: "K", search: "F", settings: ",", shortcuts: "/" } as const
+export const shortcutsTitle = "Keyboard shortcuts"
+export const shortcuts = [
+  ["Jump to a conversation or action", panelKeys.jump, true],
+  ["Search history", panelKeys.search, true],
+  ["Settings", panelKeys.settings, true],
+  [shortcutsTitle, panelKeys.shortcuts, true],
+  ["Next unread conversation", "Alt Shift ↓", false],
+  ["Previous unread conversation", "Alt Shift ↑", false],
+  ["Send a message", "Enter", false],
+  ["Start a new line", "Shift Enter", false],
+  ["Recall sent text", "↑ or ↓", false],
+  ["Choose a message to reply to", "Alt ↑ or ↓", false],
+  ["Show commands", "/", false],
+  ["Show nicknames", "@", false],
+  ["Complete a command or nickname", "Tab", false],
+  ["Open a focused item’s menu", "Shift F10", false],
+  ["Dismiss suggestions, a reply or a dialog", "Esc", false],
+] as const
 export const jumpTitle = "Jump to a channel or an action"
 export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
-export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
+export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "Shortcuts", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
 export type Docking = { channels: boolean; people: boolean | null }
 type Command = Exclude<Destination, "Room" | "Settings">
@@ -34,6 +52,9 @@ function entries(channel: boolean, docking: Docking | null) {
   return [
     entry("Search", "search", "Search history", "search history", panelKeys.search),
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
+    entry("Unread", "unread", "Next unread conversation", "next unread conversation activity"),
+    entry("Bookmarks", "bookmarks", "Show bookmarks", "bookmarks saved messages"),
+    entry("Shortcuts", "shortcuts", shortcutsTitle, "keyboard shortcuts keys help", panelKeys.shortcuts),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
     entry("Add", "add", "Add a network", "add a network tracker"),
     entry("Themes", "appearance", "Change the theme", "appearance theme colours light dark"),

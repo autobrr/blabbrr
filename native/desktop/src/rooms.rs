@@ -267,6 +267,7 @@ impl Window {
     pub fn room_view(&self, sides: layout::SidePanels) -> El {
         let f = &self.form;
         match self.screen {
+            Screen::Shortcuts => self.shortcuts(),
             Screen::Modes(room) => self.modes(room),
             Screen::Message(id) => self.message_actions(id),
             Screen::Preview(room) => {

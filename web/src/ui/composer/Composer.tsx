@@ -175,10 +175,10 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
     } else if (event.key === "Escape" && replyTo !== null) {
       event.preventDefault()
       change({ replyTo: null })
-    } else if (event.altKey && event.key === "ArrowUp") {
+    } else if (event.altKey && !event.shiftKey && event.key === "ArrowUp") {
       event.preventDefault()
       stepReply(-1)
-    } else if (event.altKey && event.key === "ArrowDown") {
+    } else if (event.altKey && !event.shiftKey && event.key === "ArrowDown") {
       event.preventDefault()
       stepReply(1)
     }

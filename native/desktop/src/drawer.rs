@@ -9,6 +9,7 @@ pub enum Screen {
     None,
     Channels,
     Jump,
+    Shortcuts,
     Search,
     Settings,
     Themes,
@@ -37,6 +38,7 @@ impl Screen {
         match self {
             Self::Channels => layout::GROUP_SIDEBAR,
             Self::Jump => layout::JUMP_TITLE,
+            Self::Shortcuts => layout::SHORTCUTS_TITLE,
             Self::Search => "Search history",
             Self::Settings => "Settings",
             Self::Themes => layout::THEME_TITLE,
@@ -541,6 +543,7 @@ impl Window {
             Screen::Search => Some(layout::SEARCH),
             Screen::Settings => Some(layout::SETTINGS),
             Screen::Jump => Some(layout::PALETTE),
+            Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),

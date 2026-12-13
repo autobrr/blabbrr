@@ -333,6 +333,9 @@ impl Palette {
 }
 
 impl Chat {
+    pub fn unread_target(&self, backwards: bool) -> Option<(u64, u64)> {
+        self.query(json!({"kind":"unreadTarget","backwards":backwards}))
+    }
     pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
         let docking =
             docking.map(|(channels, people)| json!({"channels":channels,"people":people}));
