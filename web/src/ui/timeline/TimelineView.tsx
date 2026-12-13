@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
-import { rowBlocks, type Pending, type Target, type Timeline } from "@/core/timeline"
+import { limits, rowBlocks, type Pending, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
@@ -64,7 +64,9 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const [seenDivider, setSeenDivider] = useState<MessageId | null>(null)
   const [now] = useState(() => Date.now())
   const statusMode = useSessionState((state) => state.preferences.statusMessages)
-  const shape = useMemo(() => ({ timeline, statusMode }), [timeline, statusMode])
+  const readyLoad = useDeferredValue(timeline.load)
+  const openingLatest = noHover && timeline.load !== readyLoad && timeline.target?.row === "latest" && timeline.following
+  const shape = useMemo(() => ({ timeline, statusMode, openingLatest }), [timeline, statusMode, openingLatest])
 
   const capture = useCallback(() => {
     const box = scroller.current
@@ -118,7 +120,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   const report = useCallback(() => {
     const box = scroller.current
-    if (box === null) {
+    if (box === null || openingLatest) {
       return
     }
     const fromBottom = -box.scrollTop
@@ -127,7 +129,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     session.follow(bufferId, fromBottom < followSlackPx)
     session.near(bufferId, "older", fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
     session.near(bufferId, "newer", fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
-  }, [session, bufferId])
+  }, [session, bufferId, openingLatest])
 
   const onScroll = useCallback(() => {
     const box = scroller.current
@@ -230,6 +232,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
   const blocks = rowBlocks(timeline, statusMode)
+  const shown = openingLatest ? blocks.slice(-Math.ceil(limits.page / limits.chunk)) : blocks
   const { before, after, settling } = historyPanel(timeline, name)
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
@@ -240,7 +243,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
-            {blocks.map(({ chunk, before, divider }) => (
+            {shown.map(({ chunk, before, divider }) => (
               <ChunkView
                 key={chunk.key}
                 chunk={chunk}

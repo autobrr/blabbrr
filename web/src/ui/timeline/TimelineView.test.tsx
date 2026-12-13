@@ -1,9 +1,9 @@
-import { act, StrictMode } from "react"
+import { act, Profiler, StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 
 import { layout } from "@/core/presentation"
-import { createTimeline, type Timeline } from "@/core/timeline"
+import { createTimeline, limits, reduce, type Timeline } from "@/core/timeline"
 import type { Buffer, Message } from "@/protocol"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
@@ -40,6 +40,43 @@ it("expires a jump into a cached conversation when React replays mount effects",
   } finally {
     act(() => root.unmount())
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("opens the latest page on touch before mounting the rest of the cached messages", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const message = (id: number): Message => ({ id, ts: id * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false })
+  const tail = Array.from({ length: limits.tail }, (_, i) => message(i + 2))
+  const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
+  const reading: Timeline = {
+    ...createTimeline(null, null), status: "ready", following: false, edge: { kind: "detached", floor: 1, tail, behind: true },
+    chunks: [{ key: "first", messages: [message(1)] }],
+  }
+  const rendered: string[][] = []
+  const sample = () => {
+    rendered.push(Array.from(host.querySelectorAll("article.row"), row => row.getAttribute("data-row") ?? ""))
+  }
+  const show = (timeline: Timeline) => act(() => root.render(
+    <Profiler id="history" onRender={sample}>
+      <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+    </Profiler>,
+  ))
+  try {
+    show(reading)
+    rendered.length = 0
+    show(reduce(reading, { type: "latest" }))
+    const keys = tail.map(message => "m" + String(message.id))
+    expect(rendered[0]).toEqual(keys.slice(-limits.page))
+    expect(rendered.at(-1)).toEqual(keys)
+  } finally {
+    act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })
