@@ -124,11 +124,15 @@ async function returnToChat(side, lateScroll = false) {
 }
 
 async function keyboard() {
+  await page.locator(".members-list").waitFor({ state: "attached", timeout: 4_000 })
   const field = page.locator(".composer textarea")
   await field.tap()
   await field.fill("unsent draft")
-  const frames = await page.evaluate(async () => {
+  const { frames, inherited } = await page.evaluate(async () => {
     const frames = []
+    const inherited = new Set()
+    const lists = [".timeline", ".sidebar-scroll", ".members-list"]
+    const variables = ["--visible-height", "--visible-top", "--keyboard-height", "--bottom-inset"]
     for (const [height, top] of [[770, 160], [548, 408], [548, 0], [548, 408], [780, 110], [956, 0]]) {
       Object.defineProperties(visualViewport, {
         height: { configurable: true, value: height },
@@ -140,13 +144,20 @@ async function keyboard() {
       const header = document.querySelector(".stage-head").getBoundingClientRect()
       const composer = document.querySelector(".composer").getBoundingClientRect()
       frames.push([Math.round(header.top - top), Math.round(composer.bottom - top - height), Math.round(composer.left)])
+      for (const selector of lists) {
+        const style = getComputedStyle(document.querySelector(selector))
+        for (const name of variables) {
+          if (style.getPropertyValue(name).trim()) inherited.add(`${selector} ${name}`)
+        }
+      }
     }
     delete visualViewport.height
     delete visualViewport.offsetTop
     visualViewport.dispatchEvent(new Event("resize"))
-    return frames
+    return { frames, inherited: [...inherited] }
   })
   console.log("keyboard offsets", JSON.stringify(frames))
+  assert.deepEqual(inherited, [], "keyboard movement must leave the styles of messages, rooms and members alone")
   assert(frames.flat().every((offset) => Math.abs(offset) <= 1), "the header and composer stay against the edges of the visible viewport")
   assert.equal(await field.inputValue(), "unsent draft")
   assert(await field.evaluate((field) => document.activeElement === field))

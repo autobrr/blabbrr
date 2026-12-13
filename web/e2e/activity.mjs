@@ -1338,7 +1338,7 @@ async function choiceKeys(url) {
       }))
     }
     await page.setViewportSize({ width: 390, height: 280 })
-    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--visible-height").trim() === "280px", null, { timeout: 3000 })
+    await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue("--visible-height").trim() === "280px", null, { timeout: 3000 })
     const bounds = await prompt.boundingBox()
     assert.deepEqual(bounds, { x: 16, y: 16, width: 358, height: 248 })
     assert.ok(await reason.evaluate((field) => {

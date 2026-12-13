@@ -5,7 +5,8 @@ type Host = {
   readonly innerHeight: number
   readonly document: {
     readonly activeElement: Element | null
-    readonly documentElement: { readonly clientHeight: number; readonly style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty"> }
+    readonly documentElement: { readonly clientHeight: number }
+    readonly body: { readonly style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty"> }
   }
 }
 
@@ -30,12 +31,13 @@ export function followVisibleHeight(host: Host): () => void {
     return () => {}
   }
   const page = host.document.documentElement
-  const style = page.style
+  const style = host.document.body.style
   let shown = 0
   const update = () => {
     const height = Math.round(viewport.height * viewport.scale)
+    const covered = Math.max(0, Math.round(page.clientHeight || host.innerHeight) - height)
     style.setProperty(visibleHeightProperty, `${height}px`)
-    style.setProperty(keyboardHeightProperty, `${Math.max(0, Math.round(page.clientHeight || host.innerHeight) - height)}px`)
+    style.setProperty(keyboardHeightProperty, `${covered}px`)
     const top = viewport.scale <= 1 ? Math.max(0, viewport.offsetTop) : 0
     style.setProperty(visibleTopProperty, `${top}px`)
     const field = host.document.activeElement

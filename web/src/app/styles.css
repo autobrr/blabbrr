@@ -124,7 +124,6 @@
     --font-sans: "Recursive Variable", ui-sans-serif, system-ui, sans-serif;
     --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     --radius: 0.55rem;
-    --bottom-inset: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
     --shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
     --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
     --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
@@ -168,6 +167,19 @@
   body {
     height: 100%;
     overflow: clip;
+  }
+
+  body {
+    --bottom-inset: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
+  }
+
+  .timeline,
+  .sidebar-scroll,
+  .members-list {
+    --visible-height: initial;
+    --visible-top: initial;
+    --keyboard-height: initial;
+    --bottom-inset: initial;
   }
 
   #root {
