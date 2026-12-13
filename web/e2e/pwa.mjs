@@ -14,7 +14,27 @@ const origin = new URL(baseUrl).origin
 const phone = makePhone("https://127.0.0.1:0/e2e-device")
 const { browser, context, page, problems } = await openPage(undefined, { serviceWorkers: "allow", permissions: ["notifications"] }, { prepare: phone.install })
 
-async function lateNetworkSave(tapHere) {
+async function delayedReply(pattern, response, submit, whileWaiting) {
+  const reply = Promise.withResolvers()
+  await page.route(pattern, async route => {
+    await reply.promise
+    await route.fulfill(response)
+  }, { times: 1 })
+  try {
+    await Promise.all([page.waitForRequest(pattern), submit()])
+    await whileWaiting()
+  } finally {
+    reply.resolve()
+  }
+}
+
+async function lateFailure(message) {
+  const toast = page.locator("[data-sonner-toast]", { hasText: message })
+  const shown = await toast.waitFor({ timeout: 3000 }).then(() => true, () => false)
+  check(shown, "the dismissed form reports its failure", message)
+}
+
+async function lateNetworkSave(tapHere, rejected) {
   const panel = page.locator("[data-panel=edit-network][data-state=open]")
   const field = panel.getByLabel("Nick", { exact: true })
   const edit = async () => {
@@ -25,22 +45,18 @@ async function lateNetworkSave(tapHere) {
   }
   await edit()
   const saved = { id: 1, name: "Updated network", phase: "ready", nick: await field.inputValue(), revision: 1000 }
-  const reply = Promise.withResolvers()
-  await page.route("**/api/networks/1", async route => {
-    await reply.promise
-    await route.fulfill({ json: saved })
-  }, { times: 1 })
-  try {
-    await Promise.all([page.waitForRequest("**/api/networks/1"), panel.getByRole("button", { name: "Save", exact: true }).click()])
+  const failure = "The network was not saved"
+  const response = rejected ? { status: 503, json: { error: failure } } : { json: saved }
+  const save = panel.getByRole("button", { name: "Save", exact: true })
+  await delayedReply("**/api/networks/1", response, () => save.click(), async () => {
     await tapHere("edit-network")
     await edit()
     await field.fill("unsaved")
-  } finally {
-    reply.resolve()
-  }
-  await page.locator(".network-name", { hasText: saved.name }).waitFor()
+  })
+  if (rejected) await lateFailure(failure)
+  else await page.locator(".network-name", { hasText: saved.name }).waitFor()
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  check(await field.isVisible() && await field.inputValue() === "unsaved", "a late save leaves the reopened network editor and its draft intact")
+  check(await field.isVisible() && await field.inputValue() === "unsaved", `a late ${rejected ? "failure" : "save"} leaves the reopened network editor and its draft intact`)
   if (await field.isVisible()) await panel.getByRole("button", { name: "Close" }).click()
 }
 
@@ -395,28 +411,31 @@ try {
       await tapHere("moderate")
       page.off("request", record)
       check(actions.length === 0, "a notification dismisses the confirmation without kicking anyone")
-      const delayed = Promise.withResolvers()
-      const earlier = "Earlier request finished"
-      const reason = page.locator("[data-panel=moderate] input")
-      await page.route("**/moderate", async route => {
-        await delayed.promise
-        await route.fulfill({ json: { confirmed: true, note: earlier } })
-      }, { times: 1 })
-      try {
+      for (const rejected of [false, true]) {
+        const earlier = rejected ? "The kick was refused" : "Earlier request finished"
+        const reason = page.locator("[data-panel=moderate] input")
+        const response = rejected ? { status: 503, json: { error: earlier } } : { json: { confirmed: true, note: earlier } }
         await askToKick()
         await reason.fill("First reason")
-        await Promise.all([page.waitForRequest("**/moderate"), reason.press("Enter")])
-        await tapHere("moderate")
-        await askToKick()
-        await reason.fill("Second reason")
-      } finally {
-        delayed.resolve()
+        await delayedReply("**/moderate", response, () => reason.press("Enter"), async () => {
+          await tapHere("moderate")
+          await askToKick()
+          await reason.fill("Second reason")
+        })
+        if (rejected) await lateFailure(earlier)
+        else await page.getByText(earlier, { exact: true }).waitFor()
+        check(await reason.isVisible() && await reason.inputValue() === "Second reason", `a late ${rejected ? "refusal" : "reply"} leaves the new confirmation and its reason open`)
+        if (await reason.isVisible()) await page.locator("[data-panel=moderate]").getByRole("button", { name: "Cancel" }).click()
       }
-      await page.getByText(earlier, { exact: true }).waitFor()
-      check(await reason.isVisible() && await reason.inputValue() === "Second reason", "a late reply leaves the new confirmation and its reason open")
-      if (await reason.isVisible()) await page.locator("[data-panel=moderate]").getByRole("button", { name: "Cancel" }).click()
       const nick = await demoNick(page)
-      await lateNetworkSave(tapHere)
+      for (const rejected of [true, false]) await lateNetworkSave(tapHere, rejected)
+      const error = "The network could not be removed"
+      await page.locator(".network-head").hover()
+      await page.locator(".network-menu").click()
+      await page.getByRole("menuitem", { name: "Remove network" }).click()
+      const remove = page.locator("[data-panel=remove-network]").getByRole("button", { name: "Remove", exact: true })
+      await delayedReply("**/api/networks/1", { status: 503, json: { error } }, () => remove.click(), () => tapHere("remove-network"))
+      await lateFailure(error)
       const dm = await beforeSnapshot(() => page.evaluate(() => window.dispatchEvent(new Event("online"))), async () => {
         guest.send(`PRIVMSG ${nick} :${visitor} first message`)
         const { buffer, id: message } = await page.evaluate(async visitor => {

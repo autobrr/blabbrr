@@ -67,7 +67,7 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
     if (saving || panel.invalid) return
     setState({ kind: "saving" })
     try {
-      await session.editNetwork(settings.id, networkEditor.change(draft))
+      await session.submitForm(session.editNetwork(settings.id, networkEditor.change(draft)))
       onDone()
     } catch (error) {
       setState({ kind: "failed", reason: error instanceof Error ? error.message : "The settings could not be saved." })

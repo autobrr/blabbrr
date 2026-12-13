@@ -157,6 +157,23 @@ function shown(built: Rig, target = 1): number[] {
 }
 
 describe("notification taps", () => {
+  it.each(["open", "missing", "dismissed", "signed out"] as const)("reports a late failure only for a form a tap dismissed (%s)", async status => {
+    const { session } = await started([message(1)])
+    const reply = Promise.withResolvers<never>()
+    const submitted = session.submitForm(reply.promise)
+    if (status !== "open") {
+      session.queueNotification(status === "missing" ? 9 : 1, 1)
+      expect(session.followNotification()).toBe(status !== "missing")
+    }
+    if (status === "signed out") {
+      await session.signOut()
+      await session.signIn({ username: "reed", password: "example", rememberMe: false })
+    }
+    reply.reject(new Error("Network changed"))
+    await expect(submitted).rejects.toThrow("Network changed")
+    expect(session.getState().notice).toBe(status === "dismissed" ? "Network changed" : null)
+  })
+
   it("keeps the active room unread when focus returns before the notification handler", async () => {
     const built = await started([])
     const { session } = built

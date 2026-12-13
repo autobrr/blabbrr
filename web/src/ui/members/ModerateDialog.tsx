@@ -77,7 +77,7 @@ function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
     if (working || request === null) return
     setStep({ kind: "working" })
     try {
-      const result = await session.moderate(buffer, request)
+      const result = await session.submitForm(session.moderate(buffer, request))
       onDone()
       if (result.note !== undefined) {
         toast(result.note)

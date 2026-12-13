@@ -228,8 +228,11 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
-      addNetwork: (draft) => session.addNetwork(networkSetup.request(draft)),
-      editNetwork: (id, draft) => session.editNetwork(id, networkEditor.change(draft)),
+      moderate: (room, action) => session.submitForm(session.moderate(room, action)),
+      removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
+      setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
+      addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
+      editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
       search: async (text, scope, before) => {
         const result = await api.search(text, scope, before)
         const { terms, words } = result.query
@@ -254,7 +257,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
-      importSoju: async (login, names) => ({ note: importedNetworks(await session.importSoju(login, names)) }),
+      importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),

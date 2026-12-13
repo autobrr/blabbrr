@@ -72,6 +72,21 @@ fn connected_with(initial: Value) -> Chat {
 }
 
 #[test]
+fn a_form_dismissed_by_a_notification_still_reports_a_rejection() {
+    let mut chat = connected();
+    chat.request(1, Call::Remove(1));
+    let request = chat.http("/networks/1");
+    let change = chat
+        .apply(json!({"op":"notification","room":3,"id":5}))
+        .unwrap();
+    assert!(change.opened_notification);
+    chat.input(
+        json!({"op":"response","id":request,"status":409,"payload":{"error":"Network changed"}}),
+    );
+    assert_eq!(chat.session_notice.as_deref(), Some("Network changed"));
+}
+
+#[test]
 fn a_notification_for_a_new_conversation_waits_for_the_room() {
     let mut chat = connected();
     let tap = chat

@@ -96,7 +96,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   const submit = () => {
     if (saving) return
     setState({ kind: "saving" })
-    session.addNetwork(networkSetup.request(draft))
+    session.submitForm(session.addNetwork(networkSetup.request(draft)))
       .then(onDone, (error: unknown) => setState({ kind: "failed", reason: error instanceof Error ? error.message : "The network could not be added." }))
   }
 

@@ -80,7 +80,7 @@ function SojuPicker({ login, networks, onBack, onDone }: PickerProps) {
     }
     setWork({ kind: "working" })
     try {
-      const count = await session.importSoju(login, names)
+      const count = await session.submitForm(session.importSoju(login, names))
       toast(importedNetworks(count))
       onDone()
     } catch (error) {

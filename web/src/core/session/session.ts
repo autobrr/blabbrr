@@ -123,6 +123,7 @@ export type Session = {
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
   readonly queueNotification: (buffer: BufferId, message: MessageId) => void
   readonly followNotification: () => boolean
+  readonly submitForm: <T>(request: Promise<T>) => Promise<T>
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
   readonly send: (buffer: BufferId, draft: Draft) => void
@@ -205,6 +206,7 @@ export function createSession(options: SessionOptions): Session {
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
   let notification: { buffer: BufferId; message: MessageId } | null = null
+  let openedNotifications = 0
   let attending = true
   let recency: BufferId[] = []
   const preloads = new Map<Timeline["load"], number>()
@@ -893,8 +895,21 @@ export function createSession(options: SessionOptions): Session {
         return false
       }
       notification = null
+      openedNotifications++
       jump(buffer, message)
       return true
+    },
+    async submitForm(request) {
+      const owner = accountRevision
+      const opened = openedNotifications
+      try {
+        return await request
+      } catch (error) {
+        if (opened !== openedNotifications && owner === accountRevision && state.auth === "open") {
+          patch({ notice: error instanceof Error ? error.message : "That did not work. Try again." })
+        }
+        throw error
+      }
     },
     latest(buffer) {
       dispatch(buffer, { type: "latest" })
