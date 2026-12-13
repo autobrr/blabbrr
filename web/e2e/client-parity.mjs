@@ -16,6 +16,16 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function checkSelection(row) {
+  await page.mouse.move(700, 500)
+  const [idle] = await measureControls(row)
+  assert.equal(await row.getAttribute("aria-current"), "page")
+  await row.hover()
+  const [hover] = await measureControls(row)
+  assert.deepEqual(hover.fill, idle.fill, "Hover must keep the selected background")
+  assert.deepEqual(hover.ink, idle.ink, "Hover must keep the selected text color")
+}
+
 async function sweepMessageActions() {
   const rows = page.locator(".timeline article.row:has(> .row-actions)")
   const points = await rows.evaluateAll((rows) => {
@@ -1328,6 +1338,7 @@ try {
   await channel.waitFor({ state: "hidden" })
   await page.locator(".sidebar .network-head").first().click()
   await page.locator(".stage-title .topic-line", { hasText: "Message of the day" }).waitFor()
+  await checkSelection(page.locator(".sidebar .network-head").first())
   const server = await readTopic()
   assert.equal(server.edit, null)
   assert(server.text.includes("\n\n"))
@@ -1533,6 +1544,7 @@ try {
           results.push({
             id, mode, variation,
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
+            activeText: lab('.room[aria-current="page"] .room-name'),
             choiceRadius: radius("[cmdk-item][aria-selected=true]"),
             roomRadius: radius('.room[aria-current="page"]'), toolRadius: radius(".sidebar-foot .add-network"),
             sidebar: lab(".sidebar", "backgroundColor"), active: lab('.room[aria-current="page"]', "backgroundColor"),
@@ -1551,10 +1563,34 @@ try {
   await composer.fill("/query CopperComet Hello from Chromium")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "CopperComet")
+  const privateRooms = []
+  const query = page.locator('.sidebar .room[aria-current="page"]', { hasText: "CopperComet" })
+  const heading = page.locator(".network-rooms").filter({ has: page.locator('.room[aria-current="page"]') }).locator(".list-label")
+  await page.evaluate(() => {
+    const newValue = JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })
+    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+  })
+  await page.waitForSelector('html[data-theme="meridian"][data-scheme="dark"]')
+  for (const [size, value] of textSizes.entries()) {
+    await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)
+    const label = await heading.evaluate((node) => {
+      const box = node.getBoundingClientRect()
+      const style = getComputedStyle(node)
+      return { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) }
+    })
+    const row = await query.boundingBox()
+    const name = await query.locator(".room-name").boundingBox()
+    assert.equal(label.text, "Private")
+    assert.ok(Math.abs(label.x - name.x) < 0.1)
+    assert.ok(Math.abs(label.bottom - row.y) < 0.1)
+    const [room] = await measureControls(query)
+    privateRooms.push({ size, label, indent: name.x - row.x, ink: room.ink, style: await measureControls(heading) })
+  }
+  await checkSelection(query)
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ compose, pending, suggestions, messageActions, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
+  console.log(JSON.stringify({ compose, pending, suggestions, messageActions, privateRooms, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }

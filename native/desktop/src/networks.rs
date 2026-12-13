@@ -14,6 +14,18 @@ use rune_kit_core::{
 const FOLLOWING: &str = "following-networks";
 const QUIET: &str = "quiet-networks";
 
+const NAME_START: f32 = layout::FOLDWIDTH + layout::ROOMGAP;
+
+fn sidebar_note(value: &str, rem: f32) -> El {
+    let size = layout::SIDENOTE * rem;
+    col().w_full().pl(NAME_START * rem).pr(0.5 * rem).child(
+        text(value.to_owned())
+            .font(TextStyle::new(size, 400.).lh(size * layout::LINEHEIGHT))
+            .color(sidebar_colors().quiet)
+            .wrap(),
+    )
+}
+
 impl Window {
     fn fold_network(&mut self, id: u64) {
         if !self.folded.remove(&id) {
@@ -253,7 +265,6 @@ impl Window {
             .focusable(true)
             .cursor(Cursor::Pointer)
             .radius(7.)
-            .hover(hover())
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 if folding {
                     s.fold_network(id)
@@ -261,12 +272,15 @@ impl Window {
                     s.open(room, tx)
                 }
             });
+        if folding || !selected {
+            name = name.hover(hover());
+        }
         if folding {
             name = name.expanded(!folded).child(arrow);
         } else {
             header = header.child(
                 row()
-                    .size(1.5 * rem, layout::SIDEROW * rem)
+                    .size(layout::FOLDWIDTH * rem, layout::SIDEROW * rem)
                     .center()
                     .key(format!("fold-{id}"))
                     .role("button")
@@ -310,7 +324,9 @@ impl Window {
                     &n.name,
                     0.875 * rem,
                     700.,
-                    if n.muted {
+                    if selected && !folding {
+                        sidebar_colors().active_fg
+                    } else if n.muted {
                         sidebar_colors().quiet
                     } else {
                         sidebar_colors().fg
@@ -369,7 +385,7 @@ impl Window {
         });
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
-            rooms.push(hint(detail));
+            rooms.push(sidebar_note(detail, rem).pb(0.25 * rem));
         }
         let mut private = false;
         for entry in &section.rooms {
@@ -379,7 +395,12 @@ impl Window {
             let c = &self.chat.channels[entry.index];
             if c.kind == "query" && !private {
                 private = true;
-                rooms.push(hint("Private").pt(6.))
+                rooms.push(
+                    sidebar_note(layout::GROUP_PRIVATE, rem)
+                        .key(format!("private-{id}"))
+                        .pt(0.25 * rem)
+                        .pb(0.125 * rem),
+                );
             }
             rooms.push(self.room_button(c))
         }
@@ -413,7 +434,7 @@ impl Window {
             .focusable(true)
             .cursor(Cursor::Pointer)
             .h(layout::SIDEROW * rem)
-            .pl(1.875 * rem)
+            .pl(NAME_START * rem)
             .pr(0.5 * rem)
             .radius(radius_lg(rem))
             .fill(if selected {
@@ -421,27 +442,30 @@ impl Window {
             } else {
                 sidebar_colors().bg
             })
-            .hover(hover())
             .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx))
             .child(
                 label(
                     name,
                     rem,
                     if c.waiting { 700. } else { 400. },
-                    if c.muted {
+                    if selected {
+                        sidebar_colors().active_fg
+                    } else if c.muted {
                         sidebar_colors().quiet
                     } else if c.waiting {
                         sidebar_colors().fg
-                    } else if selected {
-                        sidebar_colors().active_fg
                     } else {
                         sidebar_colors().dim
                     },
                 )
+                .key(format!("room-{id}-name"))
                 .min_w(0.)
                 .grow(1.)
                 .truncate(),
             );
+        if !selected {
+            button = button.hover(hover());
+        }
         if c.muted {
             button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
         } else if let Some(badge) = &c.badge {

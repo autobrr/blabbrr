@@ -249,6 +249,7 @@ pub fn use_theme(
         Color::from_oklab(lab)
     };
     let side = color("sidebar");
+    let active = color("sidebar-accent");
     let ink = color("sidebar-foreground");
     THEME.set(Palette {
         light: mode == "light",
@@ -273,8 +274,12 @@ pub fn use_theme(
         side: SidebarColors {
             bg: side,
             fg: ink,
-            active: color("sidebar-accent"),
-            active_fg: color("sidebar-accent-foreground"),
+            active,
+            active_fg: if active.luminance() < layout::CONTRASTTHRESHOLD {
+                Color::WHITE
+            } else {
+                Color::BLACK
+            },
             border: color("sidebar-border"),
             brand: mix(color("sidebar-primary"), ink, 0.5),
             quiet: mix(side, ink, 0.74),

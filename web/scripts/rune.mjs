@@ -113,7 +113,10 @@ function wash(name) {
   if (!match) throw new Error("Keep --" + name + " as a color mix with transparent or update the Rune fill")
   return Number(match[1]) / 100
 }
+const contrastThreshold = Number(variables.get("--contrast-threshold"))
+if (!(contrastThreshold > 0 && contrastThreshold < 1)) throw new Error("Set --contrast-threshold between zero and one")
 const controls = {
+  contrastThreshold,
   spacing: token("spacing"), textXs: token("text-xs"), textSm: token("text-sm"), medium: token("font-weight-medium", ""),
   radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"),
   hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),

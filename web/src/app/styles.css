@@ -73,6 +73,7 @@
 
 @layer base {
   :root {
+    --contrast-threshold: 0.17913;
     --msg-edge-gap: 0.75rem;
     --msg-edge-pad: 18px;
     --msg-edge-size: 0.8125rem;
@@ -413,8 +414,8 @@
   }
 
   .sidebar {
-    --fold-size: 1.5rem;
-    --name-start: calc(var(--fold-size) + 0.375rem);
+    --fold-size: var(--fold-width);
+    --name-start: calc(var(--fold-size) + var(--room-gap));
     --background: var(--sidebar);
     --foreground: var(--sidebar-foreground);
     --primary: var(--sidebar-primary);
@@ -781,7 +782,7 @@
   }
 
   @media (hover: hover) {
-    .network-head:hover:not(:disabled) {
+    .network-head:hover:not(:disabled, [aria-current="page"]) {
       background: var(--hover);
     }
   }
@@ -846,10 +847,11 @@
     color: var(--accent-ink);
   }
 
-  .network-detail {
+  .network-detail,
+  .list-label {
     padding: 0 0.5rem 0.25rem var(--name-start);
     overflow-wrap: anywhere;
-    font-size: 0.75rem;
+    font-size: var(--side-note);
     color: var(--quiet-ink);
   }
 
@@ -879,9 +881,7 @@
   }
 
   .list-label {
-    padding: 0.25rem 0.5rem 0.125rem var(--name-start);
-    font-size: 0.75rem;
-    color: var(--quiet-ink);
+    padding-block: 0.25rem 0.125rem;
   }
 
   .room {
@@ -2867,7 +2867,7 @@
     .send,
     .room[aria-current="page"],
     .network-head[aria-current="page"] {
-      --y: max(0, sign(0.17913 - y));
+      --y: max(0, sign(var(--contrast-threshold) - y));
       color: color(from var(--fill) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
     }
   }

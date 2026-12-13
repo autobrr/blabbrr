@@ -673,6 +673,10 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             ("caption", get("caption").text_color.unwrap()),
             ("sidebar", get("sidebar").fill),
             ("active", get(&room).fill),
+            (
+                "activeText",
+                get(&format!("{room}-name")).text_color.unwrap(),
+            ),
             ("border", get("composer-border").fill),
         ] {
             let [l, a, b]: [f32; 3] = serde_json::from_value(web[name].clone()).unwrap();
@@ -1000,6 +1004,25 @@ fn inspect_modes(rt: &mut Runtime<Window>, room: u64) {
     assert_eq!(rt.state.screen, Screen::Modes(room));
 }
 
+fn check_selection_hover(rt: &mut Runtime<Window>, key: &str) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap();
+    assert_eq!(row.fill, sidebar_colors().active);
+    assert_eq!(
+        row.effective_fill,
+        Some(row.fill),
+        "keep {key} selected on hover"
+    );
+}
+
 fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
     let lounge = rt.state.chat.active.unwrap();
     let network = rt.state.chat.network().unwrap().id;
@@ -1009,6 +1032,7 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
             wait_for(rt, |s| {
                 s.chat.sidebar.topic.as_ref().is_some_and(|t| t.motd)
             });
+            check_selection_hover(rt, &format!("network-{network}"));
         }
         let expected = &web[name];
         click(rt, "topic-line");
@@ -3484,6 +3508,60 @@ fn inspect_muted(rt: &mut Runtime<Window>, web: &Value) {
     }
 }
 
+fn compare_private_rooms(rt: &mut Runtime<Window>, web: &Value, query: u64) {
+    let settings = rt.state.settings.clone();
+    rt.state.settings["theme"] = json!("meridian");
+    rt.state.settings["light"] = json!(false);
+    let sizes: Vec<_> = (0..layout::SIZES.len() as u64).collect();
+    for sample in measured_cases(web, &sizes, |v| v["size"].as_u64().unwrap()) {
+        rt.state.settings["size"] = sample["size"].clone();
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let room = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("room-{query}")))
+            .unwrap();
+        let name = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("room-{query}-name")))
+            .unwrap();
+        assert_eq!(name.text, room.label);
+        compare_ink(name.text_color.unwrap(), &sample["ink"], "active DM");
+        let key = format!("private-{}", rt.state.chat.network().unwrap().id);
+        let section = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+            .unwrap();
+        let heading = elements
+            .iter()
+            .find(|e| !e.exiting && e.path.starts_with(&section.path) && e.text.is_some())
+            .unwrap();
+        assert_eq!(heading.text.as_deref(), sample["label"]["text"].as_str());
+        let indent = sample["indent"].as_f64().unwrap() as f32;
+        for item in [heading, name] {
+            let actual = item.rect[0] - room.rect[0];
+            assert!(
+                (actual - indent).abs() < 1.,
+                "{:?} inset: Rune {actual}, Chromium {indent}",
+                item.text
+            );
+        }
+        assert!(
+            (section.rect[1] + section.rect[3] - room.rect[1]).abs() < 1.,
+            "Private should sit directly above its first conversation"
+        );
+        let top = sample["label"]["top"].as_f64().unwrap() as f32;
+        assert!((heading.rect[1] - section.rect[1] - top).abs() < 1.);
+        compare_controls(rt, &[&key], &sample["style"]);
+    }
+    rt.state.settings = settings;
+    rt.state.version += 1;
+    rt.frame(0.016);
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
@@ -3843,6 +3921,8 @@ fn inspect_client(rt: &mut Runtime<Window>) {
             && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
     });
     let query = rt.state.chat.active.unwrap();
+    compare_private_rooms(rt, &web["privateRooms"], query);
+    check_selection_hover(rt, &format!("room-{query}"));
     assert_eq!(room_menu(rt, query), web["conversations"]["query"]);
     rt.key(Key::Escape.into());
     rt.frame(0.016);
