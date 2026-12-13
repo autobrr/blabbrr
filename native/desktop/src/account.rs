@@ -83,8 +83,10 @@ impl Window {
         }
         self.park_draft(self.chat.active);
         let drafts = std::mem::take(&mut self.drafts);
+        let sends = self.chat.interrupted_sends();
         self.sign_out();
         self.drafts = drafts;
+        self.interrupted_sends = sends;
     }
 
     pub fn sign_out(&mut self) {
@@ -116,7 +118,7 @@ impl Window {
             return;
         }
         let server = self.form.get("server").trim().to_owned();
-        let known = self.settings["server"] == server;
+        let known = blabbrr_core::same_server(string(&self.settings["server"]), &server);
         let login = Login {
             server: server.clone(),
             preferred: if known {
@@ -155,6 +157,7 @@ impl Window {
             Auth::Setup | Auth::Locked => {
                 if self.chat.auth == Auth::Setup {
                     self.drafts.clear();
+                    self.interrupted_sends.clear();
                 }
                 self.form.set("remember", "yes");
                 if self.demo && !self.form.get("password").is_empty() {
@@ -165,14 +168,17 @@ impl Window {
             }
             Auth::Open => {
                 let server = self.form.get("server");
-                let username = self.chat.username.as_deref().unwrap_or_default();
+                let username = self.chat.username.clone().unwrap_or_default();
+                let sends = std::mem::take(&mut self.interrupted_sends);
                 if username.is_empty()
-                    || self.settings["server"] != server
+                    || !blabbrr_core::same_server(string(&self.settings["server"]), server)
                     || self.settings["username"] != username
                 {
                     self.drafts.clear();
                     self.settings["folded"] = json!([]);
                     self.settings["active"] = Value::Null;
+                } else if !sends.is_empty() {
+                    self.chat.apply(json!({"op":"restoreSends","sends":sends}));
                 }
                 self.settings["server"] = json!(server);
                 self.settings["username"] = json!(username);

@@ -68,6 +68,7 @@ struct Window {
     mentions: blabbrr_core::MentionCursor,
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
+    interrupted_sends: Vec<Value>,
     away: bool,
     seen_divider: Option<u64>,
     anchors: HashMap<u64, (u64, f32)>,

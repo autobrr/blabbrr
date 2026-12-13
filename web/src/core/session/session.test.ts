@@ -1161,6 +1161,133 @@ describe("signing in", () => {
     expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: "silt" })
   })
 
+  it.each(["same", "other", "logout"])("never retries a waiting send automatically across sign-in (%s)", async (path) => {
+    const built = await started([message(1)])
+    const replyTo = { to: 1, nick: "zeph", snippet: "line 1" }
+    built.session.send(1, { text: "wait for me", replyTo, quote: "always" })
+    built.sends[0]?.reject(new ApiError("offline", "Lost connection"))
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)?.pending[0]?.status).toBe("waiting")
+    if (path === "logout") await built.session.signOut()
+    else {
+      built.session.choosePreviews(1, "off")
+      built.choices[0]?.reject(new ApiError("unauthorized", "expired", 401))
+      await built.flush()
+    }
+    expect(built.session.getState().auth).toBe("locked")
+    expect(built.timers.some(timer => timer.delayMs === 1500 && !timer.cancelled)).toBe(false)
+    expect(built.sends).toHaveLength(1)
+    await built.session.signIn({ username: path === "other" ? "elm" : "silt", password: "local fixture", rememberMe: false })
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 1, preferences: defaultPreferences } })
+    await built.flush()
+    built.runTimers()
+    expect(built.sends).toHaveLength(1)
+    const pending = built.session.getState().timelines.get(1)?.pending
+    if (path === "same") {
+      expect(pending).toMatchObject([{ tag: "tag-1", text: "wait for me", quote: "always", reply: replyTo, status: "failed" }])
+    } else expect(pending).toEqual([])
+    built.session.resend(1, "tag-1")
+    expect(built.sends).toHaveLength(path === "same" ? 2 : 1)
+    if (path === "same") expect(built.sends[1]?.body).toEqual(built.sends[0]?.body)
+  })
+
+  it("keeps the original retry after a send expires sign-in and a prior request fails late", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "first", quote: "auto" })
+    built.session.send(2, { text: "second", quote: "auto" })
+    built.sends[1]?.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 0, preferences: defaultPreferences } })
+    await built.flush()
+    built.session.open(2)
+    expect(built.session.getState().timelines.get(2)?.pending[0]).toMatchObject({ tag: "tag-2", status: "failed" })
+    built.session.open(1)
+    built.sends[0]?.reject(new ApiError("timeout", "Lost acknowledgement"))
+    await built.flush()
+    built.runTimers()
+    expect(built.sends).toHaveLength(2)
+    expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ tag: "tag-1", status: "failed" })
+  })
+
+  it.each(["live", "locked", "after"])("removes a confirmed message before its room reopens (%s)", async (when) => {
+    const built = await started([message(when === "live" ? 1 : 8)])
+    built.session.send(2, { text: "delivered", quote: "never" })
+    built.session.choosePreviews(1, "off")
+    built.choices[0]?.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    const echo = message(7, { buffer: 2, text: "delivered", clientTag: "tag-1#2", self: true })
+    const confirm = () => built.sends[0]?.resolve({ messages: [echo], partial: when === "locked" })
+    if (when === "locked") confirm()
+    await built.flush()
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: when === "live" ? 1 : 8, preferences: defaultPreferences } })
+    if (when === "live") built.emit({ type: "message", message: echo })
+    if (when === "after") confirm()
+    await built.flush()
+    built.session.open(2)
+    expect(built.session.getState().timelines.get(2)?.pending).toEqual([])
+    if (when === "locked") expect(built.session.getState().notice).toContain("Only the first lines")
+  })
+
+  it.each(["mute", "read", "probe", "preferences", "command", "moderate"])("ignores an expired %s request from a previous sign-in", async (request) => {
+    const late = Promise.withResolvers<never>()
+    let checking = false
+    const built = rig([message(8, { buffer: 2 })], {
+      me: () => checking ? late.promise : Promise.resolve({ username: "silt" }),
+      markRead: () => late.promise,
+      moderate: () => late.promise,
+    })
+    const enter = async () => {
+      built.link("live")
+      built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2, { newest: 8 })], head: 8, preferences: defaultPreferences } })
+      await built.flush()
+    }
+    built.session.start()
+    await built.flush()
+    await enter()
+    checking = true
+    const command = request === "command" ? built.session.command(1, "/join #room2").catch(() => {}) : null
+    const moderation = request === "moderate" ? built.session.moderate(1, { kind: "voice", nick: "ash" }).catch(() => {}) : null
+    if (request === "probe") built.link("reconnecting")
+    if (request === "mute") built.session.mute({ buffer: 2 }, true)
+    if (request === "preferences") built.session.changePreferences({ gatherMuted: true })
+    if (request === "read") built.session.markRead(2)
+    built.runTimers()
+    built.session.send(1, { text: "pending", quote: "never" })
+    const expired = new ApiError("unauthorized", "expired", 401)
+    built.sends.at(-1)!.reject(expired)
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+    await built.session.signIn({ username: "elm", password: "local fixture", rememberMe: false })
+    await enter()
+    if (request === "mute") built.mutes[0]!.reject(expired)
+    else if (request === "preferences") built.settings[0]!.reject(expired)
+    else if (request === "command") built.sends[0]!.reject(expired)
+    else late.reject(expired)
+    await Promise.all([command, moderation])
+    await built.flush()
+    expect(built.session.getState().auth).toBe("open")
+  })
+
+  it("keeps late command and network results out of another account", async () => {
+    const built = await started([])
+    const command = built.session.command(1, "/join #room2")
+    const adding = built.session.addNetwork({ preset: "custom", values: { nick: "silt" }, channels: [], joinAnnounce: false, address: "irc.example.invalid:6697", tls: true })
+    await built.session.signOut()
+    await built.session.signIn({ username: "elm", password: "local fixture", rememberMe: false })
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 0, preferences: defaultPreferences } })
+    built.sends[0]!.resolve({ messages: [], partial: false, opened: 2, note: "Joined" })
+    built.adds[0]!.resolve({ ...network, id: 2 })
+    await Promise.all([command, adding])
+    expect(built.session.getState()).toMatchObject({ active: 1, notice: null, networks: [network] })
+  })
+
   it("closes the stream and shows the sign-in form after signing out", async () => {
     const built = await started([message(1)])
     await built.session.signOut()

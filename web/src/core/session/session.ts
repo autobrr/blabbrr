@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, newestId, reduce, rowBlocks, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -101,7 +101,11 @@ export type SessionOptions = {
 
 export type MuteTarget = { readonly buffer: BufferId } | { readonly network: NetworkId }
 
+type InterruptedSends = readonly (readonly [BufferId, readonly Pending[]])[]
+
 export type Session = {
+  readonly interruptedSends: () => InterruptedSends
+  readonly restoreSends: (sends: InterruptedSends) => void
   readonly subscribe: (listener: () => void) => Cancel
   readonly onResume: (listener: () => void) => Cancel
   readonly getState: () => SessionState
@@ -201,6 +205,9 @@ export function createSession(options: SessionOptions): Session {
   let recency: BufferId[] = []
   const preloads = new Map<Timeline["load"], number>()
   let waitingRoom: BufferId | null = null
+  let accountRevision = 0
+  let preferred = options.preferred
+  let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
@@ -290,9 +297,16 @@ export function createSession(options: SessionOptions): Session {
     if (change === null) {
       return
     }
+    const connection = stream
     api.changePreferences(change).then(
-      (saved) => settle(answered(book, { saved })),
-      (error: unknown) => settle(answered(book, { problem: preferencesProblem(error, refused(error)) })),
+      (saved) => {
+        if (connection === stream) settle(answered(book, { saved }))
+      },
+      (error: unknown) => {
+        if (connection !== stream) return
+        const signedOut = refused(error)
+        settle(answered(book, { problem: preferencesProblem(error, signedOut) }))
+      },
     )
   }
 
@@ -323,11 +337,55 @@ export function createSession(options: SessionOptions): Session {
     patch({ link })
   }
 
-  const lock = (reason: "expired" | "signOut") => {
+  const interruptedSends = (): InterruptedSends => {
+    const held = new Map(parked)
+    for (const [room, timeline] of state.timelines) {
+      const pending = timeline.pending.filter(line => line.status !== "sent")
+      if (pending.length) {
+        held.set(room, pending.map(line => line.status === "failed" ? line : {
+          ...line, status: "failed", error: "Your session expired. Try again to send this message.",
+        }))
+      }
+    }
+    return [...held]
+  }
+
+  const disconnect = () => {
     orderSave = null
+    muteTurns.clear()
     stream?.close()
     stream = null
+    for (const resend of resends.values()) resend.cancel()
+    resends.clear()
+    for (const read of reads.values()) read.cancel?.()
+    reads.clear()
+  }
+
+  const clearAccount = () => {
+    accountRevision++
+    preferred = null
+    parked.clear()
+    recency = []
+    floor = null
+    countedUpTo = 0
+    opening = null
+    book = emptyBook
+    preloads.clear()
+    confirmedOrder = []
+    patch({ ...initial, auth: "locked" })
+  }
+
+  const lock = (reason: "expired" | "signOut") => {
+    disconnect()
     updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
+    if (reason === "signOut") {
+      clearAccount()
+      return
+    }
+    preferred = state.active
+    book = replaced(emptyBook, book.saved)
+    parked = new Map(interruptedSends())
+    patch({ synced: false, timelines: new Map() })
   }
 
   const hasDivider = (timeline: Timeline, id: MessageId) =>
@@ -401,7 +459,8 @@ export function createSession(options: SessionOptions): Session {
     const known = bufferOf(buffer)
     const divider = known !== undefined && known.unread > 0 ? known.readUpTo : null
     const timelines = new Map(state.timelines)
-    const timeline = createTimeline(floor, divider)
+    const timeline = { ...createTimeline(floor, divider), pending: parked.get(buffer) ?? [] }
+    parked.delete(buffer)
     if (preload) preloads.set(timeline.load, 0)
     timelines.set(buffer, timeline)
     const droppable = recency.filter((id) => id !== buffer && id !== state.active && timelines.get(id)?.pending.length === 0).reverse()
@@ -443,6 +502,7 @@ export function createSession(options: SessionOptions): Session {
       flight.inflight = true
       api.markRead(buffer, upTo).then(
         () => {
+          if (reads.get(buffer) !== flight) return
           flight.inflight = false
           flight.sent = upTo
           if ((bufferOf(buffer)?.readUpTo ?? 0) > upTo) {
@@ -450,6 +510,7 @@ export function createSession(options: SessionOptions): Session {
           }
         },
         (error: unknown) => {
+          if (reads.get(buffer) !== flight) return
           flight.inflight = false
           refused(error)
         },
@@ -465,7 +526,16 @@ export function createSession(options: SessionOptions): Session {
     })
   }
 
+  const confirmParked = (buffer: BufferId, tag: string | undefined) => {
+    const held = parked.get(buffer)
+    if (!held) return
+    const remaining = withoutEcho(held, tag)
+    if (remaining.length) parked.set(buffer, remaining)
+    else parked.delete(buffer)
+  }
+
   const applyMessage = (message: Message) => {
+    confirmParked(message.buffer, message.clientTag)
     if (message.id > countedUpTo) {
       countedUpTo = message.id
       const seen = readingTimeline(message.buffer) !== undefined
@@ -493,6 +563,12 @@ export function createSession(options: SessionOptions): Session {
     if (known === undefined || status.revision >= known.revision) {
       patch({ networks: upserted(state.networks, status) })
     }
+  }
+
+  const updateNetwork = async (request: Promise<NetworkStatus>) => {
+    const connection = stream
+    const result = await request
+    if (connection === stream) applyNetwork(result)
   }
 
   const withPendingChoice = (buffer: Buffer) => {
@@ -585,7 +661,7 @@ export function createSession(options: SessionOptions): Session {
         }
         if (first && state.active === null) {
           const start =
-            state.buffers.find((buffer) => buffer.id === options.preferred) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers[0]
+            state.buffers.find((buffer) => buffer.id === preferred) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers[0]
           if (start !== undefined) {
             open(start.id)
           }
@@ -647,10 +723,11 @@ export function createSession(options: SessionOptions): Session {
       }
     }
     if (status === "reconnecting" && was === "live") {
+      const connection = stream
       api.me().then(
         () => undefined,
         (error: unknown) => {
-          if (error instanceof ApiError && error.failure === "unauthorized") {
+          if (connection === stream && error instanceof ApiError && error.failure === "unauthorized") {
             lock("expired")
           }
         },
@@ -659,7 +736,8 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const connect = (username: string) => {
-    patch({ auth: "open", username })
+    if (state.username !== null && state.username !== username) clearAccount()
+    patch({ auth: "open", username, active: state.synced ? state.active : null })
     stream ??= options.openStream({ onEvent, onStatus })
   }
 
@@ -668,23 +746,30 @@ export function createSession(options: SessionOptions): Session {
 
   const transmit = (buffer: BufferId, tag: string, attempt: number) => {
     const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
-    if (pending === undefined) {
+    const connection = stream
+    const sender = accountRevision
+    if (pending === undefined || connection === null) {
       return
     }
     dispatch(buffer, { type: "resend", tag })
     api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote }).then(
       (result) => {
+        if (sender !== accountRevision) return
+        if (result.partial) patch({ notice: "Only the first lines of that message were sent." })
         const first = result.messages[0]
+        if (connection !== stream) {
+          if (first) {
+            confirmParked(buffer, tag)
+            if (state.timelines.get(buffer)?.pending.some(line => line.tag === tag)) dispatch(buffer, { type: "discard", tag })
+          }
+          return
+        }
         const beforeReplay = first !== undefined && floor !== null && first.id <= floor
         dispatch(buffer, beforeReplay ? { type: "discard", tag } : { type: "sendSettled", tag, status: "sent" })
-        if (result.partial) {
-          patch({ notice: "Only the first lines of that message were sent." })
-        }
       },
       (error: unknown) => {
-        if (!state.timelines.get(buffer)?.pending.some((entry) => entry.tag === tag)) return
+        if (connection !== stream || !state.timelines.get(buffer)?.pending.some((entry) => entry.tag === tag)) return
         if (refused(error)) {
-          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: "Sign in again to send this." })
           return
         }
         const retryable = error instanceof ApiError && error.retryable
@@ -744,19 +829,13 @@ export function createSession(options: SessionOptions): Session {
       )
     },
     stop() {
-      orderSave = null
+      disconnect()
       patch({ roster: roster.clear() })
-      stream?.close()
-      stream = null
-      for (const resend of resends.values()) {
-        resend.cancel()
-      }
-      resends.clear()
-      for (const read of reads.values()) {
-        read.cancel?.()
-      }
-      reads.clear()
       updateLink("idle")
+    },
+    interruptedSends,
+    restoreSends(sends) {
+      parked = new Map(sends)
     },
     async setUp(credentials) {
       connect((await api.setUp(credentials)).username)
@@ -813,15 +892,17 @@ export function createSession(options: SessionOptions): Session {
       if (line === "") {
         return
       }
+      const connection = stream
       let result
       try {
         result = await api.send(buffer, { text: line, clientTag: newTag() })
       } catch (error) {
-        if (refused(error)) {
+        if (connection === stream && refused(error)) {
           throw new Error("Sign in again to send this.", { cause: error })
         }
         throw error
       }
+      if (connection !== stream) return
       if (result.partial) {
         patch({ notice: "Only the first lines of that message were sent." })
       }
@@ -878,10 +959,8 @@ export function createSession(options: SessionOptions): Session {
           }
         },
         (error: unknown) => {
+          if (muteTurns.get(key) !== turn) return
           const signedOut = refused(error)
-          if (muteTurns.get(key) !== turn) {
-            return
-          }
           muteTurns.delete(key)
           patch({
             networks: network === undefined ? state.networks : state.networks.map((entry) => (entry.id === network.id ? { ...entry, muted: network.muted } : entry)),
@@ -938,38 +1017,41 @@ export function createSession(options: SessionOptions): Session {
       if (!pending) void saveOrder(save)
     },
     async addNetwork(setup) {
-      applyNetwork(await api.addNetwork(setup))
+      await updateNetwork(api.addNetwork(setup))
     },
     async editNetwork(network, edit) {
-      applyNetwork(await api.editNetwork(network, edit))
+      await updateNetwork(api.editNetwork(network, edit))
     },
     async setRelay(buffer, nick, relay) {
       await api.setRelay(buffer, nick, relay)
     },
     async moderate(buffer, action) {
+      const connection = stream
       try {
         const result = await api.moderate(buffer, action)
-        roster.invalidate(buffer, result.confirmed && action.nick ? "now" : "scheduled")
+        if (connection === stream) roster.invalidate(buffer, result.confirmed && action.nick ? "now" : "scheduled")
         return result
       } catch (error) {
-        if (refused(error)) {
+        if (connection === stream && refused(error)) {
           throw new Error("Sign in again to do this.", { cause: error })
         }
         throw error
       }
     },
     async setConnected(network, connected) {
-      applyNetwork(await api.setConnected(network, connected))
+      await updateNetwork(api.setConnected(network, connected))
     },
     async removeNetwork(network) {
+      const connection = stream
       await api.removeNetwork(network)
-      forget(network)
+      if (connection === stream) forget(network)
     },
     saveMentionWords: (words) => api.saveMentionWords(words),
     changePreferences: (change) => settle(asked(book, change)),
     async importSoju(login, names) {
+      const connection = stream
       const imported = await api.importSoju(login, names)
-      imported.forEach(applyNetwork)
+      if (connection === stream) imported.forEach(applyNetwork)
       return imported.length
     },
     dismissNotice: () => patch({ notice: null }),

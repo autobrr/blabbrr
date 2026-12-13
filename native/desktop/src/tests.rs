@@ -7753,39 +7753,121 @@ fn device_permission() {
     assert_eq!(rt.state.device_state(), DeviceState::Blocked);
 }
 
+fn visit_room(rt: &mut Runtime<Window>, id: u64) {
+    click(rt, &format!("room-{id}"));
+    wait_for(rt, |s| s.chat.active == Some(id) && !s.chat.loading);
+}
+
+fn sign_in_again(rt: &mut Runtime<Window>, refused: bool) {
+    wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.signing_in);
+    assert!(rt.state.draft.text.is_empty() && rt.state.reply.is_none());
+    replace_input(rt, "username", "fox");
+    replace_input(rt, "password", "local fixture");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    if refused {
+        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+    } else {
+        wait_for(rt, |s| s.chat.synced && s.chat.auth == Auth::Open);
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs expires sign-in with a waiting message"]
+fn recover_pending() {
+    use blabbrr_core::Delivery;
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    visit_room(&mut rt, 4);
+    replace_input(&mut rt, "composer", "try this later");
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, Delivery::Waiting { .. }))
+    });
+    let tag = rt.state.chat.pending[0].tag.clone();
+    visit_room(&mut rt, 3);
+    advance_fixture();
+    sign_in_again(&mut rt, true);
+    let server = format!("{}/", string(&rt.state.settings["server"]));
+    click(&mut rt, "change-server");
+    replace_input(&mut rt, "server", &server);
+    click(&mut rt, "login");
+    sign_in_again(&mut rt, false);
+    assert!(rt.state.chat.pending.is_empty());
+    visit_room(&mut rt, 4);
+    let pending = rt
+        .state
+        .chat
+        .pending
+        .first()
+        .expect("lost pending message after sign-in");
+    assert_eq!(pending.tag, tag);
+    assert_eq!(pending.text, "try this later");
+    let key = format!("pending-note-{tag}");
+    let elements = rt.elements();
+    let note = elements
+        .iter()
+        .find(|e| e.key.as_ref() == Some(&key))
+        .unwrap();
+    assert_eq!(note.text.as_deref(), web["note"].as_str());
+    advance_fixture();
+    click(&mut rt, &format!("pending-action-0-{tag}"));
+    wait_for(&mut rt, |s| {
+        s.chat.pending.first().is_some_and(|p| matches!(&p.delivery, Delivery::Failed { note, .. } if note == "Not sent: Retry declined"))
+    });
+    advance_fixture();
+    sign_in_again(&mut rt, false);
+    visit_room(&mut rt, 4);
+    assert!(rt.state.chat.pending.is_empty(), "send crossed accounts");
+    for logout in [true, false] {
+        replace_input(&mut rt, "composer", "clear this send");
+        rt.key(Key::Enter.into());
+        wait_for(&mut rt, |s| {
+            s.chat
+                .pending
+                .first()
+                .is_some_and(|p| matches!(p.delivery, Delivery::Failed { .. }))
+        });
+        if logout {
+            click(&mut rt, "settings");
+            click(&mut rt, "section-Account");
+            click(&mut rt, "logout");
+        } else {
+            advance_fixture();
+            wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+            click(&mut rt, "change-server");
+            replace_input(&mut rt, "server", &format!("{server}other"));
+            click(&mut rt, "login");
+        }
+        sign_in_again(&mut rt, false);
+        visit_room(&mut rt, 4);
+        assert!(
+            rt.state.chat.pending.is_empty(),
+            "retained send after logout={logout}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs expires two sessions with unsent drafts"]
 fn recover_drafts() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
-    let visit = |rt: &mut Runtime<Window>, id| {
-        click(rt, &format!("room-{id}"));
-        wait_for(rt, |s| s.chat.active == Some(id) && !s.chat.loading);
-    };
-    let sign_in = |rt: &mut Runtime<Window>, refused| {
-        wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.signing_in);
-        assert!(rt.state.draft.text.is_empty() && rt.state.reply.is_none());
-        replace_input(rt, "username", "fox");
-        replace_input(rt, "password", "local fixture");
-        rt.key(Key::Enter.into());
-        rt.frame(0.016);
-        if refused {
-            wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
-        } else {
-            wait_for(rt, |s| s.chat.synced && s.chat.auth == Auth::Open);
-        }
-    };
-    visit(&mut rt, 4);
+    visit_room(&mut rt, 4);
     replace_input(&mut rt, "composer", "parked in spruce");
-    visit(&mut rt, 3);
+    visit_room(&mut rt, 3);
     replace_input(&mut rt, "composer", "unfinished reply");
     rt.update(|s, tx| s.start_reply(84, tx));
     rt.frame(0.016);
     click(&mut rt, "quote-option-1");
     advance_fixture();
-    sign_in(&mut rt, true);
-    sign_in(&mut rt, false);
+    sign_in_again(&mut rt, true);
+    sign_in_again(&mut rt, false);
     assert_eq!(
         rt.state.draft.text, web["draft"],
         "lost active draft after expiry"
@@ -7794,19 +7876,19 @@ fn recover_drafts() {
     assert_eq!(reply.to, 84);
     assert_eq!(reply.snippet, web["target"]);
     assert_eq!(rt.state.quote, QuoteMode::Always);
-    visit(&mut rt, 4);
+    visit_room(&mut rt, 4);
     assert_eq!(
         rt.state.draft.text, web["parked"],
         "lost parked draft after expiry"
     );
-    visit(&mut rt, 3);
+    visit_room(&mut rt, 3);
     advance_fixture();
-    sign_in(&mut rt, false);
+    sign_in_again(&mut rt, false);
     assert!(
         rt.state.draft.text.is_empty() && rt.state.reply.is_none(),
         "draft crossed accounts"
     );
-    visit(&mut rt, 4);
+    visit_room(&mut rt, 4);
     assert!(
         rt.state.draft.text.is_empty(),
         "parked draft crossed accounts"
@@ -7815,8 +7897,8 @@ fn recover_drafts() {
     click(&mut rt, "settings");
     click(&mut rt, "section-Account");
     click(&mut rt, "logout");
-    sign_in(&mut rt, false);
-    visit(&mut rt, 4);
+    sign_in_again(&mut rt, false);
+    visit_room(&mut rt, 4);
     assert!(
         rt.state.draft.text.is_empty(),
         "draft survived explicit logout"
@@ -7832,8 +7914,8 @@ fn recover_drafts() {
         click(&mut rt, "change-server");
         replace_input(&mut rt, "server", address);
         click(&mut rt, "login");
-        sign_in(&mut rt, false);
-        visit(&mut rt, 4);
+        sign_in_again(&mut rt, false);
+        visit_room(&mut rt, 4);
         assert_eq!(
             rt.state.draft.text, expected,
             "draft after choosing a server"

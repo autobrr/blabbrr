@@ -195,6 +195,7 @@ const api = createApi({
 type Input =
   | { op: "start"; preferred: number | null }
   | { op: "authenticate"; login: SignIn }
+  | { op: "restoreSends"; sends: ReturnType<Session["interruptedSends"]> }
   | { op: "channel"; room: number | null }
   | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
   | { op: "retryMembers" }
@@ -283,6 +284,7 @@ export function input(raw: string) {
       session.start()
       return
     }
+    case "restoreSends": { session.restoreSends(event.sends); return; }
     case "authenticate": {
       const mode = session.getState().auth
       if (mode !== "locked" && mode !== "setup") return
@@ -436,6 +438,7 @@ export function drain() {
 }
 
 type QueryInput =
+  | { kind: "interruptedSends" }
   | { kind: "beginCopy"; id: number }
   | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
@@ -478,6 +481,7 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "interruptedSends") return session.interruptedSends()
   if (request.kind === "beginCopy") return copies.begin(request.id)
   if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
   if (request.kind === "copySelection") return copySelection(request.parts)

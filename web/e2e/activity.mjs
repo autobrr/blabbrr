@@ -178,6 +178,97 @@ function expiringSession() {
   }
 }
 
+function interruptedSession() {
+  const expire = expiringSession()
+  let sent
+  let advances = 0
+  let retried = false
+  return (path, res) => {
+    if (path === "/advance" && ++advances === 2) {
+      assert(sent)
+      res.writeHead(204)
+      res.end()
+      return true
+    }
+    if (path !== "/api/buffers/4/messages" || res.req.method !== "POST") return expire(path, res)
+    let body = ""
+    res.req.on("data", chunk => { body += chunk })
+    res.req.on("end", () => {
+      const request = JSON.parse(body)
+      assert(request.clientTag)
+      if (request.text === "clear this send") {
+        res.writeHead(400)
+        res.end('{"error":"Not delivered"}')
+        return
+      }
+      assert.equal(request.text, "try this later")
+      sent ??= request
+      assert.deepEqual(request, sent)
+      if (advances === 0) {
+        res.writeHead(503)
+        res.end('{"error":"Temporarily unavailable"}')
+      } else {
+        assert.equal(advances, 2)
+        assert(!retried)
+        retried = true
+        res.writeHead(400)
+        res.end('{"error":"Retry declined"}')
+      }
+    })
+    return true
+  }
+}
+
+async function recoverPending(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const visit = name => page.locator(".room", { hasText: name }).first().click()
+    const signIn = async () => {
+      await page.getByLabel("Username").fill("fox")
+      await page.getByLabel("Password", { exact: true }).fill("local fixture")
+      await page.getByRole("button", { name: "Sign in" }).click()
+    }
+    await visit("spruce")
+    await field.fill("try this later")
+    await field.press("Enter")
+    await page.locator('[data-pending="waiting"]').waitFor()
+    await visit("maple")
+    await advance(url)
+    await signIn()
+    await page.locator(".gate-card .form-error[data-shown]").waitFor()
+    await signIn()
+    await page.locator('[data-row="m84"]').waitFor()
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    await visit("spruce")
+    const row = page.locator('[data-pending="failed"]')
+    await row.waitFor()
+    const note = await row.locator(".pending-note span").textContent()
+    assert.match(note, /session expired/i)
+    assert.equal(await row.locator(".text").textContent(), "try this later")
+    await advance(url)
+    await row.getByRole("button", { name: "Try again" }).click()
+    await row.getByText("Not sent: Retry declined").waitFor()
+    await advance(url)
+    await signIn()
+    await field.waitFor()
+    await visit("spruce")
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    await field.fill("clear this send")
+    await field.press("Enter")
+    await row.waitFor()
+    const account = await openSettings(page, "account")
+    await account.getByRole("button", { name: "Sign out", exact: true }).click()
+    await signIn()
+    await field.waitFor()
+    await visit("spruce")
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    return { note }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function recoverDrafts(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -2654,6 +2745,7 @@ try {
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]
   await run("recover_drafts", recoverDrafts, expiringSession)
+  await run("recover_pending", recoverPending, interruptedSession)
   await run("device_permission", devicePermission, [channel])
   await run("choice_keys", choiceKeys, [channel])
   may = []

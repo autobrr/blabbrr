@@ -25,7 +25,7 @@ use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use transport::Connection;
-pub use transport::{Login, SessionStore};
+pub use transport::{Login, SessionStore, same_server};
 use uuid::Uuid;
 
 #[derive(Deserialize, Debug, Clone, Default)]

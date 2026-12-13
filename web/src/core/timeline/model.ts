@@ -421,10 +421,13 @@ function mapPending(timeline: Timeline, tag: string, change: (pending: Pending) 
 }
 
 function acknowledge(timeline: Timeline, { clientTag }: Message): Timeline {
-  if (clientTag === undefined) return timeline
+  const pending = withoutEcho(timeline.pending, clientTag)
+  return pending === timeline.pending ? timeline : { ...timeline, pending }
+}
+
+export function withoutEcho(lines: readonly Pending[], clientTag: string | undefined): readonly Pending[] {
+  if (!clientTag || !lines.length) return lines
   const base = clientTag.split("#")[0]
-  if (!timeline.pending.some((pending) => pending.tag === base)) {
-    return timeline
-  }
-  return { ...timeline, pending: timeline.pending.filter((pending) => pending.tag !== base) }
+  if (!lines.some(line => line.tag === base)) return lines
+  return lines.filter(line => line.tag !== base)
 }
