@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn body_ink(m: &Message, quote: bool) -> Color {
+    if m.kind == "action" || m.kind == "notice" {
+        message_ink()
+    } else if quote {
+        foreground().alpha(layout::MSGQUOTEOPACITY)
+    } else {
+        foreground()
+    }
+}
+
 impl Window {
     pub fn render_row(&self, i: usize, compact: bool) -> El {
         let item = &self.chat.rows[i];
@@ -61,13 +71,7 @@ impl Window {
                     .fill(foreground().alpha(layout::MSGQUOTERULE)),
             );
         }
-        let ink = if action || m.kind == "notice" {
-            message_ink()
-        } else if item.quote {
-            foreground().alpha(layout::MSGQUOTEOPACITY)
-        } else {
-            foreground()
-        };
+        let ink = body_ink(m, item.quote);
         let text = rich_text(
             &item.pieces,
             &item.links,
@@ -282,13 +286,6 @@ pub(super) fn inline(
                     .map(|c| readable(c, false))
                     .or_else(|| link.map(|_| blue()));
             }
-            if let Some(nick) = &piece.nick {
-                span.color = Some(if nick.mine {
-                    foreground()
-                } else {
-                    nick_color(&nick.name)
-                });
-            }
             span.italic = author.is_some() || look.italic;
             span.mono = look.mono;
             span.size = look.mono.then_some(layout::MSGMONO * size);
@@ -299,7 +296,15 @@ pub(super) fn inline(
                 span.underline = Some(span.color.unwrap_or(ink));
             }
             if look.strike {
-                line.strikes.push((pos, end, span.color));
+                line.strikes
+                    .push((pos, end, Some(span.color.unwrap_or(ink))));
+            }
+            if let Some(nick) = &piece.nick {
+                span.color = Some(if nick.mine {
+                    foreground()
+                } else {
+                    nick_color(&nick.name)
+                });
             }
             line.spans.push(span);
         }

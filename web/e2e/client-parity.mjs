@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -145,48 +145,7 @@ async function measureTranscript() {
       await page.setViewportSize({ width, height: 800 })
       await page.locator((width === 1280 ? ".app[data-wide]" : ".panes") + " .composer").waitFor()
       await rows.last().hover()
-      const samples = await rows.evaluateAll((rows) => {
-        const probe = document.body.appendChild(document.createElement("span"))
-        const lab = (color) => {
-          probe.style.color = "oklab(from " + color + " l a b / alpha)"
-          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
-          return [l, a, b, alpha]
-        }
-        const samples = rows.map((row) => {
-          const p = row.querySelector(".text")
-          const origin = row.getBoundingClientRect()
-          const box = (node) => {
-            const { x, y, width, height } = node.getBoundingClientRect()
-            return [x - origin.x, y - origin.y, width, height]
-          }
-          const sample = { id: Number(row.dataset.row.slice(1)), text: p.textContent, box: box(p), color: lab(getComputedStyle(p).color) }
-          if (row.matches("[data-quote]")) {
-            const body = row.querySelector(".body")
-            const rule = getComputedStyle(body, "::before")
-            const [x, y, , h] = box(body)
-            const top = parseFloat(rule.top)
-            sample.rule = [x, y + top, parseFloat(rule.width), h - top - parseFloat(rule.bottom)]
-            sample.ruleColor = lab(rule.backgroundColor)
-          }
-          if (p.querySelector("a")) {
-            sample.links = Array.from(p.querySelectorAll("a"), (a) => a.href)
-            const root = document.documentElement
-            const before = root.dataset.scheme
-            for (const scheme of ["light", "dark"]) {
-              root.dataset.scheme = scheme
-              for (const motion of row.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish()
-              sample[scheme] = Array.from(p.querySelectorAll(".irc"), (node) => {
-                const style = getComputedStyle(node)
-                return { text: node.textContent, color: lab(style.color), bg: lab(style.backgroundColor), size: parseFloat(style.fontSize), strike: style.textDecorationLine.includes("line-through") }
-              })
-            }
-            root.dataset.scheme = before
-          }
-          return sample
-        })
-        probe.remove()
-        return samples
-      })
+      const samples = await rows.evaluateAll(measureTranscriptRows)
       assert.equal(samples.length, 3)
       assert.ok(samples[1].rule)
       assert.deepEqual(samples[2].links, ["https://a.test/part"])

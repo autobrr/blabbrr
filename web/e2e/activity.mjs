@@ -7,7 +7,7 @@ import { checkNative } from "../../native/fixtures.mjs"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
+import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
@@ -584,6 +584,33 @@ async function copyFeedback(url) {
     assert.deepEqual(problems.filter(issue => issue.startsWith("pageerror:")), [])
     await check("Copy text")
     return labels
+  } finally {
+    await browser.close()
+  }
+}
+
+async function styledLines(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"] .irc .nick-ref')
+  try {
+    const rows = page.locator('[data-row="m82"], [data-row="m83"], [data-row="m84"]')
+    const views = []
+    for (const width of [1440, 1140]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate(() => document.fonts.ready)
+      await rows.last().scrollIntoViewIfNeeded()
+      const samples = await rows.evaluateAll(measureTranscriptRows)
+      assert.deepEqual(samples.map(row => row.id), [82, 83, 84])
+      assert.ok(samples[2].rule)
+      for (const row of samples) {
+        for (const mode of ["light", "dark"]) {
+          const name = row[mode].find(piece => piece.text === "ash")
+          assert.ok(name.underline && name.strike)
+          assert.notDeepEqual(name.color, name.underline)
+        }
+      }
+      views.push({ width, samples })
+    }
+    return views
   } finally {
     await browser.close()
   }
@@ -2293,6 +2320,19 @@ try {
   delayed = delayedCommands()
   await run("draft_commands", draftCommands, [north])
   delayed = undefined
+  const styled = messages.map(m => {
+    if (m.id < 82) return m
+    const style = [
+      { text: m.id === 84 ? "> hello " : "hello ", bold: true },
+      { text: "ash", underline: true, strike: true },
+      { text: " and ", italic: true },
+      { text: "birch", underline: true },
+      { text: " code ", mono: true },
+      { text: "end", strike: true, fg: "#772288" },
+    ]
+    return { ...m, kind: m.id === 83 ? "action" : "message", style, text: style.map(span => span.text).join("") }
+  })
+  await run("styled_lines", styledLines, [channel], styled)
   roster = Array.from({ length: 16 }, (_, i) => ({ nick: "guest" + i }))
   const excerpt = messages.map((m) => m.id < 79 ? m : { ...m, nick: "elm" })
   Object.assign(excerpt[79], { nick: "pine", role: "op", via: "bridge", text: "🦀 海 hello" })

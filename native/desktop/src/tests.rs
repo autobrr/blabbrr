@@ -3161,16 +3161,26 @@ fn compare_ink(native: Color, web: &Value, name: &str) {
     );
 }
 
-fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Value) {
+fn compare_irc(
+    message: &Message,
+    row: &blabbrr_core::Row,
+    sample: &Value,
+    size: f32,
+    settings: &Value,
+) {
     let mut prefs = settings.clone();
     for mode in ["light", "dark"] {
         prefs["light"] = json!(mode == "light");
         theme::use_theme(&prefs, true, None);
-        let line = conversation::inline(&row.pieces, &row.links, None, size, foreground());
+        let ink = conversation::body_ink(message, row.quote);
+        let author =
+            (message.kind == "action").then_some((message.nick.as_str(), row.mark.as_ref()));
+        let line = conversation::inline(&row.pieces, &row.links, author, size, ink);
+        assert_eq!(line.body, sample["text"]);
         let runs: Vec<_> = row
             .pieces
             .iter()
-            .zip(&line.spans)
+            .zip(&line.spans[line.spans.len() - row.pieces.len()..])
             .filter(|(piece, _)| piece.look.is_some())
             .collect();
         let styles = items(&sample[mode]);
@@ -3178,10 +3188,15 @@ fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Va
         assert!(styles.len() >= 6);
         for ((piece, span), style) in runs.into_iter().zip(styles) {
             assert_eq!(piece.text, style["text"]);
-            compare_ink(
-                span.color.unwrap_or_else(foreground),
-                &style["color"],
-                &piece.text,
+            let glyph = span.color.unwrap_or(ink);
+            compare_ink(glyph, &style["color"], &piece.text);
+            assert_eq!(span.mono, style["mono"], "Monospace {}", piece.text);
+            assert_eq!(span.italic, style["italic"], "Italic {}", piece.text);
+            assert_eq!(
+                span.weight.unwrap_or(400.),
+                style["weight"].as_f64().unwrap() as f32,
+                "Weight {}",
+                piece.text
             );
             compare_ink(
                 span.bg.unwrap_or(Color::TRANSPARENT),
@@ -3191,18 +3206,103 @@ fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Va
             assert!(
                 (span.size.unwrap_or(size) - style["size"].as_f64().unwrap() as f32).abs() < 0.01
             );
-            assert_eq!(
-                line.strikes
-                    .iter()
-                    .any(|&(from, to, _)| from == span.start as usize && to == span.end as usize),
-                style["strike"]
-            );
-            if piece.link >= 0 {
-                assert_eq!(span.underline, Some(blue()));
+            let strike = line
+                .strikes
+                .iter()
+                .find(|&&(from, to, _)| from == span.start as usize && to == span.end as usize)
+                .map(|&(_, _, color)| color.unwrap_or(glyph));
+            for (name, decoration) in [("underline", span.underline), ("strike", strike)] {
+                assert_eq!(
+                    decoration.is_some(),
+                    !style[name].is_null(),
+                    "{name} {}",
+                    piece.text
+                );
+                if let Some(color) = decoration {
+                    compare_ink(color, &style[name], &format!("{name} {}", piece.text));
+                }
             }
         }
     }
     theme::use_theme(settings, true, None);
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies styled messages"]
+fn styled_lines() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1440., 900.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && !rt.state.chat.roster.members().is_empty()
+    });
+    for view in at_widths(&web, &[1440, 1140]) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        let mode = if width == 1440. { "dark" } else { "light" };
+        rt.state.settings["theme"] = json!("meridian");
+        rt.state.settings["light"] = json!(mode == "light");
+        rt.state.version += 1;
+        rt.set_viewport((width, 900.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let samples = items(&view["samples"]);
+        assert_eq!(samples.len(), 3);
+        let s = &rt.state;
+        let elements = rt.elements();
+        for (id, sample) in (82..=84).zip(samples) {
+            assert_eq!(sample["id"], id);
+            let row = s
+                .chat
+                .rows
+                .iter()
+                .find(|r| s.chat.lines[r.first].id == id)
+                .unwrap();
+            assert!(
+                row.pieces
+                    .iter()
+                    .any(|p| p.nick.is_some() && p.text == "ash")
+            );
+            let key = format!("text-{id}");
+            let text = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+                .unwrap();
+            assert_eq!(text.text.as_deref(), sample["text"].as_str());
+            let [left, top, w, h] = text.rect;
+            let offset = sample["text"].as_str().unwrap().find("ash").unwrap() + 1;
+            let x = (1..w as usize)
+                .map(|dx| left + dx as f32)
+                .find(|&x| rt.text_offset_at(&key, x, top + h / 2.) == Some(offset))
+                .unwrap();
+            let name = items(&sample[mode])
+                .iter()
+                .find(|p| p["text"] == "ash")
+                .unwrap();
+            let ink = Color::from_oklab(serde_json::from_value(name["underline"].clone()).unwrap())
+                .premul_srgb(1.);
+            let lines = rt
+                .instances()
+                .iter()
+                .filter(|p| {
+                    let [l, t, width, height] = p.rect;
+                    l < x
+                        && l + width > x
+                        && top <= t
+                        && t < top + h
+                        && height <= 2.
+                        && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+                })
+                .count();
+            assert_eq!(lines, 2, "Painted decorations for {id} in {mode}");
+            compare_irc(
+                &s.chat.lines[row.first],
+                row,
+                sample,
+                TranscriptLine::new(s, width < 1280., row.lead).size,
+                &s.settings,
+            );
+        }
+    }
 }
 
 fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
@@ -3254,6 +3354,7 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
                     .find(|r| s.chat.lines[r.first].id == id)
                     .unwrap();
                 compare_irc(
+                    &s.chat.lines[row.first],
                     row,
                     sample,
                     TranscriptLine::new(s, compact, row.lead).size,
