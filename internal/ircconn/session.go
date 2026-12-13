@@ -172,6 +172,7 @@ func (s *Session) Stop() {
 type SayOptions struct {
 	Action     bool
 	ReplyMsgID string
+	Sent       func(Line) error
 }
 
 func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
@@ -227,6 +228,11 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 			if confirmed, readable := s.spoken(*got.echo); readable {
 				line = confirmed
 				line.Self = true
+			}
+		}
+		if options.Sent != nil {
+			if err := options.Sent(line); err != nil {
+				return lines, err
 			}
 		}
 		lines = append(lines, line)

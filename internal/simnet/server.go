@@ -64,6 +64,7 @@ type Heard struct {
 	Target string
 	Text   string
 	Tags   map[string]string
+	ID     string
 }
 
 type Server struct {
@@ -755,7 +756,7 @@ func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(H
 		s.answerLocked(c, label, ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason))
 		return Heard{}, nil
 	}
-	heard, notify := Heard{From: c.nick, Target: target, Text: text, Tags: stamp.client}, s.heard
+	heard, notify := Heard{From: c.nick, Target: target, Text: text, Tags: stamp.client, ID: stamp.msgid}, s.heard
 	if s.options.Rewrite != nil {
 		text = s.options.Rewrite(text)
 	}

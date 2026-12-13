@@ -129,36 +129,43 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	if err != nil {
 		return nil, err
 	}
-	lines, sayErr := session.Say(ctx, target, text, options)
-	if len(lines) == 0 {
+	var (
+		stored   []domain.Message
+		storeErr error
+	)
+	options.Sent = func(line ircconn.Line) error {
+		if text := kept(line.Text); text != line.Text {
+			line.Text, line.Style = text, nil
+		}
+		tag := lineTag(clientTag, len(stored))
+		var message domain.Message
+		message, storeErr = perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
+			return b.ingest(ctx, id, line, tag, replyTo)
+		})
+		if storeErr != nil {
+			return storeErr
+		}
+		stored = append(stored, message)
+		return nil
+	}
+	_, sayErr := session.Say(ctx, target, text, options)
+	switch {
+	case storeErr != nil:
+		return stored, storeErr
+	case sayErr == nil:
+		return stored, nil
+	case len(stored) == 0:
 		return nil, b.offline(sayErr)
 	}
-	messages, err := perform(ctx, b, func(ctx context.Context) ([]domain.Message, error) {
-		stored := make([]domain.Message, 0, len(lines))
-		for index, line := range lines {
-			if text := kept(line.Text); text != line.Text {
-				line.Text, line.Style = text, nil
-			}
-			message, err := b.ingest(ctx, id, line, lineTag(clientTag, index), replyTo)
-			if err != nil {
-				return stored, err
-			}
-			stored = append(stored, message)
+	if refused, ok := errors.AsType[ircconn.RefusedError](sayErr); ok && refused.Reason != "" {
+		_, err := perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
+			return b.ingest(ctx, id, refused.Line(), "", 0)
+		})
+		if err != nil {
+			return stored, err
 		}
-		if refused, ok := errors.AsType[ircconn.RefusedError](sayErr); ok && refused.Reason != "" {
-			if _, err := b.ingest(ctx, id, refused.Line(), "", 0); err != nil {
-				return stored, err
-			}
-		}
-		return stored, nil
-	})
-	if err != nil {
-		return messages, err
 	}
-	if sayErr != nil {
-		return messages, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
-	}
-	return messages, nil
+	return stored, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
 }
 
 func lineTag(clientTag string, index int) string {
