@@ -144,6 +144,23 @@ check(
 )
 await other.browser.close()
 
+const announcement = async (expected, label) => {
+  const said = (await page.locator('.sidebar p[aria-live="polite"]').allTextContents()).filter(Boolean).join(" ")
+  check(said === expected, label, said)
+}
+const savedMove = async (action) => {
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/networks/order"))
+  await action()
+  check((await saved).ok(), "the server saved the network move")
+}
+const simnet = page.locator(".sidebar .network-slot", { hasText: "Simnet" })
+await simnet.locator(".network-row").click({ button: "right" })
+await savedMove(() => page.getByRole("menuitem", { name: "Move up" }).click())
+check(await until(page, async () => (await order(page))[1] === "Simnet"), "the menu moves the network back up")
+await announcement("", "the old keyboard position clears after a menu move")
+await savedMove(() => simnet.locator(".network-head").press("Alt+ArrowDown"))
+await announcement("Simnet is now 3 of 4.", "repeating the shortcut announces the same position again")
+
 await page.locator(".sidebar .network-slot", { hasText: "127.0.0.3" }).locator(".network-row").click({ button: "right" })
 const menu = page.locator("[data-slot='context-menu-content'][data-state='open']")
 const items = await menu.getByRole("menuitem").allTextContents()
@@ -189,6 +206,7 @@ check(savedFirst && moves.length === 2, "the second save waits for the first")
 const [first, second] = moves
 check(first?.length === 4 && second?.join() === [first[1], first[0], ...first.slice(2)].join(), "the second save swaps just the top two networks", JSON.stringify(moves))
 check(sprang && toast, "when the server cannot save the order, the networks go back and a note says so", JSON.stringify(await order(page)))
+await announcement("", "a rejected move clears the obsolete keyboard position")
 await page.unroute("**/api/networks/order")
 
 await clearExtras(page)

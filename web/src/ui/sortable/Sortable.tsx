@@ -50,8 +50,9 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
   const press = () => { dragged.current = null }
   const dropped = (id: Id) => dragged.current === id
   const [pressing, setPressing] = useState<Id | null>(null)
-  const [said, setSaid] = useState("")
+  const [said, setSaid] = useState<{ id: Id; text: string } | null>(null)
   const place = (id: Id, order: readonly Id[]) => `${name(id)} is now ${order.indexOf(id) + 1} of ${order.length}.`
+  if (said && said.text !== place(said.id, items)) setSaid(null)
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${name(asId(active.id))}.`,
     onDragOver: ({ active, over }) => (over === null ? undefined : `${name(asId(active.id))} is over ${name(asId(over.id))}.`),
@@ -76,7 +77,7 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
     event.preventDefault()
     const focused = document.activeElement
     onMove(order)
-    setSaid(place(id, order))
+    setSaid({ id, text: place(id, order) })
     requestAnimationFrame(() => {
       if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) {
         focused.focus({ preventScroll: true })
@@ -97,7 +98,7 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
       onDragAbort={() => setPressing(null)}
       onDragStart={({ active, activatorEvent }) => {
         dragged.current = asId(active.id)
-        setSaid("")
+        setSaid(null)
         setPressing(null)
         if ("touches" in activatorEvent && "vibrate" in navigator) {
           navigator.vibrate(8)
@@ -110,7 +111,7 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
         <ListContext value={{ items, step, pressing, press, dropped }}>{children}</ListContext>
       </SortableContext>
       <p className="sr-only" aria-live="polite">
-        {said}
+        {said?.text}
       </p>
     </DndContext>
   )

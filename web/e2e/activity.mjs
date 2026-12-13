@@ -2106,7 +2106,7 @@ async function scrollHeaders(url) {
   try {
     const row = name => page.locator(".sidebar .network-row", { hasText: name })
     const fold = row("South").locator(".network-fold")
-    const active = page.locator('.sidebar .room[aria-current="page"]', "meridian", { viewport: { width: 1280, height: 320 } })
+    const active = page.locator('.sidebar .room[aria-current="page"]')
     const before = await active.textContent()
     const scroller = page.locator(".sidebar-scroll")
     const names = page.locator(".sidebar .network-name")
