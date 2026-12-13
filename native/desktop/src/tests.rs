@@ -8264,6 +8264,10 @@ fn recover_drafts() {
         advance_fixture();
         wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
         click(&mut rt, "change-server");
+        replace_input(&mut rt, "server", &format!("{server}/empty"));
+        click(&mut rt, "login");
+        wait_for(&mut rt, |s| s.chat.auth == Auth::Setup);
+        click(&mut rt, "change-server");
         replace_input(&mut rt, "server", address);
         click(&mut rt, "login");
         sign_in_again(&mut rt, false);

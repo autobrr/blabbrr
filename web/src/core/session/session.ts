@@ -199,6 +199,7 @@ export function createSession(options: SessionOptions): Session {
   }
   let state = initial
   let stream: Stream | null = null
+  let leaving: Promise<void> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
   let attending = true
@@ -841,11 +842,12 @@ export function createSession(options: SessionOptions): Session {
       connect((await api.setUp(credentials)).username)
     },
     async signIn(signIn) {
+      if (leaving) await leaving
       connect((await api.signIn(signIn)).username)
     },
-    async signOut() {
-      await api.signOut()
-      lock("signOut")
+    signOut() {
+      leaving ??= api.signOut().then(() => lock("signOut")).finally(() => { leaving = undefined })
+      return leaving
     },
     async changePassword(currentPassword, newPassword) {
       await api.changePassword(currentPassword, newPassword)

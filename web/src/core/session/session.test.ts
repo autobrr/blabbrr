@@ -1161,6 +1161,35 @@ describe("signing in", () => {
     expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: "silt" })
   })
 
+  it("finishes a pending logout before opening a new session after expiry", async () => {
+    const logout = Promise.withResolvers<undefined>()
+    const built = rig([message(1)], { signOut: () => logout.promise })
+    const enter = async () => {
+      built.link("live")
+      built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 1, preferences: defaultPreferences } })
+      await built.flush()
+    }
+    built.session.start()
+    await built.flush()
+    await enter()
+    built.session.send(1, { text: "discard on logout", quote: "never" })
+    const leaving = built.session.signOut()
+    built.session.choosePreviews(1, "off")
+    built.choices[0]!.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+    const signingIn = built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+    logout.resolve(undefined)
+    await Promise.all([leaving, signingIn])
+    await enter()
+    expect(built.session.getState().auth).toBe("open")
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+    built.session.send(1, { text: "new session", quote: "never" })
+    expect(built.session.getState().timelines.get(1)?.pending).toMatchObject([{ text: "new session" }])
+  })
+
   it.each(["same", "other", "logout"])("never retries a waiting send automatically across sign-in (%s)", async (path) => {
     const built = await started([message(1)])
     const replyTo = { to: 1, nick: "zeph", snippet: "line 1" }

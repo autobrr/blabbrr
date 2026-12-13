@@ -155,7 +155,12 @@ impl Window {
         }
         match self.chat.auth {
             Auth::Setup | Auth::Locked => {
-                if self.chat.auth == Auth::Setup {
+                if self.chat.auth == Auth::Setup
+                    && blabbrr_core::same_server(
+                        string(&self.settings["server"]),
+                        self.form.get("server"),
+                    )
+                {
                     self.drafts.clear();
                     self.interrupted_sends.clear();
                 }

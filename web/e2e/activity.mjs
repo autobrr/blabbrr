@@ -2087,6 +2087,11 @@ let stageStream
 let failure
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0].replace(/^\/other(?=\/api\/)/, "")
+  if (path === "/empty/api/auth/me") {
+    res.writeHead(401)
+    return res.end('{"error":"Sign in again."}')
+  }
+  if (path === "/empty/api/auth/check-setup") return res.end(JSON.stringify({ setupRequired: true }))
   if (relay && ["/advance", "/api/events", "/api/buffers/3/messages", "/api/buffers/3/members", "/api/buffers/3/relays"].includes(path)) {
     return relay(req, res, path)
   }
