@@ -172,7 +172,7 @@ impl Window {
         let Key::Command(key) = ev.key else {
             return false;
         };
-        if ev.mods.alt || ev.mods.shift {
+        if ev.mods.alt || (ev.mods.shift && key != layout::SHORTCUTS_KEY) {
             return false;
         }
         let target = match key.to_ascii_uppercase() {

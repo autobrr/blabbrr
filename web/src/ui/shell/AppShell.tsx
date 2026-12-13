@@ -150,10 +150,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         moveUnread(event.key === "ArrowUp")
         return
       }
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
-        return
-      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toUpperCase()
+      if (event.shiftKey && key !== panelKeys.shortcuts) return
       if (key === panelKeys.jump) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "palette" ? null : { kind: "palette" }))

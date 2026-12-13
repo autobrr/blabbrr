@@ -52,6 +52,18 @@ fn everyday_chat() {
     );
     rt.key(Key::Escape.into());
     rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Command('/'),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Shortcuts);
+    rt.key(Key::Command('/').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
     click(rt, &format!("join-{network}"));
     compare_widths(rt, &web, "conversation");
     click(rt, "conversation-key");

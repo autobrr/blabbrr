@@ -79,6 +79,13 @@ try {
   assert.ok(conversations.shortcuts.includes("Next unread conversation") && conversations.shortcuts.includes("Recall sent text"))
   await page.keyboard.press("Escape")
   await shortcuts.waitFor({ state: "hidden" })
+  const shiftedSlash = await page.evaluate(() => !window.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "/", code: "Digit7", ctrlKey: true, shiftKey: true, cancelable: true,
+  })))
+  assert.ok(shiftedSlash, "Keep Ctrl+/ on keyboards where slash needs Shift")
+  await shortcuts.waitFor()
+  await page.keyboard.press("Control+/")
+  await shortcuts.waitFor({ state: "hidden" })
   const form = page.locator('[data-panel="conversation"]')
   const join = page.locator(".sidebar .network-join").first()
   await join.click()
