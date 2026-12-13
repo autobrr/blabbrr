@@ -90,6 +90,42 @@ function screenshot(scene, preview, mode = theme) {
   return `screenshots/showcase/${scene.dataset.scene}${device}${variant}.png`
 }
 
+const visibleScreenshots = new Set()
+const preparedPairs = new Set()
+let toggleVisible = false
+
+function preloadScreenshots() {
+  const connection = navigator.connection
+  if (!toggleVisible || document.hidden || viewer.open || connection?.saveData) return
+  if (connection?.effectiveType === "2g" || connection?.effectiveType === "slow-2g") return
+  if ([...visibleScreenshots].some((image) => !image.complete)) return
+  for (const image of visibleScreenshots) {
+    const dark = image.src
+    if (!image.naturalWidth || preparedPairs.has(dark)) continue
+    preparedPairs.add(dark)
+    const alternate = new Image()
+    alternate.fetchPriority = "low"
+    alternate.src = theme === "light" ? dark : image.previousElementSibling.srcset
+    alternate.decode().catch(() => preparedPairs.delete(dark))
+  }
+}
+
+const screenshotObserver = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (target === toggle) toggleVisible = isIntersecting
+    else if (isIntersecting) visibleScreenshots.add(target)
+    else visibleScreenshots.delete(target)
+  }
+  preloadScreenshots()
+})
+window.addEventListener("load", () => {
+  screenshotObserver.observe(toggle)
+  for (const image of gallery.querySelectorAll("picture img")) screenshotObserver.observe(image)
+})
+gallery.addEventListener("load", preloadScreenshots, true)
+document.addEventListener("visibilitychange", preloadScreenshots)
+viewer.addEventListener("close", preloadScreenshots)
+
 function plainClick(event) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
