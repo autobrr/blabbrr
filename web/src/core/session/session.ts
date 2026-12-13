@@ -234,6 +234,7 @@ export function createSession(options: SessionOptions): Session {
 
   let streaming = false
   let owed: Cancel | null = null
+  let navigation = 0
   let opening: BufferId | null = null
   let book: Book = emptyBook
 
@@ -673,23 +674,12 @@ export function createSession(options: SessionOptions): Session {
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
     if (was?.mutedUntil || buffer.mutedUntil) refreshQuiet()
     if (opening === buffer.id && !buffer.closed) {
-      opening = null
       open(buffer.id)
     } else if (buffer.closed && was?.closed === false && state.active === buffer.id) {
       const home = state.buffers.find((entry) => entry.network === buffer.network && entry.kind === "server")
       if (home !== undefined) {
         open(home.id)
       }
-    }
-  }
-
-  const openWhenKnown = (buffer: BufferId) => {
-    const known = bufferOf(buffer)
-    if (known !== undefined && !known.closed) {
-      opening = null
-      open(buffer)
-    } else {
-      opening = buffer
     }
   }
 
@@ -752,7 +742,9 @@ export function createSession(options: SessionOptions): Session {
         if (!event.resumed) {
           applyGap(event.snapshot.head)
         }
-        if (current?.kind === "query" && !current.closed && bufferOf(current.id)?.closed) {
+        if (opening !== null && bufferOf(opening)?.closed === false) {
+          open(opening)
+        } else if (current?.kind === "query" && !current.closed && bufferOf(current.id)?.closed) {
           const home = state.buffers.find((entry) => entry.network === current.network && entry.kind === "server")
           if (home) open(home.id)
         } else if (first && state.active === null) {
@@ -895,6 +887,8 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const enter = (buffer: BufferId) => {
+    navigation++
+    opening = null
     waitingRoom = null
     const entering = state.active !== buffer
     if (entering) {
@@ -919,6 +913,8 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     const connection = stream
+    const request = ++navigation
+    opening = null
     let result
     try {
       result = await api.send(buffer, { text: line, clientTag: newTag() })
@@ -935,8 +931,9 @@ export function createSession(options: SessionOptions): Session {
     if (result.note !== undefined) {
       patch({ notice: result.note })
     }
-    if (result.opened !== undefined) {
-      openWhenKnown(result.opened)
+    if (request === navigation && result.opened !== undefined) {
+      if (bufferOf(result.opened)?.closed === false) open(result.opened)
+      else opening = result.opened
     }
   }
 

@@ -1103,6 +1103,41 @@ describe("session", () => {
     expect(built.sends).toHaveLength(1)
   })
 
+  it.each(["answer", "buffer"])("respects a later room choice while a DM is waiting for its %s", async (waiting) => {
+    const dm = buffer(7, { kind: "query", name: "Zeph" })
+    const built = await started([], { buffers: [buffer(1), buffer(2), { ...dm, closed: true }] })
+    built.session.open(7)
+    if (waiting === "answer") built.emit({ type: "buffer", buffer: dm })
+    else built.sends[0]!.resolve({ messages: [], partial: false, opened: 7 })
+    await built.flush()
+    built.session.open(2)
+    if (waiting === "answer") built.sends[0]!.resolve({ messages: [], partial: false, opened: 7 })
+    else built.emit({ type: "buffer", buffer: dm })
+    await built.flush()
+    expect(built.session.getState().active).toBe(2)
+  })
+
+  it("follows the newest request when two private chats open out of order", async () => {
+    const built = await started([], { buffers: [buffer(1), buffer(2, { kind: "query" }), buffer(3, { kind: "query" })] })
+    const first = built.session.command(1, "/query Rain")
+    const second = built.session.command(1, "/query Zeph")
+    built.sends[1]!.resolve({ messages: [], partial: false, opened: 3 })
+    await second
+    built.sends[0]!.resolve({ messages: [], partial: false, opened: 2 })
+    await first
+    expect(built.session.getState().active).toBe(3)
+  })
+
+  it("finishes opening a DM when a reconnect supplies the missing room", async () => {
+    const built = await started([], { buffers: [buffer(1)] })
+    const pending = built.session.command(1, "/query Rain")
+    built.sends[0]!.resolve({ messages: [], partial: false, opened: 7 })
+    await pending
+    const dm = buffer(7, { kind: "query", name: "Rain" })
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1), dm], head: 0, preferences: defaultPreferences } })
+    expect(built.session.getState().active).toBe(7)
+  })
+
   it("keeps a closed DM out of view through reconnects until it is chosen or receives a message", async () => {
     const dm = buffer(7, { kind: "query", name: "Zeph" })
     const home = buffer(5, { kind: "server", name: "Simnet" })
