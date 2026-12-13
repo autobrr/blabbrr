@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client"
 import { createAlerts } from "@/core/alerts"
 import { createSession } from "@/core/session"
 import { browserStreamPlatform, createApi, openStream, siteRoot } from "@/core/transport"
-import { followVisibleHeight, ServicesProvider } from "@/ui/kit"
+import { followVisibleHeight, ServicesProvider, stored } from "@/ui/kit"
 import { TooltipProvider } from "@/ui/primitives"
 import { AppNotices, AppShell } from "@/ui/shell"
 import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
@@ -16,7 +16,7 @@ import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
 
-const lastRoomKey = "snug.lastRoom"
+const lastRoom = stored<number | null>("snug.lastRoom", (value) => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null, null)
 const tooltipDelayMs = 350
 const tooltipGraceMs = 250
 
@@ -31,18 +31,18 @@ followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
 const api = createApi({ root: site })
-const remembered = Number(localStorage.getItem(lastRoomKey))
+const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
-const session = createSession({ api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? (Number.isInteger(remembered) && remembered > 0 ? remembered : null) })
+const session = createSession({ api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered })
 followNotifications(session, asked)
 const alerts = createAlerts({ api, port: browserPushPort() })
-let stored = remembered
+let previous = remembered
 session.subscribe(() => {
   const active = session.getState().active
-  if (active !== null && active !== stored) {
-    stored = active
-    localStorage.setItem(lastRoomKey, String(active))
+  if (active !== null && active !== previous) {
+    previous = active
+    lastRoom.write(active)
   }
 })
 
