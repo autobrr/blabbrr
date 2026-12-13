@@ -3,7 +3,9 @@ import { paneWheel } from "@/core/presentation"
 import { drag, nearest, position, release, type Pane } from "./settle"
 
 const glideMs = 150
+const releaseMs = 200
 const frameMs = 1000 / 60
+const catchUpMs = 25
 const maxSlideMs = 250
 const slop = 8
 
@@ -72,7 +74,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
 
   const direction = () => getComputedStyle(track).direction === "rtl" ? -1 : 1
 
-  function move(pane: Pane, animate = true, time?: number, width?: number, dir?: number) {
+  function move(pane: Pane, animate = true, time?: number, width?: number, dir?: number, velocity?: number) {
     const now = performance.now()
     const started = time === undefined ? now : Math.min(time, now)
     stop()
@@ -92,8 +94,14 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     if (pane !== "chat") land(pane)
     const span = width ?? start.getBoundingClientRect().width
     const sign = dir ?? direction()
-    const remainingMs = Math.max(frameMs, glideMs - (now - started))
-    const distance = (from - to) * Math.max(0.5, remainingMs / glideMs) ** 3
+    const delay = now - started
+    const late = delay > catchUpMs
+    const baseMs = velocity === undefined ? glideMs : releaseMs
+    const remainingMs = late ? Math.max(frameMs, baseMs - delay) : baseMs
+    const delta = to - from
+    const slope = velocity === undefined ? 3 : Math.min(3, Math.max(1.5, (velocity * remainingMs) / delta))
+    const factor = late ? Math.max(0.5, remainingMs / baseMs) ** 3 : 1
+    const distance = (from - to) * factor
     const tick = () => {
       frame = 0
       const current = performance.now()
@@ -102,10 +110,16 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
         finish()
         return
       }
-      paint(to + distance * (1 - t) ** 3, span, sign)
+      const ease = (1 - t) ** 2 * (1 + (2 - slope) * t)
+      paint(to + distance * ease, span, sign)
       frame = requestAnimationFrame(tick)
     }
-    tick()
+    if (late) {
+      tick()
+    } else {
+      paint(from, span, sign)
+      frame = requestAnimationFrame(tick)
+    }
   }
 
   function sync(shown: Pane, members: boolean, started?: number) {
@@ -179,7 +193,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     if (active?.moving) {
       const speed = event.timeStamp - active.time > 80 ? 0 : active.speed
       const pane = release(active.origin, offset, speed, hasEnd)
-      move(pane, true, event.timeStamp, active.width, active.direction)
+      move(pane, true, event.timeStamp, active.width, active.direction, speed)
       choose(pane)
     }
   }

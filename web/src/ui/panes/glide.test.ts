@@ -331,3 +331,52 @@ it("releases from the latest touch position before a drag frame paints", () => {
   expect(track.style.transform).toMatch(/^translate3d\(-152px, 0(?:px)?, 0(?:px)?\)$/)
   slide.destroy()
 })
+
+it("releases smoothly from a fling without jumping on normal touch latency", () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const track = document.createElement("div")
+  const start = document.createElement("aside")
+  start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
+  const settled: Pane[] = []
+  const slide = paneMotion({
+    track, start, scrim: document.createElement("button"), land: vi.fn(),
+    settle: (pane) => settled.push(pane), choose: (pane) => slide.sync(pane, true),
+  })
+  slide.sync("chat", true)
+  const pixels = () => {
+    const match = track.style.transform.match(/^translate3d\((-?[\d.]+)px, 0(?:px)?, 0(?:px)?\)$/)
+    if (match) return Math.round((Number(match[1]) + 304) * 10) / 10
+    return Math.round(Number(track.style.getPropertyValue("--pane-offset")) * 304 * 10) / 10
+  }
+  const touch = (type: string, x?: number, lagMs = 0) => {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, "timeStamp", { value: performance.now() - lagMs })
+    track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
+  }
+  touch("touchstart", 60, 16)
+  vi.advanceTimersByTime(16)
+  touch("touchmove", 96, 16)
+  vi.advanceTimersByTime(16)
+  touch("touchmove", 132, 16)
+  vi.advanceTimersByTime(16)
+  const atDrag = pixels()
+  expect(atDrag).toBe(72)
+  touch("touchend", undefined, 18)
+  expect(pixels()).toBe(atDrag)
+  vi.advanceTimersByTime(16)
+  const firstStep = pixels() - atDrag
+  expect(firstStep).toBeGreaterThan(15)
+  expect(firstStep).toBeLessThan(40)
+  let previous = pixels()
+  for (let i = 0; i < 15 && settled.length === 0; i++) {
+    vi.advanceTimersByTime(16)
+    const next = pixels()
+    expect(next).toBeGreaterThanOrEqual(previous)
+    expect(next).toBeLessThanOrEqual(304)
+    previous = next
+  }
+  expect(settled).toEqual(["start"])
+  expect(pixels()).toBe(304)
+  slide.destroy()
+})
