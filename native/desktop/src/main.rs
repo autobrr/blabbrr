@@ -138,7 +138,7 @@ impl Window {
             }
             Event::LoginFailed(reason) => {
                 if self.chat.auth == Auth::Open {
-                    self.sign_out();
+                    self.session_expired();
                 }
                 self.signing_in = false;
                 self.form.error = reason;
@@ -224,8 +224,7 @@ impl Window {
             self.away = true;
         }
     }
-    fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
-        self.overlay = None;
+    fn park_draft(&mut self, previous: Option<u64>) {
         if let Some(previous) = previous {
             self.drafts.insert(
                 previous,
@@ -236,6 +235,10 @@ impl Window {
                 ),
             );
         }
+    }
+    fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
+        self.overlay = None;
+        self.park_draft(previous);
         let (draft, reply, quote) = self
             .chat
             .active

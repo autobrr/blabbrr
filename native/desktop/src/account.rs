@@ -76,6 +76,17 @@ impl Window {
         }
         s
     }
+    pub(super) fn session_expired(&mut self) {
+        if self.signing_out.is_some() || self.chat.username.is_none() {
+            self.sign_out();
+            return;
+        }
+        self.park_draft(self.chat.active);
+        let drafts = std::mem::take(&mut self.drafts);
+        self.sign_out();
+        self.drafts = drafts;
+    }
+
     pub fn sign_out(&mut self) {
         let mut settings = self.settings.take();
         settings["remember"] = json!(false);
@@ -136,11 +147,14 @@ impl Window {
 
     pub(super) fn auth_changed(&mut self, previous: Auth, tx: &mut Tx) {
         if previous == Auth::Open {
-            self.sign_out();
+            self.session_expired();
             return;
         }
         match self.chat.auth {
             Auth::Setup | Auth::Locked => {
+                if self.chat.auth == Auth::Setup {
+                    self.drafts.clear();
+                }
                 self.form.set("remember", "yes");
                 if self.demo && !self.form.get("password").is_empty() {
                     self.submit_gate(tx);
@@ -150,8 +164,12 @@ impl Window {
             }
             Auth::Open => {
                 let server = self.form.get("server");
-                let username = self.form.get("username").trim();
-                if self.settings["server"] != server || self.settings["username"] != username {
+                let username = self.chat.username.as_deref().unwrap_or_default();
+                if username.is_empty()
+                    || self.settings["server"] != server
+                    || self.settings["username"] != username
+                {
+                    self.drafts.clear();
                     self.settings["folded"] = json!([]);
                     self.settings["active"] = Value::Null;
                 }

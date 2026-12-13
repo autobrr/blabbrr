@@ -6995,3 +6995,91 @@ fn device_permission() {
     rt.frame(0.016);
     assert_eq!(rt.state.device_state(), DeviceState::Blocked);
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs expires two sessions with unsent drafts"]
+fn recover_drafts() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    let visit = |rt: &mut Runtime<Window>, id| {
+        click(rt, &format!("room-{id}"));
+        wait_for(rt, |s| s.chat.active == Some(id) && !s.chat.loading);
+    };
+    let sign_in = |rt: &mut Runtime<Window>, refused| {
+        wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.signing_in);
+        assert!(rt.state.draft.text.is_empty() && rt.state.reply.is_none());
+        replace_input(rt, "username", "fox");
+        replace_input(rt, "password", "local fixture");
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        if refused {
+            wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+        } else {
+            wait_for(rt, |s| s.chat.synced && s.chat.auth == Auth::Open);
+        }
+    };
+    visit(&mut rt, 4);
+    replace_input(&mut rt, "composer", "parked in spruce");
+    visit(&mut rt, 3);
+    replace_input(&mut rt, "composer", "unfinished reply");
+    rt.update(|s, tx| s.start_reply(84, tx));
+    rt.frame(0.016);
+    click(&mut rt, "quote-option-1");
+    advance_fixture();
+    sign_in(&mut rt, true);
+    sign_in(&mut rt, false);
+    assert_eq!(
+        rt.state.draft.text, web["draft"],
+        "lost active draft after expiry"
+    );
+    let reply = rt.state.reply.as_ref().expect("lost reply after expiry");
+    assert_eq!(reply.to, 84);
+    assert_eq!(reply.snippet, web["target"]);
+    assert_eq!(rt.state.quote, QuoteMode::Always);
+    visit(&mut rt, 4);
+    assert_eq!(
+        rt.state.draft.text, web["parked"],
+        "lost parked draft after expiry"
+    );
+    visit(&mut rt, 3);
+    advance_fixture();
+    sign_in(&mut rt, false);
+    assert!(
+        rt.state.draft.text.is_empty() && rt.state.reply.is_none(),
+        "draft crossed accounts"
+    );
+    visit(&mut rt, 4);
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "parked draft crossed accounts"
+    );
+    replace_input(&mut rt, "composer", "discard on sign out");
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Account");
+    click(&mut rt, "logout");
+    sign_in(&mut rt, false);
+    visit(&mut rt, 4);
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "draft survived explicit logout"
+    );
+    replace_input(&mut rt, "composer", "same account only");
+    let server = string(&rt.state.settings["server"]).to_owned();
+    for (address, expected) in [
+        (&server, "same account only"),
+        (&format!("{server}/other"), ""),
+    ] {
+        advance_fixture();
+        wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+        click(&mut rt, "change-server");
+        replace_input(&mut rt, "server", address);
+        click(&mut rt, "login");
+        sign_in(&mut rt, false);
+        visit(&mut rt, 4);
+        assert_eq!(
+            rt.state.draft.text, expected,
+            "draft after choosing a server"
+        );
+    }
+}

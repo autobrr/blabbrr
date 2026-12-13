@@ -253,6 +253,7 @@ enum Effect {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub username: Option<String>,
     pub link: Link,
     pub synced: bool,
     pub stage: Stage,

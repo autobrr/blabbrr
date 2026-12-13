@@ -140,6 +140,90 @@ function failingHistory() {
   }
 }
 
+function expiringSession() {
+  let stream
+  let locked = false
+  let attempts = 0
+  let username = "fox"
+  return (path, res) => {
+    if (path === "/advance") {
+      locked = true
+      stream.end()
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/events" && !locked) {
+      stream = res
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.write("event: snapshot\ndata: " + JSON.stringify(north) + "\n\n")
+    } else if (path === "/api/auth/logout") {
+      locked = true
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/auth/check-setup") {
+      res.end(JSON.stringify({ setupRequired: false }))
+    } else if (path === "/api/auth/login" && ++attempts > 1) {
+      locked = false
+      if (attempts === 3) username = "elm"
+      res.end(JSON.stringify({ username }))
+    } else if (path === "/api/auth/me" && !locked) {
+      res.end(JSON.stringify({ username }))
+    } else if (["/api/auth/login", "/api/auth/me", "/api/events"].includes(path)) {
+      res.writeHead(401)
+      res.end('{"error":"Sign in again."}')
+    } else return false
+    return true
+  }
+}
+
+async function recoverDrafts(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const visit = name => page.locator(".room", { hasText: name }).first().click()
+    const signIn = async (refusal = false) => {
+      await page.getByLabel("Username").fill("fox")
+      await page.getByLabel("Password", { exact: true }).fill("local fixture")
+      await page.getByRole("button", { name: "Sign in" }).click()
+      if (refusal) await page.locator(".gate-card .form-error[data-shown]").waitFor()
+      else await field.waitFor()
+    }
+    await visit("spruce")
+    await field.fill("parked in spruce")
+    await visit("maple")
+    await field.fill("unfinished reply")
+    await field.press("Alt+ArrowUp")
+    const quote = page.locator(".reply-bar-quote").getByText("Quote", { exact: true })
+    await quote.click()
+    await advance(url)
+    await signIn(true)
+    await signIn()
+    const draft = await field.inputValue()
+    const target = await page.locator(".reply-bar-target span").innerText()
+    assert.equal(await quote.getAttribute("aria-checked"), "true")
+    assert.equal(draft, "unfinished reply")
+    assert.equal(target, "Line 84")
+    await visit("spruce")
+    const parked = await field.inputValue()
+    assert.equal(parked, "parked in spruce")
+    await visit("maple")
+    await advance(url)
+    await signIn()
+    assert.equal(await field.inputValue(), "")
+    assert.equal(await page.locator(".reply-bar").count(), 0)
+    await visit("spruce")
+    assert.equal(await field.inputValue(), "")
+    await field.fill("discard on sign out")
+    const account = await openSettings(page, "account")
+    await account.getByRole("button", { name: "Sign out", exact: true }).click()
+    await signIn()
+    await visit("spruce")
+    assert.equal(await field.inputValue(), "")
+    return { draft, target, parked }
+  } finally {
+    await browser.close()
+  }
+}
+
 function controlledStream(steps) {
   let stream
   let frame = 0
@@ -156,7 +240,7 @@ function controlledStream(steps) {
       res.writeHead(200, { "Content-Type": "text/event-stream" })
       res.flushHeaders()
       send()
-    } else {
+    } else if (path === "/advance") {
       frame++
       assert(frame < steps.length)
       if (steps[frame] === null) {
@@ -165,7 +249,8 @@ function controlledStream(steps) {
       } else send()
       res.writeHead(204)
       res.end()
-    }
+    } else return false
+    return true
   }
 }
 
@@ -1234,12 +1319,12 @@ let may = []
 let stageStream
 let failure
 const server = createServer((req, res) => {
-  const path = req.url.split("?")[0]
+  const path = req.url.split("?")[0].replace(/^\/other(?=\/api\/)/, "")
   if (relay && ["/advance", "/api/events", "/api/buffers/3/messages", "/api/buffers/3/members", "/api/buffers/3/relays"].includes(path)) {
     return relay(req, res, path)
   }
   if (delayed && req.method === "POST" && (path === "/advance" || path === "/api/buffers/3/messages")) return delayed(req, res)
-  if (stageStream && (path === "/api/events" || path === "/advance")) return stageStream(path, res)
+  if (stageStream?.(path, res)) return
   if (path === "/api/events") {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
     res.write("event: snapshot\ndata: " + JSON.stringify(failure ? rooms : snapshot) + "\n\n")
@@ -1757,13 +1842,14 @@ async function sessionNotice(url) {
 }
 
 async function run(test, read, steps, lines = messages, history) {
+  const startStream = typeof steps === "function" ? steps : () => steps && controlledStream(steps)
   failure = history?.()
   historyLines = lines
   const port = server.address().port
-  stageStream = steps && controlledStream(steps)
+  stageStream = startStream()
   settingsReads = 0
   const layout = await read("http://127.0.0.1:" + port)
-  stageStream = steps && controlledStream(steps)
+  stageStream = startStream()
   settingsReads = 0
   failure = history?.()
   if (relay) relay = relayHistory()
@@ -1800,6 +1886,7 @@ try {
   await run("reply_keys", replyKeys, [channel])
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]
+  await run("recover_drafts", recoverDrafts, expiringSession)
   await run("device_permission", devicePermission, [channel])
   await run("choice_keys", choiceKeys, [channel])
   may = []

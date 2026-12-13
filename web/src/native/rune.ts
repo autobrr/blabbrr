@@ -395,7 +395,7 @@ export function drain() {
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
     view: state !== previous ? {
-      auth: state.auth, active, link: state.link, synced: state.synced,
+      auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
