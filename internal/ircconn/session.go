@@ -751,8 +751,11 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return
 	}
+	unsure := s.refusedAt(message.Params[1])
 	s.sink.Line(errorLine(message.Params[1], message.Params[len(message.Params)-1]))
-	s.release(message.Params[1])
+	for _, entry := range unsure {
+		s.answer(entry, receipt{})
+	}
 }
 
 func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text string) Line {

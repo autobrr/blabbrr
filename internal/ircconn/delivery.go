@@ -154,9 +154,10 @@ func (s *Session) claimedLocked(command, target, payload string) int {
 	return -1
 }
 
-func (s *Session) release(target string) {
+func (s *Session) refusedAt(target string) []*awaited {
 	folded := domain.Fold(target)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	var unsure []*awaited
 	s.awaited = slices.DeleteFunc(s.awaited, func(entry *awaited) bool {
 		if entry.target != folded || !entry.waiting {
@@ -167,10 +168,7 @@ func (s *Session) release(target string) {
 		}
 		return entry.hidden
 	})
-	s.mu.Unlock()
-	for _, entry := range unsure {
-		s.answer(entry, receipt{})
-	}
+	return unsure
 }
 
 func (s *Session) dropAwaitedLocked() []*awaited {

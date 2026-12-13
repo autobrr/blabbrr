@@ -271,6 +271,66 @@ func TestAnEchoGoesToTheSendThatWaitsForIt(t *testing.T) {
 	}
 }
 
+type onRefusal struct {
+	*recorder
+	then func()
+}
+
+func (r onRefusal) Line(line ircconn.Line) {
+	r.recorder.Line(line)
+	if line.Kind == domain.KindError {
+		r.then()
+	}
+}
+
+func TestASendMadeTheMomentARefusalShowsStillWaitsForItsOwnEcho(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Lacks: echoOnly.lacks})
+	heard, tried := make(chan struct{}, 1), make(chan struct{})
+	server.OnHeard(func(simnet.Heard) {
+		select {
+		case heard <- struct{}{}:
+		default:
+		}
+	})
+	within := func(what string, done <-chan struct{}) bool {
+		deadline := time.NewTimer(waitLimit)
+		defer deadline.Stop()
+		select {
+		case <-done:
+			return true
+		case <-deadline.C:
+			t.Errorf("gave up waiting for %s", what)
+			return false
+		}
+	}
+	timing := fastTiming
+	timing.EchoWait = 2 * time.Second
+	var (
+		session *ircconn.Session
+		again   sync.WaitGroup
+		sent    []ircconn.Line
+		err     error
+	)
+	sink := onRefusal{recorder: newRecorder(), then: sync.OnceFunc(func() {
+		defer close(tried)
+		server.Hold("mira")
+		again.Go(func() { sent, err = session.Say(t.Context(), "mira", "knock", ircconn.SayOptions{}) })
+		within("the server to hear the second try", heard)
+	})}
+	session = ircconn.Start(t.Context(), ircconn.Config{Address: server.Addr(), Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}, Timing: timing}, sink)
+	t.Cleanup(session.Stop)
+	sink.waitFor(t, "join", hasLine(func(line ircconn.Line) bool { return line.Kind == domain.KindJoin && line.Self }))
+	if err := session.Quote(t.Context(), "PRIVMSG mira :knock"); err != nil {
+		t.Fatal(err)
+	}
+	if !within("the refusal of the raw line", tried) {
+		return
+	}
+	if again.Wait(); err != nil || len(sent) != 1 || sent[0].MsgID == "" {
+		t.Fatalf("sent = %+v (%v), want the second try confirmed by its echo, not ended by the refusal of the first", sent, err)
+	}
+}
+
 func TestARefusedRawLineDoesNotHideWhatAnotherClientOfYoursSaysNext(t *testing.T) {
 	for _, kind := range []network{modern, echoOnly} {
 		t.Run(kind.name, func(t *testing.T) {
