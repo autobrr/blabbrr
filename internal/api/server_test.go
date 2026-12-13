@@ -1059,6 +1059,16 @@ func TestTheOtherDeviceSeesBookmarksReadMarkersAndConversationSettings(t *testin
 	if revised.Buffer != line.Buffer || len(revised.Messages) != 1 || revised.Messages[0].ID != line.ID || !revised.Messages[0].Bookmarked {
 		t.Fatalf("the other device got the wrong bookmark: %+v", revised)
 	}
+	reconnected := openStream(t, server, "?after="+message)
+	var snapshot struct {
+		Bookmarks []domain.MessageID `json:"bookmarks"`
+	}
+	if err := json.Unmarshal([]byte(reconnected.next(t, "snapshot").data), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snapshot.Bookmarks, []domain.MessageID{line.ID}) {
+		t.Fatalf("no bookmark for %d after reconnect: %v", line.ID, snapshot.Bookmarks)
+	}
 	read := func(body string, version int64, unread int) {
 		t.Helper()
 		response := phone.expect("setting the read position", http.MethodPut, path+"read", body, http.StatusOK)

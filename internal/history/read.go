@@ -80,6 +80,17 @@ func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
 	return buffers, nil
 }
 
+func (r *Reader) Bookmarks(ctx context.Context) ([]domain.MessageID, error) {
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`SELECT id FROM messages WHERE flags & %d != 0 ORDER BY id`, flagBookmark))
+	if err != nil {
+		return nil, fmt.Errorf("list bookmarks: %w", err)
+	}
+	return collect(rows, func(rows *sql.Rows) (domain.MessageID, error) {
+		var id domain.MessageID
+		return id, rows.Scan(&id)
+	})
+}
+
 func (r *Reader) Buffer(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	return loadBuffer(ctx, r.db, id)
 }

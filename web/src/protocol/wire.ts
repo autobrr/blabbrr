@@ -158,6 +158,7 @@ export const linkPreview = z.object({
 })
 
 export const snapshot = z.object({
+  bookmarks: z.array(id).optional(),
   networks: z.array(networkStatus),
   buffers: z.array(buffer),
   head: id,

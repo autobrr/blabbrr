@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -229,6 +229,7 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
@@ -414,6 +415,7 @@ export function createSession(options: SessionOptions): Session {
 
   const clearAccount = () => {
     accountRevision++
+    bookmarks = undefined
     heldUnread = null
     preferred = null
     parked.clear()
@@ -474,9 +476,28 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const withBookmark = (message: Message) => {
+    const saved = bookmarks?.has(message.id)
+    return saved === undefined || !!message.bookmarked === saved ? message : { ...message, bookmarked: saved }
+  }
+
+  const restoreBookmarks = (saved: readonly MessageId[] | undefined) => {
+    bookmarks = saved && new Set(saved)
+    if (!bookmarks) return
+    for (const [buffer, timeline] of state.timelines) {
+      const loaded = messagesOf(timeline)
+      if (timeline.edge.kind === "detached") loaded.push(...timeline.edge.tail)
+      const changed = loaded.map(withBookmark).filter((line, index) => line !== loaded[index])
+      if (changed.length) dispatch(buffer, { type: "revised", messages: changed })
+    }
+  }
+
   const load = (buffer: BufferId, fetch: Fetch) => {
     const request = api.page(buffer, fetch.cursor, limits.page).then(
-      (page) => dispatch(buffer, { type: "page", fetch, page }),
+      (page) => {
+        const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
+        dispatch(buffer, { type: "page", fetch, page: current })
+      },
       (error: unknown) => {
         if (state.timelines.get(buffer)?.load !== fetch.load) return
         refused(error)
@@ -739,6 +760,7 @@ export function createSession(options: SessionOptions): Session {
           savedPreferences: book.saved,
         })
         refreshQuiet()
+        restoreBookmarks(event.snapshot.bookmarks)
         if (!event.resumed) {
           applyGap(event.snapshot.head)
         }
@@ -777,6 +799,12 @@ export function createSession(options: SessionOptions): Session {
         roster.invalidate(event.buffer)
         return
       case "revised":
+        if (bookmarks) {
+          for (const message of event.messages) {
+            if (message.bookmarked) bookmarks.add(message.id)
+            else bookmarks.delete(message.id)
+          }
+        }
         dispatch(event.buffer, { type: "revised", messages: event.messages })
         return
       case "preferences":

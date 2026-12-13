@@ -561,6 +561,29 @@ describe("session", () => {
     expect(told).toBe(2)
   })
 
+  it("refreshes both added and removed bookmarks after a disconnect without moving the reader", async () => {
+    const built = await started([message(1, { bookmarked: true }), message(2), message(3)], { bookmarks: [1] })
+    built.session.follow(1, false)
+    const before = built.session.getState().timelines.get(1)!
+    const snapshot = { networks: [network], buffers: [buffer(1)], head: 3, preferences: defaultPreferences, bookmarks: [2] }
+    built.emit({ type: "snapshot", resumed: true, snapshot })
+    const after = built.session.getState().timelines.get(1)!
+    expect(messagesOf(after).filter((entry) => entry.bookmarked).map((entry) => entry.id)).toEqual([2])
+    expect(messagesOf(after)[2]).toBe(messagesOf(before)[2])
+    expect(after.following).toBe(false)
+    expect(after.load).toBe(before.load)
+    built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, bookmarks: [] } })
+    expect(messagesOf(built.session.getState().timelines.get(1)!).some((entry) => entry.bookmarked)).toBe(false)
+  })
+
+  it("keeps a bookmark added while the history response is on the way", async () => {
+    const built = await started([message(1), message(2, { buffer: 2 })], { bookmarks: [] })
+    built.session.open(2)
+    built.emit({ type: "revised", buffer: 2, messages: [message(2, { buffer: 2, bookmarked: true })] })
+    await built.flush()
+    expect(messagesOf(built.session.getState().timelines.get(2)!)[0]?.bookmarked).toBe(true)
+  })
+
   it("relabels the lines it shows when the server finds that their nick relays others, and leaves the rest alone", async () => {
     const built = await started([message(1, { nick: "Bridge", text: "[ivy] hi" }), message(2), message(3, { nick: "Bridge", text: "[oak] yo" })])
     const before = built.session.getState().timelines.get(1)

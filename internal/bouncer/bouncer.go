@@ -63,6 +63,7 @@ type ReplyPlan struct {
 type Snapshot struct {
 	Networks    []domain.NetworkStatus `json:"networks"`
 	Buffers     []domain.Buffer        `json:"buffers"`
+	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
 }
@@ -222,7 +223,11 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Head: head, Preferences: b.preferences()}
+	bookmarks, err := b.reader.Bookmarks(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences()}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
