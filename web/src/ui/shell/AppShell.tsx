@@ -259,7 +259,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
-          <IconAction label="Show networks and channels" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
+          <IconAction label="Show networks and channels" data-pane-toggle="" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
             <Menu aria-hidden />
             {mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
@@ -282,6 +282,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             label={peopleDocked ? people.hide : people.show}
             size="sm"
             className="head-people h-9"
+            data-pane-toggle=""
             aria-busy={members.state === "loading"}
             onClick={(event) => (sides.people === "Pane" ? showPane.current?.("end", event.timeStamp) : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
           >

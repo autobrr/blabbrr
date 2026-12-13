@@ -71,6 +71,21 @@ it.each(["start", "end"] as const)("returns focus when the opening of %s is inte
   expect(document.activeElement).toBe(trigger)
 })
 
+it.each(["start", "end"] as const)("keeps the composer focused if the user immediately reverses %s", (side) => {
+  const { field, move, advance, scrim, pane } = mount()
+  field.focus()
+  move(side)
+  advance(75)
+  expect(scrim.hasAttribute("inert")).toBe(false)
+  expect(field.closest("[inert]")).toBeNull()
+  act(() => scrim.click())
+  advance(220)
+  expect(pane()).toBe("chat")
+  expect(document.activeElement).toBe(field)
+  expect(field.value).toBe("draft")
+  expect(scrim.hasAttribute("inert")).toBe(true)
+})
+
 it.each(["start", "end"] as const)("keeps the chat covered until Escape closes %s", (side) => {
   const { move, advance, field, scrim } = mount()
   move(side)

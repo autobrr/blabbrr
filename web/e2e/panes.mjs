@@ -545,6 +545,31 @@ await scrim(width - 30)()
 await shownAs("chat")
 await settle()
 
+async function closeKeyboard(field, move, destination) {
+  await field.tap()
+  await field.evaluate(input => {
+    if (document.activeElement !== input) throw new Error("Keyboard check needs a focused field")
+    window.blurPane = null
+    input.addEventListener("blur", () => { window.blurPane = document.querySelector(".panes").dataset.shown }, { once: true })
+  })
+  await move()
+  await shownAs(destination)
+  await page.waitForFunction(() => window.blurPane !== null, undefined, { timeout: 5000 })
+  const atBlur = await page.evaluate(() => window.blurPane)
+  check(atBlur === destination, `the ${destination} pane finishes moving before keyboard dismissal`, atBlur)
+}
+const draft = page.locator(".composer textarea")
+const filter = page.getByRole("searchbox", { name: /Find someone in #help/ })
+await draft.fill("Keep this draft")
+await closeKeyboard(draft, () => channels.tap(), "start")
+await scrim(width - 30)()
+await shownAs("chat")
+await closeKeyboard(draft, () => swipe(-168, { x: 305, steps: 5 }), "end")
+await closeKeyboard(filter, scrim(30), "chat")
+await closeKeyboard(draft, () => page.getByRole("button", { name: /people in #help/ }).tap(), "end")
+await closeKeyboard(filter, () => swipe(164, { x: 40, steps: 5 }), "chat")
+check(await draft.inputValue() === "Keep this draft", "keyboard dismissal keeps the draft")
+
 const layout = () =>
   page.evaluate(() => {
     const panes = document.querySelector(".panes")

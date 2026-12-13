@@ -360,6 +360,10 @@
     border-inline-start: 1px solid var(--border);
   }
 
+  .pane-side[aria-modal="false"] {
+    pointer-events: none;
+  }
+
   .pane-side[data-pane="start"] .sidebar {
     border-inline-end: 0;
   }
