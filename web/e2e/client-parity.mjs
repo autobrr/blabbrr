@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
-import { layout, textSizes } from "../src/core/presentation/layout.ts"
+import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
 import { baseUrl, dismissPanel, measureControls, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
@@ -1203,30 +1203,34 @@ async function measureSearch() {
 
 async function measurePeople(selector) {
   const panel = page.locator(selector)
-  await panel.locator(".members-row").first().waitFor()
-  const rows = await panel.locator(".member").evaluateAll((members) => members.map((member) => {
-    const box = member.getBoundingClientRect()
-    const nick = member.querySelector(".member-nick").getBoundingClientRect()
-    const more = member.parentElement.querySelector(".member-menu")?.getBoundingClientRect()
-    return {
-      height: box.height,
-      inset: member.querySelector(".role") ? nick.x - box.x : null,
-      fits: nick.top >= box.top && nick.bottom <= box.bottom && (!more || (more.top >= box.top && more.bottom <= box.bottom)),
-    }
-  }))
-  assert.ok(rows.length && rows.every((row) => row.height === 28 && row.fits), "compact member rows must contain names and moderation buttons")
-  assert.equal(new Set(rows.map((row) => row.inset).filter((x) => x !== null)).size, 1, "ranked names should line up")
-  return panel.evaluate((node) => {
+  await panel.locator(".member").first().waitFor()
+  const { rows, boxes } = await panel.evaluate((node) => {
+    const rows = Array.from(node.querySelectorAll(".member"), (member) => {
+      const box = member.getBoundingClientRect()
+      const nick = member.querySelector(".member-nick").getBoundingClientRect()
+      const more = member.parentElement.querySelector(".member-menu")?.getBoundingClientRect()
+      return {
+        height: box.height,
+        inset: member.querySelector(".role") ? nick.x - box.x : null,
+        fits: nick.top >= box.top && nick.bottom <= box.bottom && (!more || (more.top >= box.top && more.bottom <= box.bottom)),
+      }
+    })
     const rect = (selector) => {
       const box = (selector ? node.querySelector(selector) : node)?.getBoundingClientRect()
       return box ? [box.x, box.y, box.width, box.height] : null
     }
-    return {
+    const boxes = {
       "people-panel": rect(), "people-filter": rect(".search-input"), "people-title": rect(".sheet-title"),
       "close-people": rect(".sheet-head button"), "people-total": rect(".members-total"), people: rect(".members"),
       "group-owner": rect('.members-heading[aria-label^="Owners,"]'), "member-CopperComet": rect('button[title="Mention CopperComet"]'),
     }
+    return { rows, boxes }
   })
+  assert(rows.length, "Missing members in " + selector)
+  const invalid = rows.filter((row) => row.height !== 28 || !row.fits)
+  assert.deepEqual(invalid, [], "Compact member rows must contain names and moderation buttons in " + selector)
+  assert.equal(new Set(rows.map((row) => row.inset).filter((x) => x !== null)).size, 1, "ranked names should line up")
+  return boxes
 }
 
 try {
@@ -1359,6 +1363,9 @@ try {
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
+    const expected = sidePanels({ wide: width >= wide, roomy: width >= roomy, channels: true, people: true, hasMembers: true })
+    await page.locator(".app > .sidebar").waitFor({ state: expected.channels === "Dock" ? "visible" : "detached" })
+    await page.locator(".app > .people-dock").waitFor({ state: expected.people === "Dock" ? "visible" : "detached" })
     await page.waitForSelector(".stage .row[data-lead] .body")
     await page.evaluate(async () => {
       await document.fonts.ready
@@ -1390,7 +1397,8 @@ try {
         lineHeight: Number.parseFloat(getComputedStyle(body.querySelector(".text")).lineHeight),
       }
     }, textSizes.indexOf(size))
-    if (measured.boxes["people-panel"]) Object.assign(measured.boxes, await measurePeople(".people-dock"))
+    assert.equal(Boolean(measured.boxes["people-panel"]), expected.people === "Dock", "People dock at " + width)
+    if (expected.people === "Dock") Object.assign(measured.boxes, await measurePeople(".people-dock"))
     layouts.push(measured)
   }
   const wide = layout.wide * 16
