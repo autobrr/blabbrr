@@ -27,7 +27,7 @@ async function checkSelection(row) {
 }
 
 async function sweepMessageActions() {
-  const rows = page.locator(".timeline article.row:has(> .row-actions)")
+  const rows = page.locator(".timeline article.row[data-row^='m']")
   const points = await rows.evaluateAll((rows) => {
     const log = document.querySelector(".timeline .scroller").getBoundingClientRect()
     return rows.flatMap((row) => {
@@ -39,9 +39,10 @@ async function sweepMessageActions() {
   const visited = new Set()
   for (const { x, y } of points) {
     await page.mouse.move(x, y)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const { hovered, visible } = await rows.evaluateAll((rows) => ({
       hovered: rows.filter((row) => row.matches(":hover")).map((row) => row.dataset.row),
-      visible: rows.filter((row) => row.querySelector(".row-actions").getClientRects().length).map((row) => row.dataset.row),
+      visible: rows.filter((row) => row.querySelector(".row-actions")?.getClientRects().length).map((row) => row.dataset.row),
     }))
     assert.deepEqual(visible, hovered, "Only the hovered message should show actions")
     if (hovered.length) visited.add(hovered[0])
@@ -68,6 +69,9 @@ async function measureMessageActions() {
     await mine.locator("button.reply-context").focus()
     await mine.locator("button.reply-context:focus-visible").waitFor()
   }
+  await field.hover()
+  await focusActions()
+  await mine.locator(".row-actions").waitFor({ state: "visible" })
   const views = []
   for (const width of [1280, 720, 390]) {
     await page.setViewportSize({ width, height: 800 })

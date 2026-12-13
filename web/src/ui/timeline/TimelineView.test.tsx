@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest"
 import { layout } from "@/core/presentation"
 import { createTimeline, type Timeline } from "@/core/timeline"
 import type { Buffer, Message } from "@/protocol"
+import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
 vi.mock("../kit/context", () => ({
@@ -30,7 +31,7 @@ it("expires a jump into a cached conversation when React replays mount effects",
   try {
     act(() => root.render(
       <StrictMode>
-        <TimelineView buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+        <TimelineView touch={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
       </StrictMode>,
     ))
     expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m7")
@@ -39,6 +40,39 @@ it("expires a jump into a cached conversation when React replays mount effects",
   } finally {
     act(() => root.unmount())
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("builds desktop actions only for messages the reader visits", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const messages: Message[] = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 1, ts: i * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false,
+  }))
+  const props = {
+    chunk: { key: "first", messages }, previous: null, divider: null, flash: null,
+    now: 100_000, statusMode: "grouped" as const, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
+  }
+  try {
+    act(() => root.render(<ChunkView {...props} touch={false} />))
+    const rows = host.querySelectorAll("article.row")
+    expect(rows).toHaveLength(messages.length)
+    expect(host.querySelectorAll(".row-actions button")).toHaveLength(0)
+    act(() => { rows[0]?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })) })
+    expect(rows[0]?.querySelectorAll(".row-actions button")).toHaveLength(2)
+    expect(host.querySelectorAll(".row-actions button")).toHaveLength(2)
+    act(() => { rows[1]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+    expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(2)
+    act(() => root.render(<ChunkView {...props} touch />))
+    expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
+    act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+    act(() => root.render(<ChunkView {...props} touch={false} />))
+    expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(2)
+    expect(host.querySelectorAll(".row-actions")).toHaveLength(3)
+  } finally {
+    act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })

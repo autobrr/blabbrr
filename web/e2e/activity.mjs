@@ -589,6 +589,20 @@ async function copyFeedback(url) {
   try {
     const row = page.locator('[data-row="m84"]')
     await row.hover()
+    const active = async id => {
+      const selector = '[data-row="m' + id + '"]'
+      await page.locator(selector + ":hover .row-actions").waitFor({ timeout: 3000 })
+      assert.equal(await page.locator(".scroller .row-actions:visible").count(), 1)
+    }
+    await active(84)
+    await advance(url)
+    await active(85)
+    await page.locator(".scroller").evaluate(box => {
+      const top = id => box.querySelector('[data-row="m' + id + '"]').getBoundingClientRect().top
+      box.scrollTop += top(82) - top(85)
+    })
+    await active(82)
+    await row.hover()
     const copy = row.locator("button.copy")
     await copy.waitFor()
     await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
@@ -624,7 +638,9 @@ async function copyFeedback(url) {
     const first = await start()
     await page.clock.runFor(50)
     await check("Copy text")
+    await page.mouse.move(0, 0)
     await finish(first, true)
+    await row.hover()
     await check("Copied")
     await page.clock.runFor(800)
     await finish(await start(), true)
@@ -2482,7 +2498,8 @@ try {
   const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }
   await run("setup_link", setupLink, [channel])
   await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
-  await run("copy_feedback", copyFeedback, [channel])
+  const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
+  await run("copy_feedback", copyFeedback, [channel, arrivals[0]])
   await run("copy_selection", copySelection, [channel], excerpt)
   const longName = "W".repeat(32)
   const longReply = messages.slice()
@@ -2539,7 +2556,6 @@ try {
   for (const [id, to] of [[84, 80], [83, 43]]) {
     replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }
   }
-  const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
   await run("return_to_start", returnToStart, [north])
   await run("follow_replies", followReplies, [north, ...arrivals], replies)
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))

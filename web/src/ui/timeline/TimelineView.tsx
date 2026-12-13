@@ -15,6 +15,7 @@ import { PendingRow } from "./PendingRow"
 import { copySelection } from "./selection"
 
 type Props = {
+  readonly touch: boolean
   readonly buffer: Buffer
   readonly name: string
   readonly timeline: Timeline
@@ -26,7 +27,7 @@ type Props = {
 
 const { followSlackPx, targetOffsetRatio } = layout
 
-export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
+export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
   const bufferId = buffer.id
   const scroller = useRef<HTMLDivElement>(null)
@@ -234,6 +235,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
               <ChunkView
                 key={chunk.key}
                 chunk={chunk}
+                touch={touch}
                 previous={before}
                 divider={divider}
                 flash={flash !== null && chunk.messages.some((message) => message.id === flash) ? flash : null}
