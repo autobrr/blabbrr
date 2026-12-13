@@ -6963,7 +6963,12 @@ fn copy_selection() {
             },
         });
         rt.frame(0.016);
-        assert_eq!(rt.state.draft.text, case["draft"]);
+        let (start, end) = rt.state.draft.range();
+        assert_eq!(
+            &rt.state.draft.text[start..end],
+            case["draft"],
+            "Selected draft"
+        );
         let [left, top, _, height] = rt
             .elements()
             .into_iter()
@@ -6997,6 +7002,7 @@ fn copy_selection() {
             };
             let from = point(first, start);
             let to = point(last, end);
+            let inside = point(first, start + 1);
             let original = point(first, 0);
             let author = point("author-80", 1);
             let (down, up) = if backwards { (to, from) } else { (from, to) };
@@ -7006,7 +7012,7 @@ fn copy_selection() {
             rt.frame(0.016);
             assert_eq!(rt.selection().unwrap().backward(), backwards);
             assert!(
-                selected(&rt, from.0 + 5., from.1),
+                selected(&rt, inside.0, inside.1),
                 "Selection paint {name} {width}"
             );
             if start != 0 {

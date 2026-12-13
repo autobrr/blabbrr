@@ -37,7 +37,7 @@ for (const file of globSync("**/*.rs", { cwd: desktop })) {
   if (file !== "theme.rs" && /\.selectable\s*\(/.test(code)) {
     problems.push(file + " must use selectable_text for the theme’s selection color")
   }
-  if (file !== "theme.rs" && /rune::text_input\b/.test(code)) {
+  if (file !== "theme.rs" && /\brune\s*::\s*(?:\{[^}]*\b)?text_input\b/.test(code)) {
     problems.push(file + " must use the themed text_input for editable selections")
   }
   if (file !== "picker.rs" && file !== "composer.rs" && /\.role\s*\(\s*"combobox"/.test(code)) {
