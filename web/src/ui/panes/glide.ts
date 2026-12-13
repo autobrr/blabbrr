@@ -2,7 +2,7 @@ import { paneWheel } from "@/core/presentation"
 
 import { drag, nearest, position, release, type Pane } from "./settle"
 
-const glideMs = 180
+const glideMs = 150
 const slop = 8
 
 type Swipe = {
@@ -45,9 +45,9 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     return target === "chat" ? nearest(offset) : target
   }
 
-  function move(pane: Pane, animate = true, tap?: number) {
+  function move(pane: Pane, animate = true, time?: number) {
     const now = performance.now()
-    const started = tap === undefined ? now : Math.min(tap, now)
+    const started = time === undefined ? now : Math.min(time, now)
     cancelAnimationFrame(frame)
     target = pane
     const from = offset
@@ -61,6 +61,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       finish()
       return
     }
+    if (pane !== "chat") land(pane)
     const tick = () => {
       const t = (performance.now() - started) / glideMs
       if (t >= 1) {
@@ -68,7 +69,6 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
         return
       }
       paint(to + (from - to) * (1 - t) ** 3)
-      land(interactivePane())
       frame = requestAnimationFrame(tick)
     }
     tick()
@@ -133,7 +133,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     if (swipe?.moving) {
       const speed = event.timeStamp - swipe.time > 80 ? 0 : swipe.speed
       const pane = release(swipe.origin, offset, speed, hasEnd)
-      move(pane)
+      move(pane, true, event.timeStamp)
       choose(pane)
     }
     swipe = null

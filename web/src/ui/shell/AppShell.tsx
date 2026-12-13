@@ -12,7 +12,7 @@ import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
-import { Panes, type Pane } from "../panes"
+import { Panes, type ShowPane } from "../panes"
 import { Button, toast, Toaster } from "../primitives"
 import { SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
@@ -113,8 +113,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const peopleButton = useRef<HTMLButtonElement>(null)
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
-  const [{ pane, started }, showPane] = useState<{ pane: Pane; started?: number }>({ pane: "chat" })
-  const setPane = (next: Pane, time?: number) => showPane({ pane: next, started: time })
+  const showPane = useRef<ShowPane>(null)
   const [subject, setSubject] = useState<NetworkId | null>(null)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
   const content = useSessionState(stageContent)
@@ -168,7 +167,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     (id: BufferId) => {
       session.open(id)
       setPanel(null)
-      setPane("chat")
+      showPane.current?.("chat")
     },
     [session],
   )
@@ -176,7 +175,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     (id: BufferId, message: MessageId) => {
       session.jump(id, message)
       setPanel(null)
-      setPane("chat")
+      showPane.current?.("chat")
     },
     [session],
   )
@@ -207,7 +206,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         drafts.mention(bufferId, nick, touch ? "skip" : peopleDocked ? "now" : "onReturn")
       }
       setPanel(null)
-      setPane("chat")
+      showPane.current?.("chat")
     },
     [bufferId, drafts, peopleDocked, touch],
   )
@@ -240,7 +239,6 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const memberProps = { buffer, members, name, me: network?.nick ?? "", onMention: mention, onAsk: moderation.onAsk }
   const people = memberButton(name, members.list?.length)
   if (panel?.kind === "members" && sides.people !== "Sheet") setPanel(null)
-  if (pane !== "chat" && (wide || (pane === "end" && sides.people === "Absent"))) setPane("chat")
   const hidePeople = () => {
     docked.toggle("people")
     requestAnimationFrame(() => {
@@ -259,7 +257,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
-          <IconAction label="Show networks and channels" onClick={(event) => setPane("start", event.timeStamp)}>
+          <IconAction label="Show networks and channels" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
             <Menu aria-hidden />
             {mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
@@ -283,7 +281,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             size="sm"
             className="head-people h-9"
             aria-busy={members.state === "loading"}
-            onClick={(event) => (sides.people === "Pane" ? setPane("end", event.timeStamp) : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
+            onClick={(event) => (sides.people === "Pane" ? showPane.current?.("end", event.timeStamp) : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
           >
             <Users aria-hidden />
             <span aria-hidden>{people.count}</span>
@@ -331,13 +329,11 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         </>
       ) : (
         <Panes
-          shown={pane}
-          started={started}
+          ref={showPane}
           returnTarget={drafts.takeFocus}
-          onShown={setPane}
           start={sidebar}
           startLabel="Networks and channels"
-          end={sides.people !== "Pane" ? null : <MembersList key={buffer?.id ?? 0} {...memberProps} onClose={() => setPane("chat")} />}
+          end={sides.people !== "Pane" ? null : <MembersList key={buffer?.id ?? 0} {...memberProps} onClose={() => showPane.current?.("chat")} />}
           endLabel={`People in ${name}`}
         >
           {stage}

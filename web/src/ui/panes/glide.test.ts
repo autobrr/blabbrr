@@ -24,7 +24,7 @@ it.each(["start", "end"] as const)("paints %s on dispatch and catches up after a
   slide.sync(side, true, tap)
   const progress = () => Math.abs(Number(track.style.getPropertyValue("--pane-offset")))
   const initial = progress()
-  vi.advanceTimersByTime(150)
+  vi.advanceTimersByTime(100)
   frames[0]?.(tap + 32)
   expect(progress()).toBe(1)
   expect(settled).toHaveBeenCalledExactlyOnceWith(side)
@@ -152,4 +152,39 @@ describe.each(["start", "end"] as const)("interrupting the %s pane", (side) => {
       }
     }
   })
+})
+
+it.each(["start", "end"] as const)("includes delayed touch release in the journey to %s and back", (side) => {
+  vi.useFakeTimers()
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  const track = document.createElement("div")
+  const start = document.createElement("aside")
+  start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
+  const settled: Pane[] = []
+  const slide = paneMotion({
+    track, start, scrim: document.createElement("button"), land: vi.fn(),
+    settle: (pane) => settled.push(pane), choose: (pane) => slide.sync(pane, true),
+  })
+  slide.sync("chat", true)
+  const touch = (type: string, x?: number, delay = 0) => {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, "timeStamp", { value: performance.now() })
+    vi.advanceTimersByTime(delay)
+    track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 200 }] }))
+  }
+  const offset = () => Math.abs(Number(track.style.getPropertyValue("--pane-offset")))
+  for (const pane of [side, "chat"] as const) {
+    const right = (side === "start") === (pane === side)
+    touch("touchstart", right ? 50 : 340)
+    vi.advanceTimersByTime(60)
+    touch("touchmove", right ? 150 : 240)
+    const before = offset()
+    touch("touchend", undefined, 95)
+    if (pane === "chat") expect(offset()).toBeLessThan(before)
+    else expect(offset()).toBeGreaterThan(before)
+    vi.advanceTimersByTime(145)
+    expect(settled.at(-1)).toBe(pane)
+  }
+  expect(settled).toEqual([side, "chat"])
+  slide.destroy()
 })

@@ -1,15 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 
 import { backToChat } from "@/core/presentation"
 
 import { paneMotion } from "./glide"
 import type { Pane } from "./settle"
 
+export type ShowPane = (pane: Pane, started?: number) => void
+
+type Destination = { pane: Pane; started?: number; focus?: HTMLElement | null }
+
 type Props = {
   readonly returnTarget: () => HTMLElement | null
-  readonly shown: Pane
-  readonly started?: number
-  readonly onShown: (pane: Pane) => void
+  readonly ref: Ref<ShowPane>
   readonly start: ReactNode
   readonly startLabel: string
   readonly end: ReactNode | null
@@ -19,22 +21,22 @@ type Props = {
 
 const typed = "input, textarea, [contenteditable]:not([contenteditable='false'])"
 
-export function Panes({ shown, started, returnTarget, onShown, start, startLabel, end, endLabel, children }: Props) {
+export function Panes({ ref, returnTarget, start, startLabel, end, endLabel, children }: Props) {
   const track = useRef<HTMLDivElement>(null)
   const startPane = useRef<HTMLElement>(null)
   const endPane = useRef<HTMLElement>(null)
   const scrim = useRef<HTMLButtonElement>(null)
   const motion = useRef<ReturnType<typeof paneMotion> | null>(null)
   const lastFocus = useRef<HTMLElement | null>(null)
-  const report = useRef(onShown)
+  const [{ pane: shown, started, focus }, show] = useState<Destination>({ pane: "chat" })
   const [settled, setSettled] = useState<Pane>("chat")
   const [landing, setLanding] = useState<Pane>("chat")
   const hasEnd = end !== null
-  const open = shown !== "chat" || settled !== "chat"
+  const open = shown !== "chat"
 
-  useLayoutEffect(() => {
-    report.current = onShown
-  })
+  useImperativeHandle(ref, () => (pane, started) => {
+    show({ pane, started, focus: pane === "chat" ? returnTarget() : null })
+  }, [returnTarget])
 
   useLayoutEffect(() => {
     const row = track.current
@@ -45,7 +47,7 @@ export function Panes({ shown, started, returnTarget, onShown, start, startLabel
       track: row,
       start,
       scrim: dim,
-      choose: (pane) => report.current(pane),
+      choose: (pane) => show({ pane }),
       land: setLanding,
       settle: setSettled,
     })
@@ -61,15 +63,19 @@ export function Panes({ shown, started, returnTarget, onShown, start, startLabel
   }, [shown, hasEnd, started])
 
   useLayoutEffect(() => {
-    if (landing === "chat") returnTarget()?.focus({ preventScroll: true })
-  }, [landing, returnTarget])
+    focus?.focus({ preventScroll: true })
+  }, [focus])
 
   useEffect(() => {
+    if (settled !== landing || settled !== shown) return
     const active = document.activeElement
     if (settled === "chat") {
       const back = lastFocus.current
-      const lost = active === null || active === document.body || startPane.current?.contains(active) === true || endPane.current?.contains(active) === true
-      if (lost && back !== null && back.isConnected && !back.matches(typed)) {
+      const lost = active === null || active === document.body || active === scrim.current || startPane.current?.contains(active) === true || endPane.current?.contains(active) === true
+      if (!lost) return
+      if (focus?.isConnected) {
+        focus.focus({ preventScroll: true })
+      } else if (back !== null && back.isConnected && !back.matches(typed)) {
         back.focus({ preventScroll: true })
       }
       return
@@ -78,7 +84,7 @@ export function Panes({ shown, started, returnTarget, onShown, start, startLabel
     if (pane !== null && !pane.contains(active)) {
       pane.focus({ preventScroll: true })
     }
-  }, [settled])
+  }, [focus, landing, settled, shown])
 
   useLayoutEffect(() => {
     if (!open) {
@@ -87,7 +93,7 @@ export function Panes({ shown, started, returnTarget, onShown, start, startLabel
     const back = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault()
-        report.current("chat")
+        show({ pane: "chat" })
       }
     }
     document.addEventListener("keydown", back)
@@ -97,11 +103,11 @@ export function Panes({ shown, started, returnTarget, onShown, start, startLabel
   return (
     <div className="panes" data-shown={settled} data-landing={landing}>
       <div ref={track} className="pane-track">
-        <aside ref={startPane} className="pane-side" data-pane="start" role="dialog" aria-modal="true" aria-label={startLabel} tabIndex={-1} inert={landing !== "start"}>
+        <aside ref={startPane} className="pane-side" data-pane="start" role="dialog" aria-modal="true" aria-label={startLabel} tabIndex={-1} inert={shown !== "start"}>
           {start}
         </aside>
         <div className="pane-chat" data-pane="chat">
-          <div className="pane-chat-body" inert={landing !== "chat"} onFocus={(event) => { lastFocus.current = event.target }}>
+          <div className="pane-chat-body" inert={landing !== "chat" && !focus} onFocus={(event) => { lastFocus.current = event.target }}>
             {children}
           </div>
           <button
@@ -113,7 +119,7 @@ export function Panes({ shown, started, returnTarget, onShown, start, startLabel
           />
         </div>
         {end !== null && (
-          <aside ref={endPane} className="pane-side" data-pane="end" role="dialog" aria-modal="true" aria-label={endLabel} tabIndex={-1} inert={landing !== "end"}>
+          <aside ref={endPane} className="pane-side" data-pane="end" role="dialog" aria-modal="true" aria-label={endLabel} tabIndex={-1} inert={shown !== "end"}>
             {end}
           </aside>
         )}

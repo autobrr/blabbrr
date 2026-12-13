@@ -40,6 +40,33 @@ async function swipeOpen(side, steps) {
   await touch("touchEnd")
 }
 
+async function delayedRelease(side) {
+  const left = side === "start"
+  for (const target of [side, "chat"]) {
+    const result = await page.evaluate(({ right, opening }) => {
+      const track = document.querySelector(".pane-track")
+      const chat = track.querySelector(".pane-chat")
+      const offset = () => Math.abs(chat.getBoundingClientRect().left)
+      const width = track.querySelector(".pane-side").getBoundingClientRect().width
+      const start = performance.now() - 155
+      const send = (type, time, x) => {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        Object.defineProperty(event, "timeStamp", { value: time })
+        track.dispatchEvent(Object.assign(event, { touches: x === undefined ? [] : [{ clientX: x, clientY: 400 }] }))
+      }
+      send("touchstart", start, right ? 50 : 390)
+      send("touchmove", start + 60, right ? 150 : 290)
+      const before = offset()
+      send("touchend", start + 60)
+      return { before, after: offset(), width, destination: opening ? width : 0 }
+    }, { right: left === (target === side), opening: target !== "chat" })
+    assert(result.before > 0 && result.before < result.width)
+    assert(Math.abs(result.after - result.destination) < Math.abs(result.before - result.destination), "catch up on the release frame")
+    await page.waitForFunction((target) => document.querySelector(".panes").dataset.shown === target, target, { timeout: 4000 })
+  }
+  assert.equal(await page.locator(".composer textarea").inputValue(), "unsent draft")
+}
+
 async function interruptOpening(side) {
   await swipeOpen(side, 8)
   await page.waitForFunction((side) => document.querySelector(".panes").dataset.landing === side, side, { timeout: 4_000 })
@@ -134,6 +161,8 @@ try {
     () => returnToChat("start"),
     () => returnToChat("end"),
     keyboard,
+    () => delayedRelease("start"),
+    () => delayedRelease("end"),
     () => interruptOpening("end"),
     () => interruptOpening("start"),
     () => returnToChat("end", true),
