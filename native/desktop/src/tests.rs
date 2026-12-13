@@ -6153,7 +6153,7 @@ fn change_preferences() {
         let key = string(&edit["key"]);
         let button = format!("{key}-{}", string(&edit["id"]));
         let revision = rt.state.chat.preferences["revision"].as_u64().unwrap();
-        click(&mut rt, &button);
+        edit_click(&mut rt, &button);
         wait_for(&mut rt, |s| s.chat.preferences["revision"] == revision + 1);
         assert_eq!(
             rt.state.chat.preferences[key], edit["change"][key],
@@ -6514,8 +6514,9 @@ fn picker_event(chord: &str) -> KeyEvent {
 }
 
 fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
-    assert!(!items(steps).is_empty());
-    for step in items(steps) {
+    let expected: Vec<Value> =
+        serde_json::from_str(include_str!("../../../web/e2e/picker-keys.json")).unwrap();
+    for step in measured_cases(steps, &expected, |v| v["key"].clone()) {
         let chord = string(&step["key"]);
         rt.key(picker_event(chord));
         rt.frame(0.016);
@@ -6530,7 +6531,9 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
         let options = elements
             .iter()
             .filter(|e| !e.exiting && e.role == "option" && e.path.starts_with(&list.path));
-        let (index, selected) = options.enumerate().find(|(_, e)| e.item_selected).unwrap();
+        let mut active = options.enumerate().filter(|(_, e)| e.item_selected);
+        let (index, selected) = active.next().expect("selected option");
+        assert!(active.next().is_none(), "multiple selections after {chord}");
         assert_eq!(
             json!(index),
             step["index"],

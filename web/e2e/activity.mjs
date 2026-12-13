@@ -11,6 +11,7 @@ import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
 import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
+import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
 
@@ -1331,10 +1332,12 @@ async function pickerKeys(page) {
   const count = await options.count()
   assert.ok(count > 2)
   const steps = []
-  for (const key of ["End", "ArrowDown", "ArrowUp", "Home", "ArrowDown", "Alt+ArrowDown", "Alt+ArrowUp", "Meta+ArrowDown", "Meta+ArrowUp", "Control+n", "Control+j", "Control+p", "Home"]) {
+  for (const key of pickerSteps) {
     await page.keyboard.press(key)
-    const index = await options.evaluateAll((rows) => rows.findIndex((row) => row.getAttribute("aria-selected") === "true"))
-    assert.ok(index >= 0, key)
+    const selected = await options.evaluateAll(rows =>
+      rows.flatMap((row, i) => row.getAttribute("aria-selected") === "true" ? [i] : []))
+    assert.equal(selected.length, 1, key)
+    const [index] = selected
     if (key === "End") assert.equal(index, count - 1)
     if (key === "Home") assert.equal(index, 0)
     assert.ok(await input.evaluate((field) => field === document.activeElement))
