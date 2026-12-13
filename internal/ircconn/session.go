@@ -147,6 +147,7 @@ type Session struct {
 	away          string
 	listed        time.Time
 	renaming      bool
+	awaying       bool
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {

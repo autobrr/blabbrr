@@ -106,6 +106,82 @@ func TestAwayIsSetAgainAfterAReconnect(t *testing.T) {
 	}
 }
 
+func TestAnAwayChangeTheNetworkRefusesLeavesYouAsYouWere(t *testing.T) {
+	const limited = "This command could not be completed because it has been used recently, and is rate-limited"
+	server, session, sink := chatting(t, modern, simnet.Options{AwayLimit: 1}, time.Minute)
+	away := func() string {
+		found, err := session.Whois(t.Context(), "silt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return facts(found)["301"]
+	}
+	rejoined := func(times int) {
+		server.DropConnections()
+		sink.waitFor(t, "the join after a reconnect", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+			return len(slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool { return line.Kind != domain.KindJoin || !line.Self })) == times
+		})
+	}
+	if err := session.Away(t.Context(), "lunch"); err != nil || away() != "lunch" {
+		t.Fatalf("away said %v and the server has %q, want lunch", err, away())
+	}
+	err := session.Away(t.Context(), "dinner")
+	if refused, ok := errors.AsType[ircconn.RefusedError](err); !ok || refused.Reason != limited || away() != "lunch" {
+		t.Fatalf("a second away message said %v and the server has %q, want the refusal of the server and lunch kept", err, away())
+	}
+	rejoined(2)
+	if got := away(); got != "lunch" {
+		t.Fatalf("after a refused away message and a reconnect the server has %q, want lunch", got)
+	}
+	err = session.Away(t.Context(), "")
+	if refused, ok := errors.AsType[ircconn.RefusedError](err); !ok || refused.Reason != limited {
+		t.Fatalf("coming back too soon said %v, want the refusal of the server", err)
+	}
+	rejoined(3)
+	if got := away(); got != "lunch" {
+		t.Fatalf("after a refused return and a reconnect the server has %q, want still away at lunch", got)
+	}
+}
+
+func TestAnAwayChangeIsKeptOutWhileAnotherIsUnderWay(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	timing := fastTiming
+	timing.AnswerWait = time.Minute
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: server.Addr(), Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}, Timing: timing}, sink)
+	t.Cleanup(session.Stop)
+	sink.waitFor(t, "join", hasLine(func(line ircconn.Line) bool { return line.Kind == domain.KindJoin && line.Self }))
+	away := func() string {
+		found, err := session.Whois(t.Context(), "silt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return facts(found)["301"]
+	}
+	server.HoldAnswers()
+	var first sync.WaitGroup
+	var firstErr error
+	first.Go(func() { firstErr = session.Away(t.Context(), "lunch") })
+	for tries := 0; away() != "lunch"; tries++ {
+		if tries == 1000 {
+			t.Fatal("the away message never reached the server")
+		}
+	}
+	soon, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err := session.Away(soon, "dinner")
+	if refused, ok := errors.AsType[ircconn.RefusedError](err); !ok || refused.Reason != "Another away change is still under way" {
+		t.Fatalf("an away change during another said %v, want it kept out", err)
+	}
+	server.ReleaseAnswers()
+	if first.Wait(); firstErr != nil || away() != "lunch" {
+		t.Fatalf("the first away change said %v and the server has %q, want lunch", firstErr, away())
+	}
+	if err := session.Away(t.Context(), "dinner"); err != nil || away() != "dinner" {
+		t.Fatalf("an away change after the first was over said %v and the server has %q, want dinner", err, away())
+	}
+}
+
 func TestAwayStaysWithYouThroughANickChange(t *testing.T) {
 	_, session, sink := chatting(t, modern, simnet.Options{}, time.Minute)
 	if err := session.Away(t.Context(), "lunch"); err != nil {

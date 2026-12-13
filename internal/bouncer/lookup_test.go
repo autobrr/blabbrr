@@ -243,18 +243,36 @@ func TestANickTheNetworkCutShortIsSavedAsItWasCut(t *testing.T) {
 	}
 }
 
+func (c chat) awayReason(t *testing.T) string {
+	t.Helper()
+	before := len(c.told(t))
+	c.command(t, c.status, "/whois reader")
+	for _, line := range texts(c.told(t))[before:] {
+		if reason, found := strings.CutPrefix(line, "reader is away: "); found {
+			return reason
+		}
+	}
+	return ""
+}
+
+func TestAnAwayMessageTheNetworkRefusesLeavesTheOneYouHad(t *testing.T) {
+	started := startChatOn(t, simnet.Options{AwayLimit: 1})
+	if sent := started.command(t, started.lounge, "/away at lunch"); sent.Note == "" || started.awayReason(t) != "at lunch" {
+		t.Fatalf("/away gave %+v and the network reads %q, want away at lunch", sent, started.awayReason(t))
+	}
+	_, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: "/away at dinner", ClientTag: "away-2"})
+	if !errors.Is(err, ErrRefused) || !strings.HasSuffix(err.Error(), ": This command could not be completed because it has been used recently, and is rate-limited") {
+		t.Fatalf("an away message the network refused gave %v, want the refusal of the network", err)
+	}
+	started.reconnect(t)
+	if got := started.awayReason(t); got != "at lunch" {
+		t.Fatalf("after a refused away message and a reconnect the network reads %q, want still at lunch", got)
+	}
+}
+
 func TestAwayLastsUntilYouAreBack(t *testing.T) {
 	started := startChat(t)
-	away := func() string {
-		before := len(started.told(t))
-		started.command(t, started.status, "/whois reader")
-		for _, line := range texts(started.told(t))[before:] {
-			if reason, found := strings.CutPrefix(line, "reader is away: "); found {
-				return reason
-			}
-		}
-		return ""
-	}
+	away := func() string { return started.awayReason(t) }
 	if sent := started.command(t, started.lounge, "/away at lunch"); sent.Note != "You are marked as away. Type /back when you return." || away() != "at lunch" {
 		t.Fatalf("/away gave %+v and the network reads %q, want away with the reason", sent, away())
 	}

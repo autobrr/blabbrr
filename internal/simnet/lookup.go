@@ -77,11 +77,25 @@ func (s *Server) channelsLocked(c *client, pattern string) {
 }
 
 func (s *Server) awayLocked(c *client, message string) {
-	if message == "" {
-		delete(s.away, domain.Fold(c.nick))
-		s.numericLocked(c, "305", "You are no longer marked as being away")
+	if c.aways++; s.options.AwayLimit > 0 && c.aways > s.options.AwayLimit {
+		s.numericLocked(c, "263", "AWAY", "This command could not be completed because it has been used recently, and is rate-limited")
 		return
 	}
-	s.away[domain.Fold(c.nick)] = message
-	s.numericLocked(c, "306", "You have been marked as being away")
+	numeric, text := "306", "You have been marked as being away"
+	if message == "" {
+		delete(s.away, domain.Fold(c.nick))
+		numeric, text = "305", "You are no longer marked as being away"
+	} else {
+		s.away[domain.Fold(c.nick)] = message
+	}
+	answer := func() {
+		if _, connected := s.clients[c]; connected {
+			s.numericLocked(c, numeric, text)
+		}
+	}
+	if s.holding {
+		s.held = append(s.held, answer)
+		return
+	}
+	answer()
 }

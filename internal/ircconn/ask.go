@@ -226,9 +226,40 @@ func (s *Session) List(ctx context.Context, pattern string, keep int) (Listing, 
 	return listing, nil
 }
 
+func awayRefusal(answer ircmsg.Message) (string, bool) {
+	params, named := answer.Params, ""
+	switch {
+	case len(params) == 0:
+		return "", false
+	case answer.Command == "429":
+		named = "AWAY"
+	case answer.Command == "FAIL":
+		named = params[0]
+	case (answer.Command == "263" || answer.Command == "421") && len(params) > 1:
+		named = params[1]
+	}
+	if !strings.EqualFold(named, "AWAY") {
+		return "", false
+	}
+	return cmp.Or(strings.TrimSpace(params[len(params)-1]), "The server refused the away message"), true
+}
+
 func (s *Session) Away(ctx context.Context, message string) error {
+	s.mu.Lock()
+	busy, before := s.awaying, s.away
+	s.awaying = true
+	s.mu.Unlock()
+	if busy {
+		return RefusedError{Target: "AWAY", Reason: "Another away change is still under way"}
+	}
+	refusal := ""
 	err := s.inquire(ctx, s.timing.AnswerWait, func(answer ircmsg.Message) bool {
-		return answer.Command == "306" || answer.Command == "305"
+		if answer.Command == "306" || answer.Command == "305" {
+			return true
+		}
+		reason, refused := awayRefusal(answer)
+		refusal = reason
+		return refused
 	}, func() error {
 		params := []string{message}
 		if message == "" {
@@ -242,7 +273,14 @@ func (s *Session) Away(ctx context.Context, message string) error {
 		s.mu.Unlock()
 		return nil
 	})
-	return err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.awaying = false
+	if refusal == "" {
+		return err
+	}
+	s.away = before
+	return RefusedError{Target: "AWAY", Reason: refusal}
 }
 
 var nickRefusals = map[string]bool{"431": true, "432": true, "433": true, "435": true, "436": true, "437": true, "438": true, "447": true, "484": true}

@@ -50,6 +50,7 @@ type Options struct {
 	Rewrite    func(text string) string
 	NickLength int
 	ListLimit  int
+	AwayLimit  int
 }
 
 type Upstream struct {
@@ -113,6 +114,7 @@ type client struct {
 	caps       map[string]bool
 	account    string
 	lists      int
+	aways      int
 }
 
 func Listen(ctx context.Context, address string, options Options) (*Server, error) {
