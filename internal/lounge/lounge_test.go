@@ -158,7 +158,7 @@ func conversation() []row {
 		{libera, "mira", minute(14), "message", `{"from":{"mode":"","nick":"soup"},"text":"private hello","self":true}`},
 		{libera, "mira", minute(15), "message", `{"from":{"mode":"","nick":"Mira"},"text":"private reply","self":false,"highlight":true}`},
 		{libera, "#old", minute(16), "message", `{"from":{"mode":"","nick":"ghost"},"text":"from a channel that was left","self":false}`},
-		{libera, "nickserv", minute(17), "notice", `{"from":{"mode":"","nick":"NickServ"},"text":"You are now identified","self":false}`},
+		{libera, "nickserv", minute(17), "notice", `{"from":{"mode":"","nick":"NickServ"},"text":"You are now identified","self":false,"highlight":true}`},
 		{libera, "wren", minute(18), "message", `{"from":{"mode":"","nick":"Wren"},"text":"are you there","self":false}`},
 		{gone, "#nowhere", minute(19), "message", `{"from":{"mode":"","nick":"ghost"},"text":"from a network that was removed","self":false}`},
 	}
@@ -304,6 +304,13 @@ func TestImportCopiesNetworksChannelsAndHistory(t *testing.T) {
 	if got, want := after.lines("Libera", domain.ServerBufferName), []string{"notice <NickServ> You are now identified"}; !slices.Equal(got, want) {
 		t.Fatalf("server buffer = %q, want %q", got, want)
 	}
+	notices, err := after.reader.Page(t.Context(), after.buffer("Libera", domain.ServerBufferName).ID, history.Latest(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notices.Messages[0].Highlight {
+		t.Fatalf("a notice that The Lounge kept in a private chat counts as a mention: %+v", notices.Messages[0])
+	}
 	if left := after.buffer("Libera", "#old"); !left.Closed || left.Kind != domain.BufferChannel {
 		t.Fatalf("a channel that was left = %+v, want it closed", left)
 	}
@@ -338,6 +345,33 @@ func TestImportReadsHistoryFromBeforeTheLoungeNumberedItsRows(t *testing.T) {
 	want := []string{"message <mira> first", "message <mira> second", "message <mira> third"}
 	if got := open(t, database).lines("Libera", "#Lounge"); !slices.Equal(got, want) {
 		t.Fatalf("lines = %q, want %q", got, want)
+	}
+}
+
+func TestImportFindsChannelsThatJavaScriptLowercasesDifferently(t *testing.T) {
+	source := newHome(t, map[string]string{"soup": `{"networks": [{
+		"uuid": "` + libera + `", "name": "Libera", "host": "irc.libera.test", "nick": "soup",
+		"channels": [{"name": "#ΟΔΟΣ"}, {"name": "#İRC"}]
+	}]}`})
+	source.log("soup", currentSchema,
+		row{libera, "#οδος", minute(1), "message", `{"from":{"mode":"","nick":"mira"},"text":"final sigma","self":false}`},
+		row{libera, "#i̇rc", minute(2), "message", `{"from":{"mode":"","nick":"mira"},"text":"dotted capital","self":false}`},
+	)
+	database := filepath.Join(t.TempDir(), "snug.db")
+	if _, err := Import(t.Context(), Request{Database: database, Home: source.dir}); err != nil {
+		t.Fatal(err)
+	}
+	after := open(t, database)
+	if got, want := after.lines("Libera", "#ΟΔΟΣ"), []string{"message <mira> final sigma"}; !slices.Equal(got, want) {
+		t.Fatalf("#ΟΔΟΣ = %q, want %q", got, want)
+	}
+	if got, want := after.lines("Libera", "#İRC"), []string{"message <mira> dotted capital"}; !slices.Equal(got, want) {
+		t.Fatalf("#İRC = %q, want %q", got, want)
+	}
+	for _, buffer := range after.buffers {
+		if buffer.Closed {
+			t.Fatalf("history went to a second, closed %s", buffer.Name)
+		}
 	}
 }
 

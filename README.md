@@ -42,6 +42,8 @@ Point `--from` at the folder that holds `users` and `logs` (the volume mounted a
 
 The importer never changes The Lounge's files, and it skips networks blabbrr already has under the same name so you can run it again without duplicates. Stop The Lounge before you start blabbrr so both clients do not sign in with the same nick.
 
+Import before you add other networks. If blabbrr already has history, Mentions and searches across all networks list the imported messages above it.
+
 ## Development
 
 The demo uses a local IRC simulator with 250,000 messages. No tracker account needed.

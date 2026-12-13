@@ -70,12 +70,11 @@ func Import(ctx context.Context, request Request) (Report, error) {
 			if !known {
 				return nil
 			}
-			buffer, err := seated.buffer(ctx, batch, line)
+			draft, err := seated.file(ctx, batch, line)
 			if err != nil {
 				return err
 			}
-			line.draft.Buffer = buffer
-			if err := batch.Append(ctx, line.draft); err != nil {
+			if err := batch.Append(ctx, draft); err != nil {
 				return err
 			}
 			report.Networks[seated.index].Lines++
@@ -141,8 +140,8 @@ func sit(ctx context.Context, batch *history.Batch, each network) (*seat, error)
 }
 
 func (s *seat) open(ctx context.Context, batch *history.Batch, draft history.BufferDraft) (domain.BufferID, error) {
-	folded := domain.Fold(draft.Name)
-	if id, opened := s.buffers[folded]; opened {
+	key := loggedName(draft.Name)
+	if id, opened := s.buffers[key]; opened {
 		return id, nil
 	}
 	draft.Network = s.id
@@ -150,19 +149,34 @@ func (s *seat) open(ctx context.Context, batch *history.Batch, draft history.Buf
 	if err != nil {
 		return 0, err
 	}
-	s.buffers[folded] = id
+	s.buffers[key] = id
 	return id, nil
 }
 
-func (s *seat) buffer(ctx context.Context, batch *history.Batch, line loggedLine) (domain.BufferID, error) {
-	draft := history.BufferDraft{Name: line.channel, Kind: domain.BufferQuery}
+func (s *seat) file(ctx context.Context, batch *history.Batch, line loggedLine) (history.Draft, error) {
+	draft, into := line.draft, history.BufferDraft{Name: line.channel, Kind: domain.BufferQuery}
 	switch {
 	case domain.IsChannelName(line.channel):
-		draft.Kind, draft.Closed = domain.BufferChannel, true
-	case line.draft.Kind == domain.KindNotice:
-		draft.Name, draft.Kind = domain.ServerBufferName, domain.BufferServer
-	case !line.draft.Self && domain.Fold(line.draft.Nick) == domain.Fold(line.channel):
-		draft.Name = line.draft.Nick
+		into.Kind, into.Closed = domain.BufferChannel, true
+	case draft.Kind == domain.KindNotice:
+		into.Name, into.Kind = domain.ServerBufferName, domain.BufferServer
+		draft.Highlight = false
+	case !draft.Self && loggedName(draft.Nick) == loggedName(line.channel):
+		into.Name = draft.Nick
 	}
-	return s.open(ctx, batch, draft)
+	var err error
+	draft.Buffer, err = s.open(ctx, batch, into)
+	return draft, err
+}
+
+func loggedName(name string) string {
+	return strings.Map(func(letter rune) rune {
+		switch letter {
+		case 'ς':
+			return 'σ'
+		case '\u0307':
+			return -1
+		}
+		return letter
+	}, domain.Fold(name))
 }
