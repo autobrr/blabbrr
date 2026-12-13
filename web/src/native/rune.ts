@@ -409,7 +409,7 @@ export function drain() {
     effects: effects.splice(0), notifications: notifications.splice(0),
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
-    transcript: transcript(timeline, preferences.statusMessages, members, me),
+    transcript: transcript(timeline, preferences.statusMessages, members, me, room),
     sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
       preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,

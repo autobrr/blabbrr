@@ -31,6 +31,7 @@ struct Palette {
 pub struct SidebarColors {
     pub bg: Color,
     pub fg: Color,
+    pub primary: Color,
     pub active: Color,
     pub active_fg: Color,
     pub border: Color,
@@ -99,6 +100,13 @@ pub fn shadow_lg(el: El, rem: f32) -> El {
     shadow(el, rem, THEME.get().shadow_lg)
 }
 
+pub fn contrast_text(fill: Color) -> Color {
+    if fill.luminance() < layout::CONTRASTTHRESHOLD {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    }
+}
 pub fn sidebar_colors() -> SidebarColors {
     THEME.get().side
 }
@@ -353,6 +361,7 @@ pub fn use_theme(
     };
     let side = color("sidebar");
     let active = color("sidebar-accent");
+    let brand = color("sidebar-primary");
     let ink = color("sidebar-foreground");
     let [shadow_md, shadow_lg] = shadows(id, mode);
     THEME.set(Palette {
@@ -380,14 +389,11 @@ pub fn use_theme(
         side: SidebarColors {
             bg: side,
             fg: ink,
+            primary: brand,
             active,
-            active_fg: if active.luminance() < layout::CONTRASTTHRESHOLD {
-                Color::WHITE
-            } else {
-                Color::BLACK
-            },
+            active_fg: contrast_text(active),
             border: color("sidebar-border"),
-            brand: mix(color("sidebar-primary"), ink, 0.5),
+            brand: mix(brand, ink, 0.5),
             quiet: mix(side, ink, 0.74),
             dim: mix(side, ink, 0.84),
             connected: color("success"),

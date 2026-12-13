@@ -501,7 +501,7 @@ impl Window {
         if c.muted {
             button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
         } else if let Some(badge) = &c.badge {
-            button = button.child(chrome::badge(badge, rem))
+            button = button.child(chrome::sidebar_badge(badge, rem))
         }
         button
     }

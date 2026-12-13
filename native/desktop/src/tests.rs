@@ -1,6 +1,8 @@
 use super::*;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
+mod sidebar;
+mod transfers;
 
 fn focused_window(size: (f32, f32)) -> Runtime<Window> {
     let mut rt = app().headless_runtime(size, Env::new(true, 1.));
@@ -721,6 +723,16 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
     rt.frame(0.016);
     rt.state.settings = before;
     rt.state.version += 1;
+}
+
+fn menu_labels(rt: &Runtime<Window>, prefix: &str) -> Value {
+    let labels: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(prefix)))
+        .map(|e| e.label)
+        .collect();
+    json!(labels)
 }
 
 fn room_menu(rt: &mut Runtime<Window>, id: u64) -> Value {
@@ -5575,6 +5587,7 @@ fn order_headers() {
         rt.frame(0.016);
         let from = format!("{control}-1");
         if let Some(key) = key {
+            let position = if key == Key::Down { 2 } else { 1 };
             rt.update(|_, tx| tx.focus(from.clone(), true));
             rt.frame(0.016);
             rt.key(KeyEvent {
@@ -5586,11 +5599,15 @@ fn order_headers() {
             });
             rt.frame(0.016);
             assert_focused(&rt, &from);
+            let announcement = format!("Moved North to position {position} of 2");
             assert!(
-                sort(&rt.state)
-                    .announcement()
-                    .is_some_and(|line| line.contains("North")),
-                "announce the move"
+                rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+                    node.live() == Some(rune::accesskit::Live::Polite)
+                        && node
+                            .label()
+                            .is_some_and(|text| text.trim_end_matches('\u{200b}') == announcement)
+                }),
+                "expected a polite announcement: {announcement}"
             );
         } else {
             let (x, y) = rt.find(&from).unwrap();
@@ -5694,15 +5711,6 @@ fn sidebar_read_network() {
     wait_until(&mut rt, |rt| rt.find("network-2").is_some());
     rt.state.settings["theme"] = json!("darcula");
     rt.state.version += 1;
-    let actions = |rt: &Runtime<Window>, prefix: &str| {
-        let labels: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(prefix)))
-            .map(|e| e.label)
-            .collect();
-        json!(labels)
-    };
     let open = |rt: &mut Runtime<Window>| {
         rt.settle_all();
         rt.frame(0.016);
@@ -5711,7 +5719,7 @@ fn sidebar_read_network() {
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(0.016);
-        actions(rt, "network-action-")
+        menu_labels(rt, "network-action-")
     };
     rt.pointer_move(900., 650.);
     for key in ["room-5", "network-2", "fold-2"] {
@@ -5736,9 +5744,9 @@ fn sidebar_read_network() {
         }
         keyboard_menu(&mut rt);
         if key == "room-5" {
-            assert_eq!(actions(&rt, "room-action-"), web["roomActions"]);
+            assert_eq!(menu_labels(&rt, "room-action-"), web["roomActions"]);
         } else {
-            assert_eq!(actions(&rt, "network-action-"), web["before"]);
+            assert_eq!(menu_labels(&rt, "network-action-"), web["before"]);
         }
         rt.key(Key::Escape.into());
         rt.frame(0.016);
@@ -5757,6 +5765,25 @@ fn sidebar_read_network() {
     click(&mut rt, "network-action-Expand");
     assert_eq!(open(&mut rt), web["after"]);
     assert!(rt.find("room-5").is_some());
+    let changes = ["Disconnect", "Connect", "Mute", "Unmute"];
+    assert_eq!(items(&web["changes"]).len(), changes.len());
+    for (i, action) in changes.iter().enumerate() {
+        click(&mut rt, &format!("network-action-{action}"));
+        wait_for(&mut rt, |s| {
+            s.chat
+                .networks
+                .iter()
+                .any(|n| n.id == 2 && n.controls.stopped == (i == 0) && n.muted == (i == 2))
+        });
+        assert_eq!(rt.state.chat.active, Some(3));
+        assert_eq!(open(&mut rt), web["changes"][i]);
+    }
+    click(&mut rt, "network-action-Server");
+    wait_for(&mut rt, |s| {
+        s.chat.active == Some(7) && s.chat.lines.iter().any(|m| m.text == "Welcome to South")
+    });
+    assert_eq!(rt.state.chat.channel().unwrap().name, "South");
+    open(&mut rt);
     advance_fixture();
     wait_for(&mut rt, |s| s.chat.sidebar.section(2).is_none());
     assert!(
@@ -7719,6 +7746,34 @@ fn copy_feedback() {
     assert_eq!(labels, web, "clipboard confirmation order");
 }
 
+fn text_point(rt: &Runtime<Window>, key: &str, offset: usize) -> (f32, f32) {
+    let elements = rt.elements();
+    let [left, top, width, height] = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap()
+        .rect;
+    let y = top + height / 2.;
+    let x = (1..width as usize)
+        .map(|delta| left + delta as f32)
+        .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
+        .unwrap();
+    (x, y)
+}
+
+fn copy_selected(rt: &mut Runtime<Window>) -> String {
+    rt.key(KeyEvent {
+        key: Key::Command('c'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    let write = rt.take_copy_request().unwrap();
+    write.content().text().to_owned()
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies selected chat lines"]
 fn copy_selection() {
@@ -7778,20 +7833,7 @@ fn copy_selection() {
             ("single", "text-79", 2, "text-79", 4, false),
             ("author", "author-80", 1, "author-80", 3, false),
         ] {
-            let elements = rt.elements();
-            let point = |key: &str, offset| {
-                let [left, top, width, height] = elements
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some(key))
-                    .unwrap()
-                    .rect;
-                let y = top + height / 2.;
-                let x = (1..width as usize)
-                    .map(|delta| left + delta as f32)
-                    .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
-                    .unwrap();
-                (x, y)
-            };
+            let point = |key, offset| text_point(&rt, key, offset);
             let from = point(first, start);
             let to = point(last, end);
             let inside = point(first, start + 1);
@@ -7818,16 +7860,7 @@ fn copy_selection() {
                 let (x, y) = author;
                 assert!(selected(&rt, x, y), "Author selection paint {width}");
             }
-            rt.key(KeyEvent {
-                key: Key::Command('c'),
-                mods: rune::Mods {
-                    cmd: true,
-                    ..Default::default()
-                },
-            });
-            rt.frame(0.016);
-            let write = rt.take_copy_request().unwrap();
-            assert_eq!(write.content().text(), case[name], "{name} at {width}");
+            assert_eq!(copy_selected(&mut rt), case[name], "{name} at {width}");
         }
     }
 }

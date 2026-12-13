@@ -225,7 +225,7 @@ impl Window {
         if choice.muted {
             item = item.child(rune::icon(&chrome::MUTE, rem).label("Muted").color(dim()))
         } else if let Some(badge) = &choice.badge {
-            item = item.child(chrome::badge(badge, rem))
+            item = item.child(chrome::badge(badge, rem, primary(), edge(), foreground()))
         }
         item.on_press(move |s: &mut Window, tx: &mut Tx| s.pick(&choice, tx))
     }

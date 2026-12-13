@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 
-import { nickFinder, type NickFinder } from "@/core/roster"
+import { nickFinder, transcriptNames, type NickFinder } from "@/core/roster"
 import type { AccountMasks, Buffer, Member, ModerationKind } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
@@ -25,13 +25,7 @@ function useRoster(): Members {
 export function useMembers(buffer: Buffer | null, me: string): { members: Members; nicks: NickFinder } {
   const members = useRoster()
   const { list } = members
-  const names =
-    buffer?.kind === "query"
-      ? buffer.name
-      : (list ?? [])
-          .map((member) => member.nick)
-          .sort()
-          .join(" ")
+  const names = useMemo(() => transcriptNames(buffer, list).sort().join(" "), [buffer, list])
   const nicks = useMemo(() => nickFinder(names === "" ? [] : names.split(" "), me), [names, me])
   return { members, nicks }
 }

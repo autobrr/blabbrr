@@ -73,7 +73,7 @@ const where = () =>
     return {
       inGroup: row !== null && row !== undefined,
       tucked: row?.hasAttribute("data-tucked") ?? null,
-      last: document.querySelector(".sidebar-scroll")?.lastElementChild?.classList.contains("muted-group") ?? false,
+      last: document.querySelector(".network-groups")?.lastElementChild?.classList.contains("muted-group") ?? false,
     }
   })
 check(await until(async () => (await where()).inGroup), "a muted network moves into the Muted group at the end of the list", JSON.stringify(await where()))

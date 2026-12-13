@@ -152,7 +152,9 @@ export function SortableItem({ id, children, ...rest }: ItemProps) {
     <div
       {...rest}
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
+      style={isDragging && transform
+        ? { translate: `0 ${String(transform.y)}px` }
+        : { transform: CSS.Translate.toString(transform), transition }}
       data-lifted={isDragging ? "" : undefined}
       data-pressing={list?.pressing === id ? "" : undefined}
     >

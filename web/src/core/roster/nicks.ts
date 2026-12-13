@@ -1,3 +1,4 @@
+import type { Buffer, Member } from "@/protocol"
 import { folded, sameNick } from "./roster"
 
 export type NickHit = { readonly from: number; readonly to: number; readonly nick: string; readonly self: boolean }
@@ -10,6 +11,10 @@ const shortest = 2
 const nothing: readonly NickHit[] = []
 
 export const noNicks: NickFinder = () => nothing
+
+export function transcriptNames(room: Pick<Buffer, "kind" | "name"> | null | undefined, members: readonly Member[] | undefined): string[] {
+  return room?.kind === "query" ? [room.name] : members?.map((member) => member.nick) ?? []
+}
 
 export function nickIndex(nicks: Iterable<string>): ReadonlyMap<string, string> {
   const known = new Map<string, string>()
