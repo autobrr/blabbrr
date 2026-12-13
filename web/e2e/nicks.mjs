@@ -1,4 +1,4 @@
-import { openPage } from "./browser.mjs"
+import { demoNick, openPage } from "./browser.mjs"
 
 const failures = []
 const check = (ok, label, detail = "") => {
@@ -61,20 +61,7 @@ check(
   "typing @ lists the people here with the first one chosen",
   `${seen.options.length} people`,
 )
-const me = await page.evaluate(
-  () =>
-    new Promise((resolve) => {
-      const source = new EventSource("api/events")
-      source.addEventListener("snapshot", (event) => {
-        source.close()
-        resolve(JSON.parse(event.data).networks?.[0]?.nick ?? null)
-      })
-      setTimeout(() => {
-        source.close()
-        resolve(null)
-      }, 5_000)
-    }),
-)
+const me = await demoNick(page)
 check(me !== null && !seen.options.some((option) => option.nick === me), "the list leaves you out", `${me} ${JSON.stringify(seen.options.slice(0, 3))}`)
 check(Math.abs(heightOpen - composerHeight) < 1, "the list floats over the chat and does not push the box", `${composerHeight} to ${heightOpen}`)
 

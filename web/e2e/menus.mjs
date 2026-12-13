@@ -1,4 +1,4 @@
-import { openPage } from "./browser.mjs"
+import { demoNick, openPage } from "./browser.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
 const shots = process.argv[2] ?? null
@@ -19,6 +19,17 @@ const rooms = () =>
       badge: room.querySelector(".badge") !== null,
     })),
   )
+
+async function savedMute(kind, name, muted) {
+  const response = await page.waitForResponse((res) => {
+    const request = res.request()
+    return request.method() === "PUT" && res.url().includes("/api/" + kind + "/") && res.url().endsWith("/muted") && request.postDataJSON().muted === muted
+  })
+  const body = await response.json()
+  const target = kind === "networks" ? body.network : body
+  check(response.ok() && target.name === name && (target.muted ?? false) === muted, "the server saved the mute choice for " + name)
+}
+
 const named = async (name) => (await rooms()).find((room) => room.name === name)
 const menu = page.locator("[data-slot='context-menu-content'][data-state='open']")
 const items = async (where) => (await where.getByRole("menuitem").allTextContents()).map((text) => text.trim())
@@ -44,6 +55,12 @@ check(JSON.stringify(await items(menu)) === JSON.stringify(["Mute #help", "Show 
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/menus-room.png` })
 }
+const hold = Promise.withResolvers()
+await page.route("**/api/buffers/*/muted", async (route) => {
+  await hold.promise
+  await route.continue()
+}, { times: 1 })
+const saved = savedMute("buffers", "#help", true)
 const asked = Date.now()
 await menu.getByRole("menuitem", { name: "Mute #help" }).click()
 const quick = await page.evaluate(
@@ -58,6 +75,8 @@ check(
   "muting a channel leaves it where it was in the list",
   JSON.stringify((await rooms()).map((entry) => entry.name)),
 )
+hold.resolve()
+await saved
 await page.reload()
 await page.waitForSelector(".sidebar .room")
 check((await named("#help"))?.muted === true, "the mute is still there after a reload")
@@ -73,7 +92,10 @@ check(byKeys && (await items(menu)).includes("Unmute #help"), "the menu key open
 await page.keyboard.press("Escape")
 await menu.waitFor({ state: "detached" })
 await room("#help").click({ button: "right" })
-await menu.getByRole("menuitem", { name: "Unmute #help" }).click()
+await Promise.all([
+  savedMute("buffers", "#help", false),
+  menu.getByRole("menuitem", { name: "Unmute #help" }).click(),
+])
 check(await until(async () => (await named("#help"))?.muted === false), "unmuting a channel brings it back")
 
 const guest = ircVisitor("MapleGuest")
@@ -81,7 +103,6 @@ await guest.ready
 guest.send("JOIN #lounge")
 guest.send("PRIVMSG #lounge :Good morning")
 await until(async () => (await named("#lounge"))?.badge === true)
-guest.close()
 const lounge = await named("#lounge")
 if (lounge?.badge === true) {
   await room("#lounge").click({ button: "right" })
@@ -92,6 +113,13 @@ if (lounge?.badge === true) {
 } else {
   check(false, "the demo has an unread channel to mark as read", JSON.stringify(lounge))
 }
+
+const nick = "silt"
+if (!(await until(async () => (await demoNick(page)) === nick, 20_000))) throw new Error("The demo did not return the Simnet nick")
+guest.send(`PRIVMSG #lounge :${nick}, are you there?`)
+await room("#lounge").locator(".badge-mention").waitFor()
+await page.locator(".sidebar-tools .badge-mention").waitFor()
+guest.close()
 
 const row = page.locator(".sidebar .network-row").first()
 await row.locator(".network-head").focus()
@@ -113,7 +141,10 @@ check(
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/menus-network.png` })
 }
-await menu.getByRole("menuitem", { name: "Mute Simnet" }).click()
+await Promise.all([
+  savedMute("networks", "Simnet", true),
+  menu.getByRole("menuitem", { name: "Mute Simnet" }).click(),
+])
 const allQuiet = await until(async () => (await rooms()).every((entry) => entry.muted && !entry.badge))
 const head = await page.evaluate(() => ({ muted: document.querySelector(".network-head")?.hasAttribute("data-muted"), bell: document.querySelector(".network-head .network-muted") !== null }))
 check(allQuiet && head.muted && head.bell, "muting a network quiets every channel in it and marks the network", JSON.stringify({ rooms: await rooms(), head }))
@@ -121,6 +152,7 @@ const mentionsBadge = await page.evaluate(() => document.querySelector(".sidebar
 check(mentionsBadge === null, "mentions in a muted network do not count in the sidebar", String(mentionsBadge))
 
 await room("#help").click({ button: "right" })
+await menu.waitFor()
 const inside = await items(menu)
 check(inside.includes("Unmute Simnet") && !inside.includes("Unmute #help"), "a channel in a muted network offers to unmute the network, which is what would make it heard", JSON.stringify(inside))
 await page.keyboard.press("Escape")
@@ -136,7 +168,10 @@ check(
   "the … button shows the same choices as right-clicking",
   JSON.stringify(sameItems),
 )
-await dropdown.getByRole("menuitem", { name: "Unmute Simnet" }).click()
+await Promise.all([
+  savedMute("networks", "Simnet", false),
+  dropdown.getByRole("menuitem", { name: "Unmute Simnet" }).click(),
+])
 const loud = await until(async () => {
   const now = await rooms()
   return now.find((entry) => entry.name === "#help")?.muted === false && now.find((entry) => entry.name === "#announce")?.muted === true

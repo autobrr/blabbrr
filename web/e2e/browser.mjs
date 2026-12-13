@@ -71,6 +71,23 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
   return { browser, context, page, problems }
 }
 
+export function demoNick(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const source = new EventSource("api/events")
+        source.addEventListener("snapshot", (event) => {
+          source.close()
+          resolve(JSON.parse(event.data).networks?.[0]?.nick ?? null)
+        })
+        setTimeout(() => {
+          source.close()
+          resolve(null)
+        }, 5_000)
+      }),
+  )
+}
+
 export async function activeWorker(page) {
   await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated", null, { timeout: 15_000 })
   return page.evaluate(async () => {
