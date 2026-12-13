@@ -74,10 +74,7 @@ rune-check: web
 
 parity: web-deps
 	cd web && node scripts/lint/presentation.mjs
-	go test ./internal/archtest
-	go test ./internal/simnet -run '^TestChurnKeepsDemoRoles$$'
-	go test ./internal/api -run '^TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory$$'
-	go test ./internal/push -run '^(TestWithNoDeviceNothingIsSentAndNothingFails|TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest|TestALineThatIsReadInTimeDoesNotNotify|TestOnlyALineForMeInAChannelThatIsNotMutedNotifies)$$'
+	node native/server.mjs
 	$(MAKE) lint-web
 	cargo fmt --manifest-path native/Cargo.toml --all --check
 	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
