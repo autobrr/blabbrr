@@ -33,7 +33,7 @@ function newestRows(blocks: RowBlock[], mode: StatusMode) {
     for (const row of buildRows(chunk.messages, before, divider, mode)) {
       if ("message" in row) count++
     }
-    return count >= limits.chunk
+    return count >= limits.instantTail
   })
   return first > 0 ? blocks.slice(first) : blocks
 }

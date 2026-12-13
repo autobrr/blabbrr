@@ -144,8 +144,11 @@ it.each(["older", "newer"] as const)("shows the nearest %s chunk first while kee
 it.each([
   [limits.tail, 0, limits.chunk],
   [limits.page + 1, 0, limits.chunk + 1],
+  [limits.page + limits.instantTail, 0, limits.instantTail],
+  [190, 10, 40],
+  [188, 12, 88],
   [limits.page, limits.page, limits.chunk],
-] as const)("opens a full chunk of visible rows on touch from %i messages and %i grouped joins", (size, joins, firstPage) => {
+] as const)("first shows enough visible rows for an instant jump from %i messages and %i grouped joins", (size, joins, firstPage) => {
   const tail = Array.from({ length: size + joins }, (_, i): Message =>
     i < size ? message(i + 2) : { ...message(i + 2), kind: "join", text: "" })
   const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
