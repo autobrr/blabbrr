@@ -21,10 +21,26 @@ type Props = {
   readonly onJump: (id: MessageId) => void
 }
 
+function rememberHeight(chunk: HTMLDivElement | null) {
+  if (!chunk || !("contentVisibility" in chunk.style) || typeof ResizeObserver === "undefined") return
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry || !entry.contentRect.height) return
+    observer.disconnect()
+    chunk.style.containIntrinsicBlockSize = `auto ${String(entry.contentRect.height)}px`
+    chunk.style.contentVisibility = "auto"
+  })
+  observer.observe(chunk)
+  return () => {
+    observer.disconnect()
+    chunk.style.removeProperty("content-visibility")
+    chunk.style.removeProperty("contain-intrinsic-block-size")
+  }
+}
+
 export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, touch, now, statusMode, nicks, onReply, onJump }: Props) {
   const rows = useMemo(() => buildRows(chunk.messages, previous, divider, statusMode), [chunk.messages, previous, divider, statusMode])
   return (
-    <div className="chunk">
+    <div className="chunk" ref={touch ? rememberHeight : undefined}>
       {rows.map((row) => {
         switch (row.kind) {
           case "day":

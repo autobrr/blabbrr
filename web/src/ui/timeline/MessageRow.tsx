@@ -56,10 +56,18 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     session.setRelay(message.buffer, nick, relay).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${nick}.`))
   }
 
+  const actions = relayActions(message, setRelay)
+  const author = (
+    <span className="nick" style={{ "--hue": nickHue(message.nick) } as CSSProperties}>
+      <RoleSymbol role={message.role} />
+      {message.nick}
+      {message.via !== undefined && <span className="via">via {message.via}</span>}
+    </span>
+  )
   return (
     <article
       className="row"
-      onPointerEnter={visit}
+      onPointerEnter={touch ? undefined : visit}
       onFocus={visit}
       data-row={`m${message.id}`}
       data-kind={message.kind}
@@ -72,13 +80,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
       <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
         {clockTime(message.ts)}
       </time>
-      <ActionMenu actions={relayActions(message, setRelay)}>
-        <span className="nick" style={{ "--hue": nickHue(message.nick) } as CSSProperties}>
-          <RoleSymbol role={message.role} />
-          {message.nick}
-          {message.via !== undefined && <span className="via">via {message.via}</span>}
-        </span>
-      </ActionMenu>
+      {actions.length ? <ActionMenu actions={actions}>{author}</ActionMenu> : author}
       <div className="body">
         {reply !== undefined && (
           <button
@@ -104,12 +106,19 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
-      {controls && <MessageActions message={message} replyLabel={replyLabel} onReply={onReply} />}
+      {controls && (
+        <div className="row-actions">
+          <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
+            <Reply size={15} aria-hidden />
+          </button>
+          {!touch && <CopyMessage message={message} />}
+        </div>
+      )}
     </article>
   )
 }, sameRow)
 
-function MessageActions({ message, replyLabel, onReply }: Pick<Props, "message" | "onReply"> & { readonly replyLabel: string }) {
+function CopyMessage({ message }: { readonly message: Message }) {
   const [copied, setCopied] = useState(false)
   const expiry = useRef<number | undefined>(undefined)
   const feedback = useRef<ReturnType<typeof createCopyFeedback> | null>(null)
@@ -136,13 +145,8 @@ function MessageActions({ message, replyLabel, onReply }: Pick<Props, "message" 
   }
 
   return (
-    <div className="row-actions">
-      <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
-        <Reply size={15} aria-hidden />
-      </button>
-      <button type="button" tabIndex={-1} className="copy" aria-label={messageLabels.copy} title={copied ? messageLabels.copied : messageLabels.idle} onClick={() => void copy()}>
-        {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-      </button>
-    </div>
+    <button type="button" tabIndex={-1} className="copy" aria-label={messageLabels.copy} title={copied ? messageLabels.copied : messageLabels.idle} onClick={() => void copy()}>
+      {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+    </button>
   )
 }

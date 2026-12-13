@@ -27,6 +27,28 @@ type Props = {
 
 const { followSlackPx, targetOffsetRatio } = layout
 
+function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
+  let low = 0
+  let high = rows.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    const row = rows[middle]
+    if (row && row.getBoundingClientRect().bottom > top) high = middle
+    else low = middle + 1
+  }
+  return rows[low]
+}
+
+function firstVisible(content: HTMLElement, top: number) {
+  for (let block = firstBelow(content.children, top); block; block = block.nextElementSibling ?? undefined) {
+    if (block.hasAttribute("data-row")) return block
+    if (!block.classList.contains("chunk")) continue
+    const row = firstBelow(block.children, top)
+    const anchor = row?.hasAttribute("data-unread-line") ? row.nextElementSibling : row
+    if (anchor) return anchor
+  }
+}
+
 export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
   const bufferId = buffer.id
@@ -54,22 +76,9 @@ export function TimelineView({ touch, buffer, name, timeline, nick, nicks, onRep
       anchor.current = null
       return
     }
-    const rows = inner.querySelectorAll<HTMLElement>("[data-row]:not([data-unread-line])")
     const top = box.getBoundingClientRect().top
-    let low = 0
-    let high = rows.length - 1
-    let first: HTMLElement | undefined
-    while (low <= high) {
-      const middle = (low + high) >> 1
-      const row = rows[middle]
-      if (row !== undefined && row.getBoundingClientRect().bottom > top + 1) {
-        first = row
-        high = middle - 1
-      } else {
-        low = middle + 1
-      }
-    }
-    const key = first?.dataset.row
+    const first = firstVisible(inner, top + 1)
+    const key = first?.getAttribute("data-row") ?? undefined
     anchor.current =
       first === undefined || key === undefined ? null : { key, offset: first.getBoundingClientRect().top - top, scrollTop: box.scrollTop }
   }, [])

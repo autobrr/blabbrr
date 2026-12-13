@@ -92,7 +92,9 @@ const live = await page.locator(".scroller").evaluate(box => ({
 }))
 check(live.rows > 0 && live.bottom === 0, "pane timing starts at the newest messages in a populated chat", JSON.stringify(live))
 
+const rate = Number(process.env.BLABBRR_PANE_CPU ?? 1)
 const slide = async (tap) => {
+  if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate })
   await page.evaluate(() => {
     window.slideDone = new Promise((done) => {
       let touched = null
@@ -141,18 +143,21 @@ const slide = async (tap) => {
   })
   await tap()
   const times = await page.evaluate(() => window.slideDone)
+  if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 })
   return { ...times, ...(await state()) }
 }
 const scrim = (x) => () => page.touchscreen.tap(x, height / 2)
+const channels = page.getByRole("button", { name: "Show networks and channels" })
 const slides = [
-  ["channels", await slide(() => page.getByRole("button", { name: "Show networks and channels" }).tap()), "start"],
+  ["channels", await slide(() => channels.tap()), "start"],
   ["back", await slide(scrim(width - 30)), "chat"],
   ["people", await slide(() => page.getByRole("button", { name: /people in #help/ }).tap()), "end"],
   ["back", await slide(scrim(30)), "chat"],
 ]
 const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane === "end" ? at.end.right === width : at.chat.left === 0)
+const timely = (at, pane) => at.click !== null && at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)
 check(
-  slides.every(([, at, pane]) => at.click !== null && at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
+  slides.every(([, at, pane]) => timely(at, pane)),
   "a tap slides a pane fully in or out within a quarter second, and it then stays still",
   slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (touch delivered at ${at.received}ms, click at ${at.click}ms, first motion at ${at.first}ms)`).join(", "),
 )
@@ -208,7 +213,6 @@ await page.keyboard.press("Escape")
 now = await settle()
 check(now.shown === "chat" && now.chat.left === 0, "Escape goes back to the chat", JSON.stringify(now))
 
-const channels = page.getByRole("button", { name: "Show networks and channels" })
 await channels.focus()
 await page.locator("[data-slot='tooltip-content']:not([data-state='closed'])").waitFor()
 const holdExit = await page.addStyleTag({ content: "[data-slot='tooltip-content'][data-state='closed'] { animation-play-state: paused !important }" })
@@ -513,6 +517,25 @@ for (let step = 0; step < 60; step++) {
 check(!reached.has("start") && !reached.has("end"), "Tab stays in the chat and never lands in a hidden pane", [...reached].join(", "))
 
 await page.evaluate(() => document.activeElement?.blur())
+const transcript = page.locator(".scroller")
+const rows = transcript.locator(".row[data-row]")
+for (let pageIndex = 0; pageIndex < 8; pageIndex++) {
+  const count = await rows.count()
+  if (count >= 500) break
+  await transcript.evaluate(box => { box.scrollTop = -box.scrollHeight })
+  await rows.nth(count).waitFor({ state: "attached", timeout: 5000 })
+}
+await settle()
+const loaded = await rows.count()
+const opened = await slide(() => channels.tap())
+check(
+  loaded >= 500 && opened.title === "#help" && timely(opened, "start"),
+  "channels open within a quarter second after tabbing through a long transcript",
+  JSON.stringify({ rows: loaded, rate, ...opened }),
+)
+await scrim(width - 30)()
+await shownAs("chat")
+await settle()
 
 const layout = () =>
   page.evaluate(() => {

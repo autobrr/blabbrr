@@ -67,6 +67,8 @@ it("builds desktop actions only for messages the reader visits", () => {
     expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(2)
     act(() => root.render(<ChunkView {...props} touch />))
     expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
+    expect(host.querySelectorAll(".row-actions button[aria-label='Reply to birch']")).toHaveLength(messages.length)
+    expect(host.querySelectorAll(".row-actions .copy")).toHaveLength(0)
     act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
     act(() => root.render(<ChunkView {...props} touch={false} />))
     expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(2)
