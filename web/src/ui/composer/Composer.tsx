@@ -43,6 +43,8 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
   })
   const explanation = replyExplanation(plan.data?.prefix)
 
+  useEffect(() => drafts.onCaret(setCaret), [drafts])
+
   useLayoutEffect(() => {
     const field = input.current
     if (field === null) return

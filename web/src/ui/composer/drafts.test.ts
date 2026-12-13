@@ -46,6 +46,8 @@ it("puts an uploaded link at the caret of the room on screen and at the end of a
   field.value = "look at this"
   field.setSelectionRange(4, 4)
   const unmount = drafts.restoreSelection(1)
+  const carets: number[] = []
+  const unwatch = drafts.onCaret((caret) => carets.push(caret))
 
   const file = new File(["png"], "cat.png")
   void drafts.attach(1, [file])
@@ -58,9 +60,11 @@ it("puts an uploaded link at the caret of the room on screen and at the end of a
   attach.mock.calls[1]![2]("https://chat.example/b.png")
   expect(drafts.read(2).text).toBe("elsewhere https://chat.example/b.png ")
   expect(drafts.takeCaret(2, drafts.read(2).text)).toBeNull()
+  expect(carets).toEqual([])
 
   attach.mock.calls[0]![2]("https://chat.example/a.png")
   expect(drafts.read(1).text).toBe("look https://chat.example/a.png at this")
+  expect(carets).toEqual([31])
   expect(drafts.takeCaret(2, drafts.read(1).text)).toBeNull()
   expect(drafts.takeCaret(1, drafts.read(1).text)).toBe(31)
   expect(drafts.takeCaret(1, drafts.read(1).text)).toBeNull()
@@ -69,6 +73,15 @@ it("puts an uploaded link at the caret of the room on screen and at the end of a
   attach.mock.calls[0]![2]("https://chat.example/c.png")
   expect(drafts.read(1).text).toBe("look https://chat.example/a.png at this https://chat.example/c.png ")
   expect(drafts.takeCaret(1, "typed since")).toBeNull()
+  expect(carets).toEqual([31, drafts.read(1).text.length])
+
+  unwatch()
+  drafts.onCaret(() => carets.push(-1))()
+  attach.mock.calls[0]![2]("https://chat.example/e.png")
+  expect(carets).toHaveLength(2)
+  drafts.change(1, { text: "look https://chat.example/a.png at this https://chat.example/c.png " })
+  field.value = "typed since"
+  const rewatch = drafts.onCaret((caret) => carets.push(caret))
 
   unmount?.()
   field.value = drafts.read(1).text
@@ -76,4 +89,6 @@ it("puts an uploaded link at the caret of the room on screen and at the end of a
   attach.mock.calls[0]![2]("https://chat.example/d.png")
   expect(drafts.read(1).text.endsWith("c.png https://chat.example/d.png ")).toBe(true)
   expect(drafts.takeCaret(1, drafts.read(1).text)).toBeNull()
+  expect(carets).toHaveLength(2)
+  rewatch()
 })

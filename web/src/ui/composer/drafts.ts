@@ -17,6 +17,7 @@ export function createDrafts(port: Port) {
   const input = createRef<HTMLTextAreaElement>()
   let shown: BufferId | null = null
   let placed: { buffer: BufferId; text: string; caret: number } | null = null
+  let caretMoved: ((caret: number) => void) | null = null
   let selection: { buffer: BufferId; text: string; range: Parameters<HTMLTextAreaElement["setSelectionRange"]> } | null = null
   let pendingFocus: HTMLTextAreaElement | null = null
   const drafts = new Map<BufferId, DraftState>()
@@ -61,8 +62,16 @@ export function createDrafts(port: Port) {
       const field = shown === buffer ? input.current : null
       const next = insertLink(text, field?.value === text ? field.selectionStart : text.length, link)
       placed = field ? { buffer, text: next.text, caret: next.caret } : null
+      if (field) caretMoved?.(next.caret)
       change(buffer, { text: next.text })
     })
+  }
+
+  function onCaret(listener: (caret: number) => void) {
+    caretMoved = listener
+    return () => {
+      if (caretMoved === listener) caretMoved = null
+    }
   }
 
   function takeCaret(buffer: BufferId, text: string) {
@@ -79,7 +88,7 @@ export function createDrafts(port: Port) {
   }
 
   return {
-    commands, change, mention, attach, takeCaret, read, input, takeFocus, restoreSelection,
+    commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
