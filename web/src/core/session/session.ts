@@ -34,6 +34,7 @@ import { createRoster, type Roster } from "./roster"
 
 const bannerGraceMs = 1500
 const keptTimelines = 6
+const maxPreloads = 2
 const unreadCap = 1000
 const readDelayMs = 400
 const streamBatchMs = 16
@@ -198,6 +199,8 @@ export function createSession(options: SessionOptions): Session {
   let countedUpTo: MessageId = 0
   let attending = true
   let recency: BufferId[] = []
+  const preloads = new Map<Timeline["load"], number>()
+  let waitingRoom: BufferId | null = null
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
@@ -295,6 +298,7 @@ export function createSession(options: SessionOptions): Session {
 
   let pendingBanner: Cancel | null = null
   const updateLink = (link: Link, account?: Pick<SessionState, "auth" | "username">) => {
+    if (link === "idle") waitingRoom = null
     if (link === "live" || link === "idle") {
       pendingBanner?.()
       pendingBanner = null
@@ -352,16 +356,38 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const load = (buffer: BufferId, fetch: Fetch) => {
-    api.page(buffer, fetch.cursor, limits.page).then(
+    const request = api.page(buffer, fetch.cursor, limits.page).then(
       (page) => dispatch(buffer, { type: "page", fetch, page }),
       (error: unknown) => {
         if (state.timelines.get(buffer)?.load === fetch.load) refused(error)
         dispatch(buffer, { type: "pageFailed", fetch })
       },
     )
+    const pending = preloads.get(fetch.load)
+    if (pending === undefined) return
+    preloads.set(fetch.load, pending + 1)
+    void request.finally(() => {
+      const count = preloads.get(fetch.load) ?? 0
+      if (count > 1) {
+        preloads.set(fetch.load, count - 1)
+        return
+      }
+      preloads.delete(fetch.load)
+      if (waitingRoom !== null) warm(waitingRoom)
+    })
   }
 
-  const ensure = (buffer: BufferId) => {
+  const warm = (buffer: BufferId) => {
+    waitingRoom = null
+    if (stream === null || bufferOf(buffer)?.closed !== false) return
+    if (!state.timelines.has(buffer) && preloads.size >= maxPreloads) {
+      waitingRoom = buffer
+      return
+    }
+    ensure(buffer, true)
+  }
+
+  const ensure = (buffer: BufferId, preload = false) => {
     recency = [buffer, ...recency.filter((id) => id !== buffer)]
     if (state.timelines.has(buffer)) {
       return
@@ -369,7 +395,9 @@ export function createSession(options: SessionOptions): Session {
     const known = bufferOf(buffer)
     const divider = known !== undefined && known.unread > 0 ? known.readUpTo : null
     const timelines = new Map(state.timelines)
-    timelines.set(buffer, createTimeline(floor, divider))
+    const timeline = createTimeline(floor, divider)
+    if (preload) preloads.set(timeline.load, 0)
+    timelines.set(buffer, timeline)
     const droppable = recency.filter((id) => id !== buffer && id !== state.active && timelines.get(id)?.pending.length === 0).reverse()
     for (const stale of droppable.slice(0, Math.max(timelines.size - keptTimelines, 0))) {
       timelines.delete(stale)
@@ -667,6 +695,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const open = (buffer: BufferId) => {
+    waitingRoom = null
     if (state.active !== buffer) {
       patch({ active: buffer })
     }
@@ -735,7 +764,7 @@ export function createSession(options: SessionOptions): Session {
     },
     open,
     retryMembers: () => roster.retry(),
-    warm: ensure,
+    warm,
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
     follow(buffer, following) {
       dispatch(buffer, { type: "follow", following })

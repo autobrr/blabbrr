@@ -501,6 +501,39 @@ fn member_actions_respect_standing_identity_and_available_masks() {
 }
 
 #[test]
+fn moving_over_a_hundred_rooms_limits_history_requests_without_delaying_open() {
+    let mut initial = snapshot(6);
+    for id in 4..=104 {
+        let mut room = initial["buffers"][1].clone();
+        room["id"] = json!(id);
+        room["name"] = json!(format!("guest{id}"));
+        initial["buffers"].as_array_mut().unwrap().push(room);
+    }
+    let mut chat = connected_with(initial);
+    chat.http("/buffers/3/messages?");
+    for id in 4..=103 {
+        chat.warm(id);
+    }
+    assert_eq!(chat.active, Some(3));
+    let requests = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .filter(
+                |effect| matches!(effect, Effect::Http { path, .. } if path.contains("/messages?")),
+            )
+            .count()
+    };
+    assert_eq!(requests(&chat), 2);
+    let first = chat.http("/buffers/4/messages?");
+    chat.response(first, page(vec![], 6, false));
+    chat.http("/buffers/103/messages?");
+    assert_eq!(requests(&chat), 1);
+    chat.open(104);
+    chat.http("/buffers/104/messages?");
+    assert_eq!(chat.active, Some(104));
+}
+
+#[test]
 fn warming_a_second_room_loads_history_once_without_selecting_it() {
     let mut chat = connected();
     let first = chat.http("/messages?");

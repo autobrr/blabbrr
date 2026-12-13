@@ -604,13 +604,61 @@ describe("session", () => {
     expect(shown(built)).toEqual([2])
   })
 
+  it.each(["response", "failure", "stop", "signOut", "closed", "cached", "open", "reset", "newer", "restart"] as const)("bounds sidebar preloads and keeps only the latest hover after %s", async (outcome) => {
+    const buffers = Array.from({ length: 105 }, (_, index) => buffer(index + 1))
+    const requests: Array<Deferred<Page> & { room: number }> = []
+    const built = rig([], { page: (room) => new Promise<Page>((resolve, reject) => requests.push({ room, resolve, reject })) })
+    const { session } = built
+    session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers, head: 0, preferences: defaultPreferences } })
+    for (let room = 2; room <= 101; room++) session.warm(room)
+    const fetched = () => requests.map(({ room }) => room)
+    expect(fetched()).toEqual([1, 2, 3])
+    expect(session.getState().active).toBe(1)
+    if (outcome === "open") {
+      session.open(102)
+      expect(fetched()).toEqual([1, 2, 3, 102])
+    }
+    if (outcome === "stop" || outcome === "restart") session.stop()
+    if (outcome === "restart") {
+      session.start()
+      await built.flush()
+    }
+    if (outcome === "signOut") await session.signOut()
+    if (outcome === "closed") built.emit({ type: "buffer", buffer: buffer(101, { closed: true }) })
+    if (outcome === "cached") session.warm(2)
+    if (outcome === "reset") built.emit({ type: "reset", head: 10 })
+    const empty = { messages: [], hasOlder: false, hasNewer: false, head: 0 }
+    if (outcome === "failure") requests[1]!.reject(new Error("unavailable"))
+    else requests[1]!.resolve({ ...empty, hasNewer: outcome === "newer" })
+    await built.flush()
+    if (outcome === "reset" || outcome === "newer") {
+      expect(fetched()).toEqual([1, 2, 3, 2])
+      requests[3]!.resolve({ ...empty, head: 10 })
+      await built.flush()
+      expect(fetched()).toEqual([1, 2, 3, 2, 101])
+    } else if (outcome === "response" || outcome === "failure") {
+      expect(fetched()).toEqual([1, 2, 3, 101])
+      session.warm(103)
+      expect(fetched()).toHaveLength(4)
+      requests[2]!.resolve(empty)
+      await built.flush()
+      expect(fetched()).toEqual([1, 2, 3, 101, 103])
+      expect(session.getState().active).toBe(1)
+    } else {
+      expect(fetched()).toEqual(outcome === "open" ? [1, 2, 3, 102] : [1, 2, 3])
+    }
+  })
+
   it("keeps at most six rooms loaded and never drops the open one", async () => {
     const rooms = Array.from({ length: 9 }, (_, index) => buffer(index + 1))
     const built = await started([], { buffers: rooms })
     for (const room of rooms) {
       built.session.warm(room.id)
+      await built.flush()
     }
-    await built.flush()
     const loaded = [...built.session.getState().timelines.keys()]
     expect(loaded).toHaveLength(6)
     expect(loaded).toContain(1)
