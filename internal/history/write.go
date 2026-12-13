@@ -226,73 +226,99 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		return nil, fmt.Errorf("begin append: %w", err)
 	}
 	defer rollback(tx)
-	insertMessage, err := tx.PrepareContext(ctx,
-		`INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	rows, err := prepareAppender(ctx, tx)
 	if err != nil {
-		return nil, fmt.Errorf("prepare append: %w", err)
+		return nil, err
 	}
-	defer insertMessage.Close()
-	insertText, err := tx.PrepareContext(ctx, `INSERT INTO messages_fts (rowid, text) VALUES (?, ?)`)
-	if err != nil {
-		return nil, fmt.Errorf("prepare text index: %w", err)
-	}
-	defer insertText.Close()
+	defer rows.close()
 
 	messages := make([]domain.Message, 0, len(drafts))
 	for _, draft := range drafts {
-		reply, err := resolveReply(ctx, tx, draft)
+		message, err := rows.add(ctx, draft)
 		if err != nil {
 			return nil, err
 		}
-		var replyTo, replyKind any
-		lead := 0
-		if reply != nil {
-			replyTo, replyKind = reply.To, string(reply.Certainty)
-			if reply.Certainty != domain.ReplyAddressed {
-				lead = draft.Reply.Lead
-			}
-			reply.Body = replyBody(draft.Text, lead)
-		}
-		style, err := encodeStyle(draft.Style)
-		if err != nil {
-			return nil, err
-		}
-		speaker, cut := relayedBy(draft)
-		result, err := insertMessage.ExecContext(ctx, draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
-			domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), nullable(draft.ClientTag), replyTo, replyKind, lead, style, nullable(string(draft.Role)),
-			nullable(speaker), cut)
-		if err != nil {
-			return nil, fmt.Errorf("append message: %w", err)
-		}
-		id, err := result.LastInsertId()
-		if err != nil {
-			return nil, fmt.Errorf("append message id: %w", err)
-		}
-		if draft.Kind.Conversational() {
-			if _, err := insertText.ExecContext(ctx, id, draft.Text); err != nil {
-				return nil, fmt.Errorf("index message text: %w", err)
-			}
-		}
-		messages = append(messages, domain.Message{
-			ID:        domain.MessageID(id),
-			Buffer:    draft.Buffer,
-			Time:      draft.Time,
-			Kind:      draft.Kind,
-			Nick:      draft.Nick,
-			Text:      draft.Text,
-			Self:      draft.Self,
-			Highlight: draft.Highlight,
-			ClientTag: draft.ClientTag,
-			Reply:     reply,
-			Style:     draft.Style,
-			Role:      draft.Role,
-		}.Relayed(speaker, cut))
+		messages = append(messages, message)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit append: %w", err)
 	}
 	return messages, nil
+}
+
+type appender struct {
+	tx      *sql.Tx
+	message *sql.Stmt
+	text    *sql.Stmt
+}
+
+func prepareAppender(ctx context.Context, tx *sql.Tx) (*appender, error) {
+	message, err := tx.PrepareContext(ctx,
+		`INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare append: %w", err)
+	}
+	text, err := tx.PrepareContext(ctx, `INSERT INTO messages_fts (rowid, text) VALUES (?, ?)`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare text index: %w", err)
+	}
+	return &appender{tx: tx, message: message, text: text}, nil
+}
+
+func (a *appender) close() {
+	_ = a.message.Close()
+	_ = a.text.Close()
+}
+
+func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error) {
+	reply, err := resolveReply(ctx, a.tx, draft)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	var replyTo, replyKind any
+	lead := 0
+	if reply != nil {
+		replyTo, replyKind = reply.To, string(reply.Certainty)
+		if reply.Certainty != domain.ReplyAddressed {
+			lead = draft.Reply.Lead
+		}
+		reply.Body = replyBody(draft.Text, lead)
+	}
+	style, err := encodeStyle(draft.Style)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	speaker, cut := relayedBy(draft)
+	result, err := a.message.ExecContext(ctx, draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
+		domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), nullable(draft.ClientTag), replyTo, replyKind, lead, style, nullable(string(draft.Role)),
+		nullable(speaker), cut)
+	if err != nil {
+		return domain.Message{}, fmt.Errorf("append message: %w", err)
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return domain.Message{}, fmt.Errorf("append message id: %w", err)
+	}
+	if draft.Kind.Conversational() {
+		if _, err := a.text.ExecContext(ctx, id, draft.Text); err != nil {
+			return domain.Message{}, fmt.Errorf("index message text: %w", err)
+		}
+	}
+	return domain.Message{
+		ID:        domain.MessageID(id),
+		Buffer:    draft.Buffer,
+		Time:      draft.Time,
+		Kind:      draft.Kind,
+		Nick:      draft.Nick,
+		Text:      draft.Text,
+		Self:      draft.Self,
+		Highlight: draft.Highlight,
+		ClientTag: draft.ClientTag,
+		Reply:     reply,
+		Style:     draft.Style,
+		Role:      draft.Role,
+	}.Relayed(speaker, cut), nil
 }
 
 func (s *Store) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool) (domain.Buffer, error) {

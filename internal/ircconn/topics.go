@@ -47,7 +47,7 @@ func (s *Session) onTopicReply(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return
 	}
-	text, style := styled(message.Params[2])
+	text, style := Styled(message.Params[2])
 	s.setTopic(message.Params[1], domain.Topic{Text: text, Style: style})
 }
 
@@ -151,7 +151,7 @@ func styledLines(lines []string) (string, []domain.Span) {
 	spans := make([]domain.Span, 0, len(lines))
 	styledAny := false
 	for index, line := range lines {
-		text, style := styled(line)
+		text, style := Styled(line)
 		texts = append(texts, text)
 		if index > 0 {
 			spans = append(spans, domain.Span{Text: "\n"})

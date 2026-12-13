@@ -536,7 +536,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 		}
 		line.Kind, line.Text = domain.KindAction, action
 	}
-	line.Text, line.Style = styled(line.Text)
+	line.Text, line.Style = Styled(line.Text)
 	line.Target = message.Params[0]
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
@@ -550,7 +550,7 @@ func (s *Session) onNotice(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
-	line.Text, line.Style = styled(line.Text)
+	line.Text, line.Style = Styled(line.Text)
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
 		line.Role = s.roster.Role(line.Target, line.Nick)
@@ -593,7 +593,7 @@ func (s *Session) onPart(message ircmsg.Message) {
 	}
 	reason := ""
 	if len(message.Params) > 1 {
-		reason = plain(message.Params[1])
+		reason = Plain(message.Params[1])
 	}
 	line := s.lineFrom(message, domain.KindPart, reason)
 	line.Target = message.Params[0]
@@ -609,7 +609,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 	victim := message.Params[1]
 	text := victim
 	if len(message.Params) > 2 {
-		text += " " + plain(message.Params[2])
+		text += " " + Plain(message.Params[2])
 	}
 	line := s.lineFrom(message, domain.KindKick, text)
 	line.Target = message.Params[0]
@@ -621,7 +621,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 func (s *Session) onQuit(message ircmsg.Message) {
 	reason := ""
 	if len(message.Params) > 0 {
-		reason = plain(message.Params[0])
+		reason = Plain(message.Params[0])
 	}
 	line := s.lineFrom(message, domain.KindQuit, reason)
 	changed := s.track(message)
@@ -664,7 +664,7 @@ func (s *Session) onTopic(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindTopic, message.Params[1])
-	line.Text, line.Style = styled(line.Text)
+	line.Text, line.Style = Styled(line.Text)
 	line.Target = message.Params[0]
 	s.sink.Line(line)
 	s.setTopic(line.Target, domain.Topic{Text: line.Text, Style: line.Style, By: line.Nick, At: domain.UnixMilli(line.Time.UnixMilli())})

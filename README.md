@@ -26,6 +26,22 @@ To check for updates, ask your agent to follow [the update-blabbrr skill](.agent
 
 Choose **Add a network** in the sidebar. Pick a tracker, enter an IRC server such as `irc.example.net:6697`, or select **Import from soju**. blabbrr signs in and rejoins your channels after a reconnect.
 
+### Move from The Lounge
+
+Stop blabbrr and import your setup from The Lounge:
+
+```sh
+./blabbrr import-thelounge --from ~/.thelounge
+```
+
+Point `--from` at the folder that holds `users` and `logs` (the volume mounted at `/var/opt/thelounge` in Docker installs), or leave it out to use `THELOUNGE_HOME` and then `~/.thelounge`. Pass `--user` if The Lounge has more than one user, and `--data-dir` if blabbrr does not use the default `data` folder.
+
+- Copies each network (server address, TLS, nick, server password and SASL login), its channels with keys and mute settings, open private chats and SQLite message history (imported as read).
+- Turns on-connect NickServ `identify` commands into the network's account login, and `/msg` commands (such as messages to an invite bot) into invite commands.
+- Does not copy other on-connect commands, client certificate logins or proxy settings, and reports them when it finishes.
+
+The importer never changes The Lounge's files, and it skips networks blabbrr already has under the same name so you can run it again without duplicates. Stop The Lounge before you start blabbrr so both clients do not sign in with the same nick.
+
 ## Development
 
 The demo uses a local IRC simulator with 250,000 messages. No tracker account needed.

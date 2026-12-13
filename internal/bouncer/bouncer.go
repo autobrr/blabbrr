@@ -30,7 +30,6 @@ var (
 )
 
 const (
-	serverBufferName   = "*"
 	disconnectedDetail = "disconnected"
 	operationQueue     = 1024
 	subscriberQueue    = 512
@@ -343,7 +342,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 		}
 		return nil
 	}
-	if err := ensure(serverBufferName, domain.BufferServer, false); err != nil {
+	if err := ensure(domain.ServerBufferName, domain.BufferServer, false); err != nil {
 		return err
 	}
 	for _, channel := range saved.Config.Channels {
@@ -629,7 +628,7 @@ func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.
 }
 
 func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string) (domain.BufferID, string, domain.BufferKind, error) {
-	name, kind := serverBufferName, domain.BufferServer
+	name, kind := domain.ServerBufferName, domain.BufferServer
 	switch {
 	case domain.IsChannelName(target):
 		name, kind = target, domain.BufferChannel

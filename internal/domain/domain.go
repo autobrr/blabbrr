@@ -17,6 +17,8 @@ const (
 	BufferQuery   BufferKind = "query"
 )
 
+const ServerBufferName = "*"
+
 type MessageKind string
 
 const (
