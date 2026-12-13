@@ -1031,6 +1031,68 @@ func TestMentionWordsAreSavedReadAndPreviewed(t *testing.T) {
 	}
 }
 
+func TestTheOtherDeviceSeesBookmarksReadMarkersAndConversationSettings(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	phone := newBrowser(t, server, "/api/")
+	laptop := openStream(t, server, "")
+	laptop.next(t, "snapshot")
+	started.irc.Say("zeph", "reader", "save this for later")
+	ids := laptop.lineIDs(t, "save this for later")
+	line, err := started.reader.Message(t.Context(), ids[len(ids)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := strconv.FormatInt(int64(line.ID), 10)
+	room := strconv.FormatInt(int64(line.Buffer), 10)
+	path := "buffers/" + room + "/"
+	phone.expect("saving the line", http.MethodPut, "messages/"+message+"/bookmark", `{"saved":true}`, http.StatusNoContent)
+	var revised struct {
+		Buffer   domain.BufferID  `json:"buffer"`
+		Messages []domain.Message `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(laptop.next(t, "revised").data), &revised); err != nil {
+		t.Fatal(err)
+	}
+	if revised.Buffer != line.Buffer || len(revised.Messages) != 1 || revised.Messages[0].ID != line.ID || !revised.Messages[0].Bookmarked {
+		t.Fatalf("the other device got the wrong bookmark: %+v", revised)
+	}
+	read := func(body string, version int64, unread int) {
+		t.Helper()
+		response := phone.expect("setting the read position", http.MethodPut, path+"read", body, http.StatusOK)
+		event := laptop.next(t, "read")
+		var state domain.ReadState
+		if err := json.Unmarshal([]byte(event.data), &state); err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(response) != event.data || state.Buffer != line.Buffer || state.ReadVersion != version || state.Unread != unread {
+			t.Fatalf("read marker on the phone %s, laptop %s, want version %d and %d unread", response, event.data, version, unread)
+		}
+	}
+	read(`{"upTo":`+message+`}`, 0, 0)
+	read(`{"from":`+message+`}`, 1, 1)
+	read(`{"upTo":`+message+`,"readVersion":0}`, 1, 1)
+	phone.expect("conflicting read positions", http.MethodPut, path+"read", `{"upTo":1,"from":1}`, http.StatusBadRequest)
+	phone.expect("pinning the chat", http.MethodPut, path+"order", `{"pinned":true,"buffers":[`+room+`]}`, http.StatusNoContent)
+	var order domain.BuffersOrdered
+	if err := json.Unmarshal([]byte(laptop.next(t, "buffers-ordered").data), &order); err != nil {
+		t.Fatal(err)
+	}
+	if !order.Pinned || !slices.Equal(order.Buffers, []domain.BufferID{line.Buffer}) {
+		t.Fatalf("the other device got the wrong order: %+v", order)
+	}
+	phone.expect("muting the chat", http.MethodPut, path+"muted", `{"muted":true,"minutes":15}`, http.StatusOK)
+	var updated domain.Buffer
+	if err := json.Unmarshal([]byte(laptop.next(t, "buffer").data), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != line.Buffer || !updated.Pinned || !updated.Muted || updated.MutedUntil == 0 || updated.Unread != 1 {
+		t.Fatalf("the mute lost a conversation change: %+v", updated)
+	}
+}
+
 func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
 	started := startRig(t, Config{})
 	server := httptest.NewServer(started.handler)

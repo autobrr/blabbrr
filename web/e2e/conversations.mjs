@@ -31,7 +31,9 @@ async function touchMenus(url) {
   })
   try {
     const { page, context } = phone
-    const author = page.locator('.row[data-lead][data-kind="message"]:not([data-self]) > .nick:not(:has(.via))').last()
+    const key = await page.locator('.row[data-lead][data-kind="message"]:not([data-self]):not(:has(.via))').last().getAttribute("data-row")
+    const row = page.locator(`.row[data-row="${key}"]`)
+    const author = row.locator(".nick")
     await author.scrollIntoViewIfNeeded()
     const { x, y, height, width } = await author.boundingBox()
     const input = await context.newCDPSession(page)
@@ -40,7 +42,6 @@ async function touchMenus(url) {
     await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
     await page.keyboard.press("Escape")
     await page.getByRole("menu").waitFor({ state: "hidden" })
-    const row = author.locator("..")
     await row.locator(".message-more").tap()
     await page.getByRole("menuitem", { name: "Bookmark message" }).tap()
     await row.and(page.locator("[data-bookmarked]")).waitFor()
