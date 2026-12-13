@@ -109,6 +109,12 @@ func (b *Bouncer) sessionOf(id domain.NetworkID) (*ircconn.Session, error) {
 }
 
 func (b *Bouncer) offline(err error) error {
+	if refused, ok := errors.AsType[ircconn.RefusedError](err); ok {
+		if refused.Reason == "" {
+			return ErrRefused
+		}
+		return fmt.Errorf("%w: %s", ErrRefused, refused.Reason)
+	}
 	switch {
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
@@ -130,12 +136,19 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	messages, err := perform(ctx, b, func(ctx context.Context) ([]domain.Message, error) {
 		stored := make([]domain.Message, 0, len(lines))
 		for index, line := range lines {
-			line.Text = kept(line.Text)
+			if text := kept(line.Text); text != line.Text {
+				line.Text, line.Style = text, nil
+			}
 			message, err := b.ingest(ctx, id, line, lineTag(clientTag, index), replyTo)
 			if err != nil {
 				return stored, err
 			}
 			stored = append(stored, message)
+		}
+		if refused, ok := errors.AsType[ircconn.RefusedError](sayErr); ok && refused.Reason != "" {
+			if _, err := b.ingest(ctx, id, refused.Line(), "", 0); err != nil {
+				return stored, err
+			}
 		}
 		return stored, nil
 	})
@@ -143,7 +156,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		return messages, err
 	}
 	if sayErr != nil {
-		return messages, fmt.Errorf("%w: %w", ErrPartialSend, sayErr)
+		return messages, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
 	}
 	return messages, nil
 }

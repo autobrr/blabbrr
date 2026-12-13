@@ -628,7 +628,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
-	case errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused):
+	case errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired
@@ -649,7 +649,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	respondError(w, status, publicMessage(err))
 }
 
-var explained = []error{previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrUnknownSlash, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
+var explained = []error{previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrUnknownSlash, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
 
 func publicMessage(err error) string {
 	message := err.Error()

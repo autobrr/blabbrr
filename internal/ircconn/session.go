@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"slices"
@@ -50,6 +51,7 @@ type Timing struct {
 	SendInterval   time.Duration
 	StopWait       time.Duration
 	AnswerWait     time.Duration
+	EchoWait       time.Duration
 }
 
 func (t Timing) withDefaults() Timing {
@@ -63,6 +65,7 @@ func (t Timing) withDefaults() Timing {
 		SendInterval:   cmpDuration(t.SendInterval, 700*time.Millisecond),
 		StopWait:       cmpDuration(t.StopWait, 3*time.Second),
 		AnswerWait:     cmpDuration(t.AnswerWait, 8*time.Second),
+		EchoWait:       cmpDuration(t.EchoWait, 5*time.Second),
 	}
 }
 
@@ -134,6 +137,8 @@ type Session struct {
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
+	caps          map[string]string
+	awaited       []*awaited
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
@@ -170,7 +175,10 @@ type SayOptions struct {
 }
 
 func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
-	if !s.conn.Connected() {
+	s.mu.Lock()
+	registered := s.registered
+	s.mu.Unlock()
+	if !registered {
 		return nil, ErrOffline
 	}
 	action := options.Action
@@ -179,8 +187,8 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		limit -= actionOverhead
 	}
 	var tags map[string]string
-	if _, tagged := s.conn.AcknowledgedCaps()["message-tags"]; tagged && options.ReplyMsgID != "" {
-		tags = map[string]string{"+draft/reply": options.ReplyMsgID}
+	if s.negotiated(tagsCap) && options.ReplyMsgID != "" {
+		tags = map[string]string{replyTag: options.ReplyMsgID, draftReply: options.ReplyMsgID}
 	}
 	pieces := Split(text, limit)
 	if len(pieces) == 0 {
@@ -194,6 +202,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		kind = domain.KindAction
 	}
 	lines := make([]Line, 0, len(pieces))
+	patience := s.timing.EchoWait
 	for _, piece := range pieces {
 		if err := s.limiter.Wait(ctx); err != nil {
 			return lines, fmt.Errorf("wait for send slot: %w", err)
@@ -202,10 +211,25 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if action {
 			payload = actionPrefix + piece + ctcpDelimiter
 		}
-		if err := s.conn.SendWithTags(tags, "PRIVMSG", target, payload); err != nil {
+		got, err := s.transmit(ctx, "PRIVMSG", target, payload, tags, patience)
+		if err != nil {
 			return lines, fmt.Errorf("%w: %w", ErrOffline, err)
 		}
-		lines = append(lines, Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Text: piece, Time: time.Now(), Self: true})
+		if got.refused {
+			return lines, RefusedError{Target: target, Reason: got.reason}
+		}
+		if !got.answered {
+			patience = 0
+		}
+		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true}
+		line.Text, line.Style = Styled(piece)
+		if got.echo != nil {
+			if confirmed, readable := s.spoken(*got.echo); readable {
+				line = confirmed
+				line.Self = true
+			}
+		}
+		lines = append(lines, line)
 	}
 	return lines, nil
 }
@@ -243,7 +267,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Password:      s.config.ServerPassword,
 		UseTLS:        s.config.TLS,
 		TLSConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		RequestCaps:   []string{"server-time", "message-tags", "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify"},
+		RequestCaps:   []string{"server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", batchCap, echoCap, labelCap},
 		Timeout:       s.timing.Timeout,
 		KeepAlive:     s.timing.KeepAlive,
 		ReconnectFreq: s.timing.ReconnectDelay,
@@ -337,6 +361,7 @@ func (s *Session) onRegistered() {
 		return
 	}
 	s.registered = true
+	s.caps = maps.Clone(s.conn.AcknowledgedCaps())
 	s.generation++
 	generation := s.generation
 	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
@@ -355,12 +380,13 @@ func (s *Session) onRegistered() {
 	if s.config.Account != "" && !strings.EqualFold(s.config.Account, s.conn.CurrentNick()) {
 		command = "IDENTIFY " + s.config.Account + " " + s.config.AccountPassword
 	}
-	_ = s.conn.Privmsg("NickServ", command)
+	_ = s.whisper("NickServ", command)
 }
 
 func (s *Session) onDisconnected() {
 	s.mu.Lock()
 	s.registered = false
+	s.caps = nil
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
@@ -369,7 +395,11 @@ func (s *Session) onDisconnected() {
 		s.authTimer = nil
 	}
 	s.dropWaitersLocked()
+	unanswered := s.dropAwaitedLocked()
 	s.mu.Unlock()
+	for _, entry := range unanswered {
+		s.answer(entry, receipt{})
+	}
 	s.membersChanged(s.roster.Reset())
 	s.report(domain.PhaseWaiting, "connection lost, reconnecting")
 }
@@ -411,7 +441,7 @@ func (s *Session) joinChannels() {
 	for _, command := range s.config.InviteCommands {
 		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
 		if found && bot != "" {
-			_ = s.conn.Privmsg(bot, message)
+			_ = s.whisper(bot, message)
 		}
 	}
 	s.mu.Lock()
@@ -436,7 +466,7 @@ func (s *Session) sendOnce() {
 		if !found || bot == "" {
 			continue
 		}
-		if err := s.conn.Privmsg(bot, message); err != nil {
+		if err := s.whisper(bot, message); err != nil {
 			s.mu.Lock()
 			s.onceSent = false
 			s.mu.Unlock()
@@ -491,6 +521,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
+	s.expectRaw(line)
 	if err := s.conn.SendRaw(line); err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
@@ -525,14 +556,23 @@ func (s *Session) isSelf(nick string) bool {
 }
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
-	if len(message.Params) < 2 {
+	if s.claim(message) {
 		return
+	}
+	if line, readable := s.spoken(message); readable {
+		s.sink.Line(line)
+	}
+}
+
+func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
+	if len(message.Params) < 2 {
+		return Line{}, false
 	}
 	line := s.lineFrom(message, domain.KindMessage, message.Params[1])
 	if body, isCTCP := strings.CutPrefix(line.Text, ctcpDelimiter); isCTCP {
 		action, isAction := strings.CutPrefix(strings.TrimSuffix(body, ctcpDelimiter), "ACTION ")
 		if !isAction {
-			return
+			return Line{}, false
 		}
 		line.Kind, line.Text = domain.KindAction, action
 	}
@@ -542,11 +582,11 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 		line.Target = line.Nick
 	}
 	line.Role = s.roster.Role(line.Target, line.Nick)
-	s.sink.Line(line)
+	return line, true
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
-	if len(message.Params) < 2 {
+	if len(message.Params) < 2 || s.claim(message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
@@ -702,13 +742,8 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return
 	}
-	line := Line{Kind: domain.KindError, Text: message.Params[len(message.Params)-1], Time: time.Now()}
-	if target := message.Params[1]; domain.IsChannelName(target) {
-		line.Target = target
-	} else {
-		line.Text = target + ": " + line.Text
-	}
-	s.sink.Line(line)
+	s.sink.Line(errorLine(message.Params[1], message.Params[len(message.Params)-1]))
+	s.release(message.Params[1])
 }
 
 func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text string) Line {
@@ -722,8 +757,11 @@ func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text
 	if present, value := message.GetTag("msgid"); present {
 		line.MsgID = value
 	}
-	if present, value := message.GetTag("+draft/reply"); present {
-		line.ReplyTo = value
+	for _, tag := range []string{replyTag, draftReply} {
+		if present, value := message.GetTag(tag); present && value != "" {
+			line.ReplyTo = value
+			break
+		}
 	}
 	return line
 }
