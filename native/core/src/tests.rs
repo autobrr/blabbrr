@@ -217,10 +217,22 @@ fn repeated_jump_restarts_the_flash_deadline() {
     let duration = layout::FLASHMS as u64;
     tick(&mut chat, 0);
     chat.jump(3, Some(3));
-    assert_eq!(chat.target.take(), Some(3));
+    assert!(matches!(
+        chat.target.take(),
+        Some(Landing {
+            id: 3,
+            unread: false
+        })
+    ));
     tick(&mut chat, duration / 2);
     chat.jump(3, Some(3));
-    assert_eq!(chat.target.take(), Some(3));
+    assert!(matches!(
+        chat.target.take(),
+        Some(Landing {
+            id: 3,
+            unread: false
+        })
+    ));
     tick(&mut chat, duration + duration / 2 - 1);
     assert_eq!(chat.flash, Some(3), "Repeated jump expired early");
     tick(&mut chat, duration + duration / 2);

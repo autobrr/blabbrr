@@ -362,17 +362,17 @@ export function drain() {
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
-  const target = active !== null && timeline ? takeTarget(timeline, preferences.statusMessages) : null
-  let landing: number | undefined
+  const jump = active !== null && timeline ? takeTarget(timeline, preferences.statusMessages) : null
+  let landing: { id: number; unread: boolean } | undefined
   if (mentionPicker && (active !== previous?.active || state.auth !== previous.auth ||
       roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {
     mentionPicker = undefined
   }
   if (active !== previous?.active || state.auth !== previous.auth) copies.clear()
-  if (target !== null || active !== previous?.active) {
-    landing = target?.hit?.id
+  if (jump !== null || active !== previous?.active) {
+    if (jump?.hit) landing = { id: jump.hit.id, unread: jump.target.unread === true }
     cancelFlash?.()
-    flash = target?.hit?.flash
+    flash = jump?.hit?.flash
     cancelFlash = flash === undefined ? undefined : scheduleFlashEnd(() => { flash = undefined })
   }
   const room = buffers.find((b) => b.id === active)

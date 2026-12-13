@@ -89,7 +89,7 @@ impl Window {
             } else {
                 layout::GAP
             };
-        let mut block = message::hover_row(col().w_full().py(1.)).key(format!("event-row-{id}"));
+        let mut block = message::hover_row(col().w_full().py(1.)).key(format!("line-{id}"));
         match activity {
             Activity::Group { text, lines } => {
                 let open = self.expanded.contains(&id);

@@ -74,9 +74,7 @@ impl Window {
                 id,
                 started,
                 mention,
-                hovered: [true, false]
-                    .into_iter()
-                    .any(|compact| tx.is_hovered(&format!("line-{id}-{compact}"))),
+                hovered: tx.is_hovered(&format!("line-{id}")),
                 color: rune::Live::new(primary().alpha(layout::MSGFLASHALPHA)),
             });
         }

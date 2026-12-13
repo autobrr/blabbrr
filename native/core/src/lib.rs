@@ -441,6 +441,12 @@ impl Roster {
 }
 
 #[derive(Deserialize)]
+pub struct Landing {
+    pub id: u64,
+    pub unread: bool,
+}
+
+#[derive(Deserialize)]
 struct Update {
     sidebar: Option<Sidebar>,
     controls: Option<Vec<Control>>,
@@ -456,7 +462,7 @@ struct Update {
     networks: Option<Vec<Network>>,
     channels: Option<Vec<Channel>>,
     preferences: Option<Value>,
-    target: Option<u64>,
+    target: Option<Landing>,
     flash: Option<u64>,
     view: Option<View>,
 }
@@ -589,7 +595,7 @@ pub struct Chat {
     pub lines: Vec<Message>,
     pub rows: Vec<Row>,
     pub problem: String,
-    pub target: Option<u64>,
+    pub target: Option<Landing>,
     pub flash: Option<u64>,
     row_version: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,

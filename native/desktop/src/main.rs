@@ -215,12 +215,15 @@ impl Window {
         tx.instant();
     }
     fn land(&mut self, tx: &mut Tx) {
-        if let Some(id) = self.chat.target.take() {
+        if let Some(target) = self.chat.target.take() {
+            let id = target.id;
             self.start_flash(tx);
-            tx.scroll_key_to(
-                format!("msg-{id}"),
-                self.timeline_height * layout::TARGETOFFSETRATIO,
-            );
+            let key = if target.unread {
+                format!("msg-{id}")
+            } else {
+                format!("msg-{id}/line-{id}")
+            };
+            tx.scroll_key_to(key, self.timeline_height * layout::TARGETOFFSETRATIO);
             self.away = true;
         }
     }
@@ -521,7 +524,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             author,
             body,
         )
-        .key(format!("line-{id}-{compact}"))
+        .key(format!("line-{id}"))
         .hover_group()
         .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx));
     entry = s.paint_line(entry, m);

@@ -3326,7 +3326,7 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
         };
         for sample in items(&view["samples"]) {
             let id = sample["id"].as_u64().unwrap();
-            let origin = find(&format!("line-{id}-{compact}")).rect;
+            let origin = find(&format!("line-{id}")).rect;
             let text = find(&format!("text-{id}"));
             assert_eq!(text.text.as_deref(), sample["text"].as_str());
             compare_ink(
@@ -3418,7 +3418,7 @@ fn sweep_message_actions(rt: &mut Runtime<Window>) {
         assert!(visible.len() <= 1, "multiple action bars: {visible:?}");
         if let [id] = visible.as_slice() {
             assert!(
-                rt.contains(&format!("line-{id}-false"), x, y),
+                rt.contains(&format!("line-{id}"), x, y),
                 "actions on the wrong message: {id}"
             );
             visited.insert(*id);
@@ -3487,7 +3487,7 @@ fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
                 .unwrap_or_else(|| panic!("missing {key} at {width}px"))
         };
-        let origin = find(&format!("line-{id}-{}", width < 1280.)).rect;
+        let origin = find(&format!("line-{id}")).rect;
         let mut boxes = json!({});
         for (key, bounds) in [
             ("message-actions", &view["actions"]),
@@ -5046,7 +5046,7 @@ fn activity_with_history() {
 
 #[track_caller]
 fn line_offset(rt: &Runtime<Window>, id: u64) -> f32 {
-    let key = format!("line-{id}-false");
+    let key = format!("line-{id}");
     rt.elements()
         .into_iter()
         .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
@@ -5097,7 +5097,7 @@ fn message_highlights() {
     rt.settle_all();
     for case in measured_cases(&web["results"], &[79, 80], |v| v["id"].as_u64().unwrap()) {
         let id = case["id"].as_u64().unwrap();
-        let key = format!("line-{id}-false");
+        let key = format!("line-{id}");
         let reply = format!("reply-context-{}", id + 4);
         let check = |rt: &Runtime<Window>, sample: &Value, label: &str| {
             let elements = rt.elements();
@@ -5195,7 +5195,7 @@ fn message_highlights() {
             .unwrap();
         compare_ink(row.effective_fill.expect(key), sample, key);
     };
-    hover(&mut rt, "event-row-78", &web["event"]);
+    hover(&mut rt, "line-78", &web["event"]);
     replace_input(&mut rt, "composer", "pending message");
     click(&mut rt, "send");
     wait_for(&mut rt, |s| {
@@ -5280,30 +5280,36 @@ fn follow_replies() {
 #[test]
 #[ignore = "web/e2e/activity.mjs holds and then rejects the earlier page"]
 fn jump_while_paging() {
-    let offsets: [f32; 2] = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let views: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
-    for (id, expected) in [22, 24].into_iter().zip(offsets) {
+    for view in measured_cases(&views, &[(22, 1280), (24, 390), (26, 1280)], |view| {
+        (
+            view["id"].as_u64().unwrap(),
+            view["width"].as_u64().unwrap(),
+        )
+    }) {
+        let id = view["id"].as_u64().unwrap();
+        let expected = view["offset"].as_f64().unwrap() as f32;
+        rt.set_viewport((view["width"].as_f64().unwrap() as f32, 800.), 1.);
+        rt.frame(0.016);
         rt.update(|_, tx| tx.scroll_key_to("history-before", 0.));
         rt.frame(0.016);
         rt.settle_all();
         if id == 22 {
             wait_for(&mut rt, |s| s.chat.loading);
-        } else {
+        } else if id == 24 {
             advance_fixture();
             wait_until(&mut rt, |rt| rt.find("retry-before").is_some());
         }
-        click(&mut rt, &format!("reply-context-{id}"));
+        let reply = format!("reply-context-{id}");
+        rt.update(|_, tx| tx.scroll_into_view(&reply));
+        rt.frame(0.016);
+        rt.settle_all();
+        click(&mut rt, &reply);
         rt.settle_all();
         rt.frame(0.016);
-        let key = format!("line-{}-false", id - 6);
-        let top = rt
-            .elements()
-            .iter()
-            .find(|e| e.key.as_ref() == Some(&key))
-            .unwrap()
-            .rect[1];
-        let actual = top - rt.state.timeline_top;
+        let actual = line_offset(&rt, id - 6);
         assert!(
             (actual - expected).abs() <= 2.,
             "Reply {id} landed at {actual} instead of {expected}"
@@ -6041,8 +6047,8 @@ fn moving_panels() {
     rt.settle_all();
     rt.frame(0.016);
     let rows = [
-        "line-83-true",
-        "line-84-true",
+        "line-83",
+        "line-84",
         "room-4",
         "member-ash",
         "member-birch",
@@ -6107,9 +6113,11 @@ fn moving_panels() {
                 );
                 assert_eq!(rt.scroll_at_bottom("timeline"), Some(bottom));
             }
-            assert!(
-                rt.find(&format!("line-{}-{compact}", if bottom { 84 } else { 36 }))
-                    .is_some()
+            let id = if bottom { 84 } else { 36 };
+            assert!(rt.find(&format!("line-{id}")).is_some());
+            assert_eq!(
+                rt.find(&format!("line-{id}/compact-line")).is_some(),
+                compact
             );
         }
     }
@@ -6617,7 +6625,7 @@ fn role_marks() {
             if width == 1140. {
                 for (line, field) in [(id, "messageTop"), (action_id, "actionTop")] {
                     let top = find(&format!("body-{line}")).unwrap().rect[1]
-                        - find(&format!("line-{line}-true")).unwrap().rect[1];
+                        - find(&format!("line-{line}")).unwrap().rect[1];
                     let expected = row[field].as_f64().unwrap() as f32;
                     assert!(
                         (top - expected).abs() < 0.1,

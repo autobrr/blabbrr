@@ -83,8 +83,10 @@ function replyHistory(fail = false) {
   }))
   lines[3].reply = { to: 3, nick: "maple", snippet: "Line 3", certainty: "explicit" }
   if (fail) {
-    for (const id of [22, 24]) {
-      lines[id - 1].reply = { to: id - 6, nick: "maple", snippet: "Line " + (id - 6), certainty: "explicit" }
+    for (const line of lines.slice(0, 15)) line.ts -= 86400000
+    lines[17].nick = "elm"
+    for (const id of [22, 24, 26]) {
+      lines[id - 1].reply = { to: id - 6, nick: lines[id - 7].nick, snippet: "Line " + (id - 6), certainty: "explicit" }
     }
   }
   let release
@@ -2076,12 +2078,15 @@ async function jumpWhilePaging(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m103"]')
   try {
     const log = page.getByRole("log")
-    const offsets = []
-    for (const id of [22, 24]) {
+    const views = []
+    for (const id of [22, 24, 26]) {
+      const width = id === 24 ? 390 : 1280
+      await page.setViewportSize({ width, height: 800 })
+      await page.locator(width === 390 ? ".panes" : ".app[data-wide]").waitFor()
       await log.evaluate((node) => { node.scrollTop = -node.scrollHeight })
       const row = page.locator('[data-row="m' + id + '"]')
       if (id === 22) await pending
-      else {
+      else if (id === 24) {
         await advance(url)
         await page.locator(".edge[role=alert]").waitFor()
       }
@@ -2089,9 +2094,9 @@ async function jumpWhilePaging(url) {
       const landed = page.locator('[data-flash][data-row="m' + (id - 6) + '"]')
       const offset = await landed.evaluate((node) => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
       assert.ok(Math.abs(offset - (await log.boundingBox()).height * layout.targetOffsetRatio) <= 1)
-      offsets.push(offset)
+      views.push({ id, width, offset })
     }
-    return offsets
+    return views
   } finally {
     await browser.close()
   }
