@@ -1770,14 +1770,15 @@ async function jumpActions(url) {
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
       settings: "chat", notifications: "notifications", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
-      channels: "sidebar", people: "people-dock", "goto-4": "spruce",
+      bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
+      channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
     assert.deepEqual([...keys, "history"].sort(), Object.keys(routes).sort(), "Exercise every Jump to action")
     const actions = []
     for (const [key, destination] of Object.entries(routes)) {
       if (actions.length) await open()
-      const query = key === "history" ? "no such room" : ""
-      if (query) await page.locator("[cmdk-input]").fill(query)
+      const query = key === "history" ? "no such room" : key === "bookmarks" ? "is:bookmark" : ""
+      if (key === "history") await page.locator("[cmdk-input]").fill(query)
       const option = page.locator('[cmdk-item][data-value="' + key + '"]')
       const title = await option.locator(".truncate").first().textContent()
       await option.click()
@@ -1785,8 +1786,9 @@ async function jumpActions(url) {
       let current = destination
       if (key === "channels" || key === "people") {
         await page.locator(".app > ." + destination).waitFor({ state: "detached" })
-      } else if (key === "goto-4") {
-        await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+      } else if (key === "goto-4" || key === "unread") {
+        if (key === "unread") await page.getByText("No other unread conversations.", { exact: true }).waitFor()
+        await page.locator(".stage-title h1", { hasText: destination }).waitFor()
       } else {
         const setting = sections.find(section => section.id === destination)
         const name = setting ? "settings" : destination
@@ -1798,7 +1800,7 @@ async function jumpActions(url) {
           assert.equal(current, setting.title, key)
         } else if (name === "search") {
           current = await panel.locator(".search-place[data-state=on]").textContent()
-          assert.equal(current, { search: "Everywhere", mentions: "Mentions", history: "Everywhere" }[key])
+          assert.equal(current, { search: "Everywhere", mentions: "Mentions", history: "Everywhere", bookmarks: "Everywhere" }[key])
           assert.equal(await panel.locator("input").first().inputValue(), query)
         }
         await dismissPanel(page, name)

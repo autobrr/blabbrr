@@ -9134,7 +9134,7 @@ fn jump_actions() {
                 .collect();
             assert_eq!(json!(keys), web["keys"], "Jump to inventory");
         }
-        if !query.is_empty() {
+        if key == "history" {
             replace_input(&mut rt, "filter", query);
         }
         assert_eq!(activate(&mut rt, key), action["title"], "{key}");
@@ -9152,7 +9152,7 @@ fn jump_actions() {
                 .collect::<Vec<_>>()
         };
         match key {
-            "search" | "mentions" | "history" => {
+            "search" | "mentions" | "history" | "bookmarks" => {
                 assert_eq!(rt.state.screen, Screen::Search);
                 assert_eq!(rt.state.form.get("filter"), query);
                 let scope = elements
@@ -9176,7 +9176,16 @@ fn jump_actions() {
                     "{key}"
                 );
             }
-            "goto-4" => {
+            "shortcuts" => assert_eq!(rt.state.screen, Screen::Shortcuts),
+            "quiet" => assert_eq!(rt.state.screen, Screen::Quiet(None)),
+            "goto-4" | "unread" => {
+                if key == "unread" {
+                    assert!(
+                        elements
+                            .iter()
+                            .any(|e| e.text.as_deref() == Some("No other unread conversations."))
+                    );
+                }
                 assert_eq!(rt.state.screen, Screen::None);
                 assert_eq!(rt.state.chat.channel().unwrap().name, current);
             }
