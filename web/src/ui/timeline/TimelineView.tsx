@@ -193,6 +193,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     if (box === null || inner === null) {
       return
     }
+    if (partial && timeline.target?.row !== "latest") return
     const next = scrollMemory.takeTarget(timeline, statusMode)
     if (next !== null) {
       const { target, hit } = next
@@ -211,7 +212,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
       }
       capture()
     }
-  }, [timeline, statusMode, capture])
+  }, [timeline, statusMode, capture, partial])
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"

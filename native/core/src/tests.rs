@@ -84,9 +84,11 @@ fn a_notification_for_a_new_conversation_waits_for_the_room() {
     assert!(change.opened_notification);
     assert_eq!(chat.active, Some(8));
     let history = chat.http("around=7");
+    chat.read(true, true);
+    chat.frame("reset", json!({"head":3000}));
     let mut first = line(7);
     first["buffer"] = json!(8);
-    chat.response(history, page(vec![first], 7, false));
+    chat.response(history, page(vec![first], 3000, true));
     assert_eq!(chat.flash, Some(7));
     chat.open(3);
     assert!(!chat.frame("buffer", room).opened_notification);

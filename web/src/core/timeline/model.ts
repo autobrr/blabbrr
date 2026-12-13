@@ -174,7 +174,7 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
     case "revised":
       return revised(timeline, event.messages)
     case "follow":
-      if (timeline.following === event.following) {
+      if (timeline.following === event.following || (timeline.load.kind === "around" && timeline.status !== "ready")) {
         return timeline
       }
       return { ...timeline, following: event.following, unseen: event.following ? nothingUnseen : timeline.unseen }

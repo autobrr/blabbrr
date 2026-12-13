@@ -157,6 +157,20 @@ function shown(built: Rig, target = 1): number[] {
 }
 
 describe("notification taps", () => {
+  it("keeps the tapped message through a reset while its history is loading", async () => {
+    const { session, emit, link, flush } = await started([message(5, { buffer: 2 }), message(3000)])
+    link("reconnecting")
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.follow(2, true)
+    link("live")
+    emit({ type: "reset", head: 3000 })
+    await flush()
+    expect(session.getState().active).toBe(2)
+    expect(session.getState().timelines.get(2)?.target?.row).toBe(5)
+    expect(session.followNotification()).toBe(false)
+  })
+
   it("uses only the latest tap once after the room list catches up", async () => {
     const { session, emit, link, log } = await started([message(1)])
     link("reconnecting")

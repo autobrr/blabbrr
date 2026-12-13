@@ -8,10 +8,10 @@ import type { Buffer, Message } from "@/protocol"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
-const session = vi.hoisted(() => ({ follow: vi.fn(), near: vi.fn() }))
+const session = vi.hoisted(() => ({ follow: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
 vi.mock("../kit/context", () => ({
   useSession: () => session,
-  useSessionState: () => "grouped",
+  useSessionState: session.status,
 }))
 
 it("expires a jump into a cached conversation when React replays mount effects", () => {
@@ -87,6 +87,31 @@ function renderPhone(room: Buffer) {
   }
   return { host, rendered, reports, show, cleanup }
 }
+
+it("waits for the unread marker beyond a chunk of hidden joins", () => {
+  session.status.mockReturnValue("hidden")
+  vi.stubGlobal("IntersectionObserver", class {
+    observe() {}
+    disconnect() {}
+  })
+  const room: Buffer = { id: 1, network: 2, name: "#help", kind: "channel", muted: false, closed: false, readUpTo: 1, newest: 4, unread: 1, mentions: 0 }
+  const join = (id: number): Message => ({ ...message(id), kind: "join", text: "" })
+  const reading: Timeline = {
+    ...createTimeline(null, 1), status: "ready", following: false, target: { row: 1, unread: true },
+    chunks: [{ key: "first", messages: [message(1), join(2)] }],
+  }
+  const { host, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
+    expect(host.querySelector("[data-unread-line]")).toBeNull()
+    show({ ...reading, chunks: [...reading.chunks, { key: "second", messages: [join(3)] }, { key: "third", messages: [message(4)] }] })
+    expect(host.querySelector("[data-unread-line]")?.getAttribute("data-row")).toBe("unread-4")
+    expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m1")
+  } finally {
+    cleanup()
+    session.status.mockReset()
+  }
+})
 
 it.each(["older", "newer"] as const)("shows the nearest %s chunk first while keeping the reader's row", (edge) => {
   const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 5, newest: 5, unread: 0, mentions: 0 }
