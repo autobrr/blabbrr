@@ -175,11 +175,14 @@ type SayOptions struct {
 	Sent       func(Line) error
 }
 
-func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
+func (s *Session) online() bool {
 	s.mu.Lock()
-	registered := s.registered
-	s.mu.Unlock()
-	if !registered {
+	defer s.mu.Unlock()
+	return s.registered
+}
+
+func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
+	if !s.online() {
 		return nil, ErrOffline
 	}
 	action := options.Action
