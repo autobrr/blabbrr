@@ -8330,6 +8330,8 @@ fn reply_styles() {
         for view in at_widths(&theme["views"], &[320, 1280]) {
             let width = view["width"].as_f64().unwrap() as f32;
             rt.set_viewport((width, 800.), 1.);
+            edit_click(&mut rt, "composer");
+            assert_focused(&rt, "composer");
             rt.pointer_move(0., 0.);
             for state in ["normal", "hover", "press"] {
                 if state == "press" {
@@ -8356,6 +8358,32 @@ fn reply_styles() {
                     state,
                 );
                 if state == "normal" {
+                    let [left, top, ..] = control("compose-area").rect;
+                    let [x, y, _, h] = control("composer-scroll").rect;
+                    let (stride, _, pixels) = rt
+                        .capture_subtree_pixels("compose-area")
+                        .unwrap()
+                        .to_rgba()
+                        .unwrap();
+                    let start = 4
+                        * (((y + h / 2. - top).round() as usize) * stride as usize
+                            + (x - left).round() as usize
+                            - 3);
+                    let expected: [u8; 8] = serde_json::from_value(view["focus"].clone()).unwrap();
+                    assert_eq!(&pixels[start..start + 4], &[0; 4]);
+                    let actual = &pixels[start + 4..start + 8];
+                    assert!(
+                        actual
+                            .iter()
+                            .zip(&expected[4..])
+                            .all(|(a, b)| a.abs_diff(*b) <= 3),
+                        "Composer ring at {width}, Rune {actual:?}, Chromium {expected:?}"
+                    );
+                    for (key, style) in [("composer", "editor"), ("send", "send")] {
+                        let corners: [f32; 4] =
+                            serde_json::from_value(view[style]["corners"].clone()).unwrap();
+                        assert_eq!([control(key).radius; 4], corners, "{key} at {width}");
+                    }
                     for (key, nick, snippet) in [
                         (inline, "reply-nick", "reply-snippet"),
                         ("reply-main", "reply-bar-nick", "reply-bar-snippet"),

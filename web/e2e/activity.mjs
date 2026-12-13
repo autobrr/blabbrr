@@ -1408,6 +1408,14 @@ async function replyStyles(url) {
         await page.locator(width === 320 ? ".panes" : ".app[data-wide]").waitFor()
         await page.locator(".reply-bar-plan code").waitFor()
         await page.evaluate(() => document.fonts.ready)
+        await field.click()
+        assert(await field.evaluate(node => node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px"))
+        const [editor, send] = await measureControls(page.locator(".composer-row textarea, .composer-row .send"))
+        const box = await field.boundingBox()
+        const focus = await readPixels(page, {
+          x: Math.round(box.x) - 3, y: Math.round(box.y + box.height / 2), width: 2, height: 1,
+        }, "all")
+        assert.notDeepEqual(focus.slice(0, 4), focus.slice(4, 8))
         await page.mouse.move(0, 0)
         await inline.scrollIntoViewIfNeeded()
         for (const group of [inline, bar.locator(".reply-bar-main")]) {
@@ -1448,7 +1456,7 @@ async function replyStyles(url) {
         const press = await measureControls(inline)
         await page.mouse.move(0, 0)
         await page.mouse.up()
-        views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan })
+        views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan, editor, send, focus })
       }
       const plan = page.waitForResponse(response => new URL(response.url()).pathname === "/api/messages/83/reply-plan")
       await field.press("Alt+ArrowUp")

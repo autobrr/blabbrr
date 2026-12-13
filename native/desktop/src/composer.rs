@@ -205,7 +205,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             Cursor::Pointer
         })
         .size(2.75 * rem, 2.75 * rem)
-        .radius(12.)
+        .radius(radius_xl(rem))
         .center()
         .fill(if disabled { panel() } else { primary() })
         .child(rune::icon(&chrome::SEND, 18.).color(if disabled { dim() } else { primary_ink() }))
@@ -220,10 +220,10 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .min_w(0.)
         .py(0.6 * rem + 1.)
         .px(0.8 * rem + 1.)
-        .radius(12.)
+        .radius(radius_xl(rem))
         .fill(panel())
         .border(1., edge())
-        .focus_border(blue())
+        .no_focus_ring()
         .autofocus()
         .on_edit(|s: &mut Window| &mut s.draft)
         .on_input_change(move |s: &mut Window, tx| {
@@ -246,6 +246,8 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     };
     let editor = rune::auto_grow(editor, 1, 7)
         .key("composer-scroll")
+        .radius(radius_xl(rem))
+        .focus_within_ring(2., 0., ring())
         .max_h(9. * rem)
         .grow(1.)
         .min_w(0.);
