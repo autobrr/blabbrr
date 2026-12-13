@@ -14,43 +14,6 @@ impl Window {
         tx.focus("ping-input", false);
     }
 
-    fn toggle_device(&mut self) {
-        let on = self.settings["notifications"] == true;
-        #[cfg(target_os = "macos")]
-        if !on && !self.demo && !cfg!(test) {
-            let Some(handle) = self.handle.clone() else {
-                return;
-            };
-            let session = self.session;
-            self.requesting_notifications = true;
-            self.form.error.clear();
-            rune_notify::request_permission(move |status| {
-                handle.update(move |s, _| {
-                    if s.session != session {
-                        return;
-                    }
-                    s.requesting_notifications = false;
-                    if status.is_allowed() {
-                        s.settings["notifications"] = json!(true);
-                        s.version += 1;
-                        s.persist();
-                    } else {
-                        let message = "Allow notifications for blabbrr in System Settings.".into();
-                        if s.form.section() == Some(Section::Notifications) {
-                            s.form.error = message;
-                        } else {
-                            s.chat.problem = message;
-                        }
-                    }
-                });
-            });
-            return;
-        }
-        self.settings["notifications"] = json!(!on);
-        self.version += 1;
-        self.persist()
-    }
-
     pub(super) fn notification_settings(&self, alerts: &AlertsPanel) -> El {
         let rem = self.rem();
         let labels = &alerts.labels;
@@ -104,20 +67,26 @@ impl Window {
             }
             words = words.child(preview);
         }
-        let on = self.settings["notifications"] == true;
-        let mut device = setting_group(1, &labels.device, rem)
-            .child(
-                body_text(&alerts.device.hint, rem, 400., foreground())
-                    .key("device-hint")
-                    .w_full()
-                    .wrap(),
-            )
-            .child(
-                settings_button("notifications", &alerts.device.action, !on, rem)
-                    .w_full()
-                    .disabled(self.requesting_notifications)
-                    .on_press(Window::toggle_device),
+        let mut device = setting_group(1, &labels.device, rem).child(
+            body_text(&alerts.device.hint, rem, 400., foreground())
+                .key("device-hint")
+                .w_full()
+                .wrap(),
+        );
+        if let Some(action) = &alerts.device.action {
+            let state = self.device_state();
+            device = device.child(
+                settings_button(
+                    "notifications",
+                    action,
+                    state != blabbrr_core::DeviceState::On,
+                    rem,
+                )
+                .w_full()
+                .disabled(state == blabbrr_core::DeviceState::Enabling)
+                .on_press(Window::toggle_device),
             );
+        }
         for (key, title) in [("silent", "Silent"), ("background", "Minimize on close")] {
             let enabled = self.settings[key] == true;
             device = device.child(

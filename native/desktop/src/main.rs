@@ -12,6 +12,7 @@ use std::{collections::HashMap, env};
 
 mod account;
 mod activity;
+mod alerts;
 mod appearance;
 mod channel;
 mod chrome;
@@ -57,7 +58,8 @@ struct Window {
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
-    requesting_notifications: bool,
+    alerts: alerts::Alerts,
+    device: Option<Box<dyn alerts::Device>>,
     notices: notices::Notices,
     copied: HashMap<u64, f64>,
     draft: TextEdit,
@@ -89,8 +91,11 @@ struct Window {
 }
 
 impl Window {
-    fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
+    fn focus_changed(&mut self, focused: bool, tx: &mut Tx) {
         self.focused = focused;
+        if focused {
+            self.check_device(tx);
+        }
         self.read();
     }
 
@@ -186,7 +191,7 @@ impl Window {
             }
         }
         for note in change.notifications {
-            self.notify(note);
+            self.notify(note, tx);
         }
         if change.preferences {
             self.invalidate_cards()
@@ -696,9 +701,10 @@ fn app() -> App<Window> {
     let app = App::new(AppSpec {
         fonts: theme::FONTS,
         poll: Some(|s: &mut Window, now, tx| {
+            let permission = s.poll_permission(now, tx);
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
-            s.poll_notices(now, tx) || preview || copied
+            s.poll_notices(now, tx) || preview || copied || permission
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })

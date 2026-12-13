@@ -22,6 +22,7 @@ import {
   gateProblem,
   unavailable,
   createPingEditor,
+  checkingDevice,
   deviceAlert,
   isWordList,
   pingPanel,
@@ -423,7 +424,7 @@ type QueryInput =
   | { kind: "gateProblem"; lengths: Parameters<typeof gateProblem>[1]; same: boolean }
   | { kind: "unavailable" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
-  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; notifications: boolean; requesting: boolean; now: number }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
@@ -476,7 +477,10 @@ function answer(request: QueryInput) {
     const state = session.getState()
     const panel = settingsPanel(request.chosen, request.split)
     const size = textSizes[request.size] ?? "default"
-    const summaries = settingsSummaries(state, size, pings.get().words.length, request.notifications ? "on" : "off")
+    const status = {
+      off: "off", enabling: "off", on: "on", checking: "checking", blocked: "systemBlocked", unavailable: "unsupported",
+    } as const
+    const summaries = settingsSummaries(state, size, pings.get().words.length, status[request.device])
     const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
@@ -488,8 +492,16 @@ function answer(request: QueryInput) {
         })
       : []
     const account = panel.shown === "account" ? accountPanel(state.username) : null
+    const device = () => {
+      switch (request.device) {
+        case "blocked": return { hint: "Notifications are blocked for blabbrr on this device.", action: null }
+        case "unavailable": return { hint: "Notifications aren’t available on this device.", action: null }
+        case "checking": return { hint: checkingDevice, action: null }
+        case "on": case "off": case "enabling": return deviceAlert(request.device === "on", request.device === "enabling")
+      }
+    }
     const alerts = panel.shown === "notifications"
-      ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: deviceAlert(request.notifications, request.requesting) }
+      ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
     return { ...panel, menu, textSetting, account, alerts, example, exceptions, problem: state.preferencesProblem }

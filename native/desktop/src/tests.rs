@@ -6722,3 +6722,276 @@ fn copy_selection() {
         }
     }
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs changes device permission while subscribed"]
+fn device_permission() {
+    use blabbrr_core::{DeviceState, Notification};
+    use rune_notify::Permission;
+    use std::sync::mpsc::{Sender, channel};
+
+    struct FakeDevice {
+        requests: Sender<(bool, alerts::Answer)>,
+        posted: Sender<u64>,
+    }
+    impl alerts::Device for FakeDevice {
+        fn permission(&self, ask: bool, answer: alerts::Answer) {
+            self.requests.send((ask, answer)).unwrap();
+        }
+        fn post(&self, _: u64, _: bool, alert: Notification) {
+            self.posted.send(alert.message).unwrap();
+        }
+    }
+    let (requests, incoming) = channel();
+    let (posted, delivered) = channel();
+    let next = |ask| {
+        let (asked, response) = incoming.try_recv().expect("missing permission query");
+        assert_eq!(asked, ask);
+        response
+    };
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.synced);
+    rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
+    click(&mut rt, "settings");
+    let initial = next(false);
+    rt.frame(5.1);
+    next(false)(Permission::NotDetermined);
+    rt.frame(0.016);
+    initial(Permission::Denied);
+    click(&mut rt, "section-Notifications");
+    let compare = |rt: &mut Runtime<Window>, name: &str| {
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let els = rt.elements();
+        let actions: Vec<_> = els
+            .iter()
+            .filter(|el| !el.exiting && el.key.as_deref() == Some("notifications"))
+            .map(|el| (el.label.as_deref().unwrap(), el.disabled))
+            .collect();
+        assert_eq!(
+            json!(actions),
+            web[name]["actions"],
+            "device control while {name}"
+        );
+        let hint = els
+            .iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some("device-hint"))
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap();
+        if name == "blocked" {
+            assert!(hint.contains("blocked"));
+        } else {
+            assert_eq!(hint, web[name]["hint"].as_str().unwrap());
+        }
+    };
+    compare(&mut rt, "off");
+    click(&mut rt, "notifications");
+    let grant = next(true);
+    compare(&mut rt, "pending");
+    rt.frame(5.1);
+    next(false)(Permission::Unavailable);
+    compare(&mut rt, "pending");
+    rt.window_focus(false);
+    rt.window_focus(true);
+    let before_grant = next(false);
+    grant(Permission::Allowed);
+    compare(&mut rt, "on");
+    before_grant(Permission::NotDetermined);
+    compare(&mut rt, "on");
+    click(&mut rt, "notifications");
+    click(&mut rt, "notifications");
+    let grant = next(true);
+    rt.window_focus(false);
+    rt.window_focus(true);
+    let revoked = next(false);
+    grant(Permission::Allowed);
+    compare(&mut rt, "on");
+    revoked(Permission::Denied);
+    compare(&mut rt, "blocked");
+    assert_eq!(rt.state.settings["notifications"], true);
+    let notify = |rt: &mut Runtime<Window>, message| {
+        rt.update(|s, tx| {
+            s.notify(
+                Notification {
+                    title: "maple".into(),
+                    body: "hello".into(),
+                    buffer: 3,
+                    message,
+                },
+                tx,
+            )
+        });
+    };
+    rt.window_focus(false);
+    notify(&mut rt, 85);
+    notify(&mut rt, 87);
+    notify(&mut rt, 86);
+    assert!(delivered.try_recv().is_err());
+    next(false)(Permission::Provisional);
+    compare(&mut rt, "on");
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(87),
+        "only the latest waiting message should be delivered"
+    );
+    assert!(delivered.try_recv().is_err());
+    notify(&mut rt, 88);
+    next(false)(Permission::Unavailable);
+    rt.frame(0.016);
+    assert!(rt.find("notifications").is_none());
+    assert!(delivered.try_recv().is_err());
+    rt.window_focus(true);
+    next(false)(Permission::Allowed);
+    compare(&mut rt, "on");
+    assert!(delivered.try_recv().is_err());
+    notify(&mut rt, 89);
+    let interrupted = next(false);
+    click(&mut rt, "notifications");
+    compare(&mut rt, "off");
+    click(&mut rt, "notifications");
+    next(true)(Permission::Allowed);
+    compare(&mut rt, "on");
+    interrupted(Permission::Allowed);
+    compare(&mut rt, "on");
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted after switching notifications off"
+    );
+    notify(&mut rt, 90);
+    let withheld = next(false);
+    rt.frame(5.1);
+    next(false)(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(90),
+        "stalled permission read blocked delivery"
+    );
+    withheld(Permission::Denied);
+    compare(&mut rt, "on");
+    notify(&mut rt, 91);
+    let slow = next(false);
+    rt.frame(5.1);
+    let retry = next(false);
+    slow(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(91),
+        "slow permission read starved"
+    );
+    retry(Permission::Denied);
+    compare(&mut rt, "on");
+
+    notify(&mut rt, 92);
+    let stalled = next(false);
+    rt.frame(29.);
+    for (asked, _) in incoming.try_iter() {
+        assert!(!asked);
+    }
+    notify(&mut rt, 93);
+    rt.frame(1.1);
+    next(false)(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(93),
+        "fresh alert expired with an earlier one"
+    );
+    stalled(Permission::Denied);
+    compare(&mut rt, "on");
+
+    notify(&mut rt, 94);
+    rt.frame(31.);
+    for (asked, response) in incoming.try_iter() {
+        assert!(!asked);
+        response(Permission::Allowed);
+    }
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "an expired alert was delivered"
+    );
+
+    notify(&mut rt, 95);
+    let unread = next(false);
+    rt.state
+        .chat
+        .channels
+        .iter_mut()
+        .find(|channel| channel.id == 3)
+        .unwrap()
+        .muted = true;
+    unread(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted after muting the room"
+    );
+    click(&mut rt, "notifications");
+    click(&mut rt, "notifications");
+    let late = next(true);
+    rt.frame(5.1);
+    next(false)(Permission::Denied);
+    compare(&mut rt, "blocked");
+    late(Permission::Allowed);
+    compare(&mut rt, "blocked");
+    assert_eq!(rt.state.settings["notifications"], false);
+    click(&mut rt, "section-Chat");
+    assert!(rt.state.form.error.is_empty());
+    rt.state.refresh_permission();
+    next(false)(Permission::NotDetermined);
+    click(&mut rt, "section-Notifications");
+    click(&mut rt, "notifications");
+    let abandoned = next(true);
+    rt.frame(31.);
+    assert_eq!(
+        rt.state.device_state(),
+        DeviceState::Off,
+        "permission prompt never settled"
+    );
+    for (asked, answer) in incoming.try_iter() {
+        assert!(!asked);
+        answer(Permission::NotDetermined);
+    }
+    rt.window_focus(false);
+    rt.window_focus(true);
+    next(false)(Permission::NotDetermined);
+    compare(&mut rt, "off");
+    abandoned(Permission::Allowed);
+    compare(&mut rt, "on");
+    click(&mut rt, "notifications");
+    click(&mut rt, "notifications");
+    let _lost = next(true);
+    rt.frame(31.);
+    for (asked, _) in incoming.try_iter() {
+        assert!(!asked);
+    }
+    rt.window_focus(false);
+    rt.window_focus(true);
+    next(false)(Permission::Unavailable);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.device_state(),
+        DeviceState::Unavailable,
+        "inactive provider after prompt timeout"
+    );
+    rt.state.sign_out();
+    let stale = next(false);
+    rt.state.sign_out();
+    let current = next(false);
+    stale(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.device_state(),
+        DeviceState::Checking,
+        "stale permission crossed sessions"
+    );
+    current(Permission::Denied);
+    rt.frame(0.016);
+    assert_eq!(rt.state.device_state(), DeviceState::Blocked);
+}

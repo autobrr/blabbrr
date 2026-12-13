@@ -14,8 +14,7 @@ impl Window {
             self.form.section(),
             !small,
             self.size_index(),
-            self.settings["notifications"] == true,
-            self.requesting_notifications,
+            self.device_state(),
             self.form.example_time,
         ) else {
             return drawer.child(chrome::close());

@@ -8,15 +8,16 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
-    ComposerPanel, Control, Destination, Edit, GateField, GatePanel, GateProblem, MemberContent,
-    MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField,
-    ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
-    NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite,
-    NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
-    PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
-    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
-    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
-    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
+    ComposerPanel, Control, Destination, DeviceState, Edit, GateField, GatePanel, GateProblem,
+    MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
+    MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
+    MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm,
+    NetworkInvite, NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField,
+    People, PingAction, PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar,
+    RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel,
+    SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment,
+    Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker,
+    Unavailable,
 };
 mod transport;
 

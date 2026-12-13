@@ -344,6 +344,7 @@ impl Window {
                 if returning {
                     tx.focus("close", false);
                 }
+                self.check_device(tx);
                 self.form.example_time = Local::now().timestamp_millis();
                 self.chat.ping(blabbrr_core::PingAction::Refresh);
             }

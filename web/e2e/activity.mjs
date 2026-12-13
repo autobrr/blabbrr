@@ -1297,6 +1297,61 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
   })
 }
 
+async function devicePermission(url) {
+  const { browser, page } = await openHistory(url, ".composer textarea")
+  try {
+    await page.route(url + "/api/push", route => route.fulfill({ json: { publicKey: "AQID" } }))
+    await page.route(url + "/api/push/devices", route => route.fulfill({ status: 204 }))
+    await page.evaluate(() => {
+      let device = null
+      window.access = "default"
+      Object.defineProperty(Notification, "permission", { get: () => window.access })
+      Notification.requestPermission = () => new Promise(resolve => {
+        window.answer = (result) => { window.access = result; resolve(result) }
+      })
+      const pushManager = {
+        getSubscription: async () => device,
+        subscribe: async ({ applicationServerKey }) => {
+          device = {
+            options: { applicationServerKey }, endpoint: "https://127.0.0.1:0/fixture",
+            toJSON: () => ({ keys: { p256dh: "a", auth: "b" } }),
+            unsubscribe: async () => { device = null },
+          }
+          return device
+        },
+      }
+      Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager }) })
+    })
+    const panel = await openSettings(page, "notifications")
+    const read = async (kind, busy = false) => {
+      const alerts = panel.locator(`.alerts[data-standing="${kind}"][aria-busy="${busy}"]`)
+      await alerts.waitFor({ timeout: 8000 })
+      return alerts.evaluate(node => ({
+        hint: node.querySelector("p").textContent,
+        actions: Array.from(node.querySelectorAll("button"), button => [button.textContent, button.disabled]),
+      }))
+    }
+    const off = await read("off")
+    await panel.locator(".alerts button").click()
+    const pending = await read("off", true)
+    await page.evaluate(() => window.answer("granted"))
+    const on = await read("on")
+    const reopen = async (permission, kind) => {
+      await page.keyboard.press("Escape")
+      await panel.waitFor({ state: "detached" })
+      await page.evaluate(value => { window.access = value }, permission)
+      await openSettings(page, "notifications")
+      return read(kind)
+    }
+    const blocked = await reopen("denied", "blocked")
+    assert.deepEqual(blocked.actions, [])
+    assert.deepEqual(await reopen("granted", "on"), on)
+    return { off, pending, on, blocked }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function measure(url) {
   const { browser, page } = await openHistory(url, ".pill-top")
   try {
@@ -1745,6 +1800,7 @@ try {
   await run("reply_keys", replyKeys, [channel])
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]
+  await run("device_permission", devicePermission, [channel])
   await run("choice_keys", choiceKeys, [channel])
   may = []
   roster = undefined

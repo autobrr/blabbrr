@@ -603,10 +603,21 @@ pub struct AlertsPanel {
     pub device: DeviceAlert,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceState {
+    Checking,
+    Off,
+    Enabling,
+    On,
+    Blocked,
+    Unavailable,
+}
+
 #[derive(Deserialize)]
 pub struct DeviceAlert {
     pub hint: String,
-    pub action: String,
+    pub action: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -726,13 +737,12 @@ impl Chat {
         chosen: Option<layout::Section>,
         split: bool,
         size: usize,
-        notifications: bool,
-        requesting: bool,
+        device: DeviceState,
         now: i64,
     ) -> Option<SettingsPanel> {
         self.query(
             json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
-            "notifications":notifications, "requesting":requesting, "now":now}),
+            "device":device, "now":now}),
         )
     }
 }
