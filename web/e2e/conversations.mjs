@@ -4,14 +4,14 @@ import { baseUrl, openPage, openSettings, savePreference, withMessageActions } f
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
-const { browser, page, problems } = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, {
-  prepare: async (context) => {
-    await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => {
-      localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-    })
-  },
-})
+async function prepare(context) {
+  await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+  await context.addInitScript(() => {
+    localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
+  })
+}
+
+const { browser, page, problems } = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, { prepare })
 
 const dialogs = {}
 const conversations = {}
@@ -23,6 +23,34 @@ const entries = page.locator('[role="menu"][data-state="open"] [role="menuitem"]
 async function menuFor(name) {
   await page.locator(".sidebar .room", { hasText: name }).first().click({ button: "right" })
   await entries.first().waitFor()
+}
+
+async function touchMenus(url) {
+  const phone = await openPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, reducedMotion: "reduce" }, {
+    prepare, url, ready: ".row[data-flash]",
+  })
+  try {
+    const { page, context } = phone
+    const author = page.locator('.row[data-lead][data-kind="message"]:not([data-self]) > .nick:not(:has(.via))').last()
+    await author.scrollIntoViewIfNeeded()
+    const { x, y, height, width } = await author.boundingBox()
+    const input = await context.newCDPSession(page)
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + width / 2, y: y + height / 2 }] })
+    await page.getByRole("menuitem", { name: "Message", exact: true }).waitFor()
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await page.keyboard.press("Escape")
+    await page.getByRole("menu").waitFor({ state: "hidden" })
+    const row = author.locator("..")
+    await row.locator(".message-more").tap()
+    await page.getByRole("menuitem", { name: "Bookmark message" }).tap()
+    await row.and(page.locator("[data-bookmarked]")).waitFor()
+    await row.locator(".message-more").tap()
+    await page.getByRole("menuitem", { name: "Remove bookmark" }).tap()
+    await row.and(page.locator("[data-bookmarked]")).waitFor({ state: "detached" })
+    assert.deepEqual(phone.problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
+  } finally {
+    await phone.browser.close()
+  }
 }
 
 async function measure(name, panel) {
@@ -153,8 +181,17 @@ try {
     await page.waitForFunction(name => Array.from(document.querySelectorAll(".sidebar .room-name"))
       .find(node => ["CopperComet", "BlueMoon"].includes(node.textContent))?.textContent === name, first)
   }
-  await menuFor("BlueMoon")
-  await page.getByRole("menuitem", { name: "Close private chat" }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const closeChat = page.locator(".stage-head").getByRole("button", { name: "Close private chat" })
+  await closeChat.click()
+  await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent !== "BlueMoon")
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator(".room", { hasText: "BlueMoon" }).waitFor({ state: "detached" })
+  await page.keyboard.press("Control+k")
+  await palette.locator("input").fill("bluemoon")
+  await palette.locator("input").press("Enter")
+  await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
+  await closeChat.click()
   await page.locator(".room", { hasText: "BlueMoon" }).waitFor({ state: "detached" })
   await join.click()
   await form.getByLabel("Channel name").fill("garden")
@@ -221,6 +258,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
   await line.and(page.locator("[data-flash]")).waitFor()
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
+  await touchMenus(link.href)
   console.log(JSON.stringify({ conversations, dialogs }))
 } finally {
   await browser.close()

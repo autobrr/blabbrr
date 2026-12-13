@@ -1,12 +1,13 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { use, useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
 import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
-import { useSession, useSessionState } from "../kit"
+import { ActionMenuArea, NickActions, showFailure, useSession, useSessionState } from "../kit"
+import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
 import { currentSpeed, edgeMargin, scrollSpeed, stillSpeed, type Speed } from "./edge"
@@ -275,8 +276,23 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
+  const forNick = use(NickActions)
+  const authorActions = (target: Element) => {
+    const row = target.closest(".row[data-lead] > .nick")?.parentElement
+    const id = Number(row?.dataset.row?.slice(1))
+    if (!id) return []
+    for (const { chunk } of shown) {
+      const message = chunk.messages.find((m) => m.id === id)
+      if (!message) continue
+      const relay = relayActions(message, (source, enabled) => {
+        session.setRelay(bufferId, source, enabled).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${source}.`))
+      })
+      return !message.self && !message.via && message.kind !== "action" ? [...forNick(message.nick), ...relay] : relay
+    }
+    return []
+  }
   return (
-    <div className="timeline">
+    <ActionMenuArea className="timeline" actionsFor={authorActions}>
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
@@ -315,7 +331,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
           {latest.text}
         </button>
       )}
-    </div>
+    </ActionMenuArea>
   )
 }
 

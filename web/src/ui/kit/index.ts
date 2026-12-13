@@ -1,4 +1,4 @@
-export { ActionMenu, ActionMenuButton, dismissActionMenus, type Action, type Actions } from "./ActionMenu"
+export { ActionMenu, ActionMenuArea, ActionMenuButton, dismissActionMenus, type Action, type Actions } from "./ActionMenu"
 export { NickActions, ServicesProvider, useAlerts, useAlertsState, useLookups, useSession, useSessionState } from "./context"
 export { copyMessageLink } from "./copyMessageLink"
 export { showFailure } from "./failure"

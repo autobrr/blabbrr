@@ -1,9 +1,9 @@
-import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
+import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
-import { nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { closePrivateChat, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
-import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
+import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
@@ -246,10 +246,14 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }))]
   }, [bufferId, mention, openSearch, session, showChat])
 
+  const leave = (room: Buffer, command: "/part" | "/close") => {
+    session.command(room.id, command).catch((error: unknown) => showFailure(error, `Could not close ${room.name}.`))
+  }
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
   const sidebar = (
     <Sidebar
       onPick={pick}
+      onLeave={leave}
       onJump={() => setPanel({ kind: "palette" })}
       onSearch={() => openSearch({ text: "" })}
       onMentions={showMentions}
@@ -365,6 +369,11 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
           <AtSign aria-hidden />
           {mentions > 0 && <span className="dot" aria-hidden />}
         </IconAction>
+        {buffer?.kind === "query" && !buffer.closed && (
+          <IconAction label={closePrivateChat} onClick={() => leave(buffer, "/close")}>
+            <X aria-hidden />
+          </IconAction>
+        )}
       </header>
       {banner !== null && <p className="banner" role="status">{banner}</p>}
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (

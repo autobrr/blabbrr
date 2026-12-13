@@ -1278,6 +1278,7 @@
   }
 
   .row > .nick {
+    -webkit-touch-callout: none;
     grid-area: nick;
     font-weight: 700;
     color: oklch(from var(--foreground) clamp(0.45, l, 0.82) 0.11 var(--hue, 90));
@@ -1546,6 +1547,7 @@
   }
 
   .row-actions button:active {
+    color: var(--foreground);
     background: var(--press);
     scale: var(--action-press);
   }

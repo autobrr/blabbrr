@@ -1,3 +1,5 @@
+export const closePrivateChat = "Close private chat"
+
 export type NickCommand = "mention" | "message" | "search"
 
 function validNick(nick: string) {
@@ -36,7 +38,7 @@ const commands: readonly [name: string, usage: string, scope?: "channel" | "quer
   ["/query", "nick [message]"],
   ["/msg", "target message"],
   ["/me", "action", "conversation"],
-  ["/close", "Close private chat", "query"],
+  ["/close", closePrivateChat, "query"],
   ["/part", "[#channel] [reason]"],
   ["/invite", "nick [#channel]"],
   ["/topic", "new topic", "channel"],

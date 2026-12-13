@@ -25,6 +25,7 @@ import { NetworkMark } from "./NetworkMark"
 
 type Props = {
   readonly onPick: (buffer: BufferId) => void
+  readonly onLeave: (buffer: Buffer, command: "/part" | "/close") => void
   readonly onJump: () => void
   readonly onSearch: () => void
   readonly onMentions: () => void
@@ -38,7 +39,7 @@ type Props = {
   readonly onSettings: () => void
 }
 
-export function Sidebar({ onPick, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
+export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
   const session = useSession()
   const networks = useSessionState((state) => state.networks)
   const buffers = useSessionState((state) => state.buffers)
@@ -63,11 +64,6 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onQuiet, onConve
     if (order) session.orderNetworks(order)
   }
 
-  const leave = (buffer: Buffer, command: "/part" | "/close") => {
-    session.command(buffer.id, command).catch((error: unknown) => {
-      toast.error(error instanceof Error ? error.message : `Could not close ${buffer.name}.`)
-    })
-  }
   const roomActions = (buffer: Buffer, network: NetworkStatus, peers: readonly Buffer[], index: number): Actions => {
     const { groups, mute, preview, pinned, up, down } = roomMenu(buffer, network, { linkPreviews }, peers, index)
     const toggleMute = () => session.mute(mute.target, mute.muted)
@@ -87,8 +83,8 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onQuiet, onConve
       show: togglePreviews,
       hide: togglePreviews,
       settings: () => onChannelSettings(buffer.id),
-      leave: () => leave(buffer, "/part"),
-      close: () => leave(buffer, "/close"),
+      leave: () => onLeave(buffer, "/part"),
+      close: () => onLeave(buffer, "/close"),
     }
     return groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   }

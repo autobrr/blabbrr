@@ -1,12 +1,11 @@
 import { Bookmark, BookmarkMinus, Check, Copy, CornerDownRight, Link, Mail, Reply } from "lucide-react"
-import { memo, use, useEffect, useRef, useState, type CSSProperties } from "react"
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
 
-import { copyMessageLink, NickActions, ActionMenu, ActionMenuButton, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
+import { copyMessageLink, ActionMenuButton, clockTime, fullTime, nickHue, RoleSymbol, useSession } from "../kit"
 import { LinkPreview } from "../previews"
-import { relayActions } from "./relay"
 import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
@@ -53,13 +52,6 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   const { context: reply, replyLabel } = tools
   const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
-  const setRelay = (nick: string, relay: boolean) => {
-    session.setRelay(message.buffer, nick, relay).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${nick}.`))
-  }
-
-  const forNick = use(NickActions)
-  const relay = relayActions(message, setRelay)
-  const actions = lead && !message.self && !message.via && message.kind !== "action" ? [...forNick(message.nick), ...relay] : relay
   const author = (
     <span className="nick" style={{ "--hue": nickHue(message.nick) } as CSSProperties}>
       <RoleSymbol role={message.role} />
@@ -84,7 +76,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
       <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
         {clockTime(message.ts)}
       </time>
-      {actions.length ? <ActionMenu actions={actions}>{author}</ActionMenu> : author}
+      {author}
       <div className="body">
         {reply !== undefined && (
           <button
@@ -119,6 +111,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           <ActionMenuButton
             label={messageLabels.more}
             className="message-more"
+            defer={noHover}
             actions={[[
               { label: tools.bookmark, icon: tools.save ? Bookmark : BookmarkMinus, run: () => session.bookmark(message.id, tools.save) },
               { label: messageLabels.link, icon: Link, run: () => void copyMessageLink(tools.link) },

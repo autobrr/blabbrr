@@ -34,6 +34,7 @@ export const searchTips: ReadonlyArray<{ example: string; meaning: string }> = [
   { example: '"whole words"', meaning: "only those words, in that order" },
   { example: "-word", meaning: "leave out a word" },
   { example: "has:link", meaning: "lines with a link" },
+  { example: "is:bookmark", meaning: "messages you bookmarked" },
   { example: "after:7d", meaning: "the last 7 days, or a date" },
 ]
 

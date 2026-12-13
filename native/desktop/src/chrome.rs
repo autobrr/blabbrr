@@ -419,7 +419,17 @@ pub fn header(s: &Window, sides: layout::SidePanels) -> El {
                 }),
         );
     }
-    header_actions(head, rem, mentions)
+    let head = header_actions(head, rem, mentions);
+    if c.kind == "query" && !c.closed {
+        return head.child(
+            icon_button(rem, "close-chat", layout::CLOSE_CHAT, &CLOSE).on_press(
+                move |s: &mut Window, tx: &mut Tx| {
+                    s.room_command(room, blabbrr_core::RoomCommand::Close, tx);
+                },
+            ),
+        );
+    }
+    head
 }
 
 fn header_actions(head: El, rem: f32, mentions: u64) -> El {

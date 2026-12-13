@@ -796,6 +796,13 @@ async function chatControls(url) {
         assert.notDeepEqual(hover.fill, press.fill)
         await page.mouse.move(0, 0)
         await page.mouse.up()
+        if (await button.getAttribute("aria-haspopup") === "menu") {
+          const menu = page.getByRole("menu")
+          await menu.waitFor()
+          assert.ok(await button.isVisible(), "Keep the actions visible while their menu is open")
+          await page.keyboard.press("Escape")
+          await menu.waitFor({ state: "detached" })
+        }
         buttons.push({ normal, hover, press, scale })
       }
       assert.equal(buttons.length, 3)

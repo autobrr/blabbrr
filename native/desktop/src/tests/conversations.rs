@@ -211,6 +211,22 @@ fn everyday_chat() {
                     .is_some_and(|c| c.id == first)
         });
     }
+    rt.set_viewport((390., 844.), 1.);
+    rt.frame(0.016);
+    click(rt, "close-chat");
+    wait_for(rt, |s| s.chat.active != Some(june));
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    assert!(rt.find(&format!("room-{june}")).is_none());
+    for key in [Key::Command('k'), Key::Text("junebug".into()), Key::Enter] {
+        rt.key(key.into());
+        rt.frame(0.016);
+    }
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.id == june && !c.closed)
+    });
+    click(rt, "close-chat");
+    wait_for(rt, |s| s.chat.active != Some(june));
     click(rt, &format!("join-{network}"));
     assert_eq!(rt.state.form.get("conversation-key"), "");
     click(rt, "conversation-name");

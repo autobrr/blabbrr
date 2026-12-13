@@ -1,5 +1,5 @@
 import { Ellipsis, type LucideIcon } from "lucide-react"
-import { useLayoutEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactElement, type ReactNode } from "react"
 
 import {
   ContextMenu,
@@ -129,10 +129,86 @@ export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuPr
   )
 }
 
-export function ActionMenuButton({ actions, label, className }: { readonly actions: Actions; readonly label: string; readonly className?: string }) {
+type AreaProps = {
+  readonly actionsFor: (target: Element) => Actions
+  readonly className: string
+  readonly children: ReactNode
+}
+
+export function ActionMenuArea({ actionsFor, className, children }: AreaProps) {
   const menu = useActionMenu()
-  if (!hasAny(actions)) {
-    return null
+  const [actions, setActions] = useState<Actions>([])
+  const prepare = (target: EventTarget) => {
+    if (!(target instanceof Element)) return false
+    const next = actionsFor(target)
+    if (!hasAny(next)) return false
+    setActions(next)
+    return true
+  }
+  return (
+    <ContextMenu open={menu.open} onOpenChange={menu.setOpen}>
+      <ContextMenuTrigger asChild>
+        <AreaTrigger prepare={prepare} className={className}>{children}</AreaTrigger>
+      </ContextMenuTrigger>
+      <ContextMenuContent onCloseAutoFocus={menu.closed}>{entries(actions, ContextMenuItem, ContextMenuSeparator, menu.run)}</ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+function AreaTrigger({ prepare, className, children, ref, onPointerDown, onPointerUp, onPointerMove, onPointerCancel, onContextMenu }:
+  ComponentProps<"div"> & { readonly prepare: (target: EventTarget) => boolean }) {
+  return (
+    <div
+      ref={ref}
+      className={className}
+      onContextMenu={(event) => {
+        if (!event.defaultPrevented && prepare(event.target)) onContextMenu?.(event)
+      }}
+      onPointerDown={(event) => {
+        if (event.pointerType !== "mouse" && prepare(event.target)) onPointerDown?.(event)
+      }}
+      onPointerMove={onPointerMove}
+      onPointerCancel={onPointerCancel}
+      onPointerUp={onPointerUp}
+    >
+      {children}
+    </div>
+  )
+}
+
+type ButtonProps = {
+  readonly actions: Actions
+  readonly label: string
+  readonly className?: string
+  readonly defer?: boolean
+}
+
+export function ActionMenuButton({ actions, label, className, defer }: ButtonProps) {
+  const menu = useActionMenu()
+  const [activated, setActivated] = useState(false)
+  if (!hasAny(actions)) return null
+  if (defer && !activated) {
+    const activate = () => {
+      setActivated(true)
+      menu.setOpen(true)
+    }
+    return (
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={false}
+        aria-label={label}
+        className={className}
+        onClick={activate}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown") return
+          event.preventDefault()
+          activate()
+        }}
+      >
+        <Ellipsis aria-hidden />
+      </button>
+    )
   }
   return (
     <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>

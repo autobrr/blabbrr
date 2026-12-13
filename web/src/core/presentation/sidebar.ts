@@ -1,4 +1,5 @@
 import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
+import { closePrivateChat } from "./command"
 import { groupNetworks } from "./groups"
 import { choiceFor, previewsShown } from "./previews"
 
@@ -48,7 +49,7 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
       ...(down !== undefined ? [item("down", "Move down")] : []),
     ],
     buffer.kind === "channel" && !buffer.closed ? [item("settings", "Channel settings")] : [],
-    buffer.kind === "query" && !buffer.closed ? [item("close", "Close private chat")] : [],
+    buffer.kind === "query" && !buffer.closed ? [item("close", closePrivateChat)] : [],
     buffer.kind === "channel" ? [item("leave", `Leave ${buffer.name}`)] : [],
   ].filter((group) => group.length > 0)
   return { groups, mute, preview, up, down, pinned: !!buffer.pinned }
