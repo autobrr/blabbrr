@@ -97,6 +97,7 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
       onDragAbort={() => setPressing(null)}
       onDragStart={({ active, activatorEvent }) => {
         dragged.current = asId(active.id)
+        setSaid("")
         setPressing(null)
         if ("touches" in activatorEvent && "vibrate" in navigator) {
           navigator.vibrate(8)

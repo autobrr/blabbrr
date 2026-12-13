@@ -514,6 +514,16 @@ check(wheelTimes.length === 4 && [0, 300, 310, 510].every((at, i) => Math.abs(at
 await page.keyboard.press("Escape")
 await settle()
 
+const transcript = page.locator(".scroller")
+const rows = transcript.locator(".row[data-row]")
+for (let pageIndex = 0; pageIndex < 8; pageIndex++) {
+  const count = await rows.count()
+  if (count >= 500) break
+  await transcript.evaluate(box => { box.scrollTop = -box.scrollHeight })
+  await rows.nth(count).waitFor({ state: "attached", timeout: 5000 })
+}
+await settle()
+check(await rows.count() >= 500, "tabbing starts with at least 500 messages loaded")
 await page.locator(".composer textarea").focus()
 const reached = new Set()
 for (let step = 0; step < 60; step++) {
@@ -523,14 +533,6 @@ for (let step = 0; step < 60; step++) {
 check(!reached.has("start") && !reached.has("end"), "Tab stays in the chat and never lands in a hidden pane", [...reached].join(", "))
 
 await page.evaluate(() => document.activeElement?.blur())
-const transcript = page.locator(".scroller")
-const rows = transcript.locator(".row[data-row]")
-for (let pageIndex = 0; pageIndex < 8; pageIndex++) {
-  const count = await rows.count()
-  if (count >= 500) break
-  await transcript.evaluate(box => { box.scrollTop = -box.scrollHeight })
-  await rows.nth(count).waitFor({ state: "attached", timeout: 5000 })
-}
 await settle()
 const loaded = await rows.count()
 const opened = await slide(() => channels.tap())

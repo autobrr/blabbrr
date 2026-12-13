@@ -947,8 +947,9 @@ function menuRequests(stream, writes, onWrite) {
       assert.notEqual(index, -1, "Unexpected PUT " + path)
       const [, expected, reply] = writes.splice(index, 1)[0]
       assert.deepEqual(JSON.parse(body), expected, path)
-      res.end(JSON.stringify(typeof reply === "function" ? reply() : reply))
-      onWrite?.()
+      const result = typeof reply === "function" ? reply() : reply
+      res.end(JSON.stringify(result))
+      onWrite?.(result)
     })
     return true
   }
@@ -2101,18 +2102,17 @@ function scrollingNetworks() {
 }
 
 async function scrollHeaders(url) {
-  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "meridian", { viewport: { width: 1280, height: 320 } })
   try {
     const row = name => page.locator(".sidebar .network-row", { hasText: name })
     const fold = row("South").locator(".network-fold")
-    const active = page.locator('.sidebar .room[aria-current="page"]')
+    const active = page.locator('.sidebar .room[aria-current="page"]', "meridian", { viewport: { width: 1280, height: 320 } })
     const before = await active.textContent()
     const scroller = page.locator(".sidebar-scroll")
     const names = page.locator(".sidebar .network-name")
     await page.locator(".muted-head").click()
     await fold.click()
     assert.equal(await fold.getAttribute("aria-expanded"), "false")
-    await page.setViewportSize({ width: 1280, height: 320 })
     await page.evaluate(() => document.fonts.ready)
     const drag = async (moving, neighbor, down, cancel) => {
       await scroller.evaluate((box, down) => { box.scrollTop = down ? 0 : box.scrollHeight }, down)
@@ -2195,6 +2195,7 @@ async function orderHeaders(url) {
     const active = page.locator('.sidebar .room[aria-current="page"]')
     const before = await active.textContent()
     const results = []
+    const announcements = async () => (await page.locator('.sidebar p[aria-live="polite"]').allTextContents()).filter(Boolean)
     const move = async (action, control, direction) => {
       const target = row("North").locator(control)
       const saved = page.waitForResponse(r => r.url().endsWith("/api/networks/order"), { timeout: 4000 })
@@ -2219,7 +2220,9 @@ async function orderHeaders(url) {
       if (action === "keys") {
         await target.and(page.locator(":focus")).waitFor({ timeout: 4000 })
         const status = "North is now " + (order.indexOf("North") + 1) + " of " + order.length + "."
-        assert.ok((await page.locator('.sidebar [aria-live="polite"]').allTextContents()).includes(status))
+        assert.deepEqual(await announcements(), [status])
+      } else {
+        assert.deepEqual(await announcements(), [], "clear the keyboard announcement after a pointer move")
       }
       await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)))
       results.push(order)
@@ -2239,11 +2242,15 @@ async function orderHeaders(url) {
     await gesture(layout.dragSlackPx, 0, 0)
     assert.equal(await fold.getAttribute("aria-expanded"), "false", "click at threshold")
     await fold.click()
+    const now = Date.now()
+    await page.clock.install({ time: new Date(now) })
+    await page.clock.pauseAt(new Date(now + 2000))
     await gesture(3, 3, 1)
     assert.equal(await fold.getAttribute("aria-expanded"), "true", "diagonal drag release")
     await page.mouse.down()
     await page.mouse.up()
     assert.equal(await fold.getAttribute("aria-expanded"), "false", "a fresh press immediately after a drag")
+    await page.clock.resume()
     await fold.click()
     await row("North").locator(".network-menu").press("Alt+ArrowDown")
     await page.getByRole("menu").waitFor({timeout:2000})
@@ -2287,7 +2294,11 @@ function networkStream() {
   const stream = controlledStream([initial, north])
   const south = initial.networks[1]
   const read = id => ["/api/buffers/" + id + "/read", { upTo: head }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]
-  const muted = value => ({ network: { ...south, muted: value }, buffers: initial.buffers.filter(b => b.network === 2).map(b => ({ ...b, muted: true, readUpTo: b.newest, unread: 0 })) })
+  const muted = (value, revision) => ({
+    network: { ...south, muted: value, revision },
+    buffers: initial.buffers.filter(b => b.network === south.id).map(b => ({ ...b, muted: value || !!b.muted, readUpTo: b.newest, unread: 0 })),
+  })
+  const acknowledgeRead = acknowledgeWrites(stream)
   return menuRequests((path, res) => {
     if (path !== "/api/buffers/7/messages") return stream(path, res)
     assert.equal(res.req.method, "GET")
@@ -2297,9 +2308,17 @@ function networkStream() {
     read(5), read(6),
     ["/api/networks/2/connected", { connected: false }, { ...south, phase: "stopped", revision: 2 }],
     ["/api/networks/2/connected", { connected: true }, { ...south, revision: 3 }],
-    ["/api/networks/2/muted", { muted: true }, muted(true)],
-    ["/api/networks/2/muted", { muted: false }, muted(false)],
-  ], acknowledgeWrites(stream))
+    ["/api/networks/2/muted", { muted: true }, muted(true, 4)],
+    ["/api/networks/2/muted", { muted: false }, muted(false, 5)],
+  ], reply => {
+    if ("readUpTo" in reply) {
+      stream.emit("read", reply)
+      acknowledgeRead()
+    } else {
+      stream.emit("network", reply.network ?? reply)
+      for (const buffer of reply.buffers ?? []) stream.emit("buffer", buffer)
+    }
+  })
 }
 
 async function readNetwork(url) {
@@ -2383,10 +2402,13 @@ async function readNetwork(url) {
       const updated = page.waitForResponse(r => r.url().endsWith("/api/networks/2/" + endpoint))
       await choose(label)
       assert.ok((await updated).ok())
+      const muted = label === "Mute South"
+      await room.and(page.locator(muted ? "[data-muted]" : ":not([data-muted])")).waitFor({ timeout: 3000 })
+      assert.equal(await page.locator(".sidebar .room[data-muted]", { hasText: "elm" }).count(), 1)
       const actions = await menu("South")
       assert.deepEqual(actions, after.map(item => item === label ? next : item))
       assert.equal(await page.locator(".stage-title h1").textContent(), "maple")
-      changes.push(actions)
+      changes.push({ actions, muted })
     }
     await choose("Open server messages")
     await page.locator(".row .text", { hasText: "Welcome to South" }).waitFor()
@@ -3317,6 +3339,9 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("order_headers", orderHeaders, orderStream)
+  await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
+  await run("sidebar_read_network", readNetwork, networkStream)
   const dm = { ...north.buffers[0], name: "CopperComet" }
   await run("sidebar::direct_names", directNames, [{ ...north, buffers: [dm] }, { ...dm, name: "Spruce" }],
     messages.map(line => line.id === head ? { ...line, text: "hey [coppercomet], hello Spruce" } : line))
@@ -3385,9 +3410,6 @@ try {
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)
-  await run("order_headers", orderHeaders, orderStream)
-  await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
-  await run("sidebar_read_network", readNetwork, networkStream)
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)
   relay = undefined

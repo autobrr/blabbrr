@@ -5771,14 +5771,33 @@ fn sidebar_read_network() {
     for (i, action) in changes.iter().enumerate() {
         click(&mut rt, &format!("network-action-{action}"));
         wait_for(&mut rt, |s| {
-            s.chat.networks[0].revision == i as u64 + 4
-                && s.chat
-                    .networks
-                    .iter()
-                    .any(|n| n.id == 2 && n.controls.stopped == (i == 0) && n.muted == (i == 2))
+            s.chat.networks.iter().any(|n| {
+                n.id == 2
+                    && n.revision == i as u64 + 2
+                    && n.controls.stopped == (i == 0)
+                    && n.muted == (i == 2)
+            }) && s
+                .chat
+                .channels
+                .iter()
+                .any(|c| c.id == 5 && c.muted == (i == 2))
         });
         assert_eq!(rt.state.chat.active, Some(3));
-        assert_eq!(open(&mut rt), web["changes"][i]);
+        let muted = |id| {
+            rt.state
+                .chat
+                .channels
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .muted
+        };
+        assert_eq!(muted(5), web["changes"][i]["muted"]);
+        assert!(
+            muted(6),
+            "elm should stay individually muted after {action}"
+        );
+        assert_eq!(open(&mut rt), web["changes"][i]["actions"]);
     }
     click(&mut rt, "network-action-Server");
     wait_for(&mut rt, |s| {
