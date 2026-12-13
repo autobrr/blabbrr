@@ -1531,6 +1531,15 @@
     color: var(--dim);
   }
 
+  .message-more:empty::before {
+    content: "";
+    inline-size: 2.5px;
+    block-size: 2.5px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: -4px 0, 4px 0;
+  }
+
   .message-more svg {
     inline-size: 15px;
     block-size: 15px;

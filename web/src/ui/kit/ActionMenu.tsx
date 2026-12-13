@@ -33,8 +33,8 @@ export function dismissActionMenus() {
   for (const dismiss of openMenus) dismiss()
 }
 
-function useActionMenu() {
-  const [open, setOpen] = useState(false)
+function useActionMenu(initiallyOpen = false) {
+  const [open, setOpen] = useState(initiallyOpen)
   const after = useRef<Action | null>(null)
   useLayoutEffect(() => {
     if (!open) return
@@ -180,36 +180,12 @@ type ButtonProps = {
   readonly actions: Actions
   readonly label: string
   readonly className?: string
-  readonly defer?: boolean
+  readonly initiallyOpen?: boolean
 }
 
-export function ActionMenuButton({ actions, label, className, defer }: ButtonProps) {
-  const menu = useActionMenu()
-  const [activated, setActivated] = useState(false)
+export function ActionMenuButton({ actions, label, className, initiallyOpen }: ButtonProps) {
+  const menu = useActionMenu(initiallyOpen)
   if (!hasAny(actions)) return null
-  if (defer && !activated) {
-    const activate = () => {
-      setActivated(true)
-      menu.setOpen(true)
-    }
-    return (
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={false}
-        aria-label={label}
-        className={className}
-        onClick={activate}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown") return
-          event.preventDefault()
-          activate()
-        }}
-      >
-        <Ellipsis aria-hidden />
-      </button>
-    )
-  }
   return (
     <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
       <DropdownMenuTrigger className={className} aria-label={label}>
