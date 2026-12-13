@@ -1,5 +1,6 @@
 import type { Message, NetworkStatus, Preferences, StatusMode } from "@/protocol"
 
+import { startOfDay } from "./day"
 import { sections, textLabels, type TextSize } from "./layout"
 
 export type SettingsSection = (typeof sections)[number]["id"]
@@ -67,5 +68,6 @@ const script: ReadonlyArray<Pick<Message, "kind" | "nick" | "text">> = [
 ]
 
 export function statusExample(now: number): Message[] {
-  return script.map((line, index) => ({ ...line, id: firstId + index, buffer: 0, ts: now - (script.length - index) * 40_000, self: false, highlight: false }))
+  const midnight = startOfDay(now)
+  return script.map((line, index) => ({ ...line, id: firstId + index, buffer: 0, ts: Math.max(midnight, now - (script.length - index) * 40_000), self: false, highlight: false }))
 }
