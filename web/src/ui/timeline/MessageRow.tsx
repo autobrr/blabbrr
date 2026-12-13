@@ -1,5 +1,5 @@
 import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
-import { memo, useEffect, useState, type CSSProperties } from "react"
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
@@ -7,11 +7,12 @@ import type { Message, MessageId } from "@/protocol"
 import { ActionMenu, clockTime, fullTime, nickHue, RoleSymbol, showFailure, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { relayActions } from "./relay"
-import { layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
+import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
 type Props = MessageLayout & {
   readonly flash: boolean
+  readonly touch: boolean
   readonly nicks: NickFinder
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
@@ -35,6 +36,7 @@ function sameNames(before: Props, after: Props): boolean {
 function sameRow(before: Props, after: Props): boolean {
   return (
     sameMessageLayout(before, after) &&
+    before.touch === after.touch &&
     before.flash === after.flash &&
     before.onReply === after.onReply &&
     before.onJump === after.onJump &&
@@ -42,17 +44,11 @@ function sameRow(before: Props, after: Props): boolean {
   )
 }
 
-export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, nicks, onReply, onJump }: Props) {
+export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, touch, nicks, onReply, onJump }: Props) {
   const session = useSession()
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) {
-      return
-    }
-    const timer = setTimeout(() => setCopied(false), layout.copiedMs)
-    return () => clearTimeout(timer)
-  }, [copied])
-
+  const [visited, setVisited] = useState(false)
+  const controls = touch || visited
+  const visit = visited ? undefined : () => setVisited(true)
   const { context: reply, replyLabel } = messageActions(message, showReply)
   const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
@@ -60,16 +56,11 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
     session.setRelay(message.buffer, nick, relay).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${nick}.`))
   }
 
-  const copy = () => {
-    navigator.clipboard.writeText(message.text).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    )
-  }
-
   return (
     <article
       className="row"
+      onPointerEnter={visit}
+      onFocus={visit}
       data-row={`m${message.id}`}
       data-kind={message.kind}
       data-lead={lead ? "" : undefined}
@@ -113,14 +104,45 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
-      <div className="row-actions">
-        <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
-          <Reply size={15} aria-hidden />
-        </button>
-        <button type="button" tabIndex={-1} className="copy" aria-label={messageLabels.copy} title={copied ? messageLabels.copied : messageLabels.idle} onClick={copy}>
-          {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-        </button>
-      </div>
+      {controls && <MessageActions message={message} replyLabel={replyLabel} onReply={onReply} />}
     </article>
   )
 }, sameRow)
+
+function MessageActions({ message, replyLabel, onReply }: Pick<Props, "message" | "onReply"> & { readonly replyLabel: string }) {
+  const [copied, setCopied] = useState(false)
+  const expiry = useRef<number | undefined>(undefined)
+  const feedback = useRef<ReturnType<typeof createCopyFeedback> | null>(null)
+  useEffect(() => () => {
+    feedback.current?.clear()
+    if (expiry.current !== undefined) clearTimeout(expiry.current)
+  }, [])
+
+  const copy = async () => {
+    const copies = feedback.current ??= createCopyFeedback()
+    const attempt = copies.begin(message.id)
+    let accepted: boolean
+    try {
+      await navigator.clipboard.writeText(message.text)
+      accepted = true
+    } catch {
+      accepted = false
+    }
+    const result = copies.finish(message.id, attempt, accepted)
+    if (result === null) return
+    if (expiry.current !== undefined) clearTimeout(expiry.current)
+    setCopied(result)
+    if (result) expiry.current = window.setTimeout(() => setCopied(false), layout.copiedMs)
+  }
+
+  return (
+    <div className="row-actions">
+      <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
+        <Reply size={15} aria-hidden />
+      </button>
+      <button type="button" tabIndex={-1} className="copy" aria-label={messageLabels.copy} title={copied ? messageLabels.copied : messageLabels.idle} onClick={() => void copy()}>
+        {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+      </button>
+    </div>
+  )
+}

@@ -89,7 +89,8 @@ const messageStyles = Object.fromEntries(Array.from(css.matchAll(/--msg-([a-z-]+
   ["msg" + name.replaceAll("-", ""), Number(value) / (unit === "%" ? 100 : 1)]))
 const utilities = postcss.parse(await readFile(new URL(import.meta.resolve("tailwindcss/theme.css")), "utf8"))
 const variables = new Map()
-postcss.parse(css).walkDecls(/^--/, ({ parent, prop, value }) => {
+const stylesheet = postcss.parse(css)
+stylesheet.walkDecls(/^--/, ({ parent, prop, value }) => {
   if (parent.selector === ":root" || parent.name === "theme") variables.set(prop, value)
 })
 const tokens = new Map()
@@ -103,9 +104,9 @@ function token(name, unit = "rem") {
 }
 function radiusInset(size) {
   const value = variables.get("--radius-" + size)
-  const match = value?.match(/^calc\(var\(--radius\) - ([\d.]+)px\)$/)
+  const match = value?.match(/^calc\(var\(--radius\) ([-+]) ([\d.]+)px\)$/)
   if (!match) throw new Error("Keep --radius-" + size + " relative to --radius or update the Rune corner calculation")
-  return Number(match[1])
+  return Number(match[2]) * (match[1] === "-" ? 1 : -1)
 }
 function wash(name) {
   const color = variables.get("--" + name)
@@ -113,10 +114,18 @@ function wash(name) {
   if (!match) throw new Error("Keep --" + name + " as a color mix with transparent or update the Rune fill")
   return Number(match[1]) / 100
 }
+const contrastThreshold = Number(variables.get("--contrast-threshold"))
+if (!(contrastThreshold > 0 && contrastThreshold < 1)) throw new Error("Set --contrast-threshold between zero and one")
+const landed = stylesheet.nodes.find(node => node.type === "atrule" && node.name === "keyframes" && node.params === "landed")
+const hold = landed?.first?.selectors
+if (hold?.length !== 2 || hold[0] !== "0%" || !/^\d+(?:\.\d+)?%$/.test(hold[1])) throw new Error("Keep the initial hold in the landed animation")
 const controls = {
+  flashHold: Number.parseFloat(hold[1]) / 100,
+  contrastThreshold,
   spacing: token("spacing"), textXs: token("text-xs"), textSm: token("text-sm"), medium: token("font-weight-medium", ""),
-  radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"),
-  hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),
+  radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"), radiusXlOutset: -radiusInset("xl"),
+  radius2xlOutset: -radiusInset("2xl"),
+  replyWash: wash("reply-wash"), pressAlpha: wash("press"), hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),
   settingsCurrent: wash("settings-current"), settingsCurrentHover: wash("settings-current-hover"),
 }
 const constants = Object.entries({ ...layout, ...controls, ...messageStyles, gateWidth: Number(gateWidth), replyWide: Number(replyWide), gutter: Number(gutter), transcript: Number(timeline) })

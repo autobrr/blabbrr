@@ -1,4 +1,6 @@
 use super::*;
+mod drag;
+pub(super) use drag::NetworkDrag;
 mod editor;
 mod picker;
 mod removal;
@@ -7,12 +9,22 @@ mod setup;
 mod soju;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::{NetworkContext, Overlay};
-use rune_kit_core::{
-    Kit, Menu, SortableItem, SortableKeyboardMode, SortableList, sortable::watch_scroll_viewport,
-};
+use rune_kit_core::{Kit, Menu, SortableItem, SortableKeyboardMode, SortableList};
 
 const FOLLOWING: &str = "following-networks";
 const QUIET: &str = "quiet-networks";
+
+const NAME_START: f32 = layout::FOLDWIDTH + layout::ROOMGAP;
+
+fn sidebar_note(value: &str, rem: f32) -> El {
+    let size = layout::SIDENOTE * rem;
+    col().w_full().pl(NAME_START * rem).pr(0.5 * rem).child(
+        text(value.to_owned())
+            .font(TextStyle::new(size, 400.).lh(size * layout::LINEHEIGHT))
+            .color(sidebar_colors().quiet)
+            .wrap(),
+    )
+}
 
 impl Window {
     fn fold_network(&mut self, id: u64) {
@@ -111,17 +123,26 @@ impl Window {
             if quiet && self.settings["showMuted"] != true && !section.holds_active {
                 continue;
             }
-            if let Some(item) = self.network_section(section) {
+            if let Some(item) = self.network_section(section, quiet) {
                 ids.push(section.id);
                 list = list.item(item);
             }
         }
-        list.on_move(move |s, change| {
-            if let (Ok(id), Some(&over)) = (change.item_id.parse(), ids.get(change.to_index)) {
-                s.move_network(id, over)
-            }
-        })
-        .build(kit)
+        let list = list
+            .on_move(move |s, change| {
+                if let (Ok(id), Some(&over)) = (change.item_id.parse(), ids.get(change.to_index)) {
+                    s.move_network(id, over)
+                }
+            })
+            .build(kit);
+        if state.is_active() {
+            list.on_drawn_layout_tx(|s: &mut Window, _, tx| {
+                tx.recheck_held_drag(&s.network_drag.key);
+                tx.live_only();
+            })
+        } else {
+            list
+        }
     }
     pub fn sidebar_rooms(&self) -> El {
         let sidebar = &self.chat.sidebar;
@@ -174,14 +195,14 @@ impl Window {
             }
             list = list.child(muted);
         }
-        let active = if self.quiet_sort.is_held() {
-            QUIET
-        } else {
-            FOLLOWING
-        };
-        watch_scroll_viewport(list, active)
+        let scroll = self.network_drag.scroll.clone();
+        list.on_scroll_offset(move |at| scroll.set(at))
+            .on_layout_tx(|s: &mut Window, rect, tx| {
+                s.network_drag.viewport = rect;
+                tx.live_only();
+            })
     }
-    fn network_section(&self, section: &NetworkSection) -> Option<SortableItem> {
+    fn network_section(&self, section: &NetworkSection, quiet: bool) -> Option<SortableItem> {
         let id = section.id;
         let n = self.chat.networks.iter().find(|n| n.id == id)?;
         let rem = self.rem();
@@ -206,6 +227,7 @@ impl Window {
             )
             .color(sidebar_colors().quiet)
             .group_opacity(if lifted { 1. } else { 0. }, 1.);
+        let grip_control = drag::Grip { id, quiet };
         let row_key = format!("network-row-{id}");
         let scope = row_key.clone();
         let mut header = group()
@@ -252,33 +274,37 @@ impl Window {
             .label(n.name.clone())
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .radius(7.)
-            .hover(hover())
-            .on_press(move |s: &mut Window, tx: &mut Tx| {
-                if folding {
-                    s.fold_network(id)
-                } else if let Some(room) = server {
-                    s.open(room, tx)
-                }
-            });
+            .radius(7.);
+        let activate = move |s: &mut Window, tx: &mut Tx| {
+            if folding {
+                s.fold_network(id)
+            } else if let Some(room) = server {
+                s.open(room, tx)
+            }
+        };
+        if folding || !selected {
+            name = name.hover(hover());
+        }
         if folding {
             name = name.expanded(!folded).child(arrow);
         } else {
             header = header.child(
-                row()
-                    .size(1.5 * rem, layout::SIDEROW * rem)
-                    .center()
-                    .key(format!("fold-{id}"))
-                    .role("button")
-                    .label(format!("{} channels", n.name))
-                    .expanded(!folded)
-                    .help(if folded { "Expand" } else { "Collapse" })
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .radius(7.)
-                    .hover(hover())
-                    .child(arrow)
-                    .on_press(move |s: &mut Window| s.fold_network(id)),
+                grip_control.button(
+                    row()
+                        .size(layout::FOLDWIDTH * rem, layout::SIDEROW * rem)
+                        .center()
+                        .key(format!("fold-{id}"))
+                        .role("button")
+                        .label(format!("{} channels", n.name))
+                        .expanded(!folded)
+                        .help(if folded { "Expand" } else { "Collapse" })
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .radius(7.)
+                        .hover(hover())
+                        .child(arrow),
+                    move |s: &mut Window, _| s.fold_network(id),
+                ),
             );
             name = name.disabled(server.is_none());
             if selected {
@@ -310,7 +336,9 @@ impl Window {
                     &n.name,
                     0.875 * rem,
                     700.,
-                    if n.muted {
+                    if selected && !folding {
+                        sidebar_colors().active_fg
+                    } else if n.muted {
                         sidebar_colors().quiet
                     } else {
                         sidebar_colors().fg
@@ -340,8 +368,8 @@ impl Window {
                 &format!("{} server messages", n.name),
                 &chrome::TERMINAL,
             )
-            .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.open(room, tx));
+            .size(layout::SIDEROW * rem, layout::SIDEROW * rem);
+            button = grip_control.button(button, move |s, tx| s.open(room, tx));
             if selected {
                 button = button.fill(sidebar_colors().active);
             } else if !waiting {
@@ -361,6 +389,15 @@ impl Window {
         )
         .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
         .radius(radius_lg(rem))
+        .on_key(move |s: &mut Window, event, _| {
+            if event.mods.alt && matches!(event.key, Key::Up | Key::Down) {
+                if event.key == Key::Down {
+                    s.overlay = Some(Overlay::Network { id, context: None });
+                }
+                return true;
+            }
+            false
+        })
         .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, context: None }));
         actions.push(if open {
             options.fill(hover())
@@ -369,7 +406,7 @@ impl Window {
         });
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
-            rooms.push(hint(detail));
+            rooms.push(sidebar_note(detail, rem).pb(0.25 * rem));
         }
         let mut private = false;
         for entry in &section.rooms {
@@ -379,7 +416,12 @@ impl Window {
             let c = &self.chat.channels[entry.index];
             if c.kind == "query" && !private {
                 private = true;
-                rooms.push(hint("Private").pt(6.))
+                rooms.push(
+                    sidebar_note(layout::GROUP_PRIVATE, rem)
+                        .key(format!("private-{id}"))
+                        .pt(0.25 * rem)
+                        .pb(0.125 * rem),
+                );
             }
             rooms.push(self.room_button(c))
         }
@@ -387,8 +429,19 @@ impl Window {
             sort_key,
             &n.name,
             move |handle| {
-                let header = header.child(handle.bind(name)).children(actions);
-                col().w_full().child(header).children(rooms)
+                let row = header
+                    .child(grip_control.button(name, activate))
+                    .children(actions);
+                let header = grip_control
+                    .bind(handle.bind(row))
+                    .focusable(false)
+                    .on_key(move |s: &mut Window, event, tx| grip_control.key(s, event, tx));
+                col().w_full().child(header).children(rooms).on_layout_tx(
+                    move |s: &mut Window, rect, tx| {
+                        s.network_drag.bounds.insert(id, rect);
+                        tx.live_only();
+                    },
+                )
             },
         ))
     }
@@ -413,7 +466,7 @@ impl Window {
             .focusable(true)
             .cursor(Cursor::Pointer)
             .h(layout::SIDEROW * rem)
-            .pl(1.875 * rem)
+            .pl(NAME_START * rem)
             .pr(0.5 * rem)
             .radius(radius_lg(rem))
             .fill(if selected {
@@ -421,27 +474,30 @@ impl Window {
             } else {
                 sidebar_colors().bg
             })
-            .hover(hover())
             .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx))
             .child(
                 label(
                     name,
                     rem,
                     if c.waiting { 700. } else { 400. },
-                    if c.muted {
+                    if selected {
+                        sidebar_colors().active_fg
+                    } else if c.muted {
                         sidebar_colors().quiet
                     } else if c.waiting {
                         sidebar_colors().fg
-                    } else if selected {
-                        sidebar_colors().active_fg
                     } else {
                         sidebar_colors().dim
                     },
                 )
+                .key(format!("room-{id}-name"))
                 .min_w(0.)
                 .grow(1.)
                 .truncate(),
             );
+        if !selected {
+            button = button.hover(hover());
+        }
         if c.muted {
             button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
         } else if let Some(badge) = &c.badge {

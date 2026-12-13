@@ -22,6 +22,7 @@ const deviceLabels = {
   checking: "Checking this device",
   unsupported: "Not available here",
   blocked: "Blocked in this browser",
+  systemBlocked: "Blocked on this device",
   off: "Off on this device",
   on: "On for this device",
 }

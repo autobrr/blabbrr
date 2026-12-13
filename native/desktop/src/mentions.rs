@@ -56,9 +56,15 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         .truncate();
     if let Some(range) = hit.highlight {
         let start = range.before.len();
-        let mut span = rune::Span::new(start, start + range.text.len());
-        span.underline = Some(ink);
-        name = name.spans(vec![span]);
+        let bytes = start..start + range.text.len();
+        let style = Typeface::default().style(rem, 600.);
+        name = name.text_decoration(underline(
+            bytes,
+            style,
+            layout::MSGMATCHOFFSET,
+            layout::MSGMATCHTHICKNESS,
+            ink,
+        ));
     }
     let mut item = row()
         .key(format!("complete-{i}"))
@@ -71,8 +77,12 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         .gap(0.4 * rem)
         .pl(0.5 * rem)
         .pr(0.65 * rem)
-        .radius(6.)
-        .fill(if active { selection() } else { popover() })
+        .radius(radius_md(rem))
+        .fill(if active {
+            selection()
+        } else {
+            Color::TRANSPARENT
+        })
         .cursor(Cursor::Pointer)
         .child(role)
         .child(name)
@@ -95,7 +105,7 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
 }
 
 pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> El {
-    let mut menu = col()
+    let mut menu = shadow_lg(col(), rem)
         .key("suggestions")
         .pin(
             Some(layout::GUTTER * rem),
@@ -105,11 +115,9 @@ pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> E
         )
         .w((width - 2. * layout::GUTTER).clamp(0., layout::MENTIONWIDTH) * rem)
         .padding(1.)
-        .radius(8.)
+        .radius(radius_lg(rem))
         .border(1., edge())
         .fill(popover())
-        .shadow(10., 15., Color::BLACK.alpha(0.1))
-        .shadow(4., 6., Color::BLACK.alpha(0.1))
         .transition(
             Transition::offset(0., layout::MENTIONGAP * rem).combined(Transition::opacity()),
         )

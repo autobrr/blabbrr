@@ -34,6 +34,12 @@ const problems = [
 const desktop = resolve("../native/desktop/src")
 for (const file of globSync("**/*.rs", { cwd: desktop })) {
   const code = readFileSync(resolve(desktop, file), "utf8")
+  if (file !== "theme.rs" && /\.selectable\s*\(/.test(code)) {
+    problems.push(file + " must use selectable_text for the theme’s selection color")
+  }
+  if (file !== "theme.rs" && /\brune\s*::\s*(?:\{[^}]*\b)?text_input\b/.test(code)) {
+    problems.push(file + " must use the themed text_input for editable selections")
+  }
   if (file !== "picker.rs" && file !== "composer.rs" && /\.role\s*\(\s*"combobox"/.test(code)) {
     problems.push(file + " must use Form::picker_filter for the same keyboard navigation as web command lists")
   }

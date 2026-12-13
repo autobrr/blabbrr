@@ -231,6 +231,19 @@ describe("timeline window", () => {
     expect(due(run(timeline, { type: "retry" })).map((entry) => entry.slot)).toEqual(["older"])
   })
 
+  it.each(["older", "newer"] as const)("matches the pending tag on an accepted %s history page", (edge) => {
+    const log = history(400)
+    const id = edge === "older" ? 149 : 251
+    log[id - 1] = message(id, { self: true, clientTag: "tag-a#2" })
+    const middle = settle(run(opened(log, 400), { type: "jump", id: 200 }), log, 400)
+    const pending = { tag: "tag-a", text: "hello", ts: 1, status: "waiting", quote: "auto" } as const
+    const loading = run(middle, { type: "queued", pending }, { type: "near", edge, near: true })
+    expect(ids(loading)).not.toContain(id)
+    const found = settle(loading, log, 400)
+    expect(ids(found)).toContain(id)
+    expect(found.pending).toEqual([])
+  })
+
   it("replaces an optimistic line with its echo and forgets confirmed lines after a gap", () => {
     let timeline = opened(history(10), 10)
     const pending = { tag: "tag-a", text: "hello", ts: 1, status: "sending", quote: "auto" } as const

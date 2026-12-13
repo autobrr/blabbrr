@@ -22,6 +22,7 @@ import {
   gateProblem,
   unavailable,
   createPingEditor,
+  checkingDevice,
   deviceAlert,
   isWordList,
   pingPanel,
@@ -39,6 +40,7 @@ import {
   stageContent,
   timelineJumps,
   buildRows,
+  landingRow,
   type Docking,
   memberButton,
   placeName,
@@ -55,27 +57,28 @@ import {
   sidebarFor,
   roomBadge,
   roomMenu,
-  layout,
   searchPlan,
   appendMention,
   appendSearchFilter,
   insertMention,
   composerPanel,
   createComposer,
+  createCopyFeedback,
   draftReply,
   delivery,
   replyBar,
+  replyExplanation,
   mentionAt,
   previewExceptions,
   canLoadPreviews,
   activeMention,
-  mentionPanel,
   steerMention,
   type MentionPoint,
   type ModerationDraft,
   recentSpeakers,
   replyTarget,
   shapeOf,
+  scheduleFlashEnd,
   targetMemory,
   trackerPicker,
   importedNetworks,
@@ -93,7 +96,7 @@ import type { ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
-import { moderation, people as groupPeople } from "./members"
+import { createMentionPicker, moderation, people as groupPeople } from "./members"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
 import { sidebar } from "./sidebar"
@@ -114,11 +117,13 @@ let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
 let pings: PingEditor
 let session: Session
-let previous: SessionState | undefined
+let last: { state: SessionState; name: string; me: string } | undefined
 const transcript = createTranscript()
+const copies = createCopyFeedback()
+let mentionPicker: ReturnType<typeof createMentionPicker> | undefined
 const scrollPane = paneWheel()
 let flash: number | undefined
-let flashTimer: ReturnType<typeof setTimeout> | undefined
+let cancelFlash: (() => void) | undefined
 const takeTarget = targetMemory()
 
 class Query {
@@ -147,10 +152,19 @@ Object.assign(globalThis, {
   console: { warn: () => { problem = "Couldn’t read a server event." } },
 })
 
+let visible = true
+let onShow: (() => void) | undefined
+let onNetworkChange: (() => void) | undefined
 const stream: StreamPlatform = {
-  visible: () => true,
-  onShow: () => () => {},
-  onNetworkChange: () => () => {},
+  visible: () => visible,
+  onShow(listener) {
+    onShow = listener
+    return () => { onShow = undefined }
+  },
+  onNetworkChange(listener) {
+    onNetworkChange = listener
+    return () => { onNetworkChange = undefined }
+  },
   open(path) {
     streamId = ++next
     effects.push({ kind: "stream", id: streamId, path })
@@ -181,19 +195,21 @@ const api = createApi({
 type Input =
   | { op: "start"; preferred: number | null }
   | { op: "authenticate"; login: SignIn }
+  | { op: "restoreSends"; sends: ReturnType<Session["interruptedSends"]> }
   | { op: "channel"; room: number | null }
   | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
   | { op: "retryMembers" }
   | { op: "refreshModes" }
   | { op: "pings"; action: PingAction }
-  | { op: "tick" }
+  | { op: "tick" | "network" }
+  | { op: "visibility"; visible: boolean }
   | { op: "frame"; id: number; type: string; data: string }
   | ({ op: "response"; id: number } & Response)
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "mark"; rooms: number[] }
   | { op: "open" | "warm"; room: number }
-  | { op: "jump"; room: number; id: number }
+  | { op: "jump"; room: number; id: number; unread?: boolean }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "read"; following: boolean; attending: boolean }
@@ -268,6 +284,7 @@ export function input(raw: string) {
       session.start()
       return
     }
+    case "restoreSends": { session.restoreSends(event.sends); return; }
     case "authenticate": {
       const mode = session.getState().auth
       if (mode !== "locked" && mode !== "setup") return
@@ -291,6 +308,11 @@ export function input(raw: string) {
     case "changeMode":
       if (channel?.room === event.room) void channel.editor.act(event.slot, event.action)
       return
+    case "visibility":
+      visible = event.visible
+      onShow?.()
+      return
+    case "network": return onNetworkChange?.()
     case "tick":
       for (const [id, timer] of timers) {
         if (timer.due <= Date.now()) {
@@ -315,7 +337,7 @@ export function input(raw: string) {
       return
     case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
-    case "jump": { session.jump(event.room, event.id); return; }
+    case "jump": { session.jump(event.room, event.id, event.unread); return; }
     case "dismiss": { session.dismissNotice(); return; }
     case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
@@ -352,31 +374,35 @@ export function input(raw: string) {
 }
 
 export function drain() {
+  const previous = last?.state
   const state = session.getState()
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
-  const target = active !== null && timeline ? takeTarget(timeline.status, timeline.target) : null
-  let landing: number | undefined
-  if (active !== previous?.active) {
-    flash = undefined
+  const jump = active !== null && timeline ? takeTarget(timeline, preferences.statusMessages) : null
+  let landing: { id: number; unread: boolean } | undefined
+  if (mentionPicker && (active !== previous?.active || state.auth !== previous.auth ||
+      roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {
+    mentionPicker = undefined
   }
-  if (target !== null) {
-    landing = typeof target.row === "number" ? target.row : undefined
-    flash = landing
-    clearTimeout(flashTimer)
-    if (flash !== undefined) flashTimer = setTimeout(() => { flash = undefined }, layout.flashMs)
+  if (active !== previous?.active || state.auth !== previous.auth) copies.clear()
+  if (jump !== null || active !== previous?.active) {
+    if (jump?.hit) landing = { id: jump.hit.id, unread: jump.target.unread === true }
+    cancelFlash?.()
+    flash = jump?.hit?.flash
+    cancelFlash = flash === undefined ? undefined : scheduleFlashEnd(() => { flash = undefined })
   }
   const room = buffers.find((b) => b.id === active)
   const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
   const members = roster.data?.members
-  const rosterChanged = roster !== previous?.roster || networks !== previous.networks || room?.name !== previous.buffers.find((b) => b.id === previous?.active)?.name
+  const name = room ? placeName(room, networks) : ""
+  const rosterChanged = roster !== previous?.roster || name !== last?.name || me !== last.me
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const command = active === null ? null : composer.state(active)
   const result = JSON.stringify({
     roster: rosterChanged ? {
       state: roster.state,
-      button: memberButton(room ? placeName(room, networks) : "", members?.length),
+      button: memberButton(name, members?.length),
       members, invite: roster.data?.may.includes("invite"),
     } : undefined,
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
@@ -394,27 +420,30 @@ export function drain() {
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
     view: state !== previous ? {
-      auth: state.auth, active, link: state.link, synced: state.synced,
+      auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
-      history: historyPanel(timeline, room ? placeName(room, networks) : ""),
+      history: historyPanel(timeline, name),
       hasNewer: timeline?.edge.kind === "detached",
       following: timeline?.following ?? true,
       unseen: timeline?.unseen.count ?? 0,
     } : undefined,
   })
   completed = undefined
-  previous = state
+  last = { state, name, me }
   problem = undefined
   return result
 }
 
 type QueryInput =
+  | { kind: "interruptedSends" }
+  | { kind: "beginCopy"; id: number }
+  | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
-  | { kind: "composer"; text: string; replying: boolean }
+  | { kind: "composer"; text: string; prefix: string | null }
   | { kind: "initialNetwork"; settings: NetworkSettings }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
   | { kind: "pingDraft" }
@@ -423,7 +452,7 @@ type QueryInput =
   | { kind: "gateProblem"; lengths: Parameters<typeof gateProblem>[1]; same: boolean }
   | { kind: "unavailable" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
-  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; notifications: boolean; requesting: boolean; now: number }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
@@ -432,6 +461,7 @@ type QueryInput =
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
+  | { kind: "anchor"; id: number }
   | { kind: "roomMenu"; id: number }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -451,6 +481,9 @@ type QueryInput =
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
 function answer(request: QueryInput) {
+  if (request.kind === "interruptedSends") return session.interruptedSends()
+  if (request.kind === "beginCopy") return copies.begin(request.id)
+  if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
   if (request.kind === "copySelection") return copySelection(request.parts)
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
   if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
@@ -476,7 +509,10 @@ function answer(request: QueryInput) {
     const state = session.getState()
     const panel = settingsPanel(request.chosen, request.split)
     const size = textSizes[request.size] ?? "default"
-    const summaries = settingsSummaries(state, size, pings.get().words.length, request.notifications ? "on" : "off")
+    const status = {
+      off: "off", enabling: "off", on: "on", checking: "checking", blocked: "systemBlocked", unavailable: "unsupported",
+    } as const
+    const summaries = settingsSummaries(state, size, pings.get().words.length, status[request.device])
     const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
@@ -488,8 +524,16 @@ function answer(request: QueryInput) {
         })
       : []
     const account = panel.shown === "account" ? accountPanel(state.username) : null
+    const device = () => {
+      switch (request.device) {
+        case "blocked": return { hint: "Notifications are blocked for blabbrr on this device.", action: null }
+        case "unavailable": return { hint: "Notifications aren’t available on this device.", action: null }
+        case "checking": return { hint: checkingDevice, action: null }
+        case "on": case "off": case "enabling": return deviceAlert(request.device === "on", request.device === "enabling")
+      }
+    }
     const alerts = panel.shown === "notifications"
-      ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: deviceAlert(request.notifications, request.requesting) }
+      ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
     return { ...panel, menu, textSetting, account, alerts, example, exceptions, problem: state.preferencesProblem }
@@ -566,7 +610,7 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const panel = composerPanel(room, network, request.text, running)
-    return { ...panel, error: refusal, reply: request.replying ? replyBar : null }
+    return { ...panel, error: refusal, reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) } }
   }
   if (request.kind === "people" || request.kind === "moderation") {
     if (request.kind === "moderation" && (request.room !== room.id || !roster.data)) return request.draft ? null : []
@@ -574,20 +618,21 @@ function answer(request: QueryInput) {
     const me = networks.find((n) => n.id === room.network)?.nick ?? ""
     return request.kind === "people" ? groupPeople(roster.data, me, request.filter, room.name) : moderation(roster.data, me, room.name, request.nick, request.draft)
   }
-  const speakers = recentSpeakers(timelines.get(room.id) ?? null)
+  const timeline = timelines.get(room.id) ?? null
+  if (request.kind === "anchor") return timeline ? landingRow(timeline, preferences.statusMessages, request.id)?.id ?? null : null
   const members = roster.data?.members
-  if (request.kind === "reply") return replyTarget(speakers, request.current, request.direction)?.id ?? null
-  const { text, caret } = request
-  const mention = room.kind === "server" ? null : mentionAt(text, caret)
+  if (request.kind === "reply") return replyTarget(recentSpeakers(timeline), request.current, request.direction)?.id ?? null
   if (request.kind === "complete") {
+    const { text, caret } = request
+    const mention = room.kind === "server" ? null : mentionAt(text, caret)
     const next = mention && request.nick
       ? insertMention(text, mention, request.nick)
-      : completeNick(text, caret, completionNames(speakers, members), request.previous)
+      : completeNick(text, caret, completionNames(recentSpeakers(timeline), members), request.previous)
     return next && { text: next.text, before: next.text.slice(0, next.caret), cycle: "stem" in next ? next : null }
   }
-  if (!mention || mention.start === request.dismissed) return null
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
-  const panel = mentionPanel(room, mention, members, speakers.map((m) => m.nick), self, roster.state === "loading")
+  mentionPicker ??= createMentionPicker()
+  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading")
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected } : steerMention(panel, selected, request.key, request.plain)

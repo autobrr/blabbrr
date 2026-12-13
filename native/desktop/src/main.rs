@@ -6,12 +6,13 @@ use blabbrr_core::{
 use chrono::Local;
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
-    el, row, spacer, text, text_input,
+    el, row, spacer, text,
 };
 use std::{collections::HashMap, env};
 
 mod account;
 mod activity;
+mod alerts;
 mod appearance;
 mod channel;
 mod chrome;
@@ -52,19 +53,24 @@ include!(concat!(env!("BLABBRR_BINDINGS"), "/desktop.rs"));
 struct Window {
     chat: Chat,
     media: media::Media,
+    hovered_link: Option<(conversation::LinkSource, usize)>,
+    focused_link: Option<(conversation::LinkSource, usize)>,
     handle: Option<rune::AppHandle<Window>>,
     signing_in: bool,
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
-    requesting_notifications: bool,
+    alerts: alerts::Alerts,
+    device: Option<Box<dyn alerts::Device>>,
     notices: notices::Notices,
     copied: HashMap<u64, f64>,
+    flash: Option<message::Flash>,
     draft: TextEdit,
     cycle: Value,
     mentions: blabbrr_core::MentionCursor,
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
+    interrupted_sends: Vec<Value>,
     away: bool,
     seen_divider: Option<u64>,
     anchors: HashMap<u64, (u64, f32)>,
@@ -72,12 +78,14 @@ struct Window {
     timeline_height: f32,
 
     focused: bool,
+    hidden: bool,
     form: Form,
     screen: Screen,
     overlay: Option<menus::Overlay>,
     ticket: u64,
     settings: Value,
     folded: std::collections::HashSet<u64>,
+    network_drag: networks::NetworkDrag,
     following_sort: rune_kit_core::SortableState,
     quiet_sort: rune_kit_core::SortableState,
     reply: Option<PendingReply>,
@@ -89,8 +97,11 @@ struct Window {
 }
 
 impl Window {
-    fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
+    fn focus_changed(&mut self, focused: bool, tx: &mut Tx) {
         self.focused = focused;
+        if focused {
+            self.check_device(tx);
+        }
         self.read();
     }
 
@@ -106,8 +117,12 @@ impl Window {
         !self.away && !self.chat.has_newer
     }
 
+    fn attending(&self) -> bool {
+        self.focused && !self.hidden
+    }
+
     fn read(&mut self) {
-        self.chat.read(self.following_live(), self.focused);
+        self.chat.read(self.following_live(), self.attending());
     }
     fn receive(&mut self, event: Event, tx: &mut Tx) {
         let input = match event {
@@ -133,7 +148,7 @@ impl Window {
             }
             Event::LoginFailed(reason) => {
                 if self.chat.auth == Auth::Open {
-                    self.sign_out();
+                    self.session_expired();
                 }
                 self.signing_in = false;
                 self.form.error = reason;
@@ -186,7 +201,7 @@ impl Window {
             }
         }
         for note in change.notifications {
-            self.notify(note);
+            self.notify(note, tx);
         }
         if change.preferences {
             self.invalidate_cards()
@@ -209,18 +224,19 @@ impl Window {
         tx.instant();
     }
     fn land(&mut self, tx: &mut Tx) {
-        if let Some(id) = self.chat.target.take()
-            && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
-        {
-            tx.scroll_key_to(
-                format!("msg-{}", m.id),
-                self.timeline_height * layout::TARGETOFFSETRATIO,
-            );
+        if let Some(target) = self.chat.target.take() {
+            let id = target.id;
+            self.start_flash(tx);
+            let key = if target.unread {
+                format!("msg-{id}")
+            } else {
+                format!("msg-{id}/line-{id}")
+            };
+            tx.scroll_key_to(key, self.timeline_height * layout::TARGETOFFSETRATIO);
             self.away = true;
         }
     }
-    fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
-        self.overlay = None;
+    fn park_draft(&mut self, previous: Option<u64>) {
         if let Some(previous) = previous {
             self.drafts.insert(
                 previous,
@@ -231,6 +247,10 @@ impl Window {
                 ),
             );
         }
+    }
+    fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
+        self.overlay = None;
+        self.park_draft(previous);
         let (draft, reply, quote) = self
             .chat
             .active
@@ -255,6 +275,7 @@ impl Window {
         if self.chat.target.is_none() {
             if !self.chat.following
                 && let Some((id, offset)) = anchor
+                && let Some(id) = self.chat.anchor_row(id)
             {
                 tx.scroll_key_to(format!("msg-{id}"), offset);
                 self.away = true;
@@ -281,9 +302,7 @@ impl Window {
         self.show(Screen::None, tx);
     }
     fn latest(&mut self, tx: &mut Tx) {
-        if self.chat.has_newer
-            && let Some(id) = self.chat.active
-        {
+        if let Some(id) = self.chat.active {
             self.chat.jump(id, None);
         }
         self.away = false;
@@ -457,7 +476,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
                 role_label(mark, size)
                     .font(layout.style(size, 650.))
                     .key(format!("author-role-{id}"))
-                    .selectable(!action),
+                    .selectable_text(!action),
             );
         }
         author = author.child(
@@ -475,7 +494,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             .key(format!("author-{id}"))
             .truncate()
             .help_when_truncated(&m.nick)
-            .selectable(!action),
+            .selectable_text(!action),
         );
         if action {
             author = author.inert().opacity(0.);
@@ -495,7 +514,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             author = author.child(
                 label(format!("via {via}"), 0.75 * rem, 500., dim())
                     .key(format!("via-{id}"))
-                    .selectable(!action)
+                    .selectable_text(!action)
                     .ml(0.4 * rem)
                     .pt(3.)
                     .truncate(),
@@ -510,23 +529,14 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .render(
             timestamp(m.ts, rem)
                 .key(format!("message-time-{id}"))
-                .selectable(item.lead),
+                .selectable_text(item.lead),
             author,
             body,
         )
-        .key(format!("line-{id}-{compact}"))
+        .key(format!("line-{id}"))
         .hover_group()
-        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx))
-        .hover(hover());
-    if m.highlight || s.chat.flash == Some(id) {
-        entry = entry.fill(tint());
-        entry = entry.child(
-            el().key(format!("mark-{id}"))
-                .pin(Some(0.), Some(0.), None, Some(0.))
-                .w(3.)
-                .fill(blue()),
-        );
-    }
+        .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx));
+    entry = s.paint_line(entry, m);
     if let Some(actions) = &item.actions {
         entry = entry.child(message::buttons(s, m, actions, rem));
     }
@@ -696,13 +706,27 @@ fn app() -> App<Window> {
     let app = App::new(AppSpec {
         fonts: theme::FONTS,
         poll: Some(|s: &mut Window, now, tx| {
+            let permission = s.poll_permission(now, tx);
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
-            s.poll_notices(now, tx) || preview || copied
+            s.poll_flash(now, tx);
+            s.poll_notices(now, tx) || preview || copied || permission
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })
     .on_focus(Window::focus_changed)
+    .on_visibility(|s, visible, _| {
+        s.hidden = !visible;
+        if s.chat.auth == Auth::Open {
+            s.chat.apply(json!({"op":"visibility","visible":visible}));
+            s.read();
+        }
+    })
+    .on_network_change(|s, _, _| {
+        if s.chat.auth == Auth::Open {
+            s.chat.apply(json!({"op":"network"}));
+        }
+    })
     .on_key_capture(Window::panel_shortcut)
     .chrome(rune::Chrome {
         full_size_content: false,

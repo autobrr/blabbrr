@@ -6,9 +6,9 @@ export type Chunk = { readonly key: string; readonly messages: readonly Message[
 
 export type Edge = { readonly kind: "attached" } | { readonly kind: "detached"; readonly floor: MessageId | null; readonly tail: readonly Message[]; readonly behind: boolean }
 
-export type Load = { readonly kind: "latest" } | { readonly kind: "around"; readonly id: MessageId }
+export type Load = { readonly kind: "latest" } | { readonly kind: "around"; readonly id: MessageId; readonly unread?: boolean }
 
-export type Target = { readonly row: MessageId | "latest" }
+export type Target = { readonly row: MessageId | "latest"; readonly unread?: boolean }
 
 export type PendingStatus = "sending" | "waiting" | "sent" | "failed"
 
@@ -60,7 +60,7 @@ export type TimelineEvent =
   | { type: "gap"; head: MessageId }
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
-  | { type: "jump"; id: MessageId }
+  | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
   | { type: "latest" }
   | { type: "divider"; at: MessageId | null }
   | { type: "queued"; pending: Pending }
@@ -114,7 +114,7 @@ export function contains(timeline: Timeline, id: MessageId): boolean {
   })
 }
 
-export function due(timeline: Timeline): Fetch[] {
+export function due(timeline: Timeline, seekNewer = false): Fetch[] {
   const { load } = timeline
   if (timeline.status === "loading") {
     if (timeline.inflight.window) {
@@ -135,7 +135,7 @@ export function due(timeline: Timeline): Fetch[] {
     fetches.push({ slot: "older", load, cursor: { before: oldest } })
   }
   if (edge.kind === "detached" && !timeline.inflight.newer && !timeline.failed.newer) {
-    const wanted = timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
+    const wanted = seekNewer || timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
     const useful = edge.behind || edge.floor !== null
     if (wanted && useful) {
       fetches.push({ slot: "newer", load, cursor: { after: newestId(timeline) ?? 0 } })
@@ -178,11 +178,14 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
         return timeline
       }
       return { ...timeline, following: event.following, unseen: event.following ? nothingUnseen : timeline.unseen }
-    case "jump":
-      if (timeline.status === "ready" && contains(timeline, event.id)) {
-        return { ...timeline, target: { row: event.id } }
+    case "jump": {
+      const unread = event.marker !== undefined
+      const loaded = unread ? event.marker === "visible" : contains(timeline, event.id)
+      if (timeline.status === "ready" && loaded) {
+        return { ...timeline, target: { row: event.id, unread } }
       }
-      return { ...replaceWindow(timeline, { kind: "around", id: event.id }), following: false }
+      return { ...replaceWindow(timeline, { kind: "around", id: event.id, unread }), following: false }
+    }
     case "latest":
       return showLatest(timeline)
     case "divider":
@@ -203,20 +206,21 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
 function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
   const { slot, cursor } = fetch
   const settled = { ...timeline, inflight: { ...timeline.inflight, [slot]: false } }
+  const accepted = () => timeline.pending.length === 0 ? settled : page.messages.reduce(acknowledge, settled)
   switch (slot) {
     case "window": {
       if (timeline.status !== "loading") {
         return settled
       }
       const shown: Timeline = {
-        ...settled,
+        ...accepted(),
         status: "ready",
         chunks: chunked(page.messages),
         hasOlder: page.hasOlder,
         edge: { ...detachedEdge(timeline), behind: page.hasNewer },
         following: timeline.load.kind === "latest",
         unseen: timeline.load.kind === "latest" ? nothingUnseen : timeline.unseen,
-        target: { row: timeline.load.kind === "latest" ? "latest" : timeline.load.id },
+        target: timeline.load.kind === "latest" ? { row: "latest" } : { row: timeline.load.id, unread: timeline.load.unread },
         want: noFlags,
         failed: noFlags,
       }
@@ -227,16 +231,16 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
         return settled
       }
       if (page.messages.length === 0) {
-        return { ...settled, hasOlder: false }
+        return { ...accepted(), hasOlder: false }
       }
-      return trimNewest({ ...settled, chunks: [...chunked(page.messages), ...timeline.chunks], hasOlder: page.hasOlder })
+      return trimNewest({ ...accepted(), chunks: [...chunked(page.messages), ...timeline.chunks], hasOlder: page.hasOlder })
     }
     case "newer": {
       if (timeline.edge.kind === "attached" || !("after" in cursor) || cursor.after !== (newestId(timeline) ?? 0)) {
         return settled
       }
       const grown: Timeline = {
-        ...settled,
+        ...accepted(),
         chunks: appended(timeline.chunks, page.messages),
         edge: { ...timeline.edge, behind: page.hasNewer },
       }
@@ -256,7 +260,7 @@ function applyFailure(timeline: Timeline, slot: Slot): Timeline {
 }
 
 function applyLive(timeline: Timeline, message: Message): Timeline {
-  const echoed = message.clientTag === undefined ? timeline : withoutPending(timeline, message.clientTag)
+  const echoed = acknowledge(timeline, message)
   const counted =
     echoed.following || message.self || !isConversational(message.kind)
       ? echoed
@@ -416,10 +420,14 @@ function mapPending(timeline: Timeline, tag: string, change: (pending: Pending) 
   return { ...timeline, pending: timeline.pending.map((pending) => (pending.tag === tag ? change(pending) : pending)) }
 }
 
-function withoutPending(timeline: Timeline, clientTag: string): Timeline {
+function acknowledge(timeline: Timeline, { clientTag }: Message): Timeline {
+  const pending = withoutEcho(timeline.pending, clientTag)
+  return pending === timeline.pending ? timeline : { ...timeline, pending }
+}
+
+export function withoutEcho(lines: readonly Pending[], clientTag: string | undefined): readonly Pending[] {
+  if (!clientTag || !lines.length) return lines
   const base = clientTag.split("#")[0]
-  if (!timeline.pending.some((pending) => pending.tag === base)) {
-    return timeline
-  }
-  return { ...timeline, pending: timeline.pending.filter((pending) => pending.tag !== base) }
+  if (!lines.some(line => line.tag === base)) return lines
+  return lines.filter(line => line.tag !== base)
 }

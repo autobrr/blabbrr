@@ -34,6 +34,10 @@ pub(crate) struct Connection {
     store: Option<Arc<dyn SessionStore>>,
 }
 
+pub fn same_server(left: &str, right: &str) -> bool {
+    matches!((endpoint(left), endpoint(right)), (Ok(a), Ok(b)) if a == b)
+}
+
 fn endpoint(server: &str) -> Result<String, String> {
     let error = "Enter a server URL starting with https:// or http://";
     let url = Url::parse(server.trim()).map_err(|_| error)?;

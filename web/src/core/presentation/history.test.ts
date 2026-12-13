@@ -17,12 +17,25 @@ it("takes the first reply jump once on each visit after the timeline is evicted"
   for (let visit = 0; visit < 2; visit++) {
     const opened: Timeline = { ...createTimeline(1, null), status: "ready", chunks }
     const jumped = reduce(opened, { type: "jump", id: line.id })
-    expect(take("loading", jumped.target)).toBeNull()
-    expect(take(jumped.status, jumped.target)?.row).toBe(line.id)
-    expect(take(jumped.status, jumped.target)).toBeNull()
+    expect(take({ ...jumped, status: "loading" }, "grouped")).toBeNull()
+    expect(take(jumped, "grouped")?.hit?.id).toBe(line.id)
+    expect(take(jumped, "grouped")).toBeNull()
     const repeated = reduce(jumped, { type: "jump", id: line.id })
-    expect(take(repeated.status, repeated.target)?.row).toBe(line.id)
+    expect(take(repeated, "grouped")?.hit?.id).toBe(line.id)
   }
+})
+
+it("waits for the first visible unread line after paging through hidden joins", () => {
+  const take = targetMemory()
+  const first = { ...line, kind: "join" as const }
+  const hidden: Timeline = {
+    ...ready, divider: 0, target: { row: 0, unread: true },
+    chunks: [{ key: "first", messages: [first] }],
+  }
+  expect(take(hidden, "hidden")).toBeNull()
+  const next = { ...hidden, chunks: [...hidden.chunks, { key: "second", messages: [{ ...line, id: 3 }] }] }
+  expect(take(next, "hidden")?.hit).toEqual({ key: "unread-3", id: 3, flash: 3 })
+  expect(take(next, "hidden")).toBeNull()
 })
 
 describe("history notices", () => {

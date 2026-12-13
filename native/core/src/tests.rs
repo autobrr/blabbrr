@@ -34,16 +34,18 @@ impl Chat {
     fn response(&mut self, id: u64, payload: Value) {
         self.input(json!({"op":"response","id":id,"status":200,"payload":payload}));
     }
-    fn frame(&mut self, kind: &str, value: Value) -> Changes {
-        let id = self
-            .effects
+    fn stream_id(&self) -> u64 {
+        self.effects
             .iter()
             .rev()
             .find_map(|e| match e {
                 Effect::Stream { id, .. } => Some(*id),
                 _ => None,
             })
-            .unwrap();
+            .unwrap()
+    }
+    fn frame(&mut self, kind: &str, value: Value) -> Changes {
+        let id = self.stream_id();
         self.apply(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}))
             .expect("accepted frame")
     }
@@ -199,6 +201,44 @@ fn pending_sends_belong_to_their_room_and_settle_independently() {
     chat.input(json!({"op":"response","id":retry,"status":400,"payload":{"error":"rejected"}}));
     chat.discard(&tag);
     assert!(chat.pending.is_empty());
+}
+
+#[test]
+fn repeated_jump_restarts_the_flash_deadline() {
+    let mut chat = connected();
+    let request = chat.http("/messages?");
+    chat.response(request, page((1..=6).map(line).collect(), 6, false));
+    let tick = |chat: &mut Chat, ms: u64| {
+        chat.model
+            .as_ref()
+            .unwrap()
+            .0
+            .with(|ctx| ctx.eval::<(), _>(format!("Date.now = () => {ms}")).unwrap());
+        chat.input(json!({"op":"tick"}));
+    };
+    let duration = layout::FLASHMS as u64;
+    tick(&mut chat, 0);
+    chat.jump(3, Some(3));
+    assert!(matches!(
+        chat.target.take(),
+        Some(Landing {
+            id: 3,
+            unread: false
+        })
+    ));
+    tick(&mut chat, duration / 2);
+    chat.jump(3, Some(3));
+    assert!(matches!(
+        chat.target.take(),
+        Some(Landing {
+            id: 3,
+            unread: false
+        })
+    ));
+    tick(&mut chat, duration + duration / 2 - 1);
+    assert_eq!(chat.flash, Some(3), "Repeated jump expired early");
+    tick(&mut chat, duration + duration / 2);
+    assert_eq!(chat.flash, None, "Repeated jump never expired");
 }
 
 #[test]
@@ -428,6 +468,59 @@ fn in_channel() -> Chat {
 }
 
 #[test]
+fn unrelated_network_updates_reuse_the_active_member_list() {
+    let mut chat = in_channel();
+    let id = chat.http("/members");
+    let members: Vec<_> = (0..5000)
+        .map(|i| json!({"nick":format!("guest{i}")}))
+        .collect();
+    chat.response(id, json!({"members":members,"may":[]}));
+    let list = chat.people("");
+    assert!(list.rows.len() >= 5000);
+    chat.frame("networks-ordered", json!({"networks":[2,1]}));
+    assert_eq!(chat.networks[0].name, "South");
+    assert!(
+        std::rc::Rc::ptr_eq(&list, &chat.people("")),
+        "rebuilt members on reorder"
+    );
+    chat.frame(
+        "network",
+        json!({"id":1,"name":"North","nick":"guest1","phase":"ready","revision":2}),
+    );
+    assert_eq!(chat.networks[1].nick, "guest1");
+    assert!(
+        std::rc::Rc::ptr_eq(&list, &chat.people("")),
+        "rebuilt members on unrelated nick"
+    );
+    chat.frame(
+        "network",
+        json!({"id":2,"name":"South","nick":"fox","phase":"connecting","revision":2}),
+    );
+    assert_eq!(chat.networks[0].phase, "connecting");
+    assert!(
+        std::rc::Rc::ptr_eq(&list, &chat.people("")),
+        "rebuilt members on status change"
+    );
+    chat.frame(
+        "network",
+        json!({"id":2,"name":"South","nick":"guest2","phase":"ready","revision":3}),
+    );
+    let current = chat.people("");
+    assert!(
+        current.rows.iter().any(|row| row.key == "member-guest2"
+            && matches!(row.content, MemberContent::Member { mine: true, .. })),
+        "missed own nick change"
+    );
+    chat.open(1);
+    assert!(chat.people("").rows.is_empty());
+    chat.frame(
+        "network",
+        json!({"id":1,"name":"New North","nick":"guest1","phase":"ready","revision":3}),
+    );
+    assert_eq!(chat.roster.button.show, "Show the people in New North");
+}
+
+#[test]
 fn roster_follows_changes_during_a_read_and_ignores_late_results_after_returning() {
     let mut chat = in_channel();
     let first = chat.http("/members");
@@ -498,6 +591,39 @@ fn member_actions_respect_standing_identity_and_available_masks() {
     assert_eq!(filtered.summary, "1 of 3 people");
     assert_eq!(filtered.rows[1].key, "member-bitowl");
     assert_eq!(chat.people("").rows.len(), 6);
+}
+
+#[test]
+fn moving_over_a_hundred_rooms_limits_history_requests_without_delaying_open() {
+    let mut initial = snapshot(6);
+    for id in 4..=104 {
+        let mut room = initial["buffers"][1].clone();
+        room["id"] = json!(id);
+        room["name"] = json!(format!("guest{id}"));
+        initial["buffers"].as_array_mut().unwrap().push(room);
+    }
+    let mut chat = connected_with(initial);
+    chat.http("/buffers/3/messages?");
+    for id in 4..=103 {
+        chat.warm(id);
+    }
+    assert_eq!(chat.active, Some(3));
+    let requests = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .filter(
+                |effect| matches!(effect, Effect::Http { path, .. } if path.contains("/messages?")),
+            )
+            .count()
+    };
+    assert_eq!(requests(&chat), 2);
+    let first = chat.http("/buffers/4/messages?");
+    chat.response(first, page(vec![], 6, false));
+    chat.http("/buffers/103/messages?");
+    assert_eq!(requests(&chat), 1);
+    chat.open(104);
+    chat.http("/buffers/104/messages?");
+    assert_eq!(chat.active, Some(104));
 }
 
 #[test]
@@ -662,17 +788,17 @@ fn a_refused_command_keeps_the_draft_and_clears_the_error_on_edit() {
     chat.http("/messages?");
     let command = "/join #locked";
     assert!(chat.send(command));
-    assert!(chat.composer(command, false).unwrap().disabled);
+    assert!(chat.composer(command, None).unwrap().disabled);
     assert!(!chat.send(command));
     let request = chat.http("/messages");
     chat.input(
         json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
     );
-    let composer = chat.composer(command, false).unwrap();
+    let composer = chat.composer(command, None).unwrap();
     assert!(!composer.disabled);
     assert_eq!(composer.error.as_deref(), Some("channel locked"));
     chat.edited();
-    assert!(chat.composer(command, false).unwrap().error.is_none());
+    assert!(chat.composer(command, None).unwrap().error.is_none());
 }
 
 #[test]
@@ -682,18 +808,18 @@ fn resume_connects_the_network_once_without_submitting_a_draft() {
     let mut chat = connected_with(initial);
     chat.http("/messages?");
     assert!(matches!(
-        chat.composer("draft", false).unwrap().body,
+        chat.composer("draft", None).unwrap().body,
         ComposerBody::Connect
     ));
     chat.resume_conversation();
-    assert!(chat.composer("draft", false).unwrap().disabled);
+    assert!(chat.composer("draft", None).unwrap().disabled);
     chat.resume_conversation();
     let request = chat.http("/networks/2/connected");
     assert!(!chat.effects.iter().any(|effect|matches!(effect,Effect::Http{path,..} if path.ends_with("/connected") || path.ends_with("/messages"))));
     let mut network = snapshot(7)["networks"][1].clone();
     network["revision"] = json!(2);
     chat.response(request, network);
-    let panel = chat.composer("draft", false).unwrap();
+    let panel = chat.composer("draft", None).unwrap();
     assert!(matches!(panel.body, ComposerBody::Write { .. }));
     assert!(!panel.disabled);
 }
@@ -986,4 +1112,70 @@ fn a_relay_revision_updates_grouping_without_rebuilding_its_neighbors() {
     chat.frame("revised", json!({"buffer":3,"messages":[corrected]}));
     assert_eq!(chat.lines[24].text, "Updated text");
     assert_eq!(chat.rows[24].pieces[0].text, "Updated text");
+}
+
+#[test]
+fn setup_links_display_the_browser_host() {
+    for (address, expected) in [
+        ("HTTPS://Example.test:8443/path", "example.test:8443"),
+        ("http://example.test:80/help", "example.test"),
+        ("https://[::1]:8123/", "[::1]:8123"),
+        ("invalid", "invalid"),
+    ] {
+        let field: SetupInput = serde_json::from_value(json!({"key":"x","label":"x","link":address,"secret":false,"required":false,"fallback":"","placeholder":""})).unwrap();
+        assert_eq!(field.link_host().as_deref(), Some(expected), "{address}");
+    }
+}
+
+#[test]
+fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
+    let mut chat = connected();
+    let streams = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Stream { .. }))
+            .count()
+    };
+    let elapse = |chat: &Chat| {
+        chat.model.as_ref().unwrap().0.with(|ctx| {
+            ctx.eval::<(), _>("Date.now = ((now) => () => now + 25000)(Date.now())")
+                .unwrap()
+        });
+    };
+    chat.input(json!({"op":"visibility","visible":false}));
+    chat.input(json!({"op":"visibility","visible":true}));
+    assert_eq!(chat.link, Link::Live);
+    elapse(&chat);
+    chat.input(json!({"op":"visibility","visible":false}));
+    assert_eq!(chat.link, Link::Live);
+    chat.input(json!({"op":"visibility","visible":true}));
+    assert_eq!(chat.link, Link::Reconnecting, "probe stale stream on show");
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(streams(&chat), 2);
+    chat.frame("snapshot", snapshot(6));
+    chat.frame("error", Value::Null);
+    chat.input(json!({"op":"visibility","visible":false}));
+    chat.input(json!({"op":"visibility","visible":true}));
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(streams(&chat), 3, "show ends reconnect backoff");
+    chat.frame("snapshot", snapshot(6));
+    let old = chat.stream_id();
+    chat.input(json!({"op":"network"}));
+    assert_eq!(
+        chat.link,
+        Link::Reconnecting,
+        "network change must reconnect"
+    );
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(streams(&chat), 4);
+    assert_ne!(chat.stream_id(), old);
+    chat.input(json!({"op":"frame","id":old,"type":"snapshot","data":snapshot(6).to_string()}));
+    assert_eq!(
+        chat.link,
+        Link::Reconnecting,
+        "discard the prior stream snapshot"
+    );
+    chat.frame("snapshot", snapshot(6));
+    chat.input(json!({"op":"frame","id":old,"type":"error","data":""}));
+    assert_eq!(chat.link, Link::Live, "discard the prior stream error");
 }

@@ -12,6 +12,9 @@ export const layout = {
   toolText: 0.9375,
   toolPad: 0.2,
   sideRow: 1.75,
+  foldWidth: 1.5,
+  roomGap: 0.375,
+  sideNote: 0.75,
   iconButton: 2.25,
   previewMax: 26,
   previewButton: 1.75,
@@ -61,6 +64,7 @@ export const layout = {
   actionSize: 1.9,
   actionOffset: 0.7,
   actionFadeMs: 120,
+  actionPress: 0.92,
   targetOffsetRatio: 0.3,
 } as const
 
@@ -84,6 +88,7 @@ export function sidePanels({ wide, roomy, channels, people, hasMembers }: PanelI
 export const groupLabels = {
   sidebar: "Networks and channels",
   muted: "Muted networks",
+  private: "Private",
   networks: "Your networks",
   scope: "Where to search",
   scheme: "Light or dark",

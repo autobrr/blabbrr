@@ -11,10 +11,28 @@ const blank: DraftState = { text: "", replyTo: null, quote: "auto" }
 export function createDrafts(port: Parameters<typeof createComposer>[0]) {
   const commands = createComposer(port)
   const input = createRef<HTMLTextAreaElement>()
+  let selection: { buffer: BufferId; text: string; range: Parameters<HTMLTextAreaElement["setSelectionRange"]> } | null = null
   let pendingFocus: HTMLTextAreaElement | null = null
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
+
+  function restoreSelection(buffer: BufferId) {
+    const field = input.current
+    const saved = selection
+    selection = null
+    if (!field) return
+    if (saved?.buffer === buffer) {
+      if (saved.text === field.value) field.setSelectionRange(...saved.range)
+      else field.setSelectionRange(field.value.length, field.value.length)
+    }
+    return () => {
+      selection = {
+        buffer, text: field.value,
+        range: [field.selectionStart, field.selectionEnd, field.selectionDirection],
+      }
+    }
+  }
 
   function change(buffer: BufferId, patch: Partial<DraftState>) {
     commands.edited(buffer)
@@ -36,7 +54,7 @@ export function createDrafts(port: Parameters<typeof createComposer>[0]) {
   }
 
   return {
-    commands, change, mention, read, input, takeFocus,
+    commands, change, mention, read, input, takeFocus, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

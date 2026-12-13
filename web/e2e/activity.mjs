@@ -5,10 +5,14 @@ import { fileURLToPath } from "node:url"
 
 import { checkNative } from "../../native/fixtures.mjs"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
+import { controlsFor } from "../src/core/presentation/controls.ts"
+import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
-import { layout, textSizes } from "../src/core/presentation/layout.ts"
-import { measureControls, openPage, openSettings, renderedFonts } from "./browser.mjs"
+import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
+import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
+import pickerSteps from "./picker-keys.json" with { type: "json" }
+import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -53,6 +57,21 @@ async function saveSetting(req, res, path) {
   let body = ""
   for await (const part of req) body += part
   const change = JSON.parse(body)
+  if (path === "/api/networks/order") {
+    assert.equal(req.method, "PUT")
+    orders.push(change.networks)
+    assert.deepEqual(change.networks, expectedOrders[orders.length - 1])
+    stageStream.advance()
+    return res.end(body)
+  }
+  if (preferenceSession) {
+    assert.equal(path, "/api/preferences")
+    assert.equal(req.method, "PATCH")
+    preferenceSession.saved.push(change)
+    const previous = preferenceSession.prefs
+    preferenceSession.prefs = { ...previous, ...change, revision: previous.revision + 1 }
+    return res.end(JSON.stringify(preferenceSession.prefs))
+  }
   if (path === "/api/preferences" && change.statusMessages) {
     assert.equal(req.method, "PATCH")
     if (change.statusMessages === "each") {
@@ -82,8 +101,10 @@ function replyHistory(fail = false) {
   }))
   lines[3].reply = { to: 3, nick: "maple", snippet: "Line 3", certainty: "explicit" }
   if (fail) {
-    for (const id of [22, 24]) {
-      lines[id - 1].reply = { to: id - 6, nick: "maple", snippet: "Line " + (id - 6), certainty: "explicit" }
+    for (const line of lines.slice(0, 15)) line.ts -= 86400000
+    lines[17].nick = "elm"
+    for (const id of [22, 24, 26]) {
+      lines[id - 1].reply = { to: id - 6, nick: lines[id - 7].nick, snippet: "Line " + (id - 6), certainty: "explicit" }
     }
   }
   let release
@@ -140,6 +161,181 @@ function failingHistory() {
   }
 }
 
+function expiringSession() {
+  let stream
+  let locked = false
+  let attempts = 0
+  let username = "fox"
+  return (path, res) => {
+    if (path === "/advance") {
+      locked = true
+      stream.end()
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/events" && !locked) {
+      stream = res
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.write("event: snapshot\ndata: " + JSON.stringify(north) + "\n\n")
+    } else if (path === "/api/auth/logout") {
+      locked = true
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/auth/check-setup") {
+      res.end(JSON.stringify({ setupRequired: false }))
+    } else if (path === "/api/auth/login" && ++attempts > 1) {
+      locked = false
+      if (attempts === 3) username = "elm"
+      res.end(JSON.stringify({ username }))
+    } else if (path === "/api/auth/me" && !locked) {
+      res.end(JSON.stringify({ username }))
+    } else if (["/api/auth/login", "/api/auth/me", "/api/events"].includes(path)) {
+      res.writeHead(401)
+      res.end('{"error":"Sign in again."}')
+    } else return false
+    return true
+  }
+}
+
+function interruptedSession() {
+  const expire = expiringSession()
+  let sent
+  let advances = 0
+  let retried = false
+  return (path, res) => {
+    if (path === "/advance" && ++advances === 2) {
+      assert(sent)
+      res.writeHead(204)
+      res.end()
+      return true
+    }
+    if (path !== "/api/buffers/4/messages" || res.req.method !== "POST") return expire(path, res)
+    let body = ""
+    res.req.on("data", chunk => { body += chunk })
+    res.req.on("end", () => {
+      const request = JSON.parse(body)
+      assert(request.clientTag)
+      if (request.text === "clear this send") {
+        res.writeHead(400)
+        res.end('{"error":"Not delivered"}')
+        return
+      }
+      assert.equal(request.text, "try this later")
+      sent ??= request
+      assert.deepEqual(request, sent)
+      if (advances === 0) {
+        res.writeHead(503)
+        res.end('{"error":"Temporarily unavailable"}')
+      } else {
+        assert.equal(advances, 2)
+        assert(!retried)
+        retried = true
+        res.writeHead(400)
+        res.end('{"error":"Retry declined"}')
+      }
+    })
+    return true
+  }
+}
+
+async function recoverPending(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const visit = name => page.locator(".room", { hasText: name }).first().click()
+    const signIn = async () => {
+      await page.getByLabel("Username").fill("fox")
+      await page.getByLabel("Password", { exact: true }).fill("local fixture")
+      await page.getByRole("button", { name: "Sign in" }).click()
+    }
+    await visit("spruce")
+    await field.fill("try this later")
+    await field.press("Enter")
+    await page.locator('[data-pending="waiting"]').waitFor()
+    await visit("maple")
+    await advance(url)
+    await signIn()
+    await page.locator(".gate-card .form-error[data-shown]").waitFor()
+    await signIn()
+    await page.locator('[data-row="m84"]').waitFor()
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    await visit("spruce")
+    const row = page.locator('[data-pending="failed"]')
+    await row.waitFor()
+    const note = await row.locator(".pending-note span").textContent()
+    assert.match(note, /session expired/i)
+    assert.equal(await row.locator(".text").textContent(), "try this later")
+    await advance(url)
+    await row.getByRole("button", { name: "Try again" }).click()
+    await row.getByText("Not sent: Retry declined").waitFor()
+    await advance(url)
+    await signIn()
+    await field.waitFor()
+    await visit("spruce")
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    await field.fill("clear this send")
+    await field.press("Enter")
+    await row.waitFor()
+    const account = await openSettings(page, "account")
+    await account.getByRole("button", { name: "Sign out", exact: true }).click()
+    await signIn()
+    await field.waitFor()
+    await visit("spruce")
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    return { note }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function recoverDrafts(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    const visit = name => page.locator(".room", { hasText: name }).first().click()
+    const signIn = async (refusal = false) => {
+      await page.getByLabel("Username").fill("fox")
+      await page.getByLabel("Password", { exact: true }).fill("local fixture")
+      await page.getByRole("button", { name: "Sign in" }).click()
+      if (refusal) await page.locator(".gate-card .form-error[data-shown]").waitFor()
+      else await field.waitFor()
+    }
+    await visit("spruce")
+    await field.fill("parked in spruce")
+    await visit("maple")
+    await field.fill("unfinished reply")
+    await field.press("Alt+ArrowUp")
+    const quote = page.locator(".reply-bar-quote").getByText("Quote", { exact: true })
+    await quote.click()
+    await advance(url)
+    await signIn(true)
+    await signIn()
+    const draft = await field.inputValue()
+    const target = await page.locator(".reply-bar-target span").innerText()
+    assert.equal(await quote.getAttribute("aria-checked"), "true")
+    assert.equal(draft, "unfinished reply")
+    assert.equal(target, "Line 84")
+    await visit("spruce")
+    const parked = await field.inputValue()
+    assert.equal(parked, "parked in spruce")
+    await visit("maple")
+    await advance(url)
+    await signIn()
+    assert.equal(await field.inputValue(), "")
+    assert.equal(await page.locator(".reply-bar").count(), 0)
+    await visit("spruce")
+    assert.equal(await field.inputValue(), "")
+    await field.fill("discard on sign out")
+    const account = await openSettings(page, "account")
+    await account.getByRole("button", { name: "Sign out", exact: true }).click()
+    await signIn()
+    await visit("spruce")
+    assert.equal(await field.inputValue(), "")
+    return { draft, target, parked }
+  } finally {
+    await browser.close()
+  }
+}
+
 function controlledStream(steps) {
   let stream
   let frame = 0
@@ -150,23 +346,28 @@ function controlledStream(steps) {
       stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
     }
   }
-  return (path, res) => {
+  const advance = () => {
+    frame++
+    assert(frame < steps.length)
+    if (steps[frame] === null) {
+      stream?.end()
+      stream = undefined
+    } else send()
+  }
+  const respond = (path, res) => {
     if (path === "/api/events") {
       stream = res
       res.writeHead(200, { "Content-Type": "text/event-stream" })
       res.flushHeaders()
       send()
-    } else {
-      frame++
-      assert(frame < steps.length)
-      if (steps[frame] === null) {
-        stream?.end()
-        stream = undefined
-      } else send()
+    } else if (path === "/advance") {
+      advance()
       res.writeHead(204)
       res.end()
-    }
+    } else return false
+    return true
   }
+  return Object.assign(respond, { advance })
 }
 
 const north = {
@@ -192,6 +393,7 @@ const ranked = ["owner", "admin", "op", "halfop", "voice", undefined].map((role,
 
 async function mentionFocus(url) {
   const results = []
+  const resized = []
   const name = 'button[title="Mention fir"]'
   for (const phone of [false, true]) {
     const options = { hasTouch: phone, isMobile: phone, reducedMotion: "no-preference" }
@@ -201,6 +403,7 @@ async function mentionFocus(url) {
       const member = page.locator(name)
       for (const width of phone ? [390] : [1440, 1040, 720]) {
         await page.setViewportSize({ width, height: 800 })
+        await page.locator(width >= 832 ? ".app[data-wide]" : '.panes[data-shown="chat"]').waitFor()
         const docked = width === 1440
         for (const menu of phone ? [false] : [false, true]) {
           if (!phone) await input.fill("hello 🦀   ")
@@ -229,11 +432,25 @@ async function mentionFocus(url) {
           results.push({ width, menu, draft })
         }
       }
+      if (!phone) {
+        for (const width of [1040, 720]) {
+          await input.fill("a🦀bc")
+          await input.press("ArrowLeft")
+          if (width === 1040) await input.press("Shift+ArrowLeft")
+          await page.setViewportSize({ width, height: 800 })
+          await page.locator(width >= 832 ? ".app[data-wide]" : '.panes[data-shown="chat"]').waitFor()
+          await input.and(page.locator(":focus")).waitFor({ timeout: 2500 })
+          await page.keyboard.insertText("X")
+          const draft = await input.inputValue()
+          assert.equal(draft, width === 1040 ? "a🦀Xc" : "a🦀bXc")
+          resized.push({ width, draft })
+        }
+      }
     } finally {
       await browser.close()
     }
   }
-  return results
+  return { results, resized }
 }
 
 async function roleMarks(url) {
@@ -370,6 +587,350 @@ async function draftCommands(url) {
   }
 }
 
+const previewLink = "HtTpS://example.invalid:8443/Path"
+
+async function setupLink(url) {
+  const { browser, page } = await openHistory(url, ".room")
+  try {
+    await page.getByRole("button", { name: "Add a network", exact: true }).click()
+    const field = page.getByPlaceholder("Find your tracker")
+    await field.press("Meta+ArrowDown")
+    await page.locator("[cmdk-item]").first().click()
+    const help = page.locator('[data-panel="setup"] small a')
+    const result = await help.evaluate(node => ({ text: node.parentElement.textContent, link: node.href }))
+    assert.equal(result.link, new URL(previewLink).href)
+    assert.equal(result.text, "Find it on example.invalid:8443.")
+    return result
+  } finally {
+    await browser.close()
+  }
+}
+
+async function measureUnderline(page, locator, box) {
+  const { x, width } = await locator.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const rect = range.getBoundingClientRect()
+    return { x: Math.ceil(rect.left), width: Math.floor(rect.right) - Math.ceil(rect.left) }
+  })
+  const clip = { x, y: Math.round(box.y), width, height: Math.round(box.height) + 4 }
+  const painted = await readPixels(page, clip, "all")
+  await locator.evaluate(node => { node.style.textDecorationLine = "none" })
+  const plain = await readPixels(page, clip, "all")
+  await locator.evaluate(node => { node.style.removeProperty("text-decoration-line") })
+  const rows = Array.from({ length: clip.height }, (_, y) => y).filter(y => {
+    let changed = 0
+    for (let x = 0; x < width; x++) {
+      const start = 4 * (y * width + x)
+      if (painted.slice(start, start + 4).some((value, i) => value !== plain[start + i])) changed++
+    }
+    return changed > width / 4
+  })
+  return { thickness: rows.length, offset: rows.length ? rows[0] - Math.round(box.height) / 2 : null }
+}
+
+async function activateLinks(url) {
+  const { browser, page } = await openHistory(url, ".link-preview-card")
+  try {
+    await page.evaluate(() => {
+      window.activation = []
+      const capture = event => {
+        const anchor = event.target.closest("a")
+        if (anchor && !event.defaultPrevented) window.activation.push([anchor.href, anchor.target])
+        event.preventDefault()
+      }
+      document.addEventListener("click", capture)
+      document.addEventListener("auxclick", capture)
+    })
+    const row = page.locator('[data-row="m84"]')
+    const card = row.locator(".link-preview-card")
+    const link = row.locator(".text a")
+    const title = card.locator(".link-preview-title")
+    const line = async locator => (await measureUnderline(page, locator, await locator.boundingBox())).thickness
+    const resting = await line(link)
+    assert.equal(await line(title), 0)
+    await link.hover()
+    const hover = await line(link)
+    await card.hover()
+    const titleHover = await line(title)
+    assert(resting > 0 && hover > resting && titleHover > 0, JSON.stringify({ resting, hover, titleHover }))
+    const [surface] = await measureControls(card)
+    const menu = row.locator(".link-preview-menu")
+    const box = await menu.boundingBox()
+    await page.mouse.click(box.x - 4, box.y + box.height / 2, { button: "middle" })
+    assert.equal(await line(title), 0)
+    await page.mouse.click(box.x - 4, box.y + box.height / 2)
+    await page.getByRole("menu").waitFor({ timeout: 3000 })
+    await page.keyboard.press("Escape")
+    await card.hover()
+    await row.locator(".link-preview-menu").click({ button: "middle" })
+    assert.deepEqual(await page.evaluate(() => window.activation), [])
+    await card.click({ button: "middle" })
+    await card.click()
+    await card.press("Enter")
+    await link.click({ button: "middle" })
+    await link.click()
+    await link.press("Enter")
+    await link.hover()
+    const focus = async locator => {
+      await locator.press("Space")
+      return locator.evaluate(node => {
+        const style = getComputedStyle(node)
+        return [node.matches(":focus-visible"), parseFloat(style.outlineWidth), parseFloat(style.outlineOffset)]
+      })
+    }
+    const inlineFocus = await focus(link)
+    await page.keyboard.press("Tab")
+    assert(await card.evaluate(node => document.activeElement === node))
+    const cardFocus = await focus(card)
+    const top = await page.locator(".scroller").evaluate(node => node.scrollTop)
+    await page.keyboard.press("Shift+Space")
+    await page.waitForFunction(before => document.querySelector(".scroller").scrollTop < before, top, { timeout: 3000 })
+    const opened = await page.evaluate(() => window.activation)
+    const target = new URL(previewLink).href
+    assert.deepEqual(opened, Array.from({ length: 6 }, () => [target, "_blank"]))
+    return { opened: opened.map(([href]) => href), resting, hover, titleHover, surface, inlineFocus, cardFocus }
+  } finally {
+    await browser.close()
+  }
+}
+
+function shadows(locator) {
+  return locator.evaluate(node => {
+    const value = getComputedStyle(node).boxShadow
+    if (value === "none") return []
+    const probe = document.createElement("span")
+    document.body.appendChild(probe)
+    const layers = value.split(/, (?=[a-z]+\()/).map(layer => {
+      const [, color, lengths, inset] = layer.match(/^(.+\)) (.+?)( inset)?$/)
+      probe.style.color = "oklab(from " + color + " l a b / alpha)"
+      const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+      return { ink: [l, a, b, alpha], lengths: lengths.split(" ").map(parseFloat), inset: Boolean(inset) }
+    })
+    probe.remove()
+    return layers
+  })
+}
+
+async function chatShadows(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const views = []
+    await page.evaluate(() => { document.documentElement.dataset.text = "large" })
+    const row = page.locator('[data-row="m75"]')
+    await page.locator(".composer textarea").fill("@")
+    const popup = page.locator(".mentions")
+    await popup.waitFor()
+    await row.hover()
+    await row.locator(".row-actions").waitFor()
+    for (const { id, swatch } of catalog.themes) {
+      for (const mode of Object.keys(swatch)) {
+        await page.evaluate(({ id, mode }) => {
+          const newValue = JSON.stringify({ theme: id, mode, variations: {} })
+          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+        }, { id, mode })
+        await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
+          document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+        if (!await row.locator(".row-actions").isVisible()) await row.hover()
+        const pill = page.locator(".pill-top")
+        const sample = {
+          id, mode, size: textSizes.indexOf("large"), actions: await shadows(row.locator(".row-actions")), popup: await shadows(popup),
+          pill: await shadows(pill), radius: await pill.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius)),
+        }
+        if (id === "napster") {
+          const { x, y, width, height } = await popup.boundingBox()
+          const clip = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+          const pixels = await pixelCross(page, clip)
+          sample.edges = [...pixels.slice(0, 12), ...pixels.slice(4 * clip.width - 12, 4 * clip.width)]
+        }
+        views.push(sample)
+      }
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
+}
+
+async function chatControls(url) {
+  const results = []
+  for (const theme of ["meridian", "darcula"]) {
+    const { browser, page } = await openHistory(url, '[data-row="m84"]', theme, { reducedMotion: "no-preference" })
+    try {
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme)
+      const row = page.locator('[data-row="m84"]')
+      const bar = row.locator(".row-actions")
+      await row.hover()
+      await bar.waitFor()
+      const [surface] = await measureControls(bar)
+      const buttons = []
+      for (const button of await bar.locator("button").all()) {
+        await row.hover()
+        const [normal] = await measureControls(button)
+        await button.hover()
+        const [hover] = await measureControls(button)
+        const motion = await button.evaluate(node => {
+          const style = getComputedStyle(node)
+          const durations = style.transitionDuration.split(", ")
+          const curves = style.transitionTimingFunction.split(", ")
+          return style.transitionProperty.split(", ").map((property, i) => ({
+            property, duration: parseFloat(durations[i % durations.length]) * 1000, curve: curves[i % curves.length],
+          }))
+        })
+        assert.deepEqual(motion, ["background-color", "color", "scale"].map(property => ({
+          property, duration: layout.actionFadeMs, curve: "ease-out",
+        })))
+        await page.mouse.down()
+        const scale = await button.evaluate(node => {
+          const style = getComputedStyle(node)
+          if (style.transitionDuration !== "0s") throw Error("Press must be instant")
+          return Number(style.scale)
+        })
+        const [press] = await measureControls(button)
+        assert.notDeepEqual(normal.ink, hover.ink)
+        assert.notDeepEqual(hover.fill, press.fill)
+        await page.mouse.move(0, 0)
+        await page.mouse.up()
+        buttons.push({ normal, hover, press, scale })
+      }
+      assert.equal(buttons.length, 2)
+      await page.mouse.move(0, 0)
+      const input = page.locator(".composer textarea")
+      await input.fill("@")
+      const menu = page.locator(".mentions")
+      const options = menu.getByRole("option")
+      await options.nth(2).waitFor()
+      const [popup] = await measureControls(menu)
+      const [selected, other] = await measureControls(options)
+      assert.equal(await options.first().getAttribute("aria-selected"), "true")
+      const [nick] = await measureControls(options.first().locator(".mention-nick"))
+      await menu.evaluate(node => node.getAnimations().forEach(animation => animation.finish()))
+      await input.fill("🦀 @irc")
+      const match = menu.locator(".mention-nick mark")
+      await match.waitFor()
+      assert.equal(await match.textContent(), "irc")
+      const box = await menu.locator(".mention-nick").boundingBox()
+      const [{ ink }] = await measureControls(match)
+      const underline = { ink, ...await measureUnderline(page, match, box) }
+      assert(underline.thickness > 0)
+      results.push({ theme, surface, buttons, popup, selected, other, nick, underline })
+    } finally {
+      await browser.close()
+    }
+  }
+  return results
+}
+
+async function copyFeedback(url) {
+  const { browser, page, problems } = await openHistory(url, '.row[data-row="m84"]')
+  try {
+    const row = page.locator('[data-row="m84"]')
+    await row.hover()
+    const active = async id => {
+      const selector = '[data-row="m' + id + '"]'
+      await page.locator(selector + ":hover .row-actions").waitFor({ timeout: 3000 })
+      assert.equal(await page.locator(".scroller .row-actions:visible").count(), 1)
+    }
+    await active(84)
+    await advance(url)
+    await active(85)
+    await page.locator(".scroller").evaluate(box => {
+      const top = id => box.querySelector('[data-row="m' + id + '"]').getBoundingClientRect().top
+      box.scrollTop += top(82) - top(85)
+    })
+    await active(82)
+    await row.hover()
+    const copy = row.locator("button.copy")
+    await copy.waitFor()
+    await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
+    await page.clock.pauseAt(new Date("2026-02-02T12:00:02Z"))
+    await page.evaluate(() => {
+      window.writes = []
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: text => new Promise((resolve, reject) => window.writes.push({ text, resolve, reject })) },
+      })
+    })
+    const start = async () => {
+      await copy.click()
+      return page.evaluate(() => window.writes.length - 1)
+    }
+    const finish = async (index, accepted) => {
+      const raw = await page.evaluate(([index, accepted]) => {
+        const write = window.writes[index]
+        if (accepted) write.resolve()
+        else write.reject(new Error("denied"))
+        return write.text
+      }, [index, accepted])
+      assert.equal(raw, "Line 84")
+      await page.clock.runFor(16)
+    }
+    const labels = []
+    const check = async expected => {
+      await row.locator(`button.copy[title="${expected}"]`).waitFor({ state: "attached", timeout: 1500 })
+      const title = await copy.getAttribute("title")
+      labels.push(title)
+      assert.equal(title, expected, "Copy feedback step " + labels.length)
+    }
+    const first = await start()
+    await page.clock.runFor(50)
+    await check("Copy text")
+    await page.mouse.move(0, 0)
+    await finish(first, true)
+    await row.hover()
+    await check("Copied")
+    await page.clock.runFor(800)
+    await finish(await start(), true)
+    await page.clock.runFor(800)
+    await check("Copied")
+    await page.clock.runFor(800)
+    await check("Copy text")
+    for (const accepted of [false, true]) {
+      const older = await start()
+      const newer = await start()
+      assert.equal(newer, older + 1)
+      await finish(newer, accepted)
+      await finish(older, !accepted)
+      await check(accepted ? "Copied" : "Copy text")
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }))
+    await copy.click()
+    await page.clock.runFor(16)
+    assert.deepEqual(problems.filter(issue => issue.startsWith("pageerror:")), [])
+    await check("Copy text")
+    return labels
+  } finally {
+    await browser.close()
+  }
+}
+
+async function styledLines(url) {
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"] .irc .nick-ref')
+  try {
+    const rows = page.locator('[data-row="m82"], [data-row="m83"], [data-row="m84"]')
+    const views = []
+    for (const width of [1440, 1140]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate(() => document.fonts.ready)
+      await rows.last().scrollIntoViewIfNeeded()
+      const samples = await rows.evaluateAll(measureTranscriptRows)
+      assert.deepEqual(samples.map(row => row.id), [82, 83, 84])
+      assert.ok(samples[2].rule)
+      for (const row of samples) {
+        for (const mode of ["light", "dark"]) {
+          const name = row[mode].find(piece => piece.text === "ash")
+          assert.ok(name.underline && name.strike)
+          assert.notDeepEqual(name.color, name.underline)
+        }
+      }
+      views.push({ width, samples })
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
+}
+
 async function copySelection(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -377,22 +938,63 @@ async function copySelection(url) {
     for (const width of [1440, 1140]) {
       await page.setViewportSize({ width, height: 900 })
       await page.evaluate(() => document.fonts.ready)
+      await page.locator('[data-row="m84"] .text').scrollIntoViewIfNeeded()
+      const scheme = width === 1440 ? "dark" : "light"
+      const ink = await page.evaluate(scheme => {
+        document.documentElement.dataset.scheme = scheme
+        const node = document.querySelector('[data-row="m79"] .text')
+        const selection = element => getComputedStyle(element, "::selection").backgroundColor
+        const color = selection(node)
+        if (color !== selection(document.querySelector(".composer textarea"))) throw new Error("Composer selection differs from chat")
+        const side = document.querySelector(".sidebar .room")
+        const probe = side.appendChild(document.createElement("span"))
+        probe.style.color = "color-mix(in oklab, var(--primary) var(--msg-selection-alpha), transparent)"
+        if (selection(side) !== getComputedStyle(probe).color) throw new Error("Selection ignores sidebar accent")
+        probe.style.color = "oklab(from " + color + " l a b / alpha)"
+        const lab = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+        probe.remove()
+        return lab
+      }, scheme)
       const copy = async (mode) => {
+        const { down, up } = await page.evaluate(mode => {
+          window.getSelection().removeAllRanges()
+          const point = (id, offset) => {
+            const row = document.querySelector('[data-row="m' + id + '"]')
+            const text = id === 80 ? row.querySelector(".via").previousSibling : row.querySelector(".text").firstChild
+            const range = document.createRange()
+            range.setStart(text, offset)
+            range.collapse(true)
+            const rect = range.getBoundingClientRect()
+            return { x: rect.left + (offset === 0 ? 1 : 0), y: rect.top + rect.height / 2 }
+          }
+          if (mode === "author") return { down: point(80, 1), up: point(80, 3) }
+          const from = point(79, mode === "selection" ? 0 : 2)
+          const to = point(mode === "single" ? 79 : 84, mode === "selection" ? 7 : 4)
+          return mode === "partial" ? { down: to, up: from } : { down: from, up: to }
+        }, mode)
+        await page.mouse.move(down.x, down.y)
+        await page.mouse.down()
+        await page.mouse.move(up.x, up.y, { steps: 8 })
+        await page.mouse.up()
         const expected = await page.evaluate((mode) => {
-          const backward = mode === "partial"
+          const author = mode === "author"
           const single = mode === "single"
           const row = (id) => document.querySelector(`[data-row="m${id}"]`)
-          const start = row(79).querySelector(".text").firstChild
-          const end = single ? start : row(84).querySelector(".text").lastChild
-          const from = mode === "selection" ? 0 : 2
-          const to = mode === "selection" ? end.length : 4
+          const start = author ? row(80).querySelector(".via").previousSibling : row(79).querySelector(".text").firstChild
+          const end = single || author ? start : row(84).querySelector(".text").lastChild
+          const from = author ? 1 : mode === "selection" ? 0 : 2
+          const to = author ? 3 : mode === "selection" ? end.length : 4
           const sel = window.getSelection()
-          if (backward) sel.setBaseAndExtent(end, to, start, from)
-          else sel.setBaseAndExtent(start, from, end, to)
+          const backward = mode === "partial"
+          if (sel.anchorNode !== (backward ? end : start) || sel.focusNode !== (backward ? start : end) ||
+              sel.anchorOffset !== (backward ? to : from) || sel.focusOffset !== (backward ? from : to)) {
+            throw new Error("Drag missed the expected endpoints for " + mode)
+          }
           document.addEventListener("copy", (event) => {
             document.body.dataset.copied = event.defaultPrevented ? event.clipboardData.getData("text/plain") : sel.toString()
             event.preventDefault()
           }, { once: true })
+          if (author) return "in"
           if (single) return "ne"
           const time = row(80).querySelector("time").innerText
           return [
@@ -409,7 +1011,18 @@ async function copySelection(url) {
         assert.equal(copied, expected)
         return copied
       }
-      results.push({ width, selection: await copy("selection"), partial: await copy("partial"), single: await copy("single") })
+      const selection = await copy("selection")
+      const partial = await copy("partial")
+      const single = await copy("single")
+      const author = await copy("author")
+      const field = page.locator(".composer textarea")
+      await field.fill("Draft selection")
+      await field.press("ControlOrMeta+a")
+      const draft = await field.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd))
+      assert.equal(draft, "Draft selection")
+      await field.fill("")
+      await field.blur()
+      results.push({ width, scheme, ink, draft, selection, partial, single, author })
     }
     return results
   } finally {
@@ -554,6 +1167,78 @@ async function choiceKeys(url) {
   }
 }
 
+async function replyStyles(url) {
+  const results = []
+  for (const theme of ["meridian", "darcula"]) {
+    const { browser, page } = await openHistory(url, '[data-row="m84"] .reply-context', theme)
+    try {
+      const field = page.locator(".composer textarea")
+      await field.press("Alt+ArrowUp")
+      await page.locator(".reply-bar-plan code").waitFor()
+      const inline = page.locator('[data-row="m84"] .reply-context')
+      const bar = page.locator(".reply-bar")
+      const views = []
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        await page.locator(width === 320 ? ".panes" : ".app[data-wide]").waitFor()
+        await page.locator(".reply-bar-plan code").waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        await page.mouse.move(0, 0)
+        await inline.scrollIntoViewIfNeeded()
+        for (const group of [inline, bar.locator(".reply-bar-main")]) {
+          const bounds = await group.evaluate(node => {
+            const { left, right } = node.getBoundingClientRect()
+            const name = node.querySelector(".reply-nick, strong")
+            const text = node.querySelector(".reply-snippet, .reply-bar-target span")
+            const child = item => {
+              const rect = item.getBoundingClientRect()
+              return { left: rect.left, right: rect.right, ellipsis: getComputedStyle(item).textOverflow }
+            }
+            return { left, right, name: child(name), text: child(text) }
+          })
+          for (const child of [bounds.name, bounds.text]) {
+            assert(child.left >= bounds.left && child.right <= bounds.right + 0.5, "Reply overflow " + JSON.stringify(bounds))
+            assert.equal(child.ellipsis, "ellipsis")
+          }
+          assert(bounds.name.right > bounds.name.left)
+          assert(bounds.text.left >= bounds.name.right)
+          assert.equal(bounds.text.right > bounds.text.left, width > 320)
+        }
+        const [panel, main, choices, cancel] = await bar.evaluate(node =>
+          [node, ...node.querySelectorAll(".reply-bar-main, .reply-bar-quote, .icon-button")].map(item => item.getBoundingClientRect().toJSON()))
+        assert(main.right <= (width === 320 ? cancel : choices).left, "Reply target overlaps controls")
+        assert(cancel.width > 0 && cancel.right <= panel.right && panel.right <= width, "Reply cancel clipped")
+        const preview = () => measureControls(inline.locator("svg, .reply-nick, .reply-snippet"))
+        const normal = await measureControls(inline)
+        const resting = await preview()
+        const composer = await measureControls(bar.locator(".reply-bar-target span, .reply-bar-plan, code"))
+        const surface = await measureControls(bar)
+        const plan = await bar.locator(".reply-bar-plan").innerText()
+        await inline.hover()
+        await page.locator('[data-row="m84"] .reply-context:hover').waitFor()
+        const hover = await measureControls(inline)
+        const hovering = await preview()
+        for (const child of hovering) assert.deepEqual(child.ink, hover[0].ink)
+        await page.mouse.down()
+        const press = await measureControls(inline)
+        await page.mouse.move(0, 0)
+        await page.mouse.up()
+        views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan })
+      }
+      const plan = page.waitForResponse(response => new URL(response.url()).pathname === "/api/messages/83/reply-plan")
+      await field.press("Alt+ArrowUp")
+      await plan
+      await bar.locator(".reply-bar-target strong").filter({ hasText: "maple" }).waitFor()
+      await page.waitForFunction(() => !document.querySelector(".reply-bar-plan code"))
+      assert.equal((await bar.locator(".reply-bar-plan").textContent()).trim(), "")
+      results.push({ theme, views })
+    } finally {
+      await browser.close()
+    }
+  }
+  return results
+}
+
 async function replyKeys(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -658,10 +1343,12 @@ async function pickerKeys(page) {
   const count = await options.count()
   assert.ok(count > 2)
   const steps = []
-  for (const key of ["End", "ArrowDown", "ArrowUp", "Home", "ArrowDown", "Alt+ArrowDown", "Alt+ArrowUp", "Meta+ArrowDown", "Meta+ArrowUp", "Control+n", "Control+j", "Control+p", "Home"]) {
+  for (const key of pickerSteps) {
     await page.keyboard.press(key)
-    const index = await options.evaluateAll((rows) => rows.findIndex((row) => row.getAttribute("aria-selected") === "true"))
-    assert.ok(index >= 0, key)
+    const selected = await options.evaluateAll(rows =>
+      rows.flatMap((row, i) => row.getAttribute("aria-selected") === "true" ? [i] : []))
+    assert.equal(selected.length, 1, key)
+    const [index] = selected
     if (key === "End") assert.equal(index, count - 1)
     if (key === "Home") assert.equal(index, 0)
     assert.ok(await input.evaluate((field) => field === document.activeElement))
@@ -676,24 +1363,63 @@ async function pickerKeys(page) {
   return steps
 }
 
-async function accentPixels(page, selected, first) {
-  const { x, y, width, height } = await selected.boundingBox()
-  const clip = { x: Math.round(x - 4), y: Math.round(y - 4), width: width + 8, height: height + 8 }
+function pixelCross(page, clip) {
+  return readPixels(page, clip, "cross")
+}
+
+async function readPixels(page, clip, mode) {
   const image = await page.screenshot({ clip, animations: "disabled", scale: "css" })
-  const pixels = await page.evaluate(async (encoded) => {
+  return page.evaluate(async ({ encoded, mode }) => {
     const png = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }))
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
     const context = canvas.getContext("2d")
     context.drawImage(bitmap, 0, 0)
+    if (mode === "all") return [...context.getImageData(0, 0, bitmap.width, bitmap.height).data]
     const horizontal = context.getImageData(0, Math.floor(bitmap.height / 2), bitmap.width, 1)
     const vertical = context.getImageData(Math.floor(bitmap.width / 2), 0, 1, bitmap.height)
     return [...horizontal.data, ...vertical.data]
-  }, image.toString("base64"))
+  }, { encoded: image.toString("base64"), mode })
+}
+
+async function accentPixels(page, selected, first) {
+  const { x, y, width, height } = await selected.boundingBox()
+  const clip = { x: Math.round(x - 4), y: Math.round(y - 4), width: width + 8, height: height + 8 }
+  const pixels = await pixelCross(page, clip)
   assert.equal(pixels.length, 2 * 36 * 4)
   assert.notDeepEqual(pixels.slice(-4), pixels.slice(-12, -8))
   if (first) assert.deepEqual(pixels.slice(0, 8), pixels.slice(8, 16), "Clip the outside of the first accent at the scroll edge")
   return pixels
+}
+
+async function swatchStyles(url) {
+  const { browser, page } = await openHistory(url, ".composer textarea")
+  try {
+    const views = []
+    const panel = page.locator('[data-panel="appearance"]')
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    for (const [width, mode] of [[1280, "Light"], [720, "Dark"]]) {
+      await page.setViewportSize({ width, height: 800 })
+      await panel.getByRole("radio", { name: mode, exact: true }).click()
+      await panel.getByRole("radio", { name: mode, checked: true, exact: true }).waitFor()
+      await panel.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)))
+      const ids = await panel.locator("[cmdk-item]").evaluateAll(nodes => nodes.map(node => node.dataset.value))
+      assert.deepEqual(ids, catalog.themes.map(theme => theme.id))
+      const swatches = panel.locator('[cmdk-item] > span[aria-hidden]')
+      const backgrounds = await measureControls(swatches)
+      const sidebars = await measureControls(swatches.locator(":scope > span:first-child"))
+      const dots = await measureControls(swatches.locator(":scope > span:last-child > span"))
+      const colors = ids.map((id, i) => ({
+        id, background: backgrounds[i].fill, foreground: backgrounds[i].ink, sidebar: sidebars[i].fill, primary: dots[i].fill,
+      }))
+      const [icon] = await measureControls(panel.locator('[aria-label="In use"]'))
+      const [sheet] = await measureControls(panel)
+      views.push({ width, mode: mode.toLowerCase(), colors, icon: icon.ink, corners: sheet.corners })
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
 }
 
 async function accentChoices(url) {
@@ -777,6 +1503,72 @@ async function previewFonts(page) {
   assert.equal(back.picker, cat.chat)
   assert.equal(back.chat, start.chat)
   return { start, hack, cat, accent, reopened, back }
+}
+
+async function jumpActions(url) {
+  const { browser, page } = await openHistory(url, ".people-dock .member")
+  try {
+    const open = async () => {
+      await page.keyboard.press("Control+k")
+      await page.locator("[cmdk-input]").waitFor()
+    }
+    await open()
+    const rows = page.locator("[cmdk-item]")
+    const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
+    const routes = {
+      search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
+      settings: "chat", notifications: "notifications", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
+      channels: "sidebar", people: "people-dock", "goto-4": "spruce",
+    }
+    assert.deepEqual([...keys, "history"].sort(), Object.keys(routes).sort(), "Exercise every Jump to action")
+    const actions = []
+    for (const [key, destination] of Object.entries(routes)) {
+      if (actions.length) await open()
+      const query = key === "history" ? "no such room" : ""
+      if (query) await page.locator("[cmdk-input]").fill(query)
+      const option = page.locator('[cmdk-item][data-value="' + key + '"]')
+      const title = await option.locator(".truncate").first().textContent()
+      await option.click()
+      await page.locator('[data-panel="palette"]').waitFor({ state: "detached" })
+      let current = destination
+      if (key === "channels" || key === "people") {
+        await page.locator(".app > ." + destination).waitFor({ state: "detached" })
+      } else if (key === "goto-4") {
+        await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+      } else {
+        const setting = sections.find(section => section.id === destination)
+        const name = setting ? "settings" : destination
+        const panel = page.locator('[data-panel="' + name + '"]')
+        await panel.waitFor()
+        if (setting) {
+          assert.equal(await panel.locator("button[aria-current]").getAttribute("data-section"), setting.id, key)
+          current = await panel.locator(".settings-heading").textContent()
+          assert.equal(current, setting.title, key)
+        } else if (name === "search") {
+          current = await panel.locator(".search-place[data-state=on]").textContent()
+          assert.equal(current, { search: "Everywhere", mentions: "Mentions", history: "Everywhere" }[key])
+          assert.equal(await panel.locator("input").first().inputValue(), query)
+        }
+        await dismissPanel(page, name)
+      }
+      actions.push({ key, title, current, query })
+    }
+    await page.setViewportSize({ width: 390, height: 800 })
+    const narrow = []
+    for (const [key, view, heading] of [["settings", "index", "Settings"], ["status", "section", "Chat"]]) {
+      await open()
+      await page.locator('[cmdk-item][data-value="' + key + '"]').click()
+      const panel = page.locator('[data-panel="settings"]')
+      const title = await panel.locator(".settings-head .sheet-title").textContent()
+      assert.equal(title, heading, key + " at 390")
+      assert.equal(await panel.locator(".settings").getAttribute("data-view"), view)
+      narrow.push({ key, title })
+      await dismissPanel(page, "settings")
+    }
+    return { keys, actions, narrow }
+  } finally {
+    await browser.close()
+  }
 }
 
 async function resizingJump(url) {
@@ -987,7 +1779,8 @@ async function movingPanels(url) {
     await expectLayout(1088, true, true)
     await expectLayout(1087, true, false)
     const states = []
-    const resize = async (width, channels, people, click = null, dismiss = false) => {
+    for (const step of panelCases.resizes) {
+      const { width, channels, people, click, dismiss } = step
       await expectLayout(width, channels, people)
       await page.keyboard.press("Control+k")
       await page.locator("[cmdk-input]:focus").waitFor()
@@ -995,8 +1788,7 @@ async function movingPanels(url) {
       const commands = await page.locator('[cmdk-item]:is([data-value="channels"], [data-value="people"])').allTextContents()
       await page.keyboard.press("Control+k")
       await page.locator("[cmdk-item]").first().waitFor({ state: "detached" })
-      const state = { width, channels, people, commands, click }
-      states.push(state)
+      const state = { step, commands }
       if (click === "channels") {
         await page.locator(".stage-head button").first().click()
         if (width < 832) await page.locator('.panes[data-shown="start"]').waitFor()
@@ -1020,37 +1812,15 @@ async function movingPanels(url) {
           assert.ok(await page.locator(".pane-chat").evaluate((node) => Math.abs(node.getBoundingClientRect().x) < 1))
         }
       }
+      states.push(state)
     }
-    await resize(1087, true, false, "members")
-    await resize(1088, true, true)
-    await resize(1087, true, false)
-    await resize(831, false, false, "channels")
-    await resize(832, true, false)
-    await resize(831, false, false, "members")
-    await resize(832, true, false, "channels")
-    await resize(832, false, true, "members")
-    await resize(1088, false, false, "channels")
-    await resize(1088, true, false)
     assert.deepEqual(states[0].commands, ["Hide the channel list"])
     assert.deepEqual(states[1].commands, ["Hide the channel list", "Hide the people list"])
     assert.deepEqual(states[3].commands, [])
-    assert.deepEqual(states.at(-1).commands, ["Hide the channel list", "Show the people list"])
-    await resize(320, false, false, "channels", true)
-    await resize(320, false, false, "members", true)
+    assert.deepEqual(states[9].commands, ["Hide the channel list", "Show the people list"])
     await expectLayout(390, false, false)
-    const gestures = [
-      { deltas: [90], dy: 100, pane: "chat" },
-      { deltas: [-90], ctrl: true, pane: "chat" },
-      { deltas: [-18, -22], pane: "start" },
-      { deltas: [140, 140], pane: "chat" },
-      { deltas: [90], pane: "end" },
-      { deltas: [-140, -140], pane: "chat" },
-      { deltas: [-90], x: 360, pane: "start" },
-      { deltas: [90], x: 360, pane: "chat" },
-      { deltas: [90], x: 30, pane: "end" },
-      { deltas: [-90], x: 30, pane: "chat" },
-    ]
-    for (const [index, gesture] of gestures.entries()) {
+    const gestures = []
+    for (const [index, gesture] of panelCases.gestures.entries()) {
       const claimed = await page.evaluate(({ index, gesture }) => gesture.deltas.map((deltaX, i) => {
         const event = new WheelEvent("wheel", { deltaX, deltaY: gesture.dy, ctrlKey: gesture.ctrl, bubbles: true, cancelable: true })
         Object.defineProperty(event, "timeStamp", { value: index * 300 + i * 10 })
@@ -1058,8 +1828,113 @@ async function movingPanels(url) {
       }), { index, gesture })
       assert.deepEqual(claimed, gesture.deltas.map(() => !gesture.ctrl && !gesture.dy))
       await page.locator(`.panes[data-shown="${gesture.pane}"]`).waitFor({ timeout: 2500 })
+      gestures.push(gesture)
     }
     return { width, height, labels, states, gestures }
+  } finally {
+    await browser.close()
+  }
+}
+
+const orderedRooms = {
+  ...bothNetworks,
+  buffers: [{ ...bothNetworks.buffers[0], kind: "channel", name: "#test" }, ...bothNetworks.buffers.slice(1), { ...bothNetworks.buffers[4], id: 8, network: 1, name: "North" }],
+}
+const orders = []
+const expectedOrders = [[2, 1], [1, 2], [2, 1], [1, 2], [2, 1], [1, 2]]
+
+function orderStream() {
+  const steps = expectedOrders.map((ids, i) => ({
+    ...orderedRooms,
+    networks: ids.map(id => ({ ...orderedRooms.networks.find(n => n.id === id), muted: i >= 4, revision: i + 2 })),
+  }))
+  steps.splice(4, 0, { ...orderedRooms, networks: orderedRooms.networks.map(n => ({ ...n, muted: true, revision: 5 })) })
+  return controlledStream([orderedRooms, ...steps])
+}
+
+async function orderHeaders(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const row = name => page.locator(".sidebar .network-row", { hasText: name })
+    const names = page.locator(".sidebar .network-name")
+    const active = page.locator('.sidebar .room[aria-current="page"]')
+    const before = await active.textContent()
+    const results = []
+    const move = async (action, control, direction) => {
+      const target = row("North").locator(control)
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/networks/order"), { timeout: 4000 })
+      if (action === "drag") {
+        const a = await target.boundingBox()
+        const b = await row("South").locator(control).boundingBox()
+        const x = a.x + a.width / 2
+        await page.mouse.move(x, a.y + a.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(x + layout.dragSlackPx + 2, a.y + a.height / 2)
+        await page.locator(".network-slot[data-lifted]", { hasText: "North" }).waitFor({ state: "attached", timeout: 3000 })
+        await page.mouse.move(x, b.y + b.height / 2, { steps: 12 })
+        await page.mouse.up()
+      } else {
+        await target.press("Alt+Arrow" + direction)
+      }
+      assert((await saved).ok())
+      const order = await names.allTextContents()
+      assert.deepEqual(order, direction === "Down" ? ["South", "North"] : ["North", "South"])
+      assert.equal(await active.textContent(), before)
+      assert.equal(await row("North").locator(".network-fold").getAttribute("aria-expanded"), "true")
+      if (action === "keys") await target.and(page.locator(":focus")).waitFor({ timeout: 4000 })
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)))
+      results.push(order)
+    }
+    const fold = row("North").locator(".network-fold")
+    const gesture = async (dx, dy, lift) => {
+      const box = await fold.boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      if (Math.abs(dy) > 20) await page.mouse.move(x, y + dy / 2)
+      await page.mouse.move(x + dx, y + dy)
+      assert.equal(await page.locator(".network-slot[data-lifted]").count(), lift, "drag threshold")
+      await page.mouse.up()
+    }
+    await gesture(layout.dragSlackPx, 0, 0)
+    assert.equal(await fold.getAttribute("aria-expanded"), "false", "click at threshold")
+    await fold.click()
+    await gesture(3, 3, 1)
+    assert.equal(await fold.getAttribute("aria-expanded"), "true", "diagonal drag release")
+    await row("North").locator(".network-menu").press("Alt+ArrowDown")
+    await page.getByRole("menu").waitFor({timeout:2000})
+    assert.deepEqual(await names.allTextContents(), ["North", "South"], "options open without reordering")
+    await page.keyboard.press("Escape")
+    await row("North").locator(".network-menu:focus").waitFor({ timeout: 3000 })
+    await fold.press("Alt+Shift+ArrowDown")
+    assert.deepEqual(await names.allTextContents(), ["North", "South"])
+    await move("keys", ".network-fold", "Down")
+    await move("keys", ".network-head", "Up")
+    await move("drag", ".network-head", "Down")
+    await move("drag", ".network-fold", "Up")
+    const delayedRelease = async () => {
+      await page.waitForTimeout(100)
+      await fold.dispatchEvent("click", { detail: 1 })
+      assert.equal(await fold.getAttribute("aria-expanded"), "true", "release click")
+    }
+    await delayedRelease()
+    await fold.press("Space")
+    assert.equal(await fold.getAttribute("aria-expanded"), "false", "keyboard after drag")
+    await fold.click()
+    assert.equal(await fold.getAttribute("aria-expanded"), "true", "new click after drag")
+    await page.request.post(url + "/advance")
+    await page.locator(".muted-head[aria-expanded=false]").waitFor()
+    await gesture(0, 150, 1)
+    await delayedRelease()
+    assert.deepEqual(await names.allTextContents(), ["North", "South"], "drag onto hidden network")
+    await move("keys", ".network-fold", "Down")
+    await page.locator(".muted-head").click()
+    await page.locator(".muted-head[aria-expanded=true]").waitFor({ timeout: 2000 })
+    await row("South").locator(".network-fold").waitFor({ timeout: 2000 })
+    await move("drag", ".network-fold", "Up")
+    assert.deepEqual(orders.splice(0), expectedOrders)
+    return results
   } finally {
     await browser.close()
   }
@@ -1218,12 +2093,17 @@ let may = []
 let stageStream
 let failure
 const server = createServer((req, res) => {
-  const path = req.url.split("?")[0]
+  const path = req.url.split("?")[0].replace(/^\/other(?=\/api\/)/, "")
+  if (path === "/empty/api/auth/me") {
+    res.writeHead(401)
+    return res.end('{"error":"Sign in again."}')
+  }
+  if (path === "/empty/api/auth/check-setup") return res.end(JSON.stringify({ setupRequired: true }))
   if (relay && ["/advance", "/api/events", "/api/buffers/3/messages", "/api/buffers/3/members", "/api/buffers/3/relays"].includes(path)) {
     return relay(req, res, path)
   }
   if (delayed && req.method === "POST" && (path === "/advance" || path === "/api/buffers/3/messages")) return delayed(req, res)
-  if (stageStream && (path === "/api/events" || path === "/advance")) return stageStream(path, res)
+  if (stageStream?.(path, res)) return
   if (path === "/api/events") {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
     res.write("event: snapshot\ndata: " + JSON.stringify(failure ? rooms : snapshot) + "\n\n")
@@ -1233,9 +2113,11 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": return res.end(JSON.stringify({ username: "fox" }))
+    case "/api/networks/order":
     case "/api/preferences":
     case "/api/buffers/3/previews":
     case "/api/buffers/4/previews": return saveSetting(req, res, path)
+    case "/api/buffers/3/preview": return res.end(JSON.stringify({ link: previewLink, site: "example.invalid", kind: "page", title: "A local preview" }))
     case "/api/buffers/3/muted":
       res.writeHead(503)
       return res.end('{"error":"Unavailable"}')
@@ -1245,6 +2127,7 @@ const server = createServer((req, res) => {
     }
     case "/api/buffers/3/members": return res.end(JSON.stringify({ members: roster ?? [{ nick: "ash" }, { nick: "birch" }, { nick: "fir" }], may }))
     case "/api/buffers/3/messages": return res.end(JSON.stringify({ head, messages: historyLines, hasOlder: false, hasNewer: false }))
+    case "/api/messages/83/reply-plan": return res.end(JSON.stringify({ prefix: "", quoted: false }))
     case "/api/messages/84/reply-plan": return res.end(JSON.stringify({ prefix: "maple: ", quoted: false }))
     case "/api/buffers/4/messages": return res.end(JSON.stringify({ head, messages: [], hasOlder: false, hasNewer: false }))
     case "/api/buffers/4/read": return res.end(JSON.stringify({ buffer: 4, readUpTo: 103, unread: 0, mentions: 0 }))
@@ -1256,7 +2139,9 @@ const server = createServer((req, res) => {
     case "/api/presets": return res.end(JSON.stringify({
       source: "fixture",
       presets: Array.from({ length: 20 }, (_, i) => ({
-        id: "fixture-" + i, name: "Fixture " + i, network: "Network " + i, address: "irc.example.test", tls: true, fields: [], announce: [],
+        id: "fixture-" + i, name: "Fixture " + i, network: "Network " + i, address: "irc.example.test", tls: true, announce: [],
+        keyPage: previewLink,
+        fields: [{ name: "invite_command", label: "Invite", default: "Bot join IRCKEY", fill: ["IRCKEY"], required: true, secret: true }],
       })),
       custom: { id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true, fields: [], announce: [] },
     }))
@@ -1281,6 +2166,137 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
   })
 }
 
+async function devicePermission(url) {
+  const { browser, page } = await openHistory(url, ".composer textarea")
+  try {
+    await page.route(url + "/api/push", route => route.fulfill({ json: { publicKey: "AQID" } }))
+    await page.route(url + "/api/push/devices", route => route.fulfill({ status: 204 }))
+    await page.evaluate(() => {
+      let device = null
+      window.access = "default"
+      Object.defineProperty(Notification, "permission", { get: () => window.access })
+      Notification.requestPermission = () => new Promise(resolve => {
+        window.answer = (result) => { window.access = result; resolve(result) }
+      })
+      const pushManager = {
+        getSubscription: async () => device,
+        subscribe: async ({ applicationServerKey }) => {
+          device = {
+            options: { applicationServerKey }, endpoint: "https://127.0.0.1:0/fixture",
+            toJSON: () => ({ keys: { p256dh: "a", auth: "b" } }),
+            unsubscribe: async () => { device = null },
+          }
+          return device
+        },
+      }
+      Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager }) })
+    })
+    const panel = await openSettings(page, "notifications")
+    const read = async (kind, busy = false) => {
+      const alerts = panel.locator(`.alerts[data-standing="${kind}"][aria-busy="${busy}"]`)
+      await alerts.waitFor({ timeout: 8000 })
+      return alerts.evaluate(node => ({
+        hint: node.querySelector("p").textContent,
+        actions: Array.from(node.querySelectorAll("button"), button => [button.textContent, button.disabled]),
+      }))
+    }
+    const off = await read("off")
+    await panel.locator(".alerts button").click()
+    const pending = await read("off", true)
+    await page.evaluate(() => window.answer("granted"))
+    const on = await read("on")
+    const reopen = async (permission, kind) => {
+      await page.keyboard.press("Escape")
+      await panel.waitFor({ state: "detached" })
+      await page.evaluate(value => { window.access = value }, permission)
+      await openSettings(page, "notifications")
+      return read(kind)
+    }
+    const blocked = await reopen("denied", "blocked")
+    assert.deepEqual(blocked.actions, [])
+    assert.deepEqual(await reopen("granted", "on"), on)
+    return { off, pending, on, blocked }
+  } finally {
+    await browser.close()
+  }
+}
+
+const unreadCases = [
+  { at: 0, row: "m1", marker: 1 },
+  { at: 23, row: "m23", marker: 24 },
+  { at: 30, row: "s29", marker: 31 },
+  { at: 35, row: "m34", marker: 36 },
+  { at: 50, row: "m48", marker: 52, statusMessages: "hidden" },
+  { at: 0, row: "m52", marker: 52, statusMessages: "hidden", paged: true },
+]
+
+function unreadHistory() {
+  let index = 0
+  const log = Array.from({ length: 200 }, (_, i) => ({
+    ...messages[83], id: i + 1, kind: i < 51 ? "join" : "message", text: "Message " + (i + 1),
+  }))
+  return (path, res) => {
+    if (path === "/api/buffers/3/messages" && unreadCases[index - 1]?.paged) {
+      const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+      const limit = Number(params.get("limit"))
+      const before = Number(params.get("before") ?? log.length + 1) - 1
+      const start = params.has("around") ? 0 : params.has("after") ? Number(params.get("after")) : Math.max(0, before - limit)
+      const end = params.has("around") ? limit / 2 : Math.min(before, start + limit)
+      res.setHeader("Content-Type", "application/json")
+      res.end(JSON.stringify({ head: log.length, messages: log.slice(start, end), hasNewer: end < log.length, hasOlder: start > 0 }))
+      return true
+    }
+    if (path !== "/api/events") return false
+    const { at, statusMessages = "grouped", paged } = unreadCases[index++]
+    const newest = paged ? log.length : head
+    const state = {
+      ...snapshot, head: newest,
+      preferences: { revision: 1, statusMessages },
+      buffers: [{ ...snapshot.buffers[0], readUpTo: at, unread: newest - at }, north.buffers[1]],
+    }
+    return controlledStream([state])(path, res)
+  }
+}
+
+async function unreadLandings(url) {
+  const visits = []
+  for (const { at, row, marker } of unreadCases) {
+    const { browser, page } = await openHistory(url, ".pill-top", "meridian", { viewport: { width: 1280, height: 560 } })
+    try {
+      await page.locator(".pill-top").click()
+      const line = page.locator('[data-row="unread-' + marker + '"]')
+      await page.waitForFunction(marker => {
+        const node = document.querySelector('[data-row="unread-' + marker + '"]')
+        if (!node) return false
+        const area = node.closest(".scroller").getBoundingClientRect()
+        const rect = node.getBoundingClientRect()
+        return rect.top >= area.top && rect.bottom <= area.bottom
+      }, marker, { timeout: 5000 })
+      await page.locator(".pill-top").waitFor({ state: "detached", timeout: 3000 })
+      const offset = await line.evaluate(node => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+      assert.ok(offset >= 0 && offset < 250, "Unread jump missed " + row)
+      let restored
+      if (at === 30) {
+        await page.locator('[data-row="s31"]').evaluate(node => {
+          const log = node.closest(".scroller")
+          log.scrollTop += node.getBoundingClientRect().top - log.getBoundingClientRect().top + 3
+        })
+        await page.locator(".room", { hasText: "spruce" }).first().click()
+        await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+        await page.locator(".room", { hasText: "maple" }).first().click()
+        await page.locator('[data-row="s29"] li').nth(3).waitFor({ state: "attached" })
+        restored = await page.locator('[data-row="s29"]').evaluate(node =>
+          node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+        assert.ok(Math.abs(restored + 3) <= 1, "Reopening lost the merged activity row at " + restored)
+      }
+      visits.push({ at, row, marker, offset, restored })
+    } finally {
+      await browser.close()
+    }
+  }
+  return visits
+}
+
 async function measure(url) {
   const { browser, page } = await openHistory(url, ".pill-top")
   try {
@@ -1292,7 +2308,7 @@ async function measure(url) {
       const area = button.closest(".timeline").getBoundingClientRect()
       return { label: button.textContent, right: area.right - rect.right, edge: button.matches(".pill-top") ? rect.top - area.top : area.bottom - rect.bottom, height: rect.height }
     })
-    const unread = await pill(top)
+    const unread = { ...await pill(top), shadows: await shadows(top) }
     const marker = await page.locator(".unread-break").evaluate((node) => {
       const rect = node.getBoundingClientRect()
       const text = node.querySelector("span")
@@ -1300,8 +2316,9 @@ async function measure(url) {
     })
     await top.click()
     await top.waitFor({ state: "hidden" })
+    assert.equal(await page.locator(".unread-break").count(), 1, "Jump erased the unread marker")
     await bottom.waitFor()
-    const latest = await pill(bottom)
+    const latest = { ...await pill(bottom), shadows: await shadows(bottom) }
     const views = []
     const summary = page.locator(".status-fold summary")
     for (const width of [1280, 390]) {
@@ -1371,14 +2388,103 @@ async function returnToStart(url) {
   }
 }
 
+async function messageHighlights(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"] .reply-context', "darcula")
+  try {
+    await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
+    await page.clock.pauseAt(new Date("2026-02-02T12:00:02Z"))
+    const results = []
+    for (const id of [79, 80]) {
+      const row = page.locator('[data-row="m' + id + '"]')
+      const reply = page.locator('[data-row="m' + (id + 4) + '"] .reply-context')
+      const sample = async time => {
+        const stripe = await row.evaluate((node, time) => {
+          if (time !== null) {
+            const animation = node.getAnimations().find(a => a.animationName === "landed")
+            animation.pause()
+            animation.currentTime = time
+          }
+          const shadow = getComputedStyle(node).boxShadow
+          if (shadow === "none") return null
+          const [color, width] = shadow.split(/(?<=\)) /)
+          if (!shadow.endsWith(" inset")) throw new Error("Expected an inset highlight " + shadow)
+          const probe = document.body.appendChild(document.createElement("span"))
+          probe.style.color = "oklab(from " + color + " l a b / alpha)"
+          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+          probe.remove()
+          return { width: parseFloat(width), ink: [l, a, b, alpha] }
+        }, time)
+        const [style] = await measureControls(row)
+        return { fill: style.fill, stripe }
+      }
+      await page.mouse.move(0, 0)
+      const idle = await sample(null)
+      await row.hover()
+      const hover = await sample(null)
+      assert.equal(!!idle.stripe, id === 79)
+      if (id === 79) assert.deepEqual(hover, idle)
+      else assert.notDeepEqual(hover, idle)
+      await reply.click()
+      await row.and(page.locator("[data-flash]")).waitFor()
+      const start = await sample(0)
+      assert.ok(start.stripe && start.stripe.width > 0)
+      const times = [100, 450, 900, 1500]
+      const frames = []
+      for (const time of times) frames.push({ time, ...await sample(time) })
+      assert.deepEqual(start.fill, frames[0].fill)
+      assert.notDeepEqual(start.fill, frames[2].fill)
+      await row.hover()
+      const over = await sample(1500)
+      await reply.press("Enter")
+      await row.and(page.locator("[data-flash]")).waitFor()
+      assert.deepEqual(await sample(0), start)
+      assert.deepEqual(await sample(1500), over)
+      await page.mouse.move(0, 0)
+      await page.clock.runFor(layout.flashMs + 50)
+      assert.deepEqual(await sample(null), idle)
+      results.push({ id, idle, hover, start, frames, over })
+    }
+    await page.clock.resume()
+    const hover = async row => {
+      await row.hover()
+      const [style] = await measureControls(row)
+      return style.fill
+    }
+    const event = await hover(page.locator('[data-row="m78"]'))
+    await page.locator(".composer textarea").fill("pending message")
+    await page.locator(".composer .send").click()
+    const pending = await hover(page.locator('[data-pending="failed"]'))
+    assert.deepEqual(event, results[1].hover.fill)
+    assert.deepEqual(pending, event)
+    return { results, event, pending }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function followReplies(url) {
   const { browser, page } = await openHistory(url, '[data-row="m84"]')
   try {
     const results = []
+    await page.clock.install({ time: new Date("2026-02-02T12:00:00Z") })
+    await page.clock.pauseAt(new Date("2026-02-02T12:00:02Z"))
     for (const [id, target, next] of [[84, 80, 85], [83, 43, 86]]) {
       await page.locator('[data-row="m' + id + '"] .reply-context').click()
       const row = page.locator('[data-row="m' + target + '"]')
       await row.and(page.locator("[data-flash]")).waitFor()
+      if (id === 84) {
+        const first = await row.evaluateHandle(line => line.getAnimations().find(item => item.animationName === "landed"))
+        assert.equal(await first.evaluate(animation => animation.effect.getTiming().duration), layout.flashMs)
+        await page.clock.runFor(1100)
+        await page.locator('[data-row="m84"] .reply-context').click()
+        const restarted = await row.evaluate((line, old) => line.getAnimations().some(item => item.animationName === "landed" && item !== old), first)
+        assert.ok(restarted, "Repeated reply did not restart its animation")
+        await page.clock.runFor(1100)
+        assert.ok(await row.evaluate(line => line.hasAttribute("data-flash")), "Repeated reply lost its highlight")
+        await page.clock.runFor(800)
+        assert.ok(await row.evaluate(line => !line.hasAttribute("data-flash")), "Reply highlight never expired")
+        await page.clock.resume()
+      }
       const offset = () => row.evaluate((line) => line.getBoundingClientRect().top - line.closest(".scroller").getBoundingClientRect().top)
       const before = await offset()
       await advance(url)
@@ -1390,6 +2496,10 @@ async function followReplies(url) {
       const after = await offset()
       if (!bottom) assert.ok(Math.abs(after - before) <= 1)
       results.push({ id, target, next, bottom, pill, before, after })
+      if (!bottom) {
+        await page.locator(".pill-bottom").click()
+        assert.equal(await page.locator("[data-flash]").count(), 0, "Latest retained a reply highlight")
+      }
     }
     return results
   } finally {
@@ -1402,12 +2512,15 @@ async function jumpWhilePaging(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m103"]')
   try {
     const log = page.getByRole("log")
-    const offsets = []
-    for (const id of [22, 24]) {
+    const views = []
+    for (const id of [22, 24, 26]) {
+      const width = id === 24 ? 390 : 1280
+      await page.setViewportSize({ width, height: 800 })
+      await page.locator(width === 390 ? ".panes" : ".app[data-wide]").waitFor()
       await log.evaluate((node) => { node.scrollTop = -node.scrollHeight })
       const row = page.locator('[data-row="m' + id + '"]')
       if (id === 22) await pending
-      else {
+      else if (id === 24) {
         await advance(url)
         await page.locator(".edge[role=alert]").waitFor()
       }
@@ -1415,9 +2528,9 @@ async function jumpWhilePaging(url) {
       const landed = page.locator('[data-flash][data-row="m' + (id - 6) + '"]')
       const offset = await landed.evaluate((node) => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
       assert.ok(Math.abs(offset - (await log.boundingBox()).height * layout.targetOffsetRatio) <= 1)
-      offsets.push(offset)
+      views.push({ id, width, offset })
     }
-    return offsets
+    return views
   } finally {
     await browser.close()
   }
@@ -1571,6 +2684,86 @@ async function welcome(url) {
   }
 }
 
+function lostAcknowledgement() {
+  let echo
+  let retry
+  let advances = 0
+  const resume = Promise.withResolvers()
+  const resent = Promise.withResolvers()
+  return (path, res) => {
+    if (path === "/api/events") {
+      if (!echo) return controlledStream([north])(path, res)
+      assert.equal(new URL(res.req.url, "http://127.0.0.1").searchParams.get("after"), String(head))
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.flushHeaders()
+      resume.promise.then(async () => {
+        const buffers = north.buffers.map(room => room.id === echo.buffer ? { ...room, newest: echo.id } : room)
+        res.write("event: snapshot\ndata: " + JSON.stringify({ ...north, buffers, head: echo.id }) + "\n\n")
+        await resent.promise
+        res.write("event: reset\ndata: " + JSON.stringify({ head: echo.id }) + "\n\n")
+      })
+    } else if (path === "/api/buffers/3/messages" && res.req.method === "POST") {
+      let body = ""
+      res.req.on("data", (chunk) => { body += chunk })
+      res.req.on("end", () => {
+        const { clientTag, text } = JSON.parse(body)
+        assert(clientTag && text === "send once")
+        if (!echo) {
+          echo = { ...messages[83], id: head + 1, nick: "fox", text, clientTag, self: true }
+          res.writeHead(504)
+          res.end('{"error":"Lost acknowledgement"}')
+        } else {
+          assert.equal(clientTag, echo.clientTag)
+          assert(!retry)
+          retry = res
+          resent.resolve()
+        }
+      })
+    } else if (path === "/api/buffers/3/messages" && echo) {
+      res.end(JSON.stringify({ messages: [...messages, echo], head: echo.id, hasOlder: false, hasNewer: false }))
+    } else if (path === "/advance") {
+      if (++advances === 1) resume.resolve()
+      else {
+        assert.equal(advances, 2)
+        assert(retry)
+        retry.end(JSON.stringify({ messages: [echo], partial: false }))
+      }
+      res.writeHead(204)
+      res.end()
+    } else return false
+    return true
+  }
+}
+
+async function confirmedSend(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const field = page.locator(".composer textarea")
+    await field.fill("send once")
+    await field.press("Enter")
+    const waiting = await page.waitForFunction(() => {
+      const row = document.querySelector('[data-pending="waiting"]')
+      return row && {
+        draft: document.querySelector(".composer textarea").value,
+        text: row.querySelector(".text").textContent,
+        actions: row.querySelectorAll("button").length,
+        note: row.querySelector('[role="status"]').textContent,
+      }
+    })
+    const { note, ...state } = await waiting.jsonValue()
+    assert.deepEqual(state, { draft: "", text: "send once", actions: 0 })
+    assert(note)
+    await advance(url)
+    await page.locator('[data-row="m85"]').waitFor()
+    assert.equal(await page.locator("[data-pending]").count(), 0)
+    assert.equal(await page.getByText("send once", { exact: true }).count(), 1)
+    await advance(url)
+    return { note }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function dropped(url) {
   const { browser, page } = await openHistory(url, ".row .body")
   try {
@@ -1637,6 +2830,39 @@ async function previewChoices(url) {
   }
 }
 
+const preferences = { ...defaultPreferences, revision: 1 }
+const preferenceEdits = controlsFor(preferences).flatMap(control => {
+  const ordered = control.choices.toSorted((a, b) => Number(a.id === control.selected) - Number(b.id === control.selected))
+  assert(ordered.length > 1 && ordered.at(-1).id === control.selected)
+  return ordered.map(choice => ({ section: control.section, key: control.key, ...choice }))
+})
+let preferenceSession
+function preferenceStream() {
+  preferenceSession = { saved: [], prefs: preferences }
+  return controlledStream([{ ...snapshot, preferences }])
+}
+
+function checkPreferences() {
+  assert.deepEqual(preferenceSession.saved, preferenceEdits.map(edit => edit.change))
+  preferenceSession = undefined
+}
+
+async function changePreferences(url) {
+  const { browser, page } = await openHistory(url, ".row .body")
+  try {
+    for (const { section, key, change, label } of preferenceEdits) {
+      const panel = await openSettings(page, section)
+      const choice = panel.getByRole("radio", { name: label, exact: true })
+      await savePreference(page, key, change[key], () => choice.click())
+      assert.equal(await choice.getAttribute("aria-checked"), "true", key)
+    }
+    checkPreferences()
+    return preferenceEdits
+  } finally {
+    await browser.close()
+  }
+}
+
 async function failedPreference(url) {
   const { browser, page } = await openHistory(url, ".row .body")
   try {
@@ -1686,13 +2912,14 @@ async function sessionNotice(url) {
 }
 
 async function run(test, read, steps, lines = messages, history) {
+  const startStream = typeof steps === "function" ? steps : () => steps && controlledStream(steps)
   failure = history?.()
   historyLines = lines
   const port = server.address().port
-  stageStream = steps && controlledStream(steps)
+  stageStream = startStream()
   settingsReads = 0
   const layout = await read("http://127.0.0.1:" + port)
-  stageStream = steps && controlledStream(steps)
+  stageStream = startStream()
   settingsReads = 0
   failure = history?.()
   if (relay) relay = relayHistory()
@@ -1709,6 +2936,8 @@ try {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
   await run("mention_focus", mentionFocus, [channel])
+  await run("chat_controls", chatControls, [channel])
+  await run("chat_shadows", chatShadows, [{ ...channel, buffers: [{ ...snapshot.buffers[0], kind: "channel", name: "#test" }] }])
   roster = ranked
   const speakers = messages.map((line, i) => i < 72 ? line : {
     ...line, ...ranked[i % 6], kind: i < 78 ? "message" : "action",
@@ -1719,42 +2948,92 @@ try {
   delayed = delayedCommands()
   await run("draft_commands", draftCommands, [north])
   delayed = undefined
+  const styled = messages.map(m => {
+    if (m.id < 82) return m
+    const style = [
+      { text: m.id === 84 ? "> hello " : "hello ", bold: true },
+      { text: "ash", underline: true, strike: true },
+      { text: " and ", italic: true },
+      { text: "birch", underline: true },
+      { text: " code ", mono: true },
+      { text: "end", strike: true, fg: "#772288" },
+    ]
+    return { ...m, kind: m.id === 83 ? "action" : "message", style, text: style.map(span => span.text).join("") }
+  })
+  await run("styled_lines", styledLines, [channel], styled)
   roster = Array.from({ length: 16 }, (_, i) => ({ nick: "guest" + i }))
   const excerpt = messages.map((m) => m.id < 79 ? m : { ...m, nick: "elm" })
   Object.assign(excerpt[79], { nick: "pine", role: "op", via: "bridge", text: "🦀 海 hello" })
   Object.assign(excerpt[80], { nick: "pine", role: "op", via: "bridge" })
   Object.assign(excerpt[81], { nick: "oak", role: "voice", kind: "action", text: "waves" })
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
+  const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }
+  await run("setup_link", setupLink, [channel])
+  await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
+  const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
+  await run("copy_feedback", copyFeedback, [channel, arrivals[0]])
   await run("copy_selection", copySelection, [channel], excerpt)
+  const longName = "W".repeat(32)
+  const longReply = messages.slice()
+  longReply[83] = {
+    ...longReply[83], nick: longName,
+    reply: { to: 7, nick: longName, snippet: "A long snippet ".repeat(8), certainty: "explicit" },
+  }
+  await run("reply_styles", replyStyles, [north], longReply)
   await run("reply_keys", replyKeys, [channel])
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]
+  await run("recover_drafts", recoverDrafts, expiringSession)
+  await run("recover_pending", recoverPending, interruptedSession)
+  await run("device_permission", devicePermission, [channel])
   await run("choice_keys", choiceKeys, [channel])
   may = []
   roster = undefined
   await run("search_edits", searchEdits, [channel])
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
+  await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
+  await run("jump_actions", jumpActions, [channel])
   await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
   await run("moving_panels", movingPanels, [channel], wrapped)
+  await run("order_headers", orderHeaders, orderStream)
+  assert.deepEqual(orders.splice(0), expectedOrders)
   await run("sidebar_read_network", readNetwork, [bothNetworks, north])
   relay = relayHistory()
   await run("change_relay_on_author", measureRelay)
   relay = undefined
   await run("empty_stage", welcome, [null, { head: 0, networks: [], buffers: [] }, { ...snapshot, buffers: [] }])
   await run("connection_warning", dropped, [snapshot, null, snapshot])
+  await run("confirmed_send", confirmedSend, lostAcknowledgement)
   await run("preview_exceptions", previewChoices, [choices])
   checkResets()
+  await run("change_preferences", changePreferences, preferenceStream)
+  checkPreferences()
   await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
+  const unreadLines = messages.filter(line => line.id !== 35).map(line =>
+    [29, 30, 31, 32, 49, 50, 51].includes(line.id) ? { ...line, kind: "join", text: "" } :
+      line.id === 23 ? { ...line, text: "A long message that wraps. ".repeat(200) } : line)
+  await run("unread_landings", unreadLandings, unreadHistory, unreadLines)
+  const marked = messages.slice()
+  marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
+  marked[78] = { ...marked[78], highlight: true }
+  for (const id of [83, 84]) {
+    marked[id - 1] = { ...marked[id - 1], reply: { to: id - 4, nick: "maple", snippet: "Line " + (id - 4), certainty: "explicit" } }
+  }
+  delayed = (_, res) => {
+    res.writeHead(400)
+    res.end('{"error":"Not sent"}')
+  }
+  await run("message_highlights", messageHighlights, [north], marked.slice(-8))
+  delayed = undefined
   const replies = messages.slice()
   for (const [id, to] of [[84, 80], [83, 43]]) {
     replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }
   }
-  const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
   await run("return_to_start", returnToStart, [north])
   await run("follow_replies", followReplies, [north, ...arrivals], replies)
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))

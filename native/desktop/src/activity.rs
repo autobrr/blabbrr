@@ -89,7 +89,7 @@ impl Window {
             } else {
                 layout::GAP
             };
-        let mut block = col().w_full().py(1.).hover(hover());
+        let mut block = message::hover_row(col().w_full().py(1.)).key(format!("line-{id}"));
         match activity {
             Activity::Group { text, lines } => {
                 let open = self.expanded.contains(&id);
@@ -110,7 +110,7 @@ impl Window {
                     )
                     .child(
                         body(text)
-                            .selectable(true)
+                            .selectable_text(true)
                             .min_w(0.)
                             .grow(1.)
                             .group_color(foreground()),
@@ -129,7 +129,7 @@ impl Window {
                             body(&line.text)
                                 .key(format!("activity-{}", line.id))
                                 .w_full()
-                                .selectable(true),
+                                .selectable_text(true),
                         );
                     }
                     block = block.child(list);
@@ -157,7 +157,7 @@ impl Window {
                             .key(format!("activity-{id}"))
                             .grow(1.)
                             .min_w(0.)
-                            .selectable(true),
+                            .selectable_text(true),
                     ),
                 );
             }
@@ -176,7 +176,7 @@ impl Window {
             } else {
                 foreground()
             };
-            row()
+            shadow_lg(row(), rem)
                 .key(key)
                 .role("button")
                 .label(title.to_owned())
@@ -193,10 +193,9 @@ impl Window {
                 .py(1. + gap)
                 .pl(1. + layout::MSGPILLSTART * rem)
                 .pr(1. + layout::MSGPILLEND * rem)
-                .radius(rem)
+                .radius(radius_2xl(rem))
                 .fill(if highlight { primary() } else { panel() })
                 .border(1., if highlight { blue() } else { edge() })
-                .shadow(10., 15., Color::BLACK.alpha(0.1))
                 .hover(if highlight {
                     primary()
                 } else {
@@ -220,10 +219,13 @@ impl Window {
             && let Some(room) = self.chat.active
         {
             let id = unread.id;
-            chat = chat.child(
-                pill("jump-unread", &unread.text, true, false)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx)),
-            );
+            chat = chat.child(pill("jump-unread", &unread.text, true, false).on_press(
+                move |s: &mut Window, tx: &mut Tx| {
+                    s.chat.jump_unread(room, id);
+                    s.land(tx);
+                    s.read();
+                },
+            ));
         }
         if let Some(latest) = &self.chat.jumps.latest {
             chat = chat

@@ -16,6 +16,8 @@ export const pingLabels = {
   jump: "Jump to this message",
 }
 
+export const checkingDevice = "Checking this device."
+
 export function deviceAlert(on: boolean, busy: boolean) {
   return on
     ? { hint: "This device gets a notification when someone mentions you or sends you a private message.", action: busy ? "Turning off" : "Stop notifying this device" }

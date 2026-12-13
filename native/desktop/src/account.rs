@@ -62,6 +62,7 @@ impl Window {
             s.form.set("password", password);
             s.check_server();
         } else if !cfg!(test) {
+            s.device = Some(Box::new(alerts::System));
             s.settings = config()
                 .and_then(|p| fs::read(p).ok())
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -75,15 +76,30 @@ impl Window {
         }
         s
     }
+    pub(super) fn session_expired(&mut self) {
+        if self.signing_out.is_some() || self.chat.username.is_none() {
+            self.sign_out();
+            return;
+        }
+        self.park_draft(self.chat.active);
+        let drafts = std::mem::take(&mut self.drafts);
+        let sends = self.chat.interrupted_sends();
+        self.sign_out();
+        self.drafts = drafts;
+        self.interrupted_sends = sends;
+    }
+
     pub fn sign_out(&mut self) {
         let mut settings = self.settings.take();
         settings["remember"] = json!(false);
         *self = Self {
             settings,
             handle: self.handle.take(),
+            device: self.device.take(),
             session: self.session + 1,
             demo: self.demo,
             focused: self.focused,
+            hidden: self.hidden,
             ..Default::default()
         };
         self.form.set("server", string(&self.settings["server"]));
@@ -102,7 +118,7 @@ impl Window {
             return;
         }
         let server = self.form.get("server").trim().to_owned();
-        let known = self.settings["server"] == server;
+        let known = blabbrr_core::same_server(string(&self.settings["server"]), &server);
         let login = Login {
             server: server.clone(),
             preferred: if known {
@@ -113,6 +129,7 @@ impl Window {
             store: self.session_store(known && self.settings["remember"] == true),
         };
         self.session += 1;
+        self.refresh_permission();
         let session = self.session;
         let handle = self.handle.clone().unwrap();
         match Chat::connect(login, move |event| {
@@ -133,11 +150,20 @@ impl Window {
 
     pub(super) fn auth_changed(&mut self, previous: Auth, tx: &mut Tx) {
         if previous == Auth::Open {
-            self.sign_out();
+            self.session_expired();
             return;
         }
         match self.chat.auth {
             Auth::Setup | Auth::Locked => {
+                if self.chat.auth == Auth::Setup
+                    && blabbrr_core::same_server(
+                        string(&self.settings["server"]),
+                        self.form.get("server"),
+                    )
+                {
+                    self.drafts.clear();
+                    self.interrupted_sends.clear();
+                }
                 self.form.set("remember", "yes");
                 if self.demo && !self.form.get("password").is_empty() {
                     self.submit_gate(tx);
@@ -147,10 +173,17 @@ impl Window {
             }
             Auth::Open => {
                 let server = self.form.get("server");
-                let username = self.form.get("username").trim();
-                if self.settings["server"] != server || self.settings["username"] != username {
+                let username = self.chat.username.clone().unwrap_or_default();
+                let sends = std::mem::take(&mut self.interrupted_sends);
+                if username.is_empty()
+                    || !blabbrr_core::same_server(string(&self.settings["server"]), server)
+                    || self.settings["username"] != username
+                {
+                    self.drafts.clear();
                     self.settings["folded"] = json!([]);
                     self.settings["active"] = Value::Null;
+                } else if !sends.is_empty() {
+                    self.chat.apply(json!({"op":"restoreSends","sends":sends}));
                 }
                 self.settings["server"] = json!(server);
                 self.settings["username"] = json!(username);
@@ -190,46 +223,16 @@ impl Window {
             }
         }
     }
-
-    pub(super) fn needs_alert(&self, alert: &blabbrr_core::Notification) -> bool {
-        let room = alert.buffer;
-        let reading = self.focused
-            && self.following_live()
-            && self.chat.active == Some(room)
-            && self.screen == Screen::None;
-        !reading
-            && self
-                .chat
-                .channels
-                .iter()
-                .any(|c| c.id == room && !c.muted && !c.closed && c.read_up_to < alert.message)
-    }
-
-    pub fn notify(&self, alert: blabbrr_core::Notification) {
-        if self.demo
-            || cfg!(test)
-            || self.settings["notifications"] != true
-            || !self.needs_alert(&alert)
-        {
-            return;
-        }
-        let room = alert.buffer;
-        let note = rune_notify::Notification::new(format!("room-{room}"), alert.title)
-            .body(&alert.body)
-            .info("session", self.session.to_string())
-            .info("room", room.to_string())
-            .info("id", alert.message.to_string())
-            .sound(self.settings["silent"] != true);
-        std::thread::spawn(move || {
-            rune_notify::post(&note);
-        });
-    }
 }
 pub fn notifications(handle: rune::AppHandle<Window>) {
     let _ = rune_notify::register(&rune_notify::Identity::new(
         "org.autobrr.blabbrr",
         "blabbrr",
     ));
+    let observer = handle.clone();
+    rune_notify::on_permission_change(move |_| {
+        observer.update(|s, tx| s.check_device(tx));
+    });
     rune_notify::on_click(move |click: rune_notify::Click| {
         let get = |key: &str| click.get(key).and_then(|v| v.parse::<u64>().ok());
         if let (Some(session), Some(room), Some(id)) = (get("session"), get("room"), get("id")) {

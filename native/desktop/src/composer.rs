@@ -55,36 +55,36 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
     let text = row()
         .w_full()
         .gap(0.35 * rem)
-        .child(settings::body_text(
-            &bar.target,
-            0.875 * rem,
-            400.,
-            foreground(),
-        ))
+        .child(settings::body_text(&bar.target, 0.875 * rem, 400., foreground()).shrink_by(0.))
         .child(
             settings::body_text(&target.nick, 0.875 * rem, 700., foreground())
+                .key("reply-bar-nick")
                 .min_w(0.)
                 .truncate(),
         )
         .child(
-            settings::body_text(&target.snippet, 0.875 * rem, 400., dim())
+            settings::body_text(&target.snippet, 0.875 * rem, 400., message_ink())
+                .key("reply-bar-snippet")
+                .flex_basis(0.)
                 .min_w(0.)
                 .grow(1.)
                 .truncate(),
         );
-    let plan = if s.prefix.is_empty() {
-        String::new()
-    } else {
-        format!("{} {} {}", bar.before, s.prefix, bar.after)
-    };
+    let mut plan = settings::body_text("", 0.75 * rem, 400., dim());
+    if let Some(note) = &bar.plan {
+        let text = format!("{}{}{}", note.before, note.prefix, note.after);
+        let start = note.before.len();
+        plan = settings::body_text(&text, 0.75 * rem, 400., dim()).spans(vec![
+            rune::Span::new(start, start + note.prefix.len()).color(message_ink()),
+        ]);
+    }
     let main = col()
         .key("reply-main")
         .min_w(0.)
         .grow(1.)
         .child(text)
         .child(
-            settings::body_text(&plan, 0.75 * rem, 400., dim())
-                .key("reply-plan")
+            plan.key("reply-plan")
                 .h(0.75 * rem * layout::LINEHEIGHT)
                 .truncate(),
         );
@@ -112,8 +112,8 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .pl(0.7 * rem)
         .pr(0.25 * rem)
         .py(0.35 * rem)
-        .radius(12.)
-        .fill(mix(bg(), primary(), 0.13))
+        .radius(radius_xl(rem))
+        .fill(primary().alpha(layout::WASHALPHA))
         .child(top.child(close));
     if !wide {
         panel = panel.child(
@@ -136,7 +136,10 @@ fn refusal(reason: &str, rem: f32) -> El {
 }
 
 pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
-    let Some(panel_data) = s.chat.composer(&s.draft.text, s.reply.is_some()) else {
+    let Some(panel_data) = s
+        .chat
+        .composer(&s.draft.text, s.reply.as_ref().map(|_| s.prefix.as_str()))
+    else {
         return col();
     };
     let rem = s.rem();

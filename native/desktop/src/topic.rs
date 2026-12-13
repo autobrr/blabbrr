@@ -36,15 +36,17 @@ impl Window {
             (rem, 1.5)
         };
         let font = TextStyle::new(size, 400.).lh(size * leading);
-        let body = conversation::rich_text(
-            &topic.pieces,
-            &topic.links,
-            None,
-            if topic.motd { font.mono() } else { font },
-            foreground(),
-        )
-        .line_height_mode(rune::LineHeightMode::TopAligned)
-        .key("topic-full");
+        let body = self
+            .rich_text(
+                conversation::LinkSource::Topic,
+                &topic.pieces,
+                &topic.links,
+                None,
+                if topic.motd { font.mono() } else { font },
+                foreground(),
+            )
+            .line_height_mode(rune::LineHeightMode::TopAligned)
+            .key("topic-full");
         let mut dialog = col()
             .key("panel-frame")
             .role("dialog")
@@ -63,6 +65,7 @@ impl Window {
                 col()
                     .w_full()
                     .min_h(0.)
+                    .key("topic-body")
                     .scroll(ScrollSpec::default())
                     .child(body),
             );

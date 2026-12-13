@@ -213,7 +213,7 @@ impl Window {
                 label(value, 15., 400., foreground())
                     .key(format!("value-{key}"))
                     .wrap()
-                    .selectable(true),
+                    .selectable_text(true),
             );
         }
         body = body.child(hint(if sending { waiting } else { &field.hint }));
@@ -261,7 +261,7 @@ impl Window {
             let mut info = col().grow(1.).min_w(0.).child(
                 label(item.mask, 14., 400., foreground())
                     .wrap()
-                    .selectable(true),
+                    .selectable_text(true),
             );
             if !item.credit.is_empty() {
                 info = info.child(hint(item.credit));

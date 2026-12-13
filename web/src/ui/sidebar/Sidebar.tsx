@@ -199,7 +199,7 @@ export function Sidebar({ onPick, onJump, onSearch, onMentions, onAddNetwork, on
             <>
               <div className="tuck-row" data-tucked={privateTucked ? "" : undefined}>
                 <div className="tuck">
-                  <p className="list-label">Private</p>
+                  <p className="list-label">{groupLabels.private}</p>
                 </div>
               </div>
               <ul>{queries.map(room(shut, section))}</ul>

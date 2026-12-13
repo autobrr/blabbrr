@@ -8,15 +8,16 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
-    ComposerPanel, Control, Destination, Edit, GateField, GatePanel, GateProblem, MemberContent,
-    MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField,
-    ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
-    NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite,
-    NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
-    PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
-    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
-    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
-    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
+    ComposerPanel, Control, Destination, DeviceState, Edit, GateField, GatePanel, GateProblem,
+    MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
+    MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
+    MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm,
+    NetworkInvite, NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField,
+    People, PingAction, PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar,
+    RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel,
+    SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment,
+    Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker,
+    Unavailable,
 };
 mod transport;
 
@@ -24,7 +25,7 @@ use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use transport::Connection;
-pub use transport::{Login, SessionStore};
+pub use transport::{Login, SessionStore, same_server};
 use uuid::Uuid;
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -252,6 +253,7 @@ enum Effect {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub username: Option<String>,
     pub link: Link,
     pub synced: bool,
     pub stage: Stage,
@@ -439,6 +441,12 @@ impl Roster {
 }
 
 #[derive(Deserialize)]
+pub struct Landing {
+    pub id: u64,
+    pub unread: bool,
+}
+
+#[derive(Deserialize)]
 struct Update {
     sidebar: Option<Sidebar>,
     controls: Option<Vec<Control>>,
@@ -454,7 +462,7 @@ struct Update {
     networks: Option<Vec<Network>>,
     channels: Option<Vec<Channel>>,
     preferences: Option<Value>,
-    target: Option<u64>,
+    target: Option<Landing>,
     flash: Option<u64>,
     view: Option<View>,
 }
@@ -587,7 +595,7 @@ pub struct Chat {
     pub lines: Vec<Message>,
     pub rows: Vec<Row>,
     pub problem: String,
-    pub target: Option<u64>,
+    pub target: Option<Landing>,
     pub flash: Option<u64>,
     row_version: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
@@ -650,6 +658,9 @@ impl Chat {
         } else {
             json!({"op":"latest"})
         });
+    }
+    pub fn jump_unread(&mut self, room: u64, id: u64) {
+        self.apply(json!({"op":"jump","room":room,"id":id,"unread":true}));
     }
     pub fn near(&mut self, older: bool, newer: bool) -> bool {
         let was = self.loading;

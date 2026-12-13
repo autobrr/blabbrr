@@ -29,6 +29,18 @@ impl Chat {
             .unwrap_or_default()
     }
 
+    pub fn interrupted_sends(&self) -> Vec<Value> {
+        self.query(json!({"kind":"interruptedSends"}))
+    }
+
+    pub fn begin_copy(&self, id: u64) -> u64 {
+        self.query(json!({"kind":"beginCopy","id":id}))
+    }
+
+    pub fn finish_copy(&self, id: u64, attempt: u64, accepted: bool) -> Option<bool> {
+        self.query(json!({"kind":"finishCopy","id":id,"attempt":attempt,"accepted":accepted}))
+    }
+
     pub fn transcript_copy(&self) -> impl Fn(&[(&str, &str)]) -> Option<String> + use<> {
         let model = self.model.clone();
         move |parts| {
@@ -188,10 +200,17 @@ pub enum ComposerBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplyExplanation {
+    pub before: String,
+    pub prefix: String,
+    pub after: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReplyBar {
     pub target: String,
-    pub before: String,
-    pub after: String,
+    pub plan: Option<ReplyExplanation>,
     pub label: String,
     pub cancel: String,
     pub cancel_hint: String,
@@ -206,8 +225,8 @@ pub struct QuoteChoice {
 }
 
 impl Chat {
-    pub fn composer(&self, text: &str, replying: bool) -> Option<ComposerPanel> {
-        self.query(json!({"kind":"composer","text":text,"replying":replying}))
+    pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
+        self.query(json!({"kind":"composer","text":text,"prefix":prefix}))
     }
 }
 
@@ -275,6 +294,7 @@ impl Chat {
 #[derive(Deserialize, Clone)]
 pub struct Choice {
     pub target: Destination,
+    pub section: Option<layout::Section>,
     pub glyph: PaletteGlyph,
     pub room: Option<u64>,
     pub key: String,
@@ -603,10 +623,21 @@ pub struct AlertsPanel {
     pub device: DeviceAlert,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceState {
+    Checking,
+    Off,
+    Enabling,
+    On,
+    Blocked,
+    Unavailable,
+}
+
 #[derive(Deserialize)]
 pub struct DeviceAlert {
     pub hint: String,
-    pub action: String,
+    pub action: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -726,13 +757,12 @@ impl Chat {
         chosen: Option<layout::Section>,
         split: bool,
         size: usize,
-        notifications: bool,
-        requesting: bool,
+        device: DeviceState,
         now: i64,
     ) -> Option<SettingsPanel> {
         self.query(
             json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
-            "notifications":notifications, "requesting":requesting, "now":now}),
+            "device":device, "now":now}),
         )
     }
 }
@@ -1044,6 +1074,9 @@ pub struct CommandItem<C> {
 }
 
 impl Chat {
+    pub fn anchor_row(&self, id: u64) -> Option<u64> {
+        self.query(json!({"kind":"anchor", "id":id}))
+    }
     pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
     }
@@ -1194,7 +1227,13 @@ impl SetupInput {
         Some(
             reqwest::Url::parse(address)
                 .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
+                .and_then(|url| {
+                    let host = url.host_str()?;
+                    Some(match url.port() {
+                        Some(port) => format!("{host}:{port}"),
+                        None => host.to_owned(),
+                    })
+                })
                 .unwrap_or_else(|| address.clone()),
         )
     }

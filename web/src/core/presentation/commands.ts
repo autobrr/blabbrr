@@ -1,4 +1,5 @@
 import type { Buffer, NetworkStatus } from "@/protocol"
+import type { SettingsSection } from "./settings"
 
 export type Score = (value: string, query: string) => number
 
@@ -6,18 +7,22 @@ export const panelKeys = { jump: "K", search: "F", settings: "," } as const
 export const jumpTitle = "Jump to a channel or an action"
 export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
-export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Modes", "Add", "Themes", "Settings", "Notifications", "Chat", "Interface", "Channels", "People"] as const
+export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
 export type Docking = { channels: boolean; people: boolean | null }
+type Command = Exclude<Destination, "Room" | "Settings">
 export type Action = {
-  target: Exclude<Destination, "Room">
-  key: ReturnType<typeof entries>[number]["key"] | "history"
+  key: ReturnType<typeof entries>[number]["action"]["key"] | "history"
   title: string
   shortcut?: string
+} & ({ target: Command } | { target: "Settings"; section: SettingsSection | null })
+
+function entry<K extends string>(target: Command, key: K, title: string, terms: string, shortcut?: string) {
+  return { terms, action: { target, key, title, shortcut } }
 }
 
-function entry<K extends string>(target: Exclude<Destination, "Room">, key: K, title: string, terms: string, shortcut?: string) {
-  return { target, key, title, terms, shortcut }
+function settings<K extends string>(section: SettingsSection | null, key: K, title: string, terms: string, shortcut?: string) {
+  return { terms, action: { target: "Settings" as const, section, key, title, shortcut } }
 }
 
 function toggle<K extends "channels" | "people">(target: "Channels" | "People", key: K, shown: boolean, label: string, terms: string) {
@@ -32,13 +37,13 @@ function entries(channel: boolean, docking: Docking | null) {
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
     entry("Add", "add", "Add a network", "add a network tracker"),
     entry("Themes", "appearance", "Change the theme", "appearance theme colours light dark"),
-    entry("Settings", "settings", "Settings", "settings preferences options", panelKeys.settings),
-    entry("Notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
-    entry("Chat", "status", "Show or hide joins and leaves", "joins leaves quits status messages hide"),
-    entry("Interface", "size", "Change the text size", "text size font bigger smaller larger zoom"),
-    entry("Interface", "muted", "Choose where muted networks go", "muted networks gather end hide group"),
-    entry("Interface", "network", "Choose what clicking a network’s name does", "network name click collapse fold server messages"),
-    entry("Interface", "icons", "Show or hide network icons", "network icons favicons website logos names only"),
+    settings(null, "settings", "Settings", "settings preferences options", panelKeys.settings),
+    settings("notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
+    settings("chat", "status", "Show or hide joins and leaves", "joins leaves quits status messages hide"),
+    settings("interface", "size", "Change the text size", "text size font bigger smaller larger zoom"),
+    settings("interface", "muted", "Choose where muted networks go", "muted networks gather end hide group"),
+    settings("interface", "network", "Choose what clicking a network’s name does", "network name click collapse fold server messages"),
+    settings("interface", "icons", "Show or hide network icons", "network icons favicons website logos names only"),
     docking ? toggle("Channels", "channels", docking.channels, "channel list", "sidebar networks panel") : null,
     docking && docking.people !== null ? toggle("People", "people", docking.people, "people list", "members nicks users panel") : null,
   ].filter((item) => item !== null)
@@ -47,7 +52,7 @@ function entries(channel: boolean, docking: Docking | null) {
 export function actions(score: Score, query: string, channel: boolean, docking: Docking | null): Action[] {
   const wanted = query.trim()
   const items = entries(channel, docking)
-  const ranked: Action[] = rank(items, wanted, (item) => score(item.terms, wanted))
+  const ranked: Action[] = rank(items, wanted, (item) => score(item.terms, wanted)).map(item => item.action)
   if (wanted) ranked.push({ target: "SearchFor", key: "history", title: 'Search history for "' + wanted + '"' })
   return ranked
 }

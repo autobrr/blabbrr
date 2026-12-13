@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 
 import { layout, panels } from "@/core/presentation"
 
-import { Dialog, DialogContent, DialogTitle, Drawer, DrawerContent, DrawerTitle, useReturnFocus } from "../primitives"
+import { Dialog, DialogContent, DialogTitle, Drawer, DrawerContent, DrawerTitle, dialogFocus } from "../primitives"
 import { useMediaQuery } from "./hooks"
 
 type Props = {
@@ -23,14 +23,13 @@ export function Panel({ open, onClose, name, title, children }: Props) {
     width: `min(${String(width)}rem, calc(100vw - 2rem))`,
     height: height === null ? undefined : `min(${String(height)}rem, calc(100dvh - 2 * var(--panel-gap)))`,
   }
-  const focus = useReturnFocus()
+  const focus = dialogFocus()
   if (small && drawer) {
     return (
       <Drawer open={open} onOpenChange={(next) => !next && onClose()} repositionInputs={false}>
         <DrawerContent
-          onCloseAutoFocus={focus.onCloseAutoFocus}
+          {...focus}
           onOpenAutoFocus={(event) => {
-            focus.onOpenAutoFocus(event)
             if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true })
           }}
           data-panel={name}

@@ -2,18 +2,140 @@ use super::*;
 use blabbrr_core::MessageActions;
 use rune::{Anim, Curve, Easing, Icon};
 
+pub(super) struct Flash {
+    id: u64,
+    started: f64,
+    mention: bool,
+    hovered: bool,
+    color: rune::Live<Color>,
+}
+
+fn hover_ink() -> Color {
+    foreground().alpha(layout::HOVERALPHA)
+}
+
+pub(super) fn hover_row(row: El) -> El {
+    row.hover_fill(hover_ink())
+}
+
+impl Flash {
+    fn sample(&self, now: f64, tx: &mut Tx) {
+        let duration = f64::from(layout::FLASHMS) / 1000.;
+        let fade = duration * (1. - f64::from(layout::FLASHHOLD));
+        let end = self.started + duration;
+        let time = (1. - (end - now) / fade).clamp(0., 1.) as f32;
+        let progress = Easing::EASE_OUT.eval(time);
+        let start = layout::MSGFLASHALPHA * (1. - progress);
+        let base = if self.mention {
+            primary().alpha(layout::WASHALPHA)
+        } else if self.hovered {
+            hover_ink()
+        } else {
+            Color::TRANSPARENT
+        };
+        let tail = base.a * progress;
+        let alpha = start + tail;
+        let color = if alpha > 0. {
+            mix(primary(), base, tail / alpha).alpha(alpha)
+        } else {
+            Color::TRANSPARENT
+        };
+        self.color.set(color);
+        if now < end {
+            tx.wake_at((end - fade).max(now));
+        }
+    }
+}
+
 impl Window {
+    pub(super) fn start_flash(&mut self, tx: &mut Tx) {
+        let Some(id) = self.chat.flash else {
+            self.flash = None;
+            return;
+        };
+        let Some(row) = self
+            .chat
+            .rows
+            .iter()
+            .find(|row| row.activity.is_none() && self.chat.lines[row.first].id == id)
+        else {
+            self.flash = None;
+            return;
+        };
+        let mention = self.chat.lines[row.first].highlight;
+        let started = tx.clock();
+        if let Some(flash) = &mut self.flash
+            && flash.id == id
+        {
+            flash.started = started;
+            flash.mention = mention;
+        } else {
+            self.flash = Some(Flash {
+                id,
+                started,
+                mention,
+                hovered: tx.is_hovered(&format!("line-{id}")),
+                color: rune::Live::new(primary().alpha(layout::MSGFLASHALPHA)),
+            });
+        }
+        self.poll_flash(tx.clock(), tx);
+    }
+
+    pub(super) fn poll_flash(&mut self, now: f64, tx: &mut Tx) {
+        if let Some(flash) = &self.flash {
+            if self.chat.flash == Some(flash.id) {
+                flash.sample(now, tx);
+            } else {
+                self.flash = None;
+            }
+        }
+    }
+
+    pub(super) fn paint_line(&self, row: El, m: &Message) -> El {
+        let id = m.id;
+        let row = if let Some(flash) = self
+            .flash
+            .as_ref()
+            .filter(|f| f.id == id && self.chat.flash == Some(id))
+        {
+            row.live_fill(&flash.color)
+                .on_hover_change(move |s: &mut Window, over, tx| {
+                    if let Some(flash) = &mut s.flash
+                        && flash.id == id
+                    {
+                        flash.hovered = over;
+                        flash.sample(tx.clock(), tx);
+                    }
+                    tx.live_only();
+                })
+        } else if m.highlight {
+            row.fill(primary().alpha(layout::WASHALPHA))
+        } else {
+            return hover_row(row);
+        };
+        row.child(
+            el().key(format!("mark-{id}"))
+                .pin(Some(0.), Some(0.), None, Some(0.))
+                .w(layout::MSGMARKWIDTH)
+                .fill(blue()),
+        )
+    }
+
     pub(super) fn copy_message(&self, id: u64, tx: &mut Tx) {
         let Some(m) = self.chat.lines.iter().find(|m| m.id == id) else {
             return;
         };
         let session = self.session;
         let room = m.buffer;
+        let attempt = self.chat.begin_copy(id);
         tx.copy_then(m.text.clone(), move |s: &mut Window, result, tx| {
             if s.session != session || s.chat.active != Some(room) {
                 return;
             }
-            if result.is_ok() {
+            let Some(accepted) = s.chat.finish_copy(id, attempt, result.is_ok()) else {
+                return;
+            };
+            if accepted {
                 let until = tx.clock() + f64::from(layout::COPIEDMS) / 1000.;
                 s.copied.insert(id, until);
                 tx.wake_at(until);
@@ -45,6 +167,7 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
     } else {
         (&chrome::COPY, layout::MESSAGE_IDLE)
     };
+    let fade = Curve::tween(layout::ACTIONFADEMS / 1000., Easing::EASE_OUT);
     let button = |key: &str, name: &str, hint: &str, glyph: &'static Icon| {
         let size = layout::ACTIONSIZE * rem;
         row()
@@ -56,13 +179,22 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
             .cursor(Cursor::Pointer)
             .size(size, size)
             .center()
-            .radius(6.)
-            .hover(hover())
-            .press_scale(0.92)
-            .child(rune::icon(glyph, 15.).color(dim()))
+            .radius(radius_md(rem))
+            .hover_group_pointer()
+            .hover_fill(hover_ink())
+            .hover_motion(fade, fade)
+            .press_motion(Anim::INSTANT, fade)
+            .press_fill(foreground().alpha(layout::PRESSALPHA))
+            .press_scale(layout::ACTIONPRESS)
+            .child(
+                rune::icon(glyph, 15.)
+                    .key(format!("{key}-{id}-icon"))
+                    .color(message_ink())
+                    .group_color(foreground())
+                    .group_motion(fade, fade),
+            )
     };
-    let fade = Curve::tween(layout::ACTIONFADEMS / 1000., Easing::EASE_OUT);
-    row()
+    shadow_md(row(), rem)
         .key(format!("message-actions-{id}"))
         .pin(
             None,
@@ -75,9 +207,8 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
         .padding(3.)
         .gap(1.)
         .border(1., edge())
-        .radius(8.)
+        .radius(radius_lg(rem))
         .fill(panel())
-        .shadow(4., 6., Color::BLACK.alpha(0.1))
         .child(
             button(
                 "fast-reply",
@@ -93,13 +224,25 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
         )
 }
 
-pub(super) fn context(nick: &str, snippet: &str, rem: f32, addressed: bool) -> El {
+pub(super) fn context(nick: &str, snippet: &str, rem: f32, certainty: Option<&str>) -> El {
     let size = 0.8125 * rem;
     let height = (size * layout::LINEHEIGHT).round() + 2.;
-    let caption =
-        |value: &str, weight| label(value, size, weight, dim()).font(TextStyle::new(size, weight));
+    let ink = |node: El| {
+        if certainty.is_some() {
+            node.group_color(foreground())
+        } else {
+            node
+        }
+    };
+    let caption = |value: &str, weight| {
+        ink(label(value, size, weight, message_ink()).font(TextStyle::new(size, weight)))
+            .selectable_text(true)
+            .min_w(0.)
+            .truncate()
+    };
+    let radius = radius_sm(rem);
     let mut rule = el().w(2.).h_full().shrink_by(0.);
-    if addressed {
+    if certainty == Some("addressed") {
         rule = rule.border(1., blue()).border_dash(5., 3.);
     } else {
         rule = rule.fill(blue());
@@ -107,24 +250,21 @@ pub(super) fn context(nick: &str, snippet: &str, rem: f32, addressed: bool) -> E
     row()
         .shrink()
         .h(height)
-        .fill(mix(bg(), foreground(), 0.04))
-        .radius(4.)
+        .fill(foreground().alpha(layout::REPLYWASH))
+        .corners([0., radius, radius, 0.])
         .center_y()
         .pr(0.5 * rem)
         .gap(0.35 * rem)
         .child(rule)
-        .child(rune::icon(&chrome::ARROW, 13.).color(blue()).shrink_by(0.))
-        .child(
-            caption(nick, 700.)
-                .key("reply-nick")
-                .selectable(true)
-                .shrink_by(0.),
-        )
+        .child(ink(rune::icon(&chrome::ARROW, 13.)
+            .key("reply-arrow")
+            .color(message_ink())
+            .shrink_by(0.)))
+        .child(caption(nick, 700.).key("reply-nick"))
         .child(
             caption(snippet, 400.)
                 .key("reply-snippet")
-                .selectable(true)
-                .shrink()
-                .truncate(),
+                .flex_basis(0.)
+                .grow(1.),
         )
 }

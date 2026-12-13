@@ -135,7 +135,10 @@ const blink = await section.evaluate(async (part) => {
   const dips = []
   part.querySelector(".network-fold").click()
   const begun = performance.now()
-  while (performance.now() - begun < 400) {
+  const rows = going.map((room) => room.closest(".tuck-row"))
+  let moving
+  let longest = 0
+  do {
     await new Promise((done) => requestAnimationFrame(done))
     for (const room of staying) {
       const row = room.closest(".tuck-row")
@@ -145,9 +148,15 @@ const blink = await section.evaluate(async (part) => {
         dips.push(`${named(room)} at ${Math.round(performance.now() - begun)}ms: opacity ${opacity}, ${Math.round(height)}px`)
       }
     }
-  }
-  const gone = going.every((room) => room.closest(".tuck")?.getBoundingClientRect().height === 0)
-  return { staying: staying.map(named), going: going.map(named), dips: dips.slice(0, 4), gone }
+    const transitions = rows.flatMap((row) => row.getAnimations())
+    moving = transitions.length > 0
+    for (const transition of transitions) {
+      longest = Math.max(longest, transition.effect.getComputedTiming().endTime)
+    }
+  } while (performance.now() - begun < (moving ? 2000 : 400))
+  const heights = going.map((room) => room.closest(".tuck")?.getBoundingClientRect().height)
+  const gone = !moving && longest <= 400 && heights.every((height) => height === 0)
+  return { staying: staying.map(named), going: going.map(named), dips: dips.slice(0, 4), gone, heights, moving, longest }
 })
 check(
   blink.staying.length > 0 && blink.going.length > 0 && blink.dips.length === 0 && blink.gone,

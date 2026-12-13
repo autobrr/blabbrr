@@ -183,6 +183,71 @@ describe("the controller", () => {
     expect(controller.getState().failed).toBeNull()
   })
 
+  test("a failed choice ends the preview and preserves the last usable theme across reloads", async () => {
+    const { controller, answer, values, doc } = rig()
+    controller.start()
+    controller.choose({ theme: "both", mode: "dark" })
+    await answer("both", "load")
+    const saved = new Map(values)
+    controller.preview("paper")
+    await answer("paper", "load")
+    controller.choose({ theme: "ink" })
+    await answer("ink", "error")
+    expect(facts(doc)).toMatchObject({ theme: "both", scheme: "dark" })
+    expect(controller.getState()).toMatchObject({ failed: "ink", chosen: { id: "both" }, shown: { id: "both" } })
+    expect(values).toEqual(saved)
+    const reload = rig({ stored: Object.fromEntries(values) })
+    reload.controller.start()
+    await reload.answer("both", "load")
+    expect(facts(reload.doc)).toMatchObject({ theme: "both", scheme: "dark" })
+  })
+
+  test("a sheet finishing after a system change uses the current scheme for accents", async () => {
+    const { controller, turnSystem, answer } = rig()
+    controller.start()
+    controller.preview("wave")
+    turnSystem(true)
+    await answer("wave", "load")
+    expect(controller.getState()).toMatchObject({ shown: { id: "wave" }, scheme: "dark", system: "dark" })
+  })
+
+  test("saving a theme while previewing another keeps first paint in sync", async () => {
+    const { controller, values, answer, doc } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    controller.preview("paper")
+    await answer("paper", "load")
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("paper")
+    expect(JSON.parse(values.get(paintKey) ?? "")).toMatchObject({ theme: "both" })
+    controller.choose({ mode: "dark" })
+    expect(JSON.parse(values.get(paintKey) ?? "")).toMatchObject({ theme: "both", scheme: "dark" })
+    controller.preview(null)
+    expect(facts(doc)).toMatchObject({ theme: "both", scheme: "dark" })
+  })
+
+  test.each(["load", "error"] as const)("a mode change survives a delayed theme %s", async (event) => {
+    const { controller, values, answer } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    controller.choose({ mode: "dark" })
+    await answer("both", event)
+    const theme = event === "load" ? "both" : "home"
+    expect(JSON.parse(values.get(choiceKey) ?? "")).toMatchObject({ theme, mode: "dark" })
+    expect(controller.getState()).toMatchObject({ scheme: "dark", shown: { id: theme } })
+  })
+
+  test("a failed preview cannot obscure a choice that finishes later", async () => {
+    const { controller, answer, doc } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    controller.preview("paper")
+    await answer("paper", "error")
+    await answer("both", "load")
+    expect(facts(doc)).toMatchObject({ theme: "both", sheets: ["themes/both.css"] })
+    expect(controller.getState()).toMatchObject({ chosen: { id: "both" }, shown: { id: "both" }, loading: null })
+  })
+
   test("a sheet that never answers is given up on", async () => {
     vi.useFakeTimers()
     const { doc, controller } = rig({ sheetTimeoutMs: 500 })

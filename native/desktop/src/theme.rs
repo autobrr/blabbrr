@@ -24,6 +24,8 @@ struct Palette {
     radius: f32,
     border: Color,
     side: SidebarColors,
+    shadow_md: &'static [Layer],
+    shadow_lg: &'static [Layer],
 }
 #[derive(Clone, Copy, Default)]
 pub struct SidebarColors {
@@ -40,6 +42,63 @@ pub struct SidebarColors {
 thread_local! {
     static THEME: Cell<Palette> = Cell::new(Palette::default());
 }
+struct Layer {
+    lengths: [[f32; 2]; 4],
+    color: Color,
+    inset: bool,
+}
+
+fn shadows(id: &'static str, mode: &str) -> &'static [Vec<Layer>; 2] {
+    use std::collections::HashMap;
+    type Stacks = HashMap<(&'static str, bool), [Vec<Layer>; 2]>;
+    static LAYERS: OnceLock<Stacks> = OnceLock::new();
+    let layers = LAYERS.get_or_init(|| {
+        let mut stacks = Stacks::new();
+        for theme in catalog() {
+            for (scheme, colors) in theme["colors"].as_object().unwrap() {
+                let stack = ["md", "lg"].map(|size| {
+                    items(&colors["shadows"][size])
+                        .iter()
+                        .rev()
+                        .map(|layer| Layer {
+                            lengths: serde_json::from_value(layer["lengths"].clone()).unwrap(),
+                            color: parse(string(&layer["color"]))
+                                .unwrap()
+                                .alpha(layer["alpha"].as_f64().unwrap() as f32),
+                            inset: layer["inset"].as_bool().unwrap(),
+                        })
+                        .collect()
+                });
+                stacks.insert((string(&theme["id"]), scheme == "light"), stack);
+            }
+        }
+        stacks
+    });
+    &layers[&(id, mode == "light")]
+}
+
+fn shadow(el: El, rem: f32, layers: &[Layer]) -> El {
+    layers.iter().fold(el, |el, layer| {
+        let [x, y, blur, spread] = layer.lengths.map(|[px, units]| px + units * rem);
+        el.box_shadow(rune::Shadow {
+            x,
+            y,
+            blur,
+            spread,
+            color: layer.color,
+            inset: layer.inset,
+        })
+    })
+}
+
+pub fn shadow_md(el: El, rem: f32) -> El {
+    shadow(el, rem, THEME.get().shadow_md)
+}
+
+pub fn shadow_lg(el: El, rem: f32) -> El {
+    shadow(el, rem, THEME.get().shadow_lg)
+}
+
 pub fn sidebar_colors() -> SidebarColors {
     THEME.get().side
 }
@@ -93,6 +152,28 @@ pub fn edge() -> Color {
 pub fn muted() -> Color {
     THEME.get().muted
 }
+pub fn underline(
+    bytes: std::ops::Range<usize>,
+    style: TextStyle,
+    offset: f32,
+    thickness: f32,
+    ink: Color,
+) -> rune::TextDecoration {
+    let line = match rune::text::primary_extents(style) {
+        Some((ascent, _)) => {
+            rune::TextDecoration::overline(bytes).offset((ascent + offset) * style.size)
+        }
+        None => rune::TextDecoration::underline(bytes),
+    };
+    line.color(ink).thickness(thickness)
+}
+
+pub fn radius_2xl(rem: f32) -> f32 {
+    radius_lg(rem) + layout::RADIUS2XLOUTSET
+}
+pub fn radius_xl(rem: f32) -> f32 {
+    radius_lg(rem) + layout::RADIUSXLOUTSET
+}
 pub fn radius_lg(rem: f32) -> f32 {
     THEME.get().radius * rem
 }
@@ -105,9 +186,31 @@ pub fn radius_sm(rem: f32) -> f32 {
 pub fn input_edge() -> Color {
     THEME.get().input
 }
+pub fn message_ink() -> Color {
+    mix(bg(), foreground(), layout::MSGDIM)
+}
 pub fn dim() -> Color {
     THEME.get().quiet
 }
+
+fn selection_fill() -> Color {
+    primary().alpha(layout::MSGSELECTIONALPHA)
+}
+
+pub(super) fn text_input(edit: &TextEdit, style: TextStyle) -> El {
+    rune::text_input(edit, style).selection_color(selection_fill())
+}
+
+pub(super) trait SelectableText {
+    fn selectable_text(self, enabled: bool) -> Self;
+}
+
+impl SelectableText for El {
+    fn selectable_text(self, enabled: bool) -> Self {
+        self.selectable(enabled).selection_color(selection_fill())
+    }
+}
+
 pub fn selection() -> Color {
     THEME.get().selection
 }
@@ -249,8 +352,12 @@ pub fn use_theme(
         Color::from_oklab(lab)
     };
     let side = color("sidebar");
+    let active = color("sidebar-accent");
     let ink = color("sidebar-foreground");
+    let [shadow_md, shadow_lg] = shadows(id, mode);
     THEME.set(Palette {
+        shadow_md,
+        shadow_lg,
         light: mode == "light",
         bg: color("background"),
         fg: color("foreground"),
@@ -273,8 +380,12 @@ pub fn use_theme(
         side: SidebarColors {
             bg: side,
             fg: ink,
-            active: color("sidebar-accent"),
-            active_fg: color("sidebar-accent-foreground"),
+            active,
+            active_fg: if active.luminance() < layout::CONTRASTTHRESHOLD {
+                Color::WHITE
+            } else {
+                Color::BLACK
+            },
             border: color("sidebar-border"),
             brand: mix(color("sidebar-primary"), ink, 0.5),
             quiet: mix(side, ink, 0.74),

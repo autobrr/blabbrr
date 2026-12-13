@@ -16,7 +16,7 @@ import {
   toast,
   ToggleGroup,
   ToggleGroupItem,
-  useReturnFocus,
+  dialogFocus,
 } from "../primitives"
 import { moderationPrompt, type Asked, type ModerationDraft } from "@/core/presentation"
 
@@ -38,21 +38,10 @@ export function useModeration(buffer: Buffer | null, channel: string, byAccount:
 }
 
 function ModerateDialog({ asking, buffer, channel, byAccount, onClose }: Props) {
-  const focus = useReturnFocus()
+  const focus = dialogFocus()
   return (
     <AlertDialog open={asking !== null} onOpenChange={(next) => !next && onClose()}>
-      <AlertDialogContent
-        {...focus}
-        data-panel="moderate"
-        onOpenAutoFocus={(event) => {
-          focus.onOpenAutoFocus(event)
-          const first = event.target instanceof HTMLElement ? event.target.querySelector<HTMLElement>("[data-first-field]") : null
-          if (first !== null) {
-            event.preventDefault()
-            first.focus()
-          }
-        }}
-      >
+      <AlertDialogContent {...focus} data-panel="moderate">
         {asking !== null && (
           <Ask
             key={`${asking.kind} ${asking.member.nick}`}

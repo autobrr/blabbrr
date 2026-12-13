@@ -358,6 +358,24 @@ fn at_widths<'a>(web: &'a Value, widths: &[u64]) -> &'a [Value] {
     measured_cases(web, widths, |v| v["width"].as_u64().unwrap())
 }
 
+fn compare_outline(rt: &Runtime<Window>, key: &str, rect: [f32; 4], style: &Value) {
+    let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
+    let sides: [f32; 4] = serde_json::from_value(style["sides"].clone()).unwrap();
+    assert!(
+        rt.instances().iter().any(|paint| {
+            paint
+                .rect
+                .iter()
+                .zip(rect)
+                .all(|(a, b)| (a - b).abs() <= 1.)
+                && paint.radii == radii
+                && (paint.uv == sides || [paint.params[0]; 4] == sides)
+        }),
+        "{key} should have corners {radii:?} and borders {sides:?} at {:?}",
+        rect
+    );
+}
+
 fn compare_controls(rt: &Runtime<Window>, keys: &[&str], web: &Value) {
     let elements = rt.elements();
     assert_eq!(keys.len(), items(web).len());
@@ -387,21 +405,7 @@ fn compare_controls(rt: &Runtime<Window>, keys: &[&str], web: &Value) {
             compare_ink(control.border_color.unwrap(), &style["border"], key);
         }
         if !style["border"].is_null() || style["fill"][3].as_f64().unwrap() > 0. {
-            let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
-            let sides: [f32; 4] = serde_json::from_value(style["sides"].clone()).unwrap();
-            assert!(
-                rt.instances().iter().any(|paint| {
-                    paint
-                        .rect
-                        .iter()
-                        .zip(control.rect)
-                        .all(|(a, b)| (a - b).abs() <= 1.)
-                        && paint.radii == radii
-                        && (paint.uv == sides || [paint.params[0]; 4] == sides)
-                }),
-                "{key} should have corners {radii:?} and borders {sides:?} at {:?}",
-                control.rect
-            );
+            compare_outline(rt, key, control.rect, style);
         }
         compare_ink(control.fill, &style["fill"], key);
         compare_ink(label.text_color.unwrap(), &style["ink"], key);
@@ -562,6 +566,24 @@ fn layout_samples(web: &Value) -> &[Value] {
     })
 }
 
+fn choose_size(rt: &mut Runtime<Window>, size: u64) {
+    rt.key(Key::Command(',').into());
+    rt.frame(0.016);
+    click(rt, "section-Interface");
+    let option = format!("size-{size}");
+    click(rt, &option);
+    assert_eq!(rt.state.settings["size"], size, "text size was not saved");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(&option) && e.item_selected),
+        "{option} selected"
+    );
+    click(rt, "close");
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
 fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
         env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
@@ -569,10 +591,12 @@ fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     for web in layout_samples(&browser["layouts"]) {
         let width = web["width"].as_f64().unwrap() as f32;
         let height = web["height"].as_f64().unwrap() as f32;
-        rt.state.settings["size"] = web["size"].clone();
-        rt.state.version += 1;
         rt.set_viewport((width, height), 1.);
         rt.frame(0.016);
+        let size = web["size"].as_u64().unwrap();
+        if size != layout::DEFAULT_SIZE {
+            choose_size(rt, size);
+        }
         rt.settle_all();
         rt.frame(0.016);
         let elements = rt.elements();
@@ -673,6 +697,10 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             ("caption", get("caption").text_color.unwrap()),
             ("sidebar", get("sidebar").fill),
             ("active", get(&room).fill),
+            (
+                "activeText",
+                get(&format!("{room}-name")).text_color.unwrap(),
+            ),
             ("border", get("composer-border").fill),
         ] {
             let [l, a, b]: [f32; 3] = serde_json::from_value(web[name].clone()).unwrap();
@@ -1000,6 +1028,25 @@ fn inspect_modes(rt: &mut Runtime<Window>, room: u64) {
     assert_eq!(rt.state.screen, Screen::Modes(room));
 }
 
+fn check_selection_hover(rt: &mut Runtime<Window>, key: &str) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap();
+    assert_eq!(row.fill, sidebar_colors().active);
+    assert_eq!(
+        row.effective_fill,
+        Some(row.fill),
+        "keep {key} selected on hover"
+    );
+}
+
 fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
     let lounge = rt.state.chat.active.unwrap();
     let network = rt.state.chat.network().unwrap().id;
@@ -1009,6 +1056,7 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
             wait_for(rt, |s| {
                 s.chat.sidebar.topic.as_ref().is_some_and(|t| t.motd)
             });
+            check_selection_hover(rt, &format!("network-{network}"));
         }
         let expected = &web[name];
         click(rt, "topic-line");
@@ -1151,7 +1199,19 @@ fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
             .collect();
         assert_eq!(json!(actions), expected["actions"]);
     }
-    for (i, control) in items(&web["controls"]).iter().enumerate() {
+    let controls = web["controls"].as_array().expect("settings measurements");
+    let mounted = elements
+        .iter()
+        .filter(|e| {
+            !e.exiting
+                && e.role == "group"
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("setting-"))
+        })
+        .count();
+    assert_eq!(controls.len(), mounted, "settings controls at {width}");
+    for (i, control) in controls.iter().enumerate() {
         let group = find(&format!("setting-{i}"));
         assert_eq!(group.label.as_deref(), control["title"].as_str());
         assert_eq!(
@@ -1973,7 +2033,13 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                             && e.text.as_deref() == alerts["refusal"].as_str())
                 );
             }
-            if title == "Chat" && !items(&view["examples"]).is_empty() {
+            if title == "Chat" && width == 1280. {
+                let modes = ["grouped", "each", "hidden"];
+                assert_eq!(
+                    items(&view["examples"]).len(),
+                    modes.len(),
+                    "status examples"
+                );
                 rt.update(|_, tx| tx.focus("statusMessages-grouped", true));
                 rt.frame(0.016);
                 rt.key(Key::Right.into());
@@ -1984,10 +2050,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         .any(|e| e.key.as_deref() == Some("statusMessages-each") && e.focused)
                 );
                 assert_eq!(rt.state.chat.preferences["statusMessages"], "grouped");
-                for (mode, expected) in ["grouped", "each", "hidden"]
-                    .into_iter()
-                    .zip(items(&view["examples"]))
-                {
+                for (mode, expected) in modes.into_iter().zip(items(&view["examples"])) {
                     click(rt, &format!("statusMessages-{mode}"));
                     settled(rt);
                     let lines: Vec<_> = rt
@@ -2472,6 +2535,7 @@ fn platform_family(name: &Value) -> &str {
 fn accent_choices() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
+    rt.state.settings["variations"] = json!([]);
     wait_until(&mut rt, |rt| rt.find("appearance").is_some());
     click(&mut rt, "appearance");
     assert!(!items(&web).is_empty());
@@ -2840,7 +2904,10 @@ fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
     let panel = rt
         .state
         .chat
-        .composer(&rt.state.draft.text, rt.state.reply.is_some())
+        .composer(
+            &rt.state.draft.text,
+            rt.state.reply.as_ref().map(|_| rt.state.prefix.as_str()),
+        )
         .unwrap();
     let blabbrr_core::ComposerBody::Write { placeholder, .. } = panel.body else {
         panic!("expected a writable channel")
@@ -3133,16 +3200,26 @@ fn compare_ink(native: Color, web: &Value, name: &str) {
     );
 }
 
-fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Value) {
+fn compare_irc(
+    message: &Message,
+    row: &blabbrr_core::Row,
+    sample: &Value,
+    size: f32,
+    settings: &Value,
+) {
     let mut prefs = settings.clone();
     for mode in ["light", "dark"] {
         prefs["light"] = json!(mode == "light");
         theme::use_theme(&prefs, true, None);
-        let line = conversation::inline(&row.pieces, &row.links, None, size, foreground());
+        let ink = conversation::body_ink(message, row.quote);
+        let author =
+            (message.kind == "action").then_some((message.nick.as_str(), row.mark.as_ref()));
+        let line = conversation::inline(&row.pieces, &row.links, author, size, ink);
+        assert_eq!(line.body, sample["text"]);
         let runs: Vec<_> = row
             .pieces
             .iter()
-            .zip(&line.spans)
+            .zip(&line.spans[line.spans.len() - row.pieces.len()..])
             .filter(|(piece, _)| piece.look.is_some())
             .collect();
         let styles = items(&sample[mode]);
@@ -3150,10 +3227,15 @@ fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Va
         assert!(styles.len() >= 6);
         for ((piece, span), style) in runs.into_iter().zip(styles) {
             assert_eq!(piece.text, style["text"]);
-            compare_ink(
-                span.color.unwrap_or_else(foreground),
-                &style["color"],
-                &piece.text,
+            let glyph = span.color.unwrap_or(ink);
+            compare_ink(glyph, &style["color"], &piece.text);
+            assert_eq!(span.mono, style["mono"], "Monospace {}", piece.text);
+            assert_eq!(span.italic, style["italic"], "Italic {}", piece.text);
+            assert_eq!(
+                span.weight.unwrap_or(400.),
+                style["weight"].as_f64().unwrap() as f32,
+                "Weight {}",
+                piece.text
             );
             compare_ink(
                 span.bg.unwrap_or(Color::TRANSPARENT),
@@ -3163,25 +3245,120 @@ fn compare_irc(row: &blabbrr_core::Row, sample: &Value, size: f32, settings: &Va
             assert!(
                 (span.size.unwrap_or(size) - style["size"].as_f64().unwrap() as f32).abs() < 0.01
             );
-            assert_eq!(
-                line.strikes
-                    .iter()
-                    .any(|&(from, to, _)| from == span.start as usize && to == span.end as usize),
-                style["strike"]
-            );
-            if piece.link >= 0 {
-                assert_eq!(span.underline, Some(blue()));
+            let strike = line
+                .strikes
+                .iter()
+                .find(|&&(from, to, _)| from == span.start as usize && to == span.end as usize)
+                .map(|&(_, _, color)| color.unwrap_or(glyph));
+            let underline = line
+                .links
+                .iter()
+                .map(|anchor| anchor.line(TextStyle::new(size, 400.), false))
+                .find(|line| {
+                    line.range().start <= span.start as usize
+                        && line.range().end >= span.end as usize
+                })
+                .and_then(|line| line.decoration_color())
+                .or(span.underline);
+            for (name, decoration) in [("underline", underline), ("strike", strike)] {
+                assert_eq!(
+                    decoration.is_some(),
+                    !style[name].is_null(),
+                    "{name} {}",
+                    piece.text
+                );
+                if let Some(color) = decoration {
+                    compare_ink(color, &style[name], &format!("{name} {}", piece.text));
+                }
             }
         }
     }
     theme::use_theme(settings, true, None);
 }
 
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies styled messages"]
+fn styled_lines() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1440., 900.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && !rt.state.chat.roster.members().is_empty()
+    });
+    for view in at_widths(&web, &[1440, 1140]) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        let mode = if width == 1440. { "dark" } else { "light" };
+        rt.state.settings["theme"] = json!("meridian");
+        rt.state.settings["light"] = json!(mode == "light");
+        rt.state.version += 1;
+        rt.set_viewport((width, 900.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let samples = items(&view["samples"]);
+        assert_eq!(samples.len(), 3);
+        let s = &rt.state;
+        let elements = rt.elements();
+        for (id, sample) in (82..=84).zip(samples) {
+            assert_eq!(sample["id"], id);
+            let row = s
+                .chat
+                .rows
+                .iter()
+                .find(|r| s.chat.lines[r.first].id == id)
+                .unwrap();
+            assert!(
+                row.pieces
+                    .iter()
+                    .any(|p| p.nick.is_some() && p.text == "ash")
+            );
+            let key = format!("text-{id}");
+            let text = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+                .unwrap();
+            assert_eq!(text.text.as_deref(), sample["text"].as_str());
+            let [left, top, w, h] = text.rect;
+            let offset = sample["text"].as_str().unwrap().find("ash").unwrap() + 1;
+            let x = (1..w as usize)
+                .map(|dx| left + dx as f32)
+                .find(|&x| rt.text_offset_at(&key, x, top + h / 2.) == Some(offset))
+                .unwrap();
+            let name = items(&sample[mode])
+                .iter()
+                .find(|p| p["text"] == "ash")
+                .unwrap();
+            let ink = Color::from_oklab(serde_json::from_value(name["underline"].clone()).unwrap())
+                .premul_srgb(1.);
+            let lines = rt
+                .instances()
+                .iter()
+                .filter(|p| {
+                    let [l, t, width, height] = p.rect;
+                    l < x
+                        && l + width > x
+                        && top <= t
+                        && t < top + h
+                        && height <= 2.
+                        && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+                })
+                .count();
+            assert_eq!(lines, 2, "Painted decorations for {id} in {mode}");
+            compare_irc(
+                &s.chat.lines[row.first],
+                row,
+                sample,
+                TranscriptLine::new(s, width < 1280., row.lead).size,
+                &s.settings,
+            );
+        }
+    }
+}
+
 fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
     let quote = views[0]["samples"][1]["id"].as_u64().unwrap();
     rt.update(|s, tx| s.jump(s.chat.active.unwrap(), quote, tx));
     wait_for(rt, |s| s.chat.flash == Some(quote));
-    for view in items(views) {
+    for view in at_widths(views, &[1280, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
         let compact = width < 1280.;
         rt.set_viewport((width, 800.), 1.);
@@ -3198,7 +3375,7 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
         };
         for sample in items(&view["samples"]) {
             let id = sample["id"].as_u64().unwrap();
-            let origin = find(&format!("line-{id}-{compact}")).rect;
+            let origin = find(&format!("line-{id}")).rect;
             let text = find(&format!("text-{id}"));
             assert_eq!(text.text.as_deref(), sample["text"].as_str());
             compare_ink(
@@ -3215,8 +3392,19 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
                     .collect();
                 assert_eq!(actual.len(), links.len());
                 for (link, expected) in actual.iter().zip(links) {
-                    assert_eq!(link.key.as_deref(), expected.as_str());
                     assert_eq!(link.label.as_deref(), expected.as_str());
+                    let [x, y, w, h] = link.rect;
+                    let (x, y) = (x + w / 2., y + h / 2.);
+                    rt.pointer_move(x, y);
+                    rt.frame(0.016);
+                    rt.button_down(x, y, rune::PointerButton::Middle);
+                    rt.button_up(x, y, rune::PointerButton::Middle);
+                    rt.frame(0.016);
+                    assert_eq!(
+                        json!(rt.take_url_requests()),
+                        json!([expected]),
+                        "styled link target"
+                    );
                 }
                 let s = &rt.state;
                 let row = s
@@ -3226,6 +3414,7 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
                     .find(|r| s.chat.lines[r.first].id == id)
                     .unwrap();
                 compare_irc(
+                    &s.chat.lines[row.first],
                     row,
                     sample,
                     TranscriptLine::new(s, compact, row.lead).size,
@@ -3289,7 +3478,7 @@ fn sweep_message_actions(rt: &mut Runtime<Window>) {
         assert!(visible.len() <= 1, "multiple action bars: {visible:?}");
         if let [id] = visible.as_slice() {
             assert!(
-                rt.contains(&format!("line-{id}-false"), x, y),
+                rt.contains(&format!("line-{id}"), x, y),
                 "actions on the wrong message: {id}"
             );
             visited.insert(*id);
@@ -3358,7 +3547,7 @@ fn inspect_message_actions(rt: &mut Runtime<Window>, web: &Value) {
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
                 .unwrap_or_else(|| panic!("missing {key} at {width}px"))
         };
-        let origin = find(&format!("line-{id}-{}", width < 1280.)).rect;
+        let origin = find(&format!("line-{id}")).rect;
         let mut boxes = json!({});
         for (key, bounds) in [
             ("message-actions", &view["actions"]),
@@ -3484,11 +3673,64 @@ fn inspect_muted(rt: &mut Runtime<Window>, web: &Value) {
     }
 }
 
+fn compare_private_rooms(rt: &mut Runtime<Window>, web: &Value, query: u64) {
+    let settings = rt.state.settings.clone();
+    rt.state.settings["theme"] = json!("meridian");
+    rt.state.settings["light"] = json!(false);
+    let sizes: Vec<_> = (0..layout::SIZES.len() as u64).collect();
+    for sample in measured_cases(web, &sizes, |v| v["size"].as_u64().unwrap()) {
+        rt.state.settings["size"] = sample["size"].clone();
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let room = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("room-{query}")))
+            .unwrap();
+        let name = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("room-{query}-name")))
+            .unwrap();
+        assert_eq!(name.text, room.label);
+        compare_ink(name.text_color.unwrap(), &sample["ink"], "active DM");
+        let key = format!("private-{}", rt.state.chat.network().unwrap().id);
+        let section = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+            .unwrap();
+        let heading = elements
+            .iter()
+            .find(|e| !e.exiting && e.path.starts_with(&section.path) && e.text.is_some())
+            .unwrap();
+        assert_eq!(heading.text.as_deref(), sample["label"]["text"].as_str());
+        let indent = sample["indent"].as_f64().unwrap() as f32;
+        for item in [heading, name] {
+            let actual = item.rect[0] - room.rect[0];
+            assert!(
+                (actual - indent).abs() < 1.,
+                "{:?} inset: Rune {actual}, Chromium {indent}",
+                item.text
+            );
+        }
+        assert!(
+            (section.rect[1] + section.rect[3] - room.rect[1]).abs() < 1.,
+            "Private should sit directly above its first conversation"
+        );
+        let top = sample["label"]["top"].as_f64().unwrap() as f32;
+        assert!((heading.rect[1] - section.rect[1] - top).abs() < 1.);
+        compare_controls(rt, &[&key], &sample["style"]);
+    }
+    rt.state.settings = settings;
+    rt.state.version += 1;
+    rt.frame(0.016);
+}
+
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
-    rt.state.settings["size"] = Value::Null;
-    rt.state.version += 1;
+    choose_size(rt, layout::DEFAULT_SIZE);
     compare_colors(rt, &web["colors"]);
     let rosters = &web["rosters"];
     rt.set_viewport((1280., 800.), 1.);
@@ -3843,6 +4085,8 @@ fn inspect_client(rt: &mut Runtime<Window>) {
             && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
     });
     let query = rt.state.chat.active.unwrap();
+    compare_private_rooms(rt, &web["privateRooms"], query);
+    check_selection_hover(rt, &format!("room-{query}"));
     assert_eq!(room_menu(rt, query), web["conversations"]["query"]);
     rt.key(Key::Escape.into());
     rt.frame(0.016);
@@ -4609,6 +4853,69 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies first visit, grouped, missing and hidden read positions"]
+fn unread_landings() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    for case in measured_cases(&web, &[0, 23, 30, 35, 50, 0], |v| v["at"].as_u64().unwrap()) {
+        let mut rt = focused_window((1280., 560.));
+        let at = case["at"].as_u64();
+        wait_for(&mut rt, |s| {
+            s.chat.jumps.unread.as_ref().map(|jump| jump.id) == at
+        });
+        rt.settle_all();
+        rt.frame(0.016);
+        click(&mut rt, "jump-unread");
+        wait_for(&mut rt, |s| s.seen_divider == at);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.find("jump-unread").is_none());
+        let marker = case["marker"].as_u64().unwrap();
+        let key = format!("unread-{marker}");
+        let bar = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_ref() == Some(&key) && !e.exiting)
+            .unwrap();
+        let top = rt.state.timeline_top;
+        assert!(
+            bar.rect[1] >= top && bar.rect[1] + bar.rect[3] <= top + rt.state.timeline_height,
+            "Unread marker outside viewport {case}"
+        );
+        let expected = case["offset"].as_f64().unwrap() as f32;
+        let actual = bar.rect[1] - top;
+        assert!(
+            (expected - actual).abs() < 1.1,
+            "Unread marker {actual}, browser {case}"
+        );
+        let row = case["row"].as_str().unwrap();
+        let id = row[1..].parse::<u64>().unwrap();
+        assert_eq!(rt.state.chat.flash, Some(id), "Unread jump missed {row}");
+        assert_eq!(
+            rt.state.flash.is_some(),
+            row.starts_with('m'),
+            "Unexpected animation for {row}"
+        );
+        if at == Some(30) {
+            rt.update(|_, tx| tx.scroll_key_to("msg-31", -3.));
+            rt.frame(0.016);
+            wait_for(&mut rt, |s| s.anchors.get(&3).is_some_and(|a| a.0 == 31));
+            click(&mut rt, "room-4");
+            wait_for(&mut rt, |s| s.chat.active == Some(4) && !s.chat.loading);
+            click(&mut rt, "room-3");
+            rt.settle_all();
+            rt.frame(0.016);
+            let (saved, offset) = rt
+                .state
+                .anchors
+                .get(&3)
+                .expect("Reopening lost the merged activity row");
+            assert_eq!(*saved, 29, "Reopening lost the merged activity row");
+            assert!((*offset - case["restored"].as_f64().unwrap() as f32).abs() < 1.1);
+        }
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies a fixed history and the browser measurements"]
 fn activity_with_history() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
@@ -4640,6 +4947,7 @@ fn activity_with_history() {
     };
     let pill = |rt: &Runtime<Window>, key: &str, expected: &Value| {
         let button = element(rt, key);
+        compare_shadows(rt, key, &expected["shadows"]);
         let [x, y, w, h] = button.rect;
         let [left, top, width, height] = element(rt, "timeline").rect;
         assert_eq!(button.label.as_deref(), expected["label"].as_str());
@@ -4671,6 +4979,11 @@ fn activity_with_history() {
     rt.settle_all();
     rt.frame(0.016);
     assert!(rt.find("jump-unread").is_none());
+    assert_eq!(
+        rt.state.seen_divider,
+        Some(2),
+        "Jump erased the unread marker"
+    );
     pill(&rt, "jump", &web["latest"]);
     for view in at_widths(&web["views"], &[1280, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
@@ -4793,7 +5106,7 @@ fn activity_with_history() {
 
 #[track_caller]
 fn line_offset(rt: &Runtime<Window>, id: u64) -> f32 {
-    let key = format!("line-{id}-false");
+    let key = format!("line-{id}");
     rt.elements()
         .into_iter()
         .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
@@ -4832,6 +5145,133 @@ fn return_to_start() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies highlight frames"]
+fn message_highlights() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-84").is_some());
+    rt.state.settings["theme"] = json!("darcula");
+    rt.state.settings["light"] = json!(false);
+    rt.state.version += 1;
+    rt.frame(0.016);
+    rt.settle_all();
+    for case in measured_cases(&web["results"], &[79, 80], |v| v["id"].as_u64().unwrap()) {
+        let id = case["id"].as_u64().unwrap();
+        let key = format!("line-{id}");
+        let reply = format!("reply-context-{}", id + 4);
+        let check = |rt: &Runtime<Window>, sample: &Value, label: &str| {
+            let elements = rt.elements();
+            let row = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
+                .unwrap();
+            let [x, y, w, h] = row.rect;
+            let mark = format!("mark-{id}");
+            let stripe = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(&mark));
+            assert_eq!(
+                stripe.is_some(),
+                !sample["stripe"].is_null(),
+                "Stripe {label} {id}"
+            );
+            if let Some(stripe) = stripe {
+                let width = sample["stripe"]["width"].as_f64().unwrap() as f32;
+                assert_eq!(stripe.rect, [x, y, width, h], "Stripe bounds {label} {id}");
+                compare_ink(stripe.fill, &sample["stripe"]["ink"], "Stripe ink");
+            }
+            let fill = Color::from_oklab(serde_json::from_value(sample["fill"].clone()).unwrap())
+                .premul_srgb(1.);
+            let painted = rt
+                .instances()
+                .iter()
+                .filter(|p| {
+                    p.rect
+                        .iter()
+                        .zip([x, y, w, h])
+                        .all(|(a, b)| (a - b).abs() < 1.)
+                })
+                .map(|p| p.fill)
+                .collect::<Vec<_>>();
+            let actual = match painted.as_slice() {
+                [] => [0.; 4],
+                [only] => *only,
+                _ => panic!("Overlapping row fills {id} {painted:?}"),
+            };
+            assert!(
+                actual.iter().zip(fill).all(|(a, b)| (a - b).abs() < 0.004),
+                "Row fill {label} {id} {actual:?}, expected {fill:?}"
+            );
+        };
+        rt.pointer_move(0., 0.);
+        rt.frame(0.016);
+        check(&rt, &case["idle"], "idle");
+        let (x, y) = rt.find(&key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        check(&rt, &case["hover"], "hover");
+        rt.click(&reply);
+        let start = rt.clock();
+        rt.frame(0.016);
+        check(&rt, &case["start"], "start");
+        for frame in measured_cases(&case["frames"], &[100, 450, 900, 1500], |v| {
+            v["time"].as_u64().unwrap()
+        }) {
+            let time = frame["time"].as_f64().unwrap();
+            let due = start + time / 1000.;
+            rt.frame(due - rt.clock());
+            if time >= 450. {
+                assert_eq!(
+                    rt.next_wake(),
+                    Some(Duration::ZERO),
+                    "Flash stopped requesting frames"
+                );
+            }
+            check(&rt, frame, &format!("at {time}ms"));
+        }
+        rt.pointer_move(x, y);
+        rt.frame(0.001);
+        check(&rt, &case["over"], "during hover");
+        rt.update(|_, tx| tx.focus(&reply, true));
+        rt.frame(0.016);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        check(&rt, &case["start"], "repeated");
+        rt.frame(1.5);
+        check(&rt, &case["over"], "stationary hover");
+        rt.pointer_move(0., 0.);
+        wait_for(&mut rt, |s| s.chat.flash.is_none());
+        rt.frame(0.016);
+        check(&rt, &case["idle"], "expired");
+    }
+    let hover = |rt: &mut Runtime<Window>, key: &str, sample: &Value| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap();
+        compare_ink(row.effective_fill.expect(key), sample, key);
+    };
+    hover(&mut rt, "line-78", &web["event"]);
+    replace_input(&mut rt, "composer", "pending message");
+    click(&mut rt, "send");
+    wait_for(&mut rt, |s| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, blabbrr_core::Delivery::Failed { .. }))
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let tag = &rt.state.chat.pending[0].tag;
+    let key = format!("pending-row-{tag}");
+    hover(&mut rt, &key, &web["pending"]);
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs sends a live line after each reply jump"]
 fn follow_replies() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
@@ -4864,8 +5304,15 @@ fn follow_replies() {
                 84,
                 "marked a background message read before blur"
             );
+            rt.set_live_visible(false);
             rt.window_focus(false);
             rt.window_focus(true);
+            assert_eq!(
+                rt.state.chat.channel().unwrap().read_up_to,
+                84,
+                "hidden chat marked read"
+            );
+            rt.set_live_visible(true);
             assert_eq!(rt.state.chat.channel().unwrap().read_up_to, 85);
         }
         rt.settle_all();
@@ -4890,35 +5337,46 @@ fn follow_replies() {
             "Reply {id} moved {before} to {after}, web {case}"
         );
     }
+    click(&mut rt, "jump");
+    assert_eq!(
+        rt.state.chat.flash, None,
+        "Latest retained a reply highlight"
+    );
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs holds and then rejects the earlier page"]
 fn jump_while_paging() {
-    let offsets: [f32; 2] = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let views: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
-    for (id, expected) in [22, 24].into_iter().zip(offsets) {
+    for view in measured_cases(&views, &[(22, 1280), (24, 390), (26, 1280)], |view| {
+        (
+            view["id"].as_u64().unwrap(),
+            view["width"].as_u64().unwrap(),
+        )
+    }) {
+        let id = view["id"].as_u64().unwrap();
+        let expected = view["offset"].as_f64().unwrap() as f32;
+        rt.set_viewport((view["width"].as_f64().unwrap() as f32, 800.), 1.);
+        rt.frame(0.016);
         rt.update(|_, tx| tx.scroll_key_to("history-before", 0.));
         rt.frame(0.016);
         rt.settle_all();
         if id == 22 {
             wait_for(&mut rt, |s| s.chat.loading);
-        } else {
+        } else if id == 24 {
             advance_fixture();
             wait_until(&mut rt, |rt| rt.find("retry-before").is_some());
         }
-        click(&mut rt, &format!("reply-context-{id}"));
+        let reply = format!("reply-context-{id}");
+        rt.update(|_, tx| tx.scroll_into_view(&reply));
+        rt.frame(0.016);
+        rt.settle_all();
+        click(&mut rt, &reply);
         rt.settle_all();
         rt.frame(0.016);
-        let key = format!("line-{}-false", id - 6);
-        let top = rt
-            .elements()
-            .iter()
-            .find(|e| e.key.as_ref() == Some(&key))
-            .unwrap()
-            .rect[1];
-        let actual = top - rt.state.timeline_top;
+        let actual = line_offset(&rt, id - 6);
         assert!(
             (actual - expected).abs() <= 2.,
             "Reply {id} landed at {actual} instead of {expected}"
@@ -5013,6 +5471,219 @@ fn compare_network_menu_style(rt: &mut Runtime<Window>, style: &Value) {
         ),
         "menu highlight {expected:?}"
     );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs compares reordering from network header controls"]
+fn order_headers() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("fold-2").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    let active = rt.state.chat.active;
+    assert_eq!(items(&web).len(), 6);
+    let gesture = |rt: &mut Runtime<Window>, dx: f32, dy: f32, lift: bool| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find("fold-1").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + dx, y + dy);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.following_sort.is_active() || rt.state.quiet_sort.is_active(),
+            lift,
+            "drag threshold at {dx},{dy}"
+        );
+        rt.pointer_up(x + dx, y + dy);
+        rt.frame(0.016);
+    };
+    gesture(&mut rt, layout::DRAGSLACKPX, 0., false);
+    assert!(rt.state.folded.contains(&1), "click at threshold");
+    click(&mut rt, "fold-1");
+    gesture(&mut rt, 3., 3., true);
+    assert!(!rt.state.folded.contains(&1), "diagonal drag release");
+    rt.update(|_, tx| tx.focus("manage-1-trigger", true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(
+        matches!(
+            rt.state.overlay,
+            Some(menus::Overlay::Network { id: 1, .. })
+        ),
+        "options menu"
+    );
+    assert_eq!(
+        rt.state.chat.networks[0].id, 1,
+        "options open without reordering"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.update(|_, tx| tx.focus("fold-1", true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.chat.networks[0].id, 1,
+        "Alt+Shift should not reorder"
+    );
+    for (i, (control, key)) in [
+        ("fold", Some(Key::Down)),
+        ("network", Some(Key::Up)),
+        ("network", None),
+        ("fold", None),
+        ("fold", Some(Key::Down)),
+        ("fold", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 4 {
+            check_drag_scroll(&mut rt);
+            advance_fixture();
+            wait_until(&mut rt, |rt| rt.find("muted-networks").is_some());
+            assert!(rt.find("fold-2").is_none());
+            gesture(&mut rt, 0., 150., true);
+            assert_eq!(rt.state.chat.networks[0].id, 1, "drag onto hidden network");
+        }
+        if i == 5 {
+            click(&mut rt, "muted-networks");
+        }
+        let sort = |s: &Window| {
+            if i >= 4 {
+                s.quiet_sort.clone()
+            } else {
+                s.following_sort.clone()
+            }
+        };
+        rt.settle_all();
+        rt.frame(0.016);
+        let from = format!("{control}-1");
+        if let Some(key) = key {
+            rt.update(|_, tx| tx.focus(from.clone(), true));
+            rt.frame(0.016);
+            rt.key(KeyEvent {
+                key,
+                mods: rune::Mods {
+                    alt: true,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.016);
+            assert_focused(&rt, &from);
+            assert!(
+                sort(&rt.state)
+                    .announcement()
+                    .is_some_and(|line| line.contains("North")),
+                "announce the move"
+            );
+        } else {
+            let (x, y) = rt.find(&from).unwrap();
+            let (_, dy) = rt.find(&format!("{control}-2")).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + layout::DRAGSLACKPX + 2., y);
+            rt.frame(0.016);
+            assert_eq!(
+                sort(&rt.state).dragging_id(),
+                Some("1"),
+                "sideways start from {control}"
+            );
+            for step in 1..=12 {
+                rt.pointer_move(x, y + (dy - y) * step as f32 / 12.);
+                rt.frame(0.016);
+                if step == 3 || step == 9 {
+                    let shifted = step == 9;
+                    assert_eq!(
+                        sort(&rt.state).target().unwrap().index,
+                        usize::from(shifted == (dy > y)),
+                        "target crossing from {control}"
+                    );
+                }
+            }
+            assert_eq!(
+                sort(&rt.state).dragging_id(),
+                Some("1"),
+                "lift from {control}"
+            );
+            rt.pointer_up(x, dy);
+            rt.frame(0.016);
+        }
+        let order: Vec<_> = rt
+            .state
+            .chat
+            .networks
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        assert_eq!(
+            json!(order),
+            web[i],
+            "network order at step {i} from {control}"
+        );
+        assert_eq!(rt.state.chat.active, active);
+        assert!(!rt.state.folded.contains(&1));
+        wait_for(&mut rt, |s| s.chat.networks[0].revision == i as u64 + 2);
+    }
+}
+
+fn check_drag_scroll(rt: &mut Runtime<Window>) {
+    let active = rt.state.chat.active;
+    rt.settle_all();
+    rt.update(|_, tx| tx.focus("fold-1", true));
+    rt.frame(0.016);
+    rt.key(Key::Text(" ".into()).into());
+    rt.frame(0.016);
+    assert!(rt.state.folded.contains(&1));
+    click(rt, "fold-1");
+    assert!(!rt.state.folded.contains(&1));
+    rt.set_viewport((1280., 280.), 1.);
+    rt.settle_all();
+    rt.frame(0.016);
+    let (x, y) = rt.find("network-1").unwrap();
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("rooms"))
+        .unwrap()
+        .rect;
+    let edge = rect[1] + rect[3] - 2.;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, edge);
+    for _ in 0..25 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.scroll_at_bottom("rooms") == Some(true),
+        "stationary edge scroll {rect:?} y {y} edge {edge}"
+    );
+    assert!(
+        (rt.find("network-1").unwrap().1 - edge).abs() < 2.,
+        "lift tracks pointer"
+    );
+    rt.key(Key::Escape.into());
+    rt.pointer_up(x, edge);
+    rt.frame(0.016);
+    assert_eq!(rt.state.chat.networks[0].id, 1, "cancel after scrolling");
+    assert_eq!(rt.state.chat.active, active);
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
 }
 
 #[test]
@@ -5302,6 +5973,9 @@ fn history_retries() {
         !rt.state.needs_alert(&alert),
         "alert while reading live chat"
     );
+    rt.set_live_visible(false);
+    assert!(rt.state.needs_alert(&alert), "alert missing while hidden");
+    rt.set_live_visible(true);
     rt.window_focus(false);
     assert!(rt.state.needs_alert(&alert), "alert missing in background");
     rt.window_focus(true);
@@ -5416,6 +6090,14 @@ fn empty_stage() {
 fn connection_warning() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
+    assert_eq!(rt.state.chat.auth, Auth::Checking);
+    assert!(rt.set_network_status(rune::NetworkStatus::OFFLINE));
+    assert!(
+        rt.state.chat.problem.is_empty(),
+        "path change before start: {}",
+        rt.state.chat.problem
+    );
+    assert!(rt.set_network_status(rune::NetworkStatus::UNKNOWN));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
     assert!(rt.find("connection-status").is_none());
@@ -5430,6 +6112,69 @@ fn connection_warning() {
         rt.state.chat.link == Link::Live && rt.find("connection-status").is_none()
     });
     assert_eq!(rt.state.draft.text, "still writing");
+    rt.set_live_visible(false);
+    rt.set_live_visible(true);
+    assert_eq!(
+        rt.state.chat.link,
+        Link::Live,
+        "fresh stream stays connected on show"
+    );
+    assert!(rt.set_network_status(rune::NetworkStatus::OFFLINE));
+    assert_eq!(
+        rt.state.chat.link,
+        Link::Reconnecting,
+        "path change must wake the stream"
+    );
+    assert!(rt.set_network_status(rune::NetworkStatus::UNKNOWN));
+    wait_for(&mut rt, |s| s.chat.link == Link::Live);
+    assert_eq!(rt.state.draft.text, "still writing");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs resets history before acknowledging a retry"]
+fn confirmed_send() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    replace_input(&mut rt, "composer", "send once");
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, blabbrr_core::Delivery::Waiting { .. }))
+    });
+    assert!(rt.state.draft.text.is_empty());
+    let tag = rt.state.chat.pending[0].tag.clone();
+    let elements = rt.elements();
+    let key = format!("pending-note-{tag}");
+    let note = elements
+        .iter()
+        .find(|e| e.key.as_ref() == Some(&key))
+        .unwrap();
+    assert_eq!(note.role, "status");
+    assert_eq!(note.text.as_deref(), web["note"].as_str());
+    assert!(rt.find(&format!("pending-action-0-{tag}")).is_none());
+    advance_fixture();
+    wait_for(&mut rt, |s| {
+        s.chat.lines.last().is_some_and(|line| line.id == 85)
+    });
+    assert!(
+        rt.state.chat.pending.is_empty(),
+        "history still shows the pending send"
+    );
+    assert_eq!(
+        rt.state
+            .chat
+            .lines
+            .iter()
+            .filter(|line| line.text == "send once")
+            .count(),
+        1
+    );
+    assert!(rt.find(&format!("pending-row-{tag}")).is_none());
+    assert!(rt.find("msg-85").is_some());
+    advance_fixture();
 }
 
 fn compare_notice(rt: &Runtime<Window>, kind: &str, web: &Value) {
@@ -5596,6 +6341,48 @@ fn preview_exceptions() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs exercises all preference choices"]
+fn change_preferences() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    let mut expected = Vec::new();
+    for control in &rt.state.chat.controls {
+        let mut choices: Vec<_> = control.choices.iter().collect();
+        choices.sort_by_key(|item| item.id == control.selected);
+        for item in choices {
+            expected.push(json!({
+                "key": control.key, "section": control.section, "id": item.id,
+                "label": item.label, "change": item.change,
+            }));
+        }
+    }
+    assert!(!expected.is_empty());
+    assert_eq!(web, json!(expected), "preference inventory");
+    click(&mut rt, "settings");
+    for edit in expected {
+        let section: layout::Section = serde_json::from_value(edit["section"].clone()).unwrap();
+        click(&mut rt, &format!("section-{section:?}"));
+        let key = string(&edit["key"]);
+        let button = format!("{key}-{}", string(&edit["id"]));
+        let revision = rt.state.chat.preferences["revision"].as_u64().unwrap();
+        edit_click(&mut rt, &button);
+        wait_for(&mut rt, |s| s.chat.preferences["revision"] == revision + 1);
+        assert_eq!(
+            rt.state.chat.preferences[key], edit["change"][key],
+            "{key} saved"
+        );
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting
+                && e.key.as_deref() == Some(&button)
+                && e.item_selected
+                && e.label.as_deref() == edit["label"].as_str()),
+            "{button} selected"
+        );
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs rejects a preference and accepts the next edit"]
 fn failed_preference() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
@@ -5656,8 +6443,8 @@ fn moving_panels() {
     rt.settle_all();
     rt.frame(0.016);
     let rows = [
-        "line-83-true",
-        "line-84-true",
+        "line-83",
+        "line-84",
         "room-4",
         "member-ash",
         "member-birch",
@@ -5722,14 +6509,21 @@ fn moving_panels() {
                 );
                 assert_eq!(rt.scroll_at_bottom("timeline"), Some(bottom));
             }
-            assert!(
-                rt.find(&format!("line-{}-{compact}", if bottom { 84 } else { 36 }))
-                    .is_some()
+            let id = if bottom { 84 } else { 36 };
+            assert!(rt.find(&format!("line-{id}")).is_some());
+            assert_eq!(
+                rt.find(&format!("line-{id}/compact-line")).is_some(),
+                compact
             );
         }
     }
-    for state in web["states"].as_array().unwrap() {
-        let width = state["width"].as_f64().unwrap() as f32;
+    let cases: Value =
+        serde_json::from_str(include_str!("../../../web/e2e/panel-cases.json")).unwrap();
+    for state in measured_cases(&web["states"], items(&cases["resizes"]), |v| {
+        v["step"].clone()
+    }) {
+        let step = &state["step"];
+        let width = step["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, viewport.1), 1.);
         rt.frame(0.016);
         rt.settle_all();
@@ -5737,12 +6531,12 @@ fn moving_panels() {
         assert_eq!(rt.state.screen, Screen::None, "stale panel at {width}");
         assert_eq!(
             rt.find("sidebar").is_some(),
-            state["channels"],
+            step["channels"],
             "channel dock at {width}"
         );
         assert_eq!(
             rt.find("people-panel").is_some(),
-            state["people"],
+            step["people"],
             "people dock at {width}"
         );
         rt.key(Key::Command('k').into());
@@ -5762,20 +6556,32 @@ fn moving_panels() {
         rt.key(Key::Command('k').into());
         rt.frame(0.016);
         assert_eq!(rt.state.screen, Screen::None);
-        if let Some(key) = state["click"].as_str() {
+        if let Some(key) = step["click"].as_str() {
             click(&mut rt, key);
-            if key == "members" && state["people"] == false {
+            if key == "members" && step["people"] == false {
                 assert!(matches!(rt.state.screen, Screen::Members { .. }));
             }
-            if key == "channels" && state["channels"] == false && state["commands"] == json!([]) {
+            if key == "channels" && step["channels"] == false && state["commands"] == json!([]) {
                 assert_eq!(rt.state.screen, Screen::Channels);
             }
-            if !state["boxes"].is_null() {
+            if width < layout::WIDE * 16. {
+                let side = match key {
+                    "channels" => "channels-panel",
+                    "members" => "people-panel",
+                    _ => panic!("Unknown panel control {key}"),
+                };
+                for panel in ["conversation", side] {
+                    assert!(
+                        state["boxes"][panel].is_array(),
+                        "Missing {panel} at {width}"
+                    );
+                }
                 rt.settle_all();
                 rt.frame(0.016);
                 compare_boxes(&rt, &rt.elements(), &state["boxes"], width);
             }
-            if let Some(tap) = state["tap"].as_f64() {
+            if step["dismiss"] == true {
+                let tap = state["tap"].as_f64().unwrap();
                 let y = viewport.1 / 2.;
                 rt.pointer_down(tap as f32, y);
                 rt.pointer_up(tap as f32, y);
@@ -5789,7 +6595,7 @@ fn moving_panels() {
     let mut time = 10.;
     rt.set_viewport((390., viewport.1), 1.);
     rt.frame(0.016);
-    for gesture in web["gestures"].as_array().unwrap() {
+    for gesture in measured_cases(&web["gestures"], items(&cases["gestures"]), Value::clone) {
         rt.frame(0.3);
         time += 0.3;
         for dx in gesture["deltas"].as_array().unwrap() {
@@ -5921,8 +6727,9 @@ fn picker_event(chord: &str) -> KeyEvent {
 }
 
 fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
-    assert!(!items(steps).is_empty());
-    for step in items(steps) {
+    let expected: Vec<Value> =
+        serde_json::from_str(include_str!("../../../web/e2e/picker-keys.json")).unwrap();
+    for step in measured_cases(steps, &expected, |v| v["key"].clone()) {
         let chord = string(&step["key"]);
         rt.key(picker_event(chord));
         rt.frame(0.016);
@@ -5937,7 +6744,9 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
         let options = elements
             .iter()
             .filter(|e| !e.exiting && e.role == "option" && e.path.starts_with(&list.path));
-        let (index, selected) = options.enumerate().find(|(_, e)| e.item_selected).unwrap();
+        let mut active = options.enumerate().filter(|(_, e)| e.item_selected);
+        let (index, selected) = active.next().expect("selected option");
+        assert!(active.next().is_none(), "multiple selections after {chord}");
         assert_eq!(
             json!(index),
             step["index"],
@@ -6163,7 +6972,7 @@ fn draft_commands() {
     assert_eq!(
         rt.state
             .chat
-            .composer(&rt.state.draft.text, false)
+            .composer(&rt.state.draft.text, None)
             .unwrap()
             .error
             .as_deref(),
@@ -6215,7 +7024,7 @@ fn role_marks() {
             if width == 1140. {
                 for (line, field) in [(id, "messageTop"), (action_id, "actionTop")] {
                     let top = find(&format!("body-{line}")).unwrap().rect[1]
-                        - find(&format!("line-{line}-true")).unwrap().rect[1];
+                        - find(&format!("line-{line}")).unwrap().rect[1];
                     let expected = row[field].as_f64().unwrap() as f32;
                     assert!(
                         (top - expected).abs() < 0.1,
@@ -6287,7 +7096,7 @@ fn mention_focus() {
     let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| rt.find("member-fir").is_some());
     let cases = [1440, 1040, 720].map(|width| [(width, false), (width, true)]);
-    for case in measured_cases(&web, cases.as_flattened(), |v| {
+    for case in measured_cases(&web["results"], cases.as_flattened(), |v| {
         (v["width"].as_u64().unwrap(), v["menu"].as_bool().unwrap())
     }) {
         let width = case["width"].as_f64().unwrap() as f32;
@@ -6316,6 +7125,28 @@ fn mention_focus() {
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, case["draft"]);
     }
+    for case in at_widths(&web["resized"], &[1040, 720]) {
+        let width = case["width"].as_u64().unwrap();
+        replace_input(&mut rt, "composer", "a🦀bc");
+        rt.key(Key::Left.into());
+        if width == 1040 {
+            rt.key(KeyEvent {
+                key: Key::Left,
+                mods: rune::Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            });
+        }
+        rt.set_viewport((width as f32, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(&rt, "composer");
+        rt.key(Key::Text("X".into()).into());
+        rt.frame(0.016);
+        assert_eq!(rt.state.draft.text, case["draft"]);
+    }
 }
 
 #[test]
@@ -6334,9 +7165,11 @@ fn search_edits() {
         rt.settle_all();
         rt.frame(0.016);
     };
-    for (index, edit) in items(&web["edits"]).iter().enumerate() {
+    let tips: Vec<_> = layout::TIPS.iter().map(|tip| json!(tip.0)).collect();
+    let edits = measured_cases(&web["edits"], &tips, |edit| edit["example"].clone());
+    for (index, edit) in edits.iter().enumerate() {
         click(&mut rt, "find");
-        let prefix = string(&edit["prefix"]);
+        let prefix = edit["prefix"].as_str().unwrap();
         if !prefix.is_empty() {
             replace_input(&mut rt, "filter", prefix);
         }
@@ -6561,11 +7394,329 @@ fn reply_keys() {
     rt.frame(0.016);
     assert!(rt.state.reply.is_none());
     replace_input(&mut rt, "composer", "gue");
-    for expected in items(&web["completions"]) {
+    let completions = web["completions"]
+        .as_array()
+        .expect("Missing nickname completions");
+    assert_eq!(completions.len(), 2, "Must cycle to the next nickname");
+    for expected in completions {
         rt.key(Key::Tab.into());
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, *expected);
     }
+}
+
+fn compare_shadows(rt: &Runtime<Window>, key: &str, web: &Value) {
+    let pose = rt
+        .presented_pose(key)
+        .unwrap_or_else(|| panic!("Missing {key}"));
+    let layers = web.as_array().expect("measured shadows");
+    assert_eq!(pose.shadows().len(), layers.len(), "{key} shadow count");
+    for (actual, expected) in pose.shadows().iter().rev().zip(layers) {
+        let lengths: [f32; 4] = serde_json::from_value(expected["lengths"].clone()).unwrap();
+        assert_eq!(
+            actual.inset,
+            expected["inset"].as_bool().unwrap(),
+            "{key} inset"
+        );
+        let values = [actual.x, actual.y, actual.blur, actual.spread];
+        assert!(
+            values
+                .iter()
+                .zip(lengths)
+                .all(|(a, b)| (a - b).abs() < 0.01),
+            "{key} shadow {values:?} expected {lengths:?}"
+        );
+        compare_ink(actual.color, &expected["ink"], key);
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs measures chat shadows across themes"]
+fn chat_shadows() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.state.chat.roster.members().len() == 3
+    });
+    replace_input(&mut rt, "composer", "@");
+    wait_until(&mut rt, |rt| rt.find("complete-2").is_some());
+    for sample in theme_samples(&web, false) {
+        rt.state.settings["size"] = sample["size"].clone();
+        rt.state.settings["theme"] = sample["id"].clone();
+        rt.state.settings["light"] = json!(sample["mode"] == "light");
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find("line-75").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.frame(layout::ACTIONFADEMS as f64 / 1000.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("message-actions-75") && e.opacity > 0.99)
+        );
+        compare_shadows(&rt, "message-actions-75", &sample["actions"]);
+        compare_shadows(&rt, "suggestions", &sample["popup"]);
+        compare_shadows(&rt, "jump-unread", &sample["pill"]);
+        let pill = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("jump-unread"))
+            .unwrap();
+        let radius = sample["radius"].as_f64().unwrap() as f32;
+        assert!(
+            (pill.radius - radius).abs() < 0.01,
+            "pill radius Rune {} Chromium {radius}",
+            pill.radius
+        );
+        if sample["id"] == "napster" {
+            let (width, height, pixels) = rt
+                .capture_subtree_pixels("suggestions")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let expected: [u8; 24] = serde_json::from_value(sample["edges"].clone()).unwrap();
+            let start = 4 * (height as usize / 2) * width as usize;
+            let end = start + 4 * width as usize;
+            let edges = [&pixels[start..start + 12], &pixels[end - 12..end]].concat();
+            assert!(
+                edges.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3),
+                "inset edges Rune {edges:?}, Chromium {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs measures chat controls"]
+fn chat_controls() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    for view in measured_cases(&web, &["meridian".to_owned(), "darcula".to_owned()], |v| {
+        v["theme"].as_str().unwrap().to_owned()
+    }) {
+        let mut rt = focused_window((1280., 800.));
+        wait_until(&mut rt, |rt| {
+            rt.find("msg-84").is_some() && rt.state.chat.roster.members().len() == 3
+        });
+        rt.state.settings["theme"] = view["theme"].clone();
+        rt.state.settings["light"] = json!(false);
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        let control = |rt: &Runtime<Window>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Missing {key}"))
+        };
+        let surface = |rt: &Runtime<Window>, key: &str, style: &Value| {
+            let node = control(rt, key);
+            let radii: [f32; 4] = serde_json::from_value(style["corners"].clone()).unwrap();
+            assert_eq!([node.radius; 4], radii, "{key} corners");
+            assert_eq!(
+                node.border_color.is_some(),
+                !style["border"].is_null(),
+                "{key} border"
+            );
+            if let Some(border) = node.border_color {
+                compare_ink(border, &style["border"], key);
+                compare_outline(rt, key, node.rect, style);
+            }
+            compare_ink(
+                node.effective_fill.unwrap_or(Color::TRANSPARENT),
+                &style["fill"],
+                key,
+            );
+        };
+        let (x, y) = rt.find("line-84").unwrap();
+        assert_eq!(items(&view["buttons"]).len(), 2);
+        for (key, button) in ["fast-reply-84", "copy-84"]
+            .into_iter()
+            .zip(items(&view["buttons"]))
+        {
+            rt.pointer_move(x, y);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            surface(&rt, "message-actions-84", &view["surface"]);
+            let (left, top) = rt.find(key).unwrap();
+            const EASE_OUT_HALF: f32 = 0.6846;
+            let half = layout::ACTIONFADEMS as f64 / 2000.;
+            let scale = button["scale"].as_f64().unwrap() as f32;
+            for state in ["normal", "hover", "press"] {
+                if state == "hover" {
+                    rt.pointer_move(left, top);
+                    rt.frame(half);
+                    let amount = control(&rt, key).hover;
+                    assert!(
+                        (amount - EASE_OUT_HALF).abs() < 0.01,
+                        "{key} hover halfway {amount}"
+                    );
+                    let ink = |state: &str| {
+                        Color::from_oklab(
+                            serde_json::from_value(button[state]["ink"].clone()).unwrap(),
+                        )
+                    };
+                    let halfway = ink("normal").mix(ink("hover"), EASE_OUT_HALF);
+                    compare_ink(
+                        control(&rt, &format!("{key}-icon")).text_color.unwrap(),
+                        &json!(halfway.to_oklab()),
+                        &format!("{key} icon halfway"),
+                    );
+                    rt.frame(half);
+                }
+                if state == "press" {
+                    rt.pointer_down(left, top);
+                    rt.frame(0.001);
+                    let node = control(&rt, key);
+                    assert_eq!(node.press, 1., "{key} instant press");
+                    assert!(
+                        (node.scale - scale).abs() < 0.001,
+                        "{key} scale {}",
+                        node.scale
+                    );
+                }
+                surface(&rt, key, &button[state]);
+                let icon = control(&rt, &format!("{key}-icon"));
+                compare_ink(
+                    icon.text_color.unwrap(),
+                    &button[state]["ink"],
+                    &format!("{key} {state} icon"),
+                );
+            }
+            rt.pointer_move(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(half);
+            let node = control(&rt, key);
+            assert!(
+                (node.press - (1. - EASE_OUT_HALF)).abs() < 0.01,
+                "{key} release halfway {}",
+                node.press
+            );
+            let expected = scale + (1. - scale) * EASE_OUT_HALF;
+            assert!(
+                (node.scale - expected).abs() < 0.001,
+                "{key} release scale {}",
+                node.scale
+            );
+            rt.frame(half);
+            surface(&rt, key, &button["normal"]);
+        }
+        replace_input(&mut rt, "composer", "@");
+        wait_until(&mut rt, |rt| rt.find("complete-2").is_some());
+        rt.settle_all();
+        rt.frame(0.016);
+        surface(&rt, "suggestions", &view["popup"]);
+        surface(&rt, "complete-0", &view["selected"]);
+        surface(&rt, "complete-1", &view["other"]);
+        compare_ink(
+            control(&rt, "mention-nick-0").text_color.unwrap(),
+            &view["nick"]["ink"],
+            "Mention nickname",
+        );
+        replace_input(&mut rt, "composer", "🦀 @irc");
+        rt.settle_all();
+        rt.frame(0.016);
+        let key = "mention-nick-0";
+        let name = control(&rt, key);
+        assert_eq!(name.text.as_deref(), Some("birch"));
+        let [left, top, width, height] = name.rect;
+        let ink = name.text_color.unwrap().premul_srgb(1.);
+        let line = rt
+            .instances()
+            .iter()
+            .find(|p| {
+                let [x, y, w, h] = p.rect;
+                x >= left
+                    && x < left + width
+                    && y >= top
+                    && y < top + height
+                    && w > 4.
+                    && h <= 4.
+                    && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+            })
+            .expect("painted mention match");
+        let [x, y, w, h] = line.rect;
+        let mark = &view["underline"];
+        compare_ink(name.text_color.unwrap(), &mark["ink"], "Mention match");
+        assert_eq!(
+            h as f64,
+            mark["thickness"].as_f64().unwrap(),
+            "mention underline thickness {:?}, label {:?}, browser {mark}",
+            line.rect,
+            name.rect
+        );
+        let offset = y - top - height / 2.;
+        assert!(
+            (offset - mark["offset"].as_f64().unwrap() as f32).abs() <= 1.,
+            "mention offset {offset}, browser {mark}"
+        );
+        assert_eq!(rt.text_offset_at(key, x, top + height / 2.), Some(1));
+        assert_eq!(rt.text_offset_at(key, x + w, top + height / 2.), Some(4));
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs delays and reorders clipboard results"]
+fn copy_feedback() {
+    let web: Vec<String> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("copy-84").is_some());
+    let mut labels = vec![];
+    let start = |rt: &mut Runtime<Window>| {
+        click(rt, "copy-84");
+        let write = rt.take_copy_request().expect("copy requested");
+        assert_eq!(write.content().text(), "Line 84");
+        write.id().unwrap()
+    };
+    let finish = |rt: &mut Runtime<Window>, id, accepted: bool| {
+        let result = if accepted {
+            Ok(())
+        } else {
+            Err(rune::CopyError::Failed("denied".into()))
+        };
+        assert!(rt.complete_copy(id, result));
+        rt.frame(0.016);
+    };
+    let wait = |rt: &mut Runtime<Window>| {
+        for _ in 0..8 {
+            rt.frame(0.1);
+        }
+    };
+    let mut check = |rt: &Runtime<Window>| {
+        labels.push(
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("copy-84"))
+                .unwrap()
+                .help
+                .unwrap(),
+        );
+    };
+    let first = start(&mut rt);
+    check(&rt);
+    finish(&mut rt, first, true);
+    check(&rt);
+    wait(&mut rt);
+    let second = start(&mut rt);
+    finish(&mut rt, second, true);
+    wait(&mut rt);
+    check(&rt);
+    wait(&mut rt);
+    check(&rt);
+    for accepted in [false, true] {
+        let older = start(&mut rt);
+        let newer = start(&mut rt);
+        finish(&mut rt, newer, accepted);
+        finish(&mut rt, older, !accepted);
+        check(&rt);
+    }
+    let failed = start(&mut rt);
+    finish(&mut rt, failed, false);
+    check(&rt);
+    assert_eq!(labels, web, "clipboard confirmation order");
 }
 
 #[test]
@@ -6576,14 +7727,56 @@ fn copy_selection() {
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     for case in at_widths(&web, &[1440, 1140]) {
         let width = case["width"].as_f64().unwrap() as f32;
+        rt.state.settings["theme"] = json!("meridian");
+        rt.state.settings["light"] = json!(case["scheme"] == "light");
+        rt.state.version += 1;
         rt.set_viewport((width, 900.), 1.);
         rt.frame(0.016);
         rt.settle_all();
         rt.frame(0.016);
-        for (name, start, last, end, backwards) in [
-            ("selection", 0, "text-84", 7, false),
-            ("partial", 2, "text-84", 4, true),
-            ("single", 2, "text-79", 4, false),
+        let ink =
+            Color::from_oklab(serde_json::from_value(case["ink"].clone()).unwrap()).premul_srgb(1.);
+        let selected = |rt: &Runtime<Window>, x: f32, y: f32| {
+            rt.instances().iter().any(|p| {
+                let [left, top, w, h] = p.rect;
+                left <= x
+                    && left + w > x
+                    && top <= y
+                    && top + h > y
+                    && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+            })
+        };
+        replace_input(&mut rt, "composer", "Draft selection");
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        let (start, end) = rt.state.draft.range();
+        assert_eq!(
+            &rt.state.draft.text[start..end],
+            case["draft"],
+            "Selected draft"
+        );
+        let [left, top, _, height] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("composer"))
+            .unwrap()
+            .rect;
+        assert!(
+            selected(&rt, left + 32., top + height / 2.),
+            "Composer selection paint {width}"
+        );
+        replace_input(&mut rt, "composer", "");
+        for (name, first, start, last, end, backwards) in [
+            ("selection", "text-79", 0, "text-84", 7, false),
+            ("partial", "text-79", 2, "text-84", 4, true),
+            ("single", "text-79", 2, "text-79", 4, false),
+            ("author", "author-80", 1, "author-80", 3, false),
         ] {
             let elements = rt.elements();
             let point = |key: &str, offset| {
@@ -6599,14 +7792,32 @@ fn copy_selection() {
                     .unwrap();
                 (x, y)
             };
-            let from = point("text-79", start);
+            let from = point(first, start);
             let to = point(last, end);
+            let inside = point(first, start + 1);
+            let original = point(first, 0);
+            let author = point("author-80", 1);
             let (down, up) = if backwards { (to, from) } else { (from, to) };
             rt.pointer_down(down.0, down.1);
             rt.pointer_move(up.0, up.1);
             rt.pointer_up(up.0, up.1);
             rt.frame(0.016);
             assert_eq!(rt.selection().unwrap().backward(), backwards);
+            assert!(
+                selected(&rt, inside.0, inside.1),
+                "Selection paint {name} {width}"
+            );
+            if start != 0 {
+                let (x, y) = original;
+                assert!(
+                    !selected(&rt, x + 2., y),
+                    "Selection crossed its start at {width}"
+                );
+            }
+            if last == "text-84" {
+                let (x, y) = author;
+                assert!(selected(&rt, x, y), "Author selection paint {width}");
+            }
             rt.key(KeyEvent {
                 key: Key::Command('c'),
                 mods: rune::Mods {
@@ -6618,5 +7829,1112 @@ fn copy_selection() {
             let write = rt.take_copy_request().unwrap();
             assert_eq!(write.content().text(), case[name], "{name} at {width}");
         }
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs changes device permission while subscribed"]
+fn device_permission() {
+    use blabbrr_core::{DeviceState, Notification};
+    use rune_notify::Permission;
+    use std::sync::mpsc::{Sender, channel};
+
+    struct FakeDevice {
+        requests: Sender<(bool, alerts::Answer)>,
+        posted: Sender<u64>,
+    }
+    impl alerts::Device for FakeDevice {
+        fn permission(&self, ask: bool, answer: alerts::Answer) {
+            self.requests.send((ask, answer)).unwrap();
+        }
+        fn post(&self, _: u64, _: bool, alert: Notification) {
+            self.posted.send(alert.message).unwrap();
+        }
+    }
+    let (requests, incoming) = channel();
+    let (posted, delivered) = channel();
+    let next = |ask| {
+        let (asked, response) = incoming.try_recv().expect("missing permission query");
+        assert_eq!(asked, ask);
+        response
+    };
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.synced);
+    rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
+    click(&mut rt, "settings");
+    let initial = next(false);
+    rt.frame(5.1);
+    next(false)(Permission::NotDetermined);
+    rt.frame(0.016);
+    initial(Permission::Denied);
+    click(&mut rt, "section-Notifications");
+    let compare = |rt: &mut Runtime<Window>, name: &str| {
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let els = rt.elements();
+        let actions: Vec<_> = els
+            .iter()
+            .filter(|el| !el.exiting && el.key.as_deref() == Some("notifications"))
+            .map(|el| (el.label.as_deref().unwrap(), el.disabled))
+            .collect();
+        assert_eq!(
+            json!(actions),
+            web[name]["actions"],
+            "device control while {name}"
+        );
+        let hint = els
+            .iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some("device-hint"))
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap();
+        if name == "blocked" {
+            assert!(hint.contains("blocked"));
+        } else {
+            assert_eq!(hint, web[name]["hint"].as_str().unwrap());
+        }
+    };
+    compare(&mut rt, "off");
+    click(&mut rt, "notifications");
+    let grant = next(true);
+    compare(&mut rt, "pending");
+    rt.frame(5.1);
+    next(false)(Permission::Unavailable);
+    compare(&mut rt, "pending");
+    rt.window_focus(false);
+    rt.window_focus(true);
+    let before_grant = next(false);
+    grant(Permission::Allowed);
+    compare(&mut rt, "on");
+    before_grant(Permission::NotDetermined);
+    compare(&mut rt, "on");
+    click(&mut rt, "notifications");
+    click(&mut rt, "notifications");
+    let grant = next(true);
+    rt.window_focus(false);
+    rt.window_focus(true);
+    let revoked = next(false);
+    grant(Permission::Allowed);
+    compare(&mut rt, "on");
+    revoked(Permission::Denied);
+    compare(&mut rt, "blocked");
+    assert_eq!(rt.state.settings["notifications"], true);
+    let notify = |rt: &mut Runtime<Window>, message| {
+        rt.update(|s, tx| {
+            s.notify(
+                Notification {
+                    title: "maple".into(),
+                    body: "hello".into(),
+                    buffer: 3,
+                    message,
+                },
+                tx,
+            )
+        });
+    };
+    rt.window_focus(false);
+    notify(&mut rt, 85);
+    notify(&mut rt, 87);
+    notify(&mut rt, 86);
+    assert!(delivered.try_recv().is_err());
+    next(false)(Permission::Provisional);
+    compare(&mut rt, "on");
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(87),
+        "only the latest waiting message should be delivered"
+    );
+    assert!(delivered.try_recv().is_err());
+    notify(&mut rt, 88);
+    next(false)(Permission::Unavailable);
+    rt.frame(0.016);
+    assert!(rt.find("notifications").is_none());
+    assert!(delivered.try_recv().is_err());
+    rt.window_focus(true);
+    next(false)(Permission::Allowed);
+    compare(&mut rt, "on");
+    assert!(delivered.try_recv().is_err());
+    notify(&mut rt, 89);
+    let interrupted = next(false);
+    click(&mut rt, "notifications");
+    compare(&mut rt, "off");
+    click(&mut rt, "notifications");
+    next(true)(Permission::Allowed);
+    compare(&mut rt, "on");
+    interrupted(Permission::Allowed);
+    compare(&mut rt, "on");
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted after switching notifications off"
+    );
+    notify(&mut rt, 90);
+    let withheld = next(false);
+    rt.frame(5.1);
+    next(false)(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(90),
+        "stalled permission read blocked delivery"
+    );
+    withheld(Permission::Denied);
+    compare(&mut rt, "on");
+    notify(&mut rt, 91);
+    let slow = next(false);
+    rt.frame(5.1);
+    let retry = next(false);
+    slow(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(91),
+        "slow permission read starved"
+    );
+    retry(Permission::Denied);
+    compare(&mut rt, "on");
+
+    notify(&mut rt, 92);
+    let stalled = next(false);
+    rt.frame(29.);
+    for (asked, _) in incoming.try_iter() {
+        assert!(!asked);
+    }
+    notify(&mut rt, 93);
+    rt.frame(1.1);
+    next(false)(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        delivered.try_recv().ok(),
+        Some(93),
+        "fresh alert expired with an earlier one"
+    );
+    stalled(Permission::Denied);
+    compare(&mut rt, "on");
+
+    notify(&mut rt, 94);
+    rt.frame(31.);
+    for (asked, response) in incoming.try_iter() {
+        assert!(!asked);
+        response(Permission::Allowed);
+    }
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "an expired alert was delivered"
+    );
+
+    notify(&mut rt, 95);
+    let unread = next(false);
+    rt.state
+        .chat
+        .channels
+        .iter_mut()
+        .find(|channel| channel.id == 3)
+        .unwrap()
+        .muted = true;
+    unread(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted after muting the room"
+    );
+    click(&mut rt, "notifications");
+    click(&mut rt, "notifications");
+    let late = next(true);
+    rt.frame(5.1);
+    next(false)(Permission::Denied);
+    compare(&mut rt, "blocked");
+    late(Permission::Allowed);
+    compare(&mut rt, "blocked");
+    assert_eq!(rt.state.settings["notifications"], false);
+    click(&mut rt, "section-Chat");
+    assert!(rt.state.form.error.is_empty());
+    rt.state.refresh_permission();
+    next(false)(Permission::NotDetermined);
+    click(&mut rt, "section-Notifications");
+    click(&mut rt, "notifications");
+    let abandoned = next(true);
+    rt.frame(31.);
+    assert_eq!(
+        rt.state.device_state(),
+        DeviceState::Off,
+        "permission prompt never settled"
+    );
+    for (asked, answer) in incoming.try_iter() {
+        assert!(!asked);
+        answer(Permission::NotDetermined);
+    }
+    rt.window_focus(false);
+    rt.window_focus(true);
+    next(false)(Permission::NotDetermined);
+    compare(&mut rt, "off");
+    abandoned(Permission::Allowed);
+    compare(&mut rt, "on");
+    click(&mut rt, "notifications");
+    click(&mut rt, "notifications");
+    let _lost = next(true);
+    rt.frame(31.);
+    for (asked, _) in incoming.try_iter() {
+        assert!(!asked);
+    }
+    rt.window_focus(false);
+    rt.window_focus(true);
+    next(false)(Permission::Unavailable);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.device_state(),
+        DeviceState::Unavailable,
+        "inactive provider after prompt timeout"
+    );
+    rt.state.sign_out();
+    let stale = next(false);
+    rt.state.sign_out();
+    let current = next(false);
+    stale(Permission::Allowed);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.device_state(),
+        DeviceState::Checking,
+        "stale permission crossed sessions"
+    );
+    current(Permission::Denied);
+    rt.frame(0.016);
+    assert_eq!(rt.state.device_state(), DeviceState::Blocked);
+}
+
+fn visit_room(rt: &mut Runtime<Window>, id: u64) {
+    click(rt, &format!("room-{id}"));
+    wait_for(rt, |s| s.chat.active == Some(id) && !s.chat.loading);
+}
+
+fn sign_in_again(rt: &mut Runtime<Window>, refused: bool) {
+    wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.signing_in);
+    assert!(rt.state.draft.text.is_empty() && rt.state.reply.is_none());
+    replace_input(rt, "username", "fox");
+    replace_input(rt, "password", "local fixture");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    if refused {
+        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+    } else {
+        wait_for(rt, |s| s.chat.synced && s.chat.auth == Auth::Open);
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs expires sign-in with a waiting message"]
+fn recover_pending() {
+    use blabbrr_core::Delivery;
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    visit_room(&mut rt, 4);
+    replace_input(&mut rt, "composer", "try this later");
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| {
+        s.chat
+            .pending
+            .first()
+            .is_some_and(|p| matches!(p.delivery, Delivery::Waiting { .. }))
+    });
+    let tag = rt.state.chat.pending[0].tag.clone();
+    visit_room(&mut rt, 3);
+    advance_fixture();
+    sign_in_again(&mut rt, true);
+    let server = format!("{}/", string(&rt.state.settings["server"]));
+    click(&mut rt, "change-server");
+    replace_input(&mut rt, "server", &server);
+    click(&mut rt, "login");
+    sign_in_again(&mut rt, false);
+    assert!(rt.state.chat.pending.is_empty());
+    visit_room(&mut rt, 4);
+    let pending = rt
+        .state
+        .chat
+        .pending
+        .first()
+        .expect("lost pending message after sign-in");
+    assert_eq!(pending.tag, tag);
+    assert_eq!(pending.text, "try this later");
+    let key = format!("pending-note-{tag}");
+    let elements = rt.elements();
+    let note = elements
+        .iter()
+        .find(|e| e.key.as_ref() == Some(&key))
+        .unwrap();
+    assert_eq!(note.text.as_deref(), web["note"].as_str());
+    advance_fixture();
+    click(&mut rt, &format!("pending-action-0-{tag}"));
+    wait_for(&mut rt, |s| {
+        s.chat.pending.first().is_some_and(|p| matches!(&p.delivery, Delivery::Failed { note, .. } if note == "Not sent: Retry declined"))
+    });
+    advance_fixture();
+    sign_in_again(&mut rt, false);
+    visit_room(&mut rt, 4);
+    assert!(rt.state.chat.pending.is_empty(), "send crossed accounts");
+    for logout in [true, false] {
+        replace_input(&mut rt, "composer", "clear this send");
+        rt.key(Key::Enter.into());
+        wait_for(&mut rt, |s| {
+            s.chat
+                .pending
+                .first()
+                .is_some_and(|p| matches!(p.delivery, Delivery::Failed { .. }))
+        });
+        if logout {
+            click(&mut rt, "settings");
+            click(&mut rt, "section-Account");
+            click(&mut rt, "logout");
+        } else {
+            advance_fixture();
+            wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+            click(&mut rt, "change-server");
+            replace_input(&mut rt, "server", &format!("{server}other"));
+            click(&mut rt, "login");
+        }
+        sign_in_again(&mut rt, false);
+        visit_room(&mut rt, 4);
+        assert!(
+            rt.state.chat.pending.is_empty(),
+            "retained send after logout={logout}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs expires two sessions with unsent drafts"]
+fn recover_drafts() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    visit_room(&mut rt, 4);
+    replace_input(&mut rt, "composer", "parked in spruce");
+    visit_room(&mut rt, 3);
+    replace_input(&mut rt, "composer", "unfinished reply");
+    rt.update(|s, tx| s.start_reply(84, tx));
+    rt.frame(0.016);
+    click(&mut rt, "quote-option-1");
+    advance_fixture();
+    sign_in_again(&mut rt, true);
+    sign_in_again(&mut rt, false);
+    assert_eq!(
+        rt.state.draft.text, web["draft"],
+        "lost active draft after expiry"
+    );
+    let reply = rt.state.reply.as_ref().expect("lost reply after expiry");
+    assert_eq!(reply.to, 84);
+    assert_eq!(reply.snippet, web["target"]);
+    assert_eq!(rt.state.quote, QuoteMode::Always);
+    visit_room(&mut rt, 4);
+    assert_eq!(
+        rt.state.draft.text, web["parked"],
+        "lost parked draft after expiry"
+    );
+    visit_room(&mut rt, 3);
+    advance_fixture();
+    sign_in_again(&mut rt, false);
+    assert!(
+        rt.state.draft.text.is_empty() && rt.state.reply.is_none(),
+        "draft crossed accounts"
+    );
+    visit_room(&mut rt, 4);
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "parked draft crossed accounts"
+    );
+    replace_input(&mut rt, "composer", "discard on sign out");
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Account");
+    click(&mut rt, "logout");
+    sign_in_again(&mut rt, false);
+    visit_room(&mut rt, 4);
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "draft survived explicit logout"
+    );
+    replace_input(&mut rt, "composer", "same account only");
+    let server = string(&rt.state.settings["server"]).to_owned();
+    for (address, expected) in [
+        (&server, "same account only"),
+        (&format!("{server}/other"), ""),
+    ] {
+        advance_fixture();
+        wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+        click(&mut rt, "change-server");
+        replace_input(&mut rt, "server", &format!("{server}/empty"));
+        click(&mut rt, "login");
+        wait_for(&mut rt, |s| s.chat.auth == Auth::Setup);
+        click(&mut rt, "change-server");
+        replace_input(&mut rt, "server", address);
+        click(&mut rt, "login");
+        sign_in_again(&mut rt, false);
+        visit_room(&mut rt, 4);
+        assert_eq!(
+            rt.state.draft.text, expected,
+            "draft after choosing a server"
+        );
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs compares reply previews and explanations"]
+fn reply_styles() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-84").is_some());
+    rt.update(|s, tx| s.start_reply(84, tx));
+    wait_for(&mut rt, |s| s.plan_id.is_none() && !s.prefix.is_empty());
+    for theme in measured_cases(&web, &["meridian".to_owned(), "darcula".to_owned()], |v| {
+        v["theme"].as_str().unwrap().to_owned()
+    }) {
+        rt.state.settings["theme"] = theme["theme"].clone();
+        rt.state.version += 1;
+        for view in at_widths(&theme["views"], &[320, 1280]) {
+            let width = view["width"].as_f64().unwrap() as f32;
+            rt.set_viewport((width, 800.), 1.);
+            rt.pointer_move(0., 0.);
+            for state in ["normal", "hover", "press"] {
+                if state == "press" {
+                    wait_until(&mut rt, |rt| {
+                        rt.elements().iter().any(|e| {
+                            e.key.as_deref() == Some("reply-context-84") && e.press >= 0.999
+                        })
+                    });
+                }
+                rt.frame(0.016);
+                rt.settle_all();
+                rt.frame(0.016);
+                let elements = rt.elements();
+                let control = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("missing {key}"))
+                };
+                let inline = "reply-context-84";
+                compare_ink(
+                    control(inline).effective_fill.unwrap(),
+                    &view[state]["fill"],
+                    state,
+                );
+                if state == "normal" {
+                    for (key, nick, snippet) in [
+                        (inline, "reply-nick", "reply-snippet"),
+                        ("reply-main", "reply-bar-nick", "reply-bar-snippet"),
+                    ] {
+                        let [x, _, w, _] = control(key).rect;
+                        let [left, _, name, _] = control(nick).rect;
+                        let [start, _, text, _] = control(snippet).rect;
+                        assert_eq!(text > 0., width > 320., "{key} snippet width at {width}");
+                        assert!(
+                            x >= 0.
+                                && x + w <= width + 1.
+                                && left >= x
+                                && name > 0.
+                                && left + name <= start + 1.
+                                && start + text <= x + w + 1.,
+                            "{key} overflow at {width}: {x}+{w}, {left}+{name}, {start}+{text}"
+                        );
+                        assert!(
+                            control(nick).truncate && control(snippet).truncate,
+                            "{key} ellipsis"
+                        );
+                    }
+                    let [main, _, content, _] = control("reply-main").rect;
+                    let [cancel, _, button, _] = control("cancel-reply").rect;
+                    let [panel, _, bar, _] = control("reply-bar").rect;
+                    let next = if width == 320. {
+                        cancel
+                    } else {
+                        control("quote-options").rect[0]
+                    };
+                    assert!(main + content <= next, "Reply target overlaps controls");
+                    assert!(
+                        button > 0. && cancel + button <= panel + bar && panel + bar <= width,
+                        "Reply cancel clipped"
+                    );
+                    for (key, style) in [(inline, "normal"), ("reply-bar", "surface")] {
+                        let node = control(key);
+                        compare_ink(node.fill, &view[style]["fill"], key);
+                        let radii: [f32; 4] =
+                            serde_json::from_value(view[style]["corners"].clone()).unwrap();
+                        assert!(
+                            rt.instances().iter().any(|p| p
+                                .rect
+                                .iter()
+                                .zip(node.rect)
+                                .all(|(a, b)| (a - b).abs() <= 1.)
+                                && p.radii == radii),
+                            "{key} corners {radii:?}"
+                        );
+                    }
+                    let plan = control("reply-plan");
+                    assert_eq!(plan.text.as_deref(), view["plan"].as_str());
+                    assert_eq!(items(&view["composer"]).len(), 3);
+                    let prefix = Color::from_oklab(
+                        serde_json::from_value(view["composer"][2]["ink"].clone()).unwrap(),
+                    )
+                    .premul_srgb(1.);
+                    let [x, y, w, h] = plan.rect;
+                    assert!(
+                        rt.instances().iter().any(|p| {
+                            let [left, top, width, height] = p.rect;
+                            (x..x + w).contains(&(left + width / 2.))
+                                && (y..y + h).contains(&(top + height / 2.))
+                                && p.fill
+                                    .iter()
+                                    .zip(prefix)
+                                    .all(|(a, b)| (a - b).abs() < 0.002)
+                        }),
+                        "reply prefix ink {prefix:?} at {:?}",
+                        plan.rect
+                    );
+                    for (i, key) in ["reply-bar-snippet", "reply-plan"].iter().enumerate() {
+                        compare_ink(
+                            control(key).text_color.unwrap(),
+                            &view["composer"][i]["ink"],
+                            key,
+                        );
+                    }
+                }
+                if state != "press" {
+                    let children = items(
+                        &view[if state == "normal" {
+                            "resting"
+                        } else {
+                            "hovering"
+                        }],
+                    );
+                    assert_eq!(children.len(), 3);
+                    for (key, style) in ["reply-arrow", "reply-nick", "reply-snippet"]
+                        .into_iter()
+                        .zip(children)
+                    {
+                        compare_ink(control(key).text_color.unwrap(), &style["ink"], key);
+                    }
+                }
+                let (x, y) = rt.find(inline).unwrap();
+                match state {
+                    "normal" => rt.pointer_move(x, y),
+                    "hover" => rt.pointer_down(x, y),
+                    _ => {
+                        rt.pointer_move(0., 0.);
+                        rt.pointer_up(0., 0.);
+                    }
+                }
+            }
+        }
+    }
+    rt.update(|s, tx| s.start_reply(83, tx));
+    wait_for(&mut rt, |s| s.plan_id.is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("reply-plan") && e.text.as_deref() == Some(""))
+    );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs measures the theme swatches in both schemes"]
+fn swatch_styles() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("appearance").is_some());
+    click(&mut rt, "appearance");
+    for case in measured_cases(&web, &[json!([1280, "light"]), json!([720, "dark"])], |v| {
+        json!([v["width"], v["mode"]])
+    }) {
+        let width = case["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        click(&mut rt, case["mode"].as_str().unwrap());
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let node = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let ids: Vec<_> = theme::catalog().iter().map(|t| t["id"].clone()).collect();
+        for sample in measured_cases(&case["colors"], &ids, |v| v["id"].clone()) {
+            let id = sample["id"].as_str().unwrap();
+            let swatch = node(&format!("swatch-{id}"));
+            let part = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.path.starts_with(&swatch.path)
+                            && e.key.as_deref() == Some(key)
+                    })
+                    .unwrap_or_else(|| panic!("missing {key} in {id}"))
+            };
+            compare_ink(swatch.fill, &sample["background"], id);
+            compare_ink(
+                part("swatch-label").text_color.unwrap(),
+                &sample["foreground"],
+                id,
+            );
+            compare_ink(part("swatch-sidebar").fill, &sample["sidebar"], id);
+            compare_ink(part("swatch-dot").fill, &sample["primary"], id);
+        }
+        let icon = elements
+            .iter()
+            .find(|e| !e.exiting && e.label.as_deref() == Some(layout::THEME_INUSE))
+            .unwrap();
+        compare_ink(icon.text_color.unwrap(), &case["icon"], "In use");
+        let sheet = node("panel-frame");
+        let corners: [f32; 4] = serde_json::from_value(case["corners"].clone()).unwrap();
+        assert!(
+            rt.instances().iter().any(|p| p
+                .rect
+                .iter()
+                .zip(sheet.rect)
+                .all(|(a, b)| (a - b).abs() <= 1.)
+                && p.radii == corners),
+            "Appearance corners at {width}: {corners:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs checks preview and inline link activation"]
+fn activate_links() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let expected: Vec<String> = serde_json::from_value(web["opened"].clone()).unwrap();
+    assert_eq!(expected.len(), 6);
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("card-84").is_some());
+    rt.settle_all();
+    rt.frame(0.016);
+    let inline = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                e.role == "link" && e.text.as_deref() == Some("HtTpS://example.invalid:8443/Path")
+            })
+            .unwrap()
+    };
+    let node = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let underline = |rt: &Runtime<Window>, key: &str, thickness: f32| {
+        let [left, top, width, height] = node(rt, key).rect;
+        let ink = blue().premul_srgb(1.);
+        let lines: Vec<_> = rt
+            .instances()
+            .iter()
+            .filter(|p| {
+                let [x, y, w, h] = p.rect;
+                x >= left - 1.
+                    && x < left + width
+                    && y >= top
+                    && y < top + height
+                    && w > 8.
+                    && h <= 4.
+                    && p.params[1] == 0.
+                    && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+            })
+            .map(|p| p.rect)
+            .collect();
+        if thickness == 0. {
+            assert!(lines.is_empty(), "unexpected {key} underline {lines:?}");
+        } else {
+            assert_eq!(
+                lines.len(),
+                1,
+                "{key} underline missing or duplicated {lines:?}"
+            );
+            assert_eq!(lines[0][3], thickness, "{key} thickness");
+        }
+    };
+    let hover = |rt: &mut Runtime<Window>, (x, y)| {
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    underline(&rt, "text-84", web["resting"].as_f64().unwrap() as f32);
+    let [x, y, w, h] = inline(&rt).rect;
+    hover(&mut rt, (x + w / 2., y + h / 2.));
+    underline(&rt, "text-84", web["hover"].as_f64().unwrap() as f32);
+    underline(&rt, "card-title-84", 0.);
+    let card = rt.find("card-84").unwrap();
+    hover(&mut rt, card);
+    underline(&rt, "text-84", web["resting"].as_f64().unwrap() as f32);
+    underline(
+        &rt,
+        "card-title-84",
+        web["titleHover"].as_f64().unwrap() as f32,
+    );
+    compare_ink(
+        node(&rt, "card-84").effective_fill.unwrap(),
+        &web["surface"]["fill"],
+        "preview hover",
+    );
+    let middle = |rt: &mut Runtime<Window>, key| {
+        let (mut x, y) = rt.find(key).unwrap();
+        if key == "text-84" {
+            let [left, _, width, _] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect;
+            x = (1..width as usize)
+                .map(|i| left + i as f32)
+                .find(|&x| rt.text_offset_at(key, x, y) == Some(10))
+                .unwrap();
+        }
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.button_down(x, y, rune::PointerButton::Middle);
+        rt.button_up(x, y, rune::PointerButton::Middle);
+        rt.frame(0.016);
+    };
+    middle(&mut rt, "preview-84-trigger");
+    assert!(
+        rt.take_url_requests().is_empty(),
+        "options opened the preview"
+    );
+    middle(&mut rt, "card-84");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[0..1],
+        "middle click on card"
+    );
+    click(&mut rt, "card-84");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[1..2],
+        "primary click on card"
+    );
+    rt.update(|_, tx| tx.focus("card-84", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.take_url_requests(), expected[2..3], "Enter on card");
+    middle(&mut rt, "text-84");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[3..4],
+        "middle click on inline link"
+    );
+    let [x, y, w, h] = inline(&rt).rect;
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_up(x + w / 2., y + h / 2.);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[4..5],
+        "primary click on inline link"
+    );
+    hover(&mut rt, (x + w / 2., y + h / 2.));
+    rt.update(|_, tx| tx.focus("text-84", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[5..],
+        "Enter on inline link"
+    );
+    for key in ["inlineFocus", "cardFocus"] {
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.016);
+        assert!(rt.take_url_requests().is_empty(), "Space activated {key}");
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused && e.role == "link")
+            .expect("focused link");
+        assert_eq!(element.focus_visible, web[key][0]);
+        let ink = ring().premul_srgb(1.);
+        let [left, top, width, height] = element.rect;
+        let stroke = web[key][1].as_f64().unwrap() as f32;
+        let gap = web[key][2].as_f64().unwrap() as f32;
+        let em = node(&rt, "text-84").text_style.unwrap().size;
+        let pad = gap + stroke;
+        assert!(
+            rt.instances().iter().any(|paint| {
+                let [x, y, w, h] = paint.rect;
+                (x - left + pad).abs() <= 1.
+                    && (w - width - 2. * pad).abs() <= 1.
+                    && if key == "inlineFocus" {
+                        let leading = (height - em) / 2.;
+                        y <= top + leading && y + h >= top + height - leading
+                    } else {
+                        (y - top + pad).abs() <= 1. && (h - height - 2. * pad).abs() <= 1.
+                    }
+                    && paint.params[0] == stroke
+                    && paint
+                        .border
+                        .iter()
+                        .zip(ink)
+                        .all(|(a, b)| (a - b).abs() < 0.003)
+            }),
+            "missing {key} ring"
+        );
+        if key == "inlineFocus" {
+            assert_eq!(element.path, inline(&rt).path);
+            rt.key(Key::Tab.into());
+            rt.frame(0.016);
+        } else {
+            assert_eq!(element.key.as_deref(), Some("card-84"));
+        }
+    }
+    assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
+    rt.key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(
+        rt.scroll_at_bottom("timeline"),
+        Some(false),
+        "Shift+Space should scroll"
+    );
+    assert!(rt.take_url_requests().is_empty());
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("timeline"));
+    rt.frame(0.016);
+    let [x, y, _, h] = node(&rt, "preview-84-trigger").rect;
+    let (x, y) = (x - 4., y + h / 2.);
+    hover(&mut rt, (x, y));
+    underline(&rt, "card-title-84", 0.);
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    rt.frame(0.016);
+    assert!(
+        rt.take_url_requests().is_empty(),
+        "options edge opened the preview"
+    );
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(
+        rt.find("preview-84-menu").is_some(),
+        "options edge missed menu"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    assert!(
+        rt.find("preview-84-menu").is_some(),
+        "secondary click on options"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    let url = rt.state.chat.lines.last().unwrap().text.clone();
+    rt.update(|s, tx| s.preview(3, &url, tx));
+    rt.frame(0.016);
+    click(&mut rt, "open-url");
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[0..1],
+        "mixed case link in drawer"
+    );
+    rt.update(|s, _| s.form.set("url", "mailto:example@example.invalid"));
+    rt.frame(0.016);
+    click(&mut rt, "open-url");
+    assert!(rt.take_url_requests().is_empty(), "only browser links");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs opens setup help from a local preset"]
+fn setup_link() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    click(&mut rt, "add-network");
+    settled(&mut rt);
+    rt.key(picker_event("Meta+ArrowDown"));
+    rt.frame(0.016);
+    click(&mut rt, "preset-1");
+    rt.settle_all();
+    rt.frame(0.016);
+    let help = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("help-token-IRCKEY"))
+        .unwrap();
+    assert_eq!(help.text.as_deref(), web["text"].as_str());
+    let [left, top, width, height] = help.rect;
+    let y = top + height / 2.;
+    let x = (1..width as usize)
+        .map(|i| left + i as f32)
+        .find(|&x| rt.text_offset_at("help-token-IRCKEY", x, y) == Some(15))
+        .unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(
+        json!(rt.take_url_requests()),
+        json!([web["link"]]),
+        "setup help link"
+    );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs opens every Jump to action"]
+fn jump_actions() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.find("people-panel").is_some()
+    });
+    let options = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "option")
+            .collect::<Vec<_>>()
+    };
+    let activate = |rt: &mut Runtime<Window>, key: &str| {
+        let choices = options(rt);
+        let row = choices
+            .iter()
+            .position(|c| c.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let title = choices[row].label.clone().unwrap();
+        rt.key(Key::Home.into());
+        for _ in 0..row {
+            rt.key(Key::Down.into());
+        }
+        rt.frame(0.016);
+        assert!(
+            options(rt)
+                .iter()
+                .any(|e| e.item_selected && e.key.as_deref() == Some(key)),
+            "select {key}"
+        );
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        title
+    };
+    let mut remaining = items(&web["keys"]).to_vec();
+    remaining.push(json!("history"));
+    for (index, action) in items(&web["actions"]).iter().enumerate() {
+        let key = string(&action["key"]);
+        let query = string(&action["query"]);
+        let at = remaining
+            .iter()
+            .position(|item| item == key)
+            .expect("duplicate or unexpected Jump to action");
+        remaining.remove(at);
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        if index == 0 {
+            let keys: Vec<_> = options(&rt)
+                .into_iter()
+                .map(|row| row.key.unwrap())
+                .collect();
+            assert_eq!(json!(keys), web["keys"], "Jump to inventory");
+        }
+        if !query.is_empty() {
+            replace_input(&mut rt, "filter", query);
+        }
+        assert_eq!(activate(&mut rt, key), action["title"], "{key}");
+        let current = string(&action["current"]);
+        let elements = rt.elements();
+        let selected = |prefix: &str| {
+            elements
+                .iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.item_selected
+                        && e.key.as_deref().is_some_and(|k| k.starts_with(prefix))
+                })
+                .map(|e| e.label.as_deref().unwrap())
+                .collect::<Vec<_>>()
+        };
+        match key {
+            "search" | "mentions" | "history" => {
+                assert_eq!(rt.state.screen, Screen::Search);
+                assert_eq!(rt.state.form.get("filter"), query);
+                let scope = elements
+                    .iter()
+                    .find(|e| !e.exiting && e.item_selected && e.role == "radio")
+                    .unwrap();
+                assert_eq!(scope.label.as_deref(), Some(current), "{key}");
+            }
+            "modes" => assert_eq!(rt.state.screen, Screen::Modes(3)),
+            "add" => assert_eq!(rt.state.screen, Screen::Add),
+            "appearance" => assert_eq!(rt.state.screen, Screen::Themes),
+            "channels" | "people" => {
+                assert_eq!(rt.state.screen, Screen::None);
+                assert!(
+                    rt.find(if key == "channels" {
+                        "sidebar"
+                    } else {
+                        "people-panel"
+                    })
+                    .is_none(),
+                    "{key}"
+                );
+            }
+            "goto-4" => {
+                assert_eq!(rt.state.screen, Screen::None);
+                assert_eq!(rt.state.chat.channel().unwrap().name, current);
+            }
+            _ => {
+                assert_eq!(rt.state.screen, Screen::Settings);
+                assert_eq!(
+                    selected("section-"),
+                    [current],
+                    "Settings destination for {key}"
+                );
+            }
+        }
+        if rt.state.screen != Screen::None {
+            rt.key(Key::Escape.into());
+            rt.frame(0.016);
+            assert_eq!(rt.state.screen, Screen::None, "close {key}");
+        }
+    }
+    assert!(
+        remaining.is_empty(),
+        "unvisited Jump to actions: {remaining:?}"
+    );
+    rt.set_viewport((390., 800.), 1.);
+    rt.frame(0.016);
+    for action in measured_cases(
+        &web["narrow"],
+        &[json!("settings"), json!("status")],
+        |case| case["key"].clone(),
+    ) {
+        let key = string(&action["key"]);
+        rt.key(Key::Command('k').into());
+        rt.frame(0.016);
+        activate(&mut rt, key);
+        assert_eq!(rt.state.screen, Screen::Settings);
+        let heading = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("panel-title") && !e.exiting)
+            .unwrap();
+        assert_eq!(
+            heading.text.as_deref(),
+            action["title"].as_str(),
+            "{key} at 390"
+        );
+        assert_eq!(rt.find("sections").is_some(), key == "status");
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
     }
 }

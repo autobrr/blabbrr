@@ -1077,18 +1077,14 @@ func TestNetworksAreReorderedAndEveryDeviceHearsTheNewOrder(t *testing.T) {
 		return response.Code, strings.TrimSpace(response.Body.String())
 	}
 	ids := make([]string, 0, 2)
-	for _, port := range []string{"1", "2"} {
-		code, body := call(http.MethodPost, "/api/networks", `{"preset":"custom","values":{"nick":"reader"},"address":"127.0.0.`+port+`:6667","tls":false}`)
-		if code != http.StatusCreated {
-			t.Fatalf("adding a network answered %d %s", code, body)
-		}
-		var added struct {
-			ID int64 `json:"id"`
-		}
-		if err := json.Unmarshal([]byte(body), &added); err != nil {
+	for _, name := range []string{"one", "two"} {
+		added, err := started.chat.AddNetwork(t.Context(), domain.NetworkConfig{
+			Name: name, Address: started.irc.Addr(), Nick: "reader", Disabled: true,
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, strconv.FormatInt(added.ID, 10))
+		ids = append(ids, strconv.FormatInt(int64(added.ID), 10))
 	}
 	watching := openStream(t, server, "")
 	watching.next(t, "snapshot")

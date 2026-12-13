@@ -152,6 +152,59 @@ export async function openSettings(page, section = null) {
   return panel
 }
 
+export function measureTranscriptRows(rows) {
+  const probe = document.body.appendChild(document.createElement("span"))
+  const lab = (color) => {
+    probe.style.color = "oklab(from " + color + " l a b / alpha)"
+    const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+    return [l, a, b, alpha]
+  }
+  const samples = rows.map((row) => {
+    const p = row.querySelector(".text")
+    const origin = row.getBoundingClientRect()
+    const box = (node) => {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      return [x - origin.x, y - origin.y, width, height]
+    }
+    const sample = { id: Number(row.dataset.row.slice(1)), text: p.textContent, box: box(p), color: lab(getComputedStyle(p).color) }
+    if (row.matches("[data-quote]")) {
+      const body = row.querySelector(".body")
+      const rule = getComputedStyle(body, "::before")
+      const [x, y, , h] = box(body)
+      const top = parseFloat(rule.top)
+      sample.rule = [x, y + top, parseFloat(rule.width), h - top - parseFloat(rule.bottom)]
+      sample.ruleColor = lab(rule.backgroundColor)
+    }
+    const links = p.querySelectorAll("a")
+    if (links.length) sample.links = Array.from(links, a => a.href)
+    if (p.querySelector(".irc")) {
+      const root = document.documentElement
+      const before = root.dataset.scheme
+      for (const scheme of ["light", "dark"]) {
+        root.dataset.scheme = scheme
+        for (const motion of row.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish()
+        sample[scheme] = Array.from(p.querySelectorAll(".irc"), (node) => {
+          const parent = getComputedStyle(node)
+          const style = getComputedStyle(node.querySelector(".nick-ref") ?? node)
+          const link = node.closest("a")
+          const decoration = link ? getComputedStyle(link) : parent
+          return {
+            text: node.textContent, color: lab(style.color), bg: lab(parent.backgroundColor),
+            size: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+            mono: style.fontFamily.includes("monospace"), italic: style.fontStyle === "italic",
+            underline: decoration.textDecorationLine.includes("underline") ? lab(decoration.textDecorationColor) : null,
+            strike: parent.textDecorationLine.includes("line-through") ? lab(parent.textDecorationColor) : null,
+          }
+        })
+      }
+      root.dataset.scheme = before
+    }
+    return sample
+  })
+  probe.remove()
+  return samples
+}
+
 export async function measureControls(controls) {
   return controls.evaluateAll((nodes) => {
     const probe = document.body.appendChild(document.createElement("span"))

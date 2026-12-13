@@ -1,3 +1,4 @@
+import { transformStyleAttribute } from "lightningcss"
 import postcss from "postcss"
 import valueParser from "postcss-value-parser"
 
@@ -239,6 +240,30 @@ function resolve(palette, name) {
   return undefined
 }
 
+function shadowLayers(value) {
+  const length = ({ value: dimension }) => {
+    if (dimension?.unit === "px") return [dimension.value, 0]
+    if (dimension?.unit === "rem") return [0, dimension.value]
+    throw new Error("Unsupported shadow length in " + value)
+  }
+  const ink = color => {
+    if (color.type === "rgb") return "#" + [color.r, color.g, color.b].map(n => n.toString(16).padStart(2, "0")).join("")
+    if (color.type === "oklch") return `oklch(${color.l} ${color.c} ${color.h})`
+    throw new Error("Unsupported shadow color in " + value)
+  }
+  let layers
+  transformStyleAttribute({
+    code: Buffer.from("box-shadow:" + value),
+    visitor: { Declaration(declaration) {
+      if (declaration.property === "box-shadow") layers = declaration.value
+    } },
+  })
+  if (!Array.isArray(layers)) throw new Error("Unsupported box shadow " + value)
+  return layers.map(({ xOffset, yOffset, blur, spread, color, inset }) => ({
+    lengths: [xOffset, yOffset, blur, spread].map(length), color: ink(color), alpha: color.alpha, inset,
+  }))
+}
+
 export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
   const sheet = postcss.parse(css, { from: file })
   const base = new Map()
@@ -262,9 +287,17 @@ export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
     if (!radius || !/^[\d.]+rem$/.test(radius) || !Number.isFinite(Number(radius.slice(0, -3)))) {
       throw new Error(`${file}: set --radius in rem for ${mode} or extend the native theme compiler`)
     }
+    const shadow = name => {
+      try {
+        return shadowLayers(resolve(values, name) ?? defaults.get(name))
+      } catch (cause) {
+        throw new Error(`${file}: cannot render ${name} for ${mode}`, { cause })
+      }
+    }
     const font = (name) => nativeFonts(fontNames(resolve(values, name) ?? defaults.get(name)))
     return [mode, {
       ...Object.fromEntries(colors), radius: Number.parseFloat(radius),
+      shadows: { md: shadow("--shadow-md"), lg: shadow("--shadow-lg") },
       sans: font("--font-sans"), mono: font("--font-mono"),
     }]
   }))

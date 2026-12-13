@@ -1,6 +1,6 @@
 import { startOfDay, buildRows, messageActions, relayAction, messageBody, sameMessageLayout, type MessageLayout, type Activity } from "@/core/presentation"
 import { nickIndex, roleMark, trackNicks, type RoleMark } from "@/core/roster"
-import type { Chunk, Timeline } from "@/core/timeline"
+import { rowBlocks, type RowBlock, type Timeline } from "@/core/timeline"
 import type { Message, Member, StatusMode } from "@/protocol"
 import { dayLabel } from "./calendar"
 
@@ -26,12 +26,7 @@ type CachedMessage = {
   unchanged: ReturnType<typeof trackNicks>["unchanged"]
 }
 
-type Block = {
-  chunk: Chunk
-  start: number
-  divider: Timeline["divider"]
-  before: Message | null
-}
+type Block = RowBlock & { start: number }
 
 type Retained = Block & { rows: Map<number, CachedMessage> }
 
@@ -58,30 +53,26 @@ export function createTranscript() {
     const prior = last && last.mode === mode && last.day === day ? last : undefined
     const index = prior && prior.members === members ? prior.index : nickIndex(members?.map((m) => m.nick) ?? [])
     const sameNames = index === prior?.index && self === prior.self
-    if (prior?.timeline.chunks === timeline.chunks && sameNames && prior.timeline.divider === timeline.divider) return
+    if (prior?.timeline.chunks === timeline.chunks && sameNames && prior.timeline.divider === timeline.divider && prior.timeline.hasOlder === timeline.hasOlder) return
     const context = { index, self, sameNames, now, mode }
     const blocks = new Map<string, Retained>()
     const segments: Segment[] = []
-    let previous: Message | null = null
     let start = 0
     let consumed = 0
-    for (const chunk of timeline.chunks) {
+    for (const { chunk, before, divider } of rowBlocks(timeline, mode)) {
       const { messages } = chunk
-      const divider = timeline.divider !== null && timeline.divider >= (previous?.id ?? 0) &&
-        timeline.divider < (messages.at(-1)?.id ?? 0) ? timeline.divider : null
       const old = prior?.blocks.get(chunk.key)
       const cached = old && old.start >= consumed ? old : undefined
       if (cached) consumed = cached.start + cached.chunk.messages.length
-      if (cached?.chunk === chunk && cached.before === previous && cached.divider === divider && sameNames) {
+      if (cached?.chunk === chunk && cached.before === before && cached.divider === divider && sameNames) {
         segments.push({ keep: { start: cached.start, count: messages.length } })
         blocks.set(chunk.key, { ...cached, start })
       } else {
-        const block = { chunk, start, before: previous, divider }
+        const block = { chunk, start, before, divider }
         const rows = projectBlock(segments, block, context, cached)
         blocks.set(chunk.key, { ...block, rows })
       }
       start += messages.length
-      previous = messages.at(-1) ?? previous
     }
     last = { timeline, mode, members, self, day, index, blocks }
     if (prior?.timeline.chunks !== timeline.chunks || segments.some((s) => "insert" in s)) return segments

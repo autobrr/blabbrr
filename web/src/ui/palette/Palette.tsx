@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import { jumpPlaceholder, jumpTitle, layout, paletteGroups, type Action, type Docking } from "@/core/presentation"
+import { jumpPlaceholder, jumpTitle, layout, paletteGroups, type Action, type Docking, type SettingsSection } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, Panel, useSession, useSessionState } from "../kit"
@@ -17,7 +17,7 @@ type Props = {
   readonly onMentions: () => void
   readonly onAddNetwork: () => void
   readonly onAppearance: () => void
-  readonly onSettings: (section: "chat" | "interface" | "notifications" | null) => void
+  readonly onSettings: (section: SettingsSection | null) => void
   readonly onChannelSettings: (() => void) | null
   readonly docking: (Docking & { toggle: (side: "channels" | "people") => void }) | null
 }
@@ -64,13 +64,9 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
     Modes: () => onChannelSettings?.(),
     Add: onAddNetwork,
     Themes: onAppearance,
-    Settings: () => onSettings(null),
-    Notifications: () => onSettings("notifications"),
-    Chat: () => onSettings("chat"),
-    Interface: () => onSettings("interface"),
     Channels: () => { docking?.toggle("channels"); onClose() },
     People: () => { docking?.toggle("people"); onClose() },
-  } satisfies Record<Action["target"], () => void>
+  } satisfies Record<Exclude<Action["target"], "Settings">, () => void>
 
   return (
     <Command
@@ -88,7 +84,11 @@ function PaletteBody({ onPick, onSearch, onMentions, onAddNetwork, onAppearance,
           <CommandGroup key={heading} heading={heading}>
             {items.map((item) => {
               const Icon = paletteIcons[item.glyph]
-              const pick = item.target === "Room" ? () => onPick(item.room) : select[item.target]
+              const pick = () => {
+                if (item.target === "Room") onPick(item.room)
+                else if (item.target === "Settings") onSettings(item.section)
+                else select[item.target]()
+              }
               return (
                 <CommandItem key={item.key} value={item.key} onSelect={pick}>
                   <Icon aria-hidden />

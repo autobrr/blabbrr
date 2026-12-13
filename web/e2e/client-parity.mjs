@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
-import { layout, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
+import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -16,8 +16,18 @@ const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" },
     })
   },
 })
+async function checkSelection(row) {
+  await page.mouse.move(700, 500)
+  const [idle] = await measureControls(row)
+  assert.equal(await row.getAttribute("aria-current"), "page")
+  await row.hover()
+  const [hover] = await measureControls(row)
+  assert.deepEqual(hover.fill, idle.fill, "Hover must keep the selected background")
+  assert.deepEqual(hover.ink, idle.ink, "Hover must keep the selected text color")
+}
+
 async function sweepMessageActions() {
-  const rows = page.locator(".timeline article.row:has(> .row-actions)")
+  const rows = page.locator(".timeline article.row[data-row^='m']")
   const points = await rows.evaluateAll((rows) => {
     const log = document.querySelector(".timeline .scroller").getBoundingClientRect()
     return rows.flatMap((row) => {
@@ -29,9 +39,10 @@ async function sweepMessageActions() {
   const visited = new Set()
   for (const { x, y } of points) {
     await page.mouse.move(x, y)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const { hovered, visible } = await rows.evaluateAll((rows) => ({
       hovered: rows.filter((row) => row.matches(":hover")).map((row) => row.dataset.row),
-      visible: rows.filter((row) => row.querySelector(".row-actions").getClientRects().length).map((row) => row.dataset.row),
+      visible: rows.filter((row) => row.querySelector(".row-actions")?.getClientRects().length).map((row) => row.dataset.row),
     }))
     assert.deepEqual(visible, hovered, "Only the hovered message should show actions")
     if (hovered.length) visited.add(hovered[0])
@@ -58,6 +69,9 @@ async function measureMessageActions() {
     await mine.locator("button.reply-context").focus()
     await mine.locator("button.reply-context:focus-visible").waitFor()
   }
+  await field.hover()
+  await focusActions()
+  await mine.locator(".row-actions").waitFor({ state: "visible" })
   const views = []
   for (const width of [1280, 720, 390]) {
     await page.setViewportSize({ width, height: 800 })
@@ -135,48 +149,7 @@ async function measureTranscript() {
       await page.setViewportSize({ width, height: 800 })
       await page.locator((width === 1280 ? ".app[data-wide]" : ".panes") + " .composer").waitFor()
       await rows.last().hover()
-      const samples = await rows.evaluateAll((rows) => {
-        const probe = document.body.appendChild(document.createElement("span"))
-        const lab = (color) => {
-          probe.style.color = "oklab(from " + color + " l a b / alpha)"
-          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
-          return [l, a, b, alpha]
-        }
-        const samples = rows.map((row) => {
-          const p = row.querySelector(".text")
-          const origin = row.getBoundingClientRect()
-          const box = (node) => {
-            const { x, y, width, height } = node.getBoundingClientRect()
-            return [x - origin.x, y - origin.y, width, height]
-          }
-          const sample = { id: Number(row.dataset.row.slice(1)), text: p.textContent, box: box(p), color: lab(getComputedStyle(p).color) }
-          if (row.matches("[data-quote]")) {
-            const body = row.querySelector(".body")
-            const rule = getComputedStyle(body, "::before")
-            const [x, y, , h] = box(body)
-            const top = parseFloat(rule.top)
-            sample.rule = [x, y + top, parseFloat(rule.width), h - top - parseFloat(rule.bottom)]
-            sample.ruleColor = lab(rule.backgroundColor)
-          }
-          if (p.querySelector("a")) {
-            sample.links = Array.from(p.querySelectorAll("a"), (a) => a.href)
-            const root = document.documentElement
-            const before = root.dataset.scheme
-            for (const scheme of ["light", "dark"]) {
-              root.dataset.scheme = scheme
-              for (const motion of row.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish()
-              sample[scheme] = Array.from(p.querySelectorAll(".irc"), (node) => {
-                const style = getComputedStyle(node)
-                return { text: node.textContent, color: lab(style.color), bg: lab(style.backgroundColor), size: parseFloat(style.fontSize), strike: style.textDecorationLine.includes("line-through") }
-              })
-            }
-            root.dataset.scheme = before
-          }
-          return sample
-        })
-        probe.remove()
-        return samples
-      })
+      const samples = await rows.evaluateAll(measureTranscriptRows)
       assert.equal(samples.length, 3)
       assert.ok(samples[1].rule)
       assert.deepEqual(samples[2].links, ["https://a.test/part"])
@@ -1193,30 +1166,34 @@ async function measureSearch() {
 
 async function measurePeople(selector) {
   const panel = page.locator(selector)
-  await panel.locator(".members-row").first().waitFor()
-  const rows = await panel.locator(".member").evaluateAll((members) => members.map((member) => {
-    const box = member.getBoundingClientRect()
-    const nick = member.querySelector(".member-nick").getBoundingClientRect()
-    const more = member.parentElement.querySelector(".member-menu")?.getBoundingClientRect()
-    return {
-      height: box.height,
-      inset: member.querySelector(".role") ? nick.x - box.x : null,
-      fits: nick.top >= box.top && nick.bottom <= box.bottom && (!more || (more.top >= box.top && more.bottom <= box.bottom)),
-    }
-  }))
-  assert.ok(rows.length && rows.every((row) => row.height === 28 && row.fits), "compact member rows must contain names and moderation buttons")
-  assert.equal(new Set(rows.map((row) => row.inset).filter((x) => x !== null)).size, 1, "ranked names should line up")
-  return panel.evaluate((node) => {
+  await panel.locator(".member").first().waitFor()
+  const { rows, boxes } = await panel.evaluate((node) => {
+    const rows = Array.from(node.querySelectorAll(".member"), (member) => {
+      const box = member.getBoundingClientRect()
+      const nick = member.querySelector(".member-nick").getBoundingClientRect()
+      const more = member.parentElement.querySelector(".member-menu")?.getBoundingClientRect()
+      return {
+        height: box.height,
+        inset: member.querySelector(".role") ? nick.x - box.x : null,
+        fits: nick.top >= box.top && nick.bottom <= box.bottom && (!more || (more.top >= box.top && more.bottom <= box.bottom)),
+      }
+    })
     const rect = (selector) => {
       const box = (selector ? node.querySelector(selector) : node)?.getBoundingClientRect()
       return box ? [box.x, box.y, box.width, box.height] : null
     }
-    return {
+    const boxes = {
       "people-panel": rect(), "people-filter": rect(".search-input"), "people-title": rect(".sheet-title"),
       "close-people": rect(".sheet-head button"), "people-total": rect(".members-total"), people: rect(".members"),
       "group-owner": rect('.members-heading[aria-label^="Owners,"]'), "member-CopperComet": rect('button[title="Mention CopperComet"]'),
     }
+    return { rows, boxes }
   })
+  assert(rows.length, "Missing members in " + selector)
+  const invalid = rows.filter((row) => row.height !== 28 || !row.fits)
+  assert.deepEqual(invalid, [], "Compact member rows must contain names and moderation buttons in " + selector)
+  assert.equal(new Set(rows.map((row) => row.inset).filter((x) => x !== null)).size, 1, "ranked names should line up")
+  return boxes
 }
 
 try {
@@ -1328,6 +1305,7 @@ try {
   await channel.waitFor({ state: "hidden" })
   await page.locator(".sidebar .network-head").first().click()
   await page.locator(".stage-title .topic-line", { hasText: "Message of the day" }).waitFor()
+  await checkSelection(page.locator(".sidebar .network-head").first())
   const server = await readTopic()
   assert.equal(server.edit, null)
   assert(server.text.includes("\n\n"))
@@ -1348,6 +1326,9 @@ try {
   const layouts = []
   const measure = async (width, size) => {
     await page.setViewportSize({ width, height: 800 })
+    const expected = sidePanels({ wide: width >= wide, roomy: width >= roomy, channels: true, people: true, hasMembers: true })
+    await page.locator(".app > .sidebar").waitFor({ state: expected.channels === "Dock" ? "visible" : "detached" })
+    await page.locator(".app > .people-dock").waitFor({ state: expected.people === "Dock" ? "visible" : "detached" })
     await page.waitForSelector(".stage .row[data-lead] .body")
     await page.evaluate(async () => {
       await document.fonts.ready
@@ -1379,7 +1360,8 @@ try {
         lineHeight: Number.parseFloat(getComputedStyle(body.querySelector(".text")).lineHeight),
       }
     }, textSizes.indexOf(size))
-    if (measured.boxes["people-panel"]) Object.assign(measured.boxes, await measurePeople(".people-dock"))
+    assert.equal(Boolean(measured.boxes["people-panel"]), expected.people === "Dock", "People dock at " + width)
+    if (expected.people === "Dock") Object.assign(measured.boxes, await measurePeople(".people-dock"))
     layouts.push(measured)
   }
   const wide = layout.wide * 16
@@ -1533,6 +1515,7 @@ try {
           results.push({
             id, mode, variation,
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
+            activeText: lab('.room[aria-current="page"] .room-name'),
             choiceRadius: radius("[cmdk-item][aria-selected=true]"),
             roomRadius: radius('.room[aria-current="page"]'), toolRadius: radius(".sidebar-foot .add-network"),
             sidebar: lab(".sidebar", "backgroundColor"), active: lab('.room[aria-current="page"]', "backgroundColor"),
@@ -1551,10 +1534,34 @@ try {
   await composer.fill("/query CopperComet Hello from Chromium")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "CopperComet")
+  const privateRooms = []
+  const query = page.locator('.sidebar .room[aria-current="page"]', { hasText: "CopperComet" })
+  const heading = page.locator(".network-rooms").filter({ has: page.locator('.room[aria-current="page"]') }).locator(".list-label")
+  await page.evaluate(() => {
+    const newValue = JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })
+    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+  })
+  await page.waitForSelector('html[data-theme="meridian"][data-scheme="dark"]')
+  for (const [size, value] of textSizes.entries()) {
+    await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)
+    const label = await heading.evaluate((node) => {
+      const box = node.getBoundingClientRect()
+      const style = getComputedStyle(node)
+      return { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) }
+    })
+    const row = await query.boundingBox()
+    const name = await query.locator(".room-name").boundingBox()
+    assert.equal(label.text, "Private")
+    assert.ok(Math.abs(label.x - name.x) < 0.1)
+    assert.ok(Math.abs(label.bottom - row.y) < 0.1)
+    const [room] = await measureControls(query)
+    privateRooms.push({ size, label, indent: name.x - row.x, ink: room.ink, style: await measureControls(heading) })
+  }
+  await checkSelection(query)
   conversations.query = await menuFor("CopperComet")
   await page.keyboard.press("Escape")
   await page.click(".room:has-text('#lounge')")
-  console.log(JSON.stringify({ compose, pending, suggestions, messageActions, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
+  console.log(JSON.stringify({ compose, pending, suggestions, messageActions, privateRooms, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
   await browser.close()
 }

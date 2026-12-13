@@ -13,6 +13,7 @@ type Props = {
   readonly previous: Message | null
   readonly divider: MessageId | null
   readonly flash: MessageId | null
+  readonly touch: boolean
   readonly now: number
   readonly statusMode: StatusMode
   readonly nicks: NickFinder
@@ -20,7 +21,7 @@ type Props = {
   readonly onJump: (id: MessageId) => void
 }
 
-export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, now, statusMode, nicks, onReply, onJump }: Props) {
+export const ChunkView = memo(function ChunkView({ chunk, previous, divider, flash, touch, now, statusMode, nicks, onReply, onJump }: Props) {
   const rows = useMemo(() => buildRows(chunk.messages, previous, divider, statusMode), [chunk.messages, previous, divider, statusMode])
   return (
     <div className="chunk">
@@ -64,6 +65,7 @@ export const ChunkView = memo(function ChunkView({ chunk, previous, divider, fla
                 key={row.key}
                 message={row.message}
                 lead={row.lead}
+                touch={touch}
                 showReply={row.showReply}
                 flash={flash === row.message.id}
                 nicks={nicks}

@@ -1,13 +1,13 @@
 import { useEffect } from "react"
 
-import { deviceAlert } from "@/core/presentation"
+import { checkingDevice, deviceAlert } from "@/core/presentation"
 import type { Standing } from "@/core/alerts"
 
 import { useAlerts, useAlertsState } from "../kit"
 import { Button } from "../primitives"
 
 const explanations: Record<Standing["kind"], string> = {
-  checking: "Checking this device.",
+  checking: checkingDevice,
   unsupported: "",
   blocked: "Notifications are blocked for blabbrr in this browser. Allow them in the site settings, then come back here.",
   off: deviceAlert(false, false).hint,

@@ -1,15 +1,20 @@
 import { layout } from "@/core/presentation"
 
 export const columns = {
+  "--action-press": String(layout.actionPress),
   "--action-size": String(layout.actionSize) + "rem",
   "--action-offset": String(-layout.actionOffset) + "rem",
   "--action-fade": String(layout.actionFadeMs) + "ms",
+  "--jump-flash": String(layout.flashMs) + "ms",
   "--side-inset": String(layout.sideInset) + "rem",
   "--side-gap": String(layout.sideGap) + "rem",
   "--brand-size": String(layout.brandSize) + "rem",
   "--tool-text": String(layout.toolText) + "rem",
   "--tool-pad": String(layout.toolPad) + "rem",
   "--side-row": String(layout.sideRow) + "rem",
+  "--fold-width": String(layout.foldWidth) + "rem",
+  "--room-gap": String(layout.roomGap) + "rem",
+  "--side-note": String(layout.sideNote) + "rem",
   "--sidebar-width": String(layout.sidebar) + "rem",
   "--mention-width": String(layout.mentionWidth) + "rem",
   "--mention-height": String(layout.mentionHeight) + "rem",

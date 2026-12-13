@@ -4,7 +4,7 @@ import { useId, useState, type CSSProperties } from "react"
 import { layout, motdHint, topicSettings } from "@/core/presentation"
 import type { Buffer } from "@/protocol"
 
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Tooltip, TooltipContent, TooltipTrigger, useReturnFocus } from "../primitives"
+import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Tooltip, TooltipContent, TooltipTrigger, dialogFocus } from "../primitives"
 import { RichText } from "../timeline"
 import { topicView } from "./topic"
 
@@ -17,7 +17,7 @@ type Props = {
 export function TopicLine({ buffer, place, onSettings }: Props) {
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const focus = useReturnFocus()
+  const focus = dialogFocus()
   const creditId = useId()
   const text = buffer.topic?.text ?? ""
   const [seen, setSeen] = useState({ text, changes: 0 })
