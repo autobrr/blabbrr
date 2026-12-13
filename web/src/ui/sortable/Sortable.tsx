@@ -125,6 +125,7 @@ export function SortableItem({ id, children, ...rest }: ItemProps) {
   const list = useContext(ListContext)
   const { setNodeRef, setActivatorNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id,
+    disabled: { draggable: rest.inert === true, droppable: rest.inert === true },
     transition: stillMotion() ? null : { duration: slideMs, easing: "cubic-bezier(0.25, 1, 0.5, 1)" },
   })
   const sensed = (listeners ?? {}) as Partial<Pick<Grip, "onMouseDown" | "onTouchStart">>
@@ -140,6 +141,7 @@ export function SortableItem({ id, children, ...rest }: ItemProps) {
     onMouseDown: (event) => sensed.onMouseDown?.(event),
     onTouchStart: (event) => sensed.onTouchStart?.(event),
     onKeyDown: (event) => {
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"]'))) return
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) {
         return
       }

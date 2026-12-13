@@ -1886,6 +1886,26 @@ async function orderHeaders(url) {
       results.push(order)
     }
     const fold = row("North").locator(".network-fold")
+    const gesture = async (dx, dy, lift) => {
+      const box = await fold.boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      if (Math.abs(dy) > 20) await page.mouse.move(x, y + dy / 2)
+      await page.mouse.move(x + dx, y + dy)
+      assert.equal(await page.locator(".network-slot[data-lifted]").count(), lift, "drag threshold")
+      await page.mouse.up()
+    }
+    await gesture(layout.dragSlackPx, 0, 0)
+    assert.equal(await fold.getAttribute("aria-expanded"), "false", "click at threshold")
+    await fold.click()
+    await gesture(3, 3, 1)
+    assert.equal(await fold.getAttribute("aria-expanded"), "true", "diagonal drag release")
+    await row("North").locator(".network-menu").press("Alt+ArrowDown")
+    await page.getByRole("menu").waitFor({timeout:2000})
+    assert.deepEqual(await names.allTextContents(), ["North", "South"], "options open without reordering")
+    await page.keyboard.press("Escape")
     await fold.press("Alt+Shift+ArrowDown")
     assert.deepEqual(await names.allTextContents(), ["North", "South"])
     await move("keys", ".network-fold", "Down")
@@ -1901,6 +1921,8 @@ async function orderHeaders(url) {
     assert.equal(await fold.getAttribute("aria-expanded"), "true", "new click after drag")
     await page.request.post(url + "/advance")
     await page.locator(".muted-head[aria-expanded=false]").waitFor()
+    await gesture(0, 150, 1)
+    assert.deepEqual(await names.allTextContents(), ["North", "South"], "drag onto hidden network")
     await move("keys", ".network-fold", "Down")
     await page.locator(".muted-head").click()
     await move("drag", ".network-fold", "Up")

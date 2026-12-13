@@ -5483,6 +5483,50 @@ fn order_headers() {
     });
     let active = rt.state.chat.active;
     assert_eq!(items(&web).len(), 6);
+    let gesture = |rt: &mut Runtime<Window>, dx: f32, dy: f32, lift: bool| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find("fold-1").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + dx, y + dy);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.following_sort.is_active() || rt.state.quiet_sort.is_active(),
+            lift,
+            "drag threshold at {dx},{dy}"
+        );
+        rt.pointer_up(x + dx, y + dy);
+        rt.frame(0.016);
+    };
+    gesture(&mut rt, layout::DRAGSLACKPX, 0., false);
+    assert!(rt.state.folded.contains(&1), "click at threshold");
+    click(&mut rt, "fold-1");
+    gesture(&mut rt, 3., 3., true);
+    assert!(!rt.state.folded.contains(&1), "diagonal drag release");
+    rt.update(|_, tx| tx.focus("manage-1-trigger", true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(
+        matches!(
+            rt.state.overlay,
+            Some(menus::Overlay::Network { id: 1, .. })
+        ),
+        "options menu"
+    );
+    assert_eq!(
+        rt.state.chat.networks[0].id, 1,
+        "options open without reordering"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     rt.update(|_, tx| tx.focus("fold-1", true));
     rt.frame(0.016);
     rt.key(KeyEvent {
@@ -5514,6 +5558,8 @@ fn order_headers() {
             advance_fixture();
             wait_until(&mut rt, |rt| rt.find("muted-networks").is_some());
             assert!(rt.find("fold-2").is_none());
+            gesture(&mut rt, 0., 150., true);
+            assert_eq!(rt.state.chat.networks[0].id, 1, "drag onto hidden network");
         }
         if i == 5 {
             click(&mut rt, "muted-networks");

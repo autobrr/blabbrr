@@ -12,6 +12,7 @@ pub(crate) struct NetworkDrag {
     pub(super) scroll: Rc<Cell<rune::ScrollPos>>,
     pub(super) viewport: [f32; 4],
     pub(super) key: String,
+    lifted: bool,
     last: f64,
 }
 
@@ -40,6 +41,14 @@ pub(super) struct Grip {
 }
 
 impl Grip {
+    pub(super) fn button(&self, control: El, press: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
+        self.bind(control.on_press(move |s: &mut Window, tx: &mut Tx| {
+            if tx.press_point().is_none() || !s.network_drag.lifted {
+                press(s, tx);
+            }
+        }))
+    }
+
     pub(super) fn bind(&self, control: El) -> El {
         let grip = *self;
         let key = control.key_ref().unwrap().to_owned();
@@ -48,6 +57,7 @@ impl Grip {
             .on_drag(move |s: &mut Window, drag, tx| {
                 if drag.phase == Phase::Down {
                     s.network_drag.key.clone_from(&key);
+                    s.network_drag.lifted = false;
                 }
                 grip.handle(s, Input::Pointer(drag), tx);
             })
@@ -125,6 +135,20 @@ impl Grip {
             max_scroll: m.scroll.get().max[1],
             viewport_rect: Some(m.viewport),
         };
+        if let Input::Pointer(drag) = &input
+            && drag.phase == Phase::Move
+            && !state.is_active()
+            && drag.dx.hypot(drag.dy) <= layout::DRAGSLACKPX
+        {
+            return;
+        }
+        use rune_kit_core::sortable::SortablePhase;
+        if matches!(input, Input::Pointer(_))
+            && matches!(state.phase(),SortablePhase::Pressed {from_index,..}|SortablePhase::PointerDragging {from_index,..} if *from_index != index)
+        {
+            state.cancel();
+            return;
+        }
         let previous = state.lift_offset();
         let target = state.target().cloned();
         let event = match input {
@@ -179,6 +203,7 @@ impl Grip {
             }
         };
         let effects = state.step(event, &layout);
+        m.lifted |= state.is_active();
         if previous != state.lift_offset() || state.target() != target.as_ref() {
             tx.animated();
         } else if tx.drag_repeat() {

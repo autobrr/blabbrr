@@ -274,14 +274,14 @@ impl Window {
             .label(n.name.clone())
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .radius(7.)
-            .on_press(move |s: &mut Window, tx: &mut Tx| {
-                if folding {
-                    s.fold_network(id)
-                } else if let Some(room) = server {
-                    s.open(room, tx)
-                }
-            });
+            .radius(7.);
+        let activate = move |s: &mut Window, tx: &mut Tx| {
+            if folding {
+                s.fold_network(id)
+            } else if let Some(room) = server {
+                s.open(room, tx)
+            }
+        };
         if folding || !selected {
             name = name.hover(hover());
         }
@@ -289,7 +289,7 @@ impl Window {
             name = name.expanded(!folded).child(arrow);
         } else {
             header = header.child(
-                grip_control.bind(
+                grip_control.button(
                     row()
                         .size(layout::FOLDWIDTH * rem, layout::SIDEROW * rem)
                         .center()
@@ -302,8 +302,8 @@ impl Window {
                         .cursor(Cursor::Pointer)
                         .radius(7.)
                         .hover(hover())
-                        .child(arrow)
-                        .on_press(move |s: &mut Window| s.fold_network(id)),
+                        .child(arrow),
+                    move |s: &mut Window, _| s.fold_network(id),
                 ),
             );
             name = name.disabled(server.is_none());
@@ -368,8 +368,8 @@ impl Window {
                 &format!("{} server messages", n.name),
                 &chrome::TERMINAL,
             )
-            .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.open(room, tx));
+            .size(layout::SIDEROW * rem, layout::SIDEROW * rem);
+            button = grip_control.button(button, move |s, tx| s.open(room, tx));
             if selected {
                 button = button.fill(sidebar_colors().active);
             } else if !waiting {
@@ -389,6 +389,15 @@ impl Window {
         )
         .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
         .radius(radius_lg(rem))
+        .on_key(move |s: &mut Window, event, _| {
+            if event.mods.alt && matches!(event.key, Key::Up | Key::Down) {
+                if event.key == Key::Down {
+                    s.overlay = Some(Overlay::Network { id, context: None });
+                }
+                return true;
+            }
+            false
+        })
         .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, context: None }));
         actions.push(if open {
             options.fill(hover())
@@ -421,8 +430,8 @@ impl Window {
             &n.name,
             move |handle| {
                 let row = header
-                    .child(grip_control.bind(name))
-                    .children(actions.into_iter().map(|button| grip_control.bind(button)));
+                    .child(grip_control.button(name, activate))
+                    .children(actions);
                 let header = grip_control
                     .bind(handle.bind(row))
                     .focusable(false)
