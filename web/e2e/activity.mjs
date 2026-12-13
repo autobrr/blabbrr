@@ -524,6 +524,63 @@ async function activateLinks(url) {
   }
 }
 
+function shadows(locator) {
+  return locator.evaluate(node => {
+    const value = getComputedStyle(node).boxShadow
+    if (value === "none") return []
+    const probe = document.createElement("span")
+    document.body.appendChild(probe)
+    const layers = value.split(/, (?=[a-z]+\()/).map(layer => {
+      const [, color, lengths, inset] = layer.match(/^(.+\)) (.+?)( inset)?$/)
+      probe.style.color = "oklab(from " + color + " l a b / alpha)"
+      const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+      return { ink: [l, a, b, alpha], lengths: lengths.split(" ").map(parseFloat), inset: Boolean(inset) }
+    })
+    probe.remove()
+    return layers
+  })
+}
+
+async function chatShadows(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const views = []
+    await page.evaluate(() => { document.documentElement.dataset.text = "large" })
+    const row = page.locator('[data-row="m75"]')
+    await page.locator(".composer textarea").fill("@")
+    const popup = page.locator(".mentions")
+    await popup.waitFor()
+    await row.hover()
+    await row.locator(".row-actions").waitFor()
+    for (const { id, swatch } of catalog.themes) {
+      for (const mode of Object.keys(swatch)) {
+        await page.evaluate(({ id, mode }) => {
+          const newValue = JSON.stringify({ theme: id, mode, variations: {} })
+          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+        }, { id, mode })
+        await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
+          document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
+        if (!await row.locator(".row-actions").isVisible()) await row.hover()
+        const pill = page.locator(".pill-top")
+        const sample = {
+          id, mode, size: textSizes.indexOf("large"), actions: await shadows(row.locator(".row-actions")), popup: await shadows(popup),
+          pill: await shadows(pill), radius: await pill.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius)),
+        }
+        if (id === "napster") {
+          const { x, y, width, height } = await popup.boundingBox()
+          const clip = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+          const pixels = await pixelCross(page, clip)
+          sample.edges = [...pixels.slice(0, 12), ...pixels.slice(4 * clip.width - 12, 4 * clip.width)]
+        }
+        views.push(sample)
+      }
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
+}
+
 async function chatControls(url) {
   const results = []
   for (const theme of ["meridian", "darcula"]) {
@@ -1124,11 +1181,9 @@ async function pickerKeys(page) {
   return steps
 }
 
-async function accentPixels(page, selected, first) {
-  const { x, y, width, height } = await selected.boundingBox()
-  const clip = { x: Math.round(x - 4), y: Math.round(y - 4), width: width + 8, height: height + 8 }
+async function pixelCross(page, clip) {
   const image = await page.screenshot({ clip, animations: "disabled", scale: "css" })
-  const pixels = await page.evaluate(async (encoded) => {
+  return page.evaluate(async (encoded) => {
     const png = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }))
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
@@ -1138,6 +1193,12 @@ async function accentPixels(page, selected, first) {
     const vertical = context.getImageData(Math.floor(bitmap.width / 2), 0, 1, bitmap.height)
     return [...horizontal.data, ...vertical.data]
   }, image.toString("base64"))
+}
+
+async function accentPixels(page, selected, first) {
+  const { x, y, width, height } = await selected.boundingBox()
+  const clip = { x: Math.round(x - 4), y: Math.round(y - 4), width: width + 8, height: height + 8 }
+  const pixels = await pixelCross(page, clip)
   assert.equal(pixels.length, 2 * 36 * 4)
   assert.notDeepEqual(pixels.slice(-4), pixels.slice(-12, -8))
   if (first) assert.deepEqual(pixels.slice(0, 8), pixels.slice(8, 16), "Clip the outside of the first accent at the scroll edge")
@@ -1950,7 +2011,7 @@ async function measure(url) {
       const area = button.closest(".timeline").getBoundingClientRect()
       return { label: button.textContent, right: area.right - rect.right, edge: button.matches(".pill-top") ? rect.top - area.top : area.bottom - rect.bottom, height: rect.height }
     })
-    const unread = await pill(top)
+    const unread = { ...await pill(top), shadows: await shadows(top) }
     const marker = await page.locator(".unread-break").evaluate((node) => {
       const rect = node.getBoundingClientRect()
       const text = node.querySelector("span")
@@ -1960,7 +2021,7 @@ async function measure(url) {
     await top.waitFor({ state: "hidden" })
     assert.equal(await page.locator(".unread-break").count(), 1, "Jump erased the unread marker")
     await bottom.waitFor()
-    const latest = await pill(bottom)
+    const latest = { ...await pill(bottom), shadows: await shadows(bottom) }
     const views = []
     const summary = page.locator(".status-fold summary")
     for (const width of [1280, 390]) {
@@ -2466,6 +2527,7 @@ try {
   })
   await run("mention_focus", mentionFocus, [channel])
   await run("chat_controls", chatControls, [channel])
+  await run("chat_shadows", chatShadows, [{ ...channel, buffers: [{ ...snapshot.buffers[0], kind: "channel", name: "#test" }] }])
   roster = ranked
   const speakers = messages.map((line, i) => i < 72 ? line : {
     ...line, ...ranked[i % 6], kind: i < 78 ? "message" : "action",

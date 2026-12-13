@@ -4892,6 +4892,7 @@ fn activity_with_history() {
     };
     let pill = |rt: &Runtime<Window>, key: &str, expected: &Value| {
         let button = element(rt, key);
+        compare_shadows(rt, key, &expected["shadows"]);
         let [x, y, w, h] = button.rect;
         let [left, top, width, height] = element(rt, "timeline").rect;
         assert_eq!(button.label.as_deref(), expected["label"].as_str());
@@ -7007,6 +7008,90 @@ fn reply_keys() {
         rt.key(Key::Tab.into());
         rt.frame(0.016);
         assert_eq!(rt.state.draft.text, *expected);
+    }
+}
+
+fn compare_shadows(rt: &Runtime<Window>, key: &str, web: &Value) {
+    let pose = rt
+        .presented_pose(key)
+        .unwrap_or_else(|| panic!("Missing {key}"));
+    let layers = web.as_array().expect("measured shadows");
+    assert_eq!(pose.shadows().len(), layers.len(), "{key} shadow count");
+    for (actual, expected) in pose.shadows().iter().rev().zip(layers) {
+        let lengths: [f32; 4] = serde_json::from_value(expected["lengths"].clone()).unwrap();
+        assert_eq!(
+            actual.inset,
+            expected["inset"].as_bool().unwrap(),
+            "{key} inset"
+        );
+        let values = [actual.x, actual.y, actual.blur, actual.spread];
+        assert!(
+            values
+                .iter()
+                .zip(lengths)
+                .all(|(a, b)| (a - b).abs() < 0.01),
+            "{key} shadow {values:?} expected {lengths:?}"
+        );
+        compare_ink(actual.color, &expected["ink"], key);
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs measures chat shadows across themes"]
+fn chat_shadows() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("msg-84").is_some() && rt.state.chat.roster.members().len() == 3
+    });
+    replace_input(&mut rt, "composer", "@");
+    wait_until(&mut rt, |rt| rt.find("complete-2").is_some());
+    for sample in theme_samples(&web, false) {
+        rt.state.settings["size"] = sample["size"].clone();
+        rt.state.settings["theme"] = sample["id"].clone();
+        rt.state.settings["light"] = json!(sample["mode"] == "light");
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let (x, y) = rt.find("line-75").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.frame(layout::ACTIONFADEMS as f64 / 1000.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("message-actions-75") && e.opacity > 0.99)
+        );
+        compare_shadows(&rt, "message-actions-75", &sample["actions"]);
+        compare_shadows(&rt, "suggestions", &sample["popup"]);
+        compare_shadows(&rt, "jump-unread", &sample["pill"]);
+        let pill = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("jump-unread"))
+            .unwrap();
+        let radius = sample["radius"].as_f64().unwrap() as f32;
+        assert!(
+            (pill.radius - radius).abs() < 0.01,
+            "pill radius Rune {} Chromium {radius}",
+            pill.radius
+        );
+        if sample["id"] == "napster" {
+            let (width, height, pixels) = rt
+                .capture_subtree_pixels("suggestions")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let expected: [u8; 24] = serde_json::from_value(sample["edges"].clone()).unwrap();
+            let start = 4 * (height as usize / 2) * width as usize;
+            let end = start + 4 * width as usize;
+            let edges = [&pixels[start..start + 12], &pixels[end - 12..end]].concat();
+            assert!(
+                edges.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3),
+                "inset edges Rune {edges:?}, Chromium {expected:?}"
+            );
+        }
     }
 }
 

@@ -176,7 +176,7 @@ impl Window {
             } else {
                 foreground()
             };
-            row()
+            shadow_lg(row(), rem)
                 .key(key)
                 .role("button")
                 .label(title.to_owned())
@@ -193,10 +193,9 @@ impl Window {
                 .py(1. + gap)
                 .pl(1. + layout::MSGPILLSTART * rem)
                 .pr(1. + layout::MSGPILLEND * rem)
-                .radius(rem)
+                .radius(radius_2xl(rem))
                 .fill(if highlight { primary() } else { panel() })
                 .border(1., if highlight { blue() } else { edge() })
-                .shadow(10., 15., Color::BLACK.alpha(0.1))
                 .hover(if highlight {
                     primary()
                 } else {

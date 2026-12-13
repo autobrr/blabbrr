@@ -194,7 +194,7 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
                     .group_motion(fade, fade),
             )
     };
-    row()
+    shadow_md(row(), rem)
         .key(format!("message-actions-{id}"))
         .pin(
             None,
@@ -209,7 +209,6 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
         .border(1., edge())
         .radius(radius_lg(rem))
         .fill(panel())
-        .shadow(4., 6., Color::BLACK.alpha(0.1))
         .child(
             button(
                 "fast-reply",

@@ -124,6 +124,7 @@ const controls = {
   contrastThreshold,
   spacing: token("spacing"), textXs: token("text-xs"), textSm: token("text-sm"), medium: token("font-weight-medium", ""),
   radiusSmInset: radiusInset("sm"), radiusMdInset: radiusInset("md"), radiusXlOutset: -radiusInset("xl"),
+  radius2xlOutset: -radiusInset("2xl"),
   replyWash: wash("reply-wash"), pressAlpha: wash("press"), hoverAlpha: wash("hover"), washAlpha: wash("primary-wash"),
   settingsCurrent: wash("settings-current"), settingsCurrentHover: wash("settings-current-hover"),
 }

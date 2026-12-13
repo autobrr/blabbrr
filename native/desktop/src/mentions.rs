@@ -99,7 +99,7 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
 }
 
 pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> El {
-    let mut menu = col()
+    let mut menu = shadow_lg(col(), rem)
         .key("suggestions")
         .pin(
             Some(layout::GUTTER * rem),
@@ -112,8 +112,6 @@ pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> E
         .radius(radius_lg(rem))
         .border(1., edge())
         .fill(popover())
-        .shadow(10., 15., Color::BLACK.alpha(0.1))
-        .shadow(4., 6., Color::BLACK.alpha(0.1))
         .transition(
             Transition::offset(0., layout::MENTIONGAP * rem).combined(Transition::opacity()),
         )
