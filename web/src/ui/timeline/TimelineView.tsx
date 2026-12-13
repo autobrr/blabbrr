@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
+import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
-import { isFoldable, limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
+import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
@@ -29,9 +29,9 @@ const { followSlackPx, targetOffsetRatio } = layout
 
 function newestPage(blocks: RowBlock[], mode: StatusMode) {
   let count = 0
-  const first = blocks.findLastIndex(({ chunk }) => {
-    for (const message of chunk.messages) {
-      if (mode !== "hidden" || !isFoldable(message.kind)) count++
+  const first = blocks.findLastIndex(({ chunk, before, divider }) => {
+    for (const row of buildRows(chunk.messages, before, divider, mode)) {
+      if ("message" in row) count++
     }
     return count >= limits.page
   })

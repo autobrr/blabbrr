@@ -46,9 +46,10 @@ it("expires a jump into a cached conversation when React replays mount effects",
 })
 
 it.each([
-  [limits.tail, limits.page],
-  [limits.page + 1, limits.page + 1],
-] as const)("opens a complete page on touch from a cache of %i messages", (size, firstPage) => {
+  [limits.tail, 0, limits.page],
+  [limits.page + 1, 0, limits.page + 1],
+  [limits.page, limits.page, limits.page],
+] as const)("opens a complete page on touch from %i messages and %i grouped joins", (size, joins, firstPage) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   let resize: (() => void) | undefined
   vi.stubGlobal("ResizeObserver", class {
@@ -64,7 +65,8 @@ it.each([
   const host = document.createElement("div")
   const root = createRoot(host)
   const message = (id: number): Message => ({ id, ts: id * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false })
-  const tail = Array.from({ length: size }, (_, i) => message(i + 2))
+  const tail = Array.from({ length: size + joins }, (_, i): Message =>
+    i < size ? message(i + 2) : { ...message(i + 2), kind: "join", text: "" })
   const room: Buffer = { id: 1, network: 2, name: "birch", kind: "query", muted: false, closed: false, readUpTo: 1, newest: tail.length + 1, unread: tail.length, mentions: 0 }
   const reading: Timeline = {
     ...createTimeline(null, null), status: "ready", following: false, edge: { kind: "detached", floor: 1, tail, behind: true },
@@ -91,7 +93,7 @@ it.each([
     reports.length = 0
     const live = reduce(reading, { type: "latest" })
     show(live)
-    const keys = tail.map(message => "m" + String(message.id))
+    const keys = tail.slice(0, size).map(message => "m" + String(message.id))
     expect(rendered[0]).toEqual(keys.slice(-firstPage))
     expect(rendered.at(-1)).toEqual(keys)
     expect(new Set(reports)).toEqual(new Set([size]))
