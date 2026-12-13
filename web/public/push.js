@@ -29,13 +29,17 @@ function appWindow(client) {
   return page.origin === home.origin && (page.pathname === home.pathname || page.pathname === home.pathname + "index.html")
 }
 
-self.addEventListener("message", ({ source, data }) => {
-  if (!pending || !appWindow(source)) return
-  if (pending.client !== undefined && source.id !== pending.client) return
-  if (data === "snug-listening" || data?.type === "snug-listening") {
+self.addEventListener("message", ({ source, data, ports }) => {
+  const ready = data === "snug-listening" || data?.type === "snug-listening"
+  const reply = ready ? ports[0] : undefined
+  if (!pending || !appWindow(source) || (pending.client !== undefined && source.id !== pending.client)) {
+    reply?.postMessage(null)
+    return
+  }
+  if (ready) {
     pending.client = source.id
     if (data.buffer === pending.request.buffer && data.message === pending.request.message) pending.finish()
-    else source.postMessage(pending.request)
+    else (reply ?? source).postMessage(pending.request)
   } else if (pending.client === source.id && data === pending.request.receipt) pending.finish()
 })
 

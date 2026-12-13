@@ -44,6 +44,54 @@ async function lateNetworkSave(tapHere) {
   if (await field.isVisible()) await panel.getByRole("button", { name: "Close" }).click()
 }
 
+async function focusBeforeTap(guest, visitor, current, worker, note, landed) {
+  const active = page.locator(".sidebar .room[aria-current=page]")
+  const unread = page.locator(".sidebar .room[aria-current=page][data-unread]")
+  const backgroundMessage = async text => {
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
+      window.dispatchEvent(new Event("blur"))
+    })
+    guest.send("PRIVMSG #lounge :" + text)
+    const row = await page.locator(".row", { hasText: text }).getAttribute("data-row")
+    await unread.waitFor()
+    await page.waitForFunction(() => document.querySelector(".scroller").scrollTop === 0 && !document.hidden)
+    return Number(row.slice(1))
+  }
+  const normal = await backgroundMessage(visitor + " while in the background")
+  const readUrl = `/buffers/${current.buffer}/read`
+  const marked = page.waitForRequest(request => request.url().endsWith(readUrl) && request.postDataJSON().upTo >= normal)
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true })
+    window.dispatchEvent(new Event("focus"))
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
+    window.dispatchEvent(new Event("blur"))
+  })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  check(await unread.isVisible(), "a late worker response cannot mark a window read after it loses focus")
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true })
+    window.dispatchEvent(new Event("focus"))
+  })
+  await marked
+  check(await active.getAttribute("data-unread") === null, "ordinary focus marks the latest line read")
+  const last = await backgroundMessage(visitor + " after the mention")
+  await page.evaluate(() => { window.focusBeforeTap = true })
+  const reads = []
+  const read = request => {
+    if (request.url().endsWith(readUrl)) reads.push(request.postDataJSON().upTo)
+  }
+  page.on("request", read)
+  await worker.push(JSON.stringify({ ...note, ...current }))
+  await worker.tap()
+  await landed("the mention opens even when focus reaches the app before the tap", current)
+  await page.locator(".row[data-flash]").waitFor({ state: "detached" })
+  page.off("request", read)
+  const beforeTap = await page.evaluate(() => window.beforeTap)
+  check(beforeTap?.unread && beforeTap.focus && await active.getAttribute("data-unread") !== null && !reads.some(id => id >= last),
+    "returning focus leaves messages after the mention unread", JSON.stringify({ last, reads, beforeTap }))
+}
+
 async function beforeSnapshot(reconnect, act) {
   const stream = Promise.withResolvers()
   const requested = page.waitForRequest("**/api/events**", { timeout: 10_000 })
@@ -251,7 +299,20 @@ try {
     await page.addInitScript(() => {
       window.taps = 0
       navigator.serviceWorker.addEventListener("message", event => {
-        if (event.data?.type === "snug-open") window.taps++
+        if (event.data?.type !== "snug-open") return
+        if (!window.focusBeforeTap) {
+          window.taps++
+          return
+        }
+        window.focusBeforeTap = false
+        event.stopImmediatePropagation()
+        Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true })
+        window.dispatchEvent(new Event("focus"))
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.beforeTap = { unread: document.querySelector(".room[aria-current=page]")?.hasAttribute("data-unread"), focus: document.hasFocus() }
+          navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: event.data, source: event.source }))
+          delete document.hasFocus
+        }))
       })
     })
     await worker.tap(async launch => {
@@ -287,6 +348,7 @@ try {
         buffer: Number(localStorage.getItem("snug.lastRoom")),
         message: Number(document.querySelector(".row[data-row^=m]:not(.row-event)").dataset.row.slice(1)),
       }))
+      await focusBeforeTap(guest, visitor, current, worker, note, landed)
       const tapHere = async (name) => {
         await page.locator(`[data-panel="${name}"]`).waitFor()
         await page.locator(".row[data-flash]").waitFor({ state: "detached" })

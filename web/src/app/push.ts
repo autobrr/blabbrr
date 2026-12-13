@@ -91,19 +91,48 @@ export function followNotifications(session: Session, first: ReturnType<typeof o
     url.searchParams.delete("message")
     history.replaceState(history.state, "", url)
   }
-  if ("serviceWorker" in navigator) {
-    let received: string | undefined
-    navigator.serviceWorker.addEventListener("message", (event) => {
-      const asked = openRequest.safeParse(event.data)
-      if (!asked.success) return
-      const { buffer, message, receipt } = asked.data
-      if (receipt !== undefined) {
-        event.source?.postMessage(receipt)
-        if (receipt === received) return
-        received = receipt
-      }
+  const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null
+  let received: string | undefined
+  const receive = (data: unknown, source: MessageEventSource | null) => {
+    const asked = openRequest.safeParse(data)
+    if (!asked.success) return
+    const { buffer, message, receipt } = asked.data
+    if (receipt === undefined || receipt !== received) {
+      received = receipt
       session.queueNotification(buffer, message)
-    })
-    navigator.serviceWorker.controller?.postMessage(first === null ? "snug-listening" : { type: "snug-listening", ...first })
+    }
+    if (receipt !== undefined) source?.postMessage(receipt)
   }
+  worker?.addEventListener("message", event => receive(event.data, event.source))
+  worker?.controller?.postMessage(first === null ? "snug-listening" : { type: "snug-listening", ...first })
+
+  let cancel: (() => void) | undefined
+  const report = () => {
+    cancel?.()
+    const focused = document.visibilityState === "visible" && document.hasFocus()
+    const controller = worker?.controller
+    const { active, buffers } = session.getState()
+    if (!focused || !controller || !buffers.some(entry => entry.id === active && entry.unread > 0)) {
+      session.attend(focused)
+      return
+    }
+    const { port1, port2 } = new MessageChannel()
+    const resume = (data?: unknown) => {
+      cancel?.()
+      if (data) receive(data, controller)
+      session.attend(true)
+    }
+    const timer = setTimeout(resume, 500)
+    cancel = () => {
+      clearTimeout(timer)
+      port1.close()
+      cancel = undefined
+    }
+    port1.onmessage = event => resume(event.data)
+    controller.postMessage("snug-listening", [port2])
+  }
+  report()
+  document.addEventListener("visibilitychange", report)
+  window.addEventListener("focus", report)
+  window.addEventListener("blur", report)
 }

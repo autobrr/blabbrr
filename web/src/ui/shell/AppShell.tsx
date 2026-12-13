@@ -61,19 +61,6 @@ export function AppShell() {
     return () => session.stop()
   }, [session])
 
-  useEffect(() => {
-    const report = () => session.attend(document.visibilityState === "visible" && document.hasFocus())
-    report()
-    document.addEventListener("visibilitychange", report)
-    window.addEventListener("focus", report)
-    window.addEventListener("blur", report)
-    return () => {
-      document.removeEventListener("visibilitychange", report)
-      window.removeEventListener("focus", report)
-      window.removeEventListener("blur", report)
-    }
-  }, [session])
-
   return <AccountView key={username ?? ""} />
 }
 
