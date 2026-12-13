@@ -428,6 +428,59 @@ fn in_channel() -> Chat {
 }
 
 #[test]
+fn unrelated_network_updates_reuse_the_active_member_list() {
+    let mut chat = in_channel();
+    let id = chat.http("/members");
+    let members: Vec<_> = (0..5000)
+        .map(|i| json!({"nick":format!("guest{i}")}))
+        .collect();
+    chat.response(id, json!({"members":members,"may":[]}));
+    let list = chat.people("");
+    assert!(list.rows.len() >= 5000);
+    chat.frame("networks-ordered", json!({"networks":[2,1]}));
+    assert_eq!(chat.networks[0].name, "South");
+    assert!(
+        std::rc::Rc::ptr_eq(&list, &chat.people("")),
+        "rebuilt members on reorder"
+    );
+    chat.frame(
+        "network",
+        json!({"id":1,"name":"North","nick":"guest1","phase":"ready","revision":2}),
+    );
+    assert_eq!(chat.networks[1].nick, "guest1");
+    assert!(
+        std::rc::Rc::ptr_eq(&list, &chat.people("")),
+        "rebuilt members on unrelated nick"
+    );
+    chat.frame(
+        "network",
+        json!({"id":2,"name":"South","nick":"fox","phase":"connecting","revision":2}),
+    );
+    assert_eq!(chat.networks[0].phase, "connecting");
+    assert!(
+        std::rc::Rc::ptr_eq(&list, &chat.people("")),
+        "rebuilt members on status change"
+    );
+    chat.frame(
+        "network",
+        json!({"id":2,"name":"South","nick":"guest2","phase":"ready","revision":3}),
+    );
+    let current = chat.people("");
+    assert!(
+        current.rows.iter().any(|row| row.key == "member-guest2"
+            && matches!(row.content, MemberContent::Member { mine: true, .. })),
+        "missed own nick change"
+    );
+    chat.open(1);
+    assert!(chat.people("").rows.is_empty());
+    chat.frame(
+        "network",
+        json!({"id":1,"name":"New North","nick":"guest1","phase":"ready","revision":3}),
+    );
+    assert_eq!(chat.roster.button.show, "Show the people in New North");
+}
+
+#[test]
 fn roster_follows_changes_during_a_read_and_ignores_late_results_after_returning() {
     let mut chat = in_channel();
     let first = chat.http("/members");

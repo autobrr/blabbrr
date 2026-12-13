@@ -116,7 +116,7 @@ let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
 let pings: PingEditor
 let session: Session
-let previous: SessionState | undefined
+let last: { state: SessionState; name: string; me: string } | undefined
 const transcript = createTranscript()
 const scrollPane = paneWheel()
 let flash: number | undefined
@@ -354,6 +354,7 @@ export function input(raw: string) {
 }
 
 export function drain() {
+  const previous = last?.state
   const state = session.getState()
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
@@ -372,13 +373,14 @@ export function drain() {
   const room = buffers.find((b) => b.id === active)
   const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
   const members = roster.data?.members
-  const rosterChanged = roster !== previous?.roster || networks !== previous.networks || room?.name !== previous.buffers.find((b) => b.id === previous?.active)?.name
+  const name = room ? placeName(room, networks) : ""
+  const rosterChanged = roster !== previous?.roster || name !== last?.name || me !== last.me
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const command = active === null ? null : composer.state(active)
   const result = JSON.stringify({
     roster: rosterChanged ? {
       state: roster.state,
-      button: memberButton(room ? placeName(room, networks) : "", members?.length),
+      button: memberButton(name, members?.length),
       members, invite: roster.data?.may.includes("invite"),
     } : undefined,
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
@@ -401,14 +403,14 @@ export function drain() {
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
-      history: historyPanel(timeline, room ? placeName(room, networks) : ""),
+      history: historyPanel(timeline, name),
       hasNewer: timeline?.edge.kind === "detached",
       following: timeline?.following ?? true,
       unseen: timeline?.unseen.count ?? 0,
     } : undefined,
   })
   completed = undefined
-  previous = state
+  last = { state, name, me }
   problem = undefined
   return result
 }
