@@ -445,6 +445,14 @@ async function measurePicker(panel) {
     return { boxes, texts }
   })
   const closed = await read()
+  const [x, y, width, height] = closed.boxes["tracker-field"]
+  const captureField = async () => [...await page.screenshot({
+    clip: { x, y, width, height }, animations: "disabled", scale: "css",
+  })]
+  const customButton = panel.getByRole("button", { name: /Another network/ })
+  await input.press("Tab")
+  assert(await customButton.evaluate(node => node === document.activeElement))
+  const placeholder = await captureField()
   await input.press("ArrowDown")
   await list.waitFor()
   await list.evaluate((node) => Promise.allSettled(node.parentElement.getAnimations().map((animation) => animation.finished)))
@@ -466,10 +474,11 @@ async function measurePicker(panel) {
   await input.fill("absent-0000")
   const empty = await list.innerText()
   assert.equal(await options.count(), 0)
+  const query = await captureField()
   await input.press("Escape")
   await list.waitFor({ state: "hidden" })
   assert(await panel.isVisible())
-  await panel.getByRole("button", { name: /Another network/ }).click()
+  await customButton.click()
   const custom = await measureSetup(panel)
   await panel.locator("summary").click()
   const more = await measureSetup(panel)
@@ -500,7 +509,7 @@ async function measurePicker(panel) {
   const soju = await measureSoju(panel)
   await panel.getByRole("button", { name: "Back to the tracker list" }).click()
   await input.waitFor()
-  return { ...closed, overlay, count, empty, custom, more, preset, previews, command, soju }
+  return { ...closed, placeholder, query, overlay, count, empty, custom, more, preset, previews, command, soju }
 }
 
 async function measureSetup(panel) {

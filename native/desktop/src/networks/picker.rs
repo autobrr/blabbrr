@@ -136,10 +136,12 @@ impl Window {
 
     fn tracker_field(&self, picker: &TrackerPicker, width: f32) -> El {
         let rem = self.rem();
+        let height = 2.5 * rem;
+        let line_height = 1.25 * rem;
         let open = self.form.tracker.is_some();
         group()
             .key("tracker-field")
-            .h(2.5 * rem)
+            .h(height)
             .pl(0.75 * rem + 1.)
             .pr(0.25 * rem + 1.)
             .gap(0.5 * rem)
@@ -161,12 +163,13 @@ impl Window {
                     .expanded(open)
                     .description(&picker.hint)
                     .placeholder(&picker.placeholder, dim())
+                    .fill(Color::TRANSPARENT)
                     .font(
                         TextStyle::new(if width < 768. { rem } else { 0.875 * rem }, 400.)
-                            .lh(1.25 * rem),
+                            .lh(line_height),
                     )
-                    .h(2.5 * rem)
-                    .py(0.)
+                    .h(height)
+                    .py((height - line_height) / 2.)
                     .mr(0.25 * rem)
                     .on_input_change(|s: &mut Window, tx: &mut Tx| {
                         s.form.tracker = Some(0);
