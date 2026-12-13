@@ -584,6 +584,29 @@ async function setupLink(url) {
   }
 }
 
+async function measureUnderline(page, locator, box) {
+  const { x, width } = await locator.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const rect = range.getBoundingClientRect()
+    return { x: Math.ceil(rect.left), width: Math.floor(rect.right) - Math.ceil(rect.left) }
+  })
+  const clip = { x, y: Math.round(box.y), width, height: Math.round(box.height) + 4 }
+  const painted = await readPixels(page, clip, "all")
+  await locator.evaluate(node => { node.style.textDecorationLine = "none" })
+  const plain = await readPixels(page, clip, "all")
+  await locator.evaluate(node => { node.style.removeProperty("text-decoration-line") })
+  const rows = Array.from({ length: clip.height }, (_, y) => y).filter(y => {
+    let changed = 0
+    for (let x = 0; x < width; x++) {
+      const start = 4 * (y * width + x)
+      if (painted.slice(start, start + 4).some((value, i) => value !== plain[start + i])) changed++
+    }
+    return changed > width / 4
+  })
+  return { thickness: rows.length, offset: rows.length ? rows[0] - Math.round(box.height) / 2 : null }
+}
+
 async function activateLinks(url) {
   const { browser, page } = await openHistory(url, ".link-preview-card")
   try {
@@ -599,17 +622,52 @@ async function activateLinks(url) {
     })
     const row = page.locator('[data-row="m84"]')
     const card = row.locator(".link-preview-card")
+    const link = row.locator(".text a")
+    const title = card.locator(".link-preview-title")
+    const line = async locator => (await measureUnderline(page, locator, await locator.boundingBox())).thickness
+    const resting = await line(link)
+    assert.equal(await line(title), 0)
+    await link.hover()
+    const hover = await line(link)
+    await card.hover()
+    const titleHover = await line(title)
+    assert(resting > 0 && hover > resting && titleHover > 0, JSON.stringify({ resting, hover, titleHover }))
+    const [surface] = await measureControls(card)
+    const menu = row.locator(".link-preview-menu")
+    const box = await menu.boundingBox()
+    await page.mouse.click(box.x - 4, box.y + box.height / 2, { button: "middle" })
+    assert.equal(await line(title), 0)
+    await page.mouse.click(box.x - 4, box.y + box.height / 2)
+    await page.getByRole("menu").waitFor({ timeout: 3000 })
+    await page.keyboard.press("Escape")
     await card.hover()
     await row.locator(".link-preview-menu").click({ button: "middle" })
     assert.deepEqual(await page.evaluate(() => window.activation), [])
     await card.click({ button: "middle" })
     await card.click()
     await card.press("Enter")
-    await row.locator(".text a").click({ button: "middle" })
+    await link.click({ button: "middle" })
+    await link.click()
+    await link.press("Enter")
+    await link.hover()
+    const focus = async locator => {
+      await locator.press("Space")
+      return locator.evaluate(node => {
+        const style = getComputedStyle(node)
+        return [node.matches(":focus-visible"), parseFloat(style.outlineWidth), parseFloat(style.outlineOffset)]
+      })
+    }
+    const inlineFocus = await focus(link)
+    await page.keyboard.press("Tab")
+    assert(await card.evaluate(node => document.activeElement === node))
+    const cardFocus = await focus(card)
+    const top = await page.locator(".scroller").evaluate(node => node.scrollTop)
+    await page.keyboard.press("Shift+Space")
+    await page.waitForFunction(before => document.querySelector(".scroller").scrollTop < before, top, { timeout: 3000 })
     const opened = await page.evaluate(() => window.activation)
     const target = new URL(previewLink).href
-    assert.deepEqual(opened, Array.from({ length: 4 }, () => [target, "_blank"]))
-    return opened.map(([href]) => href)
+    assert.deepEqual(opened, Array.from({ length: 6 }, () => [target, "_blank"]))
+    return { opened: opened.map(([href]) => href), resting, hover, titleHover, surface, inlineFocus, cardFocus }
   } finally {
     await browser.close()
   }
@@ -731,15 +789,8 @@ async function chatControls(url) {
       assert.equal(await match.textContent(), "irc")
       const box = await menu.locator(".mention-nick").boundingBox()
       const [{ ink }] = await measureControls(match)
-      const range = await match.boundingBox()
-      const clip = { x: Math.floor(range.x + range.width / 2), y: Math.round(box.y), width: 1, height: Math.round(box.height) }
-      const painted = await pixelCross(page, clip)
-      await match.evaluate(node => { node.style.textDecoration = "none" })
-      const plain = await pixelCross(page, clip)
-      const rows = Array.from({ length: clip.height }, (_, y) => y).filter(y =>
-        painted.slice(4 + y * 4, 8 + y * 4).some((value, i) => value !== plain[4 + y * 4 + i]))
-      assert(rows.length > 0)
-      const underline = { ink, thickness: rows.length, offset: rows[0] - clip.height / 2 }
+      const underline = { ink, ...await measureUnderline(page, match, box) }
+      assert(underline.thickness > 0)
       results.push({ theme, surface, buttons, popup, selected, other, nick, underline })
     } finally {
       await browser.close()
@@ -1288,18 +1339,23 @@ async function pickerKeys(page) {
   return steps
 }
 
-async function pixelCross(page, clip) {
+function pixelCross(page, clip) {
+  return readPixels(page, clip, "cross")
+}
+
+async function readPixels(page, clip, mode) {
   const image = await page.screenshot({ clip, animations: "disabled", scale: "css" })
-  return page.evaluate(async (encoded) => {
+  return page.evaluate(async ({ encoded, mode }) => {
     const png = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }))
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
     const context = canvas.getContext("2d")
     context.drawImage(bitmap, 0, 0)
+    if (mode === "all") return [...context.getImageData(0, 0, bitmap.width, bitmap.height).data]
     const horizontal = context.getImageData(0, Math.floor(bitmap.height / 2), bitmap.width, 1)
     const vertical = context.getImageData(Math.floor(bitmap.width / 2), 0, 1, bitmap.height)
     return [...horizontal.data, ...vertical.data]
-  }, image.toString("base64"))
+  }, { encoded: image.toString("base64"), mode })
 }
 
 async function accentPixels(page, selected, first) {

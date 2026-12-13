@@ -79,6 +79,10 @@
     --msg-mark-width: 3px;
     --msg-match-thickness: 2px;
     --msg-match-offset: 0.2em;
+    --msg-link-thickness: 1px;
+    --msg-link-hover: 2px;
+    --msg-link-offset: 0.15em;
+    --msg-menu-outset: 0.5rem;
     --msg-edge-gap: 0.75rem;
     --msg-edge-pad: 18px;
     --msg-edge-size: 0.8125rem;
@@ -1356,12 +1360,12 @@
   :is(.text, .topic-full) a {
     color: var(--accent-ink);
     text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 0.15em;
+    text-decoration-thickness: var(--msg-link-thickness);
+    text-underline-offset: var(--msg-link-offset);
   }
 
   :is(.text, .topic-full) a:hover {
-    text-decoration-thickness: 2px;
+    text-decoration-thickness: var(--msg-link-hover);
   }
 
   .irc[data-bg] {
@@ -3373,7 +3377,7 @@
 
   .link-preview-card:hover .link-preview-title {
     text-decoration: underline;
-    text-underline-offset: 0.15em;
+    text-underline-offset: var(--msg-link-offset);
   }
 
   .link-preview-description {
@@ -3422,7 +3426,7 @@
   .link-preview-menu::after {
     content: "";
     position: absolute;
-    inset: -0.5rem;
+    inset: calc(-1 * var(--msg-menu-outset));
   }
 
   .link-preview-menu svg {

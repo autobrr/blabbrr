@@ -71,6 +71,14 @@ pub fn stack() -> El {
 pub fn nav(key: &str, title: &str, screen: Screen) -> El {
     action(key, title).on_press(move |s: &mut Window, tx: &mut Tx| s.show(screen, tx))
 }
+pub fn link_space(scroller: &'static str, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !matches!(&event.key, Key::Text(text) if text == " ") {
+        return false;
+    }
+    tx.scroll_page(scroller, if event.mods.shift { -1 } else { 1 });
+    true
+}
+
 pub fn open_web_link(_: &mut Window, url: &str, tx: &mut Tx) {
     if let Some((scheme, _)) = url.split_once("://")
         && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))

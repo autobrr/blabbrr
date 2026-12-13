@@ -3215,7 +3215,17 @@ fn compare_irc(
                 .iter()
                 .find(|&&(from, to, _)| from == span.start as usize && to == span.end as usize)
                 .map(|&(_, _, color)| color.unwrap_or(glyph));
-            for (name, decoration) in [("underline", span.underline), ("strike", strike)] {
+            let underline = line
+                .links
+                .iter()
+                .map(|anchor| anchor.line(TextStyle::new(size, 400.), false))
+                .find(|line| {
+                    line.range().start <= span.start as usize
+                        && line.range().end >= span.end as usize
+                })
+                .and_then(|line| line.decoration_color())
+                .or(span.underline);
+            for (name, decoration) in [("underline", underline), ("strike", strike)] {
                 assert_eq!(
                     decoration.is_some(),
                     !style[name].is_null(),
@@ -3313,7 +3323,7 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
     let quote = views[0]["samples"][1]["id"].as_u64().unwrap();
     rt.update(|s, tx| s.jump(s.chat.active.unwrap(), quote, tx));
     wait_for(rt, |s| s.chat.flash == Some(quote));
-    for view in items(views) {
+    for view in at_widths(views, &[1280, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
         let compact = width < 1280.;
         rt.set_viewport((width, 800.), 1.);
@@ -3347,8 +3357,19 @@ fn inspect_transcript(rt: &mut Runtime<Window>, views: &Value) {
                     .collect();
                 assert_eq!(actual.len(), links.len());
                 for (link, expected) in actual.iter().zip(links) {
-                    assert_eq!(link.key.as_deref(), expected.as_str());
                     assert_eq!(link.label.as_deref(), expected.as_str());
+                    let [x, y, w, h] = link.rect;
+                    let (x, y) = (x + w / 2., y + h / 2.);
+                    rt.pointer_move(x, y);
+                    rt.frame(0.016);
+                    rt.button_down(x, y, rune::PointerButton::Middle);
+                    rt.button_up(x, y, rune::PointerButton::Middle);
+                    rt.frame(0.016);
+                    assert_eq!(
+                        json!(rt.take_url_requests()),
+                        json!([expected]),
+                        "styled link target"
+                    );
                 }
                 let s = &rt.state;
                 let row = s
@@ -8188,12 +8209,81 @@ fn swatch_styles() {
 #[test]
 #[ignore = "web/e2e/activity.mjs checks preview and inline link activation"]
 fn activate_links() {
-    let expected: Vec<String> =
-        serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let expected: Vec<String> = serde_json::from_value(web["opened"].clone()).unwrap();
+    assert_eq!(expected.len(), 6);
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("card-84").is_some());
     rt.settle_all();
     rt.frame(0.016);
+    let inline = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                e.role == "link" && e.text.as_deref() == Some("HtTpS://example.invalid:8443/Path")
+            })
+            .unwrap()
+    };
+    let node = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let underline = |rt: &Runtime<Window>, key: &str, thickness: f32| {
+        let [left, top, width, height] = node(rt, key).rect;
+        let ink = blue().premul_srgb(1.);
+        let lines: Vec<_> = rt
+            .instances()
+            .iter()
+            .filter(|p| {
+                let [x, y, w, h] = p.rect;
+                x >= left - 1.
+                    && x < left + width
+                    && y >= top
+                    && y < top + height
+                    && w > 8.
+                    && h <= 4.
+                    && p.params[1] == 0.
+                    && p.fill.iter().zip(ink).all(|(a, b)| (a - b).abs() < 0.003)
+            })
+            .map(|p| p.rect)
+            .collect();
+        if thickness == 0. {
+            assert!(lines.is_empty(), "unexpected {key} underline {lines:?}");
+        } else {
+            assert_eq!(
+                lines.len(),
+                1,
+                "{key} underline missing or duplicated {lines:?}"
+            );
+            assert_eq!(lines[0][3], thickness, "{key} thickness");
+        }
+    };
+    let hover = |rt: &mut Runtime<Window>, (x, y)| {
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    underline(&rt, "text-84", web["resting"].as_f64().unwrap() as f32);
+    let [x, y, w, h] = inline(&rt).rect;
+    hover(&mut rt, (x + w / 2., y + h / 2.));
+    underline(&rt, "text-84", web["hover"].as_f64().unwrap() as f32);
+    underline(&rt, "card-title-84", 0.);
+    let card = rt.find("card-84").unwrap();
+    hover(&mut rt, card);
+    underline(&rt, "text-84", web["resting"].as_f64().unwrap() as f32);
+    underline(
+        &rt,
+        "card-title-84",
+        web["titleHover"].as_f64().unwrap() as f32,
+    );
+    compare_ink(
+        node(&rt, "card-84").effective_fill.unwrap(),
+        &web["surface"]["fill"],
+        "preview hover",
+    );
     let middle = |rt: &mut Runtime<Window>, key| {
         let (mut x, y) = rt.find(key).unwrap();
         if key == "text-84" {
@@ -8239,9 +8329,120 @@ fn activate_links() {
     middle(&mut rt, "text-84");
     assert_eq!(
         rt.take_url_requests(),
-        expected[3..],
+        expected[3..4],
         "middle click on inline link"
     );
+    let [x, y, w, h] = inline(&rt).rect;
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_up(x + w / 2., y + h / 2.);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[4..5],
+        "primary click on inline link"
+    );
+    hover(&mut rt, (x + w / 2., y + h / 2.));
+    rt.update(|_, tx| tx.focus("text-84", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(
+        rt.take_url_requests(),
+        expected[5..],
+        "Enter on inline link"
+    );
+    for key in ["inlineFocus", "cardFocus"] {
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.016);
+        assert!(rt.take_url_requests().is_empty(), "Space activated {key}");
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused && e.role == "link")
+            .expect("focused link");
+        assert_eq!(element.focus_visible, web[key][0]);
+        let ink = ring().premul_srgb(1.);
+        let [left, top, width, height] = element.rect;
+        let stroke = web[key][1].as_f64().unwrap() as f32;
+        let gap = web[key][2].as_f64().unwrap() as f32;
+        let em = node(&rt, "text-84").text_style.unwrap().size;
+        let pad = gap + stroke;
+        assert!(
+            rt.instances().iter().any(|paint| {
+                let [x, y, w, h] = paint.rect;
+                (x - left + pad).abs() <= 1.
+                    && (w - width - 2. * pad).abs() <= 1.
+                    && if key == "inlineFocus" {
+                        let leading = (height - em) / 2.;
+                        y <= top + leading && y + h >= top + height - leading
+                    } else {
+                        (y - top + pad).abs() <= 1. && (h - height - 2. * pad).abs() <= 1.
+                    }
+                    && paint.params[0] == stroke
+                    && paint
+                        .border
+                        .iter()
+                        .zip(ink)
+                        .all(|(a, b)| (a - b).abs() < 0.003)
+            }),
+            "missing {key} ring"
+        );
+        if key == "inlineFocus" {
+            assert_eq!(element.path, inline(&rt).path);
+            rt.key(Key::Tab.into());
+            rt.frame(0.016);
+        } else {
+            assert_eq!(element.key.as_deref(), Some("card-84"));
+        }
+    }
+    assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
+    rt.key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(
+        rt.scroll_at_bottom("timeline"),
+        Some(false),
+        "Shift+Space should scroll"
+    );
+    assert!(rt.take_url_requests().is_empty());
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("timeline"));
+    rt.frame(0.016);
+    let [x, y, _, h] = node(&rt, "preview-84-trigger").rect;
+    let (x, y) = (x - 4., y + h / 2.);
+    hover(&mut rt, (x, y));
+    underline(&rt, "card-title-84", 0.);
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+    rt.frame(0.016);
+    assert!(
+        rt.take_url_requests().is_empty(),
+        "options edge opened the preview"
+    );
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(
+        rt.find("preview-84-menu").is_some(),
+        "options edge missed menu"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    assert!(
+        rt.find("preview-84-menu").is_some(),
+        "secondary click on options"
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     let url = rt.state.chat.lines.last().unwrap().text.clone();
     rt.update(|s, tx| s.preview(3, &url, tx));
     rt.frame(0.016);

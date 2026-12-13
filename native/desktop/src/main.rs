@@ -53,6 +53,8 @@ include!(concat!(env!("BLABBRR_BINDINGS"), "/desktop.rs"));
 struct Window {
     chat: Chat,
     media: media::Media,
+    hovered_link: Option<(conversation::LinkSource, usize)>,
+    focused_link: Option<(conversation::LinkSource, usize)>,
     handle: Option<rune::AppHandle<Window>>,
     signing_in: bool,
     demo: bool,

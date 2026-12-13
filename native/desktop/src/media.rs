@@ -232,14 +232,24 @@ impl Window {
                 .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
                 .wrap(),
         );
+        let source = conversation::LinkSource::Card(id);
         if let Some(title) = v["title"].as_str() {
-            words = words.child(
-                label(title, size, 650., blue())
-                    .key(format!("card-title-{id}"))
-                    .font(TextStyle::new(size, 650.).lh(leading))
-                    .wrap()
-                    .max_lines(2),
-            );
+            let font = TextStyle::new(size, 650.).lh(leading);
+            let mut heading = label(title, size, 650., blue())
+                .key(format!("card-title-{id}"))
+                .font(font)
+                .wrap()
+                .max_lines(2);
+            if self.hovered_link == Some((source, 0)) {
+                heading = heading.text_decoration(underline(
+                    0..title.len(),
+                    font,
+                    layout::MSGLINKOFFSET,
+                    layout::MSGLINKTHICKNESS,
+                    blue(),
+                ));
+            }
+            words = words.child(heading);
         }
         if let Some(info) = v["description"].as_str() {
             words = words.child(
@@ -257,12 +267,12 @@ impl Window {
         card = card
             .min_w(0.)
             .max_w(layout::PREVIEWMAX * rem)
-            .radius(0.375 * rem);
+            .radius(radius_md(rem));
         if !picture {
             card = card
-                .corners([0., 0.55 * rem - 2., 0.55 * rem - 2., 0.])
+                .corners([0., radius_md(rem), radius_md(rem), 0.])
                 .fill(foreground().alpha(0.04))
-                .hover(hover())
+                .hover_fill(foreground().alpha(layout::HOVERALPHA))
                 .pl(3. + 0.75 * rem)
                 .pr(2.25 * rem)
                 .pt(if wide { 0.6 * rem } else { 0.5 * rem })
@@ -283,7 +293,7 @@ impl Window {
             };
             let image = image
                 .key(format!("card-image-{id}"))
-                .radius(if picture { 0.375 * rem } else { 0.25 * rem })
+                .radius(if picture { radius_md(rem) } else { 0.25 * rem })
                 .pixels_fit(
                     photo,
                     if thumb {
@@ -308,15 +318,24 @@ impl Window {
         let site = site.to_owned();
         let target = site.clone();
         let keyboard = site.clone();
+        let options = move |s: &mut Window| s.open_preview_menu(room, id, &target, None);
         let side = layout::PREVIEWBUTTON * rem;
         let inset = layout::PREVIEWINSET * rem;
+        let outset = Some(-layout::MSGMENUOUTSET * rem);
         let mut button = chrome::button(
             &format!("{key}-trigger"),
             v["menuLabel"].as_str()?,
             &chrome::OPTIONS,
         )
         .size(side, side)
-        .radius(0.55 * rem - 4.)
+        .radius(radius_sm(rem))
+        .child(
+            el().pin(outset, outset, outset, outset)
+                .cursor(Cursor::Pointer)
+                .on_middle_press(|_: &mut Window| {})
+                .on_press(options.clone())
+                .focusable(false),
+        )
         .pin(None, Some(inset), Some(inset), None)
         .on_key(move |s: &mut Window, event, _| {
             if event.key != Key::Down || event.mods != rune::Mods::default() {
@@ -326,7 +345,7 @@ impl Window {
             true
         })
         .on_middle_press(|_: &mut Window| {})
-        .on_press(move |s: &mut Window| s.open_preview_menu(room, id, &target, None));
+        .on_press(options);
         if picture {
             button = button.fill(bg().alpha(0.75));
         } else if open {
@@ -344,17 +363,30 @@ impl Window {
                 .pt((0.3 * rem - 3.).max(0.))
                 .pb(0.15 * rem)
                 .child(
-                    card.key(format!("card-{id}"))
+                    row()
                         .hover_group_pointer()
-                        .cursor(Cursor::Pointer)
-                        .role("link")
-                        .label(link.clone())
-                        .pointer_buttons([rune::PointerButton::Middle])
-                        .focusable(true)
-                        .on_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &link, tx))
                         .on_secondary_press(move |s: &mut Window, point, _| {
                             s.open_preview_menu(room, id, &site, Some(point))
                         })
+                        .min_w(0.)
+                        .child(
+                            card.key(format!("card-{id}"))
+                                .focus_ring(2., 2., ring())
+                                .on_key_preview(|_: &mut Window, ev, tx| {
+                                    link_space("timeline", ev, tx)
+                                })
+                                .on_hover_change(move |s: &mut Window, over, _| {
+                                    s.hover_link(source, over.then_some(0))
+                                })
+                                .cursor(Cursor::Pointer)
+                                .role("link")
+                                .label(link.clone())
+                                .pointer_buttons([rune::PointerButton::Middle])
+                                .focusable(true)
+                                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                                    open_web_link(s, &link, tx)
+                                }),
+                        )
                         .child(button),
                 ),
         )

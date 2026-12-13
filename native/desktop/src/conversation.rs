@@ -72,15 +72,17 @@ impl Window {
             );
         }
         let ink = body_ink(m, item.quote);
-        let text = rich_text(
-            &item.pieces,
-            &item.links,
-            action.then_some((&m.nick, item.mark.as_ref())),
-            TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
-            ink,
-        )
-        .w_full()
-        .key(format!("text-{}", m.id));
+        let text = self
+            .rich_text(
+                LinkSource::Message(m.id),
+                &item.pieces,
+                &item.links,
+                action.then_some((&m.nick, item.mark.as_ref())),
+                TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
+                ink,
+            )
+            .w_full()
+            .key(format!("text-{}", m.id));
         content = content.child(text);
         if let Some(card) = self.card(m, item, size) {
             content = content.child(card.mt(3.))
@@ -238,7 +240,7 @@ fn readable(color: Color, background: bool) -> Color {
 pub(super) struct Inline {
     pub body: String,
     pub spans: Vec<rune::Span>,
-    pub links: Vec<rune::Link>,
+    pub links: Vec<Anchor>,
     pub strikes: Vec<(usize, usize, Option<Color>)>,
 }
 
@@ -290,9 +292,11 @@ pub(super) fn inline(
             span.mono = look.mono;
             span.size = look.mono.then_some(layout::MSGMONO * size);
             span.weight = look.bold.then_some(700.);
-            if link.is_some() {
-                span.underline = Some(blue());
-            } else if look.underline {
+            if link.is_some() && span.bg.is_none() {
+                span.bg = Some(Color::TRANSPARENT);
+                span.bg_pad = 4.;
+            }
+            if look.underline {
                 span.underline = Some(span.color.unwrap_or(ink));
             }
             if look.strike {
@@ -308,35 +312,133 @@ pub(super) fn inline(
             }
             line.spans.push(span);
         }
-        if let Some(url) = link {
-            line.links
-                .push(rune::Link::new(start..line.body.len(), url.as_str()));
+        if link.is_some() {
+            line.links.push(Anchor {
+                index: group[0].link as usize,
+                bytes: start..line.body.len(),
+            });
         }
     }
     line
 }
 
-pub fn rich_text(
-    pieces: &[blabbrr_core::Piece],
-    links: &[String],
-    author: Option<(&str, Option<&RoleMark>)>,
-    font: TextStyle,
-    ink: Color,
-) -> El {
-    let line = inline(pieces, links, author, font.size, ink);
-    let mut text = text(line.body)
-        .font(font)
-        .color(ink)
-        .w_full()
-        .wrap_anywhere()
-        .selectable_text(true)
-        .spans(line.spans)
-        .strikes(line.strikes);
-    if let Some((_, Some(mark))) = author {
-        text = text.text_help(0..mark.symbol.len(), &mark.title);
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum LinkSource {
+    Message(u64),
+    Topic,
+    Setup,
+    Card(u64),
+}
+
+pub(super) struct Anchor {
+    index: usize,
+    bytes: std::ops::Range<usize>,
+}
+
+impl Anchor {
+    pub(super) fn line(&self, font: TextStyle, hovered: bool) -> rune::TextDecoration {
+        let thickness = if hovered {
+            layout::MSGLINKHOVER
+        } else {
+            layout::MSGLINKTHICKNESS
+        };
+        underline(
+            self.bytes.clone(),
+            font,
+            layout::MSGLINKOFFSET,
+            thickness,
+            blue(),
+        )
     }
-    for link in line.links {
-        text = text.link(link);
+}
+
+impl Window {
+    pub(super) fn focus_link(
+        &self,
+        link: rune::Link,
+        source: LinkSource,
+        index: usize,
+    ) -> rune::Link {
+        let paint = rune::LinkPaint::new().ring(ring(), 2.);
+        let link = link.focused(paint);
+        if self.focused_link == Some((source, index)) {
+            link.hover(paint)
+        } else {
+            link
+        }
     }
-    text.on_link(open_web_link)
+
+    pub(super) fn link_keys(text: El, source: LinkSource, scroller: &'static str) -> El {
+        text.on_key_preview(move |_: &mut Window, ev, tx| link_space(scroller, ev, tx))
+            .on_link_focus(move |s: &mut Window, id, _, tx| {
+                let next = id
+                    .filter(|_| tx.focus_visible())
+                    .and_then(|id| id.parse().ok())
+                    .map(|i| (source, i));
+                if s.focused_link != next {
+                    s.focused_link = next;
+                    s.version += 1;
+                }
+            })
+    }
+
+    pub(super) fn hover_link(&mut self, source: LinkSource, index: Option<usize>) {
+        if index.is_none() && self.hovered_link.is_none_or(|(old, _)| old != source) {
+            return;
+        }
+        let next = index.map(|i| (source, i));
+        if self.hovered_link != next {
+            self.hovered_link = next;
+            self.version += 1;
+        }
+    }
+
+    pub(super) fn rich_text(
+        &self,
+        source: LinkSource,
+        pieces: &[blabbrr_core::Piece],
+        links: &[String],
+        author: Option<(&str, Option<&RoleMark>)>,
+        font: TextStyle,
+        ink: Color,
+    ) -> El {
+        let line = inline(pieces, links, author, font.size, ink);
+        let mut text = text(line.body)
+            .font(font)
+            .color(ink)
+            .w_full()
+            .wrap_anywhere()
+            .selectable_text(true);
+        if let Some((_, Some(mark))) = author {
+            text = text.text_help(0..mark.symbol.len(), &mark.title);
+        }
+        text = text.spans(line.spans).strikes(line.strikes);
+        if line.links.is_empty() {
+            return text;
+        }
+        for anchor in line.links {
+            let i = anchor.index;
+            let hovered = self.hovered_link == Some((source, i));
+            let decoration = anchor.line(font, hovered);
+            let link = rune::Link::new(anchor.bytes, i.to_string()).href(links[i].as_str());
+            text = text
+                .text_decoration(decoration)
+                .link(self.focus_link(link, source, i));
+        }
+        let urls = links.to_vec();
+        let scroller = if source == LinkSource::Topic {
+            "topic-body"
+        } else {
+            "timeline"
+        };
+        Self::link_keys(text, source, scroller)
+            .on_link(move |s: &mut Window, id, tx| {
+                if let Some(url) = id.parse::<usize>().ok().and_then(|i| urls.get(i)) {
+                    open_web_link(s, url, tx);
+                }
+            })
+            .on_link_hover(move |s: &mut Window, id, _, _| {
+                s.hover_link(source, id.and_then(|id| id.parse().ok()))
+            })
+    }
 }

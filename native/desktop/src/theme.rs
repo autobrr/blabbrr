@@ -152,6 +152,22 @@ pub fn edge() -> Color {
 pub fn muted() -> Color {
     THEME.get().muted
 }
+pub fn underline(
+    bytes: std::ops::Range<usize>,
+    style: TextStyle,
+    offset: f32,
+    thickness: f32,
+    ink: Color,
+) -> rune::TextDecoration {
+    let line = match rune::text::primary_extents(style) {
+        Some((ascent, _)) => {
+            rune::TextDecoration::overline(bytes).offset((ascent + offset) * style.size)
+        }
+        None => rune::TextDecoration::underline(bytes),
+    };
+    line.color(ink).thickness(thickness)
+}
+
 pub fn radius_2xl(rem: f32) -> f32 {
     radius_lg(rem) + layout::RADIUS2XLOUTSET
 }

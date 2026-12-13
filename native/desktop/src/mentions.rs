@@ -58,12 +58,13 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         let start = range.before.len();
         let bytes = start..start + range.text.len();
         let style = Typeface::default().style(rem, 600.);
-        let line = match rune::text::primary_extents(style) {
-            Some((ascent, _)) => rune::TextDecoration::overline(bytes)
-                .offset((ascent + layout::MSGMATCHOFFSET) * rem),
-            None => rune::TextDecoration::underline(bytes),
-        };
-        name = name.text_decoration(line.color(ink).thickness(layout::MSGMATCHTHICKNESS));
+        name = name.text_decoration(underline(
+            bytes,
+            style,
+            layout::MSGMATCHOFFSET,
+            layout::MSGMATCHTHICKNESS,
+            ink,
+        ));
     }
     let mut item = row()
         .key(format!("complete-{i}"))

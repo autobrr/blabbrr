@@ -224,16 +224,17 @@ impl Window {
             let mut span = rune::Span::new(prefix.len(), prefix.len() + host.len());
             span.color = Some(blue());
             span.underline = Some(blue());
-            body = body.child(
-                explanation(&message, 0.7 * rem)
-                    .key(format!("help-{key}"))
-                    .link(rune::Link::new(
-                        prefix.len()..prefix.len() + host.len(),
-                        address,
-                    ))
-                    .spans(vec![span])
-                    .on_link(open_web_link),
-            );
+            span.bg = Some(Color::TRANSPARENT);
+            span.bg_pad = 4.;
+            let source = conversation::LinkSource::Setup;
+            let link = rune::Link::new(prefix.len()..prefix.len() + host.len(), "0")
+                .href(address.as_str());
+            let text = explanation(&message, 0.7 * rem)
+                .key(format!("help-{key}"))
+                .link(self.focus_link(link, source, 0))
+                .spans(vec![span])
+                .on_link(move |s: &mut Window, _, tx| open_web_link(s, &address, tx));
+            body = body.child(Self::link_keys(text, source, "drawer"));
         }
         if let Some(parts) = field.parts {
             body = body.child(
