@@ -46,13 +46,13 @@ await page.waitForSelector("[data-panel='appearance'] [cmdk-item]")
 const catalog = await page.locator("[data-panel='appearance'] [cmdk-item]").evaluateAll((items) => items.map((item) => ({ id: item.getAttribute("data-value"), only: /(light|dark) only/.exec(item.textContent)?.[1] ?? null })))
 check(catalog.length >= 52, "the picker lists every theme", `${catalog.length} themes`)
 const settled = () =>
-  page.evaluate(() =>
-    Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
-        .map((animation) => animation.finished),
+  page.waitForFunction(
+    () => document.getAnimations().every((animation) =>
+      !Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity) ||
+      (!animation.pending && (animation.playState === "finished" || animation.playState === "idle")),
     ),
+    null,
+    { timeout: 5000 },
   )
 await settled()
 if (shots !== null) {
@@ -123,8 +123,8 @@ if (phone) {
   check(back === "blabbrr", "leaving the picker puts the kept theme back", back)
 }
 
-const show = (theme, mode) =>
-  page.evaluate(
+const show = async (theme, mode) => {
+  await page.evaluate(
     async ({ theme, mode }) => {
       const value = JSON.stringify({ theme, mode, variations: {} })
       localStorage.setItem("snug.theme", value)
@@ -135,15 +135,11 @@ const show = (theme, mode) =>
       }
       await document.fonts.ready
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      await Promise.allSettled(
-        document
-          .getAnimations()
-          .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
-          .map((animation) => animation.finished),
-      )
     },
     { theme, mode },
   )
+  await settled()
+}
 
 const measure = (list) =>
   page.evaluate(({ list, painted }) => {
