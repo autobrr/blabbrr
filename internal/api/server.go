@@ -25,6 +25,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/push"
+	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
 const (
@@ -41,12 +42,14 @@ type Parts struct {
 	Accounts *auth.Accounts
 	Logins   scs.Store
 	Notifier *push.Notifier
+	Uploads  *uploads.Store
 	Web      fs.FS
 	Log      zerolog.Logger
 }
 
 type Config struct {
 	Base          Base
+	Public        Public
 	SecureCookies bool
 	heartbeat     time.Duration
 }
@@ -61,6 +64,8 @@ type Server struct {
 	heartbeat time.Duration
 	sessions  *scs.SessionManager
 	notifier  *push.Notifier
+	uploads   *uploads.Store
+	public    Public
 }
 
 func New(parts Parts, config Config) http.Handler {
@@ -83,6 +88,8 @@ func New(parts Parts, config Config) http.Handler {
 		heartbeat: cmp.Or(config.heartbeat, heartbeatInterval),
 		sessions:  sessions,
 		notifier:  parts.Notifier,
+		uploads:   parts.Uploads,
+		public:    config.Public,
 	}
 
 	site := chi.NewRouter()
@@ -99,6 +106,7 @@ func New(parts Parts, config Config) http.Handler {
 		api.Group(func(private chi.Router) {
 			private.Use(server.requireSession)
 			private.Get("/events", server.events)
+			private.Post("/uploads", server.upload)
 			private.Group(func(bounded chi.Router) {
 				bounded.Use(middleware.Timeout(requestTimeout))
 				bounded.Get("/auth/me", server.me)
@@ -139,6 +147,8 @@ func New(parts Parts, config Config) http.Handler {
 			})
 		})
 	})
+	site.Get("/uploads/{token}/{name}", server.uploaded)
+	site.Head("/uploads/{token}/{name}", server.uploaded)
 	site.NotFound(server.serveWeb)
 	if config.Base.prefix() == "" {
 		return site

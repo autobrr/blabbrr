@@ -27,11 +27,13 @@ import (
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
 	"github.com/s0up4200/blabbrr/internal/push"
+	"github.com/s0up4200/blabbrr/internal/uploads"
 	"github.com/s0up4200/blabbrr/web"
 )
 
 const (
 	shutdownGrace = 5 * time.Second
+	megabyte      = 1 << 20
 	iconAgent     = "Mozilla/5.0 (compatible; blabbrr)"
 )
 
@@ -41,6 +43,8 @@ type settings struct {
 	BaseURL       string
 	SecureCookies bool
 	PushContact   string
+	PublicURL     string
+	UploadLimit   int
 }
 
 func main() {
@@ -72,6 +76,8 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/ (BLABBRR_BASE_URL)")
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
+	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
+	root.PersistentFlags().String("public-url", "", "address other people can open this server at, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
 	_ = config.BindPFlags(root.PersistentFlags())
 	load := func() settings {
 		return settings{
@@ -80,6 +86,8 @@ func rootCommand() *cobra.Command {
 			BaseURL:       config.GetString("base-url"),
 			SecureCookies: config.GetBool("secure-cookies"),
 			PushContact:   config.GetString("push-contact"),
+			PublicURL:     config.GetString("public-url"),
+			UploadLimit:   config.GetInt("upload-limit"),
 		}
 	}
 
@@ -107,9 +115,22 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err != nil {
 		return err
 	}
+	public, err := api.ParsePublic(config.PublicURL)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
 		return fmt.Errorf("create data folder: %w", err)
 	}
+	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), int64(config.UploadLimit)*megabyte)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := files.Close(); err != nil {
+			log.Error().Err(err).Msg("closing the uploads folder failed")
+		}
+	}()
 	store, err := history.Open(ctx, filepath.Join(config.DataDir, "snug.db"))
 	if err != nil {
 		return err
@@ -142,10 +163,10 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	} else if !ready {
 		log.Warn().Str("address", address).Msg("no account yet: open the web client and create one, or run blabbrr create-user")
 	}
-	parts := api.Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Web: dist, Log: log}
+	parts := api.Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
 	server := &http.Server{
 		Addr:              config.Listen,
-		Handler:           api.New(parts, api.Config{Base: base, SecureCookies: config.SecureCookies}),
+		Handler:           api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       3 * time.Minute,
 	}
