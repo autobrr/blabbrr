@@ -468,10 +468,14 @@ now = await settle()
 check(now.shown === "chat" && aligned(now), "a cancelled gesture returns to the chat", JSON.stringify(now))
 
 await page.mouse.move(200, 390)
-await page.mouse.wheel(330, 0)
+const wheel = (deltaX, timestamp) => cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: 390, deltaX, deltaY: 0, timestamp })
+const openAt = Date.now() / 1000
+const returnAt = openAt + 0.3
+await wheel(330, openAt)
 await shownAs("end")
-await page.mouse.wheel(-330, 0)
-await page.mouse.wheel(-330, 0)
+await wheel(-330, returnAt)
+await shownAs("chat")
+await wheel(-330, returnAt + 0.016)
 now = await settle()
 check(now.shown === "chat" && aligned(now), "one trackpad gesture and its momentum stop at chat", JSON.stringify(now))
 
