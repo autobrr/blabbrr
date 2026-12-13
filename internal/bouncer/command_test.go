@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -11,6 +12,7 @@ import (
 func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 	channel := domain.Buffer{Name: "#lounge", Kind: domain.BufferChannel}
 	server := domain.Buffer{Name: domain.ServerBufferName, Kind: domain.BufferServer}
+	private := domain.Buffer{Name: "mira", Kind: domain.BufferQuery}
 	for _, check := range []struct {
 		text   string
 		buffer domain.Buffer
@@ -28,6 +30,23 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 		{"/part #help bye", server, command{kind: commandPart, target: "#help", text: "bye"}},
 		{"/quote MODE silt +B", server, command{kind: commandQuote, text: "MODE silt +B"}},
 		{"/RAW WHOIS zeph", server, command{kind: commandQuote, text: "WHOIS zeph"}},
+		{"/notice #lounge  heads  up", server, command{kind: commandNotice, target: "#lounge", text: "heads  up"}},
+		{"/nick wanderer", channel, command{kind: commandNick, target: "wanderer"}},
+		{"/whois zeph", channel, command{kind: commandWhois, target: "zeph"}},
+		{"/whois zeph zeph", server, command{kind: commandWhois, target: "zeph"}},
+		{"/whois", private, command{kind: commandWhois, target: "mira"}},
+		{"/away", channel, command{kind: commandAway, text: "Away"}},
+		{"/away back at  five", channel, command{kind: commandAway, text: "back at  five"}},
+		{"/away " + strings.Repeat("z", 300), channel, command{kind: commandAway, text: strings.Repeat("z", 300)}},
+		{"/nick " + strings.Repeat("n", 64), channel, command{kind: commandNick, target: strings.Repeat("n", 64)}},
+		{"/back", server, command{kind: commandAway}},
+		{"/ignore", channel, command{kind: commandIgnore}},
+		{"/ignore troll", channel, command{kind: commandIgnore, target: "troll!*@*"}},
+		{"/IGNORE *!*@host.example", server, command{kind: commandIgnore, target: "*!*@host.example"}},
+		{"/unignore troll", channel, command{kind: commandUnignore, target: "troll!*@*"}},
+		{"/UnIgnore troll", channel, command{kind: commandUnignore, target: "troll!*@*"}},
+		{"/list", channel, command{kind: commandList}},
+		{"/list *linux*", server, command{kind: commandList, text: "*linux*"}},
 		{"/mode +m", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Moderated, On: true}}},
 		{"/mode #help -i", server, command{kind: commandModerate, target: "#help", action: moderation.Action{Kind: moderation.InviteOnly}}},
 		{"/mode +k hunter2", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Key, On: true, Text: "hunter2"}}},
@@ -61,6 +80,31 @@ func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 		{"/part", server, ErrInvalid},
 		{"/quote", server, ErrInvalid},
 		{"/dance", channel, ErrUnknownSlash},
+		{"/notice zeph", channel, ErrInvalid},
+		{"/notice", channel, ErrInvalid},
+		{"/notice zeph,mira hi", channel, ErrInvalid},
+		{"/nick", channel, ErrInvalid},
+		{"/nick two words", channel, ErrInvalid},
+		{"/nick a,b", channel, ErrInvalid},
+		{"/whois", channel, ErrInvalid},
+		{"/whois", server, ErrInvalid},
+		{"/whois a,b", channel, ErrInvalid},
+		{"/whois *", channel, ErrInvalid},
+		{"/unignore", channel, ErrInvalid},
+		{"/ignore two words", channel, ErrInvalid},
+		{"/ignore a,b", channel, ErrInvalid},
+		{"/list #a #b", channel, ErrInvalid},
+		{"/list #a\n#b", channel, ErrInvalid},
+		{"/away back at\nfive", channel, ErrInvalid},
+		{"/away " + strings.Repeat("z", 301), channel, ErrInvalid},
+		{"/nick " + strings.Repeat("n", 65), channel, ErrInvalid},
+		{"/nick new\nNICK other", channel, ErrInvalid},
+		{"/whois zeph\nQUIT", channel, ErrInvalid},
+		{"/nick new\nother", channel, ErrInvalid},
+		{"/whois " + strings.Repeat("n", 65), channel, ErrInvalid},
+		{"/list " + strings.Repeat("#", 65), channel, ErrInvalid},
+		{"/ignore *", channel, ErrInvalid},
+		{"/ignore *!*@*", channel, ErrInvalid},
 		{"/mode", channel, ErrInvalid},
 		{"/mode +mi", channel, ErrInvalid},
 		{"/mode +x", channel, ErrInvalid},
