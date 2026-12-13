@@ -566,6 +566,24 @@ fn layout_samples(web: &Value) -> &[Value] {
     })
 }
 
+fn choose_size(rt: &mut Runtime<Window>, size: u64) {
+    rt.key(Key::Command(',').into());
+    rt.frame(0.016);
+    click(rt, "section-Interface");
+    let option = format!("size-{size}");
+    click(rt, &option);
+    assert_eq!(rt.state.settings["size"], size, "text size was not saved");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(&option) && e.item_selected),
+        "{option} selected"
+    );
+    click(rt, "close");
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
 fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
         env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
@@ -573,10 +591,12 @@ fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     for web in layout_samples(&browser["layouts"]) {
         let width = web["width"].as_f64().unwrap() as f32;
         let height = web["height"].as_f64().unwrap() as f32;
-        rt.state.settings["size"] = web["size"].clone();
-        rt.state.version += 1;
         rt.set_viewport((width, height), 1.);
         rt.frame(0.016);
+        let size = web["size"].as_u64().unwrap();
+        if size != layout::DEFAULT_SIZE {
+            choose_size(rt, size);
+        }
         rt.settle_all();
         rt.frame(0.016);
         let elements = rt.elements();
@@ -1179,7 +1199,19 @@ fn compare_settings(rt: &mut Runtime<Window>, web: &Value, width: f32) {
             .collect();
         assert_eq!(json!(actions), expected["actions"]);
     }
-    for (i, control) in items(&web["controls"]).iter().enumerate() {
+    let controls = web["controls"].as_array().expect("settings measurements");
+    let mounted = elements
+        .iter()
+        .filter(|e| {
+            !e.exiting
+                && e.role == "group"
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("setting-"))
+        })
+        .count();
+    assert_eq!(controls.len(), mounted, "settings controls at {width}");
+    for (i, control) in controls.iter().enumerate() {
         let group = find(&format!("setting-{i}"));
         assert_eq!(group.label.as_deref(), control["title"].as_str());
         assert_eq!(
@@ -2001,7 +2033,13 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                             && e.text.as_deref() == alerts["refusal"].as_str())
                 );
             }
-            if title == "Chat" && !items(&view["examples"]).is_empty() {
+            if title == "Chat" && width == 1280. {
+                let modes = ["grouped", "each", "hidden"];
+                assert_eq!(
+                    items(&view["examples"]).len(),
+                    modes.len(),
+                    "status examples"
+                );
                 rt.update(|_, tx| tx.focus("statusMessages-grouped", true));
                 rt.frame(0.016);
                 rt.key(Key::Right.into());
@@ -2012,10 +2050,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         .any(|e| e.key.as_deref() == Some("statusMessages-each") && e.focused)
                 );
                 assert_eq!(rt.state.chat.preferences["statusMessages"], "grouped");
-                for (mode, expected) in ["grouped", "each", "hidden"]
-                    .into_iter()
-                    .zip(items(&view["examples"]))
-                {
+                for (mode, expected) in modes.into_iter().zip(items(&view["examples"])) {
                     click(rt, &format!("statusMessages-{mode}"));
                     settled(rt);
                     let lines: Vec<_> = rt
@@ -3695,8 +3730,7 @@ fn compare_private_rooms(rt: &mut Runtime<Window>, web: &Value, query: u64) {
 fn inspect_client(rt: &mut Runtime<Window>) {
     let web = compare_layout(rt);
     let dialogs = &web["dialogs"];
-    rt.state.settings["size"] = Value::Null;
-    rt.state.version += 1;
+    choose_size(rt, layout::DEFAULT_SIZE);
     compare_colors(rt, &web["colors"]);
     let rosters = &web["rosters"];
     rt.set_viewport((1280., 800.), 1.);
@@ -6091,6 +6125,48 @@ fn preview_exceptions() {
             .iter()
             .any(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "region")
     );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs exercises all preference choices"]
+fn change_preferences() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.lines.len() == 84);
+    let mut expected = Vec::new();
+    for control in &rt.state.chat.controls {
+        let mut choices: Vec<_> = control.choices.iter().collect();
+        choices.sort_by_key(|item| item.id == control.selected);
+        for item in choices {
+            expected.push(json!({
+                "key": control.key, "section": control.section, "id": item.id,
+                "label": item.label, "change": item.change,
+            }));
+        }
+    }
+    assert!(!expected.is_empty());
+    assert_eq!(web, json!(expected), "preference inventory");
+    click(&mut rt, "settings");
+    for edit in expected {
+        let section: layout::Section = serde_json::from_value(edit["section"].clone()).unwrap();
+        click(&mut rt, &format!("section-{section:?}"));
+        let key = string(&edit["key"]);
+        let button = format!("{key}-{}", string(&edit["id"]));
+        let revision = rt.state.chat.preferences["revision"].as_u64().unwrap();
+        click(&mut rt, &button);
+        wait_for(&mut rt, |s| s.chat.preferences["revision"] == revision + 1);
+        assert_eq!(
+            rt.state.chat.preferences[key], edit["change"][key],
+            "{key} saved"
+        );
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting
+                && e.key.as_deref() == Some(&button)
+                && e.item_selected
+                && e.label.as_deref() == edit["label"].as_str()),
+            "{button} selected"
+        );
+    }
 }
 
 #[test]

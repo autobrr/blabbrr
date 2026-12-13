@@ -5,9 +5,11 @@ import { fileURLToPath } from "node:url"
 
 import { checkNative } from "../../native/fixtures.mjs"
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
+import { controlsFor } from "../src/core/presentation/controls.ts"
+import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts } from "./browser.mjs"
+import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
@@ -54,6 +56,14 @@ async function saveSetting(req, res, path) {
   let body = ""
   for await (const part of req) body += part
   const change = JSON.parse(body)
+  if (preferenceSession) {
+    assert.equal(path, "/api/preferences")
+    assert.equal(req.method, "PATCH")
+    preferenceSession.saved.push(change)
+    const previous = preferenceSession.prefs
+    preferenceSession.prefs = { ...previous, ...change, revision: previous.revision + 1 }
+    return res.end(JSON.stringify(preferenceSession.prefs))
+  }
   if (path === "/api/preferences" && change.statusMessages) {
     assert.equal(req.method, "PATCH")
     if (change.statusMessages === "each") {
@@ -2696,6 +2706,39 @@ async function previewChoices(url) {
   }
 }
 
+const preferences = { ...defaultPreferences, revision: 1 }
+const preferenceEdits = controlsFor(preferences).flatMap(control => {
+  const ordered = control.choices.toSorted((a, b) => Number(a.id === control.selected) - Number(b.id === control.selected))
+  assert(ordered.length > 1 && ordered.at(-1).id === control.selected)
+  return ordered.map(choice => ({ section: control.section, key: control.key, ...choice }))
+})
+let preferenceSession
+function preferenceStream() {
+  preferenceSession = { saved: [], prefs: preferences }
+  return controlledStream([{ ...snapshot, preferences }])
+}
+
+function checkPreferences() {
+  assert.deepEqual(preferenceSession.saved, preferenceEdits.map(edit => edit.change))
+  preferenceSession = undefined
+}
+
+async function changePreferences(url) {
+  const { browser, page } = await openHistory(url, ".row .body")
+  try {
+    for (const { section, key, change, label } of preferenceEdits) {
+      const panel = await openSettings(page, section)
+      const choice = panel.getByRole("radio", { name: label, exact: true })
+      await savePreference(page, key, change[key], () => choice.click())
+      assert.equal(await choice.getAttribute("aria-checked"), "true", key)
+    }
+    checkPreferences()
+    return preferenceEdits
+  } finally {
+    await browser.close()
+  }
+}
+
 async function failedPreference(url) {
   const { browser, page } = await openHistory(url, ".row .body")
   try {
@@ -2840,6 +2883,8 @@ try {
   await run("confirmed_send", confirmedSend, lostAcknowledgement)
   await run("preview_exceptions", previewChoices, [choices])
   checkResets()
+  await run("change_preferences", changePreferences, preferenceStream)
+  checkPreferences()
   await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
