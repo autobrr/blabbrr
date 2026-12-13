@@ -521,6 +521,67 @@ describe("session", () => {
     expect(count).toBe(2)
   })
 
+  it("jumps to a rendered divider without requesting a missing read ID", async () => {
+    for (const readUpTo of [0, 2]) {
+      const { session } = await started([message(1), message(3)], {
+        buffers: [buffer(1, { readUpTo, newest: 3, unread: 1 })],
+      })
+      const before = session.getState().timelines.get(1)!
+      session.jump(1, readUpTo, true)
+      const jumped = session.getState().timelines.get(1)!
+      expect(jumped.load).toBe(before.load)
+      expect(jumped.status).toBe("ready")
+      expect(jumped.target).toMatchObject({ row: readUpTo, unread: true })
+    }
+  })
+
+  it("fetches the unread side of a detached window even far from its newest line", async () => {
+    const log = Array.from({ length: 300 }, (_, i) => message(i + 1, i >= 100 && i < 150 ? { kind: "join" } : {}))
+    const requests: unknown[] = []
+    const built = rig(log, {
+      page: (_, cursor) => {
+        requests.push(cursor)
+        const start = "around" in cursor ? cursor.around - 50 : "after" in cursor ? cursor.after : 200
+        return Promise.resolve({ head: 300, hasOlder: start > 0, hasNewer: start < 200, messages: log.slice(start, start + 100) })
+      },
+    })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({
+      type: "snapshot", resumed: false, snapshot: {
+        networks: [network], buffers: [buffer(1, { readUpTo: 100, newest: 300, unread: 150 })], head: 300,
+        preferences: { ...defaultPreferences, statusMessages: "hidden" },
+      },
+    })
+    await built.flush()
+    built.session.jump(1, 50)
+    await built.flush()
+    expect(shown(built).at(-1)).toBe(100)
+    built.session.jump(1, 100, true)
+    await built.flush()
+    expect(shown(built)).toContain(151)
+    expect(requests).toHaveLength(4)
+    expect(built.session.getState().timelines.get(1)?.target).toMatchObject({ row: 100, unread: true })
+  })
+
+  it("keeps the visit's divider after marking read and jumping, then resets on re-entry", async () => {
+    const { session } = await started([message(1), message(2), message(3)], {
+      buffers: [buffer(1, { readUpTo: 1, newest: 3, unread: 2 }), buffer(2)],
+    })
+    session.attend(true)
+    const divider = () => session.getState().timelines.get(1)?.divider
+    expect(session.getState().buffers[0]?.readUpTo).toBe(3)
+    expect(divider()).toBe(1)
+    session.jump(1, 1)
+    expect(divider()).toBe(1)
+    session.open(1)
+    expect(divider()).toBe(1)
+    session.open(2)
+    session.open(1)
+    expect(divider()).toBeNull()
+  })
+
   it("stops marking lines as read when nobody is looking", async () => {
     const built = await started([])
     built.session.attend(false)

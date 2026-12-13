@@ -1706,6 +1706,82 @@ async function devicePermission(url) {
   }
 }
 
+const unreadCases = [
+  { at: 0, row: "m1", marker: 1 },
+  { at: 23, row: "m23", marker: 24 },
+  { at: 30, row: "s29", marker: 31 },
+  { at: 35, row: "m34", marker: 36 },
+  { at: 50, row: "m48", marker: 52, statusMessages: "hidden" },
+  { at: 0, row: "m52", marker: 52, statusMessages: "hidden", paged: true },
+]
+
+function unreadHistory() {
+  let index = 0
+  const log = Array.from({ length: 200 }, (_, i) => ({
+    ...messages[83], id: i + 1, kind: i < 51 ? "join" : "message", text: "Message " + (i + 1),
+  }))
+  return (path, res) => {
+    if (path === "/api/buffers/3/messages" && unreadCases[index - 1]?.paged) {
+      const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+      const limit = Number(params.get("limit"))
+      const before = Number(params.get("before") ?? log.length + 1) - 1
+      const start = params.has("around") ? 0 : params.has("after") ? Number(params.get("after")) : Math.max(0, before - limit)
+      const end = params.has("around") ? limit / 2 : Math.min(before, start + limit)
+      res.setHeader("Content-Type", "application/json")
+      res.end(JSON.stringify({ head: log.length, messages: log.slice(start, end), hasNewer: end < log.length, hasOlder: start > 0 }))
+      return true
+    }
+    if (path !== "/api/events") return false
+    const { at, statusMessages = "grouped", paged } = unreadCases[index++]
+    const newest = paged ? log.length : head
+    const state = {
+      ...snapshot, head: newest,
+      preferences: { revision: 1, statusMessages },
+      buffers: [{ ...snapshot.buffers[0], readUpTo: at, unread: newest - at }, north.buffers[1]],
+    }
+    return controlledStream([state])(path, res)
+  }
+}
+
+async function unreadLandings(url) {
+  const visits = []
+  for (const { at, row, marker } of unreadCases) {
+    const { browser, page } = await openHistory(url, ".pill-top", "meridian", { viewport: { width: 1280, height: 560 } })
+    try {
+      await page.locator(".pill-top").click()
+      const line = page.locator('[data-row="unread-' + marker + '"]')
+      await page.waitForFunction(marker => {
+        const node = document.querySelector('[data-row="unread-' + marker + '"]')
+        if (!node) return false
+        const area = node.closest(".scroller").getBoundingClientRect()
+        const rect = node.getBoundingClientRect()
+        return rect.top >= area.top && rect.bottom <= area.bottom
+      }, marker, { timeout: 5000 })
+      await page.locator(".pill-top").waitFor({ state: "detached", timeout: 3000 })
+      const offset = await line.evaluate(node => node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+      assert.ok(offset >= 0 && offset < 250, "Unread jump missed " + row)
+      let restored
+      if (at === 30) {
+        await page.locator('[data-row="s31"]').evaluate(node => {
+          const log = node.closest(".scroller")
+          log.scrollTop += node.getBoundingClientRect().top - log.getBoundingClientRect().top + 3
+        })
+        await page.locator(".room", { hasText: "spruce" }).first().click()
+        await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+        await page.locator(".room", { hasText: "maple" }).first().click()
+        await page.locator('[data-row="s29"] li').nth(3).waitFor({ state: "attached" })
+        restored = await page.locator('[data-row="s29"]').evaluate(node =>
+          node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top)
+        assert.ok(Math.abs(restored + 3) <= 1, "Reopening lost the merged activity row at " + restored)
+      }
+      visits.push({ at, row, marker, offset, restored })
+    } finally {
+      await browser.close()
+    }
+  }
+  return visits
+}
+
 async function measure(url) {
   const { browser, page } = await openHistory(url, ".pill-top")
   try {
@@ -1725,6 +1801,7 @@ async function measure(url) {
     })
     await top.click()
     await top.waitFor({ state: "hidden" })
+    assert.equal(await page.locator(".unread-break").count(), 1, "Jump erased the unread marker")
     await bottom.waitFor()
     const latest = await pill(bottom)
     const views = []
@@ -2210,6 +2287,10 @@ try {
   await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)
+  const unreadLines = messages.filter(line => line.id !== 35).map(line =>
+    [29, 30, 31, 32, 49, 50, 51].includes(line.id) ? { ...line, kind: "join", text: "" } :
+      line.id === 23 ? { ...line, text: "A long message that wraps. ".repeat(200) } : line)
+  await run("unread_landings", unreadLandings, unreadHistory, unreadLines)
   const replies = messages.slice()
   for (const [id, to] of [[84, 80], [83, 43]]) {
     replies[id - 1] = { ...messages[id - 1], reply: { to, nick: "maple", snippet: "Line " + to, certainty: "explicit" } }

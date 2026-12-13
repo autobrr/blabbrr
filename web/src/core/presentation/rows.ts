@@ -1,4 +1,4 @@
-import type { Timeline } from "@/core/timeline"
+import { isFoldable, rowBlocks, type Timeline, type WindowRows } from "@/core/timeline"
 import { isConversational, type Buffer, type Message, type MessageId, type StatusMode } from "@/protocol"
 
 import { sameDay } from "./day"
@@ -37,7 +37,24 @@ export function timelineJumps(timeline: Pick<Timeline, "divider" | "status" | "e
   return { unread, latest: { text, mentions } }
 }
 
-const foldable = new Set<Message["kind"]>(["join", "part", "quit", "nick", "mode"])
+export function landingRow(timeline: WindowRows, mode: StatusMode, id: MessageId, unread = false) {
+  let previous: Extract<Row, { message: Message }> | undefined
+  let marker: string | undefined
+  for (const { chunk, before, divider } of rowBlocks(timeline, mode)) {
+    for (const row of buildRows(chunk.messages, before, divider, mode)) {
+      if (row.kind === "unread" && unread && divider === id) marker = row.key
+      if (row.kind !== "message" && row.kind !== "activity") continue
+      if (marker) return { key: marker, id: row.message.id, flash: previous?.message.id ?? row.message.id }
+      if (!unread && (row.message.id >= id ||
+        (row.kind === "activity" && row.activity.kind === "group" && row.activity.lines.some(line => line.id === id)))) {
+        return { key: row.key, id: row.message.id, flash: row.message.id }
+      }
+      previous = row
+    }
+  }
+  if (!unread && previous) return { key: previous.key, id: previous.message.id, flash: previous.message.id }
+  return undefined
+}
 
 export function buildRows(messages: readonly Message[], previous: Message | null, divider: MessageId | null, statusMode: StatusMode): Row[] {
   const rows: Row[] = []
@@ -56,10 +73,10 @@ export function buildRows(messages: readonly Message[], previous: Message | null
   }
 
   for (const message of messages) {
-    const status = foldable.has(message.kind)
+    const status = isFoldable(message.kind)
     if (status && statusMode === "hidden") continue
     const day = before !== null && !sameDay(before.ts, message.ts)
-    const unread = divider !== null && before !== null && before.id <= divider && message.id > divider
+    const unread = divider !== null && (before === null || before.id <= divider) && message.id > divider
     if (!status || statusMode === "each" || day || unread) flush()
     if (day) rows.push({ kind: "day", key: `day-${message.id}`, ts: message.ts })
     if (unread) rows.push({ kind: "unread", key: `unread-${message.id}`, text: "New since you were last here" })

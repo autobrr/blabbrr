@@ -40,6 +40,7 @@ import {
   stageContent,
   timelineJumps,
   buildRows,
+  landingRow,
   type Docking,
   memberButton,
   placeName,
@@ -197,7 +198,7 @@ type Input =
   | { op: "command"; room: number; text: string }
   | { op: "mark"; rooms: number[] }
   | { op: "open" | "warm"; room: number }
-  | { op: "jump"; room: number; id: number }
+  | { op: "jump"; room: number; id: number; unread?: boolean }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "read"; following: boolean; attending: boolean }
@@ -319,7 +320,7 @@ export function input(raw: string) {
       return
     case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
-    case "jump": { session.jump(event.room, event.id); return; }
+    case "jump": { session.jump(event.room, event.id, event.unread); return; }
     case "dismiss": { session.dismissNotice(); return; }
     case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
@@ -361,7 +362,7 @@ export function drain() {
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
-  const target = active !== null && timeline ? takeTarget(timeline.status, timeline.target) : null
+  const target = active !== null && timeline ? takeTarget(timeline, preferences.statusMessages) : null
   let landing: number | undefined
   if (mentionPicker && (active !== previous?.active || state.auth !== previous.auth ||
       roster.data?.members !== previous.roster.data?.members || (active !== null && timeline?.chunks !== previous.timelines.get(active)?.chunks))) {
@@ -369,9 +370,9 @@ export function drain() {
   }
   if (active !== previous?.active || state.auth !== previous.auth) copies.clear()
   if (target !== null || active !== previous?.active) {
-    landing = typeof target?.row === "number" ? target.row : undefined
+    landing = target?.hit?.id
     cancelFlash?.()
-    flash = landing
+    flash = target?.hit?.flash
     cancelFlash = flash === undefined ? undefined : scheduleFlashEnd(() => { flash = undefined })
   }
   const room = buffers.find((b) => b.id === active)
@@ -442,6 +443,7 @@ type QueryInput =
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
+  | { kind: "anchor"; id: number }
   | { kind: "roomMenu"; id: number }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -598,6 +600,7 @@ function answer(request: QueryInput) {
     return request.kind === "people" ? groupPeople(roster.data, me, request.filter, room.name) : moderation(roster.data, me, room.name, request.nick, request.draft)
   }
   const timeline = timelines.get(room.id) ?? null
+  if (request.kind === "anchor") return timeline ? landingRow(timeline, preferences.statusMessages, request.id)?.id ?? null : null
   const members = roster.data?.members
   if (request.kind === "reply") return replyTarget(recentSpeakers(timeline), request.current, request.direction)?.id ?? null
   if (request.kind === "complete") {

@@ -6,9 +6,9 @@ export type Chunk = { readonly key: string; readonly messages: readonly Message[
 
 export type Edge = { readonly kind: "attached" } | { readonly kind: "detached"; readonly floor: MessageId | null; readonly tail: readonly Message[]; readonly behind: boolean }
 
-export type Load = { readonly kind: "latest" } | { readonly kind: "around"; readonly id: MessageId }
+export type Load = { readonly kind: "latest" } | { readonly kind: "around"; readonly id: MessageId; readonly unread?: boolean }
 
-export type Target = { readonly row: MessageId | "latest" }
+export type Target = { readonly row: MessageId | "latest"; readonly unread?: boolean }
 
 export type PendingStatus = "sending" | "waiting" | "sent" | "failed"
 
@@ -60,7 +60,7 @@ export type TimelineEvent =
   | { type: "gap"; head: MessageId }
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
-  | { type: "jump"; id: MessageId }
+  | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
   | { type: "latest" }
   | { type: "divider"; at: MessageId | null }
   | { type: "queued"; pending: Pending }
@@ -114,7 +114,7 @@ export function contains(timeline: Timeline, id: MessageId): boolean {
   })
 }
 
-export function due(timeline: Timeline): Fetch[] {
+export function due(timeline: Timeline, seekNewer = false): Fetch[] {
   const { load } = timeline
   if (timeline.status === "loading") {
     if (timeline.inflight.window) {
@@ -135,7 +135,7 @@ export function due(timeline: Timeline): Fetch[] {
     fetches.push({ slot: "older", load, cursor: { before: oldest } })
   }
   if (edge.kind === "detached" && !timeline.inflight.newer && !timeline.failed.newer) {
-    const wanted = timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
+    const wanted = seekNewer || timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
     const useful = edge.behind || edge.floor !== null
     if (wanted && useful) {
       fetches.push({ slot: "newer", load, cursor: { after: newestId(timeline) ?? 0 } })
@@ -178,11 +178,14 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
         return timeline
       }
       return { ...timeline, following: event.following, unseen: event.following ? nothingUnseen : timeline.unseen }
-    case "jump":
-      if (timeline.status === "ready" && contains(timeline, event.id)) {
-        return { ...timeline, target: { row: event.id } }
+    case "jump": {
+      const unread = event.marker !== undefined
+      const loaded = unread ? event.marker === "visible" : contains(timeline, event.id)
+      if (timeline.status === "ready" && loaded) {
+        return { ...timeline, target: { row: event.id, unread } }
       }
-      return { ...replaceWindow(timeline, { kind: "around", id: event.id }), following: false }
+      return { ...replaceWindow(timeline, { kind: "around", id: event.id, unread }), following: false }
+    }
     case "latest":
       return showLatest(timeline)
     case "divider":
@@ -216,7 +219,7 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
         edge: { ...detachedEdge(timeline), behind: page.hasNewer },
         following: timeline.load.kind === "latest",
         unseen: timeline.load.kind === "latest" ? nothingUnseen : timeline.unseen,
-        target: { row: timeline.load.kind === "latest" ? "latest" : timeline.load.id },
+        target: timeline.load.kind === "latest" ? { row: "latest" } : { row: timeline.load.id, unread: timeline.load.unread },
         want: noFlags,
         failed: noFlags,
       }

@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, reduce, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, reduce, rowBlocks, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -116,7 +116,7 @@ export type Session = {
   readonly warm: (buffer: BufferId) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
   readonly follow: (buffer: BufferId, following: boolean) => void
-  readonly jump: (buffer: BufferId, id: MessageId) => void
+  readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
   readonly send: (buffer: BufferId, draft: Draft) => void
@@ -330,26 +330,32 @@ export function createSession(options: SessionOptions): Session {
     updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
   }
 
+  const hasDivider = (timeline: Timeline, id: MessageId) =>
+    timeline.divider === id && rowBlocks(timeline, state.preferences.statusMessages).some(block => block.divider === id)
+
   const dispatch = (buffer: BufferId, event: TimelineEvent) => {
     const current = state.timelines.get(buffer)
     if (current === undefined) {
       return
     }
     const next = reduce(current, event)
+    const seek = next !== current && event.type === "page" && event.fetch.slot !== "older" &&
+      next.target?.unread === true && next.target.row === next.divider && next.edge.kind === "detached" &&
+      next.edge.behind && !hasDivider(next, next.target.row)
     if (next !== current) {
       const timelines = new Map(state.timelines)
       timelines.set(buffer, next)
       patch({ timelines })
     }
-    pump(buffer)
+    pump(buffer, seek)
   }
 
-  const pump = (buffer: BufferId) => {
+  const pump = (buffer: BufferId, seek = false) => {
     const timeline = state.timelines.get(buffer)
     if (timeline === undefined) {
       return
     }
-    for (const fetch of due(timeline)) {
+    for (const fetch of due(timeline, seek)) {
       dispatch(buffer, { type: "requested", slot: fetch.slot })
       load(buffer, fetch)
     }
@@ -696,12 +702,11 @@ export function createSession(options: SessionOptions): Session {
 
   const open = (buffer: BufferId) => {
     waitingRoom = null
-    if (state.active !== buffer) {
-      patch({ active: buffer })
-    }
-    const existed = state.timelines.has(buffer)
+    const entering = state.active !== buffer
+    if (entering) patch({ active: buffer })
+    const cached = state.timelines.has(buffer)
     ensure(buffer)
-    if (existed) {
+    if (entering && cached) {
       const known = bufferOf(buffer)
       dispatch(buffer, { type: "divider", at: known !== undefined && known.unread > 0 ? known.readUpTo : null })
     }
@@ -770,9 +775,11 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "follow", following })
       considerRead(buffer)
     },
-    jump(buffer, id) {
+    jump(buffer, id, unread = false) {
       open(buffer)
-      dispatch(buffer, { type: "jump", id })
+      const timeline = state.timelines.get(buffer)
+      const marker = unread && timeline ? (hasDivider(timeline, id) ? "visible" : "missing") : undefined
+      dispatch(buffer, { type: "jump", id, marker })
     },
     latest(buffer) {
       dispatch(buffer, { type: "latest" })

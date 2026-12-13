@@ -653,6 +653,9 @@ impl Chat {
             json!({"op":"latest"})
         });
     }
+    pub fn jump_unread(&mut self, room: u64, id: u64) {
+        self.apply(json!({"op":"jump","room":room,"id":id,"unread":true}));
+    }
     pub fn near(&mut self, older: bool, newer: bool) -> bool {
         let was = self.loading;
         self.apply(json!({"op":"near","older":older,"newer":newer}));

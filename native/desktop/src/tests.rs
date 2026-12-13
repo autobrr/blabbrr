@@ -4693,6 +4693,64 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies first visit, grouped, missing and hidden read positions"]
+fn unread_landings() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    for case in measured_cases(&web, &[0, 23, 30, 35, 50, 0], |v| v["at"].as_u64().unwrap()) {
+        let mut rt = focused_window((1280., 560.));
+        let at = case["at"].as_u64();
+        wait_for(&mut rt, |s| {
+            s.chat.jumps.unread.as_ref().map(|jump| jump.id) == at
+        });
+        rt.settle_all();
+        rt.frame(0.016);
+        click(&mut rt, "jump-unread");
+        wait_for(&mut rt, |s| s.seen_divider == at);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.find("jump-unread").is_none());
+        let marker = case["marker"].as_u64().unwrap();
+        let key = format!("unread-{marker}");
+        let bar = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_ref() == Some(&key) && !e.exiting)
+            .unwrap();
+        let top = rt.state.timeline_top;
+        assert!(
+            bar.rect[1] >= top && bar.rect[1] + bar.rect[3] <= top + rt.state.timeline_height,
+            "Unread marker outside viewport {case}"
+        );
+        let expected = case["offset"].as_f64().unwrap() as f32;
+        let actual = bar.rect[1] - top;
+        assert!(
+            (expected - actual).abs() < 1.1,
+            "Unread marker {actual}, browser {case}"
+        );
+        let row = case["row"].as_str().unwrap();
+        let id = row[1..].parse::<u64>().unwrap();
+        assert_eq!(rt.state.chat.flash, Some(id), "Unread jump missed {row}");
+        if at == Some(30) {
+            rt.update(|_, tx| tx.scroll_key_to("msg-31", -3.));
+            rt.frame(0.016);
+            wait_for(&mut rt, |s| s.anchors.get(&3).is_some_and(|a| a.0 == 31));
+            click(&mut rt, "room-4");
+            wait_for(&mut rt, |s| s.chat.active == Some(4) && !s.chat.loading);
+            click(&mut rt, "room-3");
+            rt.settle_all();
+            rt.frame(0.016);
+            let (saved, offset) = rt
+                .state
+                .anchors
+                .get(&3)
+                .expect("Reopening lost the merged activity row");
+            assert_eq!(*saved, 29, "Reopening lost the merged activity row");
+            assert!((*offset - case["restored"].as_f64().unwrap() as f32).abs() < 1.1);
+        }
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies a fixed history and the browser measurements"]
 fn activity_with_history() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
@@ -4755,6 +4813,11 @@ fn activity_with_history() {
     rt.settle_all();
     rt.frame(0.016);
     assert!(rt.find("jump-unread").is_none());
+    assert_eq!(
+        rt.state.seen_divider,
+        Some(2),
+        "Jump erased the unread marker"
+    );
     pill(&rt, "jump", &web["latest"]);
     for view in at_widths(&web["views"], &[1280, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;

@@ -214,11 +214,9 @@ impl Window {
         tx.instant();
     }
     fn land(&mut self, tx: &mut Tx) {
-        if let Some(id) = self.chat.target.take()
-            && let Some(m) = self.chat.lines.iter().find(|m| m.id >= id)
-        {
+        if let Some(id) = self.chat.target.take() {
             tx.scroll_key_to(
-                format!("msg-{}", m.id),
+                format!("msg-{id}"),
                 self.timeline_height * layout::TARGETOFFSETRATIO,
             );
             self.away = true;
@@ -263,6 +261,7 @@ impl Window {
         if self.chat.target.is_none() {
             if !self.chat.following
                 && let Some((id, offset)) = anchor
+                && let Some(id) = self.chat.anchor_row(id)
             {
                 tx.scroll_key_to(format!("msg-{id}"), offset);
                 self.away = true;

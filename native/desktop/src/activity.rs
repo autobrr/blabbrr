@@ -220,10 +220,13 @@ impl Window {
             && let Some(room) = self.chat.active
         {
             let id = unread.id;
-            chat = chat.child(
-                pill("jump-unread", &unread.text, true, false)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx)),
-            );
+            chat = chat.child(pill("jump-unread", &unread.text, true, false).on_press(
+                move |s: &mut Window, tx: &mut Tx| {
+                    s.chat.jump_unread(room, id);
+                    s.land(tx);
+                    s.read();
+                },
+            ));
         }
         if let Some(latest) = &self.chat.jumps.latest {
             chat = chat

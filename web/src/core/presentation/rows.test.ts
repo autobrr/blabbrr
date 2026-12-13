@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 
+import { rowBlocks } from "@/core/timeline"
 import type { Message } from "@/protocol"
 
-import { buildRows, messageActions, statusSummary, timelineJumps } from "./rows"
+import { buildRows, landingRow, messageActions, statusSummary, timelineJumps } from "./rows"
 
 const noon = new Date(2026, 4, 10, 12, 0, 0).getTime()
 
@@ -64,7 +65,12 @@ describe("buildRows", () => {
 
   it("puts the unread line before the first unseen message and only when the seen side is known", () => {
     expect(shape(buildRows([line(4), line(5), line(6)], line(3), 4, "grouped"))).toEqual(["4L", "unread", "5L", "6"])
-    expect(shape(buildRows([line(5), line(6)], null, 4, "grouped"))).toEqual(["5L", "6"])
+    const chunks = [{ key: "page", messages: [line(5), line(6)] }]
+    for (const hasOlder of [true, false]) {
+      const rows = rowBlocks({ chunks, divider: 4, hasOlder }, "grouped").flatMap(({ chunk, before, divider }) =>
+        buildRows(chunk.messages, before, divider, "grouped"))
+      expect(shape(rows)).toEqual(hasOlder ? ["5L", "6"] : ["unread", "5L", "6"])
+    }
     expect(shape(buildRows([line(5)], line(4), 4, "grouped"))).toEqual(["unread", "5L"])
   })
 
@@ -114,6 +120,18 @@ describe("buildRows with a status mode", () => {
   it("still marks the first unread line when the lines around the mark are hidden", () => {
     expect(shape(buildRows([line(1), line(2, { kind: "join" }), line(3, { kind: "part" }), line(4)], null, 2, "hidden"))).toEqual(["1L", "unread", "4L"])
   })
+})
+
+it("lands on rendered messages, folded activity or the closest visible fallback", () => {
+  const messages = [line(1), line(2, { kind: "join" }), line(3, { kind: "part" }), line(6)]
+  const timeline = { chunks: [{ key: "a", messages }], hasOlder: false, divider: 3 }
+  expect(landingRow(timeline, "grouped", 3)?.key).toBe("s2")
+  expect(landingRow(timeline, "each", 3)?.key).toBe("s3")
+  expect(landingRow(timeline, "hidden", 3)?.key).toBe("m6")
+  expect(landingRow(timeline, "hidden", 0)?.key).toBe("m1")
+  expect(landingRow(timeline, "grouped", 4)?.key).toBe("m6")
+  expect(landingRow(timeline, "grouped", 7)?.key).toBe("m6")
+  expect(landingRow({ ...timeline, chunks: [] }, "grouped", 1)).toBeUndefined()
 })
 
 describe("statusSummary", () => {

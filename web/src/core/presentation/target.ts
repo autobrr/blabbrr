@@ -1,13 +1,18 @@
 import type { Target, Timeline } from "@/core/timeline"
+import type { StatusMode } from "@/protocol"
 
 import { layout } from "./layout"
+import { landingRow } from "./rows"
 
 export function targetMemory() {
   const handled = new WeakSet<Target>()
-  return (status: Timeline["status"], target: Target | null) => {
-    if (status !== "ready" || target === null || handled.has(target)) return null
+  return (timeline: Timeline, mode: StatusMode) => {
+    const { target } = timeline
+    if (timeline.status !== "ready" || target === null || handled.has(target)) return null
+    const hit = target.row === "latest" ? null : landingRow(timeline, mode, target.row, target.unread)
+    if (hit === undefined) return null
     handled.add(target)
-    return target
+    return { target, hit }
   }
 }
 

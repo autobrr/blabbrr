@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { historyPanel, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
+import { historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
-import type { Pending, Target, Timeline } from "@/core/timeline"
+import { rowBlocks, type Pending, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
@@ -35,9 +35,9 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   const speed = useRef<Speed>(stillSpeed)
   const heldJustBefore = useRef(false)
   const shownDetached = useRef(timeline.edge.kind === "detached")
-  const [landing, setLanding] = useState<Target | null>(null)
-  const activeLanding = landing === timeline.target ? landing : null
-  const flash = typeof activeLanding?.row === "number" ? activeLanding.row : null
+  const [landing, setLanding] = useState<{ target: Target; id: MessageId } | null>(null)
+  const activeLanding = landing?.target === timeline.target ? landing : null
+  const flash = activeLanding?.id ?? null
   const [seenDivider, setSeenDivider] = useState<MessageId | null>(null)
   const [now] = useState(() => Date.now())
   const statusMode = useSessionState((state) => state.preferences.statusMessages)
@@ -53,7 +53,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
       anchor.current = null
       return
     }
-    const rows = inner.querySelectorAll<HTMLElement>("[data-row]")
+    const rows = inner.querySelectorAll<HTMLElement>("[data-row]:not([data-unread-line])")
     const top = box.getBoundingClientRect().top
     let low = 0
     let high = rows.length - 1
@@ -81,7 +81,12 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
     if (box === null || held === null) {
       return
     }
-    const row = content.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(held.key)}"]`)
+    const find = (key: string) => content.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"]`)
+    let row = find(held.key)
+    if (!row && held.key.startsWith("s")) {
+      const group = landingRow(timeline, statusMode, Number(held.key.slice(1)))
+      if (group) row = find(group.key)
+    }
     if (row === null || row === undefined) {
       capture()
       return
@@ -93,8 +98,8 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
       box.scrollTop += drift
     }
     speed.current = { ...speed.current, scrollTop: speed.current.scrollTop + box.scrollTop - movedFrom }
-    anchor.current = { key: held.key, offset, scrollTop: box.scrollTop }
-  }, [capture])
+    anchor.current = { key: row.dataset.row ?? held.key, offset, scrollTop: box.scrollTop }
+  }, [capture, timeline, statusMode])
 
   const holdBeforeChange = useCallback(() => {
     capture()
@@ -132,21 +137,25 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
     if (box === null || inner === null) {
       return
     }
-    const target = scrollMemory.takeTarget(timeline.status, timeline.target)
-    if (target !== null) {
+    const next = scrollMemory.takeTarget(timeline, statusMode)
+    if (next !== null) {
+      const { target, hit } = next
       speed.current = stillSpeed
-      if (target.row === "latest") {
+      if (hit === null) {
         box.scrollTop = 0
       } else {
-        const row = inner.querySelector<HTMLElement>(`[data-row="m${target.row}"]`)
-        if (row !== null) {
-          box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * targetOffsetRatio
-          setLanding(target)
+        const row = inner.querySelector<HTMLElement>(`[data-row="${hit.key}"]`)
+        if (row) {
+          const day = target.unread && row.previousElementSibling?.matches(".day-break") ? row.previousElementSibling : null
+          const start = day ?? row
+          const margin = target.unread ? parseFloat(getComputedStyle(start).marginTop) : 0
+          box.scrollTop += start.getBoundingClientRect().top - margin - box.getBoundingClientRect().top - box.clientHeight * targetOffsetRatio
+          setLanding({ target, id: hit.flash })
         }
       }
       capture()
     }
-  }, [timeline.target, timeline.status, capture])
+  }, [timeline, statusMode, capture])
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"
@@ -157,20 +166,22 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
     report()
   })
 
+  const onResize = useEffectEvent(() => {
+    restore()
+    report()
+  })
+
   useEffect(() => {
     const box = scroller.current
     const inner = content.current
     if (box === null || inner === null) {
       return
     }
-    const observer = new ResizeObserver(() => {
-      restore()
-      report()
-    })
+    const observer = new ResizeObserver(onResize)
     observer.observe(box)
     observer.observe(inner)
     return () => observer.disconnect()
-  }, [restore, report])
+  }, [])
 
   useEffect(
     () => () => {
@@ -208,7 +219,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
-  const { chunks } = timeline
+  const blocks = rowBlocks(timeline, statusMode)
   const { before, after, settling } = historyPanel(timeline, name)
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
@@ -219,11 +230,11 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
-            {chunks.map((chunk, index) => (
+            {blocks.map(({ chunk, before, divider }) => (
               <ChunkView
                 key={chunk.key}
                 chunk={chunk}
-                previous={chunks[index - 1]?.messages.at(-1) ?? null}
+                previous={before}
                 divider={divider}
                 flash={flash !== null && chunk.messages.some((message) => message.id === flash) ? flash : null}
                 now={now}
@@ -241,7 +252,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
         </div>
       </div>
       {unread !== null && !unreadSeen && (
-        <button type="button" className="pill pill-top" onClick={() => jump(unread.id)}>
+        <button type="button" className="pill pill-top" onClick={() => session.jump(bufferId, unread.id, true)}>
           <ArrowUp size={14} aria-hidden />
           {unread.text}
         </button>

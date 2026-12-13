@@ -1,7 +1,6 @@
 import { expect, it } from "vitest"
 import type { Message } from "@/protocol"
 import { createTimeline, type Chunk } from "@/core/timeline"
-import { buildRows } from "@/core/presentation"
 import { createTranscript } from "./rows"
 
 type Patch = ReturnType<ReturnType<typeof createTranscript>>
@@ -56,9 +55,10 @@ it("matches a fresh transcript across paging, activity, unread and nickname chan
     const actual = apply(project(timeline, mode, members, me), previous)
     const fresh = apply(createTranscript()(timeline, mode, members, me))
     expect(actual).toEqual(fresh)
-    const rows = window.flatMap(({ messages }, i) => buildRows(messages, window[i - 1]?.messages.at(-1) ?? null, timeline.divider, mode))
-    expect(actual.rows.filter((row) => row.unread).map((row) => row.unread))
-      .toEqual(rows.flatMap((row) => row.kind === "unread" ? [row.text] : []))
+    const expected = window.flatMap(chunk => chunk.messages).find(message =>
+      message.id > timeline.divider && (mode !== "hidden" || message.kind !== "join"))
+    expect(actual.rows.filter(row => row.unread).map(row => actual.lines[row.first]?.id))
+      .toEqual(expected ? [expected.id] : [])
     previous = actual
   }
   expect(project(undefined, "each", undefined, "")).toEqual([])
@@ -91,4 +91,26 @@ it("removes a reply preview when paging brings its target next to it", () => {
   const next = apply(project(loaded, "each", undefined, "fox"), old)
   expect(next.lines[1]?.nick).toBe("fox")
   expect(next.rows[1]?.actions?.context).toBeUndefined()
+})
+
+it("waits for the history boundary before placing a divider above the first available line", () => {
+  const project = createTranscript()
+  const message: Message = { id: 9, buffer: 1, ts: 10, nick: "zeph", kind: "message", text: "hello", self: false, highlight: false }
+  const timeline = { ...createTimeline(null, 0), chunks: [{ key: "a", messages: [message] }] }
+  let previous: Insert | undefined
+  for (const hasOlder of [true, false, true]) {
+    previous = apply(project({ ...timeline, hasOlder }, "hidden", undefined, ""), previous)
+    expect(previous.rows.map(row => row.unread)).toEqual([hasOlder ? undefined : "New since you were last here"])
+  }
+})
+
+it("keeps the divider across chunks of hidden activity while paging", () => {
+  const message: Message = { id: 1, buffer: 1, ts: 10, nick: "zeph", kind: "message", text: "hello", self: false, highlight: false }
+  const chunks = [message, { ...message, id: 2, kind: "join" as const }, { ...message, id: 3, kind: "part" as const }, { ...message, id: 4 }]
+    .map(line => ({ key: String(line.id), messages: [line] }))
+  const timeline = { ...createTimeline(null, 2), chunks }
+  const project = createTranscript()
+  const previous = apply(project({ ...timeline, chunks: chunks.slice(0, 3) }, "hidden", undefined, ""))
+  const visible = apply(project(timeline, "hidden", undefined, ""), previous)
+  expect(visible.rows.map(row => [visible.lines[row.first]?.id, row.unread])).toEqual([[1, undefined], [4, "New since you were last here"]])
 })

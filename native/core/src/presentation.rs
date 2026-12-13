@@ -1070,6 +1070,9 @@ pub struct CommandItem<C> {
 }
 
 impl Chat {
+    pub fn anchor_row(&self, id: u64) -> Option<u64> {
+        self.query(json!({"kind":"anchor", "id":id}))
+    }
     pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
     }
