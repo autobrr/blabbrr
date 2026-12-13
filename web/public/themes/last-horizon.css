@@ -44,7 +44,7 @@
     --radius: 0.5rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="last-horizon"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="last-horizon"]:not([data-scheme="light"]) {
         --background: oklch(0.1513 0.0027 325.7093);
         --foreground: oklch(0.9893 0.0025 165.0772);
         --card: oklch(0.1363 0.0030 325.7427);
@@ -87,7 +87,7 @@
         --radius: 0.5rem
     }
 }
-[data-theme="last-horizon"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="last-horizon"][data-scheme="dark"] {
     --background: oklch(0.1513 0.0027 325.7093);
     --foreground: oklch(0.9893 0.0025 165.0772);
     --card: oklch(0.1363 0.0030 325.7427);

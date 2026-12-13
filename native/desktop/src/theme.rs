@@ -1,0 +1,291 @@
+use super::*;
+include!(concat!(env!("BLABBRR_BINDINGS"), "/fonts.rs"));
+use std::{cell::Cell, sync::OnceLock};
+
+#[derive(Clone, Copy, Default)]
+struct Palette {
+    light: bool,
+    bg: Color,
+    fg: Color,
+    accent: Color,
+    ring: Color,
+    primary: Color,
+    primary_ink: Color,
+    selection: Color,
+    selection_ink: Color,
+    danger: Color,
+    danger_ink: Color,
+    card: Color,
+    popover: Color,
+    popover_ink: Color,
+    quiet: Color,
+    muted: Color,
+    input: Color,
+    radius: f32,
+    border: Color,
+    side: SidebarColors,
+}
+#[derive(Clone, Copy, Default)]
+pub struct SidebarColors {
+    pub bg: Color,
+    pub fg: Color,
+    pub active: Color,
+    pub active_fg: Color,
+    pub border: Color,
+    pub brand: Color,
+    pub quiet: Color,
+    pub dim: Color,
+    pub connected: Color,
+}
+thread_local! {
+    static THEME: Cell<Palette> = Cell::new(Palette::default());
+}
+pub fn sidebar_colors() -> SidebarColors {
+    THEME.get().side
+}
+pub fn is_light() -> bool {
+    THEME.get().light
+}
+pub fn bg() -> Color {
+    THEME.get().bg
+}
+pub fn foreground() -> Color {
+    THEME.get().fg
+}
+pub fn primary() -> Color {
+    THEME.get().primary
+}
+pub fn primary_ink() -> Color {
+    THEME.get().primary_ink
+}
+pub fn blue() -> Color {
+    THEME.get().accent
+}
+pub fn danger() -> Color {
+    THEME.get().danger
+}
+pub fn danger_ink() -> Color {
+    THEME.get().danger_ink
+}
+pub fn popover() -> Color {
+    THEME.get().popover
+}
+pub fn popover_ink() -> Color {
+    THEME.get().popover_ink
+}
+pub fn panel() -> Color {
+    THEME.get().card
+}
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let a = a.to_oklab();
+    let b = b.to_oklab();
+    Color::from_oklab(std::array::from_fn(|i| a[i] + t * (b[i] - a[i])))
+}
+pub fn hover() -> Color {
+    mix(panel(), foreground(), 0.08)
+}
+pub fn ring() -> Color {
+    THEME.get().ring
+}
+pub fn edge() -> Color {
+    THEME.get().border
+}
+pub fn muted() -> Color {
+    THEME.get().muted
+}
+pub fn radius_lg(rem: f32) -> f32 {
+    THEME.get().radius * rem
+}
+pub fn radius_md(rem: f32) -> f32 {
+    (radius_lg(rem) - layout::RADIUSMDINSET).max(0.)
+}
+pub fn radius_sm(rem: f32) -> f32 {
+    (radius_lg(rem) - layout::RADIUSSMINSET).max(0.)
+}
+pub fn input_edge() -> Color {
+    THEME.get().input
+}
+pub fn dim() -> Color {
+    THEME.get().quiet
+}
+pub fn selection() -> Color {
+    THEME.get().selection
+}
+pub fn selection_ink() -> Color {
+    THEME.get().selection_ink
+}
+pub fn tint() -> Color {
+    mix(panel(), blue(), 0.20)
+}
+
+pub fn catalog() -> &'static [Value] {
+    static THEMES: OnceLock<Value> = OnceLock::new();
+    let data =
+        THEMES.get_or_init(|| serde_json::from_str(layout::THEMES).expect("web theme catalog"));
+    items(data)
+}
+thread_local! {static LIGHT:Cell<bool>=const { Cell::new(false) };}
+pub fn selected(settings: &Value) -> &'static Value {
+    catalog()
+        .iter()
+        .find(|t| t["id"] == settings["theme"])
+        .unwrap_or(&catalog()[0])
+}
+pub fn scheme(theme: &Value) -> &'static str {
+    if theme["scheme"] == "light" || (theme["scheme"] != "dark" && LIGHT.get()) {
+        "light"
+    } else {
+        "dark"
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub(super) struct Typeface(rune::Family);
+
+fn sans(colors: &'static Value) -> &'static str {
+    let names = string(&colors["sans"]);
+    #[cfg(target_os = "linux")]
+    {
+        static APPLE: OnceLock<Option<String>> = OnceLock::new();
+        static SYSTEM: OnceLock<Option<String>> = OnceLock::new();
+        let family = |tool: &str, options: &[&str]| {
+            let output = std::process::Command::new(tool)
+                .args(["-f", "%{family[0]}"])
+                .args(options)
+                .output()
+                .ok()?;
+            let name = String::from_utf8(output.stdout).ok()?;
+            (output.status.success() && !name.is_empty()).then_some(name)
+        };
+        if names.starts_with("-apple-system,") {
+            return APPLE
+                .get_or_init(|| {
+                    family("fc-pattern", &["-c", "--", r"\-apple\-system"])
+                        .filter(|name| name != "-apple-system")
+                })
+                .as_deref()
+                .unwrap_or(names);
+        }
+        if names.starts_with("ui-sans-serif,") {
+            return SYSTEM
+                .get_or_init(|| family("fc-match", &["sans"]))
+                .as_deref()
+                .unwrap_or(names);
+        }
+    }
+    names
+}
+
+impl Typeface {
+    pub(super) fn selected(settings: &Value) -> Self {
+        let theme = selected(settings);
+        Self(rune::Family::Named(sans(&theme["colors"][scheme(theme)])))
+    }
+
+    pub(super) fn style(self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size, weight).family(self.0)
+    }
+
+    pub(super) fn label(
+        self,
+        value: impl Into<String>,
+        size: f32,
+        weight: f32,
+        color: Color,
+    ) -> El {
+        text(value.into())
+            .font(self.style(size, weight))
+            .color(color)
+    }
+}
+
+pub fn parse(value: &str) -> Option<Color> {
+    if let Some(hex) = value.strip_prefix('#') {
+        return u32::from_str_radix(hex, 16).ok().map(Color::srgb);
+    }
+    let mut parts = value
+        .strip_prefix("oklch(")?
+        .strip_suffix(')')?
+        .split_whitespace()
+        .map(str::parse::<f32>);
+    Some(rune::oklch(
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    ))
+}
+pub fn use_theme(
+    settings: &Value,
+    dark: bool,
+    appearance: Option<&blabbrr_core::Appearance>,
+) -> El {
+    LIGHT.set(settings["light"].as_bool().unwrap_or(!dark));
+    let theme = appearance
+        .and_then(|panel| catalog().iter().find(|t| t["id"] == panel.shown))
+        .unwrap_or_else(|| selected(settings));
+    let id = string(&theme["id"]);
+    let mode = appearance.map_or_else(|| scheme(theme), |panel| panel.scheme.as_str());
+    let colors = &theme["colors"][mode];
+    let variations = items(&theme["variations"]);
+    let choice = variations
+        .iter()
+        .find(|v| v["id"] == settings["variations"][id])
+        .or_else(|| variations.first());
+    let color = |key: &str| {
+        let value = string(&colors[key]);
+        let raw = if value == "variation" {
+            string(&choice.expect("theme variation")[mode])
+        } else {
+            value
+        };
+        parse(raw).unwrap_or_else(|| panic!("invalid {mode} theme color {id} {key}: {raw}"))
+    };
+    let readable = |key: &str, light: f32, dark: f32| {
+        let mut lab = color(key).to_oklab();
+        lab[0] = if mode == "light" {
+            lab[0].min(light)
+        } else {
+            lab[0].max(dark)
+        };
+        Color::from_oklab(lab)
+    };
+    let side = color("sidebar");
+    let ink = color("sidebar-foreground");
+    THEME.set(Palette {
+        light: mode == "light",
+        bg: color("background"),
+        fg: color("foreground"),
+        danger: color("destructive"),
+        danger_ink: color("destructive-foreground"),
+        primary: color("primary"),
+        primary_ink: color("primary-foreground"),
+        accent: readable("primary", 0.52, 0.72),
+        selection: color("accent"),
+        selection_ink: color("accent-foreground"),
+        border: color("border"),
+        ring: color("ring"),
+        quiet: readable("muted-foreground", 0.55, 0.68),
+        muted: color("muted"),
+        input: color("input"),
+        radius: colors["radius"].as_f64().expect("compiled theme radius") as f32,
+        card: color("card"),
+        popover: color("popover"),
+        popover_ink: color("popover-foreground"),
+        side: SidebarColors {
+            bg: side,
+            fg: ink,
+            active: color("sidebar-accent"),
+            active_fg: color("sidebar-accent-foreground"),
+            border: color("sidebar-border"),
+            brand: mix(color("sidebar-primary"), ink, 0.5),
+            quiet: mix(side, ink, 0.74),
+            dim: mix(side, ink, 0.84),
+            connected: color("success"),
+        },
+    });
+    let sans = sans(colors);
+    let mono = string(&colors["mono"]);
+    el().key(format!("fonts-{id}-{mode}"))
+        .pin(Some(0.), Some(0.), None, None)
+        .size(0., 0.)
+        .on_mount(move |_: &mut Window, tx| tx.set_font_families(sans, mono))
+}

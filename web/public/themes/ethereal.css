@@ -44,7 +44,7 @@
     --radius: 0.5rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="ethereal"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="ethereal"]:not([data-scheme="light"]) {
         --background: oklch(0.1568 0.0413 268.9052);
         --foreground: oklch(0.8860 0.0708 55.5756);
         --card: oklch(0.1382 0.0324 266.2576);
@@ -87,7 +87,7 @@
         --radius: 0.5rem
     }
 }
-[data-theme="ethereal"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="ethereal"][data-scheme="dark"] {
     --background: oklch(0.1568 0.0413 268.9052);
     --foreground: oklch(0.8860 0.0708 55.5756);
     --card: oklch(0.1382 0.0324 266.2576);

@@ -49,8 +49,8 @@ export const hostedFonts = {
 export const swatchVariables = ["--background", "--foreground", "--primary", "--sidebar"]
 
 const fontVariables = new Set(["--font-sans", "--font-mono"])
-const lightOverride = `:not(:has(> head > meta[name="color-scheme"][content="light"]))`
-const darkOverride = `:has(> head > meta[name="color-scheme"][content="dark"])`
+const lightOverride = `:not([data-scheme="light"])`
+const darkOverride = `[data-scheme="dark"]`
 const maxReferenceDepth = 10
 
 export function slug(name) {
@@ -149,6 +149,7 @@ export function compileTheme({ file, css, scope }) {
     sheet.append(rule(selector, light))
   }
   if (scheme === "both") {
+    if (variations.length > 0) dark.delete("--variation-color")
     const media = postcss.atRule({ name: "media", params: "(prefers-color-scheme: dark)" })
     media.append(rule(`${selector}${lightOverride}`, dark))
     sheet.append(media)
@@ -197,7 +198,7 @@ function readHeader(text) {
   return meta
 }
 
-function hostFonts(value) {
+function fontNames(value) {
   const families = []
   let current = []
   for (const node of valueParser(value).nodes) {
@@ -209,10 +210,14 @@ function hostFonts(value) {
     }
   }
   families.push(current)
-  const names = families.map((nodes) => ({
+  return families.map((nodes) => ({
     name: nodes.length === 1 && nodes[0].type === "string" ? nodes[0].value : valueParser.stringify(nodes).trim(),
     text: valueParser.stringify(nodes).trim(),
   }))
+}
+
+function hostFonts(value) {
+  const names = fontNames(value)
   const present = new Set(names.map((family) => family.name))
   return names
     .flatMap((family) => {
@@ -232,4 +237,35 @@ function resolve(palette, name) {
     value = palette.get(reference[1])
   }
   return undefined
+}
+
+export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
+  const sheet = postcss.parse(css, { from: file })
+  const base = new Map()
+  const dark = new Map()
+  sheet.walkRules((rule) => {
+    if (rule.selector.includes("[data-variation=")) return
+    const values = rule.parent.type === "atrule" || rule.selector.includes(darkOverride) ? dark : base
+    rule.walkDecls(/^--/, ({ prop, value }) => values.set(prop, value.trim()))
+  })
+  return Object.fromEntries(Object.keys(theme.swatch).map((mode) => {
+    const values = mode === "light" ? base : new Map([...base, ...dark])
+    if (theme.variations.length > 0) values.set("--variation-color", "variation")
+    const colors = requiredVariables.map((name) => {
+      const color = resolve(values, name)
+      if (!color || !/^(?:#[a-fA-F0-9]{6}|oklch\([.\d]+ [.\d]+ [.\d]+\)|variation)$/.test(color)) {
+        throw new Error(`${file}: add support for ${name} (${String(color)}) in native/desktop/src/theme.rs`)
+      }
+      return [name.slice(2), color]
+    })
+    const radius = resolve(values, "--radius") ?? defaults.get("--radius")
+    if (!radius || !/^[\d.]+rem$/.test(radius) || !Number.isFinite(Number(radius.slice(0, -3)))) {
+      throw new Error(`${file}: set --radius in rem for ${mode} or extend the native theme compiler`)
+    }
+    const font = (name) => nativeFonts(fontNames(resolve(values, name) ?? defaults.get(name)))
+    return [mode, {
+      ...Object.fromEntries(colors), radius: Number.parseFloat(radius),
+      sans: font("--font-sans"), mono: font("--font-mono"),
+    }]
+  }))
 }

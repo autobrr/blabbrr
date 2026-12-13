@@ -10,6 +10,7 @@ import (
 	"github.com/tmaxmax/go-sse"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/push"
 )
 
 var wire = jsontext.AllowInvalidUTF8(true)
@@ -36,6 +37,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	writer := &eventWriter{session: session, controller: http.NewResponseController(w)}
 
+	var notifications <-chan push.Note
+	if r.URL.Query().Get("notifications") == "1" {
+		var unsubscribe func()
+		notifications, unsubscribe = s.notifier.Listen()
+		defer unsubscribe()
+	}
 	resumeFrom, resuming := resumePoint(session, r)
 	snapshot, subscription, err := s.chat.Watch(r.Context())
 	if err != nil {
@@ -81,6 +88,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-heartbeat.C:
 			if _, err := s.accounts.Check(r.Context(), pass); err != nil || writer.heartbeat() != nil {
+				return
+			}
+		case note := <-notifications:
+			if writer.write("notification", "", note) != nil || writer.flush() != nil {
 				return
 			}
 		case event := <-subscription.Events():

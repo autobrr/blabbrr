@@ -14,8 +14,8 @@ describe("a theme file becomes a sheet that only its own theme switches on", () 
     const { css, entry } = compile(theme())
     expect(entry).toMatchObject({ id: "night-owl", name: "Night Owl", scheme: "both", variations: [] })
     expect(css).toContain('[data-theme="night-owl"] {')
-    expect(css).toContain('@media (prefers-color-scheme: dark) {\n    [data-theme="night-owl"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {\n        --background: #000')
-    expect(css).toContain('[data-theme="night-owl"]:has(> head > meta[name="color-scheme"][content="dark"]) {\n    --background: #000')
+    expect(css).toContain('@media (prefers-color-scheme: dark) {\n    [data-theme="night-owl"]:not([data-scheme="light"]) {\n        --background: #000')
+    expect(css).toContain('[data-theme="night-owl"][data-scheme="dark"] {\n    --background: #000')
     expect(entry.swatch).toEqual({
       light: { background: "#fff", foreground: "#fff", primary: "#fff", sidebar: "#fff" },
       dark: { background: "#000", foreground: "#fff", primary: "#fff", sidebar: "#fff" },

@@ -87,6 +87,21 @@ function CommandList({
 }: Omit<React.ComponentProps<typeof CommandPrimitive.List>, "ref">) {
   const list = React.useRef<HTMLDivElement>(null)
   const search = useCommandState((state) => state.search)
+  const selected = useCommandState((state) => state.value)
+  const activeId = useCommandState((state) => state.selectedItemId)
+  React.useLayoutEffect(() => {
+    const node = list.current
+    if (!node) return
+    const frame = requestAnimationFrame(() => {
+      const option = node.querySelector('[cmdk-item][aria-selected="true"]')
+      const input = document.querySelector('[cmdk-input][aria-controls="' + node.id + '"]')
+      for (const owner of [input, node]) {
+        if (option) owner?.setAttribute("aria-activedescendant", option.id)
+        else owner?.removeAttribute("aria-activedescendant")
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [selected, activeId])
   const shown = React.useRef(search)
   React.useLayoutEffect(() => {
     if (shown.current === search) {

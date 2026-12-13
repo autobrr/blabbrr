@@ -166,6 +166,7 @@ await phone.page.locator("[data-panel='topic']").getByRole("button", { name: "Ed
 const sheet = phone.page.locator("[data-panel='channel']")
 await sheet.getByRole("checkbox", { name: "Moderated" }).waitFor()
 await phone.page.waitForTimeout(400)
+check(await sheet.evaluate((node) => node.contains(document.activeElement)), "the channel drawer takes focus from the topic dialog")
 const fits = await sheet.evaluate((element) => {
   const rect = element.getBoundingClientRect()
   const body = element.querySelector(".sheet-body")

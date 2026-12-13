@@ -27,20 +27,18 @@ for (const [name, viewport, options] of layouts) {
     { long, writeHeaders },
   )
   if (name === "phone") {
-    await page
-      .getByRole("button", { name: /channels and networks|Show the channels/i })
-      .first()
-      .click()
-      .catch(() => {})
+    await page.getByRole("button", { name: "Show networks and channels" }).tap()
+    await page.locator(".panes[data-shown='start']").waitFor()
   }
   const room = page.locator(".room", { hasText: long })
-  await room.waitFor({ state: "attached" })
+  await room.scrollIntoViewIfNeeded()
+  await room.waitFor()
   const measured = await room.evaluate((row) => {
     const scroll = row.closest(".sidebar-scroll")
     const label = row.querySelector(".room-name")
     return {
       scroll: scroll.scrollWidth - scroll.clientWidth,
-      within: Math.round(row.getBoundingClientRect().right) <= Math.round(scroll.getBoundingClientRect().right),
+      within: row.getBoundingClientRect().left >= 0 && Math.round(row.getBoundingClientRect().right) <= Math.min(innerWidth, Math.round(scroll.getBoundingClientRect().right)),
       cut: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === "ellipsis",
     }
   })

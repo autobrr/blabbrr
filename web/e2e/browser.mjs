@@ -1,12 +1,11 @@
+import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { homedir } from "node:os"
-import path from "node:path"
 
 import { chromium } from "playwright-core"
 
 const candidates = [
   process.env.BLABBRR_CHROMIUM,
-  path.join(homedir(), ".cache/ms-playwright/chromium-1254/chrome-linux64/chrome"),
+  chromium.executablePath(),
   "/usr/bin/chromium",
   "/usr/bin/google-chrome",
 ].filter((candidate) => candidate !== undefined && candidate !== "")
@@ -17,26 +16,41 @@ export const owner = { username: process.env.BLABBRR_E2E_USER ?? "e2e", password
 
 export const writeHeaders = { "Content-Type": "application/json", "X-Requested-With": "blabbrr-e2e" }
 
+export async function renderedFonts(page) {
+  const session = await page.context().newCDPSession(page)
+  await session.send("DOM.enable")
+  await session.send("CSS.enable")
+  const { root } = await session.send("DOM.getDocument")
+  const family = async (selector) => {
+    const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector })
+    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId })
+    assert.ok(fonts.length, "No font rendered in " + selector)
+    return fonts[0].familyName
+  }
+  return { family, close: () => session.detach() }
+}
+
 export async function signIn(context, url = baseUrl) {
   const site = new URL(".", url)
-  const setup = await context.request.get(new URL("api/auth/check-setup", site).href)
+  const setup = await context.request.get(new URL("api/auth/check-setup", site).href, { maxRedirects: 0 })
   if (!setup.ok()) {
     throw new Error(`asking whether to set up answered ${setup.status()}`)
   }
   const { setupRequired } = await setup.json()
   const route = setupRequired ? "api/auth/setup" : "api/auth/login"
-  const answer = await context.request.post(new URL(route, site).href, { headers: writeHeaders, data: { ...owner, rememberMe: true } })
+  const answer = await context.request.post(new URL(route, site).href, { maxRedirects: 0, headers: writeHeaders, data: { ...owner, rememberMe: true } })
   if (!answer.ok()) {
     throw new Error(`${route} answered ${answer.status()} ${await answer.text()}; set BLABBRR_E2E_USER and BLABBRR_E2E_PASSWORD to this blabbrr's account`)
   }
 }
 
-export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, signedIn = true } = {}) {
-  const executablePath = candidates.find((candidate) => existsSync(candidate))
+export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, signedIn = true, engine = chromium } = {}) {
+  const executablePath = engine === chromium ? candidates.find((candidate) => existsSync(candidate)) : process.env.BLABBRR_WEBKIT ?? engine.executablePath()
   if (executablePath === undefined) {
     throw new Error("no Chromium found: set BLABBRR_CHROMIUM to a Chromium or Chrome binary")
   }
-  const browser = await chromium.launch({ executablePath })
+  const args = engine === chromium && options.serviceWorkers === "allow" ? ["--disable-features=NativeNotifications"] : []
+  const browser = await engine.launch({ executablePath, args })
   const context = await browser.newContext({ viewport, colorScheme: "dark", serviceWorkers: "block", ...options })
   if (signedIn) {
     await signIn(context, url)
@@ -57,6 +71,69 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
   return { browser, context, page, problems }
 }
 
+export function demoNick(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const source = new EventSource("api/events")
+        source.addEventListener("snapshot", (event) => {
+          source.close()
+          resolve(JSON.parse(event.data).networks?.[0]?.nick ?? null)
+        })
+        setTimeout(() => {
+          source.close()
+          resolve(null)
+        }, 5_000)
+      }),
+  )
+}
+
+export async function activeWorker(page) {
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated", null, { timeout: 15_000 })
+  return page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready
+    return { scope: registration.scope, script: registration.active.scriptURL }
+  })
+}
+
+export async function savePreference(page, key, value, interact) {
+  const [saved] = await Promise.all([
+    page.waitForResponse((response) => {
+      const request = response.request()
+      return request.method() === "PATCH" && response.url().endsWith("/api/preferences") && request.postDataJSON()[key] === value
+    }),
+    interact(),
+  ])
+  assert(saved.ok(), `Saving ${key} answered ${saved.status()}`)
+  assert.equal((await saved.json())[key], value)
+}
+
+export async function withMessageActions(row, interact) {
+  const page = row.page()
+  const moved = row.and(page.locator(".row:not(:hover)"))
+  await row.hover()
+  await page.addLocatorHandler(moved, () => row.hover(), { noWaitAfter: true })
+  try {
+    return await interact(row)
+  } finally {
+    await page.removeLocatorHandler(moved)
+  }
+}
+
+export async function waitForPanel(page, name) {
+  await page.waitForFunction(
+    (name) => document.querySelector(`[data-panel="${name}"]:focus-within`)?.getAnimations().length === 0,
+    name,
+    { timeout: 3_000 },
+  )
+}
+
+export async function dismissPanel(page, name) {
+  await waitForPanel(page, name)
+  await page.keyboard.press("Escape")
+  await page.locator(`[data-panel="${name}"]`).waitFor({ state: "detached", timeout: 3_000 })
+}
+
 export async function openSettings(page, section = null) {
   const panel = page.locator("[data-panel='settings']")
   if ((await panel.count()) === 0) {
@@ -73,4 +150,29 @@ export async function openSettings(page, section = null) {
     await panel.locator(`.settings-section[data-section='${section}']`).waitFor()
   }
   return panel
+}
+
+export async function measureControls(controls) {
+  return controls.evaluateAll((nodes) => {
+    const probe = document.body.appendChild(document.createElement("span"))
+    const lab = (color) => {
+      probe.style.color = "oklab(from " + color + " l a b / alpha)"
+      const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+      return [l, a, b, alpha]
+    }
+    const result = nodes.map((node) => {
+      for (const transition of node.getAnimations()) if (transition instanceof CSSTransition) transition.finish()
+      const style = getComputedStyle(node)
+      const sides = ["Top", "Right", "Bottom", "Left"].map((side) => Number.parseFloat(style["border" + side + "Width"]))
+      const corners = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => Number.parseFloat(style["border" + corner + "Radius"]))
+      return {
+        height: node.getBoundingClientRect().height,
+        corners, sides, border: sides.some(Boolean) ? lab(style.borderTopColor) : null,
+        fill: lab(style.backgroundColor), ink: lab(style.color),
+        weight: Number(style.fontWeight), size: Number.parseFloat(style.fontSize), line: Number.parseFloat(style.lineHeight),
+      }
+    })
+    probe.remove()
+    return result
+  })
 }

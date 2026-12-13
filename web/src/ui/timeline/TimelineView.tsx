@@ -1,16 +1,18 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
+import { historyPanel, layout, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
 import type { Pending, Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId } from "@/protocol"
 
-import { plural, useSession, useSessionState } from "../kit"
+import { useSession, useSessionState } from "../kit"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
 import { currentSpeed, edgeMargin, scrollSpeed, stillSpeed, type Speed } from "./edge"
 import { scrollMemory, type Anchor } from "./memory"
 import { PendingRow } from "./PendingRow"
+import { copySelection } from "./selection"
 
 type Props = {
   readonly buffer: Buffer
@@ -22,9 +24,7 @@ type Props = {
   readonly onEdit: (pending: Pending) => void
 }
 
-const followSlackPx = 48
-const flashMs = 1800
-const targetOffsetRatio = 0.3
+const { followSlackPx, flashMs, targetOffsetRatio } = layout
 
 export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
@@ -130,9 +130,8 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
     if (box === null || inner === null) {
       return
     }
-    const target = timeline.target
-    if (timeline.status === "ready" && target !== null && target.serial > scrollMemory.handled(bufferId)) {
-      scrollMemory.handle(bufferId, target.serial)
+    const target = scrollMemory.takeTarget(timeline.status, timeline.target)
+    if (target !== null) {
       speed.current = stillSpeed
       if (target.row === "latest") {
         box.scrollTop = 0
@@ -145,7 +144,7 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
       }
       capture()
     }
-  }, [timeline.target, timeline.status, bufferId, capture])
+  }, [timeline.target, timeline.status, capture])
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"
@@ -211,33 +210,16 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
-  const { chunks, unseen } = timeline
-  const empty = chunks.length === 0
-  const replacing = timeline.status === "loading" && !empty
-  const detached = timeline.edge.kind === "detached"
-  const showLatestPill = timeline.status === "ready" && (!timeline.following || detached)
-  const showUnreadPill = divider !== null && !unreadSeen && buffer.kind !== "server" && timeline.status === "ready"
+  const { chunks } = timeline
+  const { before, after, settling } = historyPanel(timeline, name)
+  const retry = () => session.retry(bufferId)
+  const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
   return (
     <div className="timeline">
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
-        <div ref={content} className="content" data-settling={replacing ? "" : undefined}>
-          {timeline.status === "loading" && empty && <Skeleton />}
-          {timeline.status === "failed" && (
-            <Edge tone="error" text="This conversation could not be loaded." action="Try again" onAction={() => session.retry(bufferId)} />
-          )}
-          {timeline.status === "ready" && empty && timeline.pending.length === 0 && <p className="timeline-empty">Nothing has been said here yet.</p>}
-          {!empty && timeline.status !== "failed" && (
-            <>
-              {timeline.failed.older ? (
-                <Edge tone="error" text="Earlier messages could not be loaded." action="Try again" onAction={() => session.retry(bufferId)} />
-              ) : timeline.hasOlder ? (
-                <Edge tone="busy" text="Loading earlier messages" />
-              ) : (
-                <Edge tone="quiet" text={`This is where ${name} begins.`} />
-              )}
-            </>
-          )}
+        <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
+          <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
             {chunks.map((chunk, index) => (
               <ChunkView
@@ -254,59 +236,44 @@ export function TimelineView({ buffer, name, timeline, nick, nicks, onReply, onE
               />
             ))}
           </BeforeCommit>
-          {detached && !empty && timeline.status === "ready" && (
-            timeline.failed.newer ? (
-              <Edge tone="error" text="Newer messages could not be loaded." action="Try again" onAction={() => session.retry(bufferId)} />
-            ) : (
-              <Edge tone="busy" text="Loading newer messages" />
-            )
-          )}
+          <Edge edge={after} retry={retry} />
           {timeline.pending.map((pending) => (
             <PendingRow key={pending.tag} pending={pending} nick={nick} onResend={resend} onEdit={onEdit} onDiscard={discard} />
           ))}
         </div>
       </div>
-      {showUnreadPill && (
-        <button type="button" className="pill pill-top" onClick={() => session.jump(bufferId, divider)}>
+      {unread !== null && !unreadSeen && (
+        <button type="button" className="pill pill-top" onClick={() => jump(unread.id)}>
           <ArrowUp size={14} aria-hidden />
-          Jump to where you left off
+          {unread.text}
         </button>
       )}
-      {showLatestPill && (
-        <button type="button" className="pill pill-bottom" data-mentions={unseen.mentions > 0 ? "" : undefined} onClick={() => session.latest(bufferId)}>
+      {latest !== null && (
+        <button type="button" className="pill pill-bottom" data-mentions={latest.mentions ? "" : undefined} onClick={() => session.latest(bufferId)}>
           <ArrowDown size={14} aria-hidden />
-          {unseen.mentions > 0
-            ? plural(unseen.mentions, "new mention", "new mentions")
-            : unseen.count > 0
-              ? plural(unseen.count, "new message", "new messages")
-              : "Jump to latest"}
+          {latest.text}
         </button>
       )}
     </div>
   )
 }
 
-function Edge({ tone, text, action, onAction }: { tone: "busy" | "quiet" | "error"; text: string; action?: string; onAction?: () => void }) {
+function Edge({ edge, retry }: { edge: HistoryEdge | null; retry: () => void }) {
+  if (edge === null) return null
+  if (edge.kind === "skeleton") {
+    return (
+      <div className="skeleton" aria-hidden>
+        {edge.widths.map((width, index) => (
+          <span key={index} style={{ inlineSize: `${width}%` }} />
+        ))}
+      </div>
+    )
+  }
+  if (edge.kind === "empty") return <p className="timeline-empty">{edge.text}</p>
   return (
-    <div className="edge" data-tone={tone} role={tone === "error" ? "alert" : undefined}>
-      <span>{text}</span>
-      {action !== undefined && (
-        <button type="button" onClick={onAction}>
-          {action}
-        </button>
-      )}
-    </div>
-  )
-}
-
-const skeletonWidths = [62, 38, 81, 45, 70, 28, 56, 74, 33, 60]
-
-function Skeleton() {
-  return (
-    <div className="skeleton" aria-hidden>
-      {skeletonWidths.map((width, index) => (
-        <span key={index} style={{ inlineSize: `${width}%` }} />
-      ))}
+    <div className="edge" data-tone={edge.kind} role={edge.kind === "error" ? "alert" : undefined}>
+      <span>{edge.text}</span>
+      {edge.kind === "error" && <button type="button" onClick={retry}>{edge.action}</button>}
     </div>
   )
 }

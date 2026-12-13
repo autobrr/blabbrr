@@ -1,0 +1,779 @@
+pub mod layout {
+    include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+    pub const THEMES: &str = include_str!(concat!(env!("OUT_DIR"), "/themes.json"));
+}
+include!(concat!(env!("OUT_DIR"), "/calls.rs"));
+mod dates;
+pub use dates::{clock_time, full_time};
+mod presentation;
+pub use presentation::{
+    AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
+    ComposerPanel, Control, Destination, Edit, GateField, GatePanel, GateProblem, MemberContent,
+    MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField,
+    ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget,
+    NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkInvite,
+    NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
+    PingHit, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
+    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
+    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
+    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
+};
+mod transport;
+
+use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use transport::Connection;
+pub use transport::{Login, SessionStore};
+use uuid::Uuid;
+
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: u64,
+    pub buffer: u64,
+    pub ts: i64,
+    pub nick: String,
+    pub text: String,
+    pub kind: String,
+    pub client_tag: Option<String>,
+    #[serde(default)]
+    pub highlight: bool,
+    #[serde(default, rename = "self")]
+    pub mine: bool,
+    pub via: Option<String>,
+    pub role: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageActions {
+    pub reply_label: String,
+    pub context: Option<ReplyContext>,
+}
+
+#[derive(Deserialize)]
+pub struct ReplyContext {
+    pub to: u64,
+    pub nick: String,
+    pub snippet: String,
+    pub hint: String,
+    pub certainty: String,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+pub struct RelayAction {
+    pub nick: String,
+    pub enable: bool,
+    pub label: String,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Channel {
+    pub id: u64,
+    pub network: u64,
+    pub name: String,
+    pub kind: String,
+    pub newest: u64,
+    pub read_up_to: u64,
+    pub unread: u64,
+    pub mentions: u64,
+    pub muted: bool,
+    pub closed: bool,
+    pub previews: String,
+    pub previews_shown: bool,
+    pub behind: bool,
+    pub badge: Option<Badge>,
+    pub waiting: bool,
+}
+#[derive(Deserialize, Debug)]
+pub struct Topic {
+    pub title: String,
+    pub line: String,
+    pub credit: String,
+    pub tooltip: String,
+    pub edit: Option<String>,
+    pub motd: bool,
+    pub pieces: Vec<Piece>,
+    pub links: Vec<String>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+pub struct Network {
+    pub id: u64,
+    pub name: String,
+    pub nick: String,
+    pub phase: String,
+    pub detail: String,
+    pub muted: bool,
+    pub revision: u64,
+    pub icon: String,
+    pub initial: String,
+    pub controls: NetworkControls,
+}
+#[derive(Deserialize, Debug, Default)]
+pub struct NetworkControls {
+    pub stopped: bool,
+    pub status: String,
+    pub actions: Vec<CommandItem<NetworkCommand>>,
+    pub removal: RemovalPrompt,
+}
+#[derive(Deserialize, Debug, Default)]
+pub struct RemovalPrompt {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub disconnect: Option<RemovalButton>,
+    pub remove: RemovalButton,
+}
+#[derive(Deserialize, Debug, Default)]
+pub struct RemovalButton {
+    pub label: String,
+    pub pending: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Picture {
+    Icon(u64, String),
+    Preview(String),
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Auth {
+    #[default]
+    #[serde(skip)]
+    Server,
+    Checking,
+    Setup,
+    Locked,
+    Unreachable,
+    Open,
+}
+
+pub enum Event {
+    Input(Value),
+    LoginFailed(String),
+    Response(u64, Result<Value, String>),
+    Notice(String),
+}
+
+#[derive(Deserialize, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Link {
+    #[default]
+    #[serde(alias = "idle")]
+    Connecting,
+    Live,
+    Reconnecting,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub ts: i64,
+    pub nick: String,
+    pub text: String,
+    pub tag: String,
+    pub quote: QuoteMode,
+    pub reply: Option<PendingReply>,
+    #[serde(flatten)]
+    pub delivery: Delivery,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Delivery {
+    Sending {
+        note: String,
+    },
+    Waiting {
+        note: String,
+    },
+    Sent,
+    Failed {
+        note: String,
+        actions: Vec<PendingAction>,
+    },
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct PendingAction {
+    pub command: PendingCommand,
+    pub label: String,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PendingCommand {
+    Retry,
+    Edit,
+    Discard,
+}
+
+#[derive(Deserialize, serde::Serialize, Debug, Clone, PartialEq)]
+pub struct PendingReply {
+    pub to: u64,
+    pub nick: String,
+    pub snippet: String,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum Effect {
+    Http {
+        id: u64,
+        method: String,
+        path: String,
+        body: Option<Value>,
+        timeout_ms: u64,
+        session: Option<transport::SessionChange>,
+    },
+    Stream {
+        id: u64,
+        path: String,
+    },
+    Refused {
+        error: String,
+    },
+    Result {
+        id: u64,
+        error: Option<String>,
+        #[serde(default)]
+        value: Value,
+    },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub auth: Auth,
+    pub link: Link,
+    pub synced: bool,
+    pub stage: Stage,
+    pub banner: Option<String>,
+    pub session_notice: Option<String>,
+    pub active: Option<u64>,
+    pub jumps: TimelineJumps,
+    pub pending: Vec<Pending>,
+    pub loading: bool,
+    pub history: HistoryPanel,
+    pub has_newer: bool,
+    pub following: bool,
+    pub unseen: usize,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Stage {
+    #[default]
+    Waiting,
+    Blank,
+    Welcome {
+        title: String,
+        description: String,
+        action: String,
+    },
+    Conversation,
+}
+
+#[derive(Deserialize, Default, PartialEq)]
+pub struct HistoryPanel {
+    pub before: Option<HistoryEdge>,
+    pub after: Option<HistoryEdge>,
+    pub settling: bool,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum HistoryEdge {
+    Skeleton { widths: Vec<u8> },
+    Empty { text: String },
+    Quiet { text: String },
+    Busy { text: String },
+    Error { text: String, action: String },
+}
+
+impl HistoryPanel {
+    pub fn failed(&self) -> bool {
+        [&self.before, &self.after]
+            .into_iter()
+            .any(|edge| matches!(edge, Some(HistoryEdge::Error { .. })))
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct TimelineJumps {
+    pub unread: Option<UnreadJump>,
+    pub latest: Option<LatestJump>,
+}
+
+#[derive(Deserialize)]
+pub struct UnreadJump {
+    pub id: u64,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct LatestJump {
+    pub text: String,
+    pub mentions: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Activity {
+    Event {
+        text: String,
+    },
+    Single {
+        text: String,
+    },
+    Group {
+        text: String,
+        lines: Vec<ActivityLine>,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct ActivityLine {
+    pub id: u64,
+    pub text: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Row {
+    pub first: usize,
+    pub day_label: Option<String>,
+    pub unread: Option<String>,
+    pub lead: bool,
+    pub mark: Option<RoleMark>,
+    pub actions: Option<MessageActions>,
+    pub relay: Option<RelayAction>,
+    pub activity: Option<Activity>,
+    pub pieces: Vec<Piece>,
+    pub links: Vec<String>,
+    pub quote: bool,
+}
+
+#[derive(Deserialize)]
+pub struct RoleMark {
+    pub symbol: String,
+    pub title: String,
+    pub accent: bool,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct Piece {
+    pub text: String,
+    pub nick: Option<NickReference>,
+    pub look: Option<Look>,
+    pub link: i32,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct NickReference {
+    pub name: String,
+    #[serde(rename = "self")]
+    pub mine: bool,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Look {
+    pub fg: Option<String>,
+    pub bg: Option<String>,
+    pub reverse: bool,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub mono: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct Roster {
+    pub button: MemberButton,
+    #[serde(flatten)]
+    pub state: RosterState,
+}
+
+#[derive(Deserialize, Default)]
+pub struct MemberButton {
+    pub show: String,
+    pub hide: String,
+    pub count: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum RosterState {
+    #[default]
+    None,
+    Loading,
+    Failed,
+    Ready {
+        members: Vec<Member>,
+        invite: bool,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct Member {
+    pub nick: String,
+    pub role: Option<String>,
+}
+
+impl Roster {
+    pub fn members(&self) -> &[Member] {
+        match &self.state {
+            RosterState::Ready { members, .. } => members,
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Update {
+    sidebar: Option<Sidebar>,
+    controls: Option<Vec<Control>>,
+    roster: Option<Roster>,
+    transcript: Option<Vec<Segment>>,
+    running: bool,
+    refused: bool,
+    completed: Option<Command>,
+    effects: Vec<Effect>,
+    notifications: Vec<Notification>,
+    delay: Option<u64>,
+    problem: Option<String>,
+    networks: Option<Vec<Network>>,
+    channels: Option<Vec<Channel>>,
+    preferences: Option<Value>,
+    target: Option<u64>,
+    flash: Option<u64>,
+    view: Option<View>,
+}
+
+#[derive(Deserialize)]
+pub struct Command {
+    pub room: u64,
+    pub text: String,
+}
+#[derive(Deserialize)]
+pub struct Notification {
+    pub title: String,
+    pub body: String,
+    pub buffer: u64,
+    pub message: u64,
+}
+
+pub struct Changes {
+    pub completed: Option<Command>,
+    pub notifications: Vec<Notification>,
+    pub media: bool,
+    pub preferences: bool,
+}
+
+#[derive(Clone)]
+struct Model(Context);
+impl Model {
+    fn new() -> Result<Self, String> {
+        let runtime = Runtime::new().map_err(|e| e.to_string())?;
+        runtime.set_max_stack_size(1024 * 1024);
+        let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+        context.with(|ctx| {
+            let parse = Function::new(ctx.clone(), |url: String| reqwest::Url::parse(&url).is_ok())
+                .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("canParseUrl", parse)
+                .map_err(|e| e.to_string())?;
+            let format_date =
+                Function::new(ctx.clone(), dates::format_date).map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("formatDate", format_date)
+                .map_err(|e| e.to_string())?;
+            let tag = Function::new(ctx.clone(), || Uuid::new_v4().to_string())
+                .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("newTag", tag)
+                .map_err(|e| e.to_string())?;
+            ctx.eval::<(), _>(include_str!(concat!(env!("OUT_DIR"), "/client.js")))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())
+        })?;
+        Ok(Self(context))
+    }
+    fn dispatch(&self, event: &Value) -> Result<Update, String> {
+        self.0.with(|ctx| {
+            let module: Object = ctx
+                .globals()
+                .get("Blabbrr")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            let input: Function = module
+                .get("input")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            input
+                .call::<_, ()>((event.to_string(),))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())?;
+            ctx.drain_jobs().map_err(|e| e.to_string())?;
+            let drain: Function = module
+                .get("drain")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            let raw: String = drain.call(()).catch(&ctx).map_err(|e| e.to_string())?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Segment {
+    Insert { lines: Vec<Message>, rows: Vec<Row> },
+    Keep { start: usize, count: usize },
+}
+
+impl Chat {
+    fn update_transcript(&mut self, segments: Vec<Segment>) {
+        let mut lines = std::mem::take(&mut self.lines)
+            .into_iter()
+            .enumerate()
+            .peekable();
+        let mut rows = std::mem::take(&mut self.rows).into_iter().peekable();
+        for segment in segments {
+            let base = self.lines.len();
+            match segment {
+                Segment::Insert { lines, rows } => {
+                    self.lines.extend(lines);
+                    self.rows.extend(rows.into_iter().map(|mut row| {
+                        row.first += base;
+                        row
+                    }));
+                }
+                Segment::Keep { start, count } => {
+                    while lines.next_if(|(i, _)| *i < start).is_some() {}
+                    self.lines
+                        .extend(lines.by_ref().take(count).map(|(_, line)| line));
+                    while let Some(mut row) = rows.next_if(|row| row.first < start + count) {
+                        if row.first >= start {
+                            row.first = base + (row.first - start);
+                            self.rows.push(row);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Chat {
+    model: Option<Model>,
+    pub running: bool,
+    refused: bool,
+    pub roster: Roster,
+    connection: Option<Connection>,
+    view: View,
+    pub networks: Vec<Network>,
+    pub sidebar: Sidebar,
+    pub channels: Vec<Channel>,
+    pub preferences: Value,
+    pub controls: Vec<Control>,
+    pub lines: Vec<Message>,
+    pub rows: Vec<Row>,
+    pub problem: String,
+    pub target: Option<u64>,
+    pub flash: Option<u64>,
+    row_version: u64,
+    people_cache: std::cell::RefCell<presentation::PeopleCache>,
+    #[cfg(test)]
+    effects: Vec<Effect>,
+}
+
+impl std::ops::Deref for Chat {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+
+impl Chat {
+    pub fn connect(
+        login: Login,
+        notify: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            model: Some(Model::new()?),
+            connection: Some(Connection::connect(login, notify)?),
+            view: View {
+                auth: Auth::Checking,
+                ..View::default()
+            },
+            ..Self::default()
+        })
+    }
+    pub fn picture(&self, key: Picture, done: impl FnOnce(Option<Vec<u8>>) + Send + 'static) {
+        if let Some(connection) = &self.connection {
+            connection.picture(key, done)
+        }
+    }
+    pub fn request(&mut self, id: u64, call: impl Into<Call>) {
+        self.apply(call.into().input(id));
+    }
+    pub fn channel(&self) -> Option<&Channel> {
+        self.channels.iter().find(|c| Some(c.id) == self.active)
+    }
+    pub fn network(&self) -> Option<&Network> {
+        let id = self.channel()?.network;
+        self.networks.iter().find(|n| n.id == id)
+    }
+    pub fn row_version(&self) -> u64 {
+        self.row_version
+    }
+    pub fn mark_read(&mut self, rooms: &[u64]) {
+        self.apply(json!({"op":"mark","rooms":rooms}));
+    }
+    pub fn warm(&mut self, id: u64) {
+        self.apply(json!({"op":"warm","room":id}));
+    }
+    pub fn open(&mut self, id: u64) {
+        self.apply(json!({"op":"open","room":id}));
+    }
+    pub fn jump(&mut self, id: u64, target: Option<u64>) {
+        self.apply(if let Some(target) = target {
+            json!({"op":"jump","room":id,"id":target})
+        } else {
+            json!({"op":"latest"})
+        });
+    }
+    pub fn near(&mut self, older: bool, newer: bool) -> bool {
+        let was = self.loading;
+        self.apply(json!({"op":"near","older":older,"newer":newer}));
+        !was && self.loading
+    }
+    pub fn retry_history(&mut self) {
+        self.apply(json!({"op":"retry"}));
+    }
+    pub fn read(&mut self, following: bool, attending: bool) {
+        if self.active.is_some() {
+            self.apply(json!({"op":"read","following":following,"attending":attending}));
+        }
+    }
+    pub fn command(&mut self, room: u64, text: &str) -> bool {
+        self.apply(json!({"op":"command","room":room,"text":text}))
+            .is_some()
+    }
+    #[cfg(test)]
+    fn send(&mut self, text: &str) -> bool {
+        self.send_reply(text, None)
+    }
+    pub fn send_reply(&mut self, text: &str, reply: Option<(&PendingReply, QuoteMode)>) -> bool {
+        if self.running || self.active.is_none() || text.trim().is_empty() {
+            return false;
+        }
+        let (target, quote) = reply.map_or((None, QuoteMode::Auto), |(target, mode)| {
+            (Some(target), mode)
+        });
+        self.apply(json!({"op":"send","text":text,"reply":target,"quote":quote}))
+            .is_some_and(|change| self.running || change.completed.is_some())
+    }
+    pub fn resume_conversation(&mut self) {
+        self.apply(json!({"op":"resume"}));
+    }
+    pub fn edited(&mut self) {
+        if self.running || self.refused {
+            self.apply(json!({"op":"edited"}));
+        }
+    }
+    pub fn retry(&mut self, tag: &str) {
+        self.apply(json!({"op":"resend","tag":tag}));
+    }
+    pub fn discard(&mut self, tag: &str) {
+        self.apply(json!({"op":"discard","tag":tag}));
+    }
+    pub fn retry_members(&mut self) {
+        self.apply(json!({"op":"retryMembers"}));
+    }
+    pub fn dismiss_notice(&mut self) {
+        self.apply(json!({"op":"dismiss"}));
+    }
+    pub fn apply(&mut self, event: Value) -> Option<Changes> {
+        let update = match self.model.as_ref()?.dispatch(&event) {
+            Ok(update) => update,
+            Err(error) => {
+                self.problem = format!("Client error: {error}");
+                return None;
+            }
+        };
+        self.running = update.running;
+        self.refused = update.refused;
+        if let Some(roster) = update.roster {
+            self.roster = roster;
+            self.people_cache.take();
+        }
+        let preferences = update.preferences.is_some();
+        let media = preferences || update.channels.is_some() || update.networks.is_some();
+        if let Some(view) = update.view {
+            if self.active != view.active {
+                self.target = None;
+            }
+            if self.pending != view.pending || self.history != view.history {
+                self.row_version += 1;
+            }
+            self.view = view;
+        }
+        if let Some(sidebar) = update.sidebar {
+            self.sidebar = sidebar;
+        }
+        if let Some(networks) = update.networks {
+            self.networks = networks;
+        }
+        if let Some(channels) = update.channels {
+            self.channels = channels;
+        }
+        if let Some(controls) = update.controls {
+            self.controls = controls;
+        }
+        if let Some(value) = update.preferences {
+            self.preferences = value;
+            self.row_version += 1;
+        }
+        if let Some(segments) = update.transcript {
+            self.update_transcript(segments);
+            self.row_version += 1;
+        }
+        if let Some(problem) = update.problem {
+            self.problem = problem;
+        }
+        if self.flash != update.flash {
+            self.flash = update.flash;
+            self.row_version += 1;
+        }
+        if let Some(target) = update.target {
+            self.target = Some(target);
+        }
+        if let Some(connection) = &mut self.connection {
+            for effect in update.effects {
+                connection.perform(effect)
+            }
+            connection.schedule(update.delay);
+        } else {
+            #[cfg(test)]
+            self.effects.extend(update.effects);
+        }
+        Some(Changes {
+            completed: update.completed,
+            notifications: update.notifications,
+            media,
+            preferences,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

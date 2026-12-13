@@ -1,4 +1,4 @@
-import { baseUrl, openPage, openSettings, writeHeaders } from "./browser.mjs"
+import { baseUrl, dismissPanel, openPage, openSettings, savePreference, writeHeaders } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -34,12 +34,6 @@ const look = async () => {
     }
   })
 }
-const choose = async (choice) => {
-  const panel = await openSettings(page, "interface")
-  await panel.getByRole("radio", { name: choice }).click()
-  await page.keyboard.press("Escape")
-  await panel.waitFor({ state: "detached" })
-}
 
 await page.click(".room:has-text('#help')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
@@ -54,14 +48,15 @@ await page.keyboard.type("network name")
 await page.getByRole("option", { name: "Choose what clicking a network’s name does" }).click()
 const panel = page.locator("[data-panel='settings']")
 await panel.locator(".settings-section[data-section='interface']").waitFor()
-await panel.getByRole("radio", { name: "Collapses its channels" }).click()
-now = await look()
-check(now.mode === "fold" && !now.fold && now.expanded === "true", "the palette finds the setting, and choosing to collapse changes the row at once", JSON.stringify(now))
-if (shots !== null) {
-  await panel.screenshot({ path: `${shots}/clicks-setting.png` })
-}
-await page.keyboard.press("Escape")
-await panel.waitFor({ state: "detached" })
+await savePreference(page, "networkClick", "fold", async () => {
+  await panel.getByRole("radio", { name: "Collapses its channels" }).click()
+  now = await look()
+  check(now.mode === "fold" && !now.fold && now.expanded === "true", "the palette finds the setting, and choosing to collapse changes the row at once", JSON.stringify(now))
+  if (shots !== null) {
+    await panel.screenshot({ path: `${shots}/clicks-setting.png` })
+  }
+  await dismissPanel(page, "settings")
+})
 
 now = await look()
 check(now.nameLeft === now.roomLeft, "the network name still lines up with its channels", JSON.stringify(now))
@@ -104,7 +99,9 @@ const handset = await phone.page.evaluate(() => {
 check(handset.mode === "fold" && handset.height >= 44 && handset.server, "a phone follows the same choice, with a thumb-sized name and the server button always shown", JSON.stringify(handset))
 await phone.browser.close()
 
-await choose("Opens server messages")
+await openSettings(page, "interface")
+await savePreference(page, "networkClick", "messages", () => panel.getByRole("radio", { name: "Opens server messages" }).click())
+await dismissPanel(page, "settings")
 now = await look()
 check(now.mode === "messages" && now.fold, "choosing server messages again brings the fold button back", JSON.stringify(now))
 

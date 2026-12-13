@@ -1,21 +1,28 @@
 type Viewport = Pick<VisualViewport, "height" | "scale" | "offsetTop" | "addEventListener" | "removeEventListener">
 
-type Focused = Pick<Element, "matches" | "scrollIntoView">
-
 type Host = {
   readonly visualViewport: Viewport | null | undefined
   readonly innerHeight: number
-  readonly scrollTo: (x: number, y: number) => void
   readonly document: {
-    readonly activeElement: Focused | null
+    readonly activeElement: Element | null
     readonly documentElement: { readonly clientHeight: number; readonly style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty"> }
   }
 }
 
+const visibleTopProperty = "--visible-top"
 export const visibleHeightProperty = "--visible-height"
 export const keyboardHeightProperty = "--keyboard-height"
 
 const typedIn = "input, textarea, [contenteditable]:not([contenteditable='false'])"
+
+function revealField(field: Element) {
+  const container = field.closest(".sheet-body, .gate, [data-slot='alert-dialog-content']")
+  if (!container) return
+  const bounds = container.getBoundingClientRect()
+  const input = field.getBoundingClientRect()
+  if (input.top < bounds.top) container.scrollTop += Math.floor(input.top - bounds.top)
+  else if (input.bottom > bounds.bottom) container.scrollTop += Math.ceil(input.bottom - bounds.bottom)
+}
 
 export function followVisibleHeight(host: Host): () => void {
   const viewport = host.visualViewport
@@ -29,12 +36,11 @@ export function followVisibleHeight(host: Host): () => void {
     const height = Math.round(viewport.height * viewport.scale)
     style.setProperty(visibleHeightProperty, `${height}px`)
     style.setProperty(keyboardHeightProperty, `${Math.max(0, Math.round(page.clientHeight || host.innerHeight) - height)}px`)
-    if (viewport.scale <= 1 && viewport.offsetTop > 0) {
-      host.scrollTo(0, 0)
-    }
+    const top = viewport.scale <= 1 ? Math.max(0, viewport.offsetTop) : 0
+    style.setProperty(visibleTopProperty, `${top}px`)
     const field = host.document.activeElement
-    if (height < shown && field?.matches(typedIn) === true) {
-      field.scrollIntoView({ block: "nearest" })
+    if (height < shown && viewport.scale <= 1 && field?.matches(typedIn) === true) {
+      revealField(field)
     }
     shown = height
   }
@@ -44,6 +50,7 @@ export function followVisibleHeight(host: Host): () => void {
   return () => {
     viewport.removeEventListener("resize", update)
     viewport.removeEventListener("scroll", update)
+    style.removeProperty(visibleTopProperty)
     style.removeProperty(visibleHeightProperty)
     style.removeProperty(keyboardHeightProperty)
   }

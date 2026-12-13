@@ -1,54 +1,34 @@
 import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, SendHorizontal, X } from "lucide-react"
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
-import { messagesOf, type Timeline } from "@/core/timeline"
-import { isConversational, type Buffer, type Member, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import type { Timeline } from "@/core/timeline"
+import { type Buffer, type NetworkStatus } from "@/protocol"
 
-import { useLookups, useSession } from "../kit"
-import { useMembers } from "../members"
+import { useLookups } from "../kit"
+import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { isCommand } from "./command"
-import { completeNick, type Completion } from "./completion"
-import { useDraft } from "./drafts"
-import { insertMention, mentionAt, rankMentions } from "./mention"
+import { type createDrafts, useDraft } from "./drafts"
 import { MentionList } from "./MentionList"
 
-type Props = { readonly buffer: Buffer; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
+type Props = { readonly drafts: ReturnType<typeof createDrafts>; readonly buffer: Buffer; readonly members: Members; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
 
-const quoteChoices: ReadonlyArray<{ mode: QuoteMode; label: string; hint: string }> = [
-  { mode: "auto", label: "Auto", hint: "Quote only when the message is far up" },
-  { mode: "always", label: "Quote", hint: "Always include a short quote" },
-  { mode: "never", label: "Name only", hint: "Only put the nick in front" },
-]
-
-const waitingPhases = {
-  connecting: "is connecting",
-  authenticating: "is signing in",
-  joining: "is joining channels",
-  waiting: "is reconnecting",
-} as const
-
-export function Composer({ buffer, network, timeline }: Props) {
-  const session = useSession()
+export function Composer({ drafts, buffer, members, network, timeline }: Props) {
   const lookups = useLookups()
-  const [draft, change] = useDraft(buffer.id)
-  const input = useRef<HTMLTextAreaElement>(null)
+  const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
-  const [running, setRunning] = useState(false)
-  const [refusal, setRefusal] = useState<string | null>(null)
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
-  const [pointed, setPointed] = useState({ key: "", index: 0 })
+  const [pointed, setPointed] = useState<MentionPoint | null>(null)
   const [dismissed, setDismissed] = useState<number | null>(null)
   const mentionListId = useId()
   const replyTo = draft.replyTo
 
-  const members = useMembers(buffer)
   const plan = useQuery({
-    queryKey: ["reply-plan", replyTo?.id, draft.quote],
-    queryFn: ({ signal }) => lookups.replyPlan(replyTo?.id ?? 0, draft.quote, signal),
+    queryKey: ["reply-plan", replyTo?.to, draft.quote],
+    queryFn: ({ signal }) => lookups.replyPlan(replyTo?.to ?? 0, draft.quote, signal),
     enabled: replyTo !== null,
     staleTime: 15_000,
     retry: false,
@@ -62,57 +42,29 @@ export function Composer({ buffer, network, timeline }: Props) {
     }
   })
 
-  const speakers = useMemo(() => {
-    const recent = timeline === null ? [] : messagesOf(timeline)
-    return recent.filter((message) => isConversational(message.kind) && !message.self).reverse()
-  }, [timeline])
-
+  const speakers = useMemo(() => recentSpeakers(timeline), [timeline])
   const speakerNicks = useMemo(() => speakers.map((message) => message.nick), [speakers])
-  const people = useMemo<readonly Member[]>(() => {
-    if (buffer.kind === "query") {
-      return [{ nick: buffer.name }]
-    }
-    return members.list ?? [...new Set(speakerNicks)].map((nick) => ({ nick }))
-  }, [buffer.kind, buffer.name, members.list, speakerNicks])
-  const mention = buffer.kind === "server" || !focused ? null : mentionAt(draft.text, caret)
-  const stem = mention?.stem
-  const self = network?.nick ?? ""
-  const mentions = useMemo(() => (stem === undefined ? null : rankMentions(stem, people, speakerNicks, self)), [stem, people, speakerNicks, self])
-  const mentionKey = mention === null ? "" : `${mention.start}:${mention.stem}`
-  const listing = mention !== null && mentions !== null && dismissed !== mention.start ? mentions : null
-  const activeMention = listing === null || listing.hits.length === 0 ? -1 : pointed.key === mentionKey ? Math.min(pointed.index, listing.hits.length - 1) : 0
+  const mention = useMemo(() => focused ? mentionAt(draft.text, caret) : null, [focused, draft.text, caret])
+  const listing = useMemo(() => mention?.start === dismissed ? null : mentionPanel(
+    buffer, mention, members.list, speakerNicks, network?.nick ?? "", members.state === "loading",
+  ), [buffer, mention, dismissed, members.list, speakerNicks, network?.nick, members.state])
+  const selected = activeMention(listing, pointed)
 
   useEffect(() => {
     if (replyTo !== null) {
       input.current?.focus()
     }
-  }, [replyTo])
+  }, [input, replyTo])
 
-  useEffect(() => {
+  const resumeTyping = useCallback(() => {
     if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-      input.current?.focus()
+      input.current?.focus({ preventScroll: true })
     }
-  }, [buffer.id])
+  }, [input])
 
-  const phase = network?.phase ?? "connecting"
-  const stopped = phase === "stopped"
-  const waiting = phase === "ready" || phase === "stopped" ? null : waitingPhases[phase]
-  const server = buffer.kind === "server"
-  const networkName = network?.name ?? "This network"
+  useEffect(resumeTyping, [buffer.id, resumeTyping])
 
-  const runCommand = async (text: string, act: () => Promise<void> = () => session.command(buffer.id, text)) => {
-    setRunning(true)
-    setRefusal(null)
-    try {
-      await act()
-      return true
-    } catch (error) {
-      setRefusal(error instanceof Error ? error.message : "That did not work.")
-      return false
-    } finally {
-      setRunning(false)
-    }
-  }
+  const panel = composerPanel(buffer, network, draft.text, running)
 
   const refused = refusal !== null && (
     <p id={`composer-refusal-${buffer.id}`} className="composer-refusal" role="alert">
@@ -120,38 +72,30 @@ export function Composer({ buffer, network, timeline }: Props) {
     </p>
   )
 
-  if (stopped || buffer.closed) {
+  if (panel.kind !== "write") {
     return (
       <div className="composer-off">
-        <p className="composer-note">{stopped ? `${networkName} is disconnected.` : `You left ${buffer.name}.`}</p>
+        <p className="composer-note">{panel.note}</p>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          disabled={running}
-          onClick={() => void (stopped ? runCommand("", () => session.setConnected(buffer.network, true)) : runCommand(`/join ${buffer.name}`))}
+          disabled={panel.disabled}
+          onClick={() => void drafts.commands.submit(buffer, network, null, clear)}
         >
-          {stopped ? "Connect" : "Join again"}
+          {panel.action}
         </Button>
         {refused}
       </div>
     )
   }
 
-  const submit = async () => {
-    const text = draft.text
-    if (text.trim() === "" || running) {
-      return
-    }
+  const { server } = panel
+  const submit = () => {
+    if (panel.disabled) return
+    resumeTyping()
     completion.current = null
-    if (server || isCommand(text)) {
-      if (await runCommand(text)) {
-        change({ text: "", replyTo: null, quote: "auto" })
-      }
-      return
-    }
-    session.send(buffer.id, { text, quote: draft.quote, replyTo: replyTo ?? undefined })
-    change({ text: "", replyTo: null, quote: "auto" })
+    void drafts.commands.submit(buffer, network, { text: draft.text, quote: draft.quote, replyTo: replyTo ?? undefined }, clear)
   }
 
   const placeCaret = (text: string, at: number) => {
@@ -175,38 +119,21 @@ export function Composer({ buffer, network, timeline }: Props) {
   }
 
   const steerMentions = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (listing === null || mention === null) {
-      return false
-    }
-    const count = listing.hits.length
+    if (!listing) return false
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-    if (event.key === "Escape") {
-      setDismissed(mention.start)
-      return true
+    const action = steerMention(listing, selected, event.key, plain)
+    if (!action) return false
+    switch (action.kind) {
+      case "dismiss": setDismissed(action.start); break
+      case "point": setPointed(action); break
+      case "pick": pickMention(action.nick); break
     }
-    if (count === 0 || !plain) {
-      return false
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      setPointed({ key: mentionKey, index: (activeMention + (event.key === "ArrowDown" ? 1 : count - 1)) % count })
-      return true
-    }
-    const hit = listing.hits[activeMention]
-    if ((event.key === "Enter" || event.key === "Tab") && hit !== undefined) {
-      pickMention(hit.nick)
-      return true
-    }
-    return false
+    return true
   }
 
   const stepReply = (direction: -1 | 1) => {
-    const current = replyTo === null ? -1 : speakers.findIndex((message) => message.id === replyTo.id)
-    const next = speakers[Math.max(current - direction, 0)]
-    if (direction === 1 && current <= 0) {
-      change({ replyTo: null })
-    } else if (next !== undefined) {
-      change({ replyTo: next })
-    }
+    const next = replyTarget(speakers, replyTo?.to ?? null, direction)
+    if (next !== undefined) change({ replyTo: next === null ? null : draftReply(next) })
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -219,10 +146,10 @@ export function Composer({ buffer, network, timeline }: Props) {
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
-      void submit()
+      submit()
     } else if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
       const field = event.currentTarget
-      const names = [...speakers.map((message) => message.nick), ...(members.list ?? []).map((member) => member.nick)]
+      const names = completionNames(speakers, members.list)
       const next = completeNick(field.value, field.selectionStart, names, completion.current)
       if (next !== null) {
         event.preventDefault()
@@ -247,7 +174,7 @@ export function Composer({ buffer, network, timeline }: Props) {
       className="composer"
       onSubmit={(event) => {
         event.preventDefault()
-        void submit()
+        submit()
       }}
     >
       {replyTo !== null && (
@@ -255,15 +182,15 @@ export function Composer({ buffer, network, timeline }: Props) {
           <CornerDownRight size={15} aria-hidden />
           <div className="reply-bar-main">
             <p className="reply-bar-target">
-              Replying to <strong>{replyTo.nick}</strong>
-              <span>{replyTo.reply?.body ?? replyTo.text}</span>
+              {replyBar.target} <strong>{replyTo.nick}</strong>
+              <span>{replyTo.snippet}</span>
             </p>
             <p className="reply-bar-plan" aria-live="polite">
               {plan.data === undefined ? (
                 " "
               ) : (
                 <>
-                  The channel sees <code>{plan.data.prefix}</code> before your text.
+                  {replyBar.before} <code>{plan.data.prefix}</code> {replyBar.after}
                 </>
               )}
             </p>
@@ -273,35 +200,36 @@ export function Composer({ buffer, network, timeline }: Props) {
             variant="outline"
             size="sm"
             className="reply-bar-quote"
-            aria-label="How to point at the message"
+            aria-label={replyBar.label}
             value={draft.quote}
             onValueChange={(mode) => {
-              const choice = quoteChoices.find((option) => option.mode === mode)
+              const choice = replyBar.choices.find((option) => option.mode === mode)
               if (choice !== undefined) {
                 change({ quote: choice.mode })
               }
             }}
           >
-            {quoteChoices.map((choice) => (
-              <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint}>
+            {replyBar.choices.map((choice) => (
+              <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint} onClick={resumeTyping}>
                 {choice.label}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <button type="button" className="icon-button" aria-label="Stop replying" title="Stop replying (Esc)" onClick={() => change({ replyTo: null })}>
+          <button type="button" className="icon-button" aria-label={replyBar.cancel} title={replyBar.cancelHint} onClick={() => {
+            change({ replyTo: null })
+            resumeTyping()
+          }}>
             <X size={16} aria-hidden />
           </button>
         </div>
       )}
-      {listing !== null && mention !== null && (
+      {listing !== null && (
         <MentionList
           id={mentionListId}
           mentions={listing}
-          active={activeMention}
-          stem={mention.stem}
-          loading={members.state === "loading" && members.list === undefined}
+          active={selected}
           onPick={pickMention}
-          onPoint={(index) => setPointed({ key: mentionKey, index })}
+          onPoint={(index) => setPointed({ key: listing.key, index })}
         />
       )}
       <div className="composer-row">
@@ -309,15 +237,15 @@ export function Composer({ buffer, network, timeline }: Props) {
           ref={input}
           rows={1}
           value={draft.text}
-          placeholder={server ? "Type a command, like /join" : `Message ${buffer.name}`}
-          aria-label={server ? `Command for ${networkName}` : `Message ${buffer.name}`}
+          placeholder={panel.placeholder}
+          aria-label={panel.label}
           aria-invalid={refusal !== null}
           aria-describedby={refusal !== null ? `composer-refusal-${buffer.id}` : undefined}
           role={server ? undefined : "combobox"}
           aria-autocomplete={server ? undefined : "list"}
-          aria-expanded={server ? undefined : listing !== null && listing.hits.length > 0}
-          aria-controls={listing !== null && listing.hits.length > 0 ? mentionListId : undefined}
-          aria-activedescendant={activeMention >= 0 ? `${mentionListId}-${activeMention}` : undefined}
+          aria-expanded={server ? undefined : listing !== null && listing.options.length > 0}
+          aria-controls={listing !== null && listing.options.length > 0 ? mentionListId : undefined}
+          aria-activedescendant={selected >= 0 ? `${mentionListId}-${selected}` : undefined}
           enterKeyHint="send"
           autoComplete="off"
           data-1p-ignore=""
@@ -329,7 +257,6 @@ export function Composer({ buffer, network, timeline }: Props) {
           spellCheck={!server}
           onChange={(event) => {
             completion.current = null
-            setRefusal(null)
             setCaret(event.target.selectionStart)
             if (mentionAt(event.target.value, event.target.selectionStart) === null) {
               setDismissed(null)
@@ -344,14 +271,14 @@ export function Composer({ buffer, network, timeline }: Props) {
           onBlur={() => setFocused(false)}
           onKeyDown={onKeyDown}
         />
-        <button type="submit" className="send" disabled={running || draft.text.trim() === ""} aria-label={server ? "Run command" : "Send message"} title="Send (Enter)">
+        <button type="submit" className="send" disabled={panel.disabled} aria-label={panel.action} title={panel.hint}>
           <SendHorizontal size={18} aria-hidden />
         </button>
       </div>
       {refused}
-      {waiting !== null && (
+      {panel.note !== null && (
         <p className="composer-note" role="status">
-          {network?.name ?? "The network"} {waiting}. What you send now goes out when it is back.
+          {panel.note}
         </p>
       )}
     </form>

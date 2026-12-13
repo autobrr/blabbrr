@@ -1,6 +1,6 @@
 import { roles, type Member, type Role } from "@/protocol"
 
-export type RoleMark = { readonly symbol: string; readonly title: string }
+export type RoleMark = { readonly symbol: string; readonly title: string; readonly accent: boolean }
 
 export type Group = {
   readonly role: Role | null
@@ -14,23 +14,19 @@ export type RosterView = {
   readonly shown: number
 }
 
-const facts: Record<Role, RoleMark & { readonly group: string }> = {
-  owner: { symbol: "~", title: "Owner", group: "Owners" },
-  admin: { symbol: "&", title: "Admin", group: "Admins" },
-  op: { symbol: "@", title: "Operator", group: "Operators" },
-  halfop: { symbol: "%", title: "Half-operator", group: "Half-operators" },
-  voice: { symbol: "+", title: "Voiced", group: "Voiced" },
+const facts: Record<Role, { readonly mark: RoleMark; readonly group: string }> = {
+  owner: { mark: { symbol: "~", title: "Owner", accent: true }, group: "Owners" },
+  admin: { mark: { symbol: "&", title: "Admin", accent: true }, group: "Admins" },
+  op: { mark: { symbol: "@", title: "Operator", accent: true }, group: "Operators" },
+  halfop: { mark: { symbol: "%", title: "Half-operator", accent: false }, group: "Half-operators" },
+  voice: { mark: { symbol: "+", title: "Voiced", accent: false }, group: "Voiced" },
 }
 
 const everyone = "Everyone else"
 const onlyOne = "Members"
 
 export function roleMark(role: Role | undefined): RoleMark | null {
-  if (role === undefined) {
-    return null
-  }
-  const { symbol, title } = facts[role]
-  return { symbol, title }
+  return role === undefined ? null : facts[role].mark
 }
 
 export function folded(text: string): string {
@@ -69,4 +65,35 @@ export function rosterView(members: readonly Member[], query: string): RosterVie
     }
   }
   return { groups, total: members.length, shown: shown.length }
+}
+
+function summaryOf({ total, shown }: RosterView) {
+  const count = String(total) + (total === 1 ? " person" : " people")
+  return shown === total ? count + " here" : String(shown) + " of " + count
+}
+
+const findFrom = 12
+export const fine = { heading: 32, member: 28 } as const
+export const coarse = { heading: 36, member: 44 } as const
+
+type Row = { readonly kind: "heading"; readonly key: string; readonly title: string; readonly count: number } | { readonly kind: "member"; readonly key: string; readonly member: Member }
+
+function rowsOf(view: RosterView): Row[] {
+  return view.groups.flatMap((group): Row[] => [
+    { kind: "heading", key: `group-${group.role ?? "none"}`, title: group.title, count: group.members.length },
+    ...group.members.map((member): Row => ({ kind: "member", key: `member-${member.nick}`, member })),
+  ])
+}
+
+export function memberList(members: readonly Member[], query: string, name: string) {
+  const view = rosterView(members, query)
+  const empty = view.total === 0
+    ? `blabbrr is not in ${name} right now, so nobody is listed.`
+    : view.shown === 0 ? `Nobody here has “${query.trim()}” in their name.` : ""
+  return {
+    searchable: view.total > findFrom || query !== "",
+    summary: summaryOf(view),
+    rows: rowsOf(view),
+    empty,
+  }
 }

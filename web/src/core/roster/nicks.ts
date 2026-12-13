@@ -11,27 +11,49 @@ const nothing: readonly NickHit[] = []
 
 export const noNicks: NickFinder = () => nothing
 
-export function nickFinder(nicks: Iterable<string>, me = ""): NickFinder {
+export function nickIndex(nicks: Iterable<string>): ReadonlyMap<string, string> {
   const known = new Map<string, string>()
   for (const nick of nicks) {
     if (nick.length >= shortest) {
       known.set(folded(nick), nick)
     }
   }
-  if (known.size === 0) {
-    return noNicks
+  return known
+}
+
+export function nickFinder(nicks: Iterable<string>, me = ""): NickFinder {
+  const known = nickIndex(nicks)
+  return known.size === 0 ? noNicks : matchNicks((key) => known.get(key), me)
+}
+
+export function trackNicks(known: ReadonlyMap<string, string>, me: string) {
+  const used = new Map<string, string | undefined>()
+  const find = matchNicks((key) => {
+    const nick = known.get(key)
+    used.set(key, nick)
+    return nick
+  }, me)
+  const unchanged = (next: ReadonlyMap<string, string>, self: string) => {
+    for (const [key, nick] of used) {
+      if (next.get(key) !== nick || (me !== self && nick !== undefined && sameNick(nick, me) !== sameNick(nick, self))) return false
+    }
+    return true
   }
+  return { find, unchanged }
+}
+
+function matchNicks(lookup: (key: string) => string | undefined, me: string): NickFinder {
   return (text) => {
     const hits: NickHit[] = []
     for (const match of text.matchAll(word)) {
       const token = match[0]
-      const whole = known.get(folded(token))
+      const whole = lookup(folded(token))
       if (whole !== undefined) {
         hits.push({ from: match.index, to: match.index + token.length, nick: whole, self: sameNick(whole, me) })
         continue
       }
       const inner = wrapping.exec(token)?.[1] ?? token
-      const wrapped = inner.length < token.length && inner.length >= shortest ? known.get(folded(inner)) : undefined
+      const wrapped = inner.length < token.length && inner.length >= shortest ? lookup(folded(inner)) : undefined
       if (wrapped !== undefined) {
         const from = match.index + token.indexOf(inner)
         hits.push({ from, to: from + inner.length, nick: wrapped, self: sameNick(wrapped, me) })

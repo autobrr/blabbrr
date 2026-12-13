@@ -1,4 +1,4 @@
-name: Server distribution
+name: Distribution
 
 on:
   push:
@@ -6,13 +6,16 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - ".github/workflows/client-parity.yml"
       - ".github/check-install.sh"
+      - ".github/package-desktop.sh"
       - ".goreleaser.yaml"
       - "Dockerfile"
       - "compose.yaml"
       - "site/install.sh"
       - "cmd/**"
       - "internal/**"
+      - "native/**"
       - "go.*"
       - "web/**"
       - "Makefile"
@@ -20,8 +23,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: distribution-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  build:
+    uses: ./.github/workflows/client-parity.yml
+
   package:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -35,13 +46,26 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 26
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 11.1.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
       - run: make web
+      - if: github.ref_type == 'tag' || needs.build.outputs.desktop == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: native/target/packages
+      - name: Require both desktop packages before publishing
+        if: github.ref_type == 'tag' || needs.build.outputs.desktop == 'true'
+        run: |
+          test -s native/target/packages/blabbrr-linux-x86_64.AppImage
+          test -s native/target/packages/blabbrr-macos-arm64.dmg
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         if: github.event_name == 'push'
@@ -58,12 +82,21 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-install.sh
+          shellcheck site/install.sh .github/check-install.sh .github/package-desktop.sh native/macos.sh
           sh .github/check-install.sh
+      - name: Verify desktop checksums
+        if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'
+        run: |
+          cd native/target/packages
+          for file in blabbrr-linux-x86_64.AppImage blabbrr-macos-arm64.dmg; do
+            awk -v file="$file" '$2 == file' ../../../dist/checksums.txt | sha256sum -c -
+          done
       - name: Start the snapshot with the published Compose example
         if: github.event_name == 'pull_request'
         run: |
           docker tag ghcr.io/autobrr/blabbrr:test-amd64 ghcr.io/autobrr/blabbrr:latest
           trap 'docker compose logs && docker compose down -v' EXIT
           docker compose up -d --pull never
-          curl -fsS --retry 8 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:7478/ | cmp - web/dist/index.html
+          url=http://127.0.0.1:7478/
+          curl -fsS --retry 8 --retry-all-errors --retry-delay 1 --max-time 2 -o /dev/null "$url"
+          curl -fsS --max-time 5 "$url" | cmp - web/dist/index.html

@@ -1,0 +1,19 @@
+[package]
+name = "blabbrr-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+links = "blabbrr_client"
+
+[dependencies]
+chrono = "0.4"
+icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_locale_core = "2.4"
+icu_calendar = { version = "2.4", default-features = false }
+writeable = { version = "0.6", default-features = false }
+sys-locale = "0.3"
+rquickjs = { version = "0.15", features = ["parallel"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "cookies", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }

@@ -1,0 +1,687 @@
+use super::*;
+
+pub const TOP_DIVIDER: [f32; 4] = [1., 0., 0., 0.];
+pub const BOTTOM_DIVIDER: [f32; 4] = [0., 0., 1., 0.];
+
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+pub enum Screen {
+    #[default]
+    None,
+    Channels,
+    Jump,
+    Search,
+    Settings,
+    Themes,
+    Add,
+    Setup,
+    Soju,
+    Network(u64),
+    Remove(u64),
+    Room(u64),
+    Topic(u64),
+    Members {
+        room: u64,
+        placement: Placement,
+    },
+    Modes(u64),
+    Message(u64),
+    Preview(u64),
+    Leave(u64),
+}
+impl Screen {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Channels => layout::GROUP_SIDEBAR,
+            Self::Jump => layout::JUMP_TITLE,
+            Self::Search => "Search history",
+            Self::Settings => "Settings",
+            Self::Themes => layout::THEME_TITLE,
+            Self::Add | Self::Setup => "Add a network",
+            Self::Network(_) => "Network settings",
+            Self::Room(_) => "Conversation",
+            Self::Topic(_) => "Topic",
+            Self::Members { .. } => "Members",
+            Self::Modes(_) => "Channel settings",
+            Self::Message(_) => "Message",
+            Self::Preview(_) => "Link preview",
+            Self::Leave(_) => "Leave conversation?",
+            Self::Soju | Self::Remove(_) | Self::None => "",
+        }
+    }
+}
+
+pub fn string(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+pub fn items(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+pub fn hint(title: impl Into<String>) -> El {
+    label(title, 13., 450., dim()).wrap()
+}
+pub fn heading(title: impl Into<String>) -> El {
+    label(title, 14., 650., foreground()).wrap().pt(5.)
+}
+pub fn group() -> El {
+    row().w_full().center_y().gap(7.)
+}
+pub fn stack() -> El {
+    col().w_full().gap(10.)
+}
+pub fn nav(key: &str, title: &str, screen: Screen) -> El {
+    action(key, title).on_press(move |s: &mut Window, tx: &mut Tx| s.show(screen, tx))
+}
+pub fn link(key: &str, title: &str, url: &str) -> El {
+    let url = url.to_owned();
+    action(key, title).on_press(move |_: &mut Window, tx: &mut Tx| {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            let _ = tx.open_url(&url);
+        }
+    })
+}
+
+type Callback = fn(&mut Window, Value, &mut Tx);
+#[derive(Clone, Copy)]
+pub(super) enum Completion {
+    Then(Callback),
+    Removal(networks::Removal),
+}
+
+#[derive(Default)]
+pub struct Form {
+    pub(super) fields: HashMap<String, TextEdit>,
+    pub data: Value,
+    pub selected: usize,
+    pub tracker: Option<usize>,
+    pub setup: Option<SetupDraft>,
+    pub invite_keys: Vec<usize>,
+    pub picker: appearance::Picker,
+    section: Option<layout::Section>,
+    pub account: settings::AccountForm,
+    pub switching: HashMap<u64, u64>,
+    pub example_time: i64,
+    pub jump_choice: String,
+    pub skipped: std::collections::HashSet<String>,
+    pub deferred: Option<u64>,
+    pub loading_more: bool,
+    pub error: String,
+    pub busy: Option<(u64, Completion)>,
+}
+impl Form {
+    pub(super) fn section(&self) -> Option<layout::Section> {
+        self.section
+    }
+
+    pub fn get(&self, key: &str) -> &str {
+        self.fields.get(key).map_or("", |v| &v.text)
+    }
+    pub fn set(&mut self, key: &str, text: impl Into<String>) {
+        self.fields.insert(key.into(), TextEdit::new(text));
+    }
+    pub fn on(&self, key: &str) -> bool {
+        self.get(key) == "yes"
+    }
+    pub fn flip(&mut self, key: &str) {
+        self.set(key, if self.on(key) { "" } else { "yes" })
+    }
+    pub(super) fn filter(
+        &self,
+        title: &str,
+        keys: impl Fn(&mut Window, &KeyEvent, &mut Tx) -> bool + 'static,
+    ) -> El {
+        self.input("filter", title, false)
+            .on_key_preview(keys)
+            .fill(bg())
+            .border(0., bg())
+            .focus_border(bg())
+            .min_w(0.)
+            .grow(1.)
+            .px(0.)
+    }
+
+    pub fn input(&self, key: &str, title: &str, secret: bool) -> El {
+        let empty = TextEdit::default();
+        let mut input = text_input(
+            self.fields.get(key).unwrap_or(&empty),
+            TextStyle::new(14., 400.),
+        )
+        .single_line()
+        .key(key.to_owned())
+        .label(title.to_owned())
+        .placeholder(title.to_owned(), dim())
+        .color(foreground())
+        .w_full()
+        .h(38.)
+        .px(10.)
+        .py(10.)
+        .radius(7.)
+        .fill(panel())
+        .border(1., edge())
+        .focus_border(blue());
+        if secret {
+            input = input.secure()
+        }
+        let key = key.to_owned();
+        input.on_edit(move |s: &mut Window| s.form.fields.entry(key.clone()).or_default())
+    }
+}
+
+impl Window {
+    pub(crate) fn check_mark(&self, on: bool) -> El {
+        let rem = self.rem();
+        let mut check = row()
+            .size(rem, rem)
+            .center()
+            .radius(0.25 * rem)
+            .border(1., edge())
+            .fill(if on { blue() } else { bg() });
+        if on {
+            check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
+        }
+        check
+    }
+
+    pub(crate) fn form_check(&self, key: &str, label: &str, on: bool) -> El {
+        let rem = self.rem();
+        group()
+            .key(key.to_owned())
+            .gap(0.6 * rem)
+            .role("checkbox")
+            .checked(on)
+            .label(label)
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .child(self.check_mark(on).key(format!("mark-{key}")))
+            .child(
+                settings::body_text(label, 0.875 * rem, 500., foreground())
+                    .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
+                    .min_w(0.)
+                    .wrap(),
+            )
+    }
+
+    pub fn form_input(&self, key: &str, name: &str, small: bool) -> El {
+        let rem = self.rem();
+        let empty = TextEdit::default();
+        let field = key.to_owned();
+        text_input(
+            self.form.fields.get(key).unwrap_or(&empty),
+            TextStyle::new(if small { rem.max(16.) } else { 0.875 * rem }, 400.),
+        )
+        .single_line()
+        .key(key.to_owned())
+        .label(name.to_owned())
+        .w_full()
+        .h(2.25 * rem)
+        .px(0.75 * rem + 1.)
+        .py(0.5 * rem)
+        .radius(0.375 * rem)
+        .color(foreground())
+        .fill(panel())
+        .border(1., edge())
+        .focus_border(blue())
+        .on_edit(move |s: &mut Window| s.form.fields.entry(field.clone()).or_default())
+    }
+    pub fn fetch(&mut self, call: impl Into<blabbrr_core::Call>, then: Callback) {
+        self.start_request(call, Completion::Then(then));
+    }
+    pub(super) fn start_request(&mut self, call: impl Into<blabbrr_core::Call>, then: Completion) {
+        if self.form.busy.is_some() {
+            return;
+        }
+        self.ticket += 1;
+        self.form.error.clear();
+        self.form.busy = Some((self.ticket, then));
+        self.chat.request(self.ticket, call);
+    }
+    pub fn finish(&mut self, data: Value, tx: &mut Tx) {
+        self.show(Screen::None, tx);
+        self.notices.note(string(&data["note"]), tx);
+    }
+    pub fn store(&mut self, data: Value, _: &mut Tx) {
+        self.form.data = data
+    }
+    pub fn respond(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
+        if self.password_response(id, &result, tx) {
+            return;
+        }
+        if let Some((&network, _)) = self
+            .form
+            .switching
+            .iter()
+            .find(|&(_, &ticket)| ticket == id)
+        {
+            self.form.switching.remove(&network);
+            if let Err(reason) = result {
+                self.form.error = reason;
+            }
+        } else if self.plan_id == Some(id) {
+            self.plan_id = None;
+            if let Ok(data) = result {
+                self.prefix = string(&data["prefix"]).into()
+            }
+        } else if let Some((ticket, then)) = self.form.busy
+            && id == ticket
+        {
+            self.form.busy = None;
+            match result {
+                Ok(data) => match then {
+                    Completion::Then(callback) => callback(self, data, tx),
+                    Completion::Removal(_) => self.finish(data, tx),
+                },
+                Err(reason)
+                    if self.overlay.is_none()
+                        && matches!(self.screen, Screen::None | Screen::Members { .. }) =>
+                {
+                    self.chat.problem = reason
+                }
+                Err(reason) => self.form.error = reason,
+            }
+        }
+    }
+    pub(super) fn choose_section(&mut self, section: Option<layout::Section>) {
+        if self.form.section == section {
+            return;
+        }
+        if self.form.section == Some(layout::Section::Notifications) {
+            self.chat.ping(blabbrr_core::PingAction::Leave);
+            self.form.fields.remove("ping-input");
+        }
+        self.form.account = settings::AccountForm::default();
+        self.form.section = section;
+        if section == Some(layout::Section::Notifications) {
+            self.chat.ping(blabbrr_core::PingAction::Enter);
+        }
+    }
+
+    pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
+        if matches!(self.screen, Screen::Members { .. }) {
+            self.people_filter.clear();
+        }
+        if matches!(self.screen, Screen::Modes(_)) {
+            self.chat.watch_channel(None);
+        }
+        let from_topic = matches!(self.screen, Screen::Topic(id) if self.chat.active == Some(id) && self.chat.sidebar.topic.is_some());
+        self.overlay = None;
+        if self.form.picker.preview.is_some() {
+            self.version += 1;
+        }
+        let previous = self.screen;
+        let networks = self.form.section == Some(layout::Section::Networks);
+        let returning = networks && self.screen != Screen::Settings && screen == Screen::None;
+        let nested = matches!(
+            screen,
+            Screen::Add | Screen::Setup | Screen::Soju | Screen::Network(_) | Screen::Remove(_)
+        );
+        let screen = if returning { Screen::Settings } else { screen };
+        self.choose_section(None);
+        self.screen = screen;
+        self.form = Form::default();
+        if returning || (networks && nested) {
+            self.choose_section(Some(layout::Section::Networks));
+        }
+        tx.instant();
+        if screen != Screen::Themes {
+            tx.scroll_to_instant("drawer", 0., 0.);
+        }
+        match screen {
+            Screen::None => {
+                if let Screen::Remove(id) = previous
+                    && self.chat.networks.iter().any(|network| network.id == id)
+                {
+                    tx.focus(format!("manage-{id}-trigger"), false);
+                } else {
+                    tx.focus(if from_topic { "topic-line" } else { "composer" }, false);
+                }
+                self.read()
+            }
+            Screen::Search => {
+                self.form
+                    .set("place", string(&self.settings["searchPlace"]));
+                tx.focus("filter", false);
+            }
+            Screen::Settings => {
+                if returning {
+                    tx.focus("close", false);
+                }
+                self.form.example_time = Local::now().timestamp_millis();
+                self.chat.ping(blabbrr_core::PingAction::Refresh);
+            }
+            Screen::Themes => self.open_picker(tx),
+            Screen::Jump => {
+                self.first_choice(self.chat.palette("", None));
+                tx.focus("filter", false)
+            }
+            Screen::Members { .. } => {
+                self.people_filter.clear();
+                tx.scroll_to_instant("people", 0., 0.);
+                tx.focus(
+                    if self.chat.people("").searchable {
+                        "people-filter"
+                    } else {
+                        "close-people"
+                    },
+                    false,
+                )
+            }
+            Screen::Topic(_) => tx.focus("close", false),
+            Screen::Modes(id) => {
+                self.chat.watch_channel(Some(id));
+                self.sync_modes(id, tx);
+            }
+            Screen::Add => self.fetch(Call::Presets, Self::load_trackers),
+            Screen::Remove(_) => tx.focus("cancel", false),
+            Screen::Network(id) => self.fetch(Call::Network(id), Self::load_network),
+            Screen::Soju => self.open_soju(tx),
+            _ => {}
+        }
+    }
+
+    pub fn wheel_pane(&mut self, wheel: rune::WheelEvent, tx: &mut Tx) -> bool {
+        use blabbrr_core::Pane;
+        if self.overlay.is_some()
+            || wheel.cancelled
+            || wheel.mods.ctrl
+            || wheel.dx.abs() <= wheel.dy.abs()
+            || wheel.touch
+        {
+            return false;
+        }
+        let origin = match self.screen {
+            Screen::None => Pane::Chat,
+            Screen::Channels => Pane::Start,
+            Screen::Members {
+                placement: Placement::Pane,
+                ..
+            } => Pane::End,
+            _ => return false,
+        };
+        let at = wheel.time.unwrap_or_else(|| tx.clock()) * 1000.;
+        match self.chat.wheel_pane(origin, -wheel.dx, at) {
+            Some(Pane::Start) => self.show(Screen::Channels, tx),
+            Some(Pane::End) => {
+                if let Some(room) = self.chat.active {
+                    self.toggle_people(room, Placement::Pane, tx);
+                }
+            }
+            Some(Pane::Chat) => self.close_pane(tx),
+            None => tx.live_only(),
+        }
+        true
+    }
+
+    fn close_pane(&mut self, tx: &mut Tx) {
+        match self.screen {
+            Screen::Channels => {
+                self.show(Screen::None, tx);
+                tx.focus("channels", false);
+            }
+            Screen::Members { .. } => self.close_people(tx),
+            _ => {}
+        }
+    }
+
+    fn dismiss_side_panel(&mut self, people: Placement, tx: &mut Tx) {
+        if let Some(menus::Overlay::Confirm {
+            room,
+            restore_header,
+            ..
+        }) = &mut self.overlay
+            && Some(*room) == self.chat.active
+        {
+            *restore_header = matches!(
+                self.screen,
+                Screen::Members {
+                    placement: Placement::Sheet,
+                    ..
+                }
+            ) && matches!(people, Placement::Dock | Placement::Hidden);
+            self.people_filter.clear();
+            self.screen = Screen::None;
+            tx.instant();
+        } else {
+            self.show(Screen::None, tx);
+        }
+    }
+
+    pub fn side_overlay(&self, width: f32, sides: layout::SidePanels) -> Option<(f32, El)> {
+        let pane = (layout::PANEWIDTH * self.rem()).min(width * layout::PANELIMIT / 100.);
+        let backdrop = row()
+            .key("backdrop")
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.));
+        let (offset, panel) = match self.screen {
+            Screen::Channels if sides.channels == Placement::Pane => {
+                (pane, chrome::sidebar(self).key("channels-panel").w(pane))
+            }
+            Screen::Members { room, placement }
+                if self.chat.active == Some(room) && sides.people == placement =>
+            {
+                let members = |w| chrome::people(self, room, chrome::PeoplePanel::Overlay(w));
+                if placement == Placement::Sheet {
+                    let sheet = members((layout::PEOPLESHEET * self.rem()).min(width))
+                        .role("dialog")
+                        .label(self.screen.title())
+                        .modal_tx(true, Self::close_people)
+                        .on_escape(Self::close_people);
+                    return Some((
+                        0.,
+                        backdrop
+                            .justify_end()
+                            .fill(Color::srgb(0).alpha(0.52))
+                            .child(sheet),
+                    ));
+                }
+                (-pane, members(pane))
+            }
+            Screen::Channels | Screen::Members { .. } => {
+                let dismiss = el()
+                    .key("dismiss-side-panel")
+                    .on_mount(move |s: &mut Window, tx| s.dismiss_side_panel(sides.people, tx));
+                return Some((0., dismiss));
+            }
+            _ => return None,
+        };
+        let surface = backdrop
+            .fill(Color::srgb(0).alpha(0.45))
+            .role("dialog")
+            .label(self.screen.title())
+            .modal_tx(false, Self::close_pane)
+            .on_escape(Self::close_pane)
+            .on_wheel(Self::wheel_pane);
+        let back = el()
+            .key("back-to-chat")
+            .role("button")
+            .label(layout::BACK_TO_CHAT)
+            .grow(1.)
+            .h_full()
+            .on_press(Self::close_pane);
+        let surface = if offset > 0. {
+            surface.child(panel).child(back)
+        } else {
+            surface.child(back).child(panel)
+        };
+        Some((offset, surface))
+    }
+
+    pub fn dialog(&self, width: f32, height: f32, sides: layout::SidePanels) -> El {
+        if let Screen::Remove(id) = self.screen {
+            return self.removal_dialog(id, width, height);
+        }
+        if let Screen::Topic(room) = self.screen
+            && let Some(topic) = &self.chat.sidebar.topic
+        {
+            return self.topic_dialog(room, topic, width, height);
+        }
+        let panel = match self.screen {
+            Screen::Search => Some(layout::SEARCH),
+            Screen::Settings => Some(layout::SETTINGS),
+            Screen::Jump => Some(layout::PALETTE),
+            Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Network(_) => Some(layout::EDIT_NETWORK),
+            Screen::Modes(_) => Some(layout::CHANNEL),
+            _ => None,
+        };
+        let rem = self.rem();
+        let small = width < layout::SPLIT * 16.;
+        let (w, h, top) = if let Some(panel) = panel {
+            if small {
+                let gap = if panel.drawer { 0.75 * rem } else { 0. };
+                (width, height - gap, gap)
+            } else {
+                let [min, ratio, max] = layout::PANEL_GAP;
+                let gap = (height * ratio / 100.).clamp(min * rem, max * rem);
+                let content = match self.screen {
+                    Screen::Jump => height,
+                    _ => panel.height.unwrap_or(46.) * rem,
+                };
+                (
+                    (panel.width * rem).min(width - 2. * rem),
+                    content.min(height - 2. * gap),
+                    gap,
+                )
+            }
+        } else {
+            let content = match self.screen {
+                Screen::Leave(_) => 238.,
+                Screen::Message(_) => 360.,
+                _ => 672.0f32,
+            };
+            let h = content.min(height - 40.);
+            ((34. * rem).min(width - 2. * rem), h, (height - h) * 0.5)
+        };
+        let editor = if let Screen::Network(id) = self.screen {
+            self.network_editor(id)
+        } else {
+            None
+        };
+        let title = if let Some(editor) = &editor {
+            &editor.title
+        } else if matches!(self.screen, Screen::Modes(_))
+            && !self.form.get("channel-title").is_empty()
+        {
+            self.form.get("channel-title")
+        } else {
+            self.screen.title()
+        };
+        let mut drawer = col()
+            .key("panel-frame")
+            .w(w)
+            .fill(bg())
+            .radius(if small { 0. } else { 9. })
+            .border(if small { 0. } else { 1. }, edge())
+            .role("dialog")
+            .on_key_preview(Window::key)
+            .label(title.to_owned())
+            .modal_tx(true, |s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
+            .on_escape(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx));
+        let backdrop = col()
+            .key("backdrop")
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .items_center()
+            .pt(top)
+            .fill(Color::srgb(0).alpha(0.52));
+        if self.screen == Screen::Add {
+            let backdrop = if small {
+                backdrop.justify_end()
+            } else {
+                backdrop
+            };
+            return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
+        }
+        if matches!(self.screen, Screen::Setup | Screen::Soju) {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(if self.screen == Screen::Soju {
+                self.soju_drawer(drawer, small)
+            } else {
+                self.setup_drawer(drawer, small)
+            });
+        }
+        drawer = drawer.h(h);
+        if let Screen::Network(id) = self.screen {
+            return backdrop.child(self.edit_drawer(drawer, id, editor, small));
+        }
+        if self.screen == Screen::Settings {
+            return backdrop.child(self.settings_drawer(drawer, w, small));
+        }
+        if self.screen == Screen::Search {
+            return backdrop.child(self.search_drawer(drawer, w, small));
+        }
+        if self.screen == Screen::Jump {
+            return backdrop.child(self.palette(drawer, width, height, h, small));
+        }
+        drawer = drawer
+            .child(
+                group()
+                    .h(52.)
+                    .px(16.)
+                    .child(
+                        label(title, 18., 650., foreground())
+                            .key("panel-title")
+                            .truncate(),
+                    )
+                    .child(spacer())
+                    .child(chrome::close()),
+            )
+            .child(el().w_full().h(1.).fill(edge()));
+        let body = self.room_view(sides);
+        if self.overlay.is_none() && !self.form.error.is_empty() {
+            drawer = drawer.child(hint(&self.form.error).padding(12.))
+        }
+        if self.form.busy.is_some() {
+            drawer = drawer.child(hint("Working…").padding(12.))
+        }
+        let dialog = drawer.child(
+            col()
+                .key("drawer")
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .scroll(ScrollSpec::default())
+                .child(body.key("drawer-top").padding(16.)),
+        );
+        backdrop.child(dialog)
+    }
+}
+
+pub(super) fn key_hints(
+    font: Typeface,
+    key: &str,
+    hints: &[(&[&str], &str)],
+    rem: f32,
+    height: f32,
+) -> El {
+    let mut footer = group()
+        .key(key)
+        .gap(0.375 * rem)
+        .h(height + 1.)
+        .px(rem)
+        .pt(1.)
+        .border_sides(TOP_DIVIDER, edge());
+    for &(keys, meaning) in hints {
+        for key in keys {
+            footer = footer.child(keycap(font, key, rem));
+        }
+        footer = footer.child(font.label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
+    }
+    footer
+}
+
+pub(super) fn keycap(font: Typeface, name: &str, rem: f32) -> El {
+    let unit = layout::SPACING * rem;
+    row()
+        .center()
+        .min_w(5. * unit)
+        .h(5. * unit)
+        .px(unit + 1.)
+        .radius(radius_sm(rem))
+        .fill(muted())
+        .border(1., edge())
+        .child(
+            text(name.to_owned())
+                .font(
+                    font.style(layout::TEXTXS * rem, layout::MEDIUM)
+                        .lh(4. * unit),
+                )
+                .color(dim()),
+        )
+}

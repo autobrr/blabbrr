@@ -1,52 +1,42 @@
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { AtSign, Ban, LogOut, MicOff, Mic, Search, ShieldMinus, ShieldPlus, VolumeX, X, type LucideIcon } from "lucide-react"
+import { AtSign, Search, X } from "lucide-react"
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react"
 
-import { rosterView, sameNick, type RosterView } from "@/core/roster"
+import { coarse, fine, memberList, sameNick } from "@/core/roster"
 import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, plural, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
 import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
-import { useMembers } from "./members"
-import { ModerateDialog, type Asking } from "./ModerateDialog"
-import { movesFor, type Move } from "./moderation"
+import { memberIcons } from "./icons"
+import type { Members } from "./members"
+import type { Asking } from "./ModerateDialog"
+import { layout, movesFor, type Move } from "@/core/presentation"
 
 type Props = {
   readonly open: boolean
   readonly onClose: () => void
   readonly buffer: Buffer | null
+  readonly members: Members
   readonly name: string
   readonly me: string
   readonly onMention: (nick: string) => void
+  readonly onAsk: (asking: Asking) => void
 }
 
-const findFrom = 12
 const overscan = 15
-const fine = { heading: 36, member: 40 } as const
-const coarse = { heading: 40, member: 44 } as const
 
-type Row = { readonly kind: "heading"; readonly key: string; readonly title: string; readonly count: number } | { readonly kind: "member"; readonly key: string; readonly member: Member }
-
-function rowsOf(view: RosterView): Row[] {
-  return view.groups.flatMap((group): Row[] => [
-    { kind: "heading", key: `group-${group.role ?? "none"}`, title: group.title, count: group.members.length },
-    ...group.members.map((member): Row => ({ kind: "member", key: `member-${member.nick}`, member })),
-  ])
-}
-
-export function MembersPanel({ open, onClose, buffer, name, me, onMention }: Props) {
-  const focus = useReturnFocus()
+export function MembersPanel({ open, returnTarget, ...props }: Props & { readonly returnTarget: () => HTMLElement | null }) {
+  const { buffer, name, onClose } = props
+  const focus = useReturnFocus(returnTarget)
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} className="w-[min(20rem,100vw)] gap-0 p-0 sm:max-w-none">
+      <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} style={{ width: `min(${String(layout.peopleSheet)}rem, 100vw)` }} className="gap-0 p-0 sm:max-w-none">
         <SheetTitle className="sr-only">People in {name}</SheetTitle>
-        <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={me} onClose={onClose} onMention={onMention} />
+        <MembersList key={buffer?.id ?? 0} {...props} />
       </SheetContent>
     </Sheet>
   )
 }
-
-const icons: Record<Move["kind"], LucideIcon> = { op: ShieldPlus, deop: ShieldMinus, voice: Mic, devoice: MicOff, quiet: VolumeX, kick: LogOut, ban: Ban }
 
 function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[], mine: Member["role"], onMention: (nick: string) => void, ask: (asking: Asking) => void) {
   const session = useSession()
@@ -63,28 +53,24 @@ function useMemberActions(buffer: BufferId | null, may: readonly ModerationKind[
     const moves = movesFor(may, mine, member).map((group) =>
       group.map((move) => ({
         label: move.label,
-        icon: icons[move.kind],
+        icon: memberIcons[move.kind],
         destructive: move.asks,
         opensDialog: move.asks,
         run: move.asks ? () => ask({ kind: move.kind, member }) : () => quick(move, member),
       })),
     )
-    return { all: [[{ label: "Mention", icon: AtSign, run: () => onMention(member.nick) }], ...moves], moves }
+    return { all: [[{ label: "Mention", icon: AtSign, takesFocus: true, run: () => onMention(member.nick) }], ...moves], moves }
   }
 }
 
-export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, onMention }: Omit<Props, "open"> & { readonly closeLabel?: string }) {
-  const members = useMembers(buffer)
-  const [asking, setAsking] = useState<Asking | null>(null)
+export function MembersList({ buffer, members, name, me, closeLabel = "Close", onClose, onMention, onAsk }: Omit<Props, "open"> & { readonly closeLabel?: string }) {
   const mine = members.list?.find((member) => sameNick(member.nick, me))?.role
-  const actionsFor = useMemberActions(buffer?.id ?? null, members.may, mine, onMention, setAsking)
+  const actionsFor = useMemberActions(buffer?.id ?? null, members.may, mine, onMention, onAsk)
   const [query, setQuery] = useState("")
   const deferred = useDeferredValue(query)
   const headingId = useId()
   const list = members.list
-  const view = useMemo(() => rosterView(list ?? [], deferred), [list, deferred])
-  const rows = useMemo(() => rowsOf(view), [view])
-  const finding = (list?.length ?? 0) > findFrom
+  const { rows, searchable, summary, empty } = useMemo(() => memberList(list ?? [], deferred, name), [list, deferred, name])
   const sizes = useMediaQuery("(pointer: coarse)") ? coarse : fine
   const scroller = useRef<HTMLDivElement>(null)
   const virtualizer = useVirtualizer({
@@ -102,7 +88,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
   return (
     <>
       <header className="sheet-head">
-        {finding ? (
+        {searchable ? (
           <>
             <Search size={18} aria-hidden />
             <input
@@ -127,7 +113,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
         </IconAction>
       </header>
       <p id={headingId} className="members-total" role="status">
-        {members.state === "ready" && (view.shown === view.total ? plural(view.total, "person", "people") + " here" : `${view.shown} of ${plural(view.total, "person", "people")}`)}
+        {members.state === "ready" && summary}
       </p>
       <div ref={scroller} className="sheet-body members" aria-busy={members.state === "loading"} aria-labelledby={headingId}>
         {members.state === "failed" && (
@@ -138,8 +124,7 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
             </Button>
           </div>
         )}
-        {members.state === "ready" && view.total === 0 && <p className="search-message">blabbrr is not in {name} right now, so nobody is listed.</p>}
-        {members.state === "ready" && view.total > 0 && view.shown === 0 && <p className="search-message">Nobody here has “{deferred.trim()}” in their name.</p>}
+        {members.state === "ready" && empty !== "" && <p className="search-message">{empty}</p>}
         {rows.length > 0 && (
           <div className="members-list" style={{ blockSize: `${virtualizer.getTotalSize()}px` }}>
             {virtualizer.getVirtualItems().map((item) => {
@@ -193,7 +178,6 @@ export function MembersList({ buffer, name, me, closeLabel = "Close", onClose, o
           </div>
         )}
       </div>
-      {buffer !== null && <ModerateDialog asking={asking} buffer={buffer.id} channel={name} byAccount={members.byAccount} onClose={() => setAsking(null)} />}
     </>
   )
 }

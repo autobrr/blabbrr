@@ -1,0 +1,388 @@
+use super::*;
+use blabbrr_core::{Picture, PreviewCommand};
+use menus::Overlay;
+use rune::Pixels;
+
+#[derive(Clone)]
+pub enum Undo {
+    Site(String),
+    Room(u64, String),
+}
+
+#[derive(Default)]
+pub struct Media {
+    photos: HashMap<Picture, Option<Pixels>>,
+    inflight: usize,
+    cards: HashMap<(u64, String), Value>,
+    requests: HashMap<u64, (u64, String)>,
+    pub visible: std::ops::Range<usize>,
+}
+pub(super) fn bunny(size: f32) -> El {
+    static MARK: std::sync::LazyLock<Pixels> = std::sync::LazyLock::new(|| {
+        decode(include_bytes!("../../../web/public/bunny.png").to_vec())
+            .expect("bundled blabbrr mark")
+    });
+    el().key("bunny")
+        .size(size, size)
+        .pixels_fit(&MARK, rune::SurfaceFit::Fit)
+}
+
+fn decode(bytes: Vec<u8>) -> Option<Pixels> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 << 20);
+    reader.limits(limits);
+    let photo = reader.decode().ok()?.thumbnail(560, 360).into_rgba8();
+    Some(Pixels::from_rgba(
+        photo.width(),
+        photo.height(),
+        photo.into_raw(),
+    ))
+}
+impl Window {
+    pub(super) fn preview_command(
+        &mut self,
+        room: u64,
+        site: &str,
+        command: PreviewCommand,
+        tx: &mut Tx,
+    ) {
+        let Some(options) = self.chat.preview_options(room, site) else {
+            return;
+        };
+        let (change, notice, undo) = match command {
+            PreviewCommand::Site => (
+                self.chat.preview_site(site, true),
+                options.site_notice,
+                Undo::Site(site.to_owned()),
+            ),
+            PreviewCommand::Room => (
+                Call::Previews(room, options.choice.unwrap_or_default()).into(),
+                options.room_notice,
+                Undo::Room(room, options.before.unwrap_or_default()),
+            ),
+        };
+        self.notices.preview(notice, options.undo, undo, tx);
+        self.apply_preview(change);
+        self.show(Screen::None, tx);
+    }
+
+    fn apply_preview(&mut self, change: blabbrr_core::Call) {
+        self.ticket += 1;
+        self.chat.request(self.ticket, change);
+        self.version += 1;
+        self.load_media();
+    }
+
+    pub(super) fn undo_preview(&mut self, undo: Undo) {
+        match undo {
+            Undo::Site(host) => self.apply_preview(self.chat.preview_site(&host, false)),
+            Undo::Room(room, before) => self.apply_preview(Call::Previews(room, before).into()),
+        }
+    }
+
+    fn open_preview_menu(
+        &mut self,
+        room: u64,
+        id: u64,
+        site: &str,
+        point: Option<rune::PointerPress>,
+    ) {
+        self.overlay = Some(Overlay::Preview {
+            room,
+            id,
+            site: site.to_owned(),
+            point,
+        });
+        self.version += 1;
+    }
+
+    fn fetch_photo(&mut self, key: Picture) {
+        if self.media.photos.contains_key(&key) || self.media.inflight >= 3 {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let session = self.session;
+        self.media.inflight += 1;
+        self.media.photos.insert(key.clone(), None);
+        self.chat.picture(key.clone(), move |bytes| {
+            let photo = bytes.and_then(decode);
+            handle.update(move |s, _| {
+                if s.session == session {
+                    s.media.inflight -= 1;
+                    s.media.photos.insert(key, photo);
+                    s.version += 1;
+                    s.load_media();
+                }
+            });
+        });
+    }
+    fn allowed_previews(&self) -> bool {
+        self.chat.channel().is_some_and(|c| c.previews_shown)
+    }
+    fn show_card(&self, site: &str) -> bool {
+        self.allowed_previews()
+            && !items(&self.chat.preferences["neverPreview"])
+                .iter()
+                .any(|entry| entry == site)
+    }
+
+    pub fn load_media(&mut self) {
+        if let Some(Overlay::Preview { room, site, .. }) = &self.overlay
+            && (self.chat.active != Some(*room) || !self.show_card(site))
+        {
+            self.overlay = None;
+            self.version += 1;
+        }
+        let mut needed = Vec::new();
+        if self.chat.preferences["networkIcons"] != false {
+            for n in &self.chat.networks {
+                if !n.icon.is_empty() {
+                    needed.push(Picture::Icon(n.id, n.icon.clone()))
+                }
+            }
+        }
+        let mut visible = Vec::new();
+        if self.allowed_previews() {
+            for index in self.media.visible.clone() {
+                let Some(item) = self.chat.rows.get(index) else {
+                    continue;
+                };
+                let m = &self.chat.lines[item.first];
+                if let Some(url) = item.links.first() {
+                    let key = (m.buffer, url.to_owned());
+                    if let Some(v) = self.media.cards.get(&key) {
+                        if let Some(token) = v["picture"]["token"].as_str() {
+                            needed.push(Picture::Preview(token.into()))
+                        }
+                    } else if self.media.requests.len() < 3
+                        && !self.media.requests.values().any(|k| *k == key)
+                    {
+                        self.ticket += 1;
+                        self.media.requests.insert(self.ticket, key.clone());
+                        self.chat
+                            .request(self.ticket, Call::Preview(m.buffer, url.into()));
+                    }
+                    visible.push(key);
+                }
+            }
+        }
+        if self.media.cards.len() > 100 {
+            self.media.cards.retain(|k, _| visible.contains(k))
+        }
+        if self.media.photos.len() > 50 {
+            self.media.photos.retain(|k, _| needed.contains(k))
+        }
+        for key in needed {
+            self.fetch_photo(key)
+        }
+    }
+    pub fn media_response(&mut self, id: u64) -> Option<(u64, String)> {
+        self.media.requests.remove(&id)
+    }
+    pub fn save_card(&mut self, key: (u64, String), data: Value) {
+        if self
+            .chat
+            .channels
+            .iter()
+            .any(|room| room.id == key.0 && room.previews_shown)
+        {
+            self.media.cards.insert(key, data);
+            self.version += 1;
+        }
+        self.load_media()
+    }
+    pub fn invalidate_cards(&mut self) {
+        self.media.cards.retain(|_, data| data.is_object());
+        self.media.requests.clear();
+        self.version += 1;
+    }
+    pub fn card(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> Option<El> {
+        let url = item.links.first()?;
+        let room = m.buffer;
+        let id = m.id;
+        let v = self.media.cards.get(&(room, url.to_owned()))?;
+        let site = v["site"].as_str()?;
+        if !self.show_card(site) {
+            return None;
+        }
+        let rem = self.rem();
+        let shape = &v["shape"];
+        let photo = v["picture"]["token"]
+            .as_str()
+            .and_then(|token| self.media.photos.get(&Picture::Preview(token.into())))
+            .and_then(Option::as_ref);
+        let look = if photo.is_some() {
+            shape["look"].as_str()?
+        } else {
+            "words"
+        };
+        let picture = look == "picture";
+        let wide = look == "wide";
+        let thumb = look == "thumb";
+        let leading = (size * layout::LINEHEIGHT).round();
+        let mut words = col().min_w(0.).gap(0.125 * rem).child(
+            label(v["name"].as_str().unwrap_or(site), 0.75 * rem, 400., dim())
+                .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
+                .wrap(),
+        );
+        if let Some(title) = v["title"].as_str() {
+            words = words.child(
+                label(title, size, 650., blue())
+                    .key(format!("card-title-{id}"))
+                    .font(TextStyle::new(size, 650.).lh(leading))
+                    .wrap()
+                    .max_lines(2),
+            );
+        }
+        if let Some(info) = v["description"].as_str() {
+            words = words.child(
+                label(info, 0.8125 * rem, 400., dim())
+                    .font(TextStyle::new(0.8125 * rem, 400.).lh(leading))
+                    .wrap()
+                    .max_lines(3),
+            );
+        }
+        let mut card = if wide {
+            col().gap(0.5 * rem)
+        } else {
+            row().gap(0.75 * rem)
+        };
+        card = card
+            .min_w(0.)
+            .max_w(layout::PREVIEWMAX * rem)
+            .radius(0.375 * rem);
+        if !picture {
+            card = card
+                .corners([0., 0.55 * rem - 2., 0.55 * rem - 2., 0.])
+                .fill(foreground().alpha(0.04))
+                .hover(hover())
+                .pl(3. + 0.75 * rem)
+                .pr(2.25 * rem)
+                .pt(if wide { 0.6 * rem } else { 0.5 * rem })
+                .pb(0.55 * rem)
+                .child(
+                    el().w(3.)
+                        .fill(blue().alpha(0.55))
+                        .pin(Some(0.), Some(0.), None, Some(0.)),
+                );
+        }
+        if let Some(photo) = photo {
+            let width = shape["width"].as_f64()? as f32;
+            let height = shape["height"].as_f64()? as f32;
+            let image = if thumb {
+                el().size(4.5 * rem, 4.5 * rem)
+            } else {
+                el().w(width).h(height).max_w_frac(1.)
+            };
+            let image = image
+                .key(format!("card-image-{id}"))
+                .radius(if picture { 0.375 * rem } else { 0.25 * rem })
+                .pixels_fit(
+                    photo,
+                    if thumb {
+                        rune::SurfaceFit::Fill
+                    } else {
+                        rune::SurfaceFit::Fit
+                    },
+                );
+            card = if picture {
+                card.child(image)
+            } else if wide {
+                card.child(image).child(words)
+            } else {
+                card.child(words).child(image)
+            };
+        } else {
+            card = card.child(words);
+        }
+        let link = v["link"].as_str()?.to_owned();
+        let key = format!("preview-{id}");
+        let open = matches!(self.overlay, Some(Overlay::Preview { id: target, point: None, .. }) if target == id);
+        let site = site.to_owned();
+        let target = site.clone();
+        let keyboard = site.clone();
+        let side = layout::PREVIEWBUTTON * rem;
+        let inset = layout::PREVIEWINSET * rem;
+        let mut button = chrome::button(
+            &format!("{key}-trigger"),
+            v["menuLabel"].as_str()?,
+            &chrome::OPTIONS,
+        )
+        .size(side, side)
+        .radius(0.55 * rem - 4.)
+        .pin(None, Some(inset), Some(inset), None)
+        .on_key(move |s: &mut Window, event, _| {
+            if event.key != Key::Down || event.mods != rune::Mods::default() {
+                return false;
+            }
+            s.open_preview_menu(room, id, &keyboard, None);
+            true
+        })
+        .on_press(move |s: &mut Window| s.open_preview_menu(room, id, &target, None));
+        if picture {
+            button = button.fill(bg().alpha(0.75));
+        } else if open {
+            button = button.fill(hover());
+        }
+        if !open {
+            button = button.group_opacity(0., 1.);
+        }
+        let button = rune_kit_core::headless::Menu::new(key)
+            .open(open)
+            .wire_trigger(button);
+        Some(
+            row()
+                .w_full()
+                .pt((0.3 * rem - 3.).max(0.))
+                .pb(0.15 * rem)
+                .child(
+                    card.key(format!("card-{id}"))
+                        .hover_group_pointer()
+                        .cursor(Cursor::Pointer)
+                        .role("link")
+                        .label(link.clone())
+                        .focusable(true)
+                        .on_press(move |_: &mut Window, tx: &mut Tx| {
+                            let _ = tx.open_url(&link);
+                        })
+                        .on_secondary_press(move |s: &mut Window, point, _| {
+                            s.open_preview_menu(room, id, &site, Some(point))
+                        })
+                        .child(button),
+                ),
+        )
+    }
+    pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {
+        let p = self
+            .media
+            .photos
+            .get(&Picture::Icon(n.id, n.icon.clone()))?
+            .as_ref()?;
+        Some(
+            el().size(self.rem(), self.rem())
+                .pixels_fit(p, rune::SurfaceFit::Fit),
+        )
+    }
+}
+
+#[test]
+fn a_late_preview_after_hiding_does_not_block_undo() {
+    let mut window = Window::default();
+    let key = (3, "https://example.invalid/card".to_owned());
+    window.chat.channels.push(blabbrr_core::Channel {
+        id: 3,
+        ..Default::default()
+    });
+    window.save_card(key.clone(), Value::Null);
+    assert!(!window.media.cards.contains_key(&key));
+    window.chat.channels[0].previews_shown = true;
+    window.save_card(key.clone(), Value::Null);
+    assert!(window.media.cards.contains_key(&key));
+}

@@ -75,12 +75,18 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     expect(style.get("--keyboard-height")).toBe("336px")
   })
 
-  it("scrolls back up when the phone pushed the page up to show a field", () => {
-    const { viewport, scrolls, host } = phone(844)
+  it("anchors the app to the visible top without fighting the phone's keyboard scroll", () => {
+    const { viewport, scrolls, style, host } = phone(956)
     followVisibleHeight(host)
-    viewport.offsetTop = 290
-    viewport.dispatchEvent(new Event("scroll"))
-    expect(scrolls).toEqual([[0, 0]])
+    viewport.height = 548
+    viewport.dispatchEvent(new Event("resize"))
+    for (const top of [0, 112, 408, 408, 214, 0, -12]) {
+      viewport.offsetTop = top
+      viewport.dispatchEvent(new Event("scroll"))
+      expect(style.get("--visible-top")).toBe(`${Math.max(top, 0)}px`)
+      expect(style.get("--visible-height")).toBe("548px")
+    }
+    expect(scrolls).toEqual([])
   })
 
   it("leaves a pinch zoom alone: the app keeps its size and the reader keeps their place", () => {
@@ -92,6 +98,7 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     viewport.dispatchEvent(new Event("scroll"))
     viewport.dispatchEvent(new Event("resize"))
     expect(style.get("--visible-height")).toBe("844px")
+    expect(style.get("--visible-top")).toBe("0px")
     expect(scrolls).toEqual([])
   })
 
@@ -102,16 +109,34 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     viewport.height = 508
     viewport.dispatchEvent(new Event("resize"))
     expect(style.has("--visible-height")).toBe(false)
+    expect(style.has("--visible-top")).toBe(false)
   })
 
-  it("brings the field being typed in back into view when the keyboard takes the bottom of the screen", () => {
-    for (const [tag, attributes] of [["input", {}], ["textarea", {}], ["div", { contenteditable: "true" }]] as const) {
+  it("reveals fields inside a scrolling form without scrolling the page or the horizontal panes", () => {
+    for (const [tag, attributes, container] of [
+      ["input", {}, { className: "sheet-body" }],
+      ["input", {}, { className: "gate" }],
+      ["input", {}, { slot: "alert-dialog-content" }],
+      ["textarea", {}, { className: "sheet-body" }],
+      ["div", { contenteditable: "true" }, { className: "sheet-body" }],
+    ] as const) {
       const { viewport, reveals, focus, host } = phone(844)
       followVisibleHeight(host)
       const field = focus(tag, attributes)
+      const form = document.createElement("div")
+      if ("slot" in container) form.dataset.slot = container.slot
+      else form.className = container.className
+      form.append(field)
+      form.getBoundingClientRect = () => new DOMRect(0, 100, 400, 300)
+      field.getBoundingClientRect = () => new DOMRect(0, 460, 100, 40)
       viewport.height = 508
       viewport.dispatchEvent(new Event("resize"))
-      expect(reveals).toEqual([{ element: field, options: { block: "nearest" } }])
+      expect(reveals).toEqual([])
+      expect(form.scrollTop).toBe(100)
+      field.getBoundingClientRect = () => new DOMRect(0, 60, 100, 40)
+      viewport.height = 450
+      viewport.dispatchEvent(new Event("resize"))
+      expect(form.scrollTop).toBe(60)
     }
   })
 

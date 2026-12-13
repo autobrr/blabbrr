@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 
+import descriptions from "../../themes/descriptions.json" with { type: "json" }
 import { compileTheme } from "./compile.mjs"
 
 const quiModule = "github.com/autobrr/qui"
@@ -10,7 +11,7 @@ const web = path.resolve(import.meta.dirname, "..", "..")
 const ownTheme = path.join(web, "themes", "blabbrr.css")
 const sheets = path.join(web, "public", "themes")
 const defaultSheet = path.join(web, "src", "app", "default-theme.css")
-const catalogFile = path.join(web, "src", "ui", "theme", "catalog.gen.ts")
+const catalogFile = path.join(web, "src", "core", "presentation", "catalog.gen.ts")
 
 function quiThemeFiles() {
   const downloaded = JSON.parse(
@@ -49,7 +50,8 @@ for (const theme of compiled) {
   }
   seen.add(theme.entry.id)
   fs.writeFileSync(path.join(sheets, `${theme.entry.id}.css`), theme.css)
-  themes.push({ ...theme.entry, href: `themes/${theme.entry.id}.css` })
+  const description = descriptions[theme.entry.id] ?? theme.entry.description
+  themes.push({ ...theme.entry, description, href: `themes/${theme.entry.id}.css` })
   if (theme.dropped.length > 0) {
     console.log(`${theme.entry.id}: left out ${theme.dropped.length} rule(s) written for qui: ${theme.dropped.map((rule) => rule.slice(0, 60)).join(" | ")}`)
   }

@@ -1,0 +1,248 @@
+use super::*;
+use blabbrr_core::{Login, SessionStore};
+use rune::credentials::Credentials;
+use std::{fs, path::PathBuf, sync::Arc};
+
+struct Keyring;
+impl SessionStore for Keyring {
+    fn load(&self, api: &str) -> Option<String> {
+        let item = Credentials::system()
+            .read_account("org.autobrr.blabbrr", api)
+            .ok()??;
+        String::from_utf8(item.secret().to_vec()).ok()
+    }
+    fn save(&self, api: &str, cookie: Option<&str>) -> bool {
+        let store = Credentials::system();
+        if let Some(value) = cookie {
+            store
+                .write_account("org.autobrr.blabbrr", api, value.as_bytes())
+                .is_ok()
+        } else {
+            store.delete_account("org.autobrr.blabbrr", api).is_ok()
+        }
+    }
+}
+
+fn config() -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))
+        .map(|p| p.join("blabbrr/desktop.json"))
+}
+
+impl Window {
+    pub fn persist(&mut self) {
+        if self.demo || cfg!(test) {
+            return;
+        }
+        let Some(path) = config() else { return };
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        if fs::create_dir_all(path.parent().unwrap())
+            .and_then(|_| fs::write(&tmp, self.settings.to_string()))
+            .and_then(|_| fs::rename(tmp, path))
+            .is_err()
+        {
+            self.chat.problem = "Couldn’t save settings".into()
+        }
+    }
+    pub fn initialize(handle: rune::AppHandle<Self>) -> Self {
+        let mut s = Self {
+            handle: Some(handle),
+            ..Default::default()
+        };
+        if let Ok(password) = env::var("BLABBRR_DEMO_PASSWORD") {
+            let port = env::var("BLABBRR_DEMO_PORT")
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(7495);
+            s.demo = true;
+            s.settings = json!({"theme":"meridian","light":false});
+            s.form.set("server", format!("http://127.0.0.1:{port}"));
+            s.form.set("username", "demo");
+            s.form.set("password", password);
+            s.check_server();
+        } else if !cfg!(test) {
+            s.settings = config()
+                .and_then(|p| fs::read(p).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .filter(Value::is_object)
+                .unwrap_or(json!({}));
+            s.form.set("server", string(&s.settings["server"]));
+            s.form.set("username", string(&s.settings["username"]));
+            if !s.form.get("server").is_empty() {
+                s.check_server();
+            }
+        }
+        s
+    }
+    pub fn sign_out(&mut self) {
+        let mut settings = self.settings.take();
+        settings["remember"] = json!(false);
+        *self = Self {
+            settings,
+            handle: self.handle.take(),
+            session: self.session + 1,
+            demo: self.demo,
+            focused: self.focused,
+            ..Default::default()
+        };
+        self.form.set("server", string(&self.settings["server"]));
+        self.form
+            .set("username", string(&self.settings["username"]));
+        self.persist();
+        self.check_server();
+    }
+
+    fn session_store(&self, remember: bool) -> Option<Arc<dyn SessionStore>> {
+        (remember && !self.demo && !cfg!(test)).then(|| Arc::new(Keyring) as Arc<dyn SessionStore>)
+    }
+
+    pub(super) fn check_server(&mut self) {
+        if !matches!(self.chat.auth, Auth::Server | Auth::Unreachable) {
+            return;
+        }
+        let server = self.form.get("server").trim().to_owned();
+        let known = self.settings["server"] == server;
+        let login = Login {
+            server: server.clone(),
+            preferred: if known {
+                self.settings["active"].as_u64()
+            } else {
+                None
+            },
+            store: self.session_store(known && self.settings["remember"] == true),
+        };
+        self.session += 1;
+        let session = self.session;
+        let handle = self.handle.clone().unwrap();
+        match Chat::connect(login, move |event| {
+            handle.update(move |s, tx| {
+                if s.session == session {
+                    s.receive(event, tx)
+                }
+            })
+        }) {
+            Ok(chat) => {
+                self.chat = chat;
+                self.form.set("server", server);
+                self.form.error.clear();
+            }
+            Err(e) => self.form.error = e,
+        }
+    }
+
+    pub(super) fn auth_changed(&mut self, previous: Auth, tx: &mut Tx) {
+        if previous == Auth::Open {
+            self.sign_out();
+            return;
+        }
+        match self.chat.auth {
+            Auth::Setup | Auth::Locked => {
+                self.form.set("remember", "yes");
+                if self.demo && !self.form.get("password").is_empty() {
+                    self.submit_gate(tx);
+                } else {
+                    tx.focus("username", false);
+                }
+            }
+            Auth::Open => {
+                let server = self.form.get("server");
+                let username = self.form.get("username").trim();
+                if self.settings["server"] != server || self.settings["username"] != username {
+                    self.settings["folded"] = json!([]);
+                    self.settings["active"] = Value::Null;
+                }
+                self.settings["server"] = json!(server);
+                self.settings["username"] = json!(username);
+                if self.signing_in {
+                    self.settings["remember"] = json!(self.form.on("remember"));
+                }
+                self.signing_in = false;
+                self.form = Form::default();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn submit_gate(&mut self, tx: &mut Tx) {
+        if self.signing_in {
+            return;
+        }
+        if matches!(self.chat.auth, Auth::Server | Auth::Unreachable) {
+            self.check_server();
+            return;
+        }
+        let store = self.session_store(self.form.on("remember"));
+        match self.chat.authenticate(
+            self.form.get("username"),
+            self.form.get("password"),
+            self.form.get("again"),
+            store,
+        ) {
+            Ok(()) => {
+                self.signing_in = true;
+                self.form.error.clear();
+            }
+            Err(error) => {
+                self.form.error = error.reason;
+                tx.focus(error.field.key(), false);
+                tx.scroll_into_view(error.field.key());
+            }
+        }
+    }
+
+    pub(super) fn needs_alert(&self, alert: &blabbrr_core::Notification) -> bool {
+        let room = alert.buffer;
+        let reading = self.focused
+            && self.following_live()
+            && self.chat.active == Some(room)
+            && self.screen == Screen::None;
+        !reading
+            && self
+                .chat
+                .channels
+                .iter()
+                .any(|c| c.id == room && !c.muted && !c.closed && c.read_up_to < alert.message)
+    }
+
+    pub fn notify(&self, alert: blabbrr_core::Notification) {
+        if self.demo
+            || cfg!(test)
+            || self.settings["notifications"] != true
+            || !self.needs_alert(&alert)
+        {
+            return;
+        }
+        let room = alert.buffer;
+        let note = rune_notify::Notification::new(format!("room-{room}"), alert.title)
+            .body(&alert.body)
+            .info("session", self.session.to_string())
+            .info("room", room.to_string())
+            .info("id", alert.message.to_string())
+            .sound(self.settings["silent"] != true);
+        std::thread::spawn(move || {
+            rune_notify::post(&note);
+        });
+    }
+}
+pub fn notifications(handle: rune::AppHandle<Window>) {
+    let _ = rune_notify::register(&rune_notify::Identity::new(
+        "org.autobrr.blabbrr",
+        "blabbrr",
+    ));
+    rune_notify::on_click(move |click: rune_notify::Click| {
+        let get = |key: &str| click.get(key).and_then(|v| v.parse::<u64>().ok());
+        if let (Some(session), Some(room), Some(id)) = (get("session"), get("room"), get("id")) {
+            if let Some(token) = click.activation_token() {
+                handle.activate(token)
+            } else {
+                handle.focus()
+            }
+            handle.update(move |s, tx| {
+                if s.session == session && s.chat.channels.iter().any(|c| c.id == room) {
+                    s.jump(room, id, tx)
+                }
+            });
+        }
+    });
+}

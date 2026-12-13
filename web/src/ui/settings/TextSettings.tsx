@@ -1,5 +1,6 @@
 import { useId } from "react"
 
+import { textSetting } from "@/core/presentation"
 import { ToggleGroup, ToggleGroupItem } from "../primitives"
 import { chooseText, isTextSize, textLabels, textSize, textSizes } from "./text"
 
@@ -9,15 +10,13 @@ export function TextSettings() {
   const hintId = useId()
   return (
     <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
-      <h3 id={headingId}>Text size</h3>
-      <p id={hintId} className="settings-hint">
-        Everything grows or shrinks with it: messages, the channel list and the menus. This applies on this device only.
-      </p>
+      <h3 id={headingId}>{textSetting.title}</h3>
+      <p id={hintId} className="settings-hint">{textSetting.hint}</p>
       <ToggleGroup
         type="single"
         variant="outline"
         className="w-full"
-        aria-label="Text size"
+        aria-label={textSetting.title}
         value={size}
         onValueChange={(value) => {
           if (isTextSize(value)) {

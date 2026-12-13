@@ -12,12 +12,11 @@ import {
   type Preferences,
   type PreferencesChange,
   type PreviewChoice,
-  type QuoteMode,
   type ReadState,
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, reduce, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, reduce, type Draft, type Fetch, type Pending, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -31,7 +30,9 @@ import {
   type StreamHandlers,
   type StreamStatus,
 } from "../transport"
+import { createRoster, type Roster } from "./roster"
 
+const bannerGraceMs = 1500
 const keptTimelines = 6
 const unreadCap = 1000
 const readDelayMs = 400
@@ -47,24 +48,19 @@ export type SessionState = {
   readonly auth: Auth
   readonly username: string | null
   readonly link: Link
+  readonly offline: boolean
   readonly synced: boolean
   readonly networks: readonly NetworkStatus[]
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
   readonly timelines: ReadonlyMap<BufferId, Timeline>
-  readonly rosters: Rosters
+  readonly roster: Roster
   readonly preferences: Preferences
+  readonly savedPreferences: Preferences
+  readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
   readonly preferencesProblem: string | null
   readonly notice: string | null
 }
-
-export type Rosters = { readonly epoch: number; readonly changes: ReadonlyMap<BufferId, number> }
-
-export function rosterVersion(rosters: Rosters, buffer: BufferId): string {
-  return `${rosters.epoch}.${rosters.changes.get(buffer) ?? 0}`
-}
-
-export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: Message }
 
 export type Cancel = () => void
 
@@ -77,6 +73,7 @@ export type SessionOptions = {
     | "signIn"
     | "signOut"
     | "changePassword"
+    | "members"
     | "page"
     | "send"
     | "markRead"
@@ -105,6 +102,7 @@ export type MuteTarget = { readonly buffer: BufferId } | { readonly network: Net
 
 export type Session = {
   readonly subscribe: (listener: () => void) => Cancel
+  readonly onResume: (listener: () => void) => Cancel
   readonly getState: () => SessionState
   readonly start: () => void
   readonly stop: () => void
@@ -113,6 +111,7 @@ export type Session = {
   readonly signOut: () => Promise<void>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   readonly open: (buffer: BufferId) => void
+  readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
   readonly follow: (buffer: BufferId, following: boolean) => void
@@ -122,7 +121,7 @@ export type Session = {
   readonly send: (buffer: BufferId, draft: Draft) => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
-  readonly discard: (buffer: BufferId, tag: string) => void
+  readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
   readonly markRead: (buffer: BufferId) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
@@ -144,13 +143,16 @@ const initial: SessionState = {
   auth: "checking",
   username: null,
   link: "idle",
+  offline: false,
   synced: false,
   networks: [],
   buffers: [],
   active: null,
   timelines: new Map(),
-  rosters: { epoch: 0, changes: new Map() },
+  roster: { state: "none" },
   preferences: defaultPreferences,
+  savedPreferences: defaultPreferences,
+  pendingPreviews: new Map(),
   preferencesProblem: null,
   notice: null,
 }
@@ -166,8 +168,8 @@ function arranged<T extends { id: number }>(items: readonly T[], order: readonly
   return [...items].sort((left, right) => (rank.get(left.id) ?? order.length) - (rank.get(right.id) ?? order.length))
 }
 
-function sameOrder(left: readonly { id: number }[], right: readonly { id: number }[]): boolean {
-  return left.length === right.length && left.every((item, index) => item.id === right[index]?.id)
+function sameOrder<T>(left: readonly T[], right: readonly T[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index])
 }
 
 function upserted<T extends { id: number }>(items: readonly T[], item: T): T[] {
@@ -186,6 +188,10 @@ export function createSession(options: SessionOptions): Session {
     })
 
   const listeners = new Set<() => void>()
+  const resumes = new Set<() => void>()
+  const resume = () => {
+    for (const listener of [...resumes]) listener()
+  }
   let state = initial
   let stream: Stream | null = null
   let floor: MessageId | null = null
@@ -207,11 +213,17 @@ export function createSession(options: SessionOptions): Session {
       listener()
     }
   }
+  const roster = createRoster(api.members, now, later, (value) => patch({ roster: value }))
   const set = (next: SessionState) => {
     if (next === state) {
       return
     }
-    state = next
+    if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
+      const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
+      state = { ...next, roster: next.auth === "open" ? roster.select(room, next.roster) : roster.clear() }
+    } else {
+      state = next
+    }
     if (!streaming) {
       tell()
     } else if (owed === null) {
@@ -222,17 +234,16 @@ export function createSession(options: SessionOptions): Session {
   const patch = (change: Partial<SessionState>) => set({ ...state, ...change })
 
   const bufferOf = (id: BufferId) => state.buffers.find((buffer) => buffer.id === id)
+  const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
   const muteTurns = new Map<string, number>()
   let muteTurn = 0
-  const previewTurns = new Map<BufferId, number>()
-  let previewTurn = 0
-  let orderTurn = 0
-  let ordering = 0
+  type OrderSave = { requested: readonly NetworkId[] }
+  let orderSave: OrderSave | null = null
   let confirmedOrder: readonly NetworkId[] = []
 
   const refused = (error: unknown) => {
     if (error instanceof ApiError && error.failure === "unauthorized") {
-      lock()
+      lock("expired")
       return true
     }
     if (error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout") && state.link === "live") {
@@ -241,9 +252,37 @@ export function createSession(options: SessionOptions): Session {
     return false
   }
 
+  const confirmOrder = (saved: readonly NetworkId[]) => {
+    confirmedOrder = [...new Set([...saved, ...confirmedOrder])]
+  }
+
+  const saveOrder = async (save: OrderSave) => {
+    while (orderSave === save) {
+      const sent = save.requested
+      try {
+        const saved = await api.orderNetworks(sent)
+        if (orderSave !== save) return
+        confirmOrder(saved)
+      } catch (error) {
+        if (orderSave !== save) return
+        const signedOut = refused(error)
+        if (!signedOut && save.requested !== sent) continue
+        orderSave = null
+        patch({
+          networks: arranged(state.networks, confirmedOrder),
+          notice: signedOut ? "Sign in again to change the order of your networks." : "The new order of your networks was not saved. Check the connection and try again.",
+        })
+        return
+      }
+      if (save.requested !== sent && !sameOrder(save.requested, confirmedOrder)) continue
+      orderSave = null
+      patch({ networks: arranged(state.networks, confirmedOrder) })
+    }
+  }
+
   const settle = (step: Step) => {
     book = step.book
-    patch({ preferences: shown(book), preferencesProblem: book.problem })
+    patch({ preferences: shown(book), savedPreferences: book.saved, preferencesProblem: book.problem })
     const change = step.send
     if (change === null) {
       return
@@ -254,10 +293,37 @@ export function createSession(options: SessionOptions): Session {
     )
   }
 
-  const lock = () => {
+  let pendingBanner: Cancel | null = null
+  const updateLink = (link: Link, account?: Pick<SessionState, "auth" | "username">) => {
+    if (link === "live" || link === "idle") {
+      pendingBanner?.()
+      pendingBanner = null
+      if (link === "idle" && previewSaves.size) {
+        const buffers = state.buffers.map((buffer) => {
+          const save = previewSaves.get(buffer.id)
+          return save ? { ...buffer, previews: save.saved } : buffer
+        })
+        previewSaves.clear()
+        patch({ ...account, link, offline: false, pendingPreviews: new Map(), buffers })
+      } else {
+        patch({ ...account, link, offline: false })
+      }
+      return
+    }
+    if (!state.offline) {
+      pendingBanner ??= later(() => {
+        pendingBanner = null
+        patch({ offline: true })
+      }, bannerGraceMs)
+    }
+    patch({ link })
+  }
+
+  const lock = (reason: "expired" | "signOut") => {
+    orderSave = null
     stream?.close()
     stream = null
-    patch({ auth: "locked", link: "idle" })
+    updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
   }
 
   const dispatch = (buffer: BufferId, event: TimelineEvent) => {
@@ -289,7 +355,7 @@ export function createSession(options: SessionOptions): Session {
     api.page(buffer, fetch.cursor, limits.page).then(
       (page) => dispatch(buffer, { type: "page", fetch, page }),
       (error: unknown) => {
-        refused(error)
+        if (state.timelines.get(buffer)?.load === fetch.load) refused(error)
         dispatch(buffer, { type: "pageFailed", fetch })
       },
     )
@@ -388,14 +454,23 @@ export function createSession(options: SessionOptions): Session {
 
   const applyNetwork = (status: NetworkStatus) => {
     const known = state.networks.find((network) => network.id === status.id)
+    if (!known && !confirmedOrder.includes(status.id)) confirmedOrder = [...confirmedOrder, status.id]
     if (known === undefined || status.revision >= known.revision) {
       patch({ networks: upserted(state.networks, status) })
     }
   }
 
+  const withPendingChoice = (buffer: Buffer) => {
+    const save = previewSaves.get(buffer.id)
+    if (!save) return buffer
+    save.saved = buffer.previews
+    if (buffer.previews === save.requested) save.confirmed = true
+    return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
+  }
+
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
-    patch({ buffers: upserted(state.buffers, buffer).sort(inSidebarOrder) })
+    patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
     if (opening === buffer.id && !buffer.closed) {
       opening = null
       open(buffer.id)
@@ -418,6 +493,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const forget = (network: NetworkId) => {
+    confirmedOrder = confirmedOrder.filter((id) => id !== network)
     const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
     const timelines = new Map(state.timelines)
     for (const buffer of gone) {
@@ -457,16 +533,17 @@ export function createSession(options: SessionOptions): Session {
   const applyEvent = (event: StreamEvent) => {
     switch (event.type) {
       case "snapshot": {
+        roster.invalidate()
         const first = !state.synced
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
-          networks: event.snapshot.networks,
-          buffers: [...event.snapshot.buffers].sort(inSidebarOrder),
-          rosters: { epoch: state.rosters.epoch + 1, changes: new Map() },
+          networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
+          buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
+          savedPreferences: book.saved,
         })
         if (!event.resumed) {
           applyGap(event.snapshot.head)
@@ -495,14 +572,11 @@ export function createSession(options: SessionOptions): Session {
       case "reset":
         countedUpTo = Math.max(countedUpTo, event.head)
         applyGap(event.head)
-        patch({ rosters: { epoch: state.rosters.epoch + 1, changes: new Map() } })
+        roster.invalidate()
         return
-      case "members": {
-        const changes = new Map(state.rosters.changes)
-        changes.set(event.buffer, (changes.get(event.buffer) ?? 0) + 1)
-        patch({ rosters: { epoch: state.rosters.epoch, changes } })
+      case "members":
+        roster.invalidate(event.buffer)
         return
-      }
       case "revised":
         dispatch(event.buffer, { type: "revised", messages: event.messages })
         return
@@ -513,8 +587,8 @@ export function createSession(options: SessionOptions): Session {
         forget(event.network)
         return
       case "networksOrdered":
-        confirmedOrder = event.networks
-        if (ordering === 0) {
+        confirmOrder(event.networks)
+        if (!orderSave) {
           patch({ networks: arranged(state.networks, event.networks) })
         }
         return
@@ -525,8 +599,9 @@ export function createSession(options: SessionOptions): Session {
 
   const onStatus = (status: StreamStatus) => {
     const was = state.link
-    patch({ link: status })
+    updateLink(status)
     if (status === "live" && was !== "live") {
+      if (was === "reconnecting") resume()
       for (const buffer of state.timelines.keys()) {
         dispatch(buffer, { type: "retry" })
       }
@@ -541,7 +616,7 @@ export function createSession(options: SessionOptions): Session {
         () => undefined,
         (error: unknown) => {
           if (error instanceof ApiError && error.failure === "unauthorized") {
-            lock()
+            lock("expired")
           }
         },
       )
@@ -552,6 +627,9 @@ export function createSession(options: SessionOptions): Session {
     patch({ auth: "open", username })
     stream ??= options.openStream({ onEvent, onStatus })
   }
+
+  const failedSend = (buffer: BufferId, tag: string) =>
+    state.timelines.get(buffer)?.pending.some((line) => line.tag === tag && line.status === "failed") === true
 
   const transmit = (buffer: BufferId, tag: string, attempt: number) => {
     const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
@@ -606,6 +684,10 @@ export function createSession(options: SessionOptions): Session {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    onResume(listener) {
+      resumes.add(listener)
+      return () => resumes.delete(listener)
+    },
     getState: () => state,
     start() {
       patch({ auth: "checking" })
@@ -624,6 +706,8 @@ export function createSession(options: SessionOptions): Session {
       )
     },
     stop() {
+      orderSave = null
+      patch({ roster: roster.clear() })
       stream?.close()
       stream = null
       for (const resend of resends.values()) {
@@ -634,7 +718,7 @@ export function createSession(options: SessionOptions): Session {
         read.cancel?.()
       }
       reads.clear()
-      patch({ link: "idle" })
+      updateLink("idle")
     },
     async setUp(credentials) {
       connect((await api.setUp(credentials)).username)
@@ -644,12 +728,13 @@ export function createSession(options: SessionOptions): Session {
     },
     async signOut() {
       await api.signOut()
-      lock()
+      lock("signOut")
     },
     async changePassword(currentPassword, newPassword) {
       await api.changePassword(currentPassword, newPassword)
     },
     open,
+    retryMembers: () => roster.retry(),
     warm: ensure,
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
     follow(buffer, following) {
@@ -672,14 +757,13 @@ export function createSession(options: SessionOptions): Session {
       }
       ensure(buffer)
       dispatch(buffer, { type: "latest" })
-      const reply = draft.replyTo
       const pending: Pending = {
         tag: newTag(),
         text,
         ts: now(),
         status: "sending",
         quote: draft.quote,
-        reply: reply === undefined ? undefined : { to: reply.id, nick: reply.nick, snippet: reply.reply?.body ?? reply.text },
+        reply: draft.replyTo,
       }
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)
@@ -709,16 +793,18 @@ export function createSession(options: SessionOptions): Session {
       }
     },
     resend(buffer, tag) {
-      resends.get(tag)?.cancel()
-      resends.delete(tag)
-      transmit(buffer, tag, 1)
+      if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
     },
     discard(buffer, tag) {
-      resends.get(tag)?.cancel()
-      resends.delete(tag)
+      if (!failedSend(buffer, tag)) return false
       dispatch(buffer, { type: "discard", tag })
+      return true
     },
     attend(next) {
+      if (next && !attending) {
+        roster.resume()
+        resume()
+      }
       attending = next
       if (next && state.active !== null) {
         considerRead(state.active)
@@ -770,56 +856,46 @@ export function createSession(options: SessionOptions): Session {
       if (known === undefined || known.previews === choice) {
         return
       }
-      const turn = ++previewTurn
-      previewTurns.set(buffer, turn)
       const chosen = (previews: PreviewChoice) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
-      patch({ buffers: chosen(choice) })
-      api.choosePreviews(buffer, choice).then(
-        () => {
-          if (previewTurns.get(buffer) === turn) {
-            previewTurns.delete(buffer)
-          }
-        },
-        (error: unknown) => {
-          const signedOut = refused(error)
-          if (previewTurns.get(buffer) !== turn) {
-            return
-          }
-          previewTurns.delete(buffer)
-          patch({
-            buffers: chosen(known.previews),
-            notice: signedOut ? "Sign in again to change link previews." : `Link previews in ${known.name} did not change. Check the connection and try again.`,
-          })
-        },
-      )
+      const pending = state.pendingPreviews.has(buffer)
+      patch({ buffers: chosen(choice), pendingPreviews: new Map(state.pendingPreviews).set(buffer, choice) })
+      if (pending) return
+
+      const save = async (requested: PreviewChoice, saved: PreviewChoice) => {
+        const result = { requested, saved, confirmed: false }
+        previewSaves.set(buffer, result)
+        const failure = await api.choosePreviews(buffer, requested).then(() => null, (error: unknown) => ({ error }))
+        if (previewSaves.get(buffer) !== result) return
+        if (failure && refused(failure.error)) return
+        previewSaves.delete(buffer)
+        if (!failure && !result.confirmed) result.saved = requested
+        const latest = state.pendingPreviews.get(buffer)
+        if (latest !== requested && state.auth === "open" && bufferOf(buffer)) {
+          void save(latest, result.saved)
+          return
+        }
+        const pendingPreviews = new Map(state.pendingPreviews)
+        pendingPreviews.delete(buffer)
+        patch({
+          pendingPreviews,
+          buffers: result.saved === latest ? state.buffers : chosen(result.saved),
+          notice: failure && !result.confirmed ? `Link previews in ${known.name} did not change. Check the connection and try again.` : state.notice,
+        })
+      }
+      void save(choice, known.previews)
     },
     orderNetworks(order) {
       const next = arranged(state.networks, order)
       if (sameOrder(next, state.networks)) {
         return
       }
-      const turn = ++orderTurn
-      ordering++
+      const requested = next.map((entry) => entry.id)
+      const pending = orderSave
+      const save = pending ?? { requested }
+      save.requested = requested
+      orderSave = save
       patch({ networks: next })
-      api.orderNetworks(next.map((entry) => entry.id)).then(
-        (saved) => {
-          ordering--
-          confirmedOrder = saved
-          if (turn === orderTurn) {
-            patch({ networks: arranged(state.networks, saved) })
-          }
-        },
-        (error: unknown) => {
-          ordering--
-          const signedOut = refused(error)
-          if (turn === orderTurn) {
-            patch({
-              networks: arranged(state.networks, confirmedOrder),
-              notice: signedOut ? "Sign in again to change the order of your networks." : "The new order of your networks was not saved. Check the connection and try again.",
-            })
-          }
-        },
-      )
+      if (!pending) void saveOrder(save)
     },
     async addNetwork(setup) {
       applyNetwork(await api.addNetwork(setup))
@@ -832,7 +908,9 @@ export function createSession(options: SessionOptions): Session {
     },
     async moderate(buffer, action) {
       try {
-        return await api.moderate(buffer, action)
+        const result = await api.moderate(buffer, action)
+        roster.invalidate(buffer, result.confirmed && action.nick ? "now" : "scheduled")
+        return result
       } catch (error) {
         if (refused(error)) {
           throw new Error("Sign in again to do this.", { cause: error })

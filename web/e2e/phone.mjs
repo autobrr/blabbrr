@@ -209,9 +209,11 @@ await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } }
 await page.evaluate(() => {
   window.realInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")
 })
-const iosKeyboard = (height) => page.evaluate(async (visible) => {
+const iosKeyboard = (height, top = 0) => page.evaluate(async ([visible, top]) => {
+  Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: top })
   if (visible === null) {
     delete visualViewport.height
+    delete visualViewport.offsetTop
     Object.defineProperty(window, "innerHeight", window.realInnerHeight)
   } else {
     Object.defineProperty(visualViewport, "height", { configurable: true, get: () => visible })
@@ -219,7 +221,7 @@ const iosKeyboard = (height) => page.evaluate(async (visible) => {
   }
   visualViewport.dispatchEvent(new Event("resize"))
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-}, height)
+}, [height, top])
 const bottoms = () => page.evaluate(() => {
   const panel = document.querySelector("[data-panel='setup']")
   const body = panel.querySelector(".sheet-body").getBoundingClientRect()
@@ -256,6 +258,9 @@ const homeBar = await bottoms()
 const covering = await page.evaluate(() => Math.round(document.activeElement.getBoundingClientRect().top + document.querySelector("[data-panel='setup'] .sheet-foot").getBoundingClientRect().height))
 await iosKeyboard(covering)
 const keyboard = await bottoms()
+await iosKeyboard(covering, 120)
+const shifted = await bottoms()
+check(shifted.seen && shifted.panel === covering + 120, "the drawer follows the visible area when the keyboard also pans the page", JSON.stringify(shifted))
 await shot("setup-keyboard")
 await iosKeyboard(null)
 const homeScreen = await page.evaluate(async () => {

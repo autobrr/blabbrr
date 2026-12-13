@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 
 import { paintKey, paintStored } from "./boot"
-import type { Catalog, Theme } from "./catalog"
-import { catalog } from "./catalog.gen"
+import { catalog, type Catalog, type Theme } from "@/core/presentation"
 import { choiceKey, createThemeController, readChoice, resolveTarget, type Choice, type Mode } from "./controller"
 
 const swatch = { background: "#fff", foreground: "#000", primary: "#00f", sidebar: "#eee" }
@@ -100,6 +99,7 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 afterEach(() => {
   vi.useRealTimers()
   document.head.replaceChildren()
+  delete document.documentElement.dataset.scheme
   delete document.documentElement.dataset.theme
   delete document.documentElement.dataset.variation
 })
@@ -320,7 +320,10 @@ describe("the script in the page head", () => {
         }
         const fresh = page()
         paintStored(fresh, live.values.get(paintKey) ?? null)
-        expect(facts(fresh), `${theme.id} ${mode}`).toEqual(facts(live.doc))
+        const expected = facts(live.doc)
+        expect(facts(fresh), `${theme.id} ${mode}`).toEqual(expected)
+        expect(live.doc.documentElement.dataset.scheme).toBe(expected.scheme)
+        expect(fresh.documentElement.dataset.scheme ?? "light dark").toBe(expected.scheme)
       }
     }
   })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -162,7 +163,9 @@ func pick[T any](random *rand.Rand, items []T) T {
 	return items[random.IntN(len(items))]
 }
 
-var demoRoles = []struct{ channel, change, nick string }{
+type demoRole struct{ channel, change, nick string }
+
+var demoRoles = []demoRole{
 	{LoungeChannel, "+q", "CopperComet"},
 	{LoungeChannel, "+o", "zeph"},
 	{LoungeChannel, "+o", "orbitmoth"},
@@ -244,8 +247,14 @@ func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
 	}
 }
 
+var visitors = slices.DeleteFunc(slices.Clone(regulars), func(nick string) bool {
+	return slices.ContainsFunc(demoRoles, func(role demoRole) bool {
+		return role.channel == LoungeChannel && role.nick == nick
+	})
+})
+
 func churn(server *Server, corpus *Corpus) {
-	nick := pick(corpus.random, regulars)
+	nick := pick(corpus.random, visitors)
 	if corpus.random.IntN(2) == 0 {
 		server.Part(nick, LoungeChannel, "")
 		return

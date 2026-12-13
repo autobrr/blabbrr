@@ -55,7 +55,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="tokyo-night"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="tokyo-night"]:not([data-scheme="light"]) {
         --background: oklch(0.226 0.021 280);
         --foreground: oklch(0.846 0.061 275);
         --card: oklch(0.282 0.036 275);
@@ -105,7 +105,7 @@
         --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.55)
     }
 }
-[data-theme="tokyo-night"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="tokyo-night"][data-scheme="dark"] {
     --background: oklch(0.226 0.021 280);
     --foreground: oklch(0.846 0.061 275);
     --card: oklch(0.282 0.036 275);

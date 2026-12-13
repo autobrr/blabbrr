@@ -53,7 +53,7 @@
     --spacing: 0.25rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="dracula"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="dracula"]:not([data-scheme="light"]) {
         --background: oklch(0.2882 0.0221 277.5087);
         --foreground: oklch(0.9775 0.0079 106.5451);
         --card: oklch(0.2554 0.0188 280.4884);
@@ -103,7 +103,7 @@
         --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
     }
 }
-[data-theme="dracula"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="dracula"][data-scheme="dark"] {
     --background: oklch(0.2882 0.0221 277.5087);
     --foreground: oklch(0.9775 0.0079 106.5451);
     --card: oklch(0.2554 0.0188 280.4884);

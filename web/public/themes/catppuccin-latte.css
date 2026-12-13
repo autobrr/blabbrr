@@ -44,7 +44,7 @@
     --radius: 0.5rem
 }
 @media (prefers-color-scheme: dark) {
-    [data-theme="catppuccin-latte"]:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    [data-theme="catppuccin-latte"]:not([data-scheme="light"]) {
         --background: oklch(0.2280 0.0200 274.9612);
         --foreground: oklch(0.9060 0.0180 274.9612);
         --card: oklch(0.2010 0.0190 274.9612);
@@ -87,7 +87,7 @@
         --radius: 0.5rem
     }
 }
-[data-theme="catppuccin-latte"]:has(> head > meta[name="color-scheme"][content="dark"]) {
+[data-theme="catppuccin-latte"][data-scheme="dark"] {
     --background: oklch(0.2280 0.0200 274.9612);
     --foreground: oklch(0.9060 0.0180 274.9612);
     --card: oklch(0.2010 0.0190 274.9612);

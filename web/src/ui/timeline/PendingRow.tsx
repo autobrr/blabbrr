@@ -1,5 +1,6 @@
 import { CornerDownRight } from "lucide-react"
 
+import { delivery } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 
 import { clockTime } from "../kit"
@@ -12,15 +13,13 @@ type Props = {
   readonly onDiscard: (tag: string) => void
 }
 
-const notes = {
-  sending: "Sending",
-  waiting: "Waiting for the connection. This sends by itself.",
-  sent: "",
-  failed: "Not sent",
-} as const satisfies Record<Pending["status"], string>
-
 export function PendingRow({ pending, nick, onResend, onEdit, onDiscard }: Props) {
-  const note = pending.status === "failed" && pending.error !== undefined ? `Not sent: ${pending.error}` : notes[pending.status]
+  const state = delivery(pending)
+  const run = {
+    retry: () => onResend(pending.tag),
+    edit: () => onEdit(pending),
+    discard: () => onDiscard(pending.tag),
+  }
   return (
     <article className="row" data-row={`p${pending.tag}`} data-lead="" data-self="" data-pending={pending.status}>
       <time>{clockTime(pending.ts)}</time>
@@ -34,22 +33,12 @@ export function PendingRow({ pending, nick, onResend, onEdit, onDiscard }: Props
           </span>
         )}
         <p className="text">{pending.text}</p>
-        {note !== "" && (
-          <p className="pending-note" role={pending.status === "failed" ? "alert" : "status"}>
-            <span>{note}</span>
-            {pending.status === "failed" && (
-              <>
-                <button type="button" onClick={() => onResend(pending.tag)}>
-                  Try again
-                </button>
-                <button type="button" onClick={() => onEdit(pending)}>
-                  Edit
-                </button>
-                <button type="button" onClick={() => onDiscard(pending.tag)}>
-                  Discard
-                </button>
-              </>
-            )}
+        {state.status !== "sent" && (
+          <p className="pending-note" role={state.status === "failed" ? "alert" : "status"}>
+            <span>{state.note}</span>
+            {state.actions?.map(({ command, label }) => (
+              <button key={command} type="button" onClick={run[command]}>{label}</button>
+            ))}
           </p>
         )}
       </div>

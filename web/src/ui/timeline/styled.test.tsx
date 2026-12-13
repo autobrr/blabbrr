@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { nickFinder } from "@/core/roster"
 
-import { quoteCut, shownText } from "./styled"
+import { quoteCut, shownText } from "@/core/presentation"
 import { inkOn, messageText } from "./text"
 
 const announce = [{ text: "NOW BROADCASTING!", fg: "#fc7f00", bold: true }, { text: " [ " }, { text: "https://tracker.test/t/1", fg: "#0000fc" }, { text: " ]" }]

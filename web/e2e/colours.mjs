@@ -1,4 +1,5 @@
 import { openPage } from "./browser.mjs"
+import { ircVisitor } from "./visitor.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, page, problems } = await openPage()
@@ -12,28 +13,34 @@ const check = (ok, label, detail = "") => {
 
 await page.click(".room:has-text('#announce')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#announce")
-const newest = await page.evaluate(async () => {
-  const buffer = Number(localStorage.getItem("snug.lastRoom"))
-  const page = await (await fetch(`/api/buffers/${buffer}/messages?limit=1`)).json()
-  return page.messages[0]?.id ?? 0
-})
-const live = await page
-  .waitForFunction(
-    (before) => {
-      const row = [...document.querySelectorAll(".row[data-row^='m']")].find((found) => Number(found.dataset.row.slice(1)) > before && found.textContent.includes("New Torrent:"))
-      return row === undefined ? false : { coloured: row.querySelectorAll(".irc[data-fg]").length, bold: row.querySelector(".irc[data-bold]")?.textContent ?? null }
-    },
-    newest,
-    { timeout: 90_000 },
-  )
-  .then((handle) => handle.jsonValue())
-check(live.coloured >= 3 && live.bold === "New Torrent:", "an announce line that arrives while you watch shows its colours and bold", JSON.stringify(live))
+await page.waitForFunction(async () => {
+  const id = localStorage.getItem("snug.lastRoom")
+  const roster = await fetch(`api/buffers/${id}/members`)
+  return roster.ok && (await roster.json()).members.some((member) => member.nick === "Announcer")
+}, null, { polling: 100 })
 
-const filled = await page
-  .waitForFunction(() => document.querySelector(".row .text .irc[data-bg]") !== null, null, { timeout: 120_000 })
-  .then(() => true)
-  .catch(() => false)
-check(filled, "a line with a background colour from the bot shows up", "")
+const rows = page.locator(".timeline .row[data-row^='m'] .text")
+await rows.first().waitFor()
+const tag = Date.now().toString(36)
+const bot = ircVisitor("ColourBot")
+try {
+  await bot.ready
+  bot.send("JOIN #announce")
+  bot.send(`PRIVMSG #announce :\x02\x0307New Torrent:\x0f \x0309Harbor.${tag}\x03 \x0314-\x03 Size: \x03052 GB\x03 \x0314-\x03 \x0312https://tracker.test/t/42\x03`)
+  bot.send(`PRIVMSG #announce :\x0309,12New Request: \x0313,12'River.${tag}' \x0309,12- \x0300,12https://tracker.test/requests/42 \x0309,12- \x0300,12adventure action fantasy`)
+  const torrent = rows.filter({ hasText: `Harbor.${tag}` })
+  const request = rows.filter({ hasText: `River.${tag}` })
+  await torrent.waitFor()
+  await request.waitFor()
+  const live = await torrent.evaluate((row) => ({
+    coloured: row.querySelectorAll(".irc[data-fg]").length,
+    bold: row.querySelector(".irc[data-bold]")?.textContent ?? null,
+  }))
+  check(live.coloured >= 3 && live.bold === "New Torrent:", "an announce line that arrives while you watch shows its colours and bold", JSON.stringify(live))
+  check((await request.locator(".irc[data-bg]").count()) > 0, "a line with a background colour from the bot shows up")
+} finally {
+  bot.close()
+}
 
 const facts = () =>
   page.evaluate(() => {

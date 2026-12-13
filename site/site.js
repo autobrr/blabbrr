@@ -38,8 +38,9 @@ for (const scene of scenes) {
     if (!plainClick(event)) return
     event.preventDefault()
     selectScene(scene)
-    if (screens.getBoundingClientRect().top < 0) {
-      screens.scrollIntoView({ block: "center" })
+    const { bottom, height } = screens.getBoundingClientRect()
+    if (bottom < Math.min(height, window.innerHeight) / 2) {
+      gallery.scrollIntoView({ block: "end" })
     }
   })
 }

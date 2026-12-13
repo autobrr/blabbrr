@@ -412,6 +412,8 @@ func TestAReadMarkerBeforeTheLineDoesNotStopItsNotification(t *testing.T) {
 
 func TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest(t *testing.T) {
 	started := start(t, push.Options{Hold: 150 * time.Millisecond}, nil)
+	desktop, stop := started.notifier.Listen()
+	defer stop()
 	owner := newPhone(t)
 	if err := started.notifier.Register(t.Context(), owner.device(started.service.URL+"/phone")); err != nil {
 		t.Fatal(err)
@@ -419,7 +421,16 @@ func TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest(t *testing.T) {
 	started.say(t, mention(20, 1, "zeph", "silt: one"))
 	started.say(t, mention(21, 1, "zeph", "silt: two"))
 	started.say(t, mention(22, 1, "zeph", "silt: three"))
-	if note := owner.read(t, started.next(t).body); note.Message != 22 {
+	note := owner.read(t, started.next(t).body)
+	select {
+	case got := <-desktop:
+		if got != note {
+			t.Fatalf("desktop received %+v, phone received %+v", got, note)
+		}
+	default:
+		t.Fatal("desktop missed the grouped notification")
+	}
+	if note.Message != 22 {
 		t.Fatalf("message %d notified, want the newest, 22", note.Message)
 	}
 	started.say(t, mention(23, 2, "zeph", "after the burst"))
@@ -500,11 +511,21 @@ func TestAPushServiceThatHangsDoesNotStopTheNextNotification(t *testing.T) {
 
 func TestWithNoDeviceNothingIsSentAndNothingFails(t *testing.T) {
 	started := start(t, push.Options{}, nil)
+	desktop, stop := started.notifier.Listen()
 	started.say(t, mention(1, 1, "zeph", "silt: nobody has a phone yet"))
 	select {
 	case <-started.store.listed:
 	case <-time.After(waitLimit):
 		t.Fatal("the notifier never looked for a device to notify")
+	}
+	stop()
+	select {
+	case note := <-desktop:
+		if note.Message != 1 {
+			t.Fatalf("wrong desktop notification: %+v", note)
+		}
+	default:
+		t.Fatal("a desktop with no phone registered missed a mention")
 	}
 	owner := newPhone(t)
 	if err := started.notifier.Register(t.Context(), owner.device(started.service.URL+"/phone")); err != nil {
@@ -513,6 +534,11 @@ func TestWithNoDeviceNothingIsSentAndNothingFails(t *testing.T) {
 	started.say(t, mention(2, 2, "zeph", "now there is a phone"))
 	if note := owner.read(t, started.next(t).body); note.Message != 2 {
 		t.Fatalf("message %d reached the phone, but only message 2 came after the phone was added", note.Message)
+	}
+	select {
+	case note := <-desktop:
+		t.Fatalf("a disconnected desktop received %+v", note)
+	default:
 	}
 	started.quiet(t)
 }

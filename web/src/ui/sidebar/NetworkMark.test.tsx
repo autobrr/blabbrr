@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest"
 
 import type { NetworkStatus } from "@/protocol"
 
-import { initialOf, NetworkMark } from "./NetworkMark"
+import { initialOf } from "@/core/presentation"
+import { NetworkMark } from "./NetworkMark"
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 

@@ -89,10 +89,19 @@ check(labels.includes("Show link previews"), "the room menu offers previews for 
 const settings = await openSettings(page, "chat")
 const group = settings.getByRole("group", { name: "Link previews" })
 check(await group.isVisible(), "Chat settings has a Link previews setting")
+const save = Promise.withResolvers()
+await page.route("**/api/preferences", async (route) => {
+  await save.promise
+  await route.continue()
+}, { times: 1 })
+const saving = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/api/preferences"))
 await group.getByRole("radio", { name: "Show previews" }).click()
+await saving
 check((await group.getByRole("radio", { name: "Show previews" }).getAttribute("aria-checked")) === "true", "turning previews on shows at once")
 await page.keyboard.press("Escape")
 await settings.waitFor({ state: "detached" })
+check(asked.length === 0, "links stay unopened until the server saves the choice", JSON.stringify(asked))
+save.resolve()
 
 check(await until(page, async () => (await card(page, article).count()) > 0, 10_000), "a card shows under the message with a link")
 const articleCard = card(page, article).first()

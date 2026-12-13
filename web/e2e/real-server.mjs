@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { openPage, openSettings } from "./browser.mjs"
+import { openPage, openSettings, withMessageActions } from "./browser.mjs"
 import { makePhone, readVapid, workerOf } from "./push.mjs"
 
 const ergo = process.env.BLABBRR_ERGO
@@ -287,8 +287,7 @@ try {
   check(true, "the sent line is confirmed in blabbrr")
 
   const row = page.locator(".row", { hasText: "hello from a real server" }).first()
-  await row.hover()
-  await row.getByRole("button", { name: "Reply to friend" }).click()
+  await withMessageActions(row, (target) => target.getByRole("button", { name: "Reply to friend" }).click())
   await box.fill("thanks, it works")
   await box.press("Enter")
   const reply = await friend.saw(/PRIVMSG #blabbrr :friend: thanks, it works$/, "the reply")

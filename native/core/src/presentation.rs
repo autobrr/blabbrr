@@ -1,0 +1,1363 @@
+use super::*;
+use serde::de::DeserializeOwned;
+use std::rc::Rc;
+
+#[derive(Deserialize)]
+pub struct Edit {
+    pub text: String,
+    pub before: String,
+    pub cycle: Value,
+}
+
+#[derive(Deserialize, serde::Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Pane {
+    Start,
+    Chat,
+    End,
+}
+
+impl Chat {
+    pub fn wheel_pane(&self, origin: Pane, dx: f32, at: f64) -> Option<Pane> {
+        self.query(json!({"kind":"wheel","origin":origin,"dx":dx,"at":at}))
+    }
+
+    fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
+        self.model
+            .as_ref()
+            .map(|model| model.query(request))
+            .unwrap_or_default()
+    }
+
+    pub fn transcript_copy(&self) -> impl Fn(&[(&str, &str)]) -> Option<String> + use<> {
+        let model = self.model.clone();
+        move |parts| {
+            model
+                .as_ref()?
+                .query(json!({"kind":"copySelection","parts":parts}))
+        }
+    }
+}
+
+impl Model {
+    fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
+        let output = self.0.with(|ctx| {
+            let module: Object = ctx
+                .globals()
+                .get("Blabbrr")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            let function: Function = module
+                .get("query")
+                .map_err(|e: rquickjs::Error| e.to_string())?;
+            function
+                .call::<_, String>((request.to_string(),))
+                .catch(&ctx)
+                .map_err(|e| e.to_string())
+        });
+        match output.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+            Ok(v) => v,
+            Err(reason) => {
+                eprintln!("Presentation error: {reason}");
+                T::default()
+            }
+        }
+    }
+}
+
+impl Chat {
+    pub fn append_mention(&self, text: &str, nick: &str) -> Option<String> {
+        self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
+    }
+    pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
+        self.query(
+            json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
+        )
+    }
+    fn mention_query<T: DeserializeOwned>(
+        &self,
+        text: &str,
+        pos: usize,
+        cursor: &MentionCursor,
+        key: Option<&str>,
+        plain: bool,
+    ) -> Option<T> {
+        let before = text.get(..pos)?;
+        if !before.contains('@') {
+            return None;
+        }
+        self.query(json!({
+            "kind":"mentions","text":text,"caret":before.encode_utf16().count(),
+            "point":cursor.point, "dismissed":cursor.dismissed, "key":key, "plain":plain,
+        }))
+    }
+    pub fn mentions(&self, text: &str, pos: usize, cursor: &MentionCursor) -> Option<MentionPanel> {
+        self.mention_query(text, pos, cursor, None, true)
+    }
+    pub fn mention_key(
+        &self,
+        text: &str,
+        pos: usize,
+        cursor: &MentionCursor,
+        key: &str,
+        plain: bool,
+    ) -> Option<MentionAction> {
+        self.mention_query(text, pos, cursor, Some(key), plain)
+    }
+    pub fn complete(
+        &self,
+        text: &str,
+        pos: usize,
+        nick: Option<&str>,
+        previous: &Value,
+    ) -> Option<Edit> {
+        self.query(json!({"kind":"complete","text":text,"caret":text[..pos].encode_utf16().count(),"nick":nick,"previous":previous}))
+    }
+    pub fn draft_reply(&self, id: u64) -> Option<PendingReply> {
+        self.query(json!({"kind":"draftReply","id":id}))
+    }
+    pub fn reply_target(&self, current: Option<u64>, up: bool) -> Option<u64> {
+        self.query(json!({"kind":"reply","direction":if up{-1}else{1},"current":current}))
+    }
+}
+
+#[derive(Default)]
+pub struct MentionCursor {
+    pub point: Option<MentionPoint>,
+    pub dismissed: Option<usize>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct MentionPoint {
+    pub key: String,
+    pub index: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MentionAction {
+    Dismiss { start: usize },
+    Point(MentionPoint),
+    Pick { nick: String },
+}
+
+#[derive(Deserialize)]
+pub struct MentionPanel {
+    pub key: String,
+    pub label: String,
+    pub active: Option<usize>,
+    pub options: Vec<MentionOption>,
+    pub note: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct MentionOption {
+    pub nick: String,
+    pub mark: Option<RoleMark>,
+    pub activity: Option<String>,
+    pub highlight: Option<MentionHighlight>,
+}
+
+#[derive(Deserialize)]
+pub struct MentionHighlight {
+    pub before: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct ComposerPanel {
+    pub note: Option<String>,
+    pub error: Option<String>,
+    pub action: String,
+    pub disabled: bool,
+    #[serde(flatten)]
+    pub body: ComposerBody,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ComposerBody {
+    Connect,
+    Rejoin,
+    Write {
+        label: String,
+        placeholder: String,
+        hint: String,
+        reply: Option<Box<ReplyBar>>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyBar {
+    pub target: String,
+    pub before: String,
+    pub after: String,
+    pub label: String,
+    pub cancel: String,
+    pub cancel_hint: String,
+    pub choices: Vec<QuoteChoice>,
+}
+
+#[derive(Deserialize)]
+pub struct QuoteChoice {
+    pub mode: QuoteMode,
+    pub label: String,
+    pub hint: String,
+}
+
+impl Chat {
+    pub fn composer(&self, text: &str, replying: bool) -> Option<ComposerPanel> {
+        self.query(json!({"kind":"composer","text":text,"replying":replying}))
+    }
+}
+
+include!(concat!(env!("OUT_DIR"), "/destinations.rs"));
+
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Deserialize)]
+pub struct ModeButton {
+    pub id: ThemeMode,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+pub struct ThemeModes {
+    pub accents: String,
+    pub selected: ThemeMode,
+    pub locked: bool,
+    pub restriction: Option<String>,
+    pub buttons: Vec<ModeButton>,
+}
+
+#[derive(Deserialize)]
+pub struct Appearance {
+    pub chosen: String,
+    pub shown: String,
+    pub scheme: String,
+    pub swatch: String,
+    pub variation: Option<String>,
+    pub modes: ThemeModes,
+}
+
+impl Chat {
+    pub fn themes(&self, query: &str) -> Vec<String> {
+        self.query(json!({"kind":"themes","query":query}))
+    }
+
+    pub fn appearance(
+        &self,
+        settings: &Value,
+        preview: Option<&str>,
+        dark: bool,
+    ) -> Option<Appearance> {
+        let mode = match settings["light"].as_bool() {
+            Some(true) => "light",
+            Some(false) => "dark",
+            None => "system",
+        };
+        self.query(json!({
+            "kind":"appearance", "dark":dark, "preview":preview,
+            "choice": {
+                "mode":mode, "theme":settings["theme"].as_str().unwrap_or_default(),
+                "variations":settings["variations"].as_object().cloned().unwrap_or_default()
+            }
+        }))
+    }
+}
+
+#[derive(Deserialize, Clone)]
+pub struct Choice {
+    pub target: Destination,
+    pub glyph: PaletteGlyph,
+    pub room: Option<u64>,
+    pub key: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub shortcut: Option<String>,
+    pub badge: Option<Badge>,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ChoiceGroup {
+    pub heading: String,
+    pub items: Vec<Choice>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(transparent)]
+pub struct Palette {
+    pub groups: Vec<ChoiceGroup>,
+}
+
+impl Palette {
+    pub fn choices(&self) -> impl Iterator<Item = &Choice> {
+        self.groups.iter().flat_map(|group| &group.items)
+    }
+    pub fn selected(&self, key: &str) -> usize {
+        self.choices()
+            .position(|choice| choice.key == key)
+            .unwrap_or(0)
+    }
+}
+
+impl Chat {
+    pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
+        let docking =
+            docking.map(|(channels, people)| json!({"channels":channels,"people":people}));
+        self.query(json!({"kind":"jump","query":query,"docking":docking}))
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct SojuLogin {
+    pub address: String,
+    pub username: String,
+    pub password: String,
+    pub tls: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SojuPanel {
+    pub title: String,
+    pub back: String,
+    pub hint: String,
+    pub action: String,
+    pub disabled: bool,
+    #[serde(flatten)]
+    pub body: SojuBody,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SojuBody {
+    Login {
+        fields: Vec<SojuField>,
+        tls: bool,
+    },
+    Picker {
+        list: String,
+        rows: Vec<SojuRow>,
+        names: Vec<String>,
+        another: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SojuField {
+    Input(SetupInput),
+    Check { key: String, label: String },
+}
+
+#[derive(Deserialize)]
+pub struct SojuRow {
+    pub name: String,
+    pub host: String,
+    pub checked: bool,
+    pub added: bool,
+    pub detail: String,
+}
+
+#[derive(Default, Deserialize)]
+pub struct TrackerPicker {
+    pub title: String,
+    pub loading: String,
+    pub error: String,
+    pub retry: String,
+    pub soju: String,
+    pub detail: String,
+    pub label: String,
+    pub placeholder: String,
+    pub toggle: String,
+    pub hint: String,
+    pub empty: String,
+    pub choices: Vec<usize>,
+}
+
+impl Chat {
+    pub fn soju_panel(
+        &self,
+        networks: &Value,
+        username: &str,
+        skipped: &std::collections::HashSet<String>,
+        working: bool,
+    ) -> Option<SojuPanel> {
+        self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped,"working":working}))
+    }
+    pub fn tracker_picker(&self, list: &[Value], open: bool, query: &str) -> TrackerPicker {
+        self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct People {
+    pub searchable: bool,
+    pub empty: String,
+    pub summary: String,
+    pub rows: Vec<MemberRow>,
+}
+
+#[derive(Deserialize)]
+pub struct MemberRow {
+    pub key: String,
+    pub height: f32,
+    #[serde(flatten)]
+    pub content: MemberContent,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MemberContent {
+    Heading {
+        title: String,
+        count: usize,
+    },
+    Member {
+        nick: String,
+        mark: Option<RoleMark>,
+        mine: bool,
+        moderates: bool,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct PeopleCache {
+    filter: String,
+    result: Option<Rc<People>>,
+}
+
+#[derive(Deserialize)]
+pub struct Move {
+    pub kind: String,
+    pub label: String,
+    pub asks: bool,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct ModerationDraft {
+    pub action: String,
+    pub reach: Option<String>,
+    pub kick: Option<bool>,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+pub struct ModerationPrompt {
+    pub title: String,
+    pub about: String,
+    pub act: String,
+    pub acting: String,
+    pub scope: Option<Scope>,
+    pub reason: Option<Reason>,
+    pub kick: Option<Kick>,
+    pub request: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub struct Scope {
+    pub label: String,
+    pub reach: String,
+    pub choices: Vec<Reach>,
+    pub mask: Option<String>,
+    pub unknown: String,
+    pub note: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Reach {
+    pub value: String,
+    pub label: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Reason {
+    pub label: String,
+    pub placeholder: String,
+    pub limit: usize,
+}
+
+#[derive(Deserialize)]
+pub struct Kick {
+    pub label: String,
+    pub checked: bool,
+}
+
+impl Chat {
+    pub fn people(&self, filter: &str) -> Rc<People> {
+        let mut cache = self.people_cache.borrow_mut();
+        if cache.filter != filter {
+            cache.filter = filter.to_owned();
+            cache.result = None;
+        }
+        cache
+            .result
+            .get_or_insert_with(|| Rc::new(self.query(json!({"kind":"people","filter":filter}))))
+            .clone()
+    }
+    pub fn member_moves(&self, room: u64, nick: &str) -> Vec<Vec<Move>> {
+        self.query(json!({"kind":"moderation","room":room,"nick":nick}))
+    }
+
+    pub fn moderation_prompt(
+        &self,
+        room: u64,
+        nick: &str,
+        draft: &ModerationDraft,
+    ) -> Option<ModerationPrompt> {
+        self.query(json!({"kind":"moderation","room":room,"nick":nick,"draft":draft}))
+    }
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsView {
+    Index,
+    Section,
+    Split,
+}
+
+#[derive(Deserialize)]
+pub struct SettingsItem {
+    pub id: layout::Section,
+    pub title: String,
+    pub summary: String,
+}
+
+#[derive(Deserialize)]
+pub struct TextSetting {
+    pub title: String,
+    pub hint: String,
+}
+
+#[derive(Deserialize)]
+pub struct ExampleLine {
+    pub nick: String,
+    pub ts: i64,
+    pub text: String,
+    #[serde(default)]
+    pub folded: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPanel {
+    pub fields: [PasswordInput; 3],
+    pub password: String,
+    pub change: String,
+    pub changing: String,
+    pub device: String,
+    pub signed_in: String,
+    pub logout: String,
+    pub leaving: String,
+}
+
+#[derive(Deserialize)]
+pub struct PasswordInput {
+    pub name: PasswordField,
+    pub label: String,
+    pub hint: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum PasswordField {
+    Current,
+    Next,
+    Again,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PasswordCheck {
+    Invalid {
+        field: PasswordField,
+        reason: String,
+    },
+    Valid {
+        success: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertsPanel {
+    pub labels: PingLabels,
+    pub nicks: Vec<String>,
+    pub words: Vec<PingWord>,
+    pub ready: bool,
+    pub can_add: bool,
+    pub undo: Option<String>,
+    pub problem: Option<String>,
+    pub summary: Option<String>,
+    pub hits: Vec<PingHit>,
+    pub device: DeviceAlert,
+}
+
+#[derive(Deserialize)]
+pub struct DeviceAlert {
+    pub hint: String,
+    pub action: String,
+}
+
+#[derive(Deserialize)]
+pub struct PingLabels {
+    pub title: String,
+    pub device: String,
+    pub hint: String,
+    pub list: String,
+    pub always: String,
+    pub placeholder: String,
+    pub input: String,
+    pub add: String,
+    pub undo: String,
+    pub jump: String,
+}
+
+#[derive(Deserialize)]
+pub struct PingWord {
+    pub word: String,
+    pub remove: String,
+}
+
+#[derive(Deserialize)]
+pub struct PingHit {
+    pub id: u64,
+    pub buffer: u64,
+    pub nick: String,
+    pub r#where: String,
+    pub before: String,
+    pub r#match: String,
+    pub after: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "text", rename_all = "lowercase")]
+pub enum PingAction<'a> {
+    Refresh,
+    Enter,
+    Leave,
+    Type(&'a str),
+    Paste(&'a str),
+    Submit,
+    Remove(&'a str),
+    Undo,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewExceptions {
+    pub title: String,
+    pub help: String,
+    pub items: Vec<PreviewException>,
+}
+
+#[derive(Deserialize)]
+pub struct PreviewException {
+    pub name: String,
+    pub remove: String,
+    pub target: PreviewTarget,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PreviewTarget {
+    Site,
+    Chat {
+        buffer: u64,
+        icon: RoomCommand,
+        network: String,
+        description: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPanel {
+    pub exceptions: Vec<PreviewExceptions>,
+    pub alerts: Option<AlertsPanel>,
+    pub account: Option<AccountPanel>,
+    pub view: SettingsView,
+    pub title: String,
+    pub heading: String,
+    pub shown: Option<layout::Section>,
+    pub menu: Vec<SettingsItem>,
+    pub text_setting: TextSetting,
+    pub example: Vec<ExampleLine>,
+    pub problem: Option<String>,
+}
+
+impl Chat {
+    pub fn check_password(&self, current: &str, next: &str, again: &str) -> Option<PasswordCheck> {
+        self.query(json!({
+            "kind": "checkPassword",
+            "lengths": {
+                "current": current.chars().count(),
+                "next": next.chars().count(),
+                "again": again.chars().count(),
+            },
+            "same": next == again,
+        }))
+    }
+
+    pub fn ping(&mut self, action: PingAction<'_>) {
+        self.apply(json!({"op":"pings", "action": action}));
+    }
+
+    pub fn ping_draft(&self) -> String {
+        self.query(json!({"kind":"pingDraft"}))
+    }
+
+    pub fn is_word_list(&self, text: &str) -> bool {
+        self.query(json!({"kind":"isWordList", "text":text}))
+    }
+
+    pub fn settings_panel(
+        &self,
+        chosen: Option<layout::Section>,
+        split: bool,
+        size: usize,
+        notifications: bool,
+        requesting: bool,
+        now: i64,
+    ) -> Option<SettingsPanel> {
+        self.query(
+            json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
+            "notifications":notifications, "requesting":requesting, "now":now}),
+        )
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Control {
+    pub key: String,
+    pub title: String,
+    pub section: layout::Section,
+    pub hint: String,
+    pub choices: Vec<OptionButton>,
+    pub selected: String,
+}
+
+#[derive(Deserialize)]
+pub struct OptionButton {
+    pub id: String,
+    pub label: String,
+    pub change: Value,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum MuteTarget {
+    Buffer(u64),
+    Network(u64),
+}
+
+#[derive(Deserialize)]
+pub struct ChannelPanel {
+    pub title: String,
+    pub error: Option<String>,
+    pub waiting: String,
+    pub topic: ChannelTopic,
+    pub modes: Option<Modes>,
+}
+
+#[derive(Deserialize)]
+pub struct ModeStatus {
+    pub sending: bool,
+    pub failure: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ChannelTopic {
+    pub text: String,
+    pub current: String,
+    pub sync: bool,
+    pub locked: bool,
+    pub hint: String,
+    pub placeholder: String,
+    pub action: String,
+    pub request: Option<Value>,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct Modes {
+    pub title: String,
+    pub hint: Option<String>,
+    pub note: Option<String>,
+    pub toggles: Vec<ModeToggle>,
+    pub fields: Vec<ModeField>,
+    pub lists: Vec<ModeList>,
+}
+
+#[derive(Deserialize)]
+pub struct ModeToggle {
+    pub kind: String,
+    pub label: String,
+    pub hint: String,
+    pub request: Option<Value>,
+    pub on: bool,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct ModeField {
+    pub kind: String,
+    pub label: String,
+    pub current: String,
+    pub sync: bool,
+    pub placeholder: String,
+    pub hint: String,
+    pub allowed: bool,
+    pub dirty: bool,
+    pub error: Option<String>,
+    pub set: Option<Value>,
+    pub remove: Option<Value>,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct ModeList {
+    pub name: String,
+    pub title: String,
+    pub count: String,
+    pub hint: String,
+    pub empty: Option<String>,
+    pub entries: Vec<ModeEntry>,
+}
+
+#[derive(Deserialize)]
+pub struct ModeEntry {
+    pub slot: String,
+    pub label: String,
+    pub mask: String,
+    pub credit: String,
+    pub remove: Option<Value>,
+    #[serde(flatten)]
+    pub status: ModeStatus,
+}
+
+#[derive(Deserialize)]
+pub struct RoomMenu {
+    pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
+    pub mute: RoomMute,
+    pub preview: RoomPreview,
+}
+
+#[derive(Deserialize)]
+pub struct RoomPreview {
+    pub choice: Option<String>,
+    pub notice: String,
+}
+
+#[derive(Deserialize)]
+pub struct RoomMute {
+    pub label: String,
+    pub target: MuteTarget,
+    pub muted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewOptions {
+    pub groups: Vec<Vec<CommandItem<PreviewCommand>>>,
+    pub undo: String,
+    pub site_notice: String,
+    pub room_notice: String,
+    pub choice: Option<String>,
+    pub before: Option<String>,
+}
+
+impl Chat {
+    pub fn channel_panel(&self, room: u64, drafts: Value) -> Option<ChannelPanel> {
+        self.query(json!({"kind":"channelPanel","id":room,"drafts":drafts}))
+    }
+    pub fn watch_channel(&mut self, room: Option<u64>) {
+        self.apply(json!({"op":"channel","room":room}));
+    }
+    pub fn change_mode(&mut self, room: u64, slot: &str, action: &Value) {
+        self.apply(json!({"op":"changeMode","room":room,"slot":slot,"action":action}));
+    }
+    pub fn refresh_modes(&mut self) {
+        self.apply(json!({"op":"refreshModes"}));
+    }
+    pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
+        self.query(json!({"kind":"roomMenu","id":room}))
+    }
+    pub fn preview_site(&self, site: &str, hide: bool) -> Call {
+        Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))
+    }
+    pub fn preview_options(&self, room: u64, site: &str) -> Option<PreviewOptions> {
+        self.query(json!({"kind":"previewOptions","id":room,"site":site}))
+    }
+}
+
+#[derive(Default, Deserialize)]
+pub struct Search {
+    #[serde(rename = "where")]
+    pub place: String,
+    pub asked: String,
+    pub inside: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPanel {
+    #[serde(rename = "where")]
+    pub place: String,
+    pub tabs: Vec<SearchTab>,
+    pub placeholder: String,
+    pub chips: Vec<String>,
+    pub show_place: bool,
+    pub body: SearchBody,
+}
+
+#[derive(Deserialize)]
+pub struct SearchTab {
+    pub place: String,
+    pub icon: SearchIcon,
+    pub label: String,
+    pub count: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchIcon {
+    Hash,
+    Search,
+    Globe,
+    At,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SearchAction {
+    Retry { label: String },
+    Expand { label: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SearchBody {
+    Tips {
+        text: String,
+    },
+    Message {
+        text: String,
+        action: Option<SearchAction>,
+    },
+    Hits {
+        button: Option<String>,
+    },
+}
+
+impl Chat {
+    pub fn search_panel(
+        &self,
+        text: &str,
+        place: &str,
+        data: &Value,
+        failed: bool,
+        loading_more: bool,
+    ) -> Option<SearchPanel> {
+        self.query(json!({
+            "kind": "searchPanel", "text": text, "place": place,
+            "status": {
+                "count": data["hits"].as_array().map(Vec::len),
+                "query": data["query"], "empty": data["empty"] == true,
+                "more": data["next"].is_number(), "loadingMore": loading_more, "failed": failed,
+            },
+        }))
+    }
+    pub fn append_search_filter(&self, text: &str, example: &str) -> Option<String> {
+        self.query(json!({"kind":"appendSearchFilter","text":text,"example":example}))
+    }
+    pub fn search_plan(&self, text: &str, place: &str, step: i8) -> Search {
+        self.query(json!({"kind":"search","text":text,"place":place,"move":step}))
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Badge {
+    pub label: String,
+    pub title: String,
+    pub mention: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct Sidebar {
+    pub following: Vec<NetworkSection>,
+    pub quiet: Vec<NetworkSection>,
+    pub mentions: u64,
+    pub caption: String,
+    pub place: String,
+    pub topic: Option<Topic>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSection {
+    pub id: u64,
+    pub server: Option<u64>,
+    pub server_waiting: bool,
+    pub label: String,
+    pub detail: Option<String>,
+    pub up: Option<u64>,
+    pub down: Option<u64>,
+    pub unread: Vec<u64>,
+    pub holds_active: bool,
+    pub rooms: Vec<SidebarRoom>,
+}
+
+#[derive(Deserialize)]
+pub struct SidebarRoom {
+    pub index: usize,
+    pub pinned: bool,
+}
+
+impl Sidebar {
+    pub fn section(&self, id: u64) -> Option<&NetworkSection> {
+        self.following
+            .iter()
+            .chain(&self.quiet)
+            .find(|entry| entry.id == id)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CommandItem<C> {
+    pub command: C,
+    pub label: String,
+    pub destructive: bool,
+}
+
+impl Chat {
+    pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
+        self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
+    }
+    pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
+        self.query(json!({"kind":"order", "id":id, "over":over}))
+    }
+}
+
+#[derive(serde::Serialize, Deserialize)]
+pub struct NetworkInvite {
+    pub key: usize,
+    pub value: String,
+}
+
+#[derive(serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkDraft {
+    pub address: String,
+    pub tls: bool,
+    pub nick: String,
+    pub account: String,
+    pub website: String,
+    pub account_password: Option<String>,
+    pub server_password: Option<String>,
+    pub invites: Vec<NetworkInvite>,
+}
+
+#[derive(Deserialize)]
+pub struct NetworkEditor {
+    pub title: String,
+    pub loading: String,
+    pub retry: String,
+    pub form: Option<NetworkForm>,
+}
+
+#[derive(Deserialize)]
+pub struct NetworkForm {
+    pub hint: String,
+    pub action: String,
+    pub fields: Vec<NetworkField>,
+    pub invalid: Option<MissingField>,
+}
+
+#[derive(Deserialize)]
+pub struct MissingField {
+    pub field: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+pub struct InviteRow {
+    pub key: usize,
+    pub label: String,
+    pub remove: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum NetworkField {
+    Text {
+        key: String,
+        label: String,
+        hint: Option<String>,
+        placeholder: Option<String>,
+        required: bool,
+    },
+    Secret {
+        key: String,
+        label: String,
+        hint: Option<String>,
+        placeholder: String,
+        disabled: bool,
+        toggle: Option<String>,
+    },
+    Check {
+        key: String,
+        label: String,
+    },
+    Invites {
+        label: String,
+        hint: String,
+        add: String,
+        rows: Vec<InviteRow>,
+    },
+}
+
+impl Chat {
+    pub fn initial_network(&self, settings: &Value) -> Option<NetworkDraft> {
+        self.query(json!({"kind":"initialNetwork", "settings":settings}))
+    }
+
+    pub fn network_editor(
+        &self,
+        name: &str,
+        settings: &Value,
+        mut draft: NetworkDraft,
+        saving: bool,
+    ) -> Option<NetworkEditor> {
+        for value in [&mut draft.account_password, &mut draft.server_password]
+            .into_iter()
+            .flatten()
+        {
+            if !value.is_empty() {
+                *value = "*".into();
+            }
+        }
+        self.query(json!({"kind":"networkEditor", "name":name,"settings":settings,"draft":draft,"saving":saving}))
+    }
+}
+
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupDraft {
+    pub preset: Value,
+    pub fields: std::collections::HashMap<String, String>,
+    pub tls: bool,
+    pub join_announce: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SetupPanel {
+    pub title: String,
+    pub back: String,
+    pub summary: String,
+    pub action: String,
+    pub hint: String,
+    pub main: Vec<SetupControl>,
+    pub more: Vec<SetupControl>,
+    pub invalid: Option<MissingField>,
+}
+
+#[derive(Deserialize)]
+pub struct SetupInput {
+    pub key: String,
+    pub label: String,
+    pub secret: bool,
+    pub required: bool,
+    pub fallback: String,
+    pub placeholder: String,
+    pub hint: Option<String>,
+    pub link: Option<String>,
+    pub parts: Option<String>,
+}
+
+impl SetupInput {
+    pub fn link_host(&self) -> Option<String> {
+        let address = self.link.as_ref()?;
+        Some(
+            reqwest::Url::parse(address)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .unwrap_or_else(|| address.clone()),
+        )
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetupSegment {
+    pub text: String,
+    pub marked: bool,
+    pub empty: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SetupControl {
+    Input(SetupInput),
+    Check {
+        key: SetupSwitch,
+        label: String,
+    },
+    Invite {
+        key: String,
+        label: String,
+        hint: Option<String>,
+        preview: Vec<SetupSegment>,
+        inputs: Vec<SetupInput>,
+        whole: String,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SetupSwitch {
+    Tls,
+    JoinAnnounce,
+}
+
+impl SetupSwitch {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tls => "tls",
+            Self::JoinAnnounce => "joinAnnounce",
+        }
+    }
+    pub fn checked(self, draft: &SetupDraft) -> bool {
+        match self {
+            Self::Tls => draft.tls,
+            Self::JoinAnnounce => draft.join_announce,
+        }
+    }
+    pub fn toggle(self, draft: &mut SetupDraft) {
+        let value = match self {
+            Self::Tls => &mut draft.tls,
+            Self::JoinAnnounce => &mut draft.join_announce,
+        };
+        *value = !*value;
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetupCommand {
+    pub key: String,
+    pub value: String,
+}
+
+impl Chat {
+    pub fn initial_setup(&self, preset: &Value) -> Option<SetupDraft> {
+        self.query(json!({"kind":"initialSetup", "preset":preset}))
+    }
+    pub fn setup_panel(&self, draft: &SetupDraft, saving: bool) -> Option<SetupPanel> {
+        self.query(json!({"kind":"setup","draft":draft,"saving":saving}))
+    }
+    pub fn setup_command(&self, draft: &SetupDraft, key: &str) -> Option<SetupCommand> {
+        self.query(json!({"kind":"whole","draft":draft,"key":key}))
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GatePanel {
+    pub title: String,
+    pub hint: Option<String>,
+    pub fields: Vec<GateInput>,
+    pub remember: Option<String>,
+    pub action: String,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GateInput {
+    pub name: GateField,
+    pub label: String,
+    pub hint: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum GateField {
+    Username,
+    Password,
+    Again,
+}
+
+impl GateField {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Username => "username",
+            Self::Password => "password",
+            Self::Again => "again",
+        }
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GateProblem {
+    pub field: GateField,
+    pub reason: String,
+}
+
+impl Default for GateProblem {
+    fn default() -> Self {
+        Self {
+            field: GateField::Username,
+            reason: "That did not work. Try again.".into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Unavailable {
+    pub message: String,
+    pub retry: String,
+}
+
+impl Chat {
+    pub fn gate_panel(&self, checking: bool) -> Option<GatePanel> {
+        self.query(json!({"kind":"gate","checking":checking}))
+    }
+
+    pub fn unavailable(&self) -> Option<Unavailable> {
+        self.query(json!({"kind":"unavailable"}))
+    }
+
+    pub(crate) fn check_gate(
+        &self,
+        username: &str,
+        password: &str,
+        again: &str,
+    ) -> Result<(), GateProblem> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Check {
+            Valid,
+            Invalid(GateProblem),
+        }
+        let checked: Option<Check> = self.query(json!({
+            "kind":"gateProblem",
+            "lengths": { "username":username.chars().count(), "password":password.chars().count(), "again":again.chars().count() },
+            "same": password == again,
+        }));
+        match checked {
+            Some(Check::Valid) => Ok(()),
+            Some(Check::Invalid(error)) => Err(error),
+            None => Err(GateProblem::default()),
+        }
+    }
+}

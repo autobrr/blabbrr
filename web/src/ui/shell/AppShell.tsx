@@ -1,18 +1,19 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
-import { Login, Setup } from "../account"
+import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
-import { changeDraft, Composer, mentionInDraft } from "../composer"
-import { IconAction, keys, placeName, plural, useHeldTrue, useMediaQuery, useSession, useSessionState } from "../kit"
-import { MembersList, MembersPanel, useMembers, useNickFinder } from "../members"
+import { Composer, createDrafts } from "../composer"
+import { IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { NetworkEditor, RemoveNetwork } from "../networks"
 import { Palette } from "../palette"
-import { Panes, type Pane } from "../panes"
-import { Button, toast } from "../primitives"
+import { Panes, type ShowPane } from "../panes"
+import { Button, toast, Toaster } from "../primitives"
 import { SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
@@ -20,6 +21,7 @@ import { Sidebar } from "../sidebar"
 import { ThemePicker } from "../theme"
 import { TimelineView } from "../timeline"
 import { TopicLine } from "../topic"
+import { columns } from "./columns"
 import { useDocked } from "./panels"
 
 type Panel =
@@ -36,21 +38,22 @@ type Panel =
 
 const noticeToast = "session-notice"
 
-const bannerGraceMs = 1500
-const noticeMs = 6000
-
-const phaseNotes = {
-  connecting: "connecting",
-  authenticating: "signing in",
-  joining: "joining channels",
-  ready: "",
-  waiting: "reconnecting",
-  stopped: "switched off",
-} as const
+export function AppNotices() {
+  return (
+    <Toaster
+      position="top-center"
+      duration={layout.toastMs}
+      toastOptions={{ actionButtonStyle: { minWidth: layout.toastActionMinWidth } }}
+      gap={layout.toastGap}
+      offset={layout.toastOffset}
+      mobileOffset={layout.toastMobileOffset}
+    />
+  )
+}
 
 export function AppShell() {
   const session = useSession()
-  const auth = useSessionState((state) => state.auth)
+  const username = useSessionState((state) => state.username)
 
   useEffect(() => {
     session.start()
@@ -70,57 +73,60 @@ export function AppShell() {
     }
   }, [session])
 
+  return <AccountView key={username ?? ""} />
+}
+
+function AccountView() {
+  const session = useSession()
+  const auth = useSessionState((state) => state.auth)
+  const [drafts] = useState(() => createDrafts(session))
   switch (auth) {
     case "checking":
       return <main className="gate" aria-busy="true" />
     case "setup":
-      return <Setup />
     case "locked":
-      return <Login />
+      return <Gate key={auth} mode={auth} />
     case "unreachable":
       return (
         <main className="gate">
           <div className="gate-card" role="alert">
             <p className="brand">blabbrr</p>
-            <p>The server did not answer.</p>
+            <p>{unavailable.message}</p>
             <Button type="button" onClick={() => session.start()}>
-              Try again
+              {unavailable.retry}
             </Button>
           </div>
         </main>
       )
     case "open":
-      return <Chat />
+      return <Chat drafts={drafts} />
     default:
       return auth satisfies never
   }
 }
 
-function Chat() {
+function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) {
   const session = useSession()
-  const wide = useMediaQuery("(min-width: 52rem)")
-  const roomy = useMediaQuery("(min-width: 68rem)")
+  const wide = useMediaQuery("(min-width: " + String(layout.wide) + "rem)")
+  const roomy = useMediaQuery("(min-width: " + String(layout.roomy) + "rem)")
   const docked = useDocked()
   const peopleButton = useRef<HTMLButtonElement>(null)
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
-  const [pane, setPane] = useState<Pane>("chat")
+  const showPane = useRef<ShowPane>(null)
   const [subject, setSubject] = useState<NetworkId | null>(null)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
-  const synced = useSessionState((state) => state.synced)
-  const link = useSessionState((state) => state.link)
+  const content = useSessionState(stageContent)
+  const banner = useSessionState(stageBanner)
   const notice = useSessionState((state) => state.notice)
-  const networkCount = useSessionState((state) => state.networks.length)
   const buffer = useSessionState((state) => state.buffers.find((entry) => entry.id === state.active) ?? null)
   const timeline = useSessionState((state) => (state.active === null ? null : (state.timelines.get(state.active) ?? null)))
   const network = useSessionState((state) => {
     const open = state.buffers.find((entry) => entry.id === state.active)
     return state.networks.find((entry) => entry.id === open?.network) ?? null
   })
-  const mentions = useSessionState((state) => state.buffers.reduce((total, entry) => total + (entry.muted ? 0 : entry.mentions), 0))
-  const offline = useHeldTrue(link === "reconnecting" || link === "connecting", bannerGraceMs)
-  const members = useMembers(buffer)
-  const nicks = useNickFinder(buffer, network?.nick ?? "")
+  const mentions = useSessionState((state) => mentionCount(state.buffers))
+  const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => setPanel((current) => (current !== null && "from" in current && current.from !== undefined ? { kind: "settings", section: current.from } : null)), [])
   const openSettings = useCallback((section: SettingsSection | null) => setPanel({ kind: "settings", section }), [])
@@ -132,14 +138,14 @@ function Chat() {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
         return
       }
-      const key = event.key.toLowerCase()
-      if (key === "k") {
+      const key = event.key.toUpperCase()
+      if (key === panelKeys.jump) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "palette" ? null : { kind: "palette" }))
-      } else if (key === "f" && !searching) {
+      } else if (key === panelKeys.search && !searching) {
         event.preventDefault()
         openSearch({ text: "" })
-      } else if (key === ",") {
+      } else if (key === panelKeys.settings) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "settings" ? null : { kind: "settings", section: null }))
       }
@@ -154,14 +160,14 @@ function Chat() {
       return
     }
     const seen = () => session.dismissNotice()
-    toast(notice, { id: noticeToast, duration: noticeMs, onDismiss: seen, onAutoClose: seen })
+    toast(notice, { id: noticeToast, duration: layout.sessionNoticeMs, onDismiss: seen, onAutoClose: seen })
   }, [notice, session])
 
   const pick = useCallback(
     (id: BufferId) => {
       session.open(id)
       setPanel(null)
-      setPane("chat")
+      showPane.current?.("chat")
     },
     [session],
   )
@@ -169,7 +175,7 @@ function Chat() {
     (id: BufferId, message: MessageId) => {
       session.jump(id, message)
       setPanel(null)
-      setPane("chat")
+      showPane.current?.("chat")
     },
     [session],
   )
@@ -177,30 +183,32 @@ function Chat() {
   const reply = useCallback(
     (message: Message) => {
       if (bufferId !== undefined) {
-        changeDraft(bufferId, { replyTo: message })
+        drafts.change(bufferId, { replyTo: draftReply(message) })
       }
     },
-    [bufferId],
+    [bufferId, drafts],
   )
   const edit = useCallback(
     (pending: Pending) => {
-      if (bufferId !== undefined) {
-        changeDraft(bufferId, { text: pending.text, quote: pending.quote })
-        session.discard(bufferId, pending.tag)
+      if (bufferId !== undefined && session.discard(bufferId, pending.tag)) {
+        drafts.change(bufferId, { text: pending.text, quote: pending.quote, replyTo: pending.reply ?? null })
       }
     },
-    [bufferId, session],
+    [bufferId, drafts, session],
   )
 
+  const sides = sidePanels({ wide, roomy, channels: docked.channels, people: docked.people, hasMembers: members.state !== "none" })
+  const channelsDocked = sides.channels === "Dock"
+  const peopleDocked = sides.people === "Dock"
   const mention = useCallback(
     (nick: string) => {
       if (bufferId !== undefined) {
-        mentionInDraft(bufferId, nick)
+        drafts.mention(bufferId, nick, touch ? "skip" : peopleDocked ? "now" : "onReturn")
       }
       setPanel(null)
-      setPane("chat")
+      showPane.current?.("chat")
     },
-    [bufferId],
+    [bufferId, drafts, peopleDocked, touch],
   )
 
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
@@ -225,13 +233,12 @@ function Chat() {
     />
   )
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
-  const phaseNote = network === null ? "" : phaseNotes[network.phase]
+  const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
-  const people = members.list?.length
-  const channelsDocked = wide && docked.channels
-  const peopleFit = wide && (roomy || !docked.channels)
-  const peopleDocked = peopleFit && docked.people && members.state !== "none"
-  const showPeople = people === undefined ? `Show the people in ${name}` : `Show the ${plural(people, "person", "people")} in ${name}`
+  const moderation = useModeration(buffer, name, members.byAccount)
+  const memberProps = { buffer, members, name, me: network?.nick ?? "", onMention: mention, onAsk: moderation.onAsk }
+  const people = memberButton(name, members.list?.length)
+  if (panel?.kind === "members" && sides.people !== "Sheet") setPanel(null)
   const hidePeople = () => {
     docked.toggle("people")
     requestAnimationFrame(() => {
@@ -245,42 +252,42 @@ function Chat() {
     <main className="stage">
       <header className="stage-head">
         {wide ? (
-          <IconAction label={docked.channels ? "Hide the channel list" : "Show the channel list"} onClick={() => docked.toggle("channels")}>
-            {docked.channels ? <PanelLeftClose aria-hidden /> : <PanelLeftOpen aria-hidden />}
-            {!docked.channels && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
+          <IconAction label={channelsDocked ? "Hide the channel list" : "Show the channel list"} onClick={() => docked.toggle("channels")}>
+            {channelsDocked ? <PanelLeftClose aria-hidden /> : <PanelLeftOpen aria-hidden />}
+            {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
-          <IconAction label="Show networks and channels" onClick={() => setPane("start")}>
+          <IconAction label="Show networks and channels" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
             <Menu aria-hidden />
             {mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         )}
         <div className="stage-title">
           <h1>{name}</h1>
-          {network !== null && (
+          {network !== null && location !== null && (
             <p data-phase={network.phase}>
               <span className="stage-where">
-                {buffer?.kind === "server" ? "Server notices and commands" : network.name}
-                {phaseNote !== "" && <span className="stage-phase"> is {phaseNote}</span>}
+                {location.where}
+                {location.note !== "" && <span className="stage-phase"> is {location.note}</span>}
               </span>
               {buffer !== null && <TopicLine key={buffer.id} buffer={buffer} place={name} onSettings={channelSettings ?? undefined} />}
             </p>
           )}
         </div>
-        {members.state !== "none" && (
+        {sides.people !== "Absent" && (
           <IconAction
             ref={peopleButton}
-            label={peopleDocked ? "Hide the people list" : showPeople}
+            label={peopleDocked ? people.hide : people.show}
             size="sm"
             className="head-people h-9"
             aria-busy={members.state === "loading"}
-            onClick={() => (!wide ? setPane("end") : peopleFit ? docked.toggle("people") : setPanel({ kind: "members" }))}
+            onClick={(event) => (sides.people === "Pane" ? showPane.current?.("end", event.timeStamp) : sides.people === "Sheet" ? setPanel({ kind: "members" }) : docked.toggle("people"))}
           >
             <Users aria-hidden />
-            <span aria-hidden>{people ?? "–"}</span>
+            <span aria-hidden>{people.count}</span>
           </IconAction>
         )}
-        <IconAction label="Search history" keys={keys("F")} onClick={() => openSearch({ text: "" })}>
+        <IconAction label="Search history" keys={keys(panelKeys.search)} onClick={() => openSearch({ text: "" })}>
           <Search aria-hidden />
         </IconAction>
         <IconAction label="Show mentions of you" onClick={showMentions}>
@@ -288,49 +295,45 @@ function Chat() {
           {mentions > 0 && <span className="dot" aria-hidden />}
         </IconAction>
       </header>
-      {offline && (
-        <p className="banner" role="status">
-          The connection to blabbrr dropped. Reconnecting. What you see stays readable.
-        </p>
-      )}
-      {buffer !== null && timeline !== null ? (
+      {banner !== null && <p className="banner" role="status">{banner}</p>}
+      {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
           <TimelineView key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
-          <Composer key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
+          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
         </>
-      ) : synced && networkCount === 0 ? (
+      ) : content.kind === "welcome" ? (
         <section className="welcome">
-          <h2>Pull up a chair.</h2>
-          <p>Pick your tracker and blabbrr connects, signs in and joins its channels. It stays connected while you are away, so you come back to what you missed.</p>
+          <h2>{content.title}</h2>
+          <p>{content.description}</p>
           <Button type="button" onClick={() => setPanel({ kind: "setup" })}>
-            Add a network
+            {content.action}
           </Button>
         </section>
       ) : (
-        <div className="stage-blank" aria-busy={!synced} />
+        <div className="stage-blank" aria-busy={content.kind === "waiting"} />
       )}
     </main>
   )
 
   return (
-    <div className="app" data-wide={wide ? "" : undefined} data-channels={channelsDocked ? "" : undefined} data-people={peopleDocked ? "" : undefined}>
+    <div className="app" style={columns as React.CSSProperties} data-wide={wide ? "" : undefined} data-channels={channelsDocked ? "" : undefined} data-people={peopleDocked ? "" : undefined}>
       {wide ? (
         <>
           {channelsDocked && sidebar}
           {stage}
           {peopleDocked && (
             <aside className="people-dock" data-panel="members" aria-label={`People in ${name}`}>
-              <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} closeLabel="Hide the people list" onClose={hidePeople} onMention={mention} />
+              <MembersList key={buffer?.id ?? 0} {...memberProps} closeLabel={people.hide} onClose={hidePeople} />
             </aside>
           )}
         </>
       ) : (
         <Panes
-          shown={pane}
-          onShown={setPane}
+          ref={showPane}
+          returnTarget={drafts.takeFocus}
           start={sidebar}
           startLabel="Networks and channels"
-          end={members.state === "none" ? null : <MembersList key={buffer?.id ?? 0} buffer={buffer} name={name} me={network?.nick ?? ""} onClose={() => setPane("chat")} onMention={mention} />}
+          end={sides.people !== "Pane" ? null : <MembersList key={buffer?.id ?? 0} {...memberProps} onClose={() => showPane.current?.("chat")} />}
           endLabel={`People in ${name}`}
         >
           {stage}
@@ -346,7 +349,7 @@ function Chat() {
         onAppearance={() => setPanel({ kind: "appearance" })}
         onSettings={openSettings}
         onChannelSettings={channelSettings}
-        docking={wide ? { channels: docked.channels, people: peopleFit && members.state !== "none" ? docked.people : null, toggle: docked.toggle } : null}
+        docking={sides.docking && { ...sides.docking, toggle: docked.toggle }}
       />
       <SearchDialog request={panel?.kind === "search" ? panel.request : null} scope={buffer} onClose={close} onJump={jump} />
       <SetupDialog open={panel?.kind === "setup"} onClose={close} />
@@ -369,7 +372,8 @@ function Chat() {
         }}
       />
       <ChannelSettings buffer={panel?.kind === "channel" ? panel.buffer : null} onClose={close} />
-      <MembersPanel open={wide && !peopleDocked && panel?.kind === "members" && members.state !== "none"} onClose={close} buffer={buffer} name={name} me={network?.nick ?? ""} onMention={mention} />
+      <MembersPanel returnTarget={drafts.takeFocus} {...memberProps} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} />
+      {moderation.dialog}
     </div>
   )
 }

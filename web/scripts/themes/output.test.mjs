@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom"
 import { describe, expect, test } from "vitest"
 
 import { bootScript, paintKey } from "../../src/ui/theme/boot.ts"
-import { catalog } from "../../src/ui/theme/catalog.gen.ts"
+import { catalog } from "../../src/core/presentation/catalog.gen.ts"
 import { hostedFonts } from "./compile.mjs"
 
 const web = path.resolve(import.meta.dirname, "..", "..")
@@ -26,6 +26,14 @@ function facts(doc) {
 }
 
 describe("the built-in themes", () => {
+  test("message changes never require reevaluating the page color scheme", () => {
+    const styles = ["src/app/styles.css", "src/app/default-theme.css", ...sheets.map((name) => `public/themes/${name}`)]
+    for (const name of styles) {
+      const css = fs.readFileSync(path.join(web, name), "utf8")
+      expect(css, `${name}: use [data-scheme] on the root so history updates cannot invalidate the entire page`).not.toMatch(/:has\([^)]*color-scheme/)
+    }
+  })
+
   test("blabbrr's own theme comes first and needs no sheet", () => {
     expect(catalog.themes[0]).toMatchObject({ id: "blabbrr", href: null, scheme: "both" })
   })
@@ -82,6 +90,7 @@ describe("the script in the page head", () => {
     const asked = []
     vm.runInNewContext(bootScript(), { document: doc, localStorage: { getItem: (key) => (asked.push(key), kept) } })
     expect(asked).toEqual([paintKey])
+    expect(doc.documentElement.dataset.scheme).toBe("dark")
     expect(facts(doc)).toEqual({ theme: "nord", variation: "pink", scheme: "dark", sheets: ["themes/nord.css render"] })
   })
 
