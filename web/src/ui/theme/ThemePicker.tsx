@@ -1,7 +1,7 @@
 import { Check, LoaderCircle } from "lucide-react"
 import { Fragment, useEffect, useState, type CSSProperties } from "react"
 
-import { Button, cn, Command, commandScore, CommandEmpty, CommandInput, CommandItem, CommandList, Kbd, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, useReturnFocus } from "../primitives"
+import { Button, cn, Command, commandScore, CommandEmpty, CommandInput, CommandItem, CommandList, Kbd, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, dialogFocus } from "../primitives"
 import { appearance, appearanceKeys, catalog, layout, matchingThemes } from "@/core/presentation"
 import { SchemeChoice, Swatch, ThemeDetails } from "./choices"
 import { useThemeController, useThemeState } from "./context"
@@ -28,7 +28,7 @@ function layoutInUse(): CSSProperties {
 }
 
 export function ThemePicker({ open, side, touch, onClose }: Props) {
-  const focus = useReturnFocus()
+  const focus = dialogFocus()
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
@@ -71,7 +71,7 @@ function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void })
         <ThemeDetails className="mt-2" />
       </SheetHeader>
       <Command shouldFilter={false} value={highlighted} onValueChange={setHighlighted} loop disablePointerSelection={touch} className="min-h-0 flex-1 rounded-none bg-transparent">
-        <CommandInput autoFocus={!touch} value={query} onValueChange={setQuery} placeholder={appearance.search} aria-label={appearance.search} />
+        <CommandInput data-first-field={touch ? undefined : ""} value={query} onValueChange={setQuery} placeholder={appearance.search} aria-label={appearance.search} />
         <CommandList className="max-h-none flex-1 p-1">
           <CommandEmpty>{appearance.empty}</CommandEmpty>
           {matchingThemes(commandScore, catalog.themes, query).map((theme) => (

@@ -1,29 +1,33 @@
-import { useRef } from "react"
-
-export type FocusReturn = { readonly onOpenAutoFocus: (event: Event) => void; readonly onCloseAutoFocus: (event: Event) => void }
-
 const dialogs = "[role='dialog'], [role='alertdialog']"
-const openers = new WeakMap<Element, HTMLElement>()
+const openers = new WeakMap<Element, { trigger: HTMLElement; parent: HTMLElement | null; root: HTMLElement }>()
 
 function dialogOf(element: Element | null): HTMLElement | null {
   return element instanceof HTMLElement ? element.closest<HTMLElement>(dialogs) : null
 }
 
-export function useReturnFocus(returnTarget?: () => HTMLElement | null): FocusReturn {
-  const opener = useRef<{ trigger: HTMLElement; parent: HTMLElement | null; root: HTMLElement } | null>(null)
+function rememberOpener(dialog: HTMLElement | null) {
+  if (!dialog) return
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || active === document.body || dialog.contains(active)) return
+  const parent = dialogOf(active)
+  const root = (parent && openers.get(parent)?.root) ?? active
+  openers.set(dialog, { trigger: active, parent, root })
+  active.blur()
+}
+
+export function dialogFocus(returnTarget?: () => HTMLElement | null) {
   return {
-    onOpenAutoFocus: (event) => {
-      const active = document.activeElement
-      if (!(active instanceof HTMLElement) || active === document.body) return
-      const parent = dialogOf(active)
-      const root = (parent && openers.get(parent)) ?? active
-      opener.current = { trigger: active, parent, root }
-      if (event.target instanceof Element) openers.set(event.target, root)
+    ref: rememberOpener,
+    onOpenAutoFocus: (event: Event) => {
+      const first = event.target instanceof HTMLElement ? event.target.querySelector<HTMLElement>("[data-first-field]") : null
+      if (first !== null) {
+        event.preventDefault()
+        first.focus()
+      }
     },
-    onCloseAutoFocus: (event) => {
+    onCloseAutoFocus: (event: Event) => {
       const preferred = returnTarget?.()
-      const saved = opener.current
-      opener.current = null
+      const saved = event.target instanceof Element ? openers.get(event.target) : undefined
       const holder = dialogOf(document.activeElement)
       if (holder !== null && holder !== event.target && holder.isConnected) {
         event.preventDefault()

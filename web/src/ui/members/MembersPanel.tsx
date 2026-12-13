@@ -6,7 +6,7 @@ import { coarse, fine, memberList, sameNick } from "@/core/roster"
 import type { Buffer, BufferId, Member, ModerationKind } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, IconAction, nickHue, noAutofill, RoleSymbol, showFailure, useMediaQuery, useSession, type Actions } from "../kit"
-import { Button, Sheet, SheetContent, SheetTitle, toast, useReturnFocus } from "../primitives"
+import { Button, Sheet, SheetContent, SheetTitle, toast, dialogFocus } from "../primitives"
 import { memberIcons } from "./icons"
 import type { Members } from "./members"
 import type { Asking } from "./ModerateDialog"
@@ -27,7 +27,7 @@ const overscan = 15
 
 export function MembersPanel({ open, returnTarget, ...props }: Props & { readonly returnTarget: () => HTMLElement | null }) {
   const { buffer, name, onClose } = props
-  const focus = useReturnFocus(returnTarget)
+  const focus = dialogFocus(returnTarget)
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent {...focus} side="right" showCloseButton={false} data-panel="members" aria-describedby={undefined} style={{ width: `min(${String(layout.peopleSheet)}rem, 100vw)` }} className="gap-0 p-0 sm:max-w-none">

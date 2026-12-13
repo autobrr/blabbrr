@@ -4,12 +4,12 @@ import { networkControls } from "@/core/presentation"
 import type { NetworkStatus } from "@/protocol"
 
 import { useSession } from "../kit"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, Button, useReturnFocus } from "../primitives"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, Button, dialogFocus } from "../primitives"
 
 type Props = { readonly open: boolean; readonly network: NetworkStatus | null; readonly onClose: () => void }
 
 export function RemoveNetwork({ open, network, onClose }: Props) {
-  const focus = useReturnFocus()
+  const focus = dialogFocus()
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
       <AlertDialogContent {...focus} data-panel="remove-network">{network !== null && <Confirm key={network.id} network={network} onDone={onClose} />}</AlertDialogContent>

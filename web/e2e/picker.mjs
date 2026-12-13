@@ -34,10 +34,13 @@ const geometry = () =>
 const page_ = () => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, font: getComputedStyle(document.body).fontFamily }))
 const selected = () => page.evaluate(() => document.querySelector("[data-panel='appearance'] [cmdk-item][data-selected='true']")?.getAttribute("data-value"))
 
-await page.locator("button[aria-label='Change the theme']").click()
+const trigger = page.locator("button[aria-label='Change the theme']")
+await trigger.focus()
+await trigger.press("Enter")
 const items = page.locator("[data-panel='appearance'] [cmdk-item]")
 await items.first().waitFor()
 await settled()
+check(await page.locator("[data-panel='appearance'] [cmdk-input]").evaluate((field) => document.activeElement === field), "the theme filter has focus on desktop")
 const start = await geometry()
 const ids = (await items.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-value")))).slice(1, 14)
 
@@ -93,6 +96,8 @@ if (shots !== null) {
 
 await page.keyboard.press("Escape")
 await page.waitForSelector("[data-panel='appearance']", { state: "detached" })
+const returned = await trigger.and(page.locator(":focus")).waitFor({ timeout: 2000 }).then(() => true, () => false)
+check(returned, "Escape returns focus to Change the theme")
 check((await page_()).theme === "blabbrr", "leaving the picker puts the theme in use back", (await page_()).theme)
 
 const noise = problems.filter((problem) => !problem.includes("Service Worker registration blocked"))
