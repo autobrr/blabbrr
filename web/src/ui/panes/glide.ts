@@ -3,6 +3,8 @@ import { paneWheel } from "@/core/presentation"
 import { drag, nearest, position, release, type Pane } from "./settle"
 
 const glideMs = 150
+const frameMs = 1000 / 60
+const maxSlideMs = 250
 const slop = 8
 
 type Swipe = {
@@ -62,13 +64,16 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       return
     }
     if (pane !== "chat") land(pane)
+    const remainingMs = Math.max(frameMs, glideMs - (now - started))
+    const distance = (from - to) * Math.max(0.5, remainingMs / glideMs) ** 3
     const tick = () => {
-      const t = (performance.now() - started) / glideMs
-      if (t >= 1) {
+      const current = performance.now()
+      const t = (current - now) / remainingMs
+      if (t >= 1 || current - started >= maxSlideMs - frameMs) {
         finish()
         return
       }
-      paint(to + (from - to) * (1 - t) ** 3)
+      paint(to + distance * (1 - t) ** 3)
       frame = requestAnimationFrame(tick)
     }
     tick()

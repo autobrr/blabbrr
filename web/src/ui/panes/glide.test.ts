@@ -33,6 +33,57 @@ it.each(["start", "end"] as const)("paints %s on dispatch and catches up after a
   slide.destroy()
 })
 
+describe.each(["start", "end"] as const)("late taps on %s", (side) => {
+  it.each([233, 240])("settles by the deadline when only one or no frames fit after %i ms", (delay) => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", () => ({ matches: false }))
+    const settled = vi.fn()
+    const slide = paneMotion({
+      track: document.createElement("div"), start: document.createElement("aside"), scrim: document.createElement("button"),
+      land: vi.fn(), settle: settled, choose: vi.fn(),
+    })
+    const tap = performance.now()
+    vi.advanceTimersByTime(delay)
+    slide.sync(side, true, tap)
+    vi.advanceTimersByTime(250 - delay)
+    expect(settled).toHaveBeenCalledExactlyOnceWith(side)
+    slide.destroy()
+  })
+
+  it.each([140, 213])("shows an intermediate position after %i ms of input delay and catches up within two frames", (delay) => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", () => ({ matches: false }))
+    const track = document.createElement("div")
+    const scrim = document.createElement("button")
+    const settled: Pane[] = []
+    const slide = paneMotion({
+      track, start: document.createElement("aside"), scrim, land: vi.fn(),
+      settle: (pane) => settled.push(pane), choose: (pane) => slide.sync(pane, true),
+    })
+    const pixels = () => Math.round(304 * Math.abs(Number(track.style.getPropertyValue("--pane-offset"))))
+    for (const pane of [side, "chat"] as const) {
+      const tap = performance.now()
+      vi.advanceTimersByTime(delay)
+      if (pane === "chat") {
+        const event = new MouseEvent("click")
+        Object.defineProperty(event, "timeStamp", { value: tap })
+        scrim.dispatchEvent(event)
+      } else slide.sync(side, true, tap)
+      expect(pixels()).toBeGreaterThan(1)
+      expect(pixels()).toBeLessThan(303)
+      vi.advanceTimersByTime(4)
+      expect(pixels()).toBeGreaterThan(1)
+      expect(pixels()).toBeLessThan(303)
+      vi.advanceTimersByTime(30)
+      expect(pixels()).toBe(pane === "chat" ? 0 : 304)
+      expect(settled.at(-1)).toBe(pane)
+      expect(performance.now() - tap).toBeLessThan(250)
+    }
+    expect(settled).toEqual([side, "chat"])
+    slide.destroy()
+  })
+})
+
 it.each(["start", "end"] as const)("includes the time to handle a tap when opening %s", (side) => {
   vi.useFakeTimers()
   vi.stubGlobal("matchMedia", () => ({ matches: false }))

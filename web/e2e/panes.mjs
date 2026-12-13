@@ -391,6 +391,8 @@ const slide = async (tap) => {
   await page.evaluate(() => {
     window.slideDone = new Promise((done) => {
       let touched = null
+      let clicked = null
+      addEventListener("click", () => { clicked = performance.now() }, { capture: true, once: true })
       addEventListener("touchstart", (event) => (touched ??= event.timeStamp), { capture: true, once: true })
       const panes = document.querySelector(".panes")
       const chat = panes.querySelector(".pane-chat")
@@ -415,7 +417,7 @@ const slide = async (tap) => {
         measure()
         if (touched !== null && quiet >= 30) {
           observer.disconnect()
-          done({ first: Math.round((first ?? touched) - touched), took: Math.round((moved ?? touched) - touched) })
+          done({ click: clicked === null ? null : Math.round(clicked - touched), first: Math.round((first ?? touched) - touched), took: Math.round((moved ?? touched) - touched) })
         } else {
           requestAnimationFrame(tick)
         }
@@ -438,7 +440,7 @@ const landedOn = (pane, at) => (pane === "start" ? at.start.left === 0 : pane ==
 check(
   slides.every(([, at, pane]) => at.first > 0 && at.first < at.took && at.took <= 250 && at.shown === pane && landedOn(pane, at)),
   "a tap slides a pane fully in or out within a quarter second, and it then stays still",
-  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (first motion at ${at.first}ms)`).join(", "),
+  slides.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (click at ${at.click}ms, first motion at ${at.first}ms)`).join(", "),
 )
 
 await page.emulateMedia({ reducedMotion: "reduce" })
