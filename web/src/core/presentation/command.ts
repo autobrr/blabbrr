@@ -31,6 +31,45 @@ export function nickActions(nick: string): { command: NickCommand; label: string
   ]
 }
 
+const commands: readonly [name: string, usage: string, scope?: "channel" | "query" | "conversation"][] = [
+  ["/join", "#channel [key]"],
+  ["/query", "nick [message]"],
+  ["/msg", "target message"],
+  ["/me", "action", "conversation"],
+  ["/close", "Close private chat", "query"],
+  ["/part", "[#channel] [reason]"],
+  ["/invite", "nick [#channel]"],
+  ["/topic", "new topic", "channel"],
+  ["/mode", "[#channel] modes"],
+  ["/kick", "nick [reason]", "channel"],
+  ["/ban", "nick or mask", "channel"],
+  ["/unban", "nick or mask", "channel"],
+  ["/kickban", "nick [reason]", "channel"],
+  ["/quiet", "nick or mask", "channel"],
+  ["/unquiet", "nick or mask", "channel"],
+  ["/voice", "nick", "channel"],
+  ["/devoice", "nick", "channel"],
+  ["/op", "nick", "channel"],
+  ["/deop", "nick", "channel"],
+  ["/quote", "raw IRC line"],
+  ["/raw", "raw IRC line"],
+  ["/leave", "[#channel] [reason]"],
+]
+
+export function commandSuggestions(prefix: string, room: string) {
+  const match = prefix.toLowerCase()
+  return commands.filter(([name, , scope]) =>
+    name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")))
+}
+
+export function recallable(text: string) {
+  const line = text.trim()
+  if (!line || line.includes("\n")) return false
+  if (!line.startsWith("/") || line.startsWith("//")) return true
+  return /^\/(?:me|part|leave|invite|topic|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close)(?:\s|$)/i.test(line)
+    || /^\/(?:join|j|query)\s+\S+$/i.test(line)
+}
+
 export function isCommand(text: string): boolean {
   const line = text.trimStart()
   return line.startsWith("/") && !line.startsWith("//") && !/^\/me(\s|$)/i.test(line)

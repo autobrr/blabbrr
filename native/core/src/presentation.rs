@@ -80,6 +80,9 @@ impl Chat {
     pub fn append_mention(&self, text: &str, nick: &str) -> Option<String> {
         self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
     }
+    pub fn recall(&self, text: &str, previous: bool) -> Option<String> {
+        self.query(json!({"kind":"recall","text":text,"direction":if previous { -1 } else { 1 }}))
+    }
     pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
         self.query(
             json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
@@ -94,7 +97,7 @@ impl Chat {
         plain: bool,
     ) -> Option<T> {
         let before = text.get(..pos)?;
-        if !before.contains('@') {
+        if !before.contains('@') && !before.starts_with('/') {
             return None;
         }
         self.query(json!({

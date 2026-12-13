@@ -78,6 +78,27 @@ it("allows one command per conversation and applies its result only to the submi
   expect(clearOther).toHaveBeenCalledOnce()
 })
 
+it("recalls local input in order and restores unfinished text without replaying secret commands", async () => {
+  const first = buffer.parse({ ...room, id: 1, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const command = vi.fn().mockResolvedValue(undefined)
+  const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
+  const send = (text: string) => composer.submit(first, null, { text, quote: "auto" }, () => {})
+  for (const line of ["hello", "hello", "/join #blue", "/join #blue pass", "/msg service pass", "/MODE +k pass", "/quote PASS pass", "/query nick pass"]) await send(line)
+  command.mockRejectedValueOnce(new Error("refused"))
+  await send("/join #red")
+  expect(composer.recall(2, "", -1)).toBeNull()
+  expect(composer.recall(1, "unfinished", -1)).toBe("/join #blue")
+  expect(composer.recall(1, "/join #blue", -1)).toBe("hello")
+  expect(composer.recall(1, "hello", -1)).toBeNull()
+  expect(composer.recall(1, "hello", 1)).toBe("/join #blue")
+  expect(composer.recall(1, "/join #blue", 1)).toBe("unfinished")
+  expect(composer.recall(1, "unfinished", 1)).toBeNull()
+  expect(composer.recall(1, "two\nlines", -1)).toBeNull()
+  expect(composer.recall(1, "", -1)).toBe("/join #blue")
+  composer.edited(1)
+  expect(composer.recall(1, "changed", 1)).toBeNull()
+})
+
 it("never consumes a draft when the room needs to be joined again", async () => {
   const closed = buffer.parse({ ...room, closed: true, id: 3, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
   const command = vi.fn().mockResolvedValue(undefined)

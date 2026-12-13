@@ -146,11 +146,24 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
       event.preventDefault()
       return
     }
+    const field = event.currentTarget
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey &&
+        field.selectionStart === field.selectionEnd && field.selectionEnd === field.value.length && field.scrollHeight <= field.clientHeight + 1) {
+      const text = drafts.commands.recall(buffer.id, field.value, event.key === "ArrowUp" ? -1 : 1)
+      if (text !== null) {
+        event.preventDefault()
+        completion.current = null
+        setDismissed(mentionAt(text, text.length)?.start ?? null)
+        placeCaret(text, text.length)
+        drafts.change(buffer.id, { text }, true)
+        setCaret(text.length)
+        return
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
       submit()
     } else if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const field = event.currentTarget
       const names = completionNames(speakers, members.list)
       const next = completeNick(field.value, field.selectionStart, names, completion.current)
       if (next !== null) {

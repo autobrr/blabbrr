@@ -1,7 +1,7 @@
 import { messagesOf, type Draft, type PendingReply, type Timeline } from "@/core/timeline"
 import { isConversational, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
 
-import { isCommand } from "./command"
+import { isCommand, recallable } from "./command"
 
 export function recentSpeakers(timeline: Timeline | null) {
   return timeline === null ? [] : messagesOf(timeline).filter((message) => isConversational(message.kind) && !message.self).reverse()
@@ -92,6 +92,29 @@ const idle = { running: false, refusal: null } as const
 const editedWhileRunning = { running: true, refusal: null } as const
 
 export function createComposer(port: ComposerPort) {
+  type Recent = { lines: string[]; position: number; draft: string }
+  const history = new Map<BufferId, Recent>()
+  function remember(room: BufferId, text: string) {
+    if (!recallable(text)) return
+    const recent = history.get(room) ?? { lines: [], position: 0, draft: "" }
+    if (text !== recent.lines.at(-1)) recent.lines.push(text)
+    if (recent.lines.length > 50) recent.lines.shift()
+    recent.position = recent.lines.length
+    recent.draft = ""
+    history.set(room, recent)
+  }
+
+  function recall(room: BufferId, text: string, direction: -1 | 1) {
+    const recent = history.get(room)
+    if (!recent || text.includes("\n") || state(room).running) return null
+    if (recent.lines[recent.position] !== text) recent.position = recent.lines.length
+    const next = recent.position + direction
+    if (next < 0 || next > recent.lines.length) return null
+    if (recent.position === recent.lines.length) recent.draft = text
+    recent.position = next
+    return recent.lines[next] ?? recent.draft
+  }
+
   const states = new Map<BufferId, CommandState>()
   const listeners = new Set<() => void>()
   const state = (room: BufferId) => states.get(room) ?? idle
@@ -102,7 +125,12 @@ export function createComposer(port: ComposerPort) {
     listeners.forEach((listener) => listener())
   }
 
-  function edited(room: BufferId) {
+  function edited(room: BufferId, recalling = false) {
+    const recent = history.get(room)
+    if (recent && !recalling) {
+      recent.position = recent.lines.length
+      recent.draft = ""
+    }
     const current = state(room)
     if (current === idle || current === editedWhileRunning) return
     publish(room, current.running ? editedWhileRunning : idle)
@@ -118,6 +146,7 @@ export function createComposer(port: ComposerPort) {
       if (!panel.command) {
         edited(room)
         port.send(room, draft)
+        remember(room, text)
         clear()
         return
       }
@@ -133,13 +162,14 @@ export function createComposer(port: ComposerPort) {
       publish(room, state(room) === pending ? { running: false, refusal } : idle)
       return
     }
+    if (draft) remember(room, text)
     const sent = draft && state(room) === pending
     publish(room, idle)
     if (sent) clear()
   }
 
   return {
-    state, edited, submit,
+    state, edited, submit, recall,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

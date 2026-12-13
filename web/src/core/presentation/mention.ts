@@ -1,7 +1,9 @@
 import { roleMark } from "@/core/roster"
 import type { Buffer, Member, Role } from "@/protocol"
 
-export type MentionQuery = { readonly start: number; readonly end: number; readonly stem: string }
+import { commandSuggestions } from "./command"
+
+export type MentionQuery = { readonly command?: true; readonly start: number; readonly end: number; readonly stem: string }
 
 export type MentionHit = {
   readonly nick: string
@@ -21,6 +23,9 @@ export function appendMention(text: string, nick: string): string {
 }
 
 export function mentionAt(text: string, caret: number): MentionQuery | null {
+  if (text.startsWith("/") && caret > 0 && caret === text.length && !/[^a-z]/i.test(text.slice(1))) {
+    return { start: 0, end: caret, stem: text, command: true }
+  }
   let start = caret
   while (start > 0 && !/\s/.test(text[start - 1] ?? " ")) {
     start--
@@ -79,6 +84,7 @@ export function rankMentions(stem: string, people: readonly Member[], speakers: 
 }
 
 export function insertMention(text: string, query: MentionQuery, nick: string): { readonly text: string; readonly caret: number } {
+  if (query.command) return { text: nick + " ", caret: nick.length + 1 }
   const before = text.slice(0, query.start)
   const after = text.slice(query.end)
   const addressed = `${before}${nick}${query.start === 0 ? ":" : ""}`
@@ -95,7 +101,16 @@ export function mentionPanel(
   self: string,
   loading: boolean,
 ) {
-  if (!query || room.kind === "server") return null
+  if (!query) return null
+  if (query.command) {
+    const { stem, start } = query
+    const options = commandSuggestions(stem, room.kind).map(([nick, activity]) => ({
+      nick, activity, mark: null,
+      highlight: { before: "", text: nick.slice(0, stem.length), after: nick.slice(stem.length) },
+    }))
+    return options.length ? { start, key: stem.toLowerCase(), label: "Commands", options, note: null } : null
+  }
+  if (room.kind === "server") return null
   const people = room.kind === "query" ? [{ nick: room.name }] : members ?? speakers.map((nick) => ({ nick }))
   const { stem, start } = query
   const ranked = rankMentions(stem, people, speakers, self)
@@ -128,6 +143,7 @@ export function steerMention(panel: MentionPanel, active: number, key: string, p
     return { kind: "point", key: panel.key, index: (active + (key === "ArrowDown" ? 1 : count - 1)) % count } as const
   }
   const hit = panel.options[active]
+  if (key === "Enter" && panel.key.startsWith("/") && panel.key === hit?.nick) return null
   if ((key === "Enter" || key === "Tab") && hit) return { kind: "pick", nick: hit.nick } as const
   return null
 }

@@ -488,6 +488,7 @@ type QueryInput =
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
+  | { kind: "recall"; text: string; direction: 1 | -1 }
   | { kind: "mentionStart"; text: string; caret: number }
   | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
@@ -625,6 +626,11 @@ function answer(request: QueryInput) {
     const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
     return message ? draftReply(message) : null
   }
+  if (request.kind === "recall") {
+    const text = composer.recall(room.id, request.text, request.direction)
+    if (text !== null) composer.edited(room.id, true)
+    return text
+  }
   if (request.kind === "composer") {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
@@ -643,7 +649,7 @@ function answer(request: QueryInput) {
   if (request.kind === "reply") return replyTarget(recentSpeakers(timeline), request.current, request.direction)?.id ?? null
   if (request.kind === "complete") {
     const { text, caret } = request
-    const mention = room.kind === "server" ? null : mentionAt(text, caret)
+    const mention = mentionAt(text, caret)
     const next = mention && request.nick
       ? insertMention(text, mention, request.nick)
       : completeNick(text, caret, completionNames(recentSpeakers(timeline), members), request.previous)

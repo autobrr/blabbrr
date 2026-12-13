@@ -4189,6 +4189,35 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| {
         s.chat.active == Some(query) && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
     });
+    click(rt, "composer");
+    rt.key(Key::Text("/qu".into()).into());
+    rt.frame(0.016);
+    let commands = rt
+        .state
+        .suggestions()
+        .unwrap()
+        .options
+        .into_iter()
+        .map(|hit| hit.nick)
+        .collect::<Vec<_>>();
+    assert_eq!(json!(commands), web["conversations"]["commands"]);
+    for key in [Key::Down, Key::Up, Key::Tab] {
+        rt.key(key.into());
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.draft.text, "/query ");
+    rt.key(Key::Text("CopperComet".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| s.draft.text.is_empty() && !s.chat.running);
+    rt.key(Key::Text("unfinished".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "/query CopperComet");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "unfinished");
     click(rt, &format!("room-{room}"));
     wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
     rt.set_viewport((1280., 800.), 1.);
