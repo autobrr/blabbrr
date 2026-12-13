@@ -39,8 +39,11 @@ async function check(name, variant) {
   completed.add(id)
 }
 
-if (process.argv.includes("--webkit-only")) {
+if (process.argv.includes("--macos-gestures")) {
+  await check("panes")
+  await check("viewport")
   await check("viewport", "--webkit")
+  assert.deepEqual(completed, new Set(["panes", "viewport", "viewport --webkit"]))
 } else {
   for (const name of suites) {
     await check(name)

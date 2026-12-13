@@ -89,4 +89,4 @@ parity-macos: web-deps
 	$(MAKE) backend
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 	BLABBRR_DESKTOP_ONLY=1 node native/parity.mjs
-	node native/browser.mjs --webkit-only
+	node native/browser.mjs --macos-gestures
