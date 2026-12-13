@@ -1,0 +1,40 @@
+<svg id="light" xmlns="http://www.w3.org/2000/svg" viewBox="-27 -27 96 96" shape-rendering="crispEdges">
+  <style>
+    #sun { display: none }
+    :root:target {
+      #moon { display: none }
+      #sun { display: inline }
+    }
+  </style>
+  <defs>
+    <radialGradient id="moonlight">
+      <stop stop-color="#ffe2aa" stop-opacity=".36"/>
+      <stop offset=".36" stop-color="#ffbf84" stop-opacity=".28"/>
+      <stop offset=".62" stop-color="#ffaf7c" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#ffb571" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="daylight">
+      <stop stop-color="#fff5a2"/>
+      <stop offset=".4" stop-color="#ffeba4" stop-opacity=".67"/>
+      <stop offset=".62" stop-color="#fff3c0" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#fffade" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#fffde1"/>
+      <stop offset=".6" stop-color="#fff5a5"/>
+      <stop offset="1" stop-color="#ffd056"/>
+    </linearGradient>
+  </defs>
+  <g id="moon">
+    <circle cx="18" cy="24" r="44" fill="url(#moonlight)"/>
+    <path fill="#ffdfae" d="M17 2v1h-1v1h-1v2h-1v2h-1v4h-1v5h1v4h1v2h1v2h1v1h1v1h1v1h1v1h1v1h2v1h2v1h4v1h5v-1h4v-1h2v1h-1v2h-1v1h-1v1h-1v1h-1v1h-2v1h-2v1h-2v1H15v-1h-2v-1h-2v-1H9v-1H8v-1H7v-1H6v-1H5v-2H4v-2H3v-2H2V15h1v-2h1v-2h1V9h1V8h1V7h1V6h1V5h2V4h2V3h2V2z"/>
+    <path fill="#fff7ce" d="M14 4v2h-1v2h-1v4h-1v5h1v4h1v2h1v2h1v1h1v1h1v1h1v1h1v1h1v1h2v1h2v1h4v1h5v-1h3v1h-1v1h-1v1h-1v1h-1v1h-2v1h-2v1H15v-1h-2v-1h-2v-1h-1v-1H9v-1H8v-1H7v-1H6v-1H5v-2H4v-2H3V15h1v-2h1v-2h1V9h1V8h1V7h1V6h2V5h2V4z"/>
+  </g>
+  <g id="sun">
+    <circle cx="21" cy="21" r="48" fill="url(#daylight)"/>
+    <path fill="#fffbe0" d="M20-2h2v5h-2zM20 39h2v5h-2zM-2 20h5v2h-5zM39 20h5v2h-5zM5 5h2v1h1v1h1v2H7V8H6V7H5zM33 7h1V6h1V5h2v2h-1v1h-1v1h-2zM5 35h1v-1h1v-1h2v2H8v1H7v1H5zM33 33h2v1h1v1h1v2h-2v-1h-1v-1h-1z"/>
+    <path fill="#ffae44" d="M16 6h10v1h3v2h2v2h2v2h2v3h1v10h-1v3h-2v2h-2v2h-2v2h-3v1H16v-1h-3v-2h-2v-2H9v-2H7v-3H6V16h1v-3h2v-2h2V9h2V7h3z"/>
+    <path fill="url(#gold)" d="M16 6h10v1h3v2h2v2h2v2h1v3h1v9h-1v3h-2v2h-2v2h-2v1h-3v1h-8v-1h-3v-1h-2v-2h-2v-2H8v-3H7v-9h1v-3h1v-2h2V9h2V7h3z"/>
+    <path fill="#fff" d="M16 6h10v1h-9v1h-3v2h-2v2h-2v2H9v3H8v5H7v-6h1v-3h1v-2h2V9h2V7h3z"/>
+  </g>
+</svg>

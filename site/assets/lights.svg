@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 88" shape-rendering="crispEdges">
+  <defs>
+    <radialGradient id="glow">
+      <stop stop-color="#fff"/>
+      <stop offset=".13" stop-color="#fcddff" stop-opacity=".85"/>
+      <stop offset=".35" stop-color="#d19aff" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#a577fd" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amber">
+      <stop stop-color="#fffeb5"/>
+      <stop offset=".15" stop-color="#ffcb5c"/>
+      <stop offset=".35" stop-color="#ff6539" stop-opacity=".63"/>
+      <stop offset="1" stop-color="#ff4731" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="15" fill="url(#glow)"/>
+  <path fill="#fffdf7" d="M15 10h2v5h5v2h-5v5h-2v-5h-5v-2h5z"/>
+  <circle cx="48" cy="16" r="16" fill="url(#amber)"/>
+  <path fill="#fffdeb" d="M46 14h4v4h-4z"/>
+  <circle cx="80" cy="16" r="15" fill="url(#glow)"/>
+  <path fill="#ffcf96" d="M78 14h4v4h-4z"/>
+  <g fill="#e1d3ff">
+    <circle cx="10" cy="77" r="10" fill="url(#glow)"/>
+    <path fill="#fff" d="M8 76h6v-2h5v2h-4v2H8z"/>
+    <path d="M19 74v-2h5v2zM24 72v-2h4v2zM28 70v-2h5v2z"/>
+    <path opacity=".65" d="M33 68v-2h4v2zM37 66v-2h4v2zM41 64v-2h5v2zM46 62v-2h4v2z"/>
+    <path opacity=".36" d="M50 60v-2h4v2zM54 58v-2h4v2zM58 56v-2h4v2zM62 54v-2h4v2z"/>
+    <path opacity=".15" d="M66 52v-2h4v2zM70 50v-2h5v2zM75 48v-2h4v2zM79 46v-2h4v2zM83 44v-2h5v2zM88 42v-2h4v2z"/>
+  </g>
+</svg>

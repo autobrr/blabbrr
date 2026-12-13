@@ -1,3 +1,8 @@
+const root = document.documentElement
+const toggle = document.querySelector(".theme-toggle")
+const darkMode = matchMedia("(prefers-color-scheme: dark)")
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce), (-webkit-transform-3d: 0)")
+const darkThemeColor = document.querySelector('meta[name="theme-color"][media]')
 const gallery = document.querySelector("#screenshots")
 const screens = gallery.querySelector(".screens")
 const desktop = screens.querySelector(".desktop")
@@ -7,12 +12,91 @@ const viewer = document.querySelector("dialog")
 const [previous, next, closeViewer] = viewer.querySelectorAll("button")
 let current = scenes[0]
 let enlarged = desktop
+let theme = root.dataset.theme || systemTheme()
+let transition
+
+function systemTheme() {
+  return darkMode.matches ? "dark" : "light"
+}
+
+function showTheme() {
+  root.dataset.theme = theme
+  darkThemeColor.media = theme === "dark" ? "all" : "not all"
+  const action = theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+  toggle.setAttribute("aria-label", action)
+  toggle.title = action
+  setScreenshotTheme(theme)
+  for (const scene of scenes) scene.href = screenshot(scene, desktop)
+  updateGallery()
+}
+
+function saveTheme() {
+  try {
+    if (theme === systemTheme()) localStorage.removeItem("blabbrr.site.theme")
+    else localStorage.setItem("blabbrr.site.theme", theme)
+  } catch {}
+}
+
+showTheme()
+darkMode.addEventListener("change", () => {
+  theme = systemTheme()
+  transition?.skipTransition()
+  showTheme()
+  saveTheme()
+})
+toggle.disabled = false
+toggle.addEventListener("click", () => {
+  theme = theme === "dark" ? "light" : "dark"
+  saveTheme()
+  if (!document.startViewTransition || reducedMotion.matches || transition) {
+    transition?.skipTransition()
+    showTheme()
+    return
+  }
+  const { x, y, width, height } = toggle.getBoundingClientRect()
+  root.style.setProperty("--origin", `${x + width / 2}px ${y + height / 2}px`)
+  transition = document.startViewTransition(showTheme)
+  transition.ready.catch(() => {})
+  transition.finished.then(() => { transition = undefined })
+})
+
+const sky = document.querySelector(".sky")
+let inView = false
+let rest
+
+function moveSky() {
+  clearTimeout(rest)
+  const active = inView && !document.hidden && !viewer.open && !reducedMotion.matches
+  sky.classList.toggle("moving", active)
+  if (!active) return
+  rest = setTimeout(() => {
+    sky.classList.remove("moving")
+    document.addEventListener("pointermove", moveSky, { once: true })
+  }, 20000)
+}
+
+new IntersectionObserver(([entry]) => {
+  inView = entry.isIntersecting
+  moveSky()
+}).observe(sky)
+document.addEventListener("visibilitychange", moveSky)
+document.addEventListener("pointerdown", moveSky)
+document.addEventListener("keydown", moveSky)
+reducedMotion.addEventListener("change", moveSky)
+
+function screenshot(scene, preview, mode = theme) {
+  const device = preview === phone ? "-phone" : ""
+  const variant = mode === "light" ? "-light" : ""
+  return `screenshots/showcase/${scene.dataset.scene}${device}${variant}.png`
+}
 
 function plainClick(event) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
 
-function updateViewer() {
+function updateGallery() {
+  desktop.href = current.href
+  phone.href = screenshot(current, phone)
   if (!viewer.open) return
   const image = viewer.querySelector("img")
   image.src = enlarged.href
@@ -21,16 +105,17 @@ function updateViewer() {
 }
 
 function selectScene(scene) {
+  if (current === scene) return
   current.removeAttribute("aria-current")
   current = scene
   current.setAttribute("aria-current", "true")
   for (const preview of [desktop, phone]) {
     const image = preview.querySelector("img")
-    preview.href = preview === phone ? scene.dataset.phone : scene.href
-    image.src = preview.href
+    preview.querySelector("source").srcset = screenshot(scene, preview, "light")
+    image.src = screenshot(scene, preview, "dark")
     image.alt = scene.dataset.alt + (preview === phone ? " on iPhone" : " on desktop")
   }
-  updateViewer()
+  updateGallery()
 }
 
 for (const scene of scenes) {
@@ -51,7 +136,8 @@ for (const preview of [desktop, phone]) {
     event.preventDefault()
     enlarged = preview
     viewer.showModal()
-    updateViewer()
+    moveSky()
+    updateGallery()
   })
 }
 
@@ -62,6 +148,7 @@ function step(direction) {
 previous.addEventListener("click", () => step(-1))
 next.addEventListener("click", () => step(1))
 closeViewer.addEventListener("click", () => viewer.close())
+viewer.addEventListener("close", moveSky)
 viewer.addEventListener("click", (event) => {
   if (event.target === viewer) viewer.close()
 })

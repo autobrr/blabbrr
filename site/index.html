@@ -3,7 +3,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#090a20">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#090a20" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#75bafa">
     <title>blabbrr — Self-hosted IRC for any network</title>
     <meta name="description" content="A self-hosted client for any IRC network. Stay connected, search your history, and pick up where you left off on any device.">
     <link rel="canonical" href="https://blabbrr.app/">
@@ -52,6 +54,12 @@
       }
     </script>
     <link rel="icon" href="assets/blabbrr.svg" type="image/svg+xml">
+    <script>
+      try {
+        const theme = localStorage.getItem("blabbrr.site.theme")
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme
+      } catch {}
+    </script>
     <link rel="stylesheet" href="site.css">
     <script src="site.js" defer></script>
   </head>
@@ -64,8 +72,11 @@
       <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
     </svg>
 
-    <div class="landscape" aria-hidden="true">
-      <i></i><i></i><i></i><i></i><i></i>
+    <div class="sky" aria-hidden="true">
+      <div class="stars"><i></i><i></i><i></i><i></i></div>
+      <div class="meteors"><i></i><i></i></div>
+      <div class="fireflies"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <i class="beacon"></i>
     </div>
 
     <header>
@@ -76,6 +87,7 @@
         <a href="#install">Install</a>
         <a href="#clients">Apps</a>
       </nav>
+      <button class="theme-toggle" type="button" aria-label="Switch color scheme" disabled></button>
     </header>
 
     <main>
@@ -95,39 +107,78 @@
       <section id="screenshots" aria-label="App screenshots">
         <div class="screens" aria-live="polite">
           <a class="preview desktop" href="screenshots/showcase/chat.png">
-            <img src="screenshots/showcase/chat.png" width="1920" height="1113" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on desktop">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/chat-light.png">
+              <img src="screenshots/showcase/chat.png" width="1920" height="1113" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on desktop">
+            </picture>
           </a>
           <a class="preview phone" href="screenshots/showcase/chat-phone.png">
-            <img src="screenshots/showcase/chat-phone.png" width="1206" height="2622" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on iPhone">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/chat-phone-light.png">
+              <img src="screenshots/showcase/chat-phone.png" width="1206" height="2622" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on iPhone">
+            </picture>
           </a>
         </div>
 
         <nav class="scenes" aria-label="Choose a screenshot">
-          <a href="screenshots/showcase/chat.png" data-phone="screenshots/showcase/chat-phone.png" aria-current="true"
+          <a href="screenshots/showcase/chat.png" data-scene="chat" aria-current="true"
              data-alt="The #lounge conversation about hardlinks and movie night">
-            <img src="screenshots/showcase/chat.png" loading="lazy" alt="">Chat
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/chat-light.png">
+              <img src="screenshots/showcase/chat.png" loading="lazy" alt="">
+            </picture>
+            Chat
           </a>
-          <a href="screenshots/showcase/search.png" data-phone="screenshots/showcase/search-phone.png"
+          <a href="screenshots/showcase/search.png" data-scene="search"
              data-alt="Search results for messages from sunfern in #lounge">
-            <img src="screenshots/showcase/search.png" loading="lazy" alt="">Search
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/search-thumb-light.png">
+              <img src="screenshots/showcase/search-thumb.png" loading="lazy" alt="">
+            </picture>
+            Search
           </a>
-          <a href="screenshots/showcase/jump.png" data-phone="screenshots/showcase/jump-phone.png"
+          <a href="screenshots/showcase/jump.png" data-scene="jump"
              data-alt="Quick switcher with unread conversations, channels and commands">
-            <img src="screenshots/showcase/jump.png" loading="lazy" alt="">Jump to
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/jump-thumb-light.png">
+              <img src="screenshots/showcase/jump-thumb.png" loading="lazy" alt="">
+            </picture>
+            Jump to
           </a>
-          <a href="screenshots/showcase/themes.png" data-phone="screenshots/showcase/themes-phone.png"
+          <a href="screenshots/showcase/themes.png" data-scene="themes"
              data-alt="Appearance options with the Catppuccin theme selected">
-            <img src="screenshots/showcase/themes.png" loading="lazy" alt="">Themes
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/themes-thumb-light.png">
+              <img src="screenshots/showcase/themes-thumb.png" loading="lazy" alt="">
+            </picture>
+            Themes
           </a>
-          <a href="screenshots/showcase/notifications.png" data-phone="screenshots/showcase/notifications-phone.png"
+          <a href="screenshots/showcase/notifications.png" data-scene="notifications"
              data-alt="Notification settings with a preview of messages matching hardlinks">
-            <img src="screenshots/showcase/notifications.png" loading="lazy" alt="">Notifications
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/notifications-thumb-light.png">
+              <img src="screenshots/showcase/notifications-thumb.png" loading="lazy" alt="">
+            </picture>
+            Notifications
           </a>
-          <a href="screenshots/showcase/networks.png" data-phone="screenshots/showcase/networks-phone.png"
+          <a href="screenshots/showcase/networks.png" data-scene="networks"
              data-alt="Tracker suggestions for retro in Add a network">
-            <img src="screenshots/showcase/networks.png" loading="lazy" alt="">Networks
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/networks-thumb-light.png">
+              <img src="screenshots/showcase/networks-thumb.png" loading="lazy" alt="">
+            </picture>
+            Networks
           </a>
         </nav>
+        <script>
+          function setScreenshotTheme(theme) {
+            for (const source of document.querySelectorAll("#screenshots source")) {
+              source.media = theme === "light" ? "all" : "not all"
+            }
+          }
+          const savedTheme = document.documentElement.dataset.theme
+          if (savedTheme) setScreenshotTheme(savedTheme)
+        </script>
       </section>
 
       <section id="features" aria-label="Features">
