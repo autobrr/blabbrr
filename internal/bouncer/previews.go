@@ -39,7 +39,7 @@ func (b *Bouncer) LinkPreview(ctx context.Context, buffer domain.BufferID, link 
 	if err := b.settled(ctx); err != nil {
 		return previews.Preview{}, err
 	}
-	chat, err := b.reader.Buffer(ctx, buffer)
+	chat, err := b.reader.BufferMeta(ctx, buffer)
 	if err != nil {
 		return previews.Preview{}, err
 	}

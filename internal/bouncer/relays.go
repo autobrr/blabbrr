@@ -38,14 +38,14 @@ func (b *Bouncer) loadRelays(ctx context.Context) error {
 	return nil
 }
 
-func (b *Bouncer) relayed(ctx context.Context, buffer domain.BufferID, name string, line ircconn.Line) relays.Line {
+func (b *Bouncer) relayed(ctx context.Context, buffer domain.BufferID, name string, line ircconn.Line, flush func()) relays.Line {
 	if line.Self || line.Kind != domain.KindMessage || !domain.IsChannelName(name) {
 		return relays.Line{}
 	}
 	key := relayKey{buffer: buffer, nick: domain.Fold(line.Nick)}
 	verdict, judged := b.relays[key]
 	if !judged {
-		verdict = b.judge(ctx, key, name, line)
+		verdict = b.judge(ctx, key, name, line, flush)
 	}
 	read, ok := verdict.shape.Read(line.Text)
 	if !ok {
@@ -54,12 +54,15 @@ func (b *Bouncer) relayed(ctx context.Context, buffer domain.BufferID, name stri
 	return read
 }
 
-func (b *Bouncer) judge(ctx context.Context, key relayKey, name string, line ircconn.Line) relayVerdict {
+func (b *Bouncer) judge(ctx context.Context, key relayKey, name string, line ircconn.Line, flush func()) relayVerdict {
 	if strings.Contains(domain.Fold(name), "announce") {
 		return relayVerdict{}
 	}
 	if _, plausible := relays.Likeliest([]string{line.Text}); !plausible {
 		return relayVerdict{}
+	}
+	if flush != nil {
+		flush()
 	}
 	recent, err := b.store.Recent(ctx, key.buffer, line.Nick, judgedLines-1)
 	if err != nil {
@@ -104,7 +107,7 @@ func (b *Bouncer) SetRelay(ctx context.Context, buffer domain.BufferID, nick str
 		return fmt.Errorf("%w: name the nick that relays", ErrInvalid)
 	}
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-		loaded, err := b.reader.Buffer(ctx, buffer)
+		loaded, err := b.reader.BufferMeta(ctx, buffer)
 		if err != nil {
 			return struct{}{}, err
 		}

@@ -1,9 +1,12 @@
-import { mentionCount, networkLocation, placeName, sidebarFor, type NetworkSection } from "@/core/presentation"
+import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomBadge, sidebarFor, waiting, type NetworkSection } from "@/core/presentation"
+import type { Buffer, NetworkId } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
 import { topicFor } from "./topic"
 
-export function sidebar({ active, networks, buffers, preferences }: SessionState) {
+type State = Pick<SessionState, "active" | "networks" | "buffers" | "preferences" | "savedPreferences" | "pendingPreviews">
+
+function sidebar({ active, networks, buffers, preferences }: State) {
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
   const indexOf = ({ buffer }: NetworkSection["rooms"][number]) => indices.get(buffer.id)
@@ -20,5 +23,58 @@ export function sidebar({ active, networks, buffers, preferences }: SessionState
     following: groups.following.map(section), quiet: groups.quiet.map(section), mentions: mentionCount(buffers),
     place, topic: room && network ? topicFor(room, place) : null,
     caption: location ? location.where + (location.note ? " is " + location.note : "") : "",
+  }
+}
+
+function channel(state: State, room: Buffer) {
+  const { id, network, name, kind, newest, readUpTo, unread, mentions, pinned, muted, closed, previews } = room
+  return {
+    id, network, name, kind, newest, readUpTo, unread, mentions, pinned, muted, closed, previews,
+    badge: roomBadge(room), behind: behind(room), waiting: waiting(room), previewsShown: canLoadPreviews(state, room),
+  }
+}
+
+function badges({ active, networks, buffers, preferences }: State, changed: Set<NetworkId>) {
+  const { pinnedBadge, directBadge, networksBadge, following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
+  const sections = [...following, ...quiet].filter(({ network }) => changed.has(network.id))
+  return {
+    pinnedBadge, directBadge, networksBadge, mentions: mentionCount(buffers),
+    sections: Object.fromEntries(sections.map(({ network, foldedBadge, serverBadge }) => [network.id, { foldedBadge, serverBadge }])),
+  }
+}
+
+export function roomChanges(state: State, previous?: State, newDay = false) {
+  const { buffers, networks, active, preferences } = state
+  const full = () => ({ channels: buffers.map((room) => channel(state, room)), sidebar: sidebar(state) })
+  if (!previous || buffers.length !== previous.buffers.length ||
+      preferences.linkPreviews !== previous.preferences.linkPreviews ||
+      state.savedPreferences.linkPreviews !== previous.savedPreferences.linkPreviews ||
+      state.pendingPreviews !== previous.pendingPreviews) return full()
+
+  let regroup = newDay || networks !== previous.networks || active !== previous.active ||
+    preferences.gatherMuted !== previous.preferences.gatherMuted
+  const changed = new Set<NetworkId>()
+  const edits = []
+  if (buffers !== previous.buffers) {
+    for (let index = 0; index < buffers.length; index++) {
+      const before = previous.buffers[index]
+      const room = buffers[index]
+      if (before === room) continue
+      if (!room || !before || before.id !== room.id) return full()
+      edits.push({ index, channel: channel(state, room) })
+      regroup ||= before.kind !== room.kind || before.network !== room.network ||
+        before.closed !== room.closed || before.pinned !== room.pinned ||
+        behind(before) !== behind(room) ||
+        (room.id === active && (before.name !== room.name || before.topic !== room.topic))
+      if ((waiting(before) || waiting(room)) &&
+          (before.unread !== room.unread || before.mentions !== room.mentions || before.muted !== room.muted)) {
+        changed.add(room.network)
+      }
+    }
+  }
+  return {
+    edits: edits.length ? edits : undefined,
+    sidebar: regroup ? sidebar(state) : undefined,
+    badges: !regroup && changed.size ? badges(state, changed) : undefined,
   }
 }

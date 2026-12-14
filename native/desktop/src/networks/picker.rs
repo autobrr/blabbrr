@@ -5,6 +5,7 @@ use settings::{feedback, settings_button};
 
 impl Window {
     pub fn load_trackers(&mut self, data: Value, tx: &mut Tx) {
+        self.form.trackers = blabbrr_core::Trackers::new(items(&data["presets"]));
         self.form.data = data;
         self.form.set("filter", "");
         tx.focus("filter", false);
@@ -12,11 +13,8 @@ impl Window {
 
     pub(crate) fn tracker_picker(&self) -> TrackerPicker {
         let f = &self.form;
-        self.chat.tracker_picker(
-            items(&f.data["presets"]),
-            f.tracker.is_some(),
-            f.get("filter"),
-        )
+        f.trackers
+            .picker(&self.chat, f.tracker.is_some(), f.get("filter"))
     }
 
     fn select_tracker(&mut self, index: usize, tx: &mut Tx) {
@@ -250,7 +248,13 @@ impl Window {
                         .truncate(),
                     )
                     .child(label(string(&preset["network"]), 0.75 * rem, 400., dim()))
-                    .on_pointer_move(move |s: &mut Window, _| s.form.tracker = Some(i))
+                    .on_pointer_move_local(move |s: &mut Window, _, tx| {
+                        if s.form.tracker == Some(i) {
+                            tx.live_only();
+                        } else {
+                            s.form.tracker = Some(i);
+                        }
+                    })
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.select_tracker(index, tx))
                     .tab_index(-1),
             );

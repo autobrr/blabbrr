@@ -121,6 +121,7 @@ pub struct Form {
     pub data: Value,
     pub selected: usize,
     pub tracker: Option<usize>,
+    pub trackers: blabbrr_core::Trackers,
     pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
     pub picker: appearance::Picker,

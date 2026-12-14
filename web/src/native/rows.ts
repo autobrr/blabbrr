@@ -19,16 +19,17 @@ type Segment =
   | { keep: { start: number; count: number } }
   | { insert: { lines: readonly Message[]; rows: NativeRow[] } }
 
-type CachedMessage = {
-  layout: MessageLayout
+type CachedRow = {
   day: string | undefined
   unread: string | undefined
-  unchanged: ReturnType<typeof trackNicks>["unchanged"]
-}
+} & (
+  | { layout: MessageLayout; unchanged: ReturnType<typeof trackNicks>["unchanged"] }
+  | { activity: number }
+)
 
 type Block = RowBlock & { start: number }
 
-type Retained = Block & { rows: Map<number, CachedMessage> }
+type Retained = Block & { rows: Map<number, CachedRow> }
 
 type Room = Pick<Buffer, "kind" | "name">
 
@@ -41,6 +42,12 @@ type Snapshot = {
   members: readonly Member[] | undefined
   self: string
   day: number
+}
+
+function keep(segments: Segment[], start: number, count: number) {
+  const last = segments.at(-1)
+  if (last && "keep" in last && last.keep.start + last.keep.count === start) last.keep.count += count
+  else segments.push({ keep: { start, count } })
 }
 
 export function createTranscript() {
@@ -69,8 +76,9 @@ export function createTranscript() {
       const old = prior?.blocks.get(chunk.key)
       const cached = old && old.start >= consumed ? old : undefined
       if (cached) consumed = cached.start + cached.chunk.messages.length
-      if (cached?.chunk === chunk && cached.before === before && cached.divider === divider && sameNames) {
-        segments.push({ keep: { start: cached.start, count: messages.length } })
+      if (cached?.chunk === chunk && cached.before === before && cached.divider === divider &&
+        (sameNames || matchesNames(cached, context))) {
+        keep(segments, cached.start, messages.length)
         blocks.set(chunk.key, { ...cached, start })
       } else {
         const block = { chunk, start, before, divider }
@@ -86,10 +94,17 @@ export function createTranscript() {
 
 type Context = Pick<Snapshot, "index" | "self" | "mode"> & { now: number; sameNames: boolean }
 
+function matchesNames(block: Retained, { index, self }: Context) {
+  for (const row of block.rows.values()) {
+    if ("layout" in row && !row.unchanged(index, self)) return false
+  }
+  return true
+}
+
 function projectBlock(segments: Segment[], block: Block, context: Context, cached?: Retained) {
   const { messages } = block.chunk
   const { index, self, sameNames, now, mode } = context
-  const next = new Map<number, CachedMessage>()
+  const next = new Map<number, CachedRow>()
   const indices = new Map(messages.map((message, i) => [message.id, i]))
   let day: string | undefined
   let unread: string | undefined
@@ -107,35 +122,41 @@ function projectBlock(segments: Segment[], block: Block, context: Context, cache
     const offset = indices.get(m.id)
     if (offset === undefined) throw new Error("Row outside its chunk")
     const item: NativeRow = { first: offset - start, dayLabel: day, unread }
-    if (row.kind === "activity") {
+    const old = cached?.rows.get(offset)
+    const count = row.kind === "activity" && row.activity.kind === "group" ? row.activity.lines.length : 1
+    if (cached && old && old.day === day && old.unread === unread &&
+      (row.kind === "activity"
+        ? "activity" in old && old.activity === count && sameActivity(messages, cached.chunk.messages, offset, count)
+        : "layout" in old && sameMessageLayout(old.layout, row) && (sameNames || old.unchanged(index, self)))) {
+      insertUntil(offset)
+      keep(segments, cached.start + offset, count)
+      start = offset + count
+      next.set(offset, old)
+    } else if (row.kind === "activity") {
+      next.set(offset, { day, unread, activity: count })
       rows.push({ ...item, activity: row.activity })
     } else {
-      const old = cached?.rows.get(offset)
-      if (cached && old && sameMessageLayout(old.layout, row) && old.day === day && old.unread === unread &&
-        (sameNames || old.unchanged(index, self))) {
-        insertUntil(offset)
-        const last = segments.at(-1)
-        const source = cached.start + offset
-        if (last && "keep" in last && last.keep.start + last.keep.count === source) last.keep.count++
-        else segments.push({ keep: { start: source, count: 1 } })
-        start = offset + 1
-        next.set(offset, old)
-      } else {
-        const { find, unchanged } = trackNicks(index, self)
-        next.set(offset, { layout: row, day, unread, unchanged })
-        rows.push({
-          ...item,
-          lead: row.lead,
-          mark: row.lead ? roleMark(m.role) : null,
-          actions: messageActions(m, row.showReply),
-          relay: relayAction(m),
-          ...messageBody(m, row.showReply, find),
-        })
-      }
+      const { find, unchanged } = trackNicks(index, self)
+      next.set(offset, { layout: row, day, unread, unchanged })
+      rows.push({
+        ...item,
+        lead: row.lead,
+        mark: row.lead ? roleMark(m.role) : null,
+        actions: messageActions(m, row.showReply),
+        relay: relayAction(m),
+        ...messageBody(m, row.showReply, find),
+      })
     }
     day = undefined
     unread = undefined
   }
   insertUntil(messages.length)
   return next
+}
+
+function sameActivity(messages: readonly Message[], previous: readonly Message[], offset: number, count: number) {
+  for (let i = offset; i < offset + count; i++) {
+    if (messages[i] !== previous[i]) return false
+  }
+  return true
 }

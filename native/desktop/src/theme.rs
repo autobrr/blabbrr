@@ -4,6 +4,8 @@ use std::{cell::Cell, sync::OnceLock};
 
 #[derive(Clone, Copy, Default)]
 struct Palette {
+    id: &'static str,
+    accent_id: &'static str,
     light: bool,
     bg: Color,
     fg: Color,
@@ -159,6 +161,41 @@ pub fn edge() -> Color {
 pub fn muted() -> Color {
     THEME.get().muted
 }
+pub(super) fn style_key(rem: f32) -> impl std::hash::Hash + Copy {
+    let theme = THEME.get();
+    (
+        theme.id,
+        theme.accent_id,
+        theme.light,
+        rem.to_bits(),
+        rune::text::font_epoch(),
+    )
+}
+
+#[derive(Default)]
+struct Ascents {
+    epoch: u64,
+    values: HashMap<(rune::Family, u32, bool), Option<f32>>,
+}
+
+fn ascent(style: TextStyle) -> Option<f32> {
+    thread_local! {
+        static ASCENTS: std::cell::RefCell<Ascents> = std::cell::RefCell::default();
+    }
+    ASCENTS.with_borrow_mut(|cache| {
+        let epoch = rune::text::font_epoch();
+        if cache.epoch != epoch {
+            cache.epoch = epoch;
+            cache.values.clear();
+        }
+        let key = (style.family, style.weight.to_bits(), style.italic);
+        *cache
+            .values
+            .entry(key)
+            .or_insert_with(|| rune::text::primary_extents(style).map(|(up, _)| up))
+    })
+}
+
 pub fn underline(
     bytes: std::ops::Range<usize>,
     style: TextStyle,
@@ -166,8 +203,8 @@ pub fn underline(
     thickness: f32,
     ink: Color,
 ) -> rune::TextDecoration {
-    let line = match rune::text::primary_extents(style) {
-        Some((ascent, _)) => {
+    let line = match ascent(style) {
+        Some(ascent) => {
             rune::TextDecoration::overline(bytes).offset((ascent + offset) * style.size)
         }
         None => rune::TextDecoration::underline(bytes),
@@ -364,6 +401,8 @@ pub fn use_theme(
     let ink = color("sidebar-foreground");
     let [shadow_md, shadow_lg] = shadows(id, mode);
     THEME.set(Palette {
+        id,
+        accent_id: choice.map_or("", |v| string(&v["id"])),
         shadow_md,
         shadow_lg,
         light: mode == "light",

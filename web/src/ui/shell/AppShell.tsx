@@ -248,9 +248,14 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }))]
   }, [bufferId, mention, openSearch, session, showChat])
 
-  const leave = (room: Buffer, command: "/part" | "/close") => {
+  const leave = useCallback((room: Buffer, command: "/part" | "/close") => {
     session.command(room.id, command).catch((error: unknown) => showFailure(error, `Could not close ${room.name}.`))
-  }
+  }, [session])
+  const quietRoom = useCallback((room: BufferId | null) => {
+    showPane.current?.("chat")
+    setPanel({ kind: "quiet", room })
+  }, [])
+  const roomSettings = useCallback((id: BufferId) => setPanel({ kind: "channel", buffer: id }), [])
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
   const sidebar = (
     <Sidebar
@@ -259,10 +264,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       onJump={() => setPanel({ kind: "palette" })}
       onSearch={() => openSearch({ text: "" })}
       onMentions={showMentions}
-      onQuiet={(room) => {
-        showPane.current?.("chat")
-        setPanel({ kind: "quiet", room })
-      }}
+      onQuiet={quietRoom}
       onConversation={(id, privateChat) => {
         setSubject(id)
         showPane.current?.("chat")
@@ -277,7 +279,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         setSubject(id)
         setPanel({ kind: "remove" })
       }}
-      onChannelSettings={(id) => setPanel({ kind: "channel", buffer: id })}
+      onChannelSettings={roomSettings}
       onAppearance={() => setPanel({ kind: "appearance" })}
       onSettings={() => openSettings(null)}
     />
@@ -395,7 +397,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {banner !== null && <p className="banner" role="status">{banner}</p>}
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
-          <TimelineView noHover={noHover} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
+          <TimelineView noHover={noHover} hasBanner={banner !== null} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
           <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} uploads={uploads} />
         </>
       ) : content.kind === "welcome" ? (

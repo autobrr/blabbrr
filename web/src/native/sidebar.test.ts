@@ -1,0 +1,76 @@
+import { expect, it } from "vitest"
+
+import { defaultPreferences, type Buffer } from "@/protocol"
+
+import { roomChanges } from "./sidebar"
+
+type State = Parameters<typeof roomChanges>[0]
+
+function initial(): State {
+  return {
+    networks: [{ id: 1, name: "Simnet", nick: "fox", muted: false, revision: 1, phase: "ready" }],
+    buffers: Array.from({ length: 100 }, (_, i): Buffer => ({
+      id: i + 1, network: 1, name: `#room${i}`, kind: "channel", muted: false, closed: false,
+      readUpTo: 0, newest: 1, unread: 1, mentions: 0, topic: { text: `News for room ${i}` },
+    })),
+    active: 1, preferences: defaultPreferences, savedPreferences: defaultPreferences, pendingPreviews: new Map(),
+  }
+}
+
+function edit(state: State, id: number, change: Partial<Buffer>) {
+  return { ...state, buffers: state.buffers.map((room) => room.id === id ? { ...room, ...change } : room) }
+}
+
+it("sends one changed channel without repeating the room list or topic", () => {
+  const state = initial()
+  const next = edit(state, 51, { newest: 2, unread: 2, mentions: 1 })
+  const patch = roomChanges(next, state)
+  expect(patch.sidebar).toBeUndefined()
+  expect(patch).toMatchObject({
+    edits: [{ index: 50, channel: { newest: 2, badge: { label: "1" } } }],
+    badges: { mentions: 1, networksBadge: { label: "101" }, sections: { 1: { foldedBadge: { label: "101" } } } },
+  })
+  expect(JSON.stringify(patch)).not.toContain("News for room")
+  expect(JSON.stringify(roomChanges(next, next))).toBe("{}")
+})
+
+it("keeps room details, grouping, counts and preview permissions equal to a fresh sidebar", () => {
+  let state = initial()
+  let projection = roomChanges(state)
+  if (!("channels" in projection)) throw new Error("Missing initial channels")
+  for (const update of [
+    (s: State) => edit(s, 22, { mentions: 5, unread: 13 }),
+    (s: State) => edit(s, 22, { muted: true }),
+    (s: State) => edit(s, 23, { pinned: true }),
+    (s: State) => edit(s, 23, { unread: 8, mentions: 2 }),
+    (s: State) => edit(s, 24, { closed: true }),
+    (s: State) => edit(s, 25, { kind: "query", name: "fox" }),
+    (s: State) => edit(s, 25, { unread: 12, mentions: 7 }),
+    (s: State) => edit(s, 1, { name: "#active", topic: { text: "More news" } }),
+    (s: State) => ({ ...s, active: 2 }),
+    (s: State) => edit(s, 2, { unread: 0, readUpTo: 1 }),
+    (s: State) => ({ ...s, pendingPreviews: new Map([[3, "off" as const]]) }),
+    (s: State) => ({ ...s, savedPreferences: { ...s.savedPreferences, linkPreviews: !s.savedPreferences.linkPreviews } }),
+    (s: State) => ({ ...s, networks: s.networks.map((network) => ({ ...network, muted: true })) }),
+    (s: State) => ({ ...s, buffers: s.buffers.toReversed() }),
+    (s: State) => ({ ...s, buffers: s.buffers.slice(1) }),
+  ]) {
+    const next = update(state)
+    const patch = roomChanges(next, state)
+    if ("channels" in patch) {
+      projection = patch
+    } else {
+      for (const { index, channel } of patch.edits ?? []) projection.channels[index] = channel
+      if (patch.sidebar) projection.sidebar = patch.sidebar
+      if (patch.badges) {
+        const { sections, ...counts } = patch.badges
+        Object.assign(projection.sidebar, counts)
+        for (const section of [...projection.sidebar.following, ...projection.sidebar.quiet]) {
+          Object.assign(section, sections[section.id])
+        }
+      }
+    }
+    expect(projection).toEqual(roomChanges(next))
+    state = next
+  }
+})

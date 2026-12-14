@@ -27,7 +27,7 @@ func (b *Bouncer) setTopic(ctx context.Context, id domain.NetworkID, target stri
 	if !known {
 		return nil
 	}
-	buffer, _, _, err := b.bufferFor(ctx, running, target)
+	buffer, _, _, err := b.bufferFor(ctx, running, target, nil)
 	if err != nil {
 		return err
 	}

@@ -1,35 +1,19 @@
 import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 
-import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
 
 import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, RoleSymbol, useSession } from "../kit"
 import { LinkPreview } from "../previews"
-import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
+import { createCopyFeedback, layout, messageActions, type messageBody, messageLabels, sameMessageLayout, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
 type Props = MessageLayout & {
   readonly flash: boolean
   readonly noHover: boolean
-  readonly nicks: NickFinder
+  readonly body: ReturnType<typeof messageBody>
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
-}
-
-function sameNames(before: Props, after: Props): boolean {
-  if (before.nicks === after.nicks) {
-    return true
-  }
-  const was = before.nicks(shownOf(before.message, before.showReply))
-  const now = after.nicks(shownOf(after.message, after.showReply))
-  return (
-    was.length === now.length &&
-    was.every((hit, index) => {
-      const other = now[index]
-      return other !== undefined && other.from === hit.from && other.to === hit.to && other.nick === hit.nick && other.self === hit.self
-    })
-  )
 }
 
 function sameRow(before: Props, after: Props): boolean {
@@ -39,16 +23,15 @@ function sameRow(before: Props, after: Props): boolean {
     before.flash === after.flash &&
     before.onReply === after.onReply &&
     before.onJump === after.onJump &&
-    sameNames(before, after)
+    before.body === after.body
   )
 }
 
-export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, noHover, nicks, onReply, onJump }: Props) {
+export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, noHover, body, onReply, onJump }: Props) {
   const [visited, setVisited] = useState<"row" | "menu" | null>(null)
   const controls = noHover || visited !== null
   const visit = visited ? undefined : () => setVisited("row")
   const { context: reply, replyLabel } = messageActions(message, showReply)
-  const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
   const actions = controls && (
     <div className="row-actions">

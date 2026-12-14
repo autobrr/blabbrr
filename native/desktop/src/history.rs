@@ -148,7 +148,7 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
                 Item::Pending(p) => pending::view(s, p, compact),
             },
         )
-        .virtual_rows_version((s.version + s.chat.row_version()) * 2 + u64::from(compact))
+        .virtual_rows_version((s.session, s.chat.active, s.chat.row_version()))
         .virtual_rows_append_only()
         .on_visible_rows(|s: &mut Window, range| {
             let offset = usize::from(s.chat.history.before.is_some());

@@ -139,7 +139,7 @@ impl Window {
                 let mut entry = row().w_full().hover_group().pr(gutter + gap);
                 if !compact && matches!(activity, Activity::Event { .. }) {
                     entry = entry.child(
-                        timestamp(message.ts, rem)
+                        timestamp(message.ts, rem, false)
                             .key(format!("activity-time-{id}"))
                             .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
                             .group_opacity(0., 1.)

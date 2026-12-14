@@ -81,6 +81,7 @@ impl Chat {
         self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
     }
     pub fn recall(&self, text: &str, previous: bool) -> Option<String> {
+        self.composer_cache.take();
         self.query(json!({"kind":"recall","text":text,"direction":if previous { -1 } else { 1 }}))
     }
     pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
@@ -178,7 +179,7 @@ pub struct MentionHighlight {
     pub text: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct ComposerPanel {
     pub note: Option<String>,
     pub error: Option<String>,
@@ -188,7 +189,7 @@ pub struct ComposerPanel {
     pub body: ComposerBody,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ComposerBody {
     Connect,
@@ -202,7 +203,7 @@ pub enum ComposerBody {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct AttachControl {
     pub label: String,
     pub hint: String,
@@ -214,7 +215,7 @@ pub struct Placed {
     pub before: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplyExplanation {
     pub before: String,
@@ -222,7 +223,7 @@ pub struct ReplyExplanation {
     pub after: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplyBar {
     pub target: String,
@@ -233,16 +234,37 @@ pub struct ReplyBar {
     pub choices: Vec<QuoteChoice>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct QuoteChoice {
     pub mode: QuoteMode,
     pub label: String,
     pub hint: String,
 }
 
+pub(super) struct CachedComposer {
+    text: String,
+    prefix: Option<String>,
+    panel: ComposerPanel,
+}
+
 impl Chat {
     pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
-        self.query(json!({"kind":"composer","text":text,"prefix":prefix}))
+        let mut cache = self.composer_cache.borrow_mut();
+        if let Some(prior) = cache.as_ref()
+            && prior.text == text
+            && prior.prefix.as_deref() == prefix
+        {
+            return Some(prior.panel.clone());
+        }
+        let panel = self.query::<Option<ComposerPanel>>(
+            json!({"kind":"composer","text":text,"prefix":prefix}),
+        )?;
+        *cache = Some(CachedComposer {
+            text: text.into(),
+            prefix: prefix.map(String::from),
+            panel: panel.clone(),
+        });
+        Some(panel)
     }
     pub fn attach_link(&self, text: &str, pos: Option<usize>, link: &str) -> Option<Placed> {
         let caret = pos.map(|pos| text[..pos].encode_utf16().count());
@@ -413,7 +435,7 @@ pub struct SojuRow {
     pub detail: String,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Clone)]
 pub struct TrackerPicker {
     pub title: String,
     pub loading: String,
@@ -439,8 +461,42 @@ impl Chat {
     ) -> Option<SojuPanel> {
         self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped,"working":working}))
     }
-    pub fn tracker_picker(&self, list: &[Value], open: bool, query: &str) -> TrackerPicker {
-        self.query(json!({"kind":"trackers","trackers":list,"open":open,"query":query}))
+}
+
+#[derive(Default)]
+pub struct Trackers {
+    list: Vec<Value>,
+    last: std::cell::RefCell<Option<(bool, String, TrackerPicker)>>,
+}
+
+impl Trackers {
+    pub fn new(presets: &[Value]) -> Self {
+        let list = presets
+            .iter()
+            .map(|preset| {
+                json!({
+                    "id": preset["id"], "name": preset["name"], "network": preset["network"],
+                })
+            })
+            .collect();
+        Self {
+            list,
+            ..Self::default()
+        }
+    }
+
+    pub fn picker(&self, chat: &Chat, open: bool, query: &str) -> TrackerPicker {
+        let mut last = self.last.borrow_mut();
+        if let Some((shown, filter, picker)) = last.as_ref()
+            && open == *shown
+            && query == filter
+        {
+            return picker.clone();
+        }
+        let picker: TrackerPicker =
+            chat.query(json!({"kind":"trackers","trackers":self.list,"open":open,"query":query}));
+        *last = Some((open, query.into(), picker.clone()));
+        picker
     }
 }
 
@@ -1093,11 +1149,28 @@ impl Chat {
     }
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, Hash)]
 pub struct Badge {
     pub label: String,
     pub title: String,
     pub mention: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SidebarBadges {
+    pinned_badge: Option<Badge>,
+    direct_badge: Option<Badge>,
+    networks_badge: Option<Badge>,
+    pub mentions: u64,
+    sections: std::collections::HashMap<u64, NetworkBadges>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NetworkBadges {
+    folded_badge: Option<Badge>,
+    server_badge: Option<Badge>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1134,6 +1207,19 @@ pub struct NetworkSection {
 }
 
 impl Sidebar {
+    pub(super) fn update_badges(&mut self, mut badges: SidebarBadges) {
+        self.mentions = badges.mentions;
+        self.pinned_badge = badges.pinned_badge;
+        self.direct_badge = badges.direct_badge;
+        self.networks_badge = badges.networks_badge;
+        for section in self.following.iter_mut().chain(&mut self.quiet) {
+            if let Some(change) = badges.sections.remove(&section.id) {
+                section.folded_badge = change.folded_badge;
+                section.server_badge = change.server_badge;
+            }
+        }
+    }
+
     pub fn section(&self, id: u64) -> Option<&NetworkSection> {
         self.following
             .iter()

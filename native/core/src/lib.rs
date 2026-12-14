@@ -17,7 +17,7 @@ pub use presentation::{
     PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
     SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
     SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
-    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
+    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Trackers, Unavailable,
 };
 mod transport;
 
@@ -169,8 +169,28 @@ pub enum Auth {
     Open,
 }
 
+pub enum Input {
+    Command(Value),
+    Response {
+        id: u64,
+        status: i32,
+        body: String,
+    },
+    Frames {
+        id: u64,
+        kind: String,
+        data: Vec<String>,
+    },
+}
+
+impl From<Value> for Input {
+    fn from(value: Value) -> Self {
+        Self::Command(value)
+    }
+}
+
 pub enum Event {
-    Input(Value),
+    Input(Input),
     LoginFailed(String),
     Response(u64, Result<Value, String>),
     Notice(String),
@@ -287,6 +307,8 @@ pub struct View {
     pub history: HistoryPanel,
     pub has_newer: bool,
     pub following: bool,
+    near_older: bool,
+    near_newer: bool,
     pub unseen: usize,
 }
 
@@ -468,7 +490,16 @@ pub struct Landing {
 }
 
 #[derive(Deserialize)]
+struct ChannelEdit {
+    index: usize,
+    channel: Channel,
+}
+
+#[derive(Deserialize)]
 struct Update {
+    edits: Option<Vec<ChannelEdit>>,
+    badges: Option<presentation::SidebarBadges>,
+    composer: bool,
     sidebar: Option<Sidebar>,
     controls: Option<Vec<Control>>,
     roster: Option<Roster>,
@@ -551,19 +582,27 @@ impl Model {
         })?;
         Ok(Self(context))
     }
-    fn dispatch(&self, event: &Value) -> Result<Update, String> {
+    fn dispatch(&self, event: Input) -> Result<Update, String> {
         self.0.with(|ctx| {
             let module: Object = ctx
                 .globals()
                 .get("Blabbrr")
                 .map_err(|e: rquickjs::Error| e.to_string())?;
+            let name = match &event {
+                Input::Command(_) => "input",
+                Input::Response { .. } => "response",
+                Input::Frames { .. } => "frames",
+            };
             let input: Function = module
-                .get("input")
+                .get(name)
                 .map_err(|e: rquickjs::Error| e.to_string())?;
-            input
-                .call::<_, ()>((event.to_string(),))
-                .catch(&ctx)
-                .map_err(|e| e.to_string())?;
+            match event {
+                Input::Command(event) => input.call::<_, ()>((event.to_string(),)),
+                Input::Response { id, status, body } => input.call::<_, ()>((id, status, body)),
+                Input::Frames { id, kind, data } => input.call::<_, ()>((id, kind, data)),
+            }
+            .catch(&ctx)
+            .map_err(|e| e.to_string())?;
             ctx.drain_jobs().map_err(|e| e.to_string())?;
             let drain: Function = module
                 .get("drain")
@@ -582,7 +621,33 @@ enum Segment {
 }
 
 impl Chat {
+    fn append_lines(&mut self, lines: Vec<Message>, rows: Vec<Row>) {
+        let base = self.lines.len();
+        self.lines.extend(lines);
+        self.rows.extend(rows.into_iter().map(|mut row| {
+            row.first += base;
+            row
+        }));
+    }
+
     fn update_transcript(&mut self, segments: Vec<Segment>) {
+        if let [Segment::Keep { start: 0, count }, tail @ ..] = segments.as_slice()
+            && *count == self.lines.len()
+            && tail
+                .iter()
+                .all(|part| matches!(part, Segment::Insert { .. }))
+        {
+            if !tail.is_empty() && (self.history.after.is_some() || !self.pending.is_empty()) {
+                self.row_version += 1;
+            }
+            for segment in segments {
+                if let Segment::Insert { lines, rows } = segment {
+                    self.append_lines(lines, rows);
+                }
+            }
+            return;
+        }
+        self.row_version += 1;
         let mut lines = std::mem::take(&mut self.lines)
             .into_iter()
             .enumerate()
@@ -591,13 +656,7 @@ impl Chat {
         for segment in segments {
             let base = self.lines.len();
             match segment {
-                Segment::Insert { lines, rows } => {
-                    self.lines.extend(lines);
-                    self.rows.extend(rows.into_iter().map(|mut row| {
-                        row.first += base;
-                        row
-                    }));
-                }
+                Segment::Insert { lines, rows } => self.append_lines(lines, rows),
                 Segment::Keep { start, count } => {
                     while lines.next_if(|(i, _)| *i < start).is_some() {}
                     self.lines
@@ -633,6 +692,10 @@ pub struct Chat {
     pub target: Option<Landing>,
     pub flash: Option<u64>,
     row_version: u64,
+    roster_version: u64,
+    header_version: u64,
+    attending: Option<bool>,
+    composer_cache: std::cell::RefCell<Option<presentation::CachedComposer>>,
     uploads: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
     #[cfg(test)]
@@ -686,6 +749,12 @@ impl Chat {
         let id = self.channel()?.network;
         self.networks.iter().find(|n| n.id == id)
     }
+    pub fn header_version(&self) -> u64 {
+        self.header_version
+    }
+    pub fn roster_version(&self) -> u64 {
+        self.roster_version
+    }
     pub fn row_version(&self) -> u64 {
         self.row_version
     }
@@ -720,6 +789,9 @@ impl Chat {
         self.apply(json!({"op":"jump","room":room,"id":id,"unread":true}));
     }
     pub fn near(&mut self, older: bool, newer: bool) -> bool {
+        if self.near_older == older && self.near_newer == newer {
+            return false;
+        }
         let was = self.loading;
         self.apply(json!({"op":"near","older":older,"newer":newer}));
         !was && self.loading
@@ -728,8 +800,22 @@ impl Chat {
         self.apply(json!({"op":"retry"}));
     }
     pub fn read(&mut self, following: bool, attending: bool) {
-        if self.active.is_some() {
-            self.apply(json!({"op":"read","following":following,"attending":attending}));
+        if self.active.is_none()
+            || (self.attending == Some(attending)
+                && self.following == following
+                && (!attending
+                    || !following
+                    || self
+                        .channel()
+                        .is_some_and(|room| room.read_up_to >= room.newest)))
+        {
+            return;
+        }
+        if self
+            .apply(json!({"op":"read","following":following,"attending":attending}))
+            .is_some()
+        {
+            self.attending = Some(attending);
         }
     }
     pub fn attach(&mut self, room: u64, files: Vec<Attachment>) {
@@ -793,8 +879,8 @@ impl Chat {
     pub fn dismiss_notice(&mut self) {
         self.apply(json!({"op":"dismiss"}));
     }
-    pub fn apply(&mut self, event: Value) -> Option<Changes> {
-        let update = match self.model.as_ref()?.dispatch(&event) {
+    pub fn apply(&mut self, event: impl Into<Input>) -> Option<Changes> {
+        let update = match self.model.as_ref()?.dispatch(event.into()) {
             Ok(update) => update,
             Err(error) => {
                 self.problem = format!("Client error: {error}");
@@ -804,28 +890,53 @@ impl Chat {
         self.running = update.running;
         self.refused = update.refused;
         if let Some(roster) = update.roster {
+            self.roster_version += 1;
             self.roster = roster;
             self.people_cache.take();
         }
+        if update.composer {
+            self.composer_cache.take();
+        }
         let preferences = update.preferences.is_some();
-        let media = preferences || update.channels.is_some() || update.networks.is_some();
+        let mut media = preferences || update.channels.is_some() || update.networks.is_some();
         if let Some(view) = update.view {
-            if self.active != view.active {
+            if self.active != view.active || self.auth != view.auth {
+                self.attending = None;
                 self.target = None;
+                media = true;
             }
             if self.pending != view.pending || self.history != view.history {
                 self.row_version += 1;
             }
             self.view = view;
         }
+        if update.sidebar.is_some()
+            || update
+                .badges
+                .as_ref()
+                .is_some_and(|badges| badges.mentions != self.sidebar.mentions)
+        {
+            self.header_version += 1;
+        }
         if let Some(sidebar) = update.sidebar {
             self.sidebar = sidebar;
+        }
+        if let Some(badges) = update.badges {
+            self.sidebar.update_badges(badges);
         }
         if let Some(networks) = update.networks {
             self.networks = networks;
         }
         if let Some(channels) = update.channels {
             self.channels = channels;
+        }
+        if let Some(edits) = update.edits {
+            for ChannelEdit { index, channel } in edits {
+                let current = &mut self.channels[index];
+                assert_eq!(channel.id, current.id);
+                media |= Some(channel.id) == self.view.active;
+                *current = channel;
+            }
         }
         if let Some(controls) = update.controls {
             self.controls = controls;
@@ -836,7 +947,6 @@ impl Chat {
         }
         if let Some(segments) = update.transcript {
             self.update_transcript(segments);
-            self.row_version += 1;
         }
         if let Some(problem) = update.problem {
             self.problem = problem;

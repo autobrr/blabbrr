@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp } from "lucide-react"
 import { use, useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
-import type { NickFinder } from "@/core/roster"
+import type { TranscriptNames } from "@/core/roster"
 import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
@@ -17,11 +17,12 @@ import { copySelection } from "./selection"
 
 type Props = {
   readonly noHover: boolean
+  readonly hasBanner: boolean
   readonly buffer: Buffer
   readonly name: string
   readonly timeline: Timeline
   readonly nick: string
-  readonly nicks: NickFinder
+  readonly nicks: TranscriptNames
   readonly onReply: (message: Message) => void
   readonly onEdit: (pending: Pending) => void
 }
@@ -75,7 +76,7 @@ function firstVisible(content: HTMLElement, top: number) {
   }
 }
 
-export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
+export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
   const bufferId = buffer.id
   const scroller = useRef<HTMLDivElement>(null)
@@ -106,7 +107,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   }
   const partial = shown !== blocks
   const openingLatest = partial && timeline.following
-  const shape = useMemo(() => ({ timeline, statusMode, partial }), [timeline, statusMode, partial])
+  const shape = useMemo(() => ({ timeline, statusMode, partial, hasBanner }), [timeline, statusMode, partial, hasBanner])
 
   const capture = useCallback(() => {
     const box = scroller.current
@@ -185,6 +186,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   const recall = useEffectEvent(() => {
     if (!timeline.following) anchor.current ??= scrollMemory.anchor(bufferId)
+    restore()
   })
 
   useLayoutEffect(() => {
@@ -225,12 +227,8 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"
-  })
-
-  useLayoutEffect(() => {
-    restore()
     report()
-  })
+  }, [timeline, statusMode, report])
 
   const onResize = useEffectEvent(() => {
     restore()
@@ -255,23 +253,17 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   const divider = timeline.divider
   const unreadSeen = divider !== null && seenDivider === divider
-  useEffect(() => {
-    const box = scroller.current
-    const line = content.current?.querySelector("[data-unread-line]")
-    if (box === null || line === null || line === undefined) {
-      return
-    }
+  const observeUnread = useCallback((line: HTMLDivElement | null) => {
+    if (!line || divider === null || unreadSeen) return
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setSeenDivider(divider)
-        }
+        if (entries.some((entry) => entry.isIntersecting)) setSeenDivider(divider)
       },
-      { root: box },
+      { root: line.closest(".scroller") },
     )
     observer.observe(line)
     return () => observer.disconnect()
-  })
+  }, [divider, unreadSeen])
 
   const jump = useCallback((id: MessageId) => session.jump(bufferId, id), [session, bufferId])
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
@@ -317,6 +309,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
                 now={now}
                 statusMode={statusMode}
                 nicks={nicks}
+                unreadRef={divider === null ? undefined : observeUnread}
                 onReply={onReply}
                 onJump={jump}
               />

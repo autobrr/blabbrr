@@ -63,7 +63,12 @@ function useActionMenu(initiallyOpen = false) {
   }
 }
 
-function entries(actions: Actions, Item: ComponentType<ItemProps>, Separator: ComponentType, run: (action: Action) => void) {
+function Entries({ actions, Item, Separator, run }: {
+  actions: Actions
+  Item: ComponentType<ItemProps>
+  Separator: ComponentType
+  run: (action: Action) => void
+}) {
   return actions
     .filter((group) => group.length > 0)
     .flatMap((group, index) => [
@@ -124,7 +129,9 @@ export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuPr
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent onCloseAutoFocus={menu.closed}>{entries(actions, ContextMenuItem, ContextMenuSeparator, menu.run)}</ContextMenuContent>
+      <ContextMenuContent onCloseAutoFocus={menu.closed}>
+        <Entries actions={actions} Item={ContextMenuItem} Separator={ContextMenuSeparator} run={menu.run} />
+      </ContextMenuContent>
     </ContextMenu>
   )
 }
@@ -155,7 +162,9 @@ export function ActionMenuArea({ actionsFor, className, children }: AreaProps) {
       <ContextMenuTrigger asChild>
         <AreaTrigger prepare={prepare} className={className}>{children}</AreaTrigger>
       </ContextMenuTrigger>
-      <ContextMenuContent onCloseAutoFocus={menu.closed}>{entries(actions, ContextMenuItem, ContextMenuSeparator, menu.run)}</ContextMenuContent>
+      <ContextMenuContent onCloseAutoFocus={menu.closed}>
+        <Entries actions={actions} Item={ContextMenuItem} Separator={ContextMenuSeparator} run={menu.run} />
+      </ContextMenuContent>
     </ContextMenu>
   )
 }
@@ -197,7 +206,7 @@ export function ActionMenuButton({ actions, label, className, initiallyOpen }: B
         <Ellipsis aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={menu.closed}>
-        {entries(actions, DropdownMenuItem, DropdownMenuSeparator, menu.run)}
+        <Entries actions={actions} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} run={menu.run} />
       </DropdownMenuContent>
     </DropdownMenu>
   )

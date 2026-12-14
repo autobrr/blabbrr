@@ -14,7 +14,7 @@ await writeFile(process.argv[2], bundle.output[0].code)
 const { dateFormats } = await import("../src/core/presentation/day.ts")
 const styles = Object.keys(dateFormats).map((name) => name[0].toUpperCase() + name.slice(1))
 await writeFile(resolve(process.argv[2], "../dates.rs"),
-  '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq,Eq)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}\n" +
+  '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq,Eq,Hash)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}\n" +
   "#[cfg(test)] const DATE_FORMATS: &[DateFormat] = &[" + styles.map((name) => "DateFormat::" + name).join(",") + "];")
 
 const { calls } = await import("../src/native/calls.ts")

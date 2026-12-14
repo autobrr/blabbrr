@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, Paperclip, SendHorizontal, X } from "lucide-react"
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 
-import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
+import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
@@ -55,12 +55,10 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
     }
   })
 
-  const speakers = useMemo(() => recentSpeakers(timeline), [timeline])
-  const speakerNicks = useMemo(() => speakers.map((message) => message.nick), [speakers])
-  const mention = useMemo(() => focused ? mentionAt(draft.text, caret) : null, [focused, draft.text, caret])
-  const listing = useMemo(() => mention?.start === dismissed ? null : mentionPanel(
-    buffer, mention, members.list, speakerNicks, network?.nick ?? "", members.state === "loading",
-  ), [buffer, mention, dismissed, members.list, speakerNicks, network?.nick, members.state])
+  const [mentions] = useState(createMentionPicker)
+  const listing = focused ? mentions(
+    buffer, { text: draft.text, caret, dismissed }, timeline, members.list, network?.nick ?? "", members.state === "loading",
+  ) : null
   const selected = activeMention(listing, pointed)
 
   useEffect(() => {
@@ -121,6 +119,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
   }
 
   const pickMention = (nick: string) => {
+    const mention = mentionAt(draft.text, caret)
     if (mention === null) {
       return
     }
@@ -146,7 +145,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
   }
 
   const stepReply = (direction: -1 | 1) => {
-    const next = replyTarget(speakers, replyTo?.to ?? null, direction)
+    const next = replyTarget(recentSpeakers(timeline), replyTo?.to ?? null, direction)
     if (next !== undefined) change({ replyTo: next === null ? null : draftReply(next) })
   }
 
@@ -176,7 +175,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
       event.preventDefault()
       submit()
     } else if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const names = completionNames(speakers, members.list)
+      const names = completionNames(recentSpeakers(timeline), members.list)
       const next = completeNick(field.value, field.selectionStart, names, completion.current)
       if (next !== null) {
         event.preventDefault()

@@ -5250,7 +5250,7 @@ fn message_highlights() {
     rt.state.chat.advance_clock(0);
     let advance = |rt: &mut Runtime<Window>, ms: u64| {
         rt.state.chat.advance_clock(ms);
-        rt.update(|s, tx| s.receive(Event::Input(json!({"op":"tick"})), tx));
+        rt.update(|s, tx| s.receive(Event::Input(json!({"op":"tick"}).into()), tx));
         rt.frame(ms as f64 / 1000.);
     };
     for case in measured_cases(&web["results"], &[79, 80], |v| v["id"].as_u64().unwrap()) {

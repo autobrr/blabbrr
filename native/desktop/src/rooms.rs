@@ -133,6 +133,12 @@ impl Window {
                 move |_: &Window, i| keys.rows[i].key.clone().into(),
                 move |s: &Window, i| s.member_row(room, &people.rows[i], rem),
             )
+            .virtual_rows_version((
+                self.session,
+                room,
+                self.chat.roster_version(),
+                &self.people_filter.text,
+            ))
     }
     fn member_row(&self, room: u64, row: &blabbrr_core::MemberRow, rem: f32) -> El {
         use blabbrr_core::MemberContent;

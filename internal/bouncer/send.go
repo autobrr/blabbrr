@@ -43,7 +43,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if already, err := b.reader.ByClientTag(ctx, request.ClientTag); err != nil || len(already) > 0 {
 		return Sent{Messages: already}, err
 	}
-	buffer, err := b.reader.Buffer(ctx, request.Buffer)
+	buffer, err := b.reader.BufferMeta(ctx, request.Buffer)
 	if err != nil {
 		return Sent{}, err
 	}

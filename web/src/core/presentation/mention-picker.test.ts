@@ -1,10 +1,8 @@
 import { expect, it } from "vitest"
 
-import { activeMention, steerMention, type MentionPoint } from "@/core/presentation"
+import { createMentionPicker, activeMention, steerMention, type MentionPoint } from "./mention"
 import { createTimeline, type Chunk } from "@/core/timeline"
 import type { Message } from "@/protocol"
-
-import { createMentionPicker } from "./members"
 
 const channel = { id: 1, kind: "channel", name: "#chat" } as const
 const at = (text: string) => ({ text, caret: text.length, dismissed: null })

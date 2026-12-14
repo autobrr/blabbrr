@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 
@@ -43,7 +44,27 @@ var roles = map[string]domain.Role{
 	"~": domain.RoleOwner, "&": domain.RoleAdmin, "@": domain.RoleOp, "%": domain.RoleHalfop, "+": domain.RoleVoice,
 }
 
-func readLog(ctx context.Context, path string, each func(loggedLine) error) (unread int, err error) {
+func readLog(ctx context.Context, path string, each func(loggedLine) error) (int, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	lines := make(chan loggedLine, 64)
+	var reader sync.WaitGroup
+	var unread int
+	var readErr error
+	reader.Go(func() {
+		defer close(lines)
+		unread, readErr = scanLog(ctx, path, lines)
+	})
+	defer reader.Wait()
+	defer cancel()
+	for line := range lines {
+		if err := each(line); err != nil {
+			return 0, err
+		}
+	}
+	return unread, readErr
+}
+
+func scanLog(ctx context.Context, path string, lines chan<- loggedLine) (unread int, err error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return 0, fmt.Errorf("resolve %s: %w", path, err)
@@ -81,8 +102,10 @@ func readLog(ctx context.Context, path string, each func(loggedLine) error) (unr
 		}
 		draft.Time = domain.UnixMilli(at)
 		line.draft = draft
-		if err := each(line); err != nil {
-			return unread, err
+		select {
+		case lines <- line:
+		case <-ctx.Done():
+			return unread, ctx.Err()
 		}
 	}
 	if err := rows.Err(); err != nil {

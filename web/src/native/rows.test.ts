@@ -129,3 +129,24 @@ it("keeps the divider across chunks of hidden activity while paging", () => {
   const visible = apply(project(timeline, "hidden", undefined, ""), previous)
   expect(visible.rows.map(row => [visible.lines[row.first]?.id, row.unread])).toEqual([[1, undefined], [4, "New since you were last here"]])
 })
+
+it("keeps grouped activity through roster updates and rebuilds a group when any member line changes", () => {
+  const project = createTranscript()
+  const messages = [1, 2, 3, 4].map((id): Message => ({
+    id, buffer: 1, ts: 0, nick: "Silt", kind: id < 4 ? "join" : "message", text: "hello fox", self: false, highlight: false,
+  }))
+  const show = () => ({ ...createTimeline(null, null), chunks: [{ key: "room", messages: [...messages] }] })
+  const first = show()
+  const previous = apply(project(first, "grouped", [], "me"))
+  expect(previous.rows[0]?.activity?.kind).toBe("group")
+  expect(project(first, "grouped", [{ nick: "Silt" }], "me")).toBeUndefined()
+  const names = [{ nick: "fox" }]
+  const patch = project(first, "grouped", names, "me")
+  expect(patch?.[0]).toEqual({ keep: { start: 0, count: 3 } })
+  const updated = apply(patch, previous)
+  messages[1] = { ...messages[1]!, nick: "Fern" }
+  const next = show()
+  const edit = project(next, "grouped", names, "me")
+  expect(edit?.at(-1)).toEqual({ keep: { start: 3, count: 1 } })
+  expect(apply(edit, updated)).toEqual(apply(createTranscript()(next, "grouped", names, "me")))
+})
