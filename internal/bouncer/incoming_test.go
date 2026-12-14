@@ -18,6 +18,11 @@ import (
 
 func queuedChat(t testing.TB, capacity int) (*Bouncer, networkSink, context.CancelFunc) {
 	t.Helper()
+	return queuedWithOptions(t, capacity, Options{})
+}
+
+func queuedWithOptions(t testing.TB, capacity int, options Options) (*Bouncer, networkSink, context.CancelFunc) {
+	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
 	store, err := history.Open(ctx, filepath.Join(t.TempDir(), "incoming.db"))
 	if err != nil {
@@ -28,7 +33,7 @@ func queuedChat(t testing.TB, capacity int) (*Bouncer, networkSink, context.Canc
 			t.Error(err)
 		}
 	})
-	b := New(store, hub.New(), zerolog.Nop(), Options{})
+	b := New(store, hub.New(), zerolog.Nop(), options)
 	b.ops = make(chan operation, capacity)
 	done := make(chan struct{})
 	go func() {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/api"
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/autobrr"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -97,14 +98,22 @@ func rootCommand() *cobra.Command {
 		Use:   "serve",
 		Short: "Run the bouncer and the web client",
 		RunE: func(command *cobra.Command, _ []string) error {
-			return run(command.Context(), load(), hooks{icons: icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent))})
+			return run(command.Context(), load(), hooks{
+				icons: icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent)),
+				autobrr: autobrr.Config{Listen: config.GetString("autobrr-listen"), Cert: config.GetString("autobrr-cert"), Key: config.GetString("autobrr-key")},
+			})
 		},
 	}
-	root.AddCommand(serve, demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load))
+	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
+	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
+	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
+	_ = config.BindPFlags(serve.Flags())
+	root.AddCommand(serve, autobrrCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load))
 	return root
 }
 
 type hooks struct {
+	autobrr     autobrr.Config
 	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
 	alongside   func(ctx context.Context)
 	icons       bouncer.IconSource
@@ -165,7 +174,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			return err
 		}
 	}
-	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
+	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
 	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		return err
@@ -187,6 +196,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error { return chat.Run(groupCtx) })
+	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
 	group.Go(func() error {
 		return notifier.Run(groupCtx, func(ctx context.Context) (push.Feed, error) {
 			_, feed, err := chat.Watch(ctx)

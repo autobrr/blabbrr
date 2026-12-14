@@ -91,20 +91,31 @@ type Config struct {
 	Away            string
 	Timing          Timing
 	Debug           io.Writer
+	Live            bool
+	OnSupport       func(Support)
+}
+
+type Support struct {
+	CaseMapping string
+	ChanTypes   string
 }
 
 type Line struct {
-	Target  string
-	Kind    domain.MessageKind
-	Nick    string
-	Text    string
-	Style   []domain.Span
-	Role    domain.Role
-	Time    time.Time
-	Self    bool
-	Quiet   bool
-	MsgID   string
-	ReplyTo string
+	Received time.Time
+	LiveText string
+	Joined   *Support
+	Left     bool
+	Target   string
+	Kind     domain.MessageKind
+	Nick     string
+	Text     string
+	Style    []domain.Span
+	Role     domain.Role
+	Time     time.Time
+	Self     bool
+	Quiet    bool
+	MsgID    string
+	ReplyTo  string
 }
 
 type Status struct {
@@ -273,7 +284,15 @@ func (s *Session) membersChanged(channels []string) {
 	}
 }
 
+func (s *Session) support() Support {
+	advertised := s.conn.ISupport()
+	return Support{CaseMapping: advertised["CASEMAPPING"], ChanTypes: advertised["CHANTYPES"]}
+}
+
 func (s *Session) onRoster(message ircmsg.Message) {
+	if message.Command == ircevent.RPL_ISUPPORT && s.config.OnSupport != nil {
+		s.config.OnSupport(s.support())
+	}
 	s.membersChanged(s.track(message))
 }
 
@@ -584,10 +603,15 @@ func (s *Session) isSelf(nick string) bool {
 }
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
+	received := time.Now()
 	if s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
+		if s.config.Live && !line.Self && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") && !strings.Contains(message.Params[1], ctcpDelimiter) {
+			line.LiveText = message.Params[1]
+			line.Received = received
+		}
 		s.sink.Line(line)
 	}
 }
@@ -645,6 +669,10 @@ func (s *Session) onJoin(message ircmsg.Message) {
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	if line.Self {
+		if s.config.Live {
+			support := s.support()
+			line.Joined = &support
+		}
 		s.awaitTopic(line.Target)
 		s.report(domain.PhaseReady, "")
 		if _, whox := s.conn.ISupport()["WHOX"]; whox {
@@ -664,6 +692,7 @@ func (s *Session) onPart(message ircmsg.Message) {
 		reason = Plain(message.Params[1])
 	}
 	line := s.lineFrom(message, domain.KindPart, reason)
+	line.Left = s.config.Live && line.Self
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	s.sink.Line(line)
@@ -680,6 +709,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 		text += " " + Plain(message.Params[2])
 	}
 	line := s.lineFrom(message, domain.KindKick, text)
+	line.Left = s.config.Live && s.isSelf(victim)
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	s.sink.Line(line)

@@ -21,11 +21,14 @@ type operation struct {
 func (b *Bouncer) process(ctx context.Context) {
 	incoming := context.WithoutCancel(ctx)
 	var pending []history.Draft
+	var outbound []delivery
 	flush := func() {
 		if len(pending) == 0 {
 			return
 		}
-		b.storeIncoming(incoming, pending)
+		b.storeIncoming(incoming, pending, outbound)
+		clear(outbound)
+		outbound = outbound[:0]
 		clear(pending)
 		pending = pending[:0]
 	}
@@ -41,11 +44,19 @@ func (b *Bouncer) process(ctx context.Context) {
 				continue
 			}
 			if running := b.currentNetwork(op.network, op.generation); running != nil {
+				if op.line.Joined != nil || op.line.Left {
+					flush()
+					running.live.membership(op.line)
+				}
 				draft, err := b.draft(incoming, running, *op.line, 0, flush)
 				if err != nil {
+					running.live.prepare(op.line).finish(err)
 					b.log.Error().Err(err).Str("target", op.line.Target).Msg("could not prepare an incoming line")
 				} else {
 					pending = append(pending, draft)
+					if b.options.Autobrr {
+						outbound = append(outbound, running.live.prepare(op.line))
+					}
 				}
 			}
 			if len(pending) >= burstLimit || len(b.ops) == 0 {
@@ -55,15 +66,22 @@ func (b *Bouncer) process(ctx context.Context) {
 	}
 }
 
-func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft) {
+func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) {
 	_, err := b.appendLines(ctx, drafts)
-	if err == nil {
-		return
-	}
 	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
 		for i := range drafts {
-			b.storeIncoming(ctx, drafts[i:i+1])
+			var line []delivery
+			if len(outbound) > 0 {
+				line = outbound[i : i+1]
+			}
+			b.storeIncoming(ctx, drafts[i:i+1], line)
 		}
+		return
+	}
+	for _, event := range outbound {
+		event.finish(err)
+	}
+	if err == nil {
 		return
 	}
 	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")

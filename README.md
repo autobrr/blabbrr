@@ -28,6 +28,29 @@ On macOS the desktop app asks for Keychain access again after each update, so ch
 
 Choose **Add a network** in the sidebar. Pick a tracker, enter an IRC server such as `irc.example.net:6697`, or select **Import from soju**. blabbrr signs in and rejoins your channels after a reconnect.
 
+### Send live announcements to autobrr
+
+blabbrr can share its direct IRC connection with one autobrr client per network. The listener is off by default. autobrr can read new channel messages but cannot send commands upstream or fetch history. It can miss announcements while disconnected.
+
+1. Disable the network in autobrr. In blabbrr, connect directly to the IRC server and join the channels. Keep invite commands and channel keys in blabbrr.
+2. Start blabbrr with a private TLS listener. This example assumes both programs run on the same host and autobrr trusts the certificate for `localhost`.
+
+   ```sh
+   ./blabbrr serve --autobrr-listen 127.0.0.1:6698 \
+     --autobrr-cert /path/to/cert.pem --autobrr-key /path/to/key.pem
+   ```
+
+3. In a second terminal, grant access using the network and channel names saved in blabbrr. Use the same `--data-dir` as the server. Copy the password printed once by this command.
+
+   ```sh
+   ./blabbrr autobrr grant 'My network' '#announce' '#pre'
+   ```
+
+4. In autobrr, edit the disabled network. Keep the original IRC server, port, nick and indexer channels. Turn on **Bouncer**, enter `localhost:6698` and enable TLS with certificate verification. Paste the new password into **Network password**, set **Identification** to **NONE** and turn off bot mode. Clear saved invite commands and channel keys.
+5. Check the saved bouncer address before enabling the network. A blank address makes autobrr connect to the original server. Check that the channels reach **Monitoring**.
+
+Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` again replaces that network's password and channel list. Removing a granted channel, changing the IRC login or resetting your blabbrr password revokes access.
+
 ### Move from The Lounge
 
 Stop blabbrr and import your setup from The Lounge:

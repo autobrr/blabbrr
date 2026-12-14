@@ -97,6 +97,9 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		config := b.configOf(running)
 		before := config
 		config.Address, config.TLS, config.Nick, config.Account, config.Website = edit.Address, edit.TLS, edit.Nick, edit.Account, edit.Website
+		if before.Address != config.Address || before.Account != config.Account {
+			config.Upstream = ""
+		}
 		if edit.AccountPassword != nil {
 			config.Secrets.AccountPassword = *edit.AccountPassword
 		}
@@ -209,6 +212,7 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		if err := b.save(ctx, running, config); err != nil {
 			return struct{}{}, err
 		}
+		running.live.leave(name)
 		if session, err := b.sessionOf(id); err == nil {
 			session.Part(name, reason)
 		}
