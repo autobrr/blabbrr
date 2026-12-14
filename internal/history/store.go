@@ -25,9 +25,11 @@ var migrationFiles embed.FS
 var ErrNotFound = errors.New("history: not found")
 
 type Store struct {
-	writer *sql.DB
-	reader *sql.DB
-	logins *sqlite3store.SQLite3Store
+	writer    *sql.DB
+	reader    *sql.DB
+	logins    *sqlite3store.SQLite3Store
+	insert    *sql.Stmt
+	indexText *sql.Stmt
 }
 
 type Reader struct {
@@ -68,8 +70,17 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	readers := min(max(runtime.GOMAXPROCS(0), 4), 8)
 	reader.SetMaxOpenConns(readers)
 	reader.SetMaxIdleConns(readers)
+	insert, err := writer.PrepareContext(ctx, insertMessage)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("prepare append: %w", err), reader.Close(), writer.Close())
+	}
+	indexText, err := writer.PrepareContext(ctx, indexAppended)
+	if err != nil {
+		defer insert.Close()
+		return nil, errors.Join(fmt.Errorf("prepare text index: %w", err), reader.Close(), writer.Close())
+	}
 	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{writer: writer, reader: reader, logins: logins}, nil
+	return &Store{writer: writer, reader: reader, logins: logins, insert: insert, indexText: indexText}, nil
 }
 
 func (s *Store) Logins() *sqlite3store.SQLite3Store {
@@ -82,7 +93,7 @@ func (s *Store) Reader() *Reader {
 
 func (s *Store) Close(ctx context.Context) error {
 	_, optimizeErr := s.writer.ExecContext(ctx, "PRAGMA optimize")
-	return errors.Join(optimizeErr, s.reader.Close(), s.writer.Close())
+	return errors.Join(optimizeErr, s.insert.Close(), s.indexText.Close(), s.reader.Close(), s.writer.Close())
 }
 
 func dsn(path string, readOnly bool) string {
@@ -111,7 +122,7 @@ func openOffline(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("resolve %s: %w", path, err)
 	}
 	query := url.Values{}
-	for _, pragma := range []string{"busy_timeout(1000)", "locking_mode(EXCLUSIVE)", "foreign_keys(ON)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
+	for _, pragma := range []string{"busy_timeout(1000)", "locking_mode(EXCLUSIVE)", "cache_size(-16000)", "foreign_keys(ON)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
 		query.Add("_pragma", pragma)
 	}
 	query.Set("_txlock", "immediate")

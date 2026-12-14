@@ -271,6 +271,8 @@ func (s *Store) EnsureBuffer(ctx context.Context, network domain.NetworkID, name
 	return buffer, inserted > 0, err
 }
 
+var ErrAppendRolledBack = errors.New("history: append rolled back")
+
 func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, error) {
 	if len(drafts) == 0 {
 		return nil, nil
@@ -280,19 +282,17 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		return nil, fmt.Errorf("begin append: %w", err)
 	}
 	defer rollback(tx)
-	rows, err := prepareAppender(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.close()
-
+	rows := appender{tx: tx, message: tx.StmtContext(ctx, s.insert), text: tx.StmtContext(ctx, s.indexText)}
 	messages := make([]domain.Message, 0, len(drafts))
 	for _, draft := range drafts {
 		message, err := rows.add(ctx, draft)
 		if err != nil {
-			return nil, err
+			return nil, rollbackAppend(tx, err)
 		}
 		messages = append(messages, message)
+	}
+	if err := rows.index(ctx); err != nil {
+		return nil, rollbackAppend(tx, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit append: %w", err)
@@ -300,30 +300,35 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 	return messages, nil
 }
 
+func rollbackAppend(tx *sql.Tx, cause error) error {
+	if err := tx.Rollback(); err != nil {
+		return errors.Join(cause, fmt.Errorf("roll back append: %w", err))
+	}
+	return fmt.Errorf("%w: %w", ErrAppendRolledBack, cause)
+}
+
 type appender struct {
-	tx      *sql.Tx
-	message *sql.Stmt
-	text    *sql.Stmt
+	tx        *sql.Tx
+	message   *sql.Stmt
+	text      *sql.Stmt
+	firstText domain.MessageID
 }
 
-func prepareAppender(ctx context.Context, tx *sql.Tx) (*appender, error) {
-	message, err := tx.PrepareContext(ctx,
-		`INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return nil, fmt.Errorf("prepare append: %w", err)
+const indexAppended = `INSERT INTO messages_fts (rowid, text)
+	SELECT id, text FROM messages WHERE id >= ? AND flags & ? != 0 ORDER BY id`
+
+func (a *appender) index(ctx context.Context) error {
+	if a.firstText == 0 {
+		return nil
 	}
-	text, err := tx.PrepareContext(ctx, `INSERT INTO messages_fts (rowid, text) VALUES (?, ?)`)
-	if err != nil {
-		return nil, fmt.Errorf("prepare text index: %w", err)
+	if _, err := a.text.ExecContext(ctx, a.firstText, flagConversational); err != nil {
+		return fmt.Errorf("index message text: %w", err)
 	}
-	return &appender{tx: tx, message: message, text: text}, nil
+	return nil
 }
 
-func (a *appender) close() {
-	_ = a.message.Close()
-	_ = a.text.Close()
-}
+const insertMessage = `INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error) {
 	reply, err := resolveReply(ctx, a.tx, draft)
@@ -354,10 +359,8 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("append message id: %w", err)
 	}
-	if draft.Kind.Conversational() {
-		if _, err := a.text.ExecContext(ctx, id, draft.Text); err != nil {
-			return domain.Message{}, fmt.Errorf("index message text: %w", err)
-		}
+	if a.firstText == 0 && draft.Kind.Conversational() {
+		a.firstText = domain.MessageID(id)
 	}
 	return domain.Message{
 		ID:        domain.MessageID(id),
@@ -434,24 +437,9 @@ func (s *Store) MuteNetwork(ctx context.Context, network domain.NetworkID, muted
 	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
 		return nil, errors.Join(ErrNotFound, err)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM buffers WHERE network_id = ? ORDER BY id`, network)
-	if err != nil {
-		return nil, fmt.Errorf("list buffers of network %d: %w", network, err)
-	}
-	ids, err := collect(rows, func(rows *sql.Rows) (domain.BufferID, error) {
-		var id domain.BufferID
-		return id, rows.Scan(&id)
-	})
+	buffers, err := listBuffers(ctx, tx, ` WHERE b.network_id = ? ORDER BY b.id`, network)
 	if err != nil {
 		return nil, err
-	}
-	buffers := make([]domain.Buffer, 0, len(ids))
-	for _, id := range ids {
-		loaded, err := loadBuffer(ctx, tx, id)
-		if err != nil {
-			return nil, err
-		}
-		buffers = append(buffers, loaded)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit mute network: %w", err)

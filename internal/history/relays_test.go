@@ -163,3 +163,25 @@ func TestARelayRevisesOnlyItsNewestLines(t *testing.T) {
 		t.Errorf("the relay revised %d lines from %d, want the newest %d", len(revised), revised[0].ID, revisedShown)
 	}
 }
+
+func TestUndoRelayRestoresEverySpellingOfOnlyThatBridge(t *testing.T) {
+	opened := openRooms(t)
+	var drafts []Draft
+	for i, nick := range []string{"BRIDGE[1]", "Bridge", "bridge{1}", "BRIDGE[1]"} {
+		draft := relayedLine(opened.lounge, i, "[ivy] chat")
+		draft.Nick = nick
+		drafts = append(drafts, draft)
+	}
+	opened.say(t, drafts...)
+	revised, err := opened.store.SaveRelay(t.Context(), Relay{Buffer: opened.lounge, Nick: "bridge[1]", Chosen: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := seenIn(revised); !slices.Equal(got, []seen{{"BRIDGE[1]", "", "[ivy] chat"}, {"bridge{1}", "", "[ivy] chat"}, {"BRIDGE[1]", "", "[ivy] chat"}}) {
+		t.Fatalf("restored the wrong lines: %+v", got)
+	}
+	hits, err := opened.reader.Search(t.Context(), SearchRequest{Text: "from:ivy", Limit: 10})
+	if err != nil || len(hits.Hits) != 1 || hits.Hits[0].Via != "Bridge" {
+		t.Fatalf("other bridge lost its speaker: %+v (%v)", hits, err)
+	}
+}
