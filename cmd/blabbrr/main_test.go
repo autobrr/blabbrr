@@ -80,9 +80,12 @@ func TestTheRenamedCLIKeepsTheDataFolderAndPrefersTheNewSetting(t *testing.T) {
 }
 
 func TestAnUploadLimitThatIsNotAWholeNumberOfMegabytesStopsTheServer(t *testing.T) {
-	for typed, want := range map[string]int64{"25": 25 << 20, "0": 0, " 100 ": 100 << 20, "1048576": 1 << 40} {
-		if limit, err := uploadLimit(typed); err != nil || limit != want {
-			t.Errorf("uploadLimit(%q) = %d (%v), want %d bytes", typed, limit, err, want)
+	for _, row := range []struct {
+		typed string
+		want  int64
+	}{{"25", 25 << 20}, {"0", 0}, {" 100 ", 100 << 20}, {"1048576", 1 << 40}} {
+		if limit, err := uploadLimit(row.typed); err != nil || limit != row.want {
+			t.Errorf("uploadLimit(%q) = %d (%v), want %d bytes", row.typed, limit, err, row.want)
 		}
 	}
 	for _, typed := range []string{"", "1.5", "25MB", "-1", "1048577", "ten"} {
