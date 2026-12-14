@@ -63,56 +63,20 @@ instrument() {
 
 machine
 
-if [[ $shard == 4 || $shard == 5 ]]; then
-    tree=u
-    sha=$change_sha
-    if [[ $shard == 5 ]]; then
-        tree=m
-        sha=$base_sha
-    fi
-    fetch "$sha" "$work/$tree" || exit 2
-    cd "$work/$tree" || exit 2
-    (cd web && pnpm install --frozen-lockfile >/dev/null) || exit 2
-    pnpm --dir web exec playwright-core install webkit >/dev/null 2>&1
-    instrument
-    (cd web && pnpm exec vite build >/dev/null) || exit 2
-    go build -o blabbrr ./cmd/blabbrr || exit 2
-    for turn in 1 2 3; do
-        once "replica-$tree-$turn"
-    done
-    echo "PROBE done"
-    exit 0
+tree=u
+sha=$change_sha
+if [[ $shard == 2 || $shard == 5 ]]; then
+    tree=m
+    sha=$base_sha
 fi
-
-fetch "$base_sha" "$work/m" || exit 2
-fetch "$change_sha" "$work/u" || exit 2
-for tree in m u; do
-    (cd "$work/$tree/web" && pnpm install --frozen-lockfile >/dev/null && pnpm exec vite build >/dev/null) || exit 2
-    (cd "$work/$tree" && go build -o "$work/bin/$tree$tree" ./cmd/blabbrr) || exit 2
-done
-ls -l "$work/bin"
-
-variants=(uu mm)
-if [[ $shard == 2 ]]; then
-    variants=(mm uu)
-fi
-cd "$work/m" || exit 2
+fetch "$sha" "$work/$tree" || exit 2
+cd "$work/$tree" || exit 2
+(cd web && pnpm install --frozen-lockfile >/dev/null) || exit 2
+pnpm --dir web exec playwright-core install webkit >/dev/null 2>&1
 instrument
-if [[ $shard == 2 ]]; then
-    echo "PROBE idle for 240 seconds before the first run"
-    sleep 240
-fi
-if [[ $shard == 3 ]]; then
-    echo "PROBE one browser launch before the first run"
-    node "$here/probe-launch.mjs" "$work/m/web/node_modules/playwright-core/index.mjs"
-fi
-turn=0
-for ((round = 1; round <= ${PROBE_ROUNDS:-5}; round++)); do
-    for ((slot = 0; slot < 2; slot++)); do
-        variant=${variants[$(((slot + round) % 2))]}
-        ln -sfn "$work/bin/$variant" blabbrr
-        turn=$((turn + 1))
-        once "$turn-$variant"
-    done
+(cd web && pnpm exec vite build >/dev/null) || exit 2
+go build -o blabbrr ./cmd/blabbrr || exit 2
+for turn in 1 2 3 4; do
+    once "replica-$tree-$turn"
 done
 echo "PROBE done"
