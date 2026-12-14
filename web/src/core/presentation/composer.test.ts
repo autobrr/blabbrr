@@ -42,6 +42,23 @@ it("distinguishes server commands from ordinary drafts while a network reconnect
   expect(composerPanel(room, null, "hello", false).note).toContain("is connecting")
 })
 
+it("offers to attach a file only where a message can carry its link", () => {
+  const taking = { limit: 25 << 20, progress: null }
+  expect(composerPanel(room, ready, "", false).attach).toBeNull()
+  expect(composerPanel(room, ready, "", false, { limit: 0, progress: null }).attach).toBeNull()
+  expect(composerPanel(room, ready, "", false, taking).attach).toEqual({ label: "Attach a file", hint: "Attach a file, or paste or drop one" })
+  expect(composerPanel({ ...room, kind: "query" }, ready, "", true, taking).attach).not.toBeNull()
+  expect(composerPanel({ ...room, kind: "server" }, ready, "", false, taking).attach).toBeNull()
+})
+
+it("names the file on its way up ahead of any word on the connection", () => {
+  const upload = (index: number, total: number) => ({ limit: 1, progress: { name: "cat.png", index, total } })
+  expect(composerPanel(room, ready, "", false, upload(1, 1)).note).toBe("Uploading cat.png…")
+  expect(composerPanel(room, ready, "", false, upload(2, 3)).note).toBe("Uploading cat.png (2 of 3)…")
+  expect(composerPanel(room, { ...ready, phase: "waiting" }, "", false, upload(1, 1)).note).toBe("Uploading cat.png…")
+  expect(composerPanel(room, { ...ready, phase: "waiting" }, "", false, { limit: 1, progress: null }).note).toContain("is reconnecting")
+})
+
 it("keeps the message being answered without quoting its own reply prefix", () => {
   const line: Message = { id: 4, buffer: 1, ts: 1, kind: "message", nick: "Lake", text: "River: yes", self: false, highlight: false }
   const answer = { to: 4, nick: "Lake", snippet: "River: yes" }

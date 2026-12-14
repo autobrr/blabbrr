@@ -63,7 +63,7 @@ fn connected_with(initial: Value) -> Chat {
         model: Some(Model::new().unwrap()),
         ..Default::default()
     };
-    chat.input(json!({"op":"start","preferred":3}));
+    chat.input(json!({"op":"start","preferred":3,"site":"http://127.0.0.1/"}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
     chat.frame("snapshot", initial);
@@ -863,7 +863,7 @@ fn the_server_selects_the_form_before_submission() {
             model: Some(Model::new().unwrap()),
             ..Default::default()
         };
-        chat.input(json!({"op":"start","preferred":null}));
+        chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
         assert_eq!(chat.auth, Auth::Checking);
         let me = chat.http("/auth/me");
         chat.input(json!({"op":"response","id":me,"status":401,"payload":null}));
@@ -957,7 +957,7 @@ fn unreachable_servers_do_not_offer_login_or_setup() {
         model: Some(Model::new().unwrap()),
         ..Default::default()
     };
-    chat.input(json!({"op":"start","preferred":null}));
+    chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
     let me = chat.http("/auth/me");
     chat.input(json!({"op":"response","id":me,"status":503,"payload":null}));
     assert_eq!(chat.auth, Auth::Unreachable);
@@ -1312,4 +1312,68 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     chat.frame("snapshot", snapshot(6));
     chat.input(json!({"op":"frame","id":old,"type":"error","data":""}));
     assert_eq!(chat.link, Link::Live, "discard the prior stream error");
+}
+
+#[test]
+fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/blabbrr/"}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox","uploadLimit":1024}));
+    chat.frame("snapshot", snapshot(6));
+    let Some(ComposerBody::Write {
+        attach: Some(control),
+        ..
+    }) = chat.composer("", None).map(|panel| panel.body)
+    else {
+        panic!("a conversation takes files when the server does")
+    };
+    assert_eq!(control.label, "Attach a file");
+    chat.http("/messages?");
+    let command = "/join #locked";
+    assert!(chat.send(command));
+    let request = chat.http("/messages");
+    chat.input(
+        json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
+    );
+    assert!(chat.composer(command, None).unwrap().error.is_some());
+    chat.attach(
+        3,
+        vec![Attachment::Bytes {
+            name: "cat.png".into(),
+            bytes: vec![1, 2, 3],
+        }],
+    );
+    let upload = chat
+        .effects
+        .iter()
+        .position(|e| matches!(e, Effect::Http { path, file: Some(file), timeout_ms: 600000, .. } if path == "/api/uploads?name=cat.png" && file == "upload:1"))
+        .unwrap_or_else(|| panic!("{:?}", chat.effects));
+    let Effect::Http { id, .. } = chat.effects.remove(upload) else {
+        unreachable!()
+    };
+    let change = chat
+        .apply(json!({"op":"response","id":id,"status":201,"payload":{"url":"uploads/k3wq9d2mzp7abc5x/cat.png","name":"cat.png","size":3}}))
+        .unwrap();
+    assert!(
+        matches!(&change.attached[..], [Attached { room: 3, link }] if link == "https://chat.example/blabbrr/uploads/k3wq9d2mzp7abc5x/cat.png")
+    );
+    assert!(
+        chat.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Released { paths } if paths == &["upload:1"]))
+    );
+    assert!(chat.composer(command, None).unwrap().error.is_none());
+    let placed = chat
+        .attach_link("look at this", Some(4), "https://chat.example/a.png")
+        .unwrap();
+    assert_eq!(placed.text, "look https://chat.example/a.png at this");
+    assert_eq!(placed.before, "look https://chat.example/a.png");
+    let placed = chat
+        .attach_link("café", None, "https://chat.example/a.png")
+        .unwrap();
+    assert_eq!(placed.text, "café https://chat.example/a.png ");
 }

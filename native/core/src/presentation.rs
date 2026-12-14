@@ -198,7 +198,20 @@ pub enum ComposerBody {
         placeholder: String,
         hint: String,
         reply: Option<Box<ReplyBar>>,
+        attach: Option<AttachControl>,
     },
+}
+
+#[derive(Deserialize)]
+pub struct AttachControl {
+    pub label: String,
+    pub hint: String,
+}
+
+#[derive(Deserialize)]
+pub struct Placed {
+    pub text: String,
+    pub before: String,
 }
 
 #[derive(Deserialize)]
@@ -230,6 +243,10 @@ pub struct QuoteChoice {
 impl Chat {
     pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
         self.query(json!({"kind":"composer","text":text,"prefix":prefix}))
+    }
+    pub fn attach_link(&self, text: &str, pos: Option<usize>, link: &str) -> Option<Placed> {
+        let caret = pos.map(|pos| text[..pos].encode_utf16().count());
+        self.query(json!({"kind":"attachLink","text":text,"caret":caret,"link":link}))
     }
 }
 

@@ -78,3 +78,26 @@ func TestTheRenamedCLIKeepsTheDataFolderAndPrefersTheNewSetting(t *testing.T) {
 		t.Fatalf("the new data folder should be empty, got %v", err)
 	}
 }
+
+func TestAnUploadLimitThatIsNotAWholeNumberOfMegabytesStopsTheServer(t *testing.T) {
+	for _, row := range []struct {
+		typed string
+		want  int64
+	}{{"25", 25 << 20}, {"0", 0}, {" 100 ", 100 << 20}, {"1048576", 1 << 40}} {
+		if limit, err := uploadLimit(row.typed); err != nil || limit != row.want {
+			t.Errorf("uploadLimit(%q) = %d (%v), want %d bytes", row.typed, limit, err, row.want)
+		}
+	}
+	for _, typed := range []string{"", "1.5", "25MB", "-1", "1048577", "ten"} {
+		if limit, err := uploadLimit(typed); err == nil {
+			t.Errorf("uploadLimit(%q) = %d, want it refused", typed, limit)
+		}
+	}
+	if out, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--upload-limit", "-1"); err == nil || !strings.Contains(err.Error(), "upload limit") {
+		t.Fatalf("serve with a negative limit said %q %v, want it to stop and say why", out, err)
+	}
+	t.Setenv("BLABBRR_UPLOAD_LIMIT", "25MB")
+	if out, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir()); err == nil || !strings.Contains(err.Error(), `"25MB"`) {
+		t.Fatalf("serve with BLABBRR_UPLOAD_LIMIT=25MB said %q %v, want it to stop and name the value", out, err)
+	}
+}

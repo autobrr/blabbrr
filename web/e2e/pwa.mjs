@@ -229,6 +229,24 @@ try {
   await page.waitForSelector(".row[data-row]")
   check(await page.evaluate(() => navigator.serviceWorker.controller !== null), "the service worker installs and takes over the page")
 
+  const shared = await page.evaluate(async () => {
+    const answer = await fetch("api/uploads?name=note.txt", { method: "POST", headers: { "X-Requested-With": "blabbrr" }, body: "kept on the server" })
+    return new URL((await answer.json()).url, document.baseURI).href
+  })
+  const viewer = await context.newPage()
+  await viewer.goto(shared)
+  const opened = await viewer.locator("body").textContent()
+  await viewer.close()
+  await page.reload()
+  await page.waitForSelector(".row[data-row]")
+  await page.waitForFunction(async () => (await (await caches.open("pages")).keys()).length > 0, null, { timeout: 10_000 })
+  const kept = await page.evaluate(async () => (await (await caches.open("pages")).keys()).map((request) => new URL(request.url).pathname))
+  check(
+    opened === "kept on the server" && kept.includes("/") && !kept.some((path) => path.includes("/uploads/")),
+    "an uploaded file opened from the installed app is not stored with the app's pages",
+    JSON.stringify(kept),
+  )
+
   const appPage = (url) => url.origin === origin && url.pathname === "/"
   await context.route(appPage, async (route) => {
     const answer = await route.fetch({ maxRedirects: 0 })

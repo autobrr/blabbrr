@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { closePrivateChat, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -118,6 +118,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     return state.networks.find((entry) => entry.id === open?.network) ?? null
   })
   const mentions = useSessionState((state) => mentionCount(state.buffers))
+  const uploadLimit = useSessionState((state) => state.uploadLimit)
+  const uploading = useSessionState((state) => (state.active === null ? null : (state.uploads.get(state.active) ?? null)))
+  const uploads = useMemo(() => ({ limit: uploadLimit, progress: uploading }), [uploadLimit, uploading])
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => {
@@ -312,8 +315,23 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     })
   }
 
+  const writing = content.kind === "conversation" && buffer !== null ? composerPanel(buffer, network, "", false) : null
+  const takesFiles = writing?.kind === "write" && !writing.server
   const stage = (
-    <main className="stage">
+    <main
+      className="stage"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = takesFiles ? "copy" : "none"
+      }}
+      onDrop={(event) => {
+        const files = [...event.dataTransfer.files]
+        if (files.length === 0) return
+        event.preventDefault()
+        if (takesFiles && buffer !== null) void drafts.attach(buffer.id, files)
+      }}
+    >
       <header className="stage-head">
         {wide ? (
           <IconAction label={channelsDocked ? "Hide the channel list" : "Show the channel list"} onClick={() => docked.toggle("channels")}>
@@ -378,7 +396,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
           <TimelineView noHover={noHover} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
-          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} />
+          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} uploads={uploads} />
         </>
       ) : content.kind === "welcome" ? (
         <section className="welcome">

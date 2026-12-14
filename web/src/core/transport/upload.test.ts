@@ -1,0 +1,65 @@
+import { expect, it } from "vitest"
+
+import { ApiError, createApi } from "./http"
+
+const saved = { url: "uploads/k3wq9d2mzp7abc5x/cat%20nap.png", name: "cat nap.png", size: 3 }
+
+it("sends the file as it is, under its name, and reads the link against the address of this client", async () => {
+  const requests: Array<{ url: string; method?: string; headers: unknown; body: unknown; timed: boolean }> = []
+  const file = new Blob(["png"])
+  const api = createApi({
+    root: "/blabbrr",
+    site: () => "https://chat.example/blabbrr/",
+    fetch: (input, init) => {
+      requests.push({ url: input as string, method: init?.method, headers: init?.headers, body: init?.body, timed: init?.signal instanceof AbortSignal })
+      return Promise.resolve(Response.json(saved, { status: 201 }))
+    },
+  })
+  expect(await api.upload({ name: "cat nap & co.png", size: 3, file })).toEqual({
+    ...saved,
+    url: "https://chat.example/blabbrr/uploads/k3wq9d2mzp7abc5x/cat%20nap.png",
+  })
+  expect(requests).toEqual([{
+    url: "/blabbrr/api/uploads?name=cat+nap+%26+co.png",
+    method: "POST",
+    headers: { "X-Requested-With": "blabbrr", "Content-Type": "application/octet-stream" },
+    body: file,
+    timed: true,
+  }])
+})
+
+it("keeps the link the server gives when it is already a whole address", async () => {
+  for (const url of ["https://files.example/uploads/k3wq9d2mzp7abc5x/a.txt", "HTTP://files.example/uploads/k3wq9d2mzp7abc5x/a.txt"]) {
+    const api = createApi({
+      site: () => "https://chat.example/",
+      exchange: () => Promise.resolve({ status: 201, payload: { ...saved, url } }),
+    })
+    expect((await api.upload({ name: "a.txt", size: 3, file: 7 })).url).toBe(url)
+  }
+})
+
+it("hands the file to the platform and waits longer than for other requests", async () => {
+  const seen: unknown[] = []
+  const api = createApi({
+    exchange: (method, path, options, timeoutMs) => {
+      seen.push({ method, path, file: options.file, body: options.body, timeoutMs })
+      return Promise.resolve({ status: 413, payload: { error: "the file is larger than the 25 MB this server takes" } })
+    },
+  })
+  const refused = await api.upload({ name: "big.iso", size: 9, file: 41 }).catch((error: unknown) => error)
+  expect(refused).toBeInstanceOf(ApiError)
+  expect(refused).toMatchObject({ failure: "rejected", status: 413, message: "the file is larger than the 25 MB this server takes" })
+  expect(seen).toEqual([{ method: "POST", path: "/api/uploads?name=big.iso", file: 41, body: undefined, timeoutMs: 600_000 }])
+})
+
+it("gives a large file more time, enough for a slow line", async () => {
+  const waits: number[] = []
+  const api = createApi({
+    exchange: (_method, _path, _options, timeoutMs) => {
+      waits.push(timeoutMs)
+      return Promise.resolve({ status: 201, payload: saved })
+    },
+  })
+  for (const size of [1, 19_200_000, 19_200_001, 2_000_000_000]) await api.upload({ name: "film.mkv", size, file: 1 })
+  expect(waits).toEqual([600_000, 600_000, 601_000, 62_500_000])
+})

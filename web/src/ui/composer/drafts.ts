@@ -1,16 +1,23 @@
 import { createRef, useCallback, useSyncExternalStore } from "react"
 
-import { appendMention, createComposer } from "@/core/presentation"
+import { appendMention, createComposer, insertLink } from "@/core/presentation"
 import type { PendingReply } from "@/core/timeline"
-import type { BufferId, QuoteMode } from "@/protocol"
+import type { Attachment, BufferId, QuoteMode } from "@/protocol"
 
 export type DraftState = { readonly text: string; readonly replyTo: PendingReply | null; readonly quote: QuoteMode }
 
 const blank: DraftState = { text: "", replyTo: null, quote: "auto" }
 
-export function createDrafts(port: Parameters<typeof createComposer>[0]) {
+type Port = Parameters<typeof createComposer>[0] & {
+  attach(buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void): Promise<void>
+}
+
+export function createDrafts(port: Port) {
   const commands = createComposer(port)
   const input = createRef<HTMLTextAreaElement>()
+  let shown: BufferId | null = null
+  let placed: { buffer: BufferId; text: string; caret: number } | null = null
+  let caretMoved: ((caret: number) => void) | null = null
   let selection: { buffer: BufferId; text: string; range: Parameters<HTMLTextAreaElement["setSelectionRange"]> } | null = null
   let pendingFocus: HTMLTextAreaElement | null = null
   const drafts = new Map<BufferId, DraftState>()
@@ -22,11 +29,13 @@ export function createDrafts(port: Parameters<typeof createComposer>[0]) {
     const saved = selection
     selection = null
     if (!field) return
+    shown = buffer
     if (saved?.buffer === buffer) {
       if (saved.text === field.value) field.setSelectionRange(...saved.range)
       else field.setSelectionRange(field.value.length, field.value.length)
     }
     return () => {
+      shown = null
       selection = {
         buffer, text: field.value,
         range: [field.selectionStart, field.selectionEnd, field.selectionDirection],
@@ -47,6 +56,31 @@ export function createDrafts(port: Parameters<typeof createComposer>[0]) {
     if (focus === "now") input.current?.focus({ preventScroll: true })
   }
 
+  function attach(buffer: BufferId, files: readonly File[]) {
+    return port.attach(buffer, files.map((file) => ({ name: file.name, size: file.size, file })), (link) => {
+      const { text } = read(buffer)
+      const field = shown === buffer ? input.current : null
+      const next = insertLink(text, field?.value === text ? field.selectionStart : text.length, link)
+      placed = field ? { buffer, text: next.text, caret: next.caret } : null
+      if (field) caretMoved?.(next.caret)
+      change(buffer, { text: next.text })
+    })
+  }
+
+  function onCaret(listener: (caret: number) => void) {
+    caretMoved = listener
+    return () => {
+      if (caretMoved === listener) caretMoved = null
+    }
+  }
+
+  function takeCaret(buffer: BufferId, text: string) {
+    const wanted = placed
+    if (wanted?.buffer !== buffer) return null
+    placed = null
+    return wanted.text === text ? wanted.caret : null
+  }
+
   function takeFocus() {
     const target = pendingFocus
     pendingFocus = null
@@ -54,7 +88,7 @@ export function createDrafts(port: Parameters<typeof createComposer>[0]) {
   }
 
   return {
-    commands, change, mention, read, input, takeFocus, restoreSelection,
+    commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

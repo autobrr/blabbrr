@@ -32,9 +32,13 @@ import (
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/push"
 	"github.com/s0up4200/blabbrr/internal/simnet"
+	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
-const waitLimit = 10 * time.Second
+const (
+	waitLimit   = 10 * time.Second
+	uploadLimit = 2 << 20
+)
 
 var fastTiming = ircconn.Timing{
 	Timeout:        2 * time.Second,
@@ -77,7 +81,16 @@ func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Parts{Chat: chat, History: store.Reader(), Accounts: auth.New(store, auth.Options{}), Logins: store.Logins(), Notifier: notifier, Web: site, Log: zerolog.Nop()}
+	files, err := uploads.Open(filepath.Join(t.TempDir(), "uploads"), uploadLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := files.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return Parts{Chat: chat, History: store.Reader(), Accounts: auth.New(store, auth.Options{}), Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: site, Log: zerolog.Nop()}
 }
 
 func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {
@@ -167,7 +180,7 @@ func TestEveryPrivateRouteTurnsAwayAVisitorWhoHasNotSignedIn(t *testing.T) {
 	if !ok {
 		t.Fatal("the handler does not list its routes, so this test cannot see a new one")
 	}
-	public := map[string]bool{"GET /api/auth/check-setup": true, "POST /api/auth/setup": true, "POST /api/auth/login": true, "POST /api/auth/logout": true}
+	public := map[string]bool{"GET /api/auth/check-setup": true, "POST /api/auth/setup": true, "POST /api/auth/login": true, "POST /api/auth/logout": true, "GET /uploads/{token}/{name}": true, "HEAD /uploads/{token}/{name}": true}
 	checked := 0
 	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		route = strings.TrimSuffix(route, "/")

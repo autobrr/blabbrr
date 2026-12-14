@@ -30,7 +30,7 @@ theme.start()
 followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
-const api = createApi({ root: site })
+const api = createApi({ root: site, site: () => new URL(".", document.baseURI).href })
 const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
