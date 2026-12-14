@@ -1,6 +1,34 @@
 # blabbrr clients
 
-Run `make parity` when a change can affect web or desktop client behavior, client builds or the parity checks themselves. For other changes, run focused checks. Skip parity for changes limited to documentation, agent instructions or skills.
+## Check
+
+Before you commit, run `make parity` when a change can affect web or desktop client behavior, client builds or the parity checks themselves. For other changes, run focused checks. Skip parity for changes limited to documentation, agent instructions or skills.
+
+## Module design
+
+Apply these rules to the code you change. Leave unrelated code alone.
+
+- Put substantial behavior behind a small interface. Keep a wrapper or helper only if deleting it would spread complexity across callers.
+- Introduce an abstraction only where two adapters differ, such as a production adapter and a test fake.
+- Pass dependencies in and return results.
+- Use a reducer when state flags can contradict each other.
+- Test the module through its interface. When you move behavior behind that interface, replace tests of the old parts with tests of the behavior there.
+
+## Agent skills
+
+### Issue tracker
+
+Track issues and specs in GitHub Issues for `autobrr/blabbrr`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the six default triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+The server and both clients share one glossary and one set of architecture decisions. See `docs/agents/domain.md`.
+
+## Client parity
 
 Run parity from the repository root with Node, pnpm, Go, Rust and Chromium installed. Set `BLABBRR_CHROMIUM` if Chromium is outside the paths in `web/e2e/browser.mjs`. The Linux and macOS jobs run the same check against a disposable local IRC simulator. Keep tests on that simulator or on local fixtures.
 
