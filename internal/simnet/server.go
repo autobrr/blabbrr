@@ -158,7 +158,7 @@ func (s *Server) DropConnections() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for c := range s.clients {
-		_ = c.conn.Close()
+		s.disconnectLocked(c)
 	}
 }
 
@@ -401,6 +401,10 @@ func (s *Server) read(c *client) {
 func (s *Server) disconnect(c *client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.disconnectLocked(c)
+}
+
+func (s *Server) disconnectLocked(c *client) {
 	if _, present := s.clients[c]; !present {
 		return
 	}
@@ -416,6 +420,9 @@ func (s *Server) disconnect(c *client) {
 func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, present := s.clients[c]; !present {
+		return Heard{}, nil
+	}
 	params := message.Params
 	switch message.Command {
 	case "CAP":

@@ -246,7 +246,7 @@ func awayRefusal(answer ircmsg.Message) (string, bool) {
 
 func (s *Session) Away(ctx context.Context, message string) error {
 	s.mu.Lock()
-	busy, before := s.awaying, s.away
+	busy := s.awaying
 	s.awaying = true
 	s.mu.Unlock()
 	if busy {
@@ -261,26 +261,21 @@ func (s *Session) Away(ctx context.Context, message string) error {
 		refusal = reason
 		return refused
 	}, func() error {
-		params := []string{message}
 		if message == "" {
-			params = nil
+			return s.conn.Send("AWAY")
 		}
-		if err := s.conn.Send("AWAY", params...); err != nil {
-			return err
-		}
-		s.mu.Lock()
-		s.away = message
-		s.mu.Unlock()
-		return nil
+		return s.conn.Send("AWAY", message)
 	})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.awaying = false
-	if refusal == "" {
-		return err
+	switch {
+	case refusal != "":
+		return RefusedError{Target: "AWAY", Reason: refusal}
+	case err == nil || errors.Is(err, ErrUnanswered):
+		s.away = message
 	}
-	s.away = before
-	return RefusedError{Target: "AWAY", Reason: refusal}
+	return err
 }
 
 var nickRefusals = map[string]bool{"431": true, "432": true, "433": true, "435": true, "436": true, "437": true, "438": true, "447": true, "484": true}
@@ -356,7 +351,7 @@ func (s *Session) Rename(ctx context.Context, nick string) (string, error) {
 
 func NormalMask(text string) (string, bool) {
 	text = strings.TrimSpace(text)
-	if text == "" || len(text) > maxMaskLength || strings.ContainsAny(text, " ,\r\n") || strings.Trim(text, "*?!@") == "" {
+	if text == "" || strings.ContainsAny(text, " ,\r\n") || strings.Trim(text, "*?!@") == "" {
 		return "", false
 	}
 	nick, rest, hasUser := strings.Cut(text, "!")
@@ -374,7 +369,10 @@ func NormalMask(text string) (string, bool) {
 			*part = "*"
 		}
 	}
-	return nick + "!" + user + "@" + host, true
+	if mask := nick + "!" + user + "@" + host; len(mask) <= maxMaskLength {
+		return mask, true
+	}
+	return "", false
 }
 
 func (s *Session) SetIgnored(masks []string) {
