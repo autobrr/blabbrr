@@ -87,6 +87,8 @@ type Config struct {
 	OnceCommands    []string
 	OnceSent        func()
 	Channels        []Channel
+	Ignored         []string
+	Away            string
 	Timing          Timing
 	Debug           io.Writer
 }
@@ -100,6 +102,7 @@ type Line struct {
 	Role    domain.Role
 	Time    time.Time
 	Self    bool
+	Quiet   bool
 	MsgID   string
 	ReplyTo string
 }
@@ -139,6 +142,12 @@ type Session struct {
 	readers       []*reader
 	caps          map[string]string
 	awaited       []*awaited
+	inquiries     []*inquiry
+	ignored       []string
+	away          string
+	listed        time.Time
+	renaming      bool
+	awaying       bool
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
@@ -153,7 +162,9 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		done:     make(chan struct{}),
 		channels: slices.Clone(config.Channels),
 		roster:   roster.New(),
+		away:     config.Away,
 	}
+	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
 	go session.run(ctx)
 	return session
@@ -171,6 +182,7 @@ func (s *Session) Stop() {
 
 type SayOptions struct {
 	Action     bool
+	Notice     bool
 	ReplyMsgID string
 	Sent       func(Line) error
 }
@@ -201,8 +213,11 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	if len(pieces) > maxLinesPerSay {
 		return nil, ErrTooLong
 	}
-	kind := domain.KindMessage
-	if action {
+	kind, command := domain.KindMessage, "PRIVMSG"
+	switch {
+	case options.Notice:
+		kind, command = domain.KindNotice, "NOTICE"
+	case action:
 		kind = domain.KindAction
 	}
 	lines := make([]Line, 0, len(pieces))
@@ -215,7 +230,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if action {
 			payload = actionPrefix + piece + ctcpDelimiter
 		}
-		got, err := s.transmit(ctx, "PRIVMSG", target, payload, tags, patience)
+		got, err := s.transmit(ctx, command, target, payload, tags, patience)
 		if err != nil {
 			return lines, fmt.Errorf("%w: %w", ErrOffline, err)
 		}
@@ -230,7 +245,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if got.echo != nil {
 			if confirmed, readable := s.spoken(*got.echo); readable {
 				line = confirmed
-				line.Self = true
+				line.Self, line.Kind = true, kind
 			}
 		}
 		if options.Sent != nil {
@@ -377,8 +392,12 @@ func (s *Session) onRegistered() {
 	if needsIdentify {
 		s.authTimer = time.AfterFunc(s.timing.AuthWait, func() { s.finishAuthentication(generation) })
 	}
+	away := s.away
 	s.mu.Unlock()
 	s.membersChanged(s.roster.Reset())
+	if away != "" {
+		_ = s.conn.Send("AWAY", away)
+	}
 
 	if !needsIdentify {
 		s.joinChannels()
@@ -565,7 +584,7 @@ func (s *Session) isSelf(nick string) bool {
 }
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
-	if s.claim(message) {
+	if s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
@@ -595,7 +614,7 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
-	if len(message.Params) < 2 || s.claim(message) {
+	if len(message.Params) < 2 || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])

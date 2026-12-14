@@ -73,6 +73,28 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 			sent.Opened = messages[0].Buffer
 		}
 		return sent, err
+	case commandNotice:
+		messages, err := b.say(ctx, buffer.Network, parsed.target, parsed.text, ircconn.SayOptions{Notice: true}, request.ClientTag, 0, withoutSecrets)
+		sent := Sent{Messages: messages}
+		if len(messages) > 0 && messages[0].Buffer != buffer.ID && !domain.IsChannelName(parsed.target) {
+			sent.Note = "The notice is in the server buffer."
+		}
+		return sent, err
+	case commandNick:
+		note, err := b.rename(ctx, buffer.Network, parsed.target)
+		return Sent{Note: note}, err
+	case commandWhois:
+		note, err := b.whois(ctx, buffer, parsed.target)
+		return Sent{Note: note}, err
+	case commandList:
+		note, err := b.list(ctx, buffer, parsed.text)
+		return Sent{Note: note}, err
+	case commandAway:
+		note, err := b.away(ctx, buffer.Network, parsed.text)
+		return Sent{Note: note}, err
+	case commandIgnore, commandUnignore:
+		note, err := b.ignore(ctx, buffer.Network, parsed.target, parsed.kind == commandIgnore)
+		return Sent{Note: note}, err
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
@@ -136,6 +158,9 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	options.Sent = func(line ircconn.Line) error {
 		if text := kept(line.Text); text != line.Text {
 			line.Text, line.Style = text, nil
+		}
+		if options.Notice && !domain.IsChannelName(line.Target) {
+			line = aside(line)
 		}
 		tag := lineTag(clientTag, len(stored))
 		var message domain.Message

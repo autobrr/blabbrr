@@ -1,10 +1,12 @@
 package bouncer
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -18,6 +20,13 @@ const (
 	commandPart
 	commandQuote
 	commandModerate
+	commandNotice
+	commandNick
+	commandWhois
+	commandAway
+	commandIgnore
+	commandUnignore
+	commandList
 )
 
 type command struct {
@@ -51,7 +60,11 @@ var modeLetters = map[byte]modeLetter{
 	'v': {moderation.Voice, moderation.Devoice, true},
 }
 
-const masked = "••••••"
+const (
+	masked        = "••••••"
+	maxNickLength = 64
+	maxAwayLength = 300
+)
 
 var secretVerbs = []string{"identify", "register", "ghost", "recover", "release", "regain", "login", "auth"}
 
@@ -80,6 +93,52 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 			return command{}, fmt.Errorf("%w: /msg goes to one nick or channel at a time", ErrInvalid)
 		}
 		return command{kind: commandMessage, target: target, text: words, opens: strings.EqualFold(verb, "query")}, nil
+	case "notice":
+		target, words, _ := strings.Cut(rest, " ")
+		words = strings.TrimSpace(words)
+		if target == "" || words == "" || strings.Contains(target, ",") {
+			return command{}, fmt.Errorf("%w: write /notice, one nick or channel, then the message", ErrInvalid)
+		}
+		return command{kind: commandNotice, target: target, text: words}, nil
+	case "nick":
+		if rest == "" || len(rest) > maxNickLength || strings.ContainsAny(rest, " ,*?!@\r\n") {
+			return command{}, fmt.Errorf("%w: write /nick and the new nick, without spaces", ErrInvalid)
+		}
+		return command{kind: commandNick, target: rest}, nil
+	case "whois":
+		nick, _, _ := strings.Cut(rest, " ")
+		if nick == "" && buffer.Kind == domain.BufferQuery {
+			nick = buffer.Name
+		}
+		if nick == "" || len(nick) > maxNickLength || strings.ContainsAny(nick, ",*?!@\r\n") {
+			return command{}, fmt.Errorf("%w: write /whois and a nick", ErrInvalid)
+		}
+		return command{kind: commandWhois, target: nick}, nil
+	case "away":
+		if len(rest) > maxAwayLength || strings.ContainsAny(rest, "\r\n") {
+			return command{}, fmt.Errorf("%w: an away message is one line of at most %d characters", ErrInvalid, maxAwayLength)
+		}
+		return command{kind: commandAway, text: cmp.Or(rest, "Away")}, nil
+	case "back":
+		return command{kind: commandAway}, nil
+	case "ignore", "unignore":
+		kind := commandIgnore
+		if strings.EqualFold(verb, "unignore") {
+			kind = commandUnignore
+		}
+		if rest == "" && kind == commandIgnore {
+			return command{kind: kind}, nil
+		}
+		mask, valid := ircconn.NormalMask(rest)
+		if !valid {
+			return command{}, fmt.Errorf("%w: write /%s and a nick or a mask, such as /%[2]s troll or /%[2]s *!*@host.example", ErrInvalid, strings.ToLower(verb))
+		}
+		return command{kind: kind, target: mask}, nil
+	case "list":
+		if len(rest) > maxNickLength || strings.ContainsAny(rest, " \r\n") {
+			return command{}, fmt.Errorf("%w: write /list, or /list and one pattern, such as /list *linux*", ErrInvalid)
+		}
+		return command{kind: commandList, text: rest}, nil
 	case "join", "j":
 		name, key, _ := strings.Cut(rest, " ")
 		if name == "" {

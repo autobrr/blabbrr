@@ -46,8 +46,14 @@ type chat struct {
 
 func startChat(t *testing.T) chat {
 	t.Helper()
+	return startChatOn(t, simnet.Options{})
+}
+
+func startChatOn(t *testing.T, network simnet.Options) chat {
+	t.Helper()
 	ctx := t.Context()
-	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
+	server, err := simnet.Listen(ctx, "127.0.0.1:0", network)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +274,7 @@ func TestSendRefusesWhatItCannotDeliver(t *testing.T) {
 		{"no text", SendRequest{Buffer: started.lounge, Text: "   ", ClientTag: "a"}, ErrInvalid},
 		{"no tag", SendRequest{Buffer: started.lounge, Text: "hello"}, ErrInvalid},
 		{"a tag that could match other tags", SendRequest{Buffer: started.lounge, Text: "hello", ClientTag: "a#2"}, ErrInvalid},
-		{"a command blabbrr does not know", SendRequest{Buffer: started.lounge, Text: "/whois zeph", ClientTag: "b"}, ErrUnknownSlash},
+		{"a command blabbrr does not know", SendRequest{Buffer: started.lounge, Text: "/motd irc.example", ClientTag: "b"}, ErrUnknownSlash},
 		{"the status buffer", SendRequest{Buffer: started.status, Text: "hello", ClientTag: "c"}, ErrNotSendable},
 		{"a channel that does not exist", SendRequest{Buffer: 9999, Text: "hello", ClientTag: "d"}, history.ErrNotFound},
 		{"a reply to a line that does not exist", SendRequest{Buffer: started.lounge, Text: "hello", ClientTag: "e", ReplyTo: 9999}, history.ErrNotFound},

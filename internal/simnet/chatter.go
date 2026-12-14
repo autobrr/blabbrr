@@ -222,6 +222,9 @@ func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
 
 	replies := make(chan Heard, 64)
 	server.OnHeard(func(heard Heard) {
+		if heard.Command == "NOTICE" {
+			return
+		}
 		select {
 		case replies <- heard:
 		default:

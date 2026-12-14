@@ -152,6 +152,7 @@ func (s *Session) onAnswer(_ string, message ircmsg.Message, err error) {
 	reply := moderation.Reply{Nick: message.Nick(), Command: message.Command, Params: message.Params}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.answerInquiriesLocked(message)
 	for _, pending := range s.readers {
 		if !pending.reading.Done() && pending.reading.Take(reply) && pending.reading.Done() {
 			close(pending.finished)
@@ -171,6 +172,7 @@ func (s *Session) dropWaitersLocked() {
 		settle(pending, ErrOffline)
 	}
 	s.waiters = nil
+	s.dropInquiriesLocked()
 	for _, pending := range s.readers {
 		if !pending.offline && !pending.reading.Done() {
 			pending.offline = true

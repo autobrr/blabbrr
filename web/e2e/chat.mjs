@@ -188,14 +188,14 @@ await page.keyboard.press("Escape")
 await page.waitForFunction(() => document.querySelector("[data-panel='search']") === null)
 check(await page.evaluate(() => document.activeElement?.tagName === "TEXTAREA" || document.activeElement === document.body), "Escape closes search")
 
-await page.fill(".composer textarea", "/whois zeph")
+await page.fill(".composer textarea", "/motd irc.example")
 await page.keyboard.press("Enter")
 await page.waitForSelector(".composer-refusal", { timeout: 5000 })
 const refusal = await page.locator(".composer-refusal").textContent()
-check(refusal === "blabbrr does not know /whois. To send it to the server as it is, type /quote WHOIS zeph", "a command blabbrr does not know says how to send it anyway", refusal)
+check(refusal === "blabbrr does not know /motd. To send it to the server as it is, type /quote MOTD irc.example", "a command blabbrr does not know says how to send it anyway", refusal)
 await shot("send-failed", page.locator(".stage"))
 check(
-  (await page.inputValue(".composer textarea")) === "/whois zeph" && (await page.locator(".row[data-pending]").count()) === 0,
+  (await page.inputValue(".composer textarea")) === "/motd irc.example" && (await page.locator(".row[data-pending]").count()) === 0,
   "the refused command stays in the box and never shows as a sent line",
 )
 await page.fill(".composer textarea", "")
