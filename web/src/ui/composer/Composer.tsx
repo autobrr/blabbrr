@@ -12,6 +12,8 @@ import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, useDraft } from "./drafts"
 import { MentionList } from "./MentionList"
 
+const probeShowsAttach = Boolean(0)
+
 type Props = {
   readonly drafts: ReturnType<typeof createDrafts>
   readonly buffer: Buffer
@@ -260,7 +262,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
         />
       )}
       <div className="composer-row">
-        {false && panel.attach !== null && (
+        {panel.attach !== null && probeShowsAttach && (
           <>
             <input
               ref={picker}
