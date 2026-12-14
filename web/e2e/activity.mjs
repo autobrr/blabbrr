@@ -870,8 +870,10 @@ async function copyFeedback(url) {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     }
     const start = async () => {
+      const index = await page.evaluate(() => window.writes.length)
       await press()
-      return page.evaluate(() => window.writes.length - 1)
+      assert.equal(await page.evaluate(() => window.writes.length), index + 1)
+      return index
     }
     const finish = async (index, accepted) => {
       const raw = await page.evaluate(([index, accepted]) => {
