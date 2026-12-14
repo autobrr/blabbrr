@@ -145,7 +145,7 @@ check((await panel.locator(".search-keys kbd").count()) === 5, "the keys are lis
 await page.keyboard.press("Escape")
 
 const phone = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
-await phone.page.getByRole("button", { name: "Search history", exact: true }).tap()
+await phone.page.locator(".stage-head").getByRole("button", { name: "Search history", exact: true }).tap()
 const small = phone.page.locator("[data-panel='search']")
 await small.waitFor()
 check((await small.locator(".search-switch kbd").count()) === 0 && (await small.locator(".search-keys").count()) === 0, "a phone shows no keyboard hints")

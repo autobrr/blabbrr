@@ -3725,7 +3725,8 @@ fn inspect_network_groups(rt: &mut Runtime<Window>, web: &Value) {
         if key == &name {
             option(rt, "fold");
             assert!(rt.find(&fold).is_none());
-            assert!(rt.find(&format!("server-{id}")).is_some());
+            assert!(rt.find(&format!("server-{id}")).is_none());
+            assert!(rt.find(&format!("join-{id}")).is_none());
         }
         assert_eq!(items(expected).len(), 3);
         for (i, state) in items(expected).iter().enumerate() {
@@ -3738,7 +3739,7 @@ fn inspect_network_groups(rt: &mut Runtime<Window>, web: &Value) {
                 .find(|e| !e.exiting && e.key.as_ref() == Some(key))
                 .unwrap();
             assert_eq!(button.expanded, state.as_bool(), "expanded state of {key}");
-            assert!(rt.find(&active).is_some());
+            assert_eq!(rt.find(&active).is_some(), state.as_bool().unwrap());
         }
     }
     option(rt, "messages");
@@ -3786,7 +3787,7 @@ fn compare_private_rooms(rt: &mut Runtime<Window>, web: &Value, query: u64) {
             .unwrap();
         assert_eq!(name.text, room.label);
         compare_ink(name.text_color.unwrap(), &sample["ink"], "active DM");
-        let key = format!("private-{}", rt.state.chat.network().unwrap().id);
+        let key = String::from("directClosed");
         let section = elements
             .iter()
             .find(|e| !e.exiting && e.key.as_ref() == Some(&key))
@@ -3796,8 +3797,8 @@ fn compare_private_rooms(rt: &mut Runtime<Window>, web: &Value, query: u64) {
             .find(|e| !e.exiting && e.path.starts_with(&section.path) && e.text.is_some())
             .unwrap();
         assert_eq!(heading.text.as_deref(), sample["label"]["text"].as_str());
-        let indent = sample["indent"].as_f64().unwrap() as f32;
-        for item in [heading, name] {
+        for (item, field) in [(heading, "inset"), (name, "indent")] {
+            let indent = sample[field].as_f64().unwrap() as f32;
             let actual = item.rect[0] - room.rect[0];
             assert!(
                 (actual - indent).abs() < 1.,
@@ -3807,7 +3808,7 @@ fn compare_private_rooms(rt: &mut Runtime<Window>, web: &Value, query: u64) {
         }
         assert!(
             (section.rect[1] + section.rect[3] - room.rect[1]).abs() < 1.,
-            "Private should sit directly above its first conversation"
+            "Direct messages should sit directly above its first conversation"
         );
         let top = sample["label"]["top"].as_f64().unwrap() as f32;
         assert!((heading.rect[1] - section.rect[1] - top).abs() < 1.);

@@ -88,7 +88,9 @@ export function sidePanels({ wide, roomy, channels, people, hasMembers }: PanelI
 export const groupLabels = {
   sidebar: "Networks and channels",
   muted: "Muted networks",
-  private: "Private",
+  pinned: "Pinned",
+  direct: "Direct messages",
+  following: "Networks",
   networks: "Your networks",
   scope: "Where to search",
   scheme: "Light or dark",

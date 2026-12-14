@@ -21,3 +21,9 @@ const mutedOpen = stored<boolean>("snug.mutedOpen", (value) => value === true, f
 export function useMutedOpen(): { readonly open: boolean; readonly setOpen: (open: boolean) => void } {
   return { open: mutedOpen.useValue(), setOpen: mutedOpen.write }
 }
+
+export const sectionFolds = {
+  pinned: stored("snug.pinnedClosed", (value) => value === true, false),
+  direct: stored("snug.directClosed", (value) => value === true, false),
+  following: stored("snug.networksClosed", (value) => value === true, false),
+}

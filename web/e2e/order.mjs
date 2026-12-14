@@ -66,7 +66,7 @@ check(start[0] === "Simnet" && start.slice(1).join() === extras.join(), "the dem
 const sizes = await page.evaluate(() => {
   const room = document.querySelector(".sidebar .room")
   const row = document.querySelector(".sidebar .network-row")
-  const slots = [...document.querySelectorAll(".network-groups > .network-slot")]
+  const slots = [...document.querySelectorAll(".following-networks > .network-slot")]
   return {
     room: room.getBoundingClientRect().height,
     row: row.getBoundingClientRect().height,

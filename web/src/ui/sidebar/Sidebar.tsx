@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, waiting, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -10,7 +10,7 @@ import {
   Plus,
   Search,
   Settings,
-  SquareTerminal,
+  MessageSquare,
 } from "lucide-react"
 import { useId, type ReactNode } from "react"
 
@@ -20,7 +20,7 @@ import { ActionMenu, ActionMenuButton, IconAction, keys, networkIcons, roomIcons
 import { useNetworkSwitch } from "../networks"
 import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
-import { useFolds, useMutedOpen } from "./folds"
+import { sectionFolds, useFolds, useMutedOpen } from "./folds"
 import { NetworkMark } from "./NetworkMark"
 
 type Props = {
@@ -53,7 +53,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
-  const { following, quiet } = sidebarFor(networks, buffers, active, gather)
+  const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge } = sidebarFor(networks, buffers, active, gather)
   const allIds = networks.map((network) => network.id)
   const followingIds = following.map(({ network }) => network.id)
   const quietIds = quiet.map(({ network }) => network.id)
@@ -88,8 +88,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
     }
     return groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   }
-  const room = (shut: boolean, { network, pinned }: NetworkSection) => (buffer: Buffer, index: number, peers: readonly Buffer[]) => {
-    const tucked = shut && !pinned.has(buffer.id)
+  const room = ({ buffer, network, peers, index }: NetworkSection["rooms"][number], grouped: boolean, tucked = false) => {
     const badge = roomBadge(buffer)
     return (
       <li key={buffer.id} className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
@@ -100,15 +99,17 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
               className="room"
               aria-current={buffer.id === active ? "page" : undefined}
               data-muted={buffer.muted ? "" : undefined}
-              data-unread={buffer.unread > 0 && !buffer.muted ? "" : undefined}
+              data-unread={badge ? "" : undefined}
               onPointerEnter={() => session.warm(buffer.id)}
               onFocus={() => session.warm(buffer.id)}
               onClick={() => onPick(buffer.id)}
             >
+              {buffer.kind === "query" && <MessageSquare className="room-icon" size={15} aria-hidden />}
               <span className="room-name">{buffer.name}</span>
-              {buffer.pinned && <Pin size={13} aria-label="Pinned" />}
+              {!grouped && buffer.pinned && <Pin size={13} aria-label="Pinned" />}
               {buffer.muted && <BellOff size={13} aria-label="Muted" />}
-              {badge && <span className={badge.mention ? "badge badge-mention" : "badge"} aria-label={badge.title}>{badge.label}</span>}
+              <Badge value={badge} />
+              {grouped && <span className="room-network" title={network.name}>{network.name}</span>}
             </button>
           </ActionMenu>
         </div>
@@ -117,9 +118,9 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   }
 
   const networkSection = (section: NetworkSection, grip: Grip) => {
-    const { network, server, channels, queries, dot, tooltip, pinned, unread } = section
+    const { network, server, rooms, dot, tooltip, unread } = section
     const shut = folded.has(network.id)
-    const privateTucked = shut && queries.every((buffer) => !pinned.has(buffer.id))
+
     return (
       <section key={network.id} className="network">
         <NetworkRow
@@ -134,83 +135,47 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
           grip={grip}
           moves={{ up: step(network.id, section.up), down: step(network.id, section.down) }}
         >
-          {folding ? (
-            <>
-              <button
-                type="button"
-                className="network-head"
-                data-mode="fold"
-                data-phase={network.phase}
-                data-muted={network.muted ? "" : undefined}
-                aria-expanded={!shut}
-                aria-controls={`${listId}-${network.id}`}
-                title={tooltip}
-                onClick={() => setFolded(network.id, !shut)}
-              >
-                <ChevronDown className="network-chevron" data-state={shut ? "closed" : "open"} aria-hidden />
-                {marked && <NetworkMark network={network} />}
-                <span className="network-name">{network.name}</span>
-                <span className="phase-dot" data-dot={dot} aria-hidden />
-                {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
-              </button>
-              {server !== undefined && (
-                <IconAction
-                  label={`${network.name} server messages`}
-                  size="icon-sm"
-                  className="network-server pointer-fine:size-7"
-                  aria-current={server.id === active ? "page" : undefined}
-                  data-unread={waiting(server) ? "" : undefined}
-                  onClick={() => onPick(server.id)}
-                >
-                  <SquareTerminal aria-hidden />
-                </IconAction>
-              )}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="network-fold"
-                data-state={shut ? "closed" : "open"}
-                aria-expanded={!shut}
-                aria-controls={`${listId}-${network.id}`}
-                aria-label={`${network.name} channels`}
-                title={shut ? "Expand" : "Collapse"}
-                onClick={() => setFolded(network.id, !shut)}
-              >
-                <ChevronDown aria-hidden />
-              </button>
-              <button
-                type="button"
-                className="network-head"
-                data-phase={network.phase}
-                data-muted={network.muted ? "" : undefined}
-                aria-current={server !== undefined && server.id === active ? "page" : undefined}
-                title={tooltip}
-                disabled={server === undefined}
-                onClick={() => server !== undefined && onPick(server.id)}
-              >
-                {marked && <NetworkMark network={network} />}
-                <span className="network-name">{network.name}</span>
-                <span className="phase-dot" data-dot={dot} aria-hidden />
-                {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
-              </button>
-            </>
+          {!folding && (
+            <button
+              type="button"
+              className="network-fold"
+              data-state={shut ? "closed" : "open"}
+              aria-expanded={!shut}
+              aria-controls={`${listId}-${network.id}`}
+              aria-label={`${network.name} channels`}
+              title={shut ? "Expand" : "Collapse"}
+              onClick={() => setFolded(network.id, !shut)}
+            >
+              <ChevronDown aria-hidden />
+            </button>
           )}
+          <button
+            type="button"
+            className="network-head"
+            data-mode={folding ? "fold" : undefined}
+            data-phase={network.phase}
+            data-muted={network.muted ? "" : undefined}
+            aria-expanded={folding ? !shut : undefined}
+            aria-controls={folding ? `${listId}-${network.id}` : undefined}
+            aria-current={server?.id === active ? "page" : undefined}
+            title={tooltip}
+            disabled={!folding && !server}
+            onClick={() => {
+              if (folding) setFolded(network.id, !shut)
+              else if (server) onPick(server.id)
+            }}
+          >
+            {folding && <ChevronDown className="network-chevron" data-state={shut ? "closed" : "open"} aria-hidden />}
+            {marked && <NetworkMark network={network} />}
+            <span className="network-name">{network.name}</span>
+            <span className="phase-dot" data-dot={dot} aria-hidden />
+            {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
+            <Badge value={shut ? section.foldedBadge : section.serverBadge} />
+          </button>
         </NetworkRow>
         {section.detail !== undefined && <p className="network-detail">{section.detail}</p>}
         <div className="network-rooms" id={`${listId}-${network.id}`}>
-          {channels.length > 0 && <ul>{channels.map(room(shut, section))}</ul>}
-          {queries.length > 0 && (
-            <>
-              <div className="tuck-row" data-tucked={privateTucked ? "" : undefined}>
-                <div className="tuck">
-                  <p className="list-label">{groupLabels.private}</p>
-                </div>
-              </div>
-              <ul>{queries.map(room(shut, section))}</ul>
-            </>
-          )}
+          {rooms.length > 0 && <ul>{rooms.map(entry => room(entry, false, shut))}</ul>}
         </div>
       </section>
     )
@@ -238,13 +203,29 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
       </div>
       <div className="sidebar-scroll">
         <div className="network-groups">
-          <SortableList items={followingIds} name={nameOf} onMove={reorder}>
-            {following.map((section) => (
-              <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
-                {(grip) => networkSection(section, grip)}
-              </SortableItem>
-            ))}
-          </SortableList>
+          {pinned.length > 0 && (
+            <SidebarGroup name="pinned" badge={pinnedBadge}>
+              <ul>{pinned.map(entry => room(entry, true))}</ul>
+            </SidebarGroup>
+          )}
+          {direct.length > 0 && (
+            <SidebarGroup name="direct" badge={directBadge}>
+              <ul>{direct.map(entry => room(entry, true))}</ul>
+            </SidebarGroup>
+          )}
+          {following.length > 0 && (
+            <SidebarGroup name="following" badge={networksBadge}>
+              <div className="following-networks">
+                <SortableList items={followingIds} name={nameOf} onMove={reorder}>
+                  {following.map((section) => (
+                    <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
+                      {(grip) => networkSection(section, grip)}
+                    </SortableItem>
+                  ))}
+                </SortableList>
+              </div>
+            </SidebarGroup>
+          )}
           {quiet.length > 0 && (
             <section className="muted-group" aria-label={groupLabels.muted}>
               <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
@@ -291,6 +272,30 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   )
 }
 
+function Badge({ value }: { value: ReturnType<typeof roomBadge> }) {
+  return value && <span className={value.mention ? "badge badge-mention" : "badge"} aria-label={value.title}>{value.label}</span>
+}
+
+function SidebarGroup({ name, badge, children }: {
+  name: keyof typeof sectionFolds
+  badge: ReturnType<typeof roomBadge>
+  children: ReactNode
+}) {
+  const preference = sectionFolds[name]
+  const closed = preference.useValue()
+  const id = useId()
+  return (
+    <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
+      <button className="list-label" type="button" aria-expanded={!closed} aria-controls={id} onClick={() => preference.write(!closed)}>
+        <span>{groupLabels[name]}</span>
+        {closed && <Badge value={badge} />}
+        <ChevronDown size={14} data-state={closed ? "closed" : "open"} aria-hidden />
+      </button>
+      <div id={id} hidden={closed}>{children}</div>
+    </section>
+  )
+}
+
 type NetworkRowProps = {
   readonly section: NetworkSection
   readonly shut: boolean
@@ -332,11 +337,6 @@ function NetworkRow({ section, shut, onFold, onMarkAllRead, onConversation, onEd
     <ActionMenu actions={actions} holdOpens={false}>
       <div className="network-row" {...grip}>
         {children}
-        {server && (
-          <IconAction label={`Join a channel on ${network.name}`} size="icon-sm" className="network-join pointer-fine:size-7" onClick={run.join}>
-            <Plus aria-hidden />
-          </IconAction>
-        )}
         <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" />
         <GripVertical className="network-grip" aria-hidden />
       </div>

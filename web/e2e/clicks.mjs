@@ -22,13 +22,14 @@ const look = async () => {
   return page.evaluate(() => {
     const row = document.querySelector(".sidebar .network-row")
     const head = row.querySelector(".network-head")
-    const server = row.querySelector(".network-server")
+    const extra = row.querySelector(".network-server, .network-join")
     const left = (element) => Math.round(element?.getBoundingClientRect().left ?? -1)
     return {
       mode: head.dataset.mode ?? "messages",
       fold: row.querySelector(".network-fold") !== null,
       expanded: head.getAttribute("aria-expanded"),
-      server: server === null ? null : { shown: getComputedStyle(server).opacity !== "0", current: server.getAttribute("aria-current") },
+      extra: extra !== null, current: head.getAttribute("aria-current"),
+      options: getComputedStyle(row.querySelector(".network-menu")).opacity,
       nameLeft: left(head.querySelector(".network-mark") ?? head.querySelector(".network-name")),
       roomLeft: left(document.querySelector(".sidebar .room .room-name")),
     }
@@ -38,7 +39,7 @@ const look = async () => {
 await page.click(".room:has-text('#help')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")
 let now = await look()
-check(now.mode === "messages" && now.fold && now.server === null && now.nameLeft === now.roomLeft, "at first the name opens server messages beside its own fold button", JSON.stringify(now))
+check(now.mode === "messages" && now.fold && !now.extra && now.nameLeft === now.roomLeft, "at first the name opens server messages beside its own fold button", JSON.stringify(now))
 await page.locator(".sidebar .network-head").click()
 check((await title()) === "Simnet", "clicking the name opens the server messages", await title())
 await page.click(".room:has-text('#help')")
@@ -62,23 +63,18 @@ now = await look()
 check(now.nameLeft === now.roomLeft, "the network name still lines up with its channels", JSON.stringify(now))
 await page.mouse.move(700, 450)
 now = await look()
-check(now.server?.shown === false, "the server messages button stays out of the way until you point at the network", JSON.stringify(now.server))
+check(!now.extra && now.options === "1", "the network menu is always available without a separate server button", JSON.stringify(now))
 await page.locator(".sidebar .network-head").click()
 now = await look()
 check(now.expanded === "false" && (await title()) === "#help", "clicking the name collapses the channels and leaves the chat where it was", JSON.stringify({ ...now, title: await title() }))
 await page.locator(".sidebar .network-head").click()
 await page.locator(".sidebar .network-row").hover()
 now = await look()
-check(now.server?.shown === true, "pointing at the network shows its server messages button", JSON.stringify(now.server))
-await page.getByRole("button", { name: "Simnet server messages" }).click()
-await page.evaluate(() => document.activeElement?.blur())
-await page.mouse.move(700, 450)
+check(!now.extra && now.options === "1", "hovering adds no other buttons")
+await page.getByRole("button", { name: "Simnet options" }).click()
+await page.getByRole("menuitem", { name: "Open server messages" }).click()
 now = await look()
-check(
-  (await title()) === "Simnet" && now.server?.current === "page" && now.server.shown,
-  "that button opens the server messages, and stays lit while they are open",
-  JSON.stringify({ ...now.server, title: await title() }),
-)
+check((await title()) === "Simnet" && now.current === "page", "the menu opens server messages and highlights the network")
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/clicks-fold.png`, clip: { x: 0, y: 0, width: 300, height: 340 } })
 }
@@ -93,10 +89,10 @@ await phone.page.getByRole("button", { name: "Show networks and channels" }).tap
 await phone.page.waitForFunction(() => document.querySelector(".panes")?.dataset.shown === "start")
 const handset = await phone.page.evaluate(() => {
   const head = document.querySelector(".sidebar .network-head")
-  const server = document.querySelector(".sidebar .network-server")
-  return { mode: head?.dataset.mode, height: Math.round(head?.getBoundingClientRect().height ?? 0), server: server !== null && getComputedStyle(server).opacity !== "0" }
+  const extra = document.querySelector(".sidebar .network-server, .sidebar .network-join")
+  return { mode: head?.dataset.mode, height: Math.round(head?.getBoundingClientRect().height ?? 0), extra: extra !== null, menu: !!document.querySelector(".sidebar .network-menu") }
 })
-check(handset.mode === "fold" && handset.height >= 44 && handset.server, "a phone follows the same choice, with a thumb-sized name and the server button always shown", JSON.stringify(handset))
+check(handset.mode === "fold" && handset.height >= 44 && !handset.extra && handset.menu, "a phone keeps the large fold target and only the network menu", JSON.stringify(handset))
 await phone.browser.close()
 
 await openSettings(page, "interface")

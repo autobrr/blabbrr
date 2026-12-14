@@ -1030,8 +1030,10 @@ async function measureNetworkGroups() {
     const open = await read()
     await button.click()
     const closed = await read()
-    await sidebar.locator('.room[aria-current="page"]').waitFor()
+    const room = sidebar.locator('.room[aria-current="page"]')
+    await room.waitFor({ state: "hidden" })
     await button.click()
+    await room.waitFor()
     const states = [open, closed, await read()]
     assert.deepEqual(states, [true, false, true])
     return states
@@ -1542,12 +1544,12 @@ try {
   }, catalog.themes)
   await page.keyboard.press("Escape")
   await palette.waitFor({ state: "hidden" })
-  await composer.fill("/query CopperComet Hello from Chromium")
+  await composer.fill("/query CopperComet")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "CopperComet")
   const privateRooms = []
   const query = page.locator('.sidebar .room[aria-current="page"]', { hasText: "CopperComet" })
-  const heading = page.locator(".network-rooms").filter({ has: page.locator('.room[aria-current="page"]') }).locator(".list-label")
+  const heading = page.locator('[data-group="direct"] .list-label')
   await page.evaluate(() => {
     const newValue = JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })
     window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
@@ -1557,23 +1559,25 @@ try {
     await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)
     const { label, row, name } = await heading.evaluate((node) => {
       const box = node.getBoundingClientRect()
-      const style = getComputedStyle(node)
-      const current = node.closest(".network-rooms").querySelector('.room[aria-current="page"]')
+      const title = node.querySelector("span")
+      const bounds = title.getBoundingClientRect()
+      const current = node.closest(".sidebar-group").querySelector('.room[aria-current="page"]')
       return {
-        label: { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) },
+        label: { text: title.textContent.toUpperCase(), x: bounds.x, bottom: box.bottom, top: bounds.y - box.y },
         row: current.getBoundingClientRect().toJSON(),
         name: current.querySelector(".room-name").getBoundingClientRect().toJSON(),
       }
     })
-    assert.equal(label.text, "Private")
-    assert.ok(Math.abs(label.x - name.x) < 0.1)
+    assert.equal(label.text, "DIRECT MESSAGES")
+    assert.ok(label.x < name.x)
     assert.ok(Math.abs(label.bottom - row.y) < 0.1, JSON.stringify({ label, row, value }))
     const [room] = await measureControls(query)
-    privateRooms.push({ size, label, indent: name.x - row.x, ink: room.ink, style: await measureControls(heading) })
+    privateRooms.push({ size, label, inset: label.x - row.x, indent: name.x - row.x, ink: room.ink, style: await measureControls(heading) })
   }
   await checkSelection(query)
   conversations.query = await menuFor("CopperComet")
-  await page.keyboard.press("Escape")
+  await entries.filter({ hasText: "Close private chat" }).click()
+  await page.locator(".sidebar .room", { hasText: "CopperComet" }).waitFor({ state: "detached" })
   await page.click(".room:has-text('#lounge')")
   console.log(JSON.stringify({ compose, pending, suggestions, messageActions, privateRooms, layouts, dialogs, previews, colors, soju, rosters, networks, conversations, search, appearance, settingsViews }))
 } finally {
