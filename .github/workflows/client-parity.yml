@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -86,6 +86,8 @@ jobs:
         run: make -o web-deps parity-timing
       - name: Check pane timing and viewport changes in Chromium and WebKit
         if: runner.os == 'macOS' && github.ref_type != 'tag'
+        env:
+          PROBE_SHARD: ${{ matrix.shard }}
         run: |
           bash .github/probe-swipe.sh
           exit 1

@@ -1,0 +1,6 @@
+const { chromium } = await import(process.argv[2])
+const browser = await chromium.launch()
+const session = await browser.newBrowserCDPSession()
+const info = await session.send("SystemInfo.getInfo")
+console.log("PROBE-INFO launch " + JSON.stringify({ devices: info.gpu.devices.map((d) => [d.vendorString, d.deviceString].join("|")), renderer: info.gpu.auxAttributes?.glRenderer ?? null, features: info.gpu.featureStatus }))
+await browser.close()
