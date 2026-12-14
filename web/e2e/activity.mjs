@@ -864,9 +864,16 @@ async function copyFeedback(url) {
         value: { writeText: text => new Promise((resolve, reject) => window.writes.push({ text, resolve, reject })) },
       })
     })
+    const press = async () => {
+      await copy.waitFor()
+      const box = await copy.boundingBox()
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    }
     const start = async () => {
-      await copy.click()
-      return page.evaluate(() => window.writes.length - 1)
+      const index = await page.evaluate(() => window.writes.length)
+      await press()
+      assert.equal(await page.evaluate(() => window.writes.length), index + 1)
+      return index
     }
     const finish = async (index, accepted) => {
       const raw = await page.evaluate(([index, accepted]) => {
@@ -907,7 +914,7 @@ async function copyFeedback(url) {
       await check(accepted ? "Copied" : "Copy text")
     }
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }))
-    await copy.click()
+    await press()
     await page.clock.runFor(16)
     assert.deepEqual(problems.filter(issue => issue.startsWith("pageerror:")), [])
     await check("Copy text")
