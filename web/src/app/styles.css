@@ -337,6 +337,7 @@
     display: flex;
     block-size: 100%;
     transform: translate3d(calc((var(--pane-offset, 0) - 1) * var(--pane-width)), 0, 0);
+    will-change: transform;
   }
 
   .pane-track:dir(rtl) {
@@ -386,6 +387,7 @@
     background: oklch(0 0 0 / 0.45);
     opacity: 0;
     pointer-events: none;
+    will-change: opacity;
   }
 
   .panes:is([data-landing="start"], [data-landing="end"]) .panes-scrim {
