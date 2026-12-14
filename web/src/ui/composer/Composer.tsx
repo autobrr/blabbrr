@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { CornerDownRight, SendHorizontal, X } from "lucide-react"
+import { CornerDownRight, Paperclip, SendHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
@@ -248,6 +248,9 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
         />
       )}
       <div className="composer-row">
+        <button type="button" className="icon-button attach" aria-label="Attach a file" title="Attach a file, or paste or drop one">
+          <Paperclip size={18} aria-hidden />
+        </button>
         <textarea
           ref={input}
           rows={1}
