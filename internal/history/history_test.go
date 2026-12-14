@@ -22,7 +22,7 @@ type rooms struct {
 	help   domain.BufferID
 }
 
-var firstMoment = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+var firstMoment = time.Date(2026, 1, 10, 12, 0, 0, 0, time.Local)
 
 func openRooms(t *testing.T) rooms {
 	t.Helper()
