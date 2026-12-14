@@ -289,7 +289,7 @@ func scanMessage(rows *sql.Rows) (domain.Message, error) {
 		replyLead    int
 		replyNick    string
 		replySnippet string
-		style        string
+		style        []byte
 		role         string
 		speaker      string
 		cut          int
@@ -299,9 +299,7 @@ func scanMessage(rows *sql.Rows) (domain.Message, error) {
 	if err != nil {
 		return domain.Message{}, err
 	}
-	if style != "" && json.Unmarshal([]byte(style), &message.Style) != nil {
-		message.Style = nil
-	}
+	message.Style = readMessageStyle(message.Text, style)
 	message.Kind = domain.MessageKind(kind)
 	message.Role = domain.Role(role)
 	message.Self = flags&flagSelf != 0

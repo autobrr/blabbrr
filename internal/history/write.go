@@ -344,7 +344,7 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		}
 		reply.Body = replyBody(draft.Text, lead)
 	}
-	style, err := encodeStyle(draft.Style)
+	style, err := messageStyle(draft.Text, draft.Style)
 	if err != nil {
 		return domain.Message{}, err
 	}

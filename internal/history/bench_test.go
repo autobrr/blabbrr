@@ -38,7 +38,7 @@ var benchChat = []string{
 	"does the new filter take a regex in the release name field",
 }
 
-func seedBenchStore(tb testing.TB) (*Store, benchRooms) {
+func openBenchStore(tb testing.TB) (*Store, benchRooms) {
 	tb.Helper()
 	ctx := tb.Context()
 	store, err := Open(ctx, filepath.Join(tb.TempDir(), "bench.db"))
@@ -63,6 +63,13 @@ func seedBenchStore(tb testing.TB) (*Store, benchRooms) {
 		*room = buffer.ID
 	}
 
+	return store, rooms
+}
+
+func seedBenchStore(tb testing.TB) (*Store, benchRooms) {
+	tb.Helper()
+	ctx := tb.Context()
+	store, rooms := openBenchStore(tb)
 	random := rand.New(rand.NewPCG(7, 11))
 	moment := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	drafts := make([]Draft, 0, benchBatch)
@@ -180,4 +187,39 @@ func BenchmarkPage(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkAnnounceHistory(b *testing.B) {
+	ctx := b.Context()
+	store, rooms := openBenchStore(b)
+	var drafts [64]Draft
+	count := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		for i := range drafts {
+			count++
+			title := "Quiet.Harbor." + strconv.Itoa(1990+count%36) + ".1080p.WEB-DL.x264-GRP"
+			url := "https://tracker.example.invalid/torrents.php?id=" + strconv.Itoa(count)
+			drafts[i] = Draft{
+				Buffer: rooms.announce, Time: 1_750_000_000_000 + domain.UnixMilli(count),
+				Kind: domain.KindMessage, Nick: "Announcer",
+				Text: "NEW " + title + " " + url,
+				Style: []domain.Span{
+					{Text: "NEW ", Bold: true, Fg: "#00cc44"},
+					{Text: title, Bold: true},
+					{Text: " "},
+					{Text: url, Fg: "#0000ff", Underline: true},
+				},
+			}
+		}
+		if _, err := store.Append(ctx, drafts[:]...); err != nil {
+			b.Fatal(err)
+		}
+	}
+	var size int64
+	if err := store.writer.QueryRowContext(ctx, "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size").Scan(&size); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportMetric(float64(size)/float64(count), "db-bytes/line")
+	b.ReportMetric(float64(count)/b.Elapsed().Seconds(), "lines/s")
 }
