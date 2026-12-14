@@ -123,10 +123,10 @@ func (b *Bouncer) Maintain(ctx context.Context) error {
 
 func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 	jobs, err := b.reader.Due(ctx, now)
-	if err != nil || len(jobs) == 0 {
+	if err != nil {
 		return err
 	}
-	queue := slices.Clone(jobs)
+	queue := jobs
 	pause := time.NewTimer(0)
 	defer pause.Stop()
 	for len(queue) > 0 {
@@ -153,7 +153,7 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 		}
 		took, err := perform(ctx, b, func(ctx context.Context) (time.Duration, error) {
 			start := time.Now()
-			buffer, removed, err := b.store.PruneStep(ctx, batch)
+			buffer, removed, err := b.store.PruneStep(ctx, batch, start)
 			if err == nil && removed != 0 {
 				b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 			}
@@ -166,7 +166,7 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 		pause.Reset(max(expiryBudget, 4*took))
 	}
 	_, err = perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, b.store.FinishExpiry(ctx, jobs[0], now)
+		return struct{}{}, b.store.FinishExpiry(ctx, jobs, now)
 	})
 	return err
 }

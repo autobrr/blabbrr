@@ -705,7 +705,9 @@ export function createSession(options: SessionOptions): Session {
 
   const refreshHistory = (was: Buffer | undefined, next: Buffer, head: MessageId) => {
     if (!was || (next.historyVersion ?? 0) <= (was.historyVersion ?? 0)) return
-    dispatch(next.id, { type: "expired", head, through: next.expiredThrough ?? head })
+    const { notification } = state
+    const mention = notification?.opening && notification.buffer === next.id ? notification.message : undefined
+    dispatch(next.id, { type: "expired", head, through: next.expiredThrough ?? head, mention })
   }
 
   const applyBuffer = (buffer: Buffer) => {

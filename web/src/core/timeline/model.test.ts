@@ -68,6 +68,35 @@ function opened(log: readonly Message[], head: number): Timeline {
 }
 
 describe("timeline window", () => {
+  it("reopens around a surviving line or the latest page when the jump target expires", () => {
+    const log = history(300)
+    const jumped = settle(reduce(opened(log, 300), { type: "jump", id: 50 }), log, 300)
+    expect(jumped.target?.row).toBe(50)
+    const retained = reduce(jumped, { type: "expired", head: 300, through: 50 })
+    expect(due(retained)[0]?.cursor).toEqual({ around: 51 })
+    expect(settle(retained, log.slice(50), 300).target?.row).toBe(51)
+    const empty = reduce(jumped, { type: "expired", head: 300, through: 100 })
+    expect(due(empty)[0]?.cursor).toEqual({ latest: true })
+  })
+
+  it("keeps a protected jump target even when nearby lines expire", () => {
+    const log = history(300)
+    log[24] = message(25, { self: true })
+    log[49] = message(50, { bookmarked: true })
+    const jumped = settle(reduce(opened(log, 300), { type: "jump", id: 50 }), log, 300)
+    const refreshed = reduce(jumped, { type: "expired", head: 300, through: 100 })
+    expect(due(refreshed)[0]?.cursor).toEqual({ around: 50 })
+  })
+
+  it("keeps an unread jump through expiry without accepting its stale page", () => {
+    const log = history(300)
+    const jumped = run(opened(log, 300), { type: "divider", at: 50 }, { type: "jump", id: 50, marker: "missing" })
+    const [stale] = due(jumped)
+    const refreshed = run(jumped, { type: "requested", slot: "window" }, { type: "expired", head: 300, through: 50 })
+    expect(reduce(refreshed, { type: "page", fetch: stale!, page: pageFor(log, stale!.cursor, 300) })).toBe(refreshed)
+    expect(settle(refreshed, log.slice(50), 300).target).toEqual({ row: 50, unread: true })
+  })
+
   it("opens on the newest page and follows live messages", () => {
     const log = history(300)
     let timeline = opened(log, 300)

@@ -40,6 +40,28 @@ fn choose(rt: &mut Runtime<Window>) {
 }
 
 #[test]
+fn search_notices_expiry_even_when_another_room_disappears() {
+    let mut window = Window::default();
+    window.chat.channels = vec![
+        blabbrr_core::Channel {
+            id: 1,
+            history_version: 1,
+            ..Default::default()
+        },
+        blabbrr_core::Channel {
+            id: 2,
+            ..Default::default()
+        },
+    ];
+    let before = window.search_revision();
+    window.chat.channels.reverse();
+    assert_eq!(window.search_revision(), before);
+    window.chat.channels.pop();
+    window.chat.channels[0].history_version = 1;
+    assert_ne!(window.search_revision(), before);
+}
+
+#[test]
 #[ignore = "web/e2e/storage.mjs reviews history on the same simulated network"]
 fn history_settings() {
     let web: Value = serde_json::from_str(
@@ -107,9 +129,34 @@ fn history_settings() {
     edit_click(rt, "storage-earlier");
     edit_click(rt, "storage-review");
     ready(rt);
+    let other = &mut focused_window((1280., 900.));
+    wait_for(other, |s| s.chat.synced);
+    open(other);
+    choose(other);
+    edit_click(other, "storage-limited");
+    replace_input(other, "storage-days", "12");
+    replace_input(other, "storage-count", "90");
     edit_click(rt, "storage-confirm");
     ready(rt);
     assert_eq!(panel(rt).saved.as_deref(), Some("Retention saved."));
+    edit_click(other, "storage-review");
+    wait_until(other, |rt| panel(rt).problem.is_some());
+    assert_eq!(panel(other).draft.days, "365");
+    assert_eq!(panel(other).draft.count, "50000");
+    for (key, value) in [("storage-days", "365"), ("storage-count", "50000")] {
+        other.update(|_, tx| tx.focus(key, true));
+        other.frame(0.016);
+        assert_focused(other, key);
+        assert_eq!(other.state.form.get(key), value, "{key} on focus");
+        other.key(Key::End.into());
+        other.key(Key::Text("7".into()).into());
+        other.frame(0.016);
+    }
+    let edited = panel(other).draft;
+    assert_eq!(
+        (edited.days.as_str(), edited.count.as_str()),
+        ("3657", "500007")
+    );
     rt.key(Key::Escape.into());
     rt.frame(0.016);
     open(rt);

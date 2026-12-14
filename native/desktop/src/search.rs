@@ -10,14 +10,17 @@ impl Form {
 }
 
 impl Window {
-    pub(super) fn search_revision(&self) -> u64 {
+    pub(super) fn search_revision(&self) -> Vec<(u64, u64)> {
         let local = self.form.get("place") == "here";
-        self.chat
+        let mut versions: Vec<_> = self
+            .chat
             .channels
             .iter()
             .filter(|room| !local || Some(room.id) == self.chat.active)
-            .map(|room| room.history_version)
-            .sum()
+            .map(|room| (room.id, room.history_version))
+            .collect();
+        versions.sort_unstable();
+        versions
     }
 
     pub fn search(&mut self, more: bool) {

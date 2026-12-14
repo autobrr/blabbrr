@@ -19,6 +19,7 @@ var ErrClockGap = errors.New("history: automatic expiry paused after a clock cha
 type Expiry struct {
 	reader   *Reader
 	revision int64
+	planned  int64
 	until    domain.MessageID
 	limits   retentionLimits
 	after    domain.MessageID
@@ -26,6 +27,7 @@ type Expiry struct {
 
 type ExpiryBatch struct {
 	revision int64
+	planned  int64
 	limits   retentionLimits
 	ids      []domain.MessageID
 }
@@ -89,7 +91,7 @@ func (r *Reader) Due(ctx context.Context, now time.Time) ([]Expiry, error) {
 				through = last
 			}
 		}
-		work = append(work, Expiry{reader: r, revision: settings.Revision, until: through, after: after, limits: limits})
+		work = append(work, Expiry{reader: r, revision: settings.Revision, planned: now.Unix(), until: through, after: after, limits: limits})
 	}
 	return work, nil
 }
@@ -130,10 +132,10 @@ func (job *Expiry) Next(ctx context.Context) (ExpiryBatch, bool, error) {
 	if len(ids) < expiryBatchSize {
 		job.after = job.until
 	}
-	return ExpiryBatch{revision: job.revision, limits: job.limits, ids: ids}, true, nil
+	return ExpiryBatch{revision: job.revision, planned: job.planned, limits: job.limits, ids: ids}, true, nil
 }
 
-func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch) (domain.Buffer, int, error) {
+func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time) (domain.Buffer, int, error) {
 	if len(batch.ids) == 0 || len(batch.ids) > expiryBatchSize {
 		return domain.Buffer{}, 0, ErrRetention
 	}
@@ -142,12 +144,15 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch) (domain.Buffer
 		return domain.Buffer{}, 0, fmt.Errorf("begin expiry: %w", err)
 	}
 	defer rollback(tx)
-	var revision int64
-	if err := tx.QueryRowContext(ctx, "SELECT revision FROM history_settings").Scan(&revision); err != nil {
+	var revision, last int64
+	if err := tx.QueryRowContext(ctx, "SELECT revision,last_check FROM history_settings").Scan(&revision, &last); err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("read retention version: %w", err)
 	}
 	if revision != batch.revision {
 		return domain.Buffer{}, 0, ErrStaleRetention
+	}
+	if clockGap(last, now) || clockGap(batch.planned, now) {
+		return domain.Buffer{}, 0, ErrClockGap
 	}
 	ids, err := json.Marshal(batch.ids)
 	if err != nil {
@@ -193,8 +198,20 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch) (domain.Buffer
 	return buffer, len(removed), nil
 }
 
-func (s *Store) FinishExpiry(ctx context.Context, job Expiry, now time.Time) error {
-	_, err := s.writer.ExecContext(ctx, `UPDATE history_settings SET last_check=?1 WHERE revision=?2 AND last_check<=?1-1800`, now.Unix(), job.revision)
+func (s *Store) FinishExpiry(ctx context.Context, jobs []Expiry, now time.Time) error {
+	var revision int64
+	if len(jobs) == 0 {
+		var last int64
+		if err := s.writer.QueryRowContext(ctx, "SELECT revision,last_check FROM history_settings").Scan(&revision, &last); err != nil {
+			return fmt.Errorf("check idle retention clock: %w", err)
+		}
+		if last == 0 || clockGap(last, now) {
+			return nil
+		}
+	} else {
+		revision = jobs[0].revision
+	}
+	_, err := s.writer.ExecContext(ctx, `UPDATE history_settings SET last_check=?1 WHERE revision=?2 AND last_check<=?1-1800`, now.Unix(), revision)
 	if err != nil {
 		return fmt.Errorf("record expiry check: %w", err)
 	}

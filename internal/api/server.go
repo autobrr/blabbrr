@@ -187,7 +187,12 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	case query.Has("after"):
 		cursor = history.After(queryID[domain.MessageID](query.Get("after")))
 	case query.Has("around"):
-		cursor = history.Around(queryID[domain.MessageID](query.Get("around")))
+		id := queryID[domain.MessageID](query.Get("around"))
+		if query.Get("unread") == "1" {
+			cursor = history.UnreadBoundary(id)
+		} else {
+			cursor = history.Around(id)
+		}
 	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	page, err := s.history.Page(r.Context(), buffer, cursor, limit)

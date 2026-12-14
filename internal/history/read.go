@@ -38,6 +38,7 @@ const (
 	cursorBefore
 	cursorAfter
 	cursorAround
+	cursorUnread
 )
 
 type Cursor struct {
@@ -45,10 +46,11 @@ type Cursor struct {
 	id   domain.MessageID
 }
 
-func Latest() Cursor                    { return Cursor{kind: cursorLatest} }
-func Before(id domain.MessageID) Cursor { return Cursor{kind: cursorBefore, id: id} }
-func After(id domain.MessageID) Cursor  { return Cursor{kind: cursorAfter, id: id} }
-func Around(id domain.MessageID) Cursor { return Cursor{kind: cursorAround, id: id} }
+func Latest() Cursor                            { return Cursor{kind: cursorLatest} }
+func Before(id domain.MessageID) Cursor         { return Cursor{kind: cursorBefore, id: id} }
+func After(id domain.MessageID) Cursor          { return Cursor{kind: cursorAfter, id: id} }
+func Around(id domain.MessageID) Cursor         { return Cursor{kind: cursorAround, id: id} }
+func UnreadBoundary(id domain.MessageID) Cursor { return Cursor{kind: cursorUnread, id: id} }
 
 type Page struct {
 	Messages  []domain.Message `json:"messages"`
@@ -180,8 +182,8 @@ func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor
 		messages, err = older(ctx, tx, buffer, cursor.id, limit)
 	case cursorAfter:
 		messages, err = newer(ctx, tx, buffer, cursor.id, limit)
-	case cursorAround:
-		messages, err = around(ctx, tx, buffer, cursor.id, limit)
+	case cursorAround, cursorUnread:
+		messages, err = around(ctx, tx, buffer, cursor, limit)
 	}
 	if err != nil {
 		return Page{}, err
@@ -218,13 +220,14 @@ func newer(ctx context.Context, tx queryer, buffer domain.BufferID, after domain
 		messageSelect+messageFrom+` WHERE m.buffer_id = ? AND m.id > ? ORDER BY m.id LIMIT ?`, buffer, after, limit)
 }
 
-func around(ctx context.Context, tx queryer, buffer domain.BufferID, target domain.MessageID, limit int) ([]domain.Message, error) {
+func around(ctx context.Context, tx queryer, buffer domain.BufferID, cursor Cursor, limit int) ([]domain.Message, error) {
+	target := cursor.id
 	half := max(limit/2, 1)
 	before, err := older(ctx, tx, buffer, target+1, half)
 	if err != nil {
 		return nil, err
 	}
-	if len(before) == 0 || before[len(before)-1].ID != target {
+	if cursor.kind == cursorAround && (len(before) == 0 || before[len(before)-1].ID != target) {
 		return nil, ErrNotFound
 	}
 	after, err := newer(ctx, tx, buffer, target, half)

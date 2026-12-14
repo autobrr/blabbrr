@@ -39,6 +39,21 @@ async function start() {
 }
 
 describe("history settings shared by web and Rune", () => {
+  it("distinguishes inherited rules from overrides when reviewing Keep forever", async () => {
+    const { dispatch, panel, preview } = await start()
+    preview.mockResolvedValue({ ...impact, rooms: [] })
+    for (const text of ["default", "network-1", "room-10"]) {
+      dispatch({ kind: "select", text })
+      dispatch({ kind: "mode", text: "forever" })
+      dispatch({ kind: "review" })
+      await Promise.resolve()
+      const warning = panel().review?.warning
+      if (text === "room-10") expect(warning).toContain("This setting stops automatic expiry.")
+      else expect(warning).toContain("only for conversations that inherit this rule. Overrides stay active")
+      dispatch({ kind: "back" })
+    }
+  })
+
   it("finds the exact conversation in 400 rooms and keeps channel type separate from retention", async () => {
     const { dispatch, panel, preview, confirm, setType } = await start()
     dispatch({ kind: "choose" })

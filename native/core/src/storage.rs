@@ -23,6 +23,7 @@ pub enum StorageAction<'a> {
 
 #[derive(Deserialize)]
 pub struct StoragePanel {
+    pub revision: u64,
     pub labels: Labels,
     pub busy: Option<String>,
     pub problem: Option<String>,

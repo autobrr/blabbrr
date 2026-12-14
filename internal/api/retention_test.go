@@ -100,6 +100,19 @@ func TestRetentionRequiresConfirmationAndOnlyInvalidatesTheAffectedConversation(
 				if err != nil || len(result.Hits) != 2 || result.Hits[0].Text != "fixture 4" || result.Hits[1].Text != "fixture 3" {
 					t.Fatalf("unexpected survivors %+v (%v)", result, err)
 				}
+				messages := fmt.Sprintf("buffers/%d/messages?limit=2&around=", channel)
+				expired := fmt.Sprint(update.Buffer.ExpiredThrough)
+				client.expect("expired link", http.MethodGet, messages+expired, "", http.StatusNotFound)
+				for _, marker := range []domain.MessageID{0, update.Buffer.ExpiredThrough} {
+					body := client.expect("unread boundary", http.MethodGet, messages+fmt.Sprint(marker)+"&unread=1", "", http.StatusOK)
+					var page history.Page
+					if err := json.Unmarshal([]byte(body), &page); err != nil || len(page.Messages) == 0 || !page.HasNewer {
+						t.Fatalf("unread page at %d: %s (%v)", marker, body, err)
+					}
+					if marker == 0 && page.HasOlder || marker != 0 && page.Messages[len(page.Messages)-1].Text != "fixture 3" {
+						t.Fatalf("missed unread boundary at %d: %s", marker, body)
+					}
+				}
 				return
 			}
 		}

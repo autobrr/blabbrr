@@ -354,6 +354,7 @@ export type LinkPreview = z.infer<typeof linkPreview>
 export type PreviewChoice = Buffer["previews"]
 export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision">]?: Preferences[Key] }
 export type Page = z.infer<typeof page>
+export type PageCursor = { latest: true } | { around: MessageId; unread?: boolean } | { before: MessageId } | { after: MessageId }
 export type SearchQuery = z.infer<typeof searchQuery>
 export type SearchResult = z.infer<typeof searchResult>
 export type SendResult = z.infer<typeof sendResult>

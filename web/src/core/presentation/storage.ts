@@ -129,8 +129,9 @@ function reviewPanel(review: Review, all: Scope[], scope: Scope) {
     policy: [subject, policy, applies].filter(Boolean).join(" · "),
     summary: lines ? count + " would expire " + where + "." : "No messages would expire now.",
     detail: lines ? `${amount(bytes)} of message data. ${protectedCount} protected. The database can reuse free space.${oldestKept}` : "",
-    warning: rule && !rule.days && !rule.count ? "This setting stops automatic expiry. It cannot restore messages that already expired."
-      : "Limits also apply to future messages. Expired messages cannot be restored from blabbrr.",
+    warning: !rule || rule.days || rule.count ? "Limits also apply to future messages. Expired messages cannot be restored from blabbrr."
+      : scope.room ? "This setting stops automatic expiry. It cannot restore messages that already expired."
+      : "Expiry stops only for conversations that inherit this rule. Overrides stay active, and expired messages stay deleted.",
     examples: affected.slice(0, 5).map(item => (names.get(item.buffer) ?? "Conversation") + ` · ${item.expiring}`),
     remaining: affected.length === 6 ? "And 1 more conversation" : affected.length > 6 ? `And ${affected.length - 5} more conversations` : null,
     confirm: resume ? "Resume cleanup" : "Save retention",
@@ -159,6 +160,7 @@ export function storagePanel(state: State) {
       resume: "Review paused cleanup", review: "Review changes", cancel: "Cancel", retry: "Try again",
     },
     busy: state.busy, problem: state.problem, saved: state.saved,
+    revision: data?.revision ?? 0,
     usage: data ? `${amount(data.fileBytes)} database · ${amount(data.walBytes)} write-ahead log · ${amount(data.reusableBytes)} reusable` : null,
     paused: data?.paused ?? false,
     picker: search === null ? null : {

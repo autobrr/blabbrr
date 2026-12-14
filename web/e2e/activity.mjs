@@ -2836,6 +2836,7 @@ function unreadHistory() {
   return (path, res) => {
     if (path === "/api/buffers/3/messages" && unreadCases[index - 1]?.paged) {
       const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+      if (params.has("around")) assert.equal(params.get("unread"), "1")
       const limit = Number(params.get("limit"))
       const before = Number(params.get("before") ?? log.length + 1) - 1
       const start = params.has("around") ? 0 : params.has("after") ? Number(params.get("after")) : Math.max(0, before - limit)

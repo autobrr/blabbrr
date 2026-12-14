@@ -231,6 +231,7 @@ impl Window {
                 .child(note("storage-help", &l.help, rem))
                 .child(
                     row()
+                        .key(format!("storage-limits-{}", panel.revision))
                         .w_full()
                         .gap(0.75 * rem)
                         .child(field(&l.days, days))

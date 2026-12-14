@@ -1998,6 +1998,19 @@ describe("uploads", () => {
 })
 
 describe("retained history", () => {
+  it("keeps a tapped protected mention when newer messages expire before its page arrives", async () => {
+    const { session, emit, flush, log } = await started([message(5, { buffer: 2, highlight: true }), message(6, { buffer: 2 }), message(7, { buffer: 2 })])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    log.splice(1, 1)
+    emit({ type: "buffer", buffer: buffer(2, { newest: 7, historyVersion: 1, expiredThrough: 6 }) })
+    await flush()
+    const target = session.getState().timelines.get(2)!.target!
+    expect(target.row).toBe(5)
+    session.landed(2, target)
+    expect(session.getState().notification).toBeNull()
+  })
+
   it.each(["live", "snapshot"])("discards expired pages on a %s update even when the head stays put", async mode => {
     const built = await started([message(1), message(2, { buffer: 2 }), message(3)])
     const { session, emit, log, flush } = built

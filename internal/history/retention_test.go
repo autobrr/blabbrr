@@ -175,7 +175,7 @@ func TestPruningRechecksBookmarksAndRulesAndKeepsSearchAndReplayConsistent(t *te
 	if err := r.store.SetRetention(ctx, RetentionChange{Buffer: r.lounge, Rule: &Retention{}}, 1, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.store.PruneStep(ctx, batch); !errors.Is(err, ErrStaleRetention) {
+	if _, _, err := r.store.PruneStep(ctx, batch, now); !errors.Is(err, ErrStaleRetention) {
 		t.Fatalf("stale policy applied: %v", err)
 	}
 	if jobs, err := r.reader.Due(ctx, now); err != nil || len(jobs) != 0 {
@@ -189,7 +189,7 @@ func TestPruningRechecksBookmarksAndRulesAndKeepsSearchAndReplayConsistent(t *te
 	if err := r.store.Bookmark(ctx, messages[0].ID, true); err != nil {
 		t.Fatal(err)
 	}
-	buffer, count, err := r.store.PruneStep(ctx, batch)
+	buffer, count, err := r.store.PruneStep(ctx, batch, now)
 	if err != nil || count != expiryBatchSize-1 || buffer.HistoryVersion != 1 || buffer.Unread != 40-count {
 		t.Fatalf("first expiry %+v count=%d (%v)", buffer, count, err)
 	}
@@ -202,7 +202,7 @@ func TestPruningRechecksBookmarksAndRulesAndKeepsSearchAndReplayConsistent(t *te
 		if !ok {
 			break
 		}
-		_, removed, err := r.store.PruneStep(ctx, batch)
+		_, removed, err := r.store.PruneStep(ctx, batch, now)
 		if err != nil || removed > expiryBatchSize {
 			t.Fatalf("pruned %d (%v)", removed, err)
 		}
@@ -230,6 +230,45 @@ func TestPruningRechecksBookmarksAndRulesAndKeepsSearchAndReplayConsistent(t *te
 	}
 }
 
+func TestQueuedExpiryStopsAfterTheClockMovesBack(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	var drafts []Draft
+	for i := range expiryBatchSize + 1 {
+		drafts = append(drafts, line(r.lounge, i, "ivy", "needle"))
+	}
+	r.say(t, drafts...)
+	now := time.Now()
+	later := now.Add(25 * time.Hour)
+	if err := r.store.SetRetention(ctx, RetentionChange{Buffer: r.lounge, Rule: &Retention{Days: 1}}, 0, later); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := r.reader.Due(ctx, later)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("expiry jobs %+v (%v)", jobs, err)
+	}
+	batch, ok, err := jobs[0].Next(ctx)
+	if err != nil || !ok {
+		t.Fatalf("no batch (%v)", err)
+	}
+	if _, removed, err := r.store.PruneStep(ctx, batch, later); err != nil || removed != expiryBatchSize {
+		t.Fatalf("healthy batch removed %d messages (%v)", removed, err)
+	}
+	batch, ok, err = jobs[0].Next(ctx)
+	if err != nil || !ok {
+		t.Fatalf("no second batch (%v)", err)
+	}
+	if _, err := r.reader.Due(ctx, now); !errors.Is(err, ErrClockGap) {
+		t.Fatalf("expected a clock gap (%v)", err)
+	}
+	if _, removed, err := r.store.PruneStep(ctx, batch, now); !errors.Is(err, ErrClockGap) || removed != 0 {
+		t.Fatalf("queued batch removed %d messages after clock reversal (%v)", removed, err)
+	}
+	if result, err := r.reader.Search(ctx, SearchRequest{Text: "needle", Limit: 10}); err != nil || len(result.Hits) != 1 {
+		t.Fatalf("lost the remaining message from search: %+v (%v)", result, err)
+	}
+}
+
 func TestAgeExpiryKeepsTheAppendCursorAfterTheLastMessageDisappears(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()
@@ -252,7 +291,7 @@ func TestAgeExpiryKeepsTheAppendCursorAfterTheLastMessageDisappears(t *testing.T
 	if err != nil || !ok {
 		t.Fatalf("age selection %t (%v)", ok, err)
 	}
-	room, removed, err := r.store.PruneStep(ctx, batch)
+	room, removed, err := r.store.PruneStep(ctx, batch, now.Add(25*time.Hour))
 	if err != nil || room.Newest != 0 || removed != 1 {
 		t.Fatalf("expiry %+v %d (%v)", room, removed, err)
 	}
@@ -284,7 +323,7 @@ func TestExpiredHistoryRollsBackItsSearchDeletionOnFailure(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER reject_expiry BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'fixture'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.store.PruneStep(ctx, batch); err == nil {
+	if _, _, err := r.store.PruneStep(ctx, batch, now); err == nil {
 		t.Fatal("expected rollback")
 	}
 	found, err := r.reader.Search(ctx, SearchRequest{Text: "needle", Limit: 10})
@@ -317,7 +356,7 @@ func TestExpiredReplyTargetsStayUnavailableAndAnchorsNeverJumpToAnotherMessage(t
 	if err != nil || !found {
 		t.Fatalf("no batch (%v)", err)
 	}
-	if _, n, err := r.store.PruneStep(ctx, batch); err != nil || n != 1 {
+	if _, n, err := r.store.PruneStep(ctx, batch, now); err != nil || n != 1 {
 		t.Fatalf("pruned %d (%v)", n, err)
 	}
 	if page, err := r.reader.Page(ctx, r.lounge, Around(original.ID), 30); !errors.Is(err, ErrNotFound) {

@@ -161,6 +161,41 @@ func TestAStopDuringStartupIsACleanStop(t *testing.T) {
 	}
 }
 
+func TestMaintenanceKeepsTimeWhileAllRoomsKeepHistoryForever(t *testing.T) {
+	b, _, _ := queuedChat(t, operationQueue)
+	ctx := t.Context()
+	now := time.Now()
+	start := now.Add(-72 * time.Hour)
+	limited := history.RetentionChange{Rule: &history.Retention{Days: 30}}
+	if err := b.store.SetRetention(ctx, limited, 0, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.SetRetention(ctx, history.RetentionChange{Rule: &history.Retention{}}, 1, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.expire(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := b.reader.Storage(ctx, nil); err != nil || !info.Paused {
+		t.Fatalf("idle maintenance cleared an actual 72-hour gap: %+v (%v)", info, err)
+	}
+	for day := range 3 {
+		if err := b.expire(ctx, start.Add(time.Duration(day+1)*24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := b.reader.Storage(ctx, nil)
+	if err != nil || info.Paused {
+		t.Fatalf("continuous maintenance paused cleanup: %+v (%v)", info, err)
+	}
+	if err := b.store.SetRetention(ctx, limited, 2, now); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := b.reader.Due(ctx, now); err != nil || len(jobs) == 0 {
+		t.Fatalf("restored limits produced %d jobs (%v)", len(jobs), err)
+	}
+}
+
 func TestSendingTwiceWithOneTagSaysItOnce(t *testing.T) {
 	started := startChat(t)
 	ctx := t.Context()

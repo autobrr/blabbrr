@@ -45,6 +45,7 @@ import {
   type NetworkSettings,
   type NetworkStatus,
   type Page,
+  type PageCursor,
   type Preferences,
   type PreferencesChange,
   type PreviewChoice,
@@ -82,7 +83,7 @@ export class ApiError extends Error {
   }
 }
 
-export type PageCursor = { before: MessageId } | { after: MessageId } | { around: MessageId } | { latest: true }
+export type { PageCursor }
 
 export type SendBody = { text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
 
@@ -256,6 +257,7 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
     query.set("after", String(cursor.after))
   } else if ("around" in cursor) {
     query.set("around", String(cursor.around))
+    if (cursor.unread) query.set("unread", "1")
   }
   return query.toString()
 }
