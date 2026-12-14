@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -u
+here=$(cd "$(dirname "$0")" && pwd)
 case ${PROBE_SHARD:-0} in
-    1|2)
-        sudo mdutil -a -i off
+    2|4)
+        nohup caffeinate -dimsu -t 3600 >/dev/null 2>&1 &
+        disown
+        echo "PROBE-REMEDY shard=${PROBE_SHARD:-0} caffeinate started"
         ;;
-    3)
-        sudo mdutil -a -i off
-        sudo launchctl bootout system/com.apple.metadata.mds 2>&1 | head -3
-        sudo killall mds mds_stores mdworker_shared 2>&1 | head -3
+    *)
+        echo "PROBE-REMEDY shard=${PROBE_SHARD:-0} control"
         ;;
 esac
-echo "PROBE-REMEDY shard=${PROBE_SHARD:-0} $(mdutil -a -s 2>&1 | tr '\n' ' ')"
+bash "$here/probe-state.sh" job-start full

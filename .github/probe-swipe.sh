@@ -36,8 +36,10 @@ once() {
     local label=$1
     local before started out status took swipe open failed
     echo "PROBE-PS before $label load=$(load) $(busiest)"
+    bash "$here/probe-state.sh" "before-$label"
     : > "$work/ps.mid"
-    ( sleep 70; echo "at70 load=$(load) $(busiest)" >> "$work/ps.mid"; sleep 30; echo "at100 load=$(load) $(busiest)" >> "$work/ps.mid" ) &
+    : > "$work/state.mid"
+    ( sleep 70; echo "at70 load=$(load) $(busiest)" >> "$work/ps.mid"; bash "$here/probe-state.sh" "mid-$label" >> "$work/state.mid"; sleep 30; echo "at100 load=$(load) $(busiest)" >> "$work/ps.mid" ) &
     local sampler=$!
     before=$(load)
     started=$SECONDS
@@ -54,6 +56,7 @@ once() {
     grep -a "^GPUINFO \|^PROCS " <<< "$out" | sed "s/^/PROBE-INFO run=$label /"
     grep -a "^DETAIL " <<< "$out" | sed "s/^DETAIL /PROBE-DETAIL run=$label /"
     sed "s/^/PROBE-PS mid $label /" "$work/ps.mid"
+    cat "$work/state.mid"
     echo "PROBE-PS left $label $(pgrep -lf 'Chromium|chrome|blabbrr' | cut -c1-60 | tr '\n' ';')"
 }
 
@@ -62,13 +65,21 @@ instrument() {
 }
 
 machine
+bash "$here/probe-state.sh" timing-start
+
+if [[ $shard == 1 || $shard == 2 || $shard == 3 ]]; then
+    remedy=-1
+    if [[ $shard == 3 ]]; then
+        remedy=28
+    fi
+    node "$here/probe-raf.mjs" "$PWD/web/node_modules/playwright-core/index.mjs" "$here/probe-state.sh" 42 12000 "$remedy"
+    bash "$here/probe-state.sh" timing-end
+    echo "PROBE done"
+    exit 0
+fi
 
 tree=u
 sha=$change_sha
-if [[ $shard == 2 || $shard == 5 ]]; then
-    tree=m
-    sha=$base_sha
-fi
 fetch "$sha" "$work/$tree" || exit 2
 cd "$work/$tree" || exit 2
 (cd web && pnpm install --frozen-lockfile >/dev/null) || exit 2
