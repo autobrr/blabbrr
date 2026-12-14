@@ -77,7 +77,7 @@ impl Window {
             return;
         }
         self.receive(
-            Event::Input(json!({"op":"notification","room":room,"id":id})),
+            Event::Input(json!({"op":"notification","room":room,"id":id}).into()),
             tx,
         );
     }

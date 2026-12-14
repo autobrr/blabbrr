@@ -525,82 +525,105 @@ impl Window {
         let selected = self.chat.active == Some(id);
         let rem = self.rem();
         let name = &c.name;
-        let mut button = group()
-            .key(format!("room-{id}"))
-            .on_hover(move |s: &mut Window| s.chat.warm(id))
-            .on_focus_change(move |s: &mut Window, focused, _| {
-                if focused {
-                    s.chat.warm(id)
-                }
-            })
-            .on_secondary_press(move |s: &mut Window, point, _| {
-                s.overlay = Some(Overlay::Room { id, point })
-            })
-            .role("button")
-            .label(name.to_owned())
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .h(layout::SIDEROW * rem)
-            .pl(if grouped { 0.5 * rem } else { NAME_START * rem })
-            .gap(0.5 * rem)
-            .pr(0.5 * rem)
-            .radius(radius_lg(rem))
-            .fill(if selected {
-                sidebar_colors().active
-            } else {
-                sidebar_colors().bg
-            })
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx));
-        if c.kind == "query" {
-            button = button.child(
-                rune::icon(chrome::network_icon(NetworkCommand::Chat), 15.)
-                    .color(sidebar_colors().quiet),
-            );
-        }
-        button = button.child(
-            label(
-                name,
-                rem,
-                if c.waiting { 700. } else { 400. },
-                if selected {
-                    sidebar_colors().active_fg
-                } else if c.muted {
-                    sidebar_colors().quiet
-                } else if c.waiting {
-                    sidebar_colors().fg
-                } else {
-                    sidebar_colors().dim
-                },
-            )
-            .key(format!("room-{id}-name"))
-            .min_w(0.)
-            .grow(1.)
-            .truncate(),
+        let network = if grouped {
+            self.chat
+                .networks
+                .iter()
+                .find(|n| n.id == c.network)
+                .map(|n| n.name.as_str())
+        } else {
+            None
+        };
+        let version = (
+            style_key(rem),
+            selected,
+            name,
+            &c.kind,
+            c.waiting,
+            c.muted,
+            c.pinned,
+            &c.badge,
+            grouped,
+            network,
         );
-        if !selected {
-            button = button.hover(hover());
-        }
-        if !grouped && c.pinned {
+        rune::memo(format!("room-{id}"), version, || {
+            let mut button = group()
+                .key(format!("room-{id}"))
+                .on_hover(move |s: &mut Window| s.chat.warm(id))
+                .on_focus_change(move |s: &mut Window, focused, _| {
+                    if focused {
+                        s.chat.warm(id)
+                    }
+                })
+                .on_secondary_press(move |s: &mut Window, point, _| {
+                    s.overlay = Some(Overlay::Room { id, point })
+                })
+                .role("button")
+                .label(name.to_owned())
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .h(layout::SIDEROW * rem)
+                .pl(if grouped { 0.5 * rem } else { NAME_START * rem })
+                .gap(0.5 * rem)
+                .pr(0.5 * rem)
+                .radius(radius_lg(rem))
+                .fill(if selected {
+                    sidebar_colors().active
+                } else {
+                    sidebar_colors().bg
+                })
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx));
+            if c.kind == "query" {
+                button = button.child(
+                    rune::icon(chrome::network_icon(NetworkCommand::Chat), 15.)
+                        .color(sidebar_colors().quiet),
+                );
+            }
             button = button.child(
-                rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Pin), 13.)
-                    .label("Pinned")
-                    .color(sidebar_colors().dim),
+                label(
+                    name,
+                    rem,
+                    if c.waiting { 700. } else { 400. },
+                    if selected {
+                        sidebar_colors().active_fg
+                    } else if c.muted {
+                        sidebar_colors().quiet
+                    } else if c.waiting {
+                        sidebar_colors().fg
+                    } else {
+                        sidebar_colors().dim
+                    },
+                )
+                .key(format!("room-{id}-name"))
+                .min_w(0.)
+                .grow(1.)
+                .truncate(),
             );
-        }
-        if c.muted {
-            button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
-        } else if let Some(badge) = &c.badge {
-            button = button.child(chrome::sidebar_badge(badge, rem))
-        }
-        if grouped && let Some(network) = self.chat.networks.iter().find(|n| n.id == c.network) {
-            button = button.child(
-                label(&network.name, 0.6875 * rem, 500., sidebar_colors().quiet)
-                    .key(format!("room-{id}-network"))
-                    .max_w(4.5 * rem)
-                    .truncate(),
-            );
-        }
-        button
+            if !selected {
+                button = button.hover(hover());
+            }
+            if !grouped && c.pinned {
+                button = button.child(
+                    rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Pin), 13.)
+                        .label("Pinned")
+                        .color(sidebar_colors().dim),
+                );
+            }
+            if c.muted {
+                button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
+            } else if let Some(badge) = &c.badge {
+                button = button.child(chrome::sidebar_badge(badge, rem))
+            }
+            if let Some(network) = network {
+                button = button.child(
+                    label(network, 0.6875 * rem, 500., sidebar_colors().quiet)
+                        .key(format!("room-{id}-network"))
+                        .max_w(4.5 * rem)
+                        .truncate(),
+                );
+            }
+            button
+        })
     }
     fn network_header(
         &self,

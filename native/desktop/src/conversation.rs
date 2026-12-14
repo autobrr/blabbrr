@@ -17,19 +17,37 @@ impl Window {
         let m = &self.chat.lines[first];
         let id = m.id;
         let room = m.buffer;
-        let r = col()
-            .w_full()
-            .on_layout_tx(move |s: &mut Window, [_, y, _, height], tx| {
-                let offset = y - s.timeline_top;
-                if (i == 0 || offset <= 1.) && offset + height > 1. {
-                    s.anchors.insert(room, (id, offset));
-                }
-                tx.live_only();
-            });
-        let r = self.dividers(r, item, m);
-        r.child(match &item.activity {
-            Some(activity) => self.activity(m, activity, compact),
-            None => line(self, m, item, compact),
+        let version = (
+            self.session,
+            self.chat.row_version(),
+            i,
+            compact,
+            style_key(self.rem()),
+            self.copied.contains_key(&id),
+            self.expanded.contains(&id),
+            self.chat.jumps.unread.as_ref().map(|jump| jump.id),
+            (!item.links.is_empty()).then(|| {
+                (
+                    self.version,
+                    self.chat.channel().is_some_and(|c| c.previews_shown),
+                )
+            }),
+        );
+        rune::memo(format!("msg-{id}"), version, || {
+            let r = col()
+                .w_full()
+                .on_layout_tx(move |s: &mut Window, [_, y, _, height], tx| {
+                    let offset = y - s.timeline_top;
+                    if (i == 0 || offset <= 1.) && offset + height > 1. {
+                        s.anchors.insert(room, (id, offset));
+                    }
+                    tx.live_only();
+                });
+            let r = self.dividers(r, item, m);
+            r.child(match &item.activity {
+                Some(activity) => self.activity(m, activity, compact),
+                None => line(self, m, item, compact),
+            })
         })
     }
     pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> El {

@@ -7,7 +7,6 @@ import {
   paletteGroups,
   paneWheel,
   type Pane,
-  behind,
   previewMenuLabel,
   previewOptions,
   completeNick,
@@ -57,12 +56,10 @@ import {
   sidebarFor,
   unreadTarget,
   quietPanel,
-  roomBadge,
   conversationForm,
   nickActions,
   roomMenu,
   roomMoves,
-  createMentionPicker,
   searchPlan,
   appendMention,
   appendSearchFilter,
@@ -76,6 +73,7 @@ import {
   replyBar,
   replyExplanation,
   mentionAt,
+  createMentionPicker,
   previewExceptions,
   canLoadPreviews,
   activeMention,
@@ -91,14 +89,14 @@ import {
   importedNetworks,
   sojuLogin,
   sojuPicker,
-  waiting,
+  startOfDay,
   withoutSite,
   withSite,
 } from "@/core/presentation"
 import { createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type PendingReply } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+import type { Buffer, ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -106,7 +104,7 @@ import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
-import { sidebar } from "./sidebar"
+import { roomChanges } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
@@ -125,7 +123,14 @@ let channel: ReturnType<typeof openChannel> | undefined
 let pings: PingEditor
 let session: Session
 let site = ""
-let last: { state: SessionState; name: string; me: string } | undefined
+let last: {
+  state: SessionState
+  name: string
+  me: string
+  day: number
+  room: Buffer | undefined
+  command: ReturnType<typeof composer.state> | null
+} | undefined
 const transcript = createTranscript()
 const copies = createCopyFeedback()
 let mentionPicker: ReturnType<typeof createMentionPicker> | undefined
@@ -213,8 +218,6 @@ type Input =
   | { op: "pings"; action: PingAction }
   | { op: "tick" | "network" }
   | { op: "visibility"; visible: boolean }
-  | { op: "frame"; id: number; type: string; data: string }
-  | ({ op: "response"; id: number } & Response)
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "attach"; room: number; files: { path: string; name: string; size: number }[] }
@@ -286,6 +289,26 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   }
 }
 
+export function frames(id: number, type: string, batch: string[]) {
+  for (const data of batch) {
+    if (id !== streamId) return
+    listeners.get(type)?.({ type, data })
+  }
+}
+
+export function response(id: number, status: number, body: string) {
+  const receive = outstanding.get(id)
+  if (!receive) return
+  outstanding.delete(id)
+  let payload: unknown
+  try {
+    payload = JSON.parse(body)
+  } catch {
+    payload = null
+  }
+  receive({ status, payload })
+}
+
 export function input(raw: string) {
   const event = JSON.parse(raw) as Input
   switch (event.op) {
@@ -342,13 +365,6 @@ export function input(raw: string) {
           timer.run()
         }
       }
-      return
-    case "frame":
-      if (event.id === streamId) listeners.get(event.type)?.(event)
-      return
-    case "response":
-      outstanding.get(event.id)?.(event)
-      outstanding.delete(event.id)
       return
     case "call": return void call(event)
     case "command":
@@ -439,7 +455,12 @@ export function drain() {
   const rosterChanged = roster !== previous?.roster || name !== last?.name || me !== last.me
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const command = active === null ? null : composer.state(active)
+  const day = startOfDay(Date.now())
   const result = JSON.stringify({
+    composer: !last || command !== last.command || active !== last.state.active || networks !== last.state.networks ||
+      room?.name !== last.room?.name || room?.kind !== last.room?.kind || room?.network !== last.room?.network ||
+      room?.closed !== last.room?.closed || state.uploadLimit !== last.state.uploadLimit ||
+      state.uploads !== last.state.uploads || state.auth !== last.state.auth || state.username !== last.state.username,
     roster: rosterChanged ? {
       state: roster.state,
       button: memberButton(name, members?.length),
@@ -450,12 +471,8 @@ export function drain() {
     delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
     transcript: transcript(timeline, preferences.statusMessages, members, me, room),
-    sidebar: networks !== previous?.networks || buffers !== previous.buffers || active !== previous.active ||
-      preferences.gatherMuted !== previous.preferences.gatherMuted ? sidebar(state) : undefined,
+    ...roomChanges(state, previous, day !== last?.day),
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
-    channels: buffers !== previous?.buffers || preferences !== previous.preferences || state.pendingPreviews !== previous.pendingPreviews ? buffers.map((b) => ({
-      ...b, badge: roomBadge(b), behind: behind(b), waiting: waiting(b), previewsShown: canLoadPreviews(state, b),
-    })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
@@ -468,11 +485,12 @@ export function drain() {
       history: historyPanel(timeline, name),
       hasNewer: timeline?.edge.kind === "detached",
       following: timeline?.following ?? true,
+      nearOlder: timeline?.want.older ?? false, nearNewer: timeline?.want.newer ?? false,
       unseen: timeline?.unseen.count ?? 0,
     } : undefined,
   })
   completed = undefined
-  last = { state, name, me }
+  last = { state, name, me, day, room, command }
   problem = undefined
   return result
 }
@@ -510,7 +528,7 @@ type QueryInput =
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
-  | { kind: "trackers"; trackers: Preset[]; open: boolean; query: string }
+  | { kind: "trackers"; trackers: Pick<Preset, "id" | "name" | "network">[]; open: boolean; query: string }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }

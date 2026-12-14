@@ -449,7 +449,13 @@ impl Window {
                         .disabled(self.form.stale_hits())
                         .focus_selected(active)
                         .fill(if active { tint() } else { bg() })
-                        .on_pointer_move(move |s: &mut Window, _| s.form.selected = i),
+                        .on_pointer_move_local(move |s: &mut Window, _, tx| {
+                            if s.form.selected == i {
+                                tx.live_only();
+                            } else {
+                                s.form.selected = i;
+                            }
+                        }),
                 );
                 index += 1;
             }

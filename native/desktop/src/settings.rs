@@ -484,7 +484,7 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
                             .gap(0.5 * rem)
                             .child(body_text(&line.nick, size, 700., nick_color(&line.nick)))
                             .child(
-                                timestamp(line.ts, rem).font(
+                                timestamp(line.ts, rem, false).font(
                                     TextStyle::new(0.75 * rem, 400.)
                                         .lh(0.75 * rem * layout::LINEHEIGHT),
                                 ),
