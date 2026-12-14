@@ -1566,25 +1566,62 @@
       padding-block: 2px;
     }
 
+    @container timeline (width < 46rem) {
+      article.row {
+        grid-template-areas:
+          "nick time actions"
+          "body body body";
+      }
+    }
+
+    .timeline article.row[data-row^="m"] :is(.text, time) {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    .timeline .text a {
+      -webkit-touch-callout: default;
+      -webkit-user-select: text;
+      user-select: text;
+    }
+
     .row-actions {
-      position: static;
+      position: relative;
+      inset: auto;
       grid-area: actions;
-      align-self: stretch;
-      contain: size layout style;
-      inline-size: max(88px, 5.5rem);
-      gap: 0;
+      align-self: start;
+      inline-size: 44px;
+      block-size: max(24px, 1lh + 4px);
       margin-block: -2px;
+      margin-inline-end: calc(-1 * min(var(--gutter), 10px));
       padding: 0;
       border: 0;
       background: none;
       box-shadow: none;
       display: flex;
-      opacity: 0.5;
+      opacity: 0.75;
+    }
+
+    .body > .row-actions {
+      float: inline-end;
     }
 
     .row-actions button {
-      inline-size: 50%;
-      block-size: auto;
+      inline-size: 100%;
+      block-size: 100%;
+    }
+
+    .row-actions .message-more {
+      position: absolute;
+      inset-inline-end: 100%;
+      background: var(--card);
+    }
+
+    .row-actions .message-more:not(:focus-visible) {
+      inline-size: 1px;
+      block-size: 1px;
+      clip-path: inset(50%);
     }
 
     .row-actions .copy {
