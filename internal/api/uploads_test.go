@@ -239,7 +239,7 @@ func TestUploadLinksStartAtThePublicAddressOrFollowTheBasePath(t *testing.T) {
 			t.Errorf("ParsePublic(%q) links to %q (%v), want %q", check.typed, got, err, cmp.Or(check.want, "x"))
 		}
 	}
-	for _, bad := range []string{"chat.example.com", "ftp://chat.example.com/", "https://", "/blabbrr/", "https://user:secret@chat.example.com/", "https://chat.example.com/?x=1", "https://chat.example.com/#top", "https://chat .example.com/"} {
+	for _, bad := range []string{"chat.example.com", "ftp://chat.example.com/", "https://", "/blabbrr/", "https://user:secret@chat.example.com/", "https://chat.example.com/?x=1", "https://chat.example.com/?", "https://chat.example.com/#top", "https://chat .example.com/"} {
 		if parsed, err := ParsePublic(bad); !errors.Is(err, ErrBadPublic) {
 			t.Errorf("ParsePublic(%q) gave %+v (%v), want it refused", bad, parsed, err)
 		}

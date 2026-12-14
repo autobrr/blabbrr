@@ -56,7 +56,7 @@ func ParsePublic(raw string) (Public, error) {
 		return Public{}, nil
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return Public{}, fmt.Errorf("%w: %q must be the address other people open blabbrr at, such as https://chat.example.com/", ErrBadPublic, raw)
 	}
 	return Public{address: strings.TrimSuffix(parsed.String(), "/") + "/"}, nil
