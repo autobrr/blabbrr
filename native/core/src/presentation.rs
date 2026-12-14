@@ -798,6 +798,7 @@ pub enum PreviewTarget {
 pub struct SettingsPanel {
     pub exceptions: Vec<PreviewExceptions>,
     pub alerts: Option<AlertsPanel>,
+    pub storage: Option<storage::StoragePanel>,
     pub account: Option<AccountPanel>,
     pub view: SettingsView,
     pub title: String,

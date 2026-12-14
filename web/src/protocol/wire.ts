@@ -12,6 +12,7 @@ export const notification = z.object({ title: z.string(), body: z.string(), buff
 export type ChatNotification = z.infer<typeof notification>
 
 const reply = z.object({
+  unavailable: z.boolean().optional(),
   to: id,
   nick: z.string(),
   snippet: z.string(),
@@ -68,6 +69,8 @@ export const buffer = z.object({
   closed: z.boolean().default(false),
   readUpTo: id,
   readVersion: id.optional(),
+  historyVersion: id.optional(),
+  expiredThrough: id.optional(),
   pinned: z.boolean().optional(),
   mutedUntil: id.optional(),
   position: id.optional(),
@@ -368,3 +371,41 @@ export type QuoteMode = (typeof quoteModes)[number]
 export function isConversational(kind: MessageKind): boolean {
   return kind === "message" || kind === "action" || kind === "notice"
 }
+
+const retention = z.object({ days: id, count: id, includeEarlier: z.boolean() })
+const channelType = z.enum(["auto", "chat", "announce"])
+export const storageReport = z.object({
+  revision: id,
+  default: retention,
+  databaseBytes: id,
+  reusableBytes: id,
+  walBytes: id,
+  fileBytes: id,
+  expired: id,
+  lastCheck: id,
+  paused: z.boolean(),
+  networks: z.array(z.object({ id, name: z.string(), rule: retention.nullable() })),
+  rooms: z.array(z.object({
+    id, network: id, name: z.string(), kind: buffer.shape.kind,
+    type: channelType, detectedBy: z.string(), rule: retention.nullable(),
+    effective: retention, source: z.enum(["default", "network", "buffer"]),
+  })),
+})
+export const retentionPreview = z.object({
+  confirmation: z.string().min(1),
+  revision: id,
+  rooms: z.array(z.object({
+    buffer: id, effective: retention, expiring: id, protected: id,
+    payloadBytes: id, oldest: z.number().int(),
+  })),
+})
+
+export type StorageReport = z.infer<typeof storageReport>
+export type Retention = z.infer<typeof retention>
+export type RetentionPreview = z.infer<typeof retentionPreview>
+export type ChannelType = z.infer<typeof channelType>
+export type RetentionChange =
+  | { resume: true }
+  | { buffer: BufferId; rule: Retention | null }
+  | { network: NetworkId; rule: Retention | null }
+  | { rule: Retention }

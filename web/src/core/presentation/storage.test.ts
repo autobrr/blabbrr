@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from "vitest"
+
+import type { RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+
+import { createStorageEditor, storagePanel } from "./storage"
+
+const forever = { days: 0, count: 0, includeEarlier: false }
+const year = { ...forever, days: 365 }
+
+function fixture(): StorageReport {
+  return {
+    revision: 1, default: forever, expired: 0, lastCheck: 0, paused: false, fileBytes: 4096,
+    databaseBytes: 4096, walBytes: 8192, reusableBytes: 0,
+    networks: [{ id: 1, name: "First", rule: year }, { id: 2, name: "Second", rule: null }],
+    rooms: Array.from({ length: 400 }, (_, index) => ({
+      id: index + 10, network: index === 1 ? 2 : 1, name: index < 2 ? "#feed" : `#room${index}`, kind: index === 2 ? "query" : "channel",
+      detectedBy: index === 0 ? "Fixture" : "", type: "auto", rule: null, effective: index === 1 ? forever : year,
+      source: index === 1 ? "default" : "network",
+    })),
+  }
+}
+
+const impact: RetentionPreview = {
+  confirmation: "one-time", revision: 1,
+  rooms: [{ buffer: 10, effective: year, expiring: 41, protected: 2, payloadBytes: 1536, oldest: 10 }],
+}
+
+async function start() {
+  const data = fixture()
+  const read = vi.fn(() => Promise.resolve(data))
+  const confirm = vi.fn(() => Promise.resolve(data))
+  const preview = vi.fn((_: RetentionChange) => Promise.resolve(impact))
+  const setType = vi.fn(() => Promise.resolve(data))
+  const editor = createStorageEditor({ read, confirm, preview, setType, formFailure: () => () => {} })
+  editor.dispatch({ kind: "enter" })
+  await Promise.resolve()
+  const panel = () => storagePanel(editor.get())
+  return { data, panel, dispatch: editor.dispatch, confirm, preview, setType, read }
+}
+
+describe("history settings shared by web and Rune", () => {
+  it("finds the exact conversation in 400 rooms and keeps channel type separate from retention", async () => {
+    const { dispatch, panel, preview, confirm, setType } = await start()
+    dispatch({ kind: "choose" })
+    expect(panel().picker?.choices).toHaveLength(8)
+    dispatch({ kind: "search", text: "#feed" })
+    expect(panel().picker?.choices.map(item => item.label)).toEqual(["#feed · First", "#feed · Second"])
+    dispatch({ kind: "select", text: "room-10" })
+    expect(panel().scope?.current).toContain("365 days")
+    expect(panel().scope?.channel?.auto).toContain("Fixture")
+    dispatch({ kind: "mode", text: "limited" })
+    dispatch({ kind: "days", text: "30" })
+    dispatch({ kind: "type", text: "chat" })
+    await Promise.resolve()
+    expect(setType).toHaveBeenCalledWith(10, "chat")
+    expect(panel().draft.days).toBe("30")
+    expect(preview).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    dispatch({ kind: "select", text: "room-12" })
+    expect(panel().scope?.channel).toBeNull()
+    dispatch({ kind: "type", text: "announce" })
+    expect(setType).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows protected messages and requires an explicit confirmation before applying the reviewed rule", async () => {
+    const { dispatch, panel, preview, confirm } = await start()
+    dispatch({ kind: "select", text: "room-10" })
+    dispatch({ kind: "mode", text: "limited" })
+    dispatch({ kind: "days", text: "30" })
+    dispatch({ kind: "count", text: "5000" })
+    dispatch({ kind: "earlier" })
+    dispatch({ kind: "review" })
+    await Promise.resolve()
+    expect(preview).toHaveBeenCalledWith({ buffer: 10, rule: { days: 30, count: 5000, includeEarlier: true } })
+    expect(panel().review?.policy).toBe("#feed · First · 30 days or 5000 messages, whichever comes first · Includes imports and pre-upgrade history.")
+    expect(panel().review?.summary).toBe("41 messages would expire in 1 conversation.")
+    expect(panel().review?.detail).toContain("2 protected")
+    expect(panel().review?.examples).toEqual(["#feed · First · 41"])
+    dispatch({ kind: "back" })
+    dispatch({ kind: "confirm" })
+    expect(confirm).not.toHaveBeenCalled()
+    dispatch({ kind: "review" })
+    await Promise.resolve()
+    dispatch({ kind: "confirm" })
+    dispatch({ kind: "confirm" })
+    await Promise.resolve()
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("one-time")
+    expect(panel().review).toBeNull()
+  })
+
+  it("distinguishes a permanent override from inheriting and rejects invalid limits", async () => {
+    const { dispatch, panel, preview } = await start()
+    dispatch({ kind: "select", text: "room-10" })
+    dispatch({ kind: "mode", text: "limited" })
+    for (const text of ["", "0", "1.5", "-6", "36501"]) {
+      dispatch({ kind: "days", text })
+      dispatch({ kind: "review" })
+      expect(panel().problem).toBeTruthy()
+    }
+    expect(preview).not.toHaveBeenCalled()
+    dispatch({ kind: "mode", text: "forever" })
+    dispatch({ kind: "review" })
+    await Promise.resolve()
+    expect(preview).toHaveBeenLastCalledWith({ buffer: 10, rule: forever })
+    dispatch({ kind: "back" })
+    dispatch({ kind: "mode", text: "inherit" })
+    dispatch({ kind: "review" })
+    expect(preview).toHaveBeenLastCalledWith({ buffer: 10, rule: null })
+  })
+
+  it("refreshes stale inheritance before offering a confirmation", async () => {
+    const { dispatch, panel, preview, confirm, read } = await start()
+    preview.mockResolvedValueOnce({ ...impact, revision: 3 })
+    dispatch({ kind: "select", text: "room-10" })
+    dispatch({ kind: "review" })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(panel().problem).toContain("changed on another device")
+    expect(panel().review).toBeNull()
+    dispatch({ kind: "confirm" })
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it("drops a late preview after leaving and asks for a fresh one if the server rejects confirmation", async () => {
+    const { dispatch, panel, preview, confirm } = await start()
+    const late = Promise.withResolvers<RetentionPreview>()
+    preview.mockImplementationOnce(() => late.promise)
+    dispatch({ kind: "review" })
+    dispatch({ kind: "leave" })
+    late.resolve(impact)
+    await late.promise
+    expect(panel().review).toBeNull()
+    dispatch({ kind: "enter" })
+    await Promise.resolve()
+    confirm.mockRejectedValueOnce(new Error("Settings changed"))
+    dispatch({ kind: "review" })
+    await Promise.resolve()
+    dispatch({ kind: "confirm" })
+    await Promise.resolve()
+    expect(panel().problem).toBe("Settings changed")
+    expect(panel().review).toBeNull()
+    dispatch({ kind: "confirm" })
+    expect(confirm).toHaveBeenCalledTimes(1)
+  })
+})

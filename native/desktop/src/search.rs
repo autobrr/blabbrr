@@ -10,6 +10,16 @@ impl Form {
 }
 
 impl Window {
+    pub(super) fn search_revision(&self) -> u64 {
+        let local = self.form.get("place") == "here";
+        self.chat
+            .channels
+            .iter()
+            .filter(|room| !local || Some(room.id) == self.chat.active)
+            .map(|room| room.history_version)
+            .sum()
+    }
+
     pub fn search(&mut self, more: bool) {
         self.form.deferred = None;
         if more && (self.form.busy.is_some() || !self.form.data["next"].is_number()) {

@@ -55,11 +55,12 @@ const (
 )
 
 type Reply struct {
-	To        MessageID      `json:"to"`
-	Nick      string         `json:"nick"`
-	Snippet   string         `json:"snippet"`
-	Certainty ReplyCertainty `json:"certainty"`
-	Body      string         `json:"body,omitempty"`
+	Unavailable bool           `json:"unavailable,omitzero"`
+	To          MessageID      `json:"to"`
+	Nick        string         `json:"nick"`
+	Snippet     string         `json:"snippet"`
+	Certainty   ReplyCertainty `json:"certainty"`
+	Body        string         `json:"body,omitempty"`
 }
 
 type Message struct {
@@ -139,22 +140,24 @@ type Span struct {
 }
 
 type Buffer struct {
-	ID          BufferID      `json:"id"`
-	Network     NetworkID     `json:"network"`
-	Name        string        `json:"name"`
-	Kind        BufferKind    `json:"kind"`
-	Muted       bool          `json:"muted,omitzero"`
-	MutedUntil  UnixMilli     `json:"mutedUntil,omitzero"`
-	Pinned      bool          `json:"pinned,omitzero"`
-	Position    int           `json:"position,omitzero"`
-	Closed      bool          `json:"closed,omitzero"`
-	ReadVersion int64         `json:"readVersion,omitzero"`
-	ReadUpTo    MessageID     `json:"readUpTo"`
-	Newest      MessageID     `json:"newest"`
-	Unread      int           `json:"unread"`
-	Mentions    int           `json:"mentions"`
-	Topic       Topic         `json:"topic,omitzero"`
-	Previews    PreviewChoice `json:"previews,omitzero"`
+	ExpiredThrough MessageID     `json:"expiredThrough,omitzero"`
+	HistoryVersion int64         `json:"historyVersion,omitzero"`
+	ID             BufferID      `json:"id"`
+	Network        NetworkID     `json:"network"`
+	Name           string        `json:"name"`
+	Kind           BufferKind    `json:"kind"`
+	Muted          bool          `json:"muted,omitzero"`
+	MutedUntil     UnixMilli     `json:"mutedUntil,omitzero"`
+	Pinned         bool          `json:"pinned,omitzero"`
+	Position       int           `json:"position,omitzero"`
+	Closed         bool          `json:"closed,omitzero"`
+	ReadVersion    int64         `json:"readVersion,omitzero"`
+	ReadUpTo       MessageID     `json:"readUpTo"`
+	Newest         MessageID     `json:"newest"`
+	Unread         int           `json:"unread"`
+	Mentions       int           `json:"mentions"`
+	Topic          Topic         `json:"topic,omitzero"`
+	Previews       PreviewChoice `json:"previews,omitzero"`
 }
 
 type Topic struct {

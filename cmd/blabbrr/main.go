@@ -196,6 +196,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error { return chat.Run(groupCtx) })
+	group.Go(func() error { return chat.Maintain(groupCtx) })
 	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
 	group.Go(func() error {
 		return notifier.Run(groupCtx, func(ctx context.Context) (push.Feed, error) {

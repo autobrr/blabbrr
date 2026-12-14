@@ -2,6 +2,7 @@ use super::*;
 mod chips;
 mod notifications;
 mod profile;
+mod storage;
 use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
 use chips::*;
 use layout::{SIZES, Section, TEXT_LABELS};
@@ -86,6 +87,7 @@ impl Window {
                 Section::Interface => &chrome::PANELS,
                 Section::Notifications => &chrome::BELL,
                 Section::Networks => &chrome::SERVER,
+                Section::Storage => &chrome::JUMP_STORAGE,
                 Section::Account => &chrome::USER,
             };
             let active = panel.shown == Some(id);
@@ -235,6 +237,11 @@ impl Window {
                 } else {
                     add.w_full()
                 });
+            }
+            Section::Storage => {
+                if let Some(storage) = &panel.storage {
+                    body = self.storage_settings(storage);
+                }
             }
             Section::Account => {
                 if let Some(account) = &panel.account {

@@ -19,6 +19,7 @@ pub use presentation::{
     SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
     SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Trackers, Unavailable,
 };
+pub mod storage;
 mod transport;
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
@@ -59,6 +60,8 @@ pub struct MessageActions {
 
 #[derive(Deserialize)]
 pub struct ReplyContext {
+    #[serde(default)]
+    pub unavailable: bool,
     pub to: u64,
     pub nick: String,
     pub snippet: String,
@@ -76,6 +79,7 @@ pub struct RelayAction {
 #[derive(Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Channel {
+    pub history_version: u64,
     pub id: u64,
     pub network: u64,
     pub name: String,

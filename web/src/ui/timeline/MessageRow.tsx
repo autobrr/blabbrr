@@ -86,6 +86,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
             className="reply-context"
             data-certainty={reply.certainty}
             title={reply.hint}
+            disabled={reply.unavailable}
             onClick={() => onJump(reply.to)}
           >
             <CornerDownRight size={13} aria-hidden />

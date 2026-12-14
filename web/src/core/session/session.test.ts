@@ -87,6 +87,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     setRelay: () => Promise.resolve(undefined),
     moderate: () => Promise.resolve({ confirmed: true }),
     importSoju: (_login, names) => Promise.resolve(names.map((name, index) => ({ ...network, id: 100 + index, name, phase: "connecting" as const }))),
+    confirmRetention: () => Promise.reject(new Error("No retention preview")),
+    setChannelType: () => Promise.reject(new Error("No channel selected")),
     saveMentionWords: (words) => Promise.resolve([...words]),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
     upload: (file) => new Promise<Uploaded>((resolve, reject) => uploads.push({ file, resolve, reject })),
@@ -1992,5 +1994,48 @@ describe("uploads", () => {
     await fresh.session.attach(1, [file("a.png")], () => undefined)
     expect(fresh.uploads).toEqual([])
     expect(fresh.session.getState().notice).toBeNull()
+  })
+})
+
+describe("retained history", () => {
+  it.each(["live", "snapshot"])("discards expired pages on a %s update even when the head stays put", async mode => {
+    const built = await started([message(1), message(2, { buffer: 2 }), message(3)])
+    const { session, emit, log, flush } = built
+    session.warm(2)
+    await flush()
+    const other = session.getState().timelines.get(2)
+    expect(shown(built)).toEqual([1, 3])
+    expect(shown(built, 2)).toEqual([2])
+    session.send(1, { text: "pending", quote: "never" })
+    log.shift()
+    const changed = buffer(1, { newest: 3, historyVersion: 1, expiredThrough: 1 })
+    if (mode === "live") {
+      emit({ type: "buffer", buffer: changed })
+    } else {
+      emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [changed, buffer(2)], head: 3, preferences: defaultPreferences } })
+    }
+    await flush()
+    expect(shown(built)).toEqual([3])
+    expect(session.getState().timelines.get(1)?.pending.map(line => line.text)).toEqual(["pending"])
+    expect(session.getState().timelines.get(2)).toBe(other)
+    const current = session.getState().timelines.get(1)
+    emit({ type: "buffer", buffer: changed })
+    await flush()
+    expect(session.getState().timelines.get(1)).toBe(current)
+  })
+
+  it("ignores an older response after history changed and leaves other conversations alone", async () => {
+    const first = Promise.withResolvers<Page>()
+    let requests = 0
+    const built = rig([], { page: () => ++requests === 1 ? first.promise : Promise.resolve({ messages: [message(2)], head: 2, hasNewer: false, hasOlder: false }) })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 2, preferences: defaultPreferences } })
+    built.emit({ type: "buffer", buffer: buffer(1, { historyVersion: 4, expiredThrough: 1 }) })
+    first.resolve({ messages: [message(1), message(2)], head: 2, hasNewer: false, hasOlder: false })
+    await built.flush()
+    expect(shown(built)).toEqual([2])
+    expect(requests).toBe(2)
   })
 })

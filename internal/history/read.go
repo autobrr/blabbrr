@@ -21,7 +21,7 @@ const (
 const messageSelect = `SELECT m.id, m.buffer_id, m.ts, m.kind, m.nick, m.text, m.flags,
 	coalesce(m.client_tag, ''), coalesce(m.reply_to, 0), coalesce(m.reply_kind, ''), m.reply_lead,
 	coalesce(r.speaker, r.nick, ''), coalesce(substr(r.text, r.cut + 1, 160), ''), coalesce(m.style, ''), coalesce(m.role, ''),
-	coalesce(m.speaker, ''), m.cut`
+	coalesce(m.speaker, ''), m.cut,r.id IS NULL`
 
 const replyJoin = ` LEFT JOIN messages r ON r.id = m.reply_to`
 const messageFrom = ` FROM messages m` + replyJoin
@@ -64,7 +64,7 @@ const bufferSelect = `SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.mu
 	coalesce((SELECT max(id) FROM messages WHERE buffer_id = b.id), 0),
 	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? = ? LIMIT ?)),
 	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? != 0 LIMIT ?)),
-	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews` + bufferFrom
+	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through` + bufferFrom
 
 func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
 	return listBuffers(ctx, r.db, ` ORDER BY b.network_id, b.kind = 'server' DESC, b.folded`)
@@ -119,8 +119,12 @@ func (r *Reader) Buffer(ctx context.Context, id domain.BufferID) (domain.Buffer,
 }
 
 func (r *Reader) Head(ctx context.Context) (domain.MessageID, error) {
+	return appendHead(ctx, r.db)
+}
+
+func appendHead(ctx context.Context, db queryer) (domain.MessageID, error) {
 	var head domain.MessageID
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM messages`).Scan(&head); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)`).Scan(&head); err != nil {
 		return 0, fmt.Errorf("read head: %w", err)
 	}
 	return head, nil
@@ -159,20 +163,25 @@ func (r *Reader) Distance(ctx context.Context, target domain.Message, limit int)
 
 func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor, limit int) (Page, error) {
 	limit = min(max(limit, 1), maxPageSize)
-	head, err := r.Head(ctx)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Page{}, fmt.Errorf("open history page: %w", err)
+	}
+	defer rollback(tx)
+	head, err := appendHead(ctx, tx)
 	if err != nil {
 		return Page{}, err
 	}
 	var messages []domain.Message
 	switch cursor.kind {
 	case cursorLatest:
-		messages, err = r.older(ctx, buffer, newestPossibleID, limit)
+		messages, err = older(ctx, tx, buffer, newestPossibleID, limit)
 	case cursorBefore:
-		messages, err = r.older(ctx, buffer, cursor.id, limit)
+		messages, err = older(ctx, tx, buffer, cursor.id, limit)
 	case cursorAfter:
-		messages, err = r.newer(ctx, buffer, cursor.id, limit)
+		messages, err = newer(ctx, tx, buffer, cursor.id, limit)
 	case cursorAround:
-		messages, err = r.around(ctx, buffer, cursor.id, limit)
+		messages, err = around(ctx, tx, buffer, cursor.id, limit)
 	}
 	if err != nil {
 		return Page{}, err
@@ -181,7 +190,7 @@ func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor
 		return Page{Messages: []domain.Message{}, Head: head}, nil
 	}
 	page := Page{Messages: messages, Head: head}
-	precedes, err := r.older(ctx, buffer, messages[0].ID, 1)
+	precedes, err := older(ctx, tx, buffer, messages[0].ID, 1)
 	if err != nil {
 		return Page{}, err
 	}
@@ -189,7 +198,7 @@ func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor
 		page.HasOlder = true
 		page.OlderTime = precedes[0].Time
 	}
-	err = r.db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM messages WHERE buffer_id = ? AND id > ?)`, buffer, messages[len(messages)-1].ID).Scan(&page.HasNewer)
 	if err != nil {
 		return Page{}, fmt.Errorf("probe newer messages: %w", err)
@@ -197,25 +206,28 @@ func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor
 	return page, nil
 }
 
-func (r *Reader) older(ctx context.Context, buffer domain.BufferID, before domain.MessageID, limit int) ([]domain.Message, error) {
-	messages, err := queryMessages(ctx, r.db,
+func older(ctx context.Context, tx queryer, buffer domain.BufferID, before domain.MessageID, limit int) ([]domain.Message, error) {
+	messages, err := queryMessages(ctx, tx,
 		messageSelect+messageFrom+` WHERE m.buffer_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`, buffer, before, limit)
 	slices.Reverse(messages)
 	return messages, err
 }
 
-func (r *Reader) newer(ctx context.Context, buffer domain.BufferID, after domain.MessageID, limit int) ([]domain.Message, error) {
-	return queryMessages(ctx, r.db,
+func newer(ctx context.Context, tx queryer, buffer domain.BufferID, after domain.MessageID, limit int) ([]domain.Message, error) {
+	return queryMessages(ctx, tx,
 		messageSelect+messageFrom+` WHERE m.buffer_id = ? AND m.id > ? ORDER BY m.id LIMIT ?`, buffer, after, limit)
 }
 
-func (r *Reader) around(ctx context.Context, buffer domain.BufferID, target domain.MessageID, limit int) ([]domain.Message, error) {
+func around(ctx context.Context, tx queryer, buffer domain.BufferID, target domain.MessageID, limit int) ([]domain.Message, error) {
 	half := max(limit/2, 1)
-	before, err := r.older(ctx, buffer, target+1, half)
+	before, err := older(ctx, tx, buffer, target+1, half)
 	if err != nil {
 		return nil, err
 	}
-	after, err := r.newer(ctx, buffer, target, half)
+	if len(before) == 0 || before[len(before)-1].ID != target {
+		return nil, ErrNotFound
+	}
+	after, err := newer(ctx, tx, buffer, target, half)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +235,19 @@ func (r *Reader) around(ctx context.Context, buffer domain.BufferID, target doma
 }
 
 func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) ([]domain.Message, bool, error) {
-	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.id > ? ORDER BY m.id LIMIT ?`, after, limit+1)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("open replay: %w", err)
+	}
+	defer rollback(tx)
+	var gap bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buffers WHERE expired_through>?)`, after).Scan(&gap); err != nil {
+		return nil, false, fmt.Errorf("check retained history: %w", err)
+	}
+	if gap {
+		return nil, false, nil
+	}
+	messages, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.id > ? ORDER BY m.id LIMIT ?`, after, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -251,7 +275,7 @@ func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
 	var kind, topicStyle, previews string
 	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
-		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews)
+		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
 	}
@@ -289,13 +313,14 @@ func scanMessage(rows *sql.Rows) (domain.Message, error) {
 		replyLead    int
 		replyNick    string
 		replySnippet string
+		replyMissing bool
 		style        []byte
 		role         string
 		speaker      string
 		cut          int
 	)
 	err := rows.Scan(&message.ID, &message.Buffer, &message.Time, &kind, &message.Nick, &message.Text, &flags,
-		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut)
+		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut, &replyMissing)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -307,7 +332,7 @@ func scanMessage(rows *sql.Rows) (domain.Message, error) {
 	message.Bookmarked = flags&flagBookmark != 0
 	if replyTo != 0 {
 		message.Reply = &domain.Reply{
-			To: replyTo, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),
+			To: replyTo, Unavailable: replyMissing, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),
 			Body: replyBody(message.Text, replyLead),
 		}
 	}

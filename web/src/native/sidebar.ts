@@ -29,7 +29,7 @@ function sidebar({ active, networks, buffers, preferences }: State) {
 function channel(state: State, room: Buffer) {
   const { id, network, name, kind, newest, readUpTo, unread, mentions, pinned, muted, closed, previews } = room
   return {
-    id, network, name, kind, newest, readUpTo, unread, mentions, pinned, muted, closed, previews,
+    id, network, name, kind, newest, historyVersion: room.historyVersion, readUpTo, unread, mentions, pinned, muted, closed, previews,
     badge: roomBadge(room), behind: behind(room), waiting: waiting(room), previewsShown: canLoadPreviews(state, room),
   }
 }

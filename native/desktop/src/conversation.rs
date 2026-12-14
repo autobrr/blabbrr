@@ -62,15 +62,20 @@ impl Window {
                 Some(&reply.certainty),
             )
             .key(format!("reply-context-{}", m.id))
-            .role("button")
             .label(format!("{} {}", reply.nick, reply.snippet))
-            .help(&reply.hint)
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .hover_group_pointer()
-            .hover_fill(foreground().alpha(layout::HOVERALPHA))
-            .press_fill(foreground().alpha(layout::PRESSALPHA))
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx));
+            .help(&reply.hint);
+            let button = if reply.unavailable {
+                button
+            } else {
+                button
+                    .role("button")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .hover_group_pointer()
+                    .hover_fill(foreground().alpha(layout::HOVERALPHA))
+                    .press_fill(foreground().alpha(layout::PRESSALPHA))
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx))
+            };
             content = content.child(row().w_full().py(2.).child(button));
         }
         let action = m.kind == "action";

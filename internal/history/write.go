@@ -282,7 +282,7 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		return nil, fmt.Errorf("begin append: %w", err)
 	}
 	defer rollback(tx)
-	rows := appender{tx: tx, message: tx.StmtContext(ctx, s.insert), text: tx.StmtContext(ctx, s.indexText)}
+	rows := appender{received: time.Now().Unix(), tx: tx, message: tx.StmtContext(ctx, s.insert), text: tx.StmtContext(ctx, s.indexText)}
 	messages := make([]domain.Message, 0, len(drafts))
 	for _, draft := range drafts {
 		message, err := rows.add(ctx, draft)
@@ -291,11 +291,22 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		}
 		messages = append(messages, message)
 	}
+	window := rows.received / 300 * 300
+	changedWindow := s.receiptWindow.Load() != window
+	if changedWindow {
+		s.receiptWindow.Store(-int64(messages[0].ID))
+		if _, err := tx.ExecContext(ctx, "INSERT INTO receipt_windows (first_id,started) VALUES (?,?)", messages[0].ID, window); err != nil {
+			return nil, rollbackAppend(tx, fmt.Errorf("open receipt window: %w", err))
+		}
+	}
 	if err := rows.index(ctx); err != nil {
 		return nil, rollbackAppend(tx, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit append: %w", err)
+	}
+	if changedWindow {
+		s.receiptWindow.CompareAndSwap(-int64(messages[0].ID), window)
 	}
 	return messages, nil
 }
@@ -308,6 +319,7 @@ func rollbackAppend(tx *sql.Tx, cause error) error {
 }
 
 type appender struct {
+	received  int64
 	tx        *sql.Tx
 	message   *sql.Stmt
 	text      *sql.Stmt
@@ -327,8 +339,8 @@ func (a *appender) index(ctx context.Context) error {
 	return nil
 }
 
-const insertMessage = `INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+const insertMessage = `INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0))`
 
 func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error) {
 	reply, err := resolveReply(ctx, a.tx, draft)
@@ -351,7 +363,7 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 	speaker, cut := relayedBy(draft)
 	result, err := a.message.ExecContext(ctx, draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
 		domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), nullable(draft.ClientTag), replyTo, replyKind, lead, style, nullable(string(draft.Role)),
-		nullable(speaker), cut)
+		nullable(speaker), cut, a.received)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("append message: %w", err)
 	}

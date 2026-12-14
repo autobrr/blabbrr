@@ -58,6 +58,7 @@ export type TimelineEvent =
   | { type: "pageFailed"; fetch: Fetch }
   | { type: "live"; message: Message }
   | { type: "gap"; head: MessageId }
+  | { type: "expired"; head: MessageId; through: MessageId }
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
   | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
@@ -164,6 +165,17 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       return event.fetch.load === timeline.load ? applyFailure(timeline, event.fetch.slot) : timeline
     case "live":
       return applyLive(timeline, event.message)
+    case "expired": {
+      const loaded = messagesOf(timeline)
+      const affected = (line: Message) => line.id <= event.through || (line.reply !== undefined && !line.reply.unavailable && line.reply.to <= event.through)
+      if (timeline.status === "ready" && !Object.values(timeline.inflight).some(Boolean) &&
+        !loaded.some(affected) && (timeline.edge.kind === "attached" || !timeline.edge.tail.some(affected))) return timeline
+      const fresh = createTimeline(event.head, timeline.divider)
+      const kept = { ...fresh, pending: timeline.pending.filter((line) => line.status !== "sent") }
+      if (timeline.following) return kept
+      const anchor = timeline.load.kind === "around" ? timeline.load.id : loaded.find(line => line.id > event.through || line.self || line.highlight || line.bookmarked)?.id
+      return anchor === undefined ? kept : { ...kept, load: { kind: "around", id: anchor }, following: false }
+    }
     case "gap":
       return {
         ...timeline,
