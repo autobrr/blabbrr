@@ -61,6 +61,8 @@ import {
   conversationForm,
   nickActions,
   roomMenu,
+  roomMoves,
+  createMentionPicker,
   searchPlan,
   appendMention,
   appendSearchFilter,
@@ -101,7 +103,7 @@ import type { ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
-import { createMentionPicker, moderation, people as groupPeople } from "./members"
+import { moderation, people as groupPeople } from "./members"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
 import { sidebar } from "./sidebar"
@@ -645,7 +647,7 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
     const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, peers, peers.indexOf(room))
+    return roomMenu(room, network, preferences, roomMoves(room, peers, peers.indexOf(room)))
   }
   if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)

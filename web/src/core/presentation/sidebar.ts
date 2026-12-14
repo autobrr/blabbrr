@@ -20,14 +20,16 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
 
 export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close"
 
-export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, peers: readonly Buffer[] = [], index = -1) {
-  const mute = roomMute(buffer, network)
+export function roomMoves(buffer: Buffer, peers: readonly Buffer[], index: number) {
   const neighbor = (offset: number) => {
     const peer = index < 0 ? undefined : peers[index + offset]
     return peer && !!peer.pinned === !!buffer.pinned ? peer.id : undefined
   }
-  const up = neighbor(-1)
-  const down = neighbor(1)
+  return { up: neighbor(-1), down: neighbor(1) }
+}
+
+export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, { up, down }: Partial<ReturnType<typeof roomMoves>> = {}) {
+  const mute = roomMute(buffer, network)
   const shown = previewsShown(preferences, buffer)
   const preview = {
     choice: choiceFor(preferences, buffer, !shown),

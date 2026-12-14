@@ -54,8 +54,8 @@ function looksPlain(look: Look): boolean {
   return look.fg === undefined && look.bg === undefined && look.bold !== true && look.italic !== true && look.underline !== true && look.strike !== true && look.mono !== true && look.reverse !== true
 }
 
-function looksIn(full: string, style: readonly Span[] | undefined, from: number): Array<Range & { readonly look: Look }> {
-  if (style === undefined || style.map((span) => span.text).join("") !== full) {
+function looksIn(full: string, style: readonly Span[], from: number): Array<Range & { readonly look: Look }> {
+  if (style.map((span) => span.text).join("") !== full) {
     return []
   }
   const ranges: Array<Range & { readonly look: Look }> = []
@@ -70,25 +70,40 @@ function looksIn(full: string, style: readonly Span[] | undefined, from: number)
   return ranges
 }
 
+function boundary(range: Range | undefined, start: number) {
+  if (!range) return Infinity
+  return range.from > start ? range.from : range.to
+}
+
 export function shownText(full: string, style: readonly Span[] | undefined, shown: string = full, nicks: NickFinder = noNicks): Shown {
-  const from = full.endsWith(shown) ? full.length - shown.length : 0
   const links = linksIn(shown)
-  const looks = looksIn(full, full.endsWith(shown) ? style : undefined, from)
-  const names = nicks(shown).filter((name) => !links.some((link) => name.from < link.to && link.from < name.to))
-  const cuts = new Set([0, shown.length])
-  for (const range of [...links, ...looks, ...names]) {
-    cuts.add(Math.min(Math.max(range.from, 0), shown.length))
-    cuts.add(Math.min(Math.max(range.to, 0), shown.length))
-  }
-  const sorted = [...cuts].sort((a, b) => a - b)
+  const looks = style && full.endsWith(shown) ? looksIn(full, style, full.length - shown.length) : []
+  const hits = nicks(shown)
+  let link = 0
+  const names = links.length === 0 ? hits : hits.filter((name) => {
+    while ((links[link]?.to ?? Infinity) <= name.from) link++
+    return (links[link]?.from ?? Infinity) >= name.to
+  })
   const pieces: Piece[] = []
-  for (let index = 1; index < sorted.length; index++) {
-    const start = sorted[index - 1] ?? 0
-    const end = sorted[index] ?? 0
-    const inside = (range: Range) => range.from <= start && start < range.to
-    const look = looks.find(inside)?.look ?? null
-    const name = names.find(inside)
-    pieces.push({ text: shown.slice(start, end), look, link: links.findIndex(inside), nick: name === undefined || coloured(look) ? null : { name: name.nick, self: name.self } })
+  link = 0
+  let span = 0
+  let nick = 0
+  let start = 0
+  while (start < shown.length) {
+    while ((looks[span]?.to ?? Infinity) <= start) span++
+    while ((names[nick]?.to ?? Infinity) <= start) nick++
+    while ((links[link]?.to ?? Infinity) <= start) link++
+    const styleRange = looks[span]
+    const name = names[nick]
+    const url = links[link]
+    const end = Math.min(shown.length, boundary(styleRange, start), boundary(name, start), boundary(url, start))
+    const look = styleRange && styleRange.from <= start ? styleRange.look : null
+    pieces.push({
+      text: shown.slice(start, end), look,
+      link: url && url.from <= start ? link : -1,
+      nick: name && name.from <= start && !coloured(look) ? { name: name.nick, self: name.self } : null,
+    })
+    start = end
   }
   return { pieces, links: links.map((link) => link.href) }
 }

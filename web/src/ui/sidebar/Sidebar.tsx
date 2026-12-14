@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, roomMoves, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -12,7 +12,7 @@ import {
   Settings,
   MessageSquare,
 } from "lucide-react"
-import { useId, type ReactNode } from "react"
+import { memo, useId, type ReactNode } from "react"
 
 import type { Buffer, BufferId, NetworkId, NetworkStatus } from "@/protocol"
 
@@ -64,58 +64,22 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
     if (order) session.orderNetworks(order)
   }
 
-  const roomActions = (buffer: Buffer, network: NetworkStatus, peers: readonly Buffer[], index: number): Actions => {
-    const { groups, mute, preview, pinned, up, down } = roomMenu(buffer, network, { linkPreviews }, peers, index)
-    const toggleMute = () => session.mute(mute.target, mute.muted)
-    const togglePreviews = () => {
-      session.choosePreviews(buffer.id, preview.choice)
-      toast(preview.notice)
-    }
-    const run: Record<RoomCommand, () => void> = {
-      pause: () => onQuiet(buffer.id),
-      pin: () => session.orderBuffer(buffer.id, true),
-      unpin: () => session.orderBuffer(buffer.id, false),
-      up: () => session.orderBuffer(buffer.id, pinned, up),
-      down: () => session.orderBuffer(buffer.id, pinned, down),
-      read: () => session.markRead(buffer.id),
-      mute: toggleMute,
-      unmute: toggleMute,
-      show: togglePreviews,
-      hide: togglePreviews,
-      settings: () => onChannelSettings(buffer.id),
-      leave: () => onLeave(buffer, "/part"),
-      close: () => onLeave(buffer, "/close"),
-    }
-    return groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
-  }
-  const room = ({ buffer, network, peers, index }: NetworkSection["rooms"][number], grouped: boolean, tucked = false) => {
-    const badge = roomBadge(buffer)
-    return (
-      <li key={buffer.id} className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
-        <div className="tuck">
-          <ActionMenu actions={roomActions(buffer, network, peers, index)}>
-            <button
-              type="button"
-              className="room"
-              aria-current={buffer.id === active ? "page" : undefined}
-              data-muted={buffer.muted ? "" : undefined}
-              data-unread={badge ? "" : undefined}
-              onPointerEnter={() => session.warm(buffer.id)}
-              onFocus={() => session.warm(buffer.id)}
-              onClick={() => onPick(buffer.id)}
-            >
-              {buffer.kind === "query" && <MessageSquare className="room-icon" size={15} aria-hidden />}
-              <span className="room-name">{buffer.name}</span>
-              {!grouped && buffer.pinned && <Pin size={13} aria-label="Pinned" />}
-              {buffer.muted && <BellOff size={13} aria-label="Muted" />}
-              <Badge value={badge} />
-              {grouped && <span className="room-network" title={network.name}>{network.name}</span>}
-            </button>
-          </ActionMenu>
-        </div>
-      </li>
-    )
-  }
+  const room = ({ buffer, network, peers, index }: NetworkSection["rooms"][number], grouped: boolean, tucked = false) => (
+    <Room
+      key={buffer.id}
+      buffer={buffer}
+      network={network}
+      grouped={grouped}
+      tucked={tucked}
+      active={buffer.id === active}
+      linkPreviews={linkPreviews}
+      {...roomMoves(buffer, peers, index)}
+      onPick={onPick}
+      onLeave={onLeave}
+      onQuiet={onQuiet}
+      onChannelSettings={onChannelSettings}
+    />
+  )
 
   const networkSection = (section: NetworkSection, grip: Grip) => {
     const { network, server, rooms, dot, tooltip, unread } = section
@@ -271,6 +235,67 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
     </nav>
   )
 }
+
+type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettings"> & ReturnType<typeof roomMoves> & {
+  readonly buffer: Buffer
+  readonly network: NetworkStatus
+  readonly grouped: boolean
+  readonly tucked: boolean
+  readonly active: boolean
+  readonly linkPreviews: boolean
+}
+
+const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings }: RoomProps) {
+  const session = useSession()
+  const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down })
+  const toggleMute = () => session.mute(mute.target, mute.muted)
+  const togglePreviews = () => {
+    session.choosePreviews(buffer.id, preview.choice)
+    toast(preview.notice)
+  }
+  const run: Record<RoomCommand, () => void> = {
+    pause: () => onQuiet(buffer.id),
+    pin: () => session.orderBuffer(buffer.id, true),
+    unpin: () => session.orderBuffer(buffer.id, false),
+    up: () => session.orderBuffer(buffer.id, pinned, up),
+    down: () => session.orderBuffer(buffer.id, pinned, down),
+    read: () => session.markRead(buffer.id),
+    mute: toggleMute,
+    unmute: toggleMute,
+    show: togglePreviews,
+    hide: togglePreviews,
+    settings: () => onChannelSettings(buffer.id),
+    leave: () => onLeave(buffer, "/part"),
+    close: () => onLeave(buffer, "/close"),
+  }
+  const actions = groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
+  const badge = roomBadge(buffer)
+  return (
+    <li className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
+      <div className="tuck">
+        <ActionMenu actions={actions}>
+          <button
+            type="button"
+            className="room"
+            aria-current={active ? "page" : undefined}
+            data-muted={buffer.muted ? "" : undefined}
+            data-unread={badge ? "" : undefined}
+            onPointerEnter={() => session.warm(buffer.id)}
+            onFocus={() => session.warm(buffer.id)}
+            onClick={() => onPick(buffer.id)}
+          >
+            {buffer.kind === "query" && <MessageSquare className="room-icon" size={15} aria-hidden />}
+            <span className="room-name">{buffer.name}</span>
+            {!grouped && buffer.pinned && <Pin size={13} aria-label="Pinned" />}
+            {buffer.muted && <BellOff size={13} aria-label="Muted" />}
+            <Badge value={badge} />
+            {grouped && <span className="room-network" title={network.name}>{network.name}</span>}
+          </button>
+        </ActionMenu>
+      </div>
+    </li>
+  )
+})
 
 function Badge({ value }: { value: ReturnType<typeof roomBadge> }) {
   return value && <span className={value.mention ? "badge badge-mention" : "badge"} aria-label={value.title}>{value.label}</span>

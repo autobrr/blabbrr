@@ -1,7 +1,9 @@
 import { roleMark } from "@/core/roster"
+import type { Timeline } from "@/core/timeline"
 import type { Buffer, Member, Role } from "@/protocol"
 
 import { commandSuggestions } from "./command"
+import { recentSpeakers } from "./composer"
 
 export type MentionQuery = { readonly command?: true; readonly start: number; readonly end: number; readonly stem: string }
 
@@ -49,6 +51,29 @@ function tierOf(nick: string, at: number): number {
   return /[^\p{L}\p{N}]/u.test(nick[at - 1] ?? "") ? 1 : 2
 }
 
+const compareNames = typeof Intl === "undefined"
+  ? (left: string, right: string) => left.localeCompare(right)
+  : new Intl.Collator(undefined, { sensitivity: "base" }).compare
+
+function byRank(left: Scored, right: Scored) {
+  return left.tier - right.tier || left.recent - right.recent || compareNames(left.member.nick, right.member.nick)
+}
+
+function keepBest(best: Scored[], candidate: Scored) {
+  const last = best[shownLimit - 1]
+  if (last && byRank(candidate, last) >= 0) return
+  let low = 0
+  let high = best.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    const other = best[middle]
+    if (other && byRank(candidate, other) < 0) high = middle
+    else low = middle + 1
+  }
+  best.splice(low, 0, candidate)
+  if (best.length > shownLimit) best.pop()
+}
+
 export function rankMentions(stem: string, people: readonly Member[], speakers: readonly string[], self: string): Mentions {
   const wanted = stem.toLowerCase()
   const recency = new Map<string, number>()
@@ -60,6 +85,7 @@ export function rankMentions(stem: string, people: readonly Member[], speakers: 
   }
   const seen = new Set([self.toLowerCase()])
   const scored: Scored[] = []
+  let total = 0
   for (const member of people) {
     const key = member.nick.toLowerCase()
     if (seen.has(key)) {
@@ -68,18 +94,18 @@ export function rankMentions(stem: string, people: readonly Member[], speakers: 
     seen.add(key)
     const at = key.indexOf(wanted)
     if (at >= 0) {
-      scored.push({ member, tier: tierOf(key, at), recent: recency.get(key) ?? Number.POSITIVE_INFINITY, at })
+      total++
+      keepBest(scored, { member, tier: tierOf(key, at), recent: recency.get(key) ?? Number.POSITIVE_INFINITY, at })
     }
   }
-  scored.sort((a, b) => a.tier - b.tier || a.recent - b.recent || a.member.nick.localeCompare(b.member.nick, undefined, { sensitivity: "base" }))
   return {
-    hits: scored.slice(0, shownLimit).map(({ member, recent, at }) => ({
+    hits: scored.map(({ member, recent, at }) => ({
       nick: member.nick,
       ...(member.role === undefined ? {} : { role: member.role }),
       active: recent < activeSpeakers,
       match: wanted === "" ? null : { start: at, end: at + wanted.length },
     })),
-    total: scored.length,
+    total,
   }
 }
 
@@ -146,4 +172,36 @@ export function steerMention(panel: MentionPanel, active: number, key: string, p
   if (key === "Enter" && panel.key.startsWith("/") && panel.key === hit?.nick) return null
   if ((key === "Enter" || key === "Tab") && hit) return { kind: "pick", nick: hit.nick } as const
   return null
+}
+
+type Room = Pick<Buffer, "id" | "kind" | "name">
+type Draft = { text: string; caret: number; dismissed: number | null }
+
+export function createMentionPicker() {
+  let last: {
+    chunks: Timeline["chunks"] | undefined
+    speakers: string[]
+    members: readonly Member[] | undefined
+    room: Room
+    self: string
+    loading: boolean
+    start: number
+    stem: string
+    panel: ReturnType<typeof mentionPanel>
+  } | undefined
+  return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean) => {
+    const mention = mentionAt(draft.text, draft.caret)
+    if (!mention || mention.start === draft.dismissed) return null
+    if (mention.command) return mentionPanel(room, mention, undefined, [], self, false)
+    const { start, stem } = mention
+    const chunks = timeline?.chunks
+    if (last && last.chunks === chunks && last.members === members && last.self === self && last.loading === loading &&
+        last.room.id === room.id && last.room.kind === room.kind && last.room.name === room.name && last.start === start && last.stem === stem) {
+      return last.panel
+    }
+    const speakers = last && last.chunks === chunks ? last.speakers : recentSpeakers(timeline).map((m) => m.nick)
+    const panel = mentionPanel(room, mention, members, speakers, self, loading)
+    last = { chunks, speakers, members, room, self, loading, start, stem, panel }
+    return panel
+  }
 }

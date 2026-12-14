@@ -1,12 +1,12 @@
-import { memo, useMemo } from "react"
+import { memo, useMemo, useState, type RefCallback } from "react"
 
-import type { NickFinder } from "@/core/roster"
+import { trackNicks, type TranscriptNames } from "@/core/roster"
 import type { Chunk } from "@/core/timeline"
 import type { Message, MessageId, StatusMode } from "@/protocol"
 
 import { clockTime, dayLabel, fullTime } from "../kit"
 import { MessageRow } from "./MessageRow"
-import { buildRows } from "@/core/presentation"
+import { buildRows, messageBody, type MessageLayout } from "@/core/presentation"
 
 type Props = {
   readonly chunk: Chunk
@@ -17,7 +17,8 @@ type Props = {
   readonly noHover: boolean
   readonly now: number
   readonly statusMode: StatusMode
-  readonly nicks: NickFinder
+  readonly nicks: TranscriptNames
+  readonly unreadRef?: RefCallback<HTMLDivElement> | undefined
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
 }
@@ -58,14 +59,55 @@ function rememberHeight(chunk: HTMLDivElement | null) {
   }
 }
 
-export const ChunkView = memo(function ChunkView({ chunk, edge, previous, divider, flash, noHover, now, statusMode, nicks, onReply, onJump }: Props) {
+type NamedRow = Exclude<Rows[number], MessageLayout> | (Extract<Rows[number], MessageLayout> & { body: ReturnType<typeof messageBody> })
+type NamedGroups = [number, NamedRow[]][]
+
+function prepareGroups() {
+  type Entry = {
+    showReply: boolean
+    body: ReturnType<typeof messageBody>
+    unchanged: ReturnType<typeof trackNicks>["unchanged"]
+  }
+  const cached = new WeakMap<Message, Entry>()
+  let last: { groups: ReturnType<typeof rowGroups>; visible: NamedGroups; used: Entry[] } | undefined
+  return (groups: ReturnType<typeof rowGroups>, { index, self }: TranscriptNames) => {
+    if (groups === last?.groups && last.used.every((entry) => entry.unchanged(index, self))) return last.visible
+    const used: Entry[] = []
+    const prepare = (row: Rows[number]): NamedRow => {
+      if (row.kind !== "message") return row
+      const { message, showReply } = row
+      let entry = cached.get(message)
+      if (!entry || entry.showReply !== showReply || !entry.unchanged(index, self)) {
+        const { find, unchanged } = trackNicks(index, self)
+        entry = { showReply, body: messageBody(message, showReply, find), unchanged }
+        cached.set(message, entry)
+      }
+      used.push(entry)
+      return { ...row, body: entry.body }
+    }
+    const visible = groups.map(([key, rows]): [number, NamedRow[]] => [key, rows.map(prepare)])
+    last = { groups, visible, used }
+    return visible
+  }
+}
+
+export const ChunkView = memo(function ChunkView({ chunk, edge, previous, divider, statusMode, nicks, ...props }: Props) {
+  const [prepare] = useState(prepareGroups)
   const groups = useMemo(() => {
     const rows = buildRows(chunk.messages, previous, divider, statusMode)
-    return rowGroups(chunk.messages, rows)
-  }, [chunk.messages, previous, divider, statusMode])
+    const all = rowGroups(chunk.messages, rows)
+    return edge === "older" ? all.slice(-1) : edge === "newer" ? all.slice(0, 1) : all
+  }, [chunk.messages, previous, divider, statusMode, edge])
+  return <ChunkRows {...props} edge={edge} visible={prepare(groups, nicks)} />
+})
 
-  const visible = edge === "older" ? groups.slice(-1) : edge === "newer" ? groups.slice(0, 1) : groups
-  const render = (row: Rows[number]) => {
+type RowProps = Pick<Props, "flash" | "noHover" | "now" | "unreadRef" | "onReply" | "onJump"> & {
+  readonly edge: Props["edge"]
+  readonly visible: NamedGroups
+}
+
+const ChunkRows = memo(function ChunkRows({ edge, flash, noHover, now, visible, unreadRef, onReply, onJump }: RowProps) {
+  const render = (row: NamedRow) => {
     switch (row.kind) {
       case "day":
         return (
@@ -75,7 +117,7 @@ export const ChunkView = memo(function ChunkView({ chunk, edge, previous, divide
         )
       case "unread":
         return (
-          <div key={row.key} className="unread-break" data-row={row.key} data-unread-line>
+          <div key={row.key} ref={unreadRef} className="unread-break" data-row={row.key} data-unread-line>
             <span>{row.text}</span>
           </div>
         )
@@ -108,7 +150,7 @@ export const ChunkView = memo(function ChunkView({ chunk, edge, previous, divide
             noHover={noHover}
             showReply={row.showReply}
             flash={flash === row.message.id}
-            nicks={nicks}
+            body={row.body}
             onReply={onReply}
             onJump={onJump}
           />

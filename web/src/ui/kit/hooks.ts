@@ -1,14 +1,12 @@
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 
 export function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    (notify) => {
-      const list = window.matchMedia(query)
-      list.addEventListener("change", notify)
-      return () => list.removeEventListener("change", notify)
-    },
-    () => window.matchMedia(query).matches,
-  )
+  const list = useMemo(() => window.matchMedia(query), [query])
+  const subscribe = useCallback((notify: () => void) => {
+    list.addEventListener("change", notify)
+    return () => list.removeEventListener("change", notify)
+  }, [list])
+  return useSyncExternalStore(subscribe, () => list.matches)
 }
 
 export function useDebounced<T>(value: T, delayMs: number): T {

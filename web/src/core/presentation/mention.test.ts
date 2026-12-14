@@ -80,6 +80,25 @@ describe("rankMentions", () => {
     expect(ranked.hits[0]?.nick).toBe("user2999")
   })
 
+  it("keeps the first fifty in stable locale order even when the best matches arrive last", () => {
+    const nicks = Array.from({ length: 120 }, (_, i) => "nick" + String(120 - i))
+    nicks.push("nické", "nicke", "nickë", "nick01", "nick00")
+    const speakers = ["nickë", "nick00", "nick62"]
+    const order = [...speakers, ...nicks.filter((nick) => !speakers.includes(nick))
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))]
+    const ranked = rankMentions("nick", nicks.map((nick) => ({ nick })), speakers, "")
+    expect(ranked.hits.map(({ nick }) => nick)).toEqual(order.slice(0, 50))
+    expect(ranked.total).toBe(nicks.length)
+  })
+
+  it("keeps the earlier of two equal matches at the cutoff", () => {
+    const recent = Array.from({ length: 49 }, (_, index) => `nick${index}`)
+    const names = ["nicke\u0301", "nické", ...recent]
+    const ranked = rankMentions("nick", names.map((nick) => ({ nick })), recent, "")
+    expect(ranked.total).toBe(51)
+    expect(ranked.hits.at(-1)?.nick).toBe(names[0])
+  })
+
   it("finds nobody for letters no nick has", () => {
     expect(rankMentions("xyz", people, [], "silt")).toEqual({ hits: [], total: 0 })
     expect(rankMentions("mi", [], [], "silt")).toEqual({ hits: [], total: 0 })

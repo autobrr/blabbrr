@@ -3470,8 +3470,21 @@ async function dropped(url) {
     })
     assert(await page.locator(".row .body").count())
     assert.equal(await field.inputValue(), "still writing")
+    const atRemoval = await row.evaluateHandle((node) => {
+      const banner = document.querySelector(".banner[role=status]")
+      const reading = { offset: null }
+      const observer = new MutationObserver(() => {
+        if (banner.isConnected) return
+        observer.disconnect()
+        reading.offset = node.getBoundingClientRect().top - node.closest(".scroller").getBoundingClientRect().top
+      })
+      observer.observe(banner.parentElement, { childList: true })
+      return reading
+    })
     await advance(url)
     await banner.waitFor({ state: "detached" })
+    const first = await atRemoval.evaluate((state) => state.offset)
+    assert.ok(first !== null && Math.abs(first - reading) <= 1, "Removing the warning must keep the first visible message in place before the next frame")
     assert.equal(await field.inputValue(), "still writing")
     assert.ok(Math.abs(await offset() - reading) <= 1, "Reconnecting keeps the first visible message in place")
     return { offline, reading }

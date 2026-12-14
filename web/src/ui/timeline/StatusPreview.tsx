@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react"
 
 import { statusExample } from "@/core/presentation"
-import { noNicks } from "@/core/roster"
 import type { StatusMode } from "@/protocol"
 
 import { ChunkView } from "./ChunkView"
 
+const noNicks = { index: new Map<string, string>(), self: "" }
 const ignore = () => undefined
 
 export function StatusPreview({ mode }: { readonly mode: StatusMode }) {
