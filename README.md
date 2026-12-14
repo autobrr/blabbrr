@@ -22,6 +22,8 @@ For access from other devices, put blabbrr behind an HTTPS reverse proxy and run
 
 To check for updates, ask your agent to follow [the update-blabbrr skill](.agents/skills/update-blabbrr/SKILL.md). It finds existing servers and Rust desktop apps and asks which to update from `main`, the newest branch or the latest release.
 
+On macOS the desktop app asks for Keychain access again after each update, so choose **Always Allow** to stay signed in. Removing the prompt needs [signing with an Apple developer certificate](https://github.com/autobrr/blabbrr/issues/2).
+
 ## Connect to IRC
 
 Choose **Add a network** in the sidebar. Pick a tracker, enter an IRC server such as `irc.example.net:6697`, or select **Import from soju**. blabbrr signs in and rejoins your channels after a reconnect.
