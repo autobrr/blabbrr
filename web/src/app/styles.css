@@ -1586,15 +1586,19 @@
       user-select: text;
     }
 
+    .row-actions,
+    .row:not([data-lead]) > .body > .text::before {
+      inline-size: 44px;
+      block-size: max(24px, 1lh + 4px);
+      margin-block: -2px;
+      margin-inline-end: calc(-1 * min(var(--gutter), 10px));
+    }
+
     .row-actions {
       position: relative;
       inset: auto;
       grid-area: actions;
       align-self: start;
-      inline-size: 44px;
-      block-size: max(24px, 1lh + 4px);
-      margin-block: -2px;
-      margin-inline-end: calc(-1 * min(var(--gutter), 10px));
       padding: 0;
       border: 0;
       background: none;
@@ -1603,7 +1607,13 @@
       opacity: 0.75;
     }
 
-    .body > .row-actions {
+    .row:not([data-lead]) > .row-actions {
+      grid-area: body;
+      justify-self: end;
+    }
+
+    .row:not([data-lead]) > .body > .text::before {
+      content: "";
       float: inline-end;
     }
 

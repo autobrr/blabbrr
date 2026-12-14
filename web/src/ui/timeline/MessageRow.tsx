@@ -50,7 +50,6 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   const { context: reply, replyLabel } = messageActions(message, showReply)
   const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
-  const inline = noHover && !lead
   const actions = controls && (
     <div className="row-actions">
       <button type="button" tabIndex={noHover ? 0 : -1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
@@ -98,7 +97,6 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         {message.via !== undefined && <span className="via">via {message.via}</span>}
       </span>
       <div className="body">
-        {inline && actions}
         {reply !== undefined && (
           <button
             type="button"
@@ -123,7 +121,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
-      {!inline && actions}
+      {actions}
     </article>
   )
 }, sameRow)
