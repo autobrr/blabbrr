@@ -6,7 +6,7 @@ import type { NickFinder } from "@/core/roster"
 import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
-import { ActionMenuArea, NickActions, showFailure, useSession, useSessionState } from "../kit"
+import { ActionMenuArea, messageMenu, NickActions, showFailure, useSession, useSessionState } from "../kit"
 import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
@@ -282,13 +282,16 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
   const forNick = use(NickActions)
-  const authorActions = (target: Element) => {
-    const row = target.closest(".row[data-lead] > .nick")?.parentElement
+  const actionsFor = (target: Element) => {
+    const author = target.closest(".row[data-lead] > .nick")
+    if (!author && (!noHover || target.closest("a, button") || !target.closest(".text, time"))) return []
+    const row = target.closest<HTMLElement>("article.row[data-row^='m']")
     const id = Number(row?.dataset.row?.slice(1))
     if (!id) return []
     for (const { chunk } of shown) {
       const message = chunk.messages.find((m) => m.id === id)
       if (!message) continue
+      if (!author) return messageMenu(session, message, true)
       const relay = relayActions(message, (source, enabled) => {
         session.setRelay(bufferId, source, enabled).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${source}.`))
       })
@@ -297,7 +300,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     return []
   }
   return (
-    <ActionMenuArea className="timeline" actionsFor={authorActions}>
+    <ActionMenuArea className="timeline" actionsFor={actionsFor}>
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />

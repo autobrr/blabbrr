@@ -254,6 +254,7 @@ it("keeps the unread line with its message and the reply button focused when joi
 it("builds desktop actions only for messages the reader visits", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const host = document.createElement("div")
+  document.body.append(host)
   const root = createRoot(host)
   const messages: Message[] = Array.from({ length: 100 }, (_, i) => ({
     id: i + 1, ts: i * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false,
@@ -270,18 +271,26 @@ it("builds desktop actions only for messages the reader visits", () => {
     act(() => { rows[0]?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })) })
     expect(rows[0]?.querySelectorAll(".row-actions button")).toHaveLength(3)
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(3)
-    act(() => { rows[1]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
-    expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(3)
+    const followup = rows[1]!
+    expect(followup.hasAttribute("data-lead")).toBe(false)
+    act(() => { followup.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+    expect(followup.querySelectorAll(".row-actions button")).toHaveLength(3)
+    const reply = (row: Element) => row.querySelector<HTMLButtonElement>("button[aria-label='Reply to birch']")!
+    act(() => reply(followup).focus())
     act(() => root.render(<ChunkView {...props} noHover />))
+    expect(document.activeElement).toBe(reply(followup))
     expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button[aria-label='Reply to birch']")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions .copy")).toHaveLength(0)
-    act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+    const next = rows[2]!
+    act(() => reply(next).focus())
     act(() => root.render(<ChunkView {...props} noHover={false} />))
-    expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(3)
+    expect(document.activeElement).toBe(reply(next))
+    expect(next.querySelectorAll(".row-actions button")).toHaveLength(3)
     expect(host.querySelectorAll(".row-actions")).toHaveLength(3)
   } finally {
     act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

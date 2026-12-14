@@ -1,10 +1,10 @@
-import { Bookmark, BookmarkMinus, Check, Copy, CornerDownRight, Link, Mail, Reply } from "lucide-react"
+import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 
 import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
 
-import { copyMessageLink, ActionMenuButton, clockTime, fullTime, nickHue, RoleSymbol, useSession } from "../kit"
+import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, RoleSymbol, useSession } from "../kit"
 import { LinkPreview } from "../previews"
 import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
@@ -47,10 +47,33 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   const [visited, setVisited] = useState<"row" | "menu" | null>(null)
   const controls = noHover || visited !== null
   const visit = visited ? undefined : () => setVisited("row")
-  const tools = messageActions(message, showReply)
-  const { context: reply, replyLabel } = tools
+  const { context: reply, replyLabel } = messageActions(message, showReply)
   const body = messageBody(message, showReply, nicks)
   const link = body.links[0] ?? null
+  const actions = controls && (
+    <div className="row-actions">
+      <button type="button" tabIndex={noHover ? 0 : -1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
+        <Reply size={15} aria-hidden />
+      </button>
+      {!noHover && <CopyMessage message={message} />}
+      {noHover && visited !== "menu" ? (
+        <button
+          type="button"
+          className="message-more"
+          aria-haspopup="menu"
+          aria-label={messageLabels.more}
+          onClick={() => setVisited("menu")}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return
+            event.preventDefault()
+            setVisited("menu")
+          }}
+        />
+      ) : (
+        <MoreActions message={message} touch={noHover} initiallyOpen={visited === "menu"} />
+      )}
+    </div>
+  )
   return (
     <article
       className="row"
@@ -98,37 +121,14 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
-      {controls && (
-        <div className="row-actions">
-          <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
-            <Reply size={15} aria-hidden />
-          </button>
-          {!noHover && <CopyMessage message={message} />}
-          {noHover && visited !== "menu" ? (
-            <button
-              type="button"
-              className="message-more"
-              aria-haspopup="menu"
-              aria-label={messageLabels.more}
-              onClick={() => setVisited("menu")}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowDown") return
-                event.preventDefault()
-                setVisited("menu")
-              }}
-            />
-          ) : (
-            <MoreActions message={message} tools={tools} initiallyOpen={visited === "menu"} />
-          )}
-        </div>
-      )}
+      {actions}
     </article>
   )
 }, sameRow)
 
-function MoreActions({ message, tools, initiallyOpen }: {
+function MoreActions({ message, touch, initiallyOpen }: {
   readonly message: Message
-  readonly tools: ReturnType<typeof messageActions>
+  readonly touch: boolean
   readonly initiallyOpen: boolean
 }) {
   const session = useSession()
@@ -137,11 +137,7 @@ function MoreActions({ message, tools, initiallyOpen }: {
       label={messageLabels.more}
       className="message-more"
       initiallyOpen={initiallyOpen}
-      actions={[[
-        { label: tools.bookmark, icon: tools.save ? Bookmark : BookmarkMinus, run: () => session.bookmark(message.id, tools.save) },
-        { label: messageLabels.link, icon: Link, run: () => void copyMessageLink(tools.link) },
-        ...(tools.unread ? [{ label: tools.unread, icon: Mail, run: () => session.markUnread(message.buffer, message.id) }] : []),
-      ]]}
+      actions={messageMenu(session, message, touch)}
     />
   )
 }

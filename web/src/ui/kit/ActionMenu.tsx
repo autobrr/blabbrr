@@ -137,16 +137,21 @@ type AreaProps = {
 
 export function ActionMenuArea({ actionsFor, className, children }: AreaProps) {
   const menu = useActionMenu()
+  const pending = useRef<Actions>([])
   const [actions, setActions] = useState<Actions>([])
   const prepare = (target: EventTarget) => {
     if (!(target instanceof Element)) return false
     const next = actionsFor(target)
     if (!hasAny(next)) return false
-    setActions(next)
+    pending.current = next
     return true
   }
+  const change = (open: boolean) => {
+    if (open) setActions(pending.current)
+    menu.setOpen(open)
+  }
   return (
-    <ContextMenu open={menu.open} onOpenChange={menu.setOpen}>
+    <ContextMenu open={menu.open} onOpenChange={change}>
       <ContextMenuTrigger asChild>
         <AreaTrigger prepare={prepare} className={className}>{children}</AreaTrigger>
       </ContextMenuTrigger>

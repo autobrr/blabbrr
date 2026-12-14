@@ -1,6 +1,6 @@
 export { ActionMenu, ActionMenuArea, ActionMenuButton, dismissActionMenus, type Action, type Actions } from "./ActionMenu"
 export { NickActions, ServicesProvider, useAlerts, useAlertsState, useLookups, useSession, useSessionState } from "./context"
-export { copyMessageLink } from "./copyMessageLink"
+export { messageMenu } from "./messageMenu"
 export { showFailure } from "./failure"
 export { clockTime, dayLabel, fullTime, checkedDay, filterDate } from "./calendar"
 export { placeName, sameDay } from "@/core/presentation"
