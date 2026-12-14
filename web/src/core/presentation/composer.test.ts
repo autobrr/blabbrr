@@ -27,6 +27,11 @@ it("offers a single way back to a conversation before accepting a draft", () => 
   }
 })
 
+it("reopens private history without joining a channel or sending text", () => {
+  expect(composerPanel({ kind: "query", name: "zeph", closed: true }, ready, "", false))
+    .toMatchObject({ kind: "rejoin", action: "Reopen chat", command: "/query" })
+})
+
 it("distinguishes server commands from ordinary drafts while a network reconnects", () => {
   const network = { ...ready, phase: "waiting" } as const
   for (const text of ["hello", "/me waves", "//join"]) {
@@ -88,6 +93,37 @@ it("allows one command per conversation and applies its result only to the submi
   other.resolve(undefined)
   await b
   expect(clearOther).toHaveBeenCalledOnce()
+})
+
+it("skips private service commands and multiline sends without trapping the history cursor", async () => {
+  const service = buffer.parse({ kind: "query", name: "NickServ", closed: false, id: 2, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const composer = createComposer({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn() })
+  for (const text of ["help", "  IdEntify sample", "AUTH nick sample", "register sample", "SET PASSWORD sample", "a\nb", "trailing\n"]) {
+    await composer.submit(service, null, { text, quote: "auto" }, () => {})
+  }
+  expect(composer.recall(2, "draft", -1)).toBe("help")
+  expect(composer.recall(2, "help", 1)).toBe("draft")
+})
+
+it("recalls local input in order and restores unfinished text without replaying secret commands", async () => {
+  const first = buffer.parse({ ...room, id: 1, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const command = vi.fn().mockResolvedValue(undefined)
+  const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
+  const send = (text: string) => composer.submit(first, null, { text, quote: "auto" }, () => {})
+  for (const line of ["hello", "hello", "/join #blue", "/join #blue pass", "/msg service pass", "/MODE +k pass", "/quote PASS pass", "/query nick pass"]) await send(line)
+  command.mockRejectedValueOnce(new Error("refused"))
+  await send("/join #red")
+  expect(composer.recall(2, "", -1)).toBeNull()
+  expect(composer.recall(1, "unfinished", -1)).toBe("/join #blue")
+  expect(composer.recall(1, "/join #blue", -1)).toBe("hello")
+  expect(composer.recall(1, "hello", -1)).toBeNull()
+  expect(composer.recall(1, "hello", 1)).toBe("/join #blue")
+  expect(composer.recall(1, "/join #blue", 1)).toBe("unfinished")
+  expect(composer.recall(1, "unfinished", 1)).toBeNull()
+  expect(composer.recall(1, "two\nlines", -1)).toBeNull()
+  expect(composer.recall(1, "", -1)).toBe("/join #blue")
+  composer.edited(1)
+  expect(composer.recall(1, "changed", 1)).toBeNull()
 })
 
 it("never consumes a draft when the room needs to be joined again", async () => {

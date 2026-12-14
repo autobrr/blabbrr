@@ -3,10 +3,27 @@ package bouncer
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 )
+
+func (b *Bouncer) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {
+	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+		if err := b.store.OrderBuffers(ctx, id, order); err != nil {
+			if errors.Is(err, history.ErrNotFound) {
+				return struct{}{}, fmt.Errorf("%w: the conversation list changed. Try moving it again", ErrInvalid)
+			}
+			return struct{}{}, err
+		}
+		b.hub.Publish(order)
+		return struct{}{}, nil
+	})
+	return err
+}
 
 func (b *Bouncer) OrderNetworks(ctx context.Context, wanted []domain.NetworkID) ([]domain.NetworkID, error) {
 	return perform(ctx, b, func(ctx context.Context) ([]domain.NetworkID, error) {

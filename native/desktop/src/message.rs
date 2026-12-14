@@ -222,6 +222,15 @@ pub(super) fn buttons(s: &Window, m: &Message, actions: &MessageActions, rem: f3
             button("copy", layout::MESSAGE_COPY, hint, copy_icon)
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.copy_message(id, tx)),
         )
+        .child(
+            button(
+                "more",
+                layout::MESSAGE_MORE,
+                layout::MESSAGE_MORE,
+                &chrome::OPTIONS,
+            )
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Message(id), tx)),
+        )
 }
 
 pub(super) fn context(nick: &str, snippet: &str, rem: f32, certainty: Option<&str>) -> El {

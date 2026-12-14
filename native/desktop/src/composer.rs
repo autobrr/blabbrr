@@ -15,6 +15,18 @@ impl Window {
             Key::Tab if ev.mods == rune::Mods::default() => {
                 return self.complete(None, tx);
             }
+            Key::Up | Key::Down
+                if ev.mods == rune::Mods::default()
+                    && self.draft.anchor == self.draft.focus
+                    && self.draft.focus == self.draft.text.len() =>
+            {
+                let Some(text) = self.chat.recall(&self.draft.text, ev.key == Key::Up) else {
+                    return false;
+                };
+                self.reset_completion();
+                self.mentions.dismissed = self.chat.mention_start(&text, text.len());
+                self.draft.replace_text_recorded(text);
+            }
             Key::Up | Key::Down if ev.mods.alt => {
                 if let Some(id) = self
                     .chat

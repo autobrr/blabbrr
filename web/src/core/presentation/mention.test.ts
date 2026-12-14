@@ -2,6 +2,30 @@ import { describe, expect, it } from "vitest"
 
 import { activeMention, insertMention, mentionAt, mentionPanel, rankMentions, steerMention } from "./mention"
 
+describe("slash commands", () => {
+  const panelFor = (text: string, kind: "channel" | "server" | "query" = "channel") =>
+    mentionPanel({ kind, name: "test" }, mentionAt(text, text.length), [], [], "", false)
+
+  it("only completes the first word and keeps literal slashes and exact commands sendable", () => {
+    for (const text of ["//", "//jo", "hey /jo", "/jo room", "/me waves", "https://", "/other", "/join ", "/jo\n"]) {
+      expect(panelFor(text)).toBeNull()
+    }
+    const panel = panelFor("/Qu", "server")!
+    expect(panel.label).toBe("Commands")
+    expect(panel.options[0]).toMatchObject({ nick: "/query", activity: "nick [message]" })
+    expect(steerMention(panel, 0, "Tab", true)).toEqual({ kind: "pick", nick: "/query" })
+    expect(steerMention(panel, 0, "Enter", false)).toBeNull()
+    expect(insertMention("/Qu", mentionAt("/Qu", 3)!, "/query")).toEqual({ text: "/query ", caret: 7 })
+    expect(panelFor("/cl")).toBeNull()
+    expect(panelFor("/cl", "query")?.options[0]?.nick).toBe("/close")
+    const close = panelFor("/close", "query")!
+    expect(steerMention(close, 0, "Enter", true)).toBeNull()
+    expect(panelFor("/ban", "server")).toBeNull()
+    expect(panelFor("/ban")?.options[0]?.nick).toBe("/ban")
+    expect(panelFor("/", "server")?.options.some((entry) => entry.nick === "/join")).toBe(true)
+  })
+})
+
 describe("mentionAt", () => {
   it("finds the @ word the caret is in", () => {
     expect(mentionAt("@mi", 3)).toEqual({ start: 0, end: 3, stem: "mi" })

@@ -44,6 +44,18 @@ The importer never changes The Lounge's files, and it skips networks blabbrr alr
 
 Import before you add other networks. If blabbrr already has history, Mentions and searches across all networks list the imported messages above it.
 
+## Find your conversations
+
+Open the network menu to join a channel or start a private chat. You can also right-click a nickname (touch and hold on a phone) and choose **Message**, or type `/query nick` to open a chat without sending anything.
+
+To close a private chat, choose **×** in the header or type `/close`. This clears the unread count and hides the chat on all devices. To reopen it with its history, search for the nickname in **Jump to** (**Ctrl+K** or **⌘+K** on Mac). The next incoming message also brings it back.
+
+- Use the conversation menu to pin, move or mute a chat. To pause alerts everywhere, open **Settings → Notifications → Do Not Disturb**.
+- Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
+- Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
+- Type `/` to see commands. Use ↑ and ↓ to recall recent input in the current conversation.
+- Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
+
 ## Share files
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.

@@ -26,8 +26,8 @@ check(
   "the places read the channel, everywhere and mentions",
   (await panel.locator(".search-place").allTextContents()).join(" | "),
 )
-const tips = await panel.locator(".search-filter").count()
-check(tips === 6, "before any word the filters show as buttons to add", `${tips} filters`)
+const tips = await panel.locator(".search-filter code").allTextContents()
+check(tips.length === 7 && tips.includes("is:bookmark"), "the filters include bookmarked messages before typing", tips.join(", "))
 
 await page.keyboard.press("Tab")
 check((await place()).startsWith("Mentions") && (await focused()), "Tab moves to mentions and the cursor stays in the box", await place())

@@ -3,9 +3,46 @@ package bouncer
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
+
+func TestTemporaryMuteExpiresWithoutChangingANetworkMute(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	chat := started.bouncer
+	if _, err := chat.MuteBuffer(ctx, started.lounge, true, -1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("negative duration accepted: %v", err)
+	}
+	before := time.Now().Add(15 * time.Minute)
+	room, err := chat.MuteBuffer(ctx, started.lounge, true, 15)
+	if err != nil || !room.Muted || int64(room.MutedUntil) < before.UnixMilli() || int64(room.MutedUntil) > time.Now().Add(15*time.Minute).UnixMilli() {
+		t.Fatalf("wrong mute expiry: %+v (%v)", room, err)
+	}
+	if _, err := chat.MuteNetwork(ctx, room.Network, true); err != nil {
+		t.Fatal(err)
+	}
+	past := domain.UnixMilli(time.Now().Add(-time.Minute).UnixMilli())
+	muted, err := chat.store.MuteBuffer(ctx, started.lounge, false, past)
+	if err != nil || !muted.Muted {
+		t.Fatalf("expired timer overrode network: %+v (%v)", muted, err)
+	}
+	if _, err := chat.MuteNetwork(ctx, room.Network, false); err != nil {
+		t.Fatal(err)
+	}
+	expired, err := started.reader.Buffer(ctx, started.lounge)
+	if err != nil || expired.Muted {
+		t.Fatalf("expired timer still mutes the room: %+v (%v)", expired, err)
+	}
+	if _, err := chat.MuteBuffer(ctx, started.lounge, true, 60); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := chat.MuteBuffer(ctx, started.lounge, false, 0)
+	if err != nil || resumed.Muted || resumed.MutedUntil != 0 {
+		t.Fatalf("early unmute: %+v (%v)", resumed, err)
+	}
+}
 
 func TestMutingANetworkSilencesItsChannelsTellsEveryWindowAndOutlivesARestart(t *testing.T) {
 	started := startChat(t)
@@ -53,7 +90,7 @@ func TestMutingANetworkSilencesItsChannelsTellsEveryWindowAndOutlivesARestart(t 
 		t.Fatalf("after a restart the network reads %+v, want it still muted", status)
 	}
 
-	quiet, err := reopened.MuteBuffer(ctx, started.lounge, true)
+	quiet, err := reopened.MuteBuffer(ctx, started.lounge, true, 0)
 	if err != nil || !quiet.Muted {
 		t.Fatalf("muting the channel gave %+v (%v)", quiet, err)
 	}

@@ -151,7 +151,13 @@ describe("message controls", () => {
     for (const certainty of ["addressed", "explicit", "quoted", "tagged"] as const) {
       const reply = { to: 4, nick: "silt", snippet: "earlier", certainty }
       const message = line(6, { reply })
-      expect(messageActions(message, false)).toEqual({ replyLabel: "Reply to zeph", context: undefined })
+      expect(messageActions(message, false)).toEqual({
+        replyLabel: "Reply to zeph", context: undefined, bookmark: "Bookmark message", save: true,
+        unread: "Mark as unread", link: `?buffer=${message.buffer}&message=6`,
+      })
+      expect(messageActions({ ...message, self: true, bookmarked: true }, false)).toMatchObject({
+        unread: null, bookmark: "Remove bookmark", save: false,
+      })
       expect(messageActions(message, true).context).toEqual({
         ...reply, hint: certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to",
       })

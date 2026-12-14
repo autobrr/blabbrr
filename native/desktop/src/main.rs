@@ -507,15 +507,10 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         );
         if action {
             author = author.inert().opacity(0.);
-        } else if item.relay.is_some() {
+        } else if !m.mine || item.relay.is_some() {
             author = author.on_secondary_press(move |s: &mut Window, point, _| {
-                if let Some((room, action)) = s.relay_target(id) {
-                    s.overlay = Some(menus::Overlay::Relay {
-                        id,
-                        room,
-                        action: action.clone(),
-                        point,
-                    });
+                if let Some(author) = s.author_target(id) {
+                    s.overlay = Some(menus::Overlay::Author { id, author, point });
                 }
             });
         }
@@ -534,10 +529,17 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .message_text(m, item, size)
         .key(format!("body-{id}"))
         .min_w(0.);
+    let time = timestamp(m.ts, rem);
+    let time = if item.actions.as_ref().is_some_and(|actions| !actions.save) {
+        time.color(primary()).spans(vec![
+            rune::Span::new(0, blabbrr_core::clock_time(m.ts).len()).underline(primary()),
+        ])
+    } else {
+        time
+    };
     let mut entry = layout
         .render(
-            timestamp(m.ts, rem)
-                .key(format!("message-time-{id}"))
+            time.key(format!("message-time-{id}"))
                 .selectable_text(item.lead),
             author,
             body,

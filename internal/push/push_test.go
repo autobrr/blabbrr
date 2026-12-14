@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -340,6 +341,48 @@ func TestAPrivateMessageIsTitledWithTheNickAndALongLineIsCut(t *testing.T) {
 	}
 	if got := len([]rune(note.Body)); got != 181 || !strings.HasSuffix(note.Body, "…") {
 		t.Fatalf("the body has %d characters and ends %q, want 180 and an ellipsis", got, note.Body[len(note.Body)-3:])
+	}
+}
+
+func TestDoNotDisturbPausesDesktopAndWebPushTogether(t *testing.T) {
+	var paused atomic.Bool
+	paused.Store(true)
+	checked := make(chan struct{}, 1)
+	started := start(t, push.Options{DoNotDisturb: func() bool {
+		quiet := paused.Load()
+		if quiet {
+			select {
+			case checked <- struct{}{}:
+			default:
+			}
+		}
+		return quiet
+	}}, nil)
+	alerts, stop := started.notifier.Listen()
+	defer stop()
+	owner := newPhone(t)
+	if err := started.notifier.Register(t.Context(), owner.device(started.service.URL+"/phone")); err != nil {
+		t.Fatal(err)
+	}
+	started.say(t, mention(45, 1, "elm", "quiet"))
+	select {
+	case <-checked:
+	case <-time.After(waitLimit):
+		t.Fatal("no Do Not Disturb check")
+	}
+	started.quiet(t)
+	paused.Store(false)
+	started.say(t, mention(46, 2, "birch", "awake"))
+	if note := owner.read(t, started.next(t).body); note.Message != 46 {
+		t.Fatalf("unexpected push: %+v", note)
+	}
+	select {
+	case note := <-alerts:
+		if note.Message != 46 {
+			t.Fatalf("unexpected desktop alert: %+v", note)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("no desktop alert after Do Not Disturb")
 	}
 }
 

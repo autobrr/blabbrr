@@ -52,6 +52,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		return Sent{}, err
 	}
 	switch parsed.kind {
+	case commandOpenQuery:
+		opened, err := b.openQuery(ctx, buffer.Network, parsed.target)
+		return Sent{Opened: opened}, err
+	case commandCloseQuery:
+		return Sent{}, b.closeQuery(ctx, buffer)
 	case commandJoin:
 		opened, err := b.joinChannel(ctx, buffer.Network, parsed.target, parsed.key)
 		return Sent{Opened: opened}, err

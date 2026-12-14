@@ -10,7 +10,7 @@ import { controlsFor } from "../src/core/presentation/controls.ts"
 import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
+import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
@@ -797,9 +797,16 @@ async function chatControls(url) {
         assert.notDeepEqual(hover.fill, press.fill)
         await page.mouse.move(0, 0)
         await page.mouse.up()
+        if (await button.getAttribute("aria-haspopup") === "menu") {
+          const menu = page.getByRole("menu")
+          await menu.waitFor()
+          assert.ok(await button.isVisible(), "Keep the actions visible while their menu is open")
+          await page.keyboard.press("Escape")
+          await menu.waitFor({ state: "detached" })
+        }
         buttons.push({ normal, hover, press, scale })
       }
-      assert.equal(buttons.length, 2)
+      assert.equal(buttons.length, 3)
       await page.mouse.move(0, 0)
       const input = page.locator(".composer textarea")
       await input.fill("@")
@@ -939,7 +946,7 @@ function badgeStream() {
   return menuRequests(stream, [
     ["/api/buffers/4/muted", { muted: true }, muted(true)],
     ["/api/buffers/4/muted", { muted: false }, muted(false)],
-    ["/api/buffers/4/read", { upTo: alert.id }, { buffer: 4, readUpTo: alert.id, unread: 0, mentions: 0 }],
+    ["/api/buffers/4/read", { upTo: alert.id, readVersion: 0 }, { buffer: 4, readUpTo: alert.id, unread: 0, mentions: 0 }],
   ], acknowledgeWrites(stream))
 }
 
@@ -1025,7 +1032,7 @@ async function unreadBadges(url) {
     }
     await room.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Show link previews"])
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Mute for…", "Show link previews", "Pin conversation", "Move up", "Close private chat"])
     return { styles, actions }
   } finally {
     await browser.close()
@@ -1764,14 +1771,15 @@ async function jumpActions(url) {
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
       settings: "chat", notifications: "notifications", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
-      channels: "sidebar", people: "people-dock", "goto-4": "spruce",
+      bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
+      channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
     assert.deepEqual([...keys, "history"].sort(), Object.keys(routes).sort(), "Exercise every Jump to action")
     const actions = []
     for (const [key, destination] of Object.entries(routes)) {
       if (actions.length) await open()
-      const query = key === "history" ? "no such room" : ""
-      if (query) await page.locator("[cmdk-input]").fill(query)
+      const query = key === "history" ? "no such room" : key === "bookmarks" ? "is:bookmark" : ""
+      if (key === "history") await page.locator("[cmdk-input]").fill(query)
       const option = page.locator('[cmdk-item][data-value="' + key + '"]')
       const title = await option.locator(".truncate").first().textContent()
       await option.click()
@@ -1779,8 +1787,9 @@ async function jumpActions(url) {
       let current = destination
       if (key === "channels" || key === "people") {
         await page.locator(".app > ." + destination).waitFor({ state: "detached" })
-      } else if (key === "goto-4") {
-        await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
+      } else if (key === "goto-4" || key === "unread") {
+        if (key === "unread") await page.getByText("No other unread conversations.", { exact: true }).waitFor()
+        await page.locator(".stage-title h1", { hasText: destination }).waitFor()
       } else {
         const setting = sections.find(section => section.id === destination)
         const name = setting ? "settings" : destination
@@ -1792,7 +1801,7 @@ async function jumpActions(url) {
           assert.equal(current, setting.title, key)
         } else if (name === "search") {
           current = await panel.locator(".search-place[data-state=on]").textContent()
-          assert.equal(current, { search: "Everywhere", mentions: "Mentions", history: "Everywhere" }[key])
+          assert.equal(current, { search: "Everywhere", mentions: "Mentions", history: "Everywhere", bookmarks: "Everywhere" }[key])
           assert.equal(await panel.locator("input").first().inputValue(), query)
         }
         await dismissPanel(page, name)
@@ -2271,6 +2280,8 @@ async function orderHeaders(url) {
     await row("North").locator(".network-menu:focus").waitFor({ timeout: 3000 })
     await fold.press("Alt+Shift+ArrowDown")
     assert.deepEqual(await names.allTextContents(), ["North", "South"])
+    assert.equal(await active.locator(".room-name").textContent(), "spruce", "next unread from the network header")
+    await page.locator(".sidebar .room", { hasText: before }).click()
     await move("keys", ".network-fold", "Down")
     await move("keys", ".network-head", "Up")
     await move("drag", ".network-head", "Down")
@@ -2305,7 +2316,7 @@ function networkStream() {
   const initial = { ...bothNetworks, preferences: { revision: 1, gatherMuted: false } }
   const stream = controlledStream([initial, north])
   const south = initial.networks[1]
-  const read = id => ["/api/buffers/" + id + "/read", { upTo: head }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]
+  const read = id => ["/api/buffers/" + id + "/read", { upTo: head, readVersion: 0 }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]
   const muted = (value, revision) => ({
     network: { ...south, muted: value, revision },
     buffers: initial.buffers.filter(b => b.network === south.id).map(b => ({ ...b, muted: value || !!b.muted, readUpTo: b.newest, unread: 0 })),
@@ -2480,18 +2491,28 @@ async function measureRelay(url) {
       await author.click()
       assert.equal(await page.getByRole("dialog").count(), 0)
       assert.equal(await page.getByRole("menu").count(), 0)
-      const buttons = await page.locator('[data-row="m84"] .row-actions button').evaluateAll((rows) => rows.map((row) => row.title))
+      const bar = page.locator('[data-row="m84"] .row-actions')
+      const buttons = await bar.locator("button:not(.message-more)").evaluateAll((rows) => rows.map((row) => row.title))
       assert.equal(buttons.length, 2)
+      await bar.getByRole("button", { name: "More message actions" }).click()
+      await menu.first().waitFor()
+      buttons.push(...await menu.allTextContents())
+      assert.deepEqual(buttons.slice(2), ["Bookmark message", "Copy message link", "Mark as unread"])
+      await page.keyboard.press("Escape")
+      await menu.first().waitFor({ state: "hidden" })
       await author.click({ button: "right" })
-      await menu.waitFor()
-      result.push(await menu.evaluate((entry, buttons) => ({
+      const relayItem = menu.filter({ hasText: "relay" })
+      await relayItem.waitFor()
+      const choices = await menu.allTextContents()
+      assert.deepEqual(choices.slice(0, -1), nick === "ivy" ? [] : nickMenuLabels)
+      result.push(await relayItem.evaluate((entry, buttons) => ({
         actions: [...buttons, entry.textContent],
         label: entry.textContent,
         height: entry.getBoundingClientRect().height,
         icon: entry.querySelector("svg").getBoundingClientRect().width,
       }), buttons))
-      await menu.click()
-      await menu.waitFor({ state: "detached" })
+      await relayItem.click()
+      await relayItem.waitFor({ state: "detached" })
     }
     await page.locator('.row[data-row="m84"] .text', { hasText: "[ivy] hello" }).waitFor()
     return result

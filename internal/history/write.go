@@ -17,6 +17,7 @@ const (
 	flagHighlight
 	flagLink
 	flagConversational
+	flagBookmark
 )
 
 const (
@@ -93,6 +94,46 @@ func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network) error
 	return nil
 }
 
+func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin conversation order: %w", err)
+	}
+	defer rollback(tx)
+	var network domain.NetworkID
+	var kind string
+	err = tx.QueryRowContext(ctx, `SELECT network_id, kind FROM buffers WHERE id = ? AND NOT closed AND kind != 'server'`, id).Scan(&network, &kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("find conversation %d: %w", id, err)
+	}
+	seen := make(map[domain.BufferID]bool, len(order.Buffers))
+	for index, room := range order.Buffers {
+		if seen[room] {
+			return ErrNotFound
+		}
+		seen[room] = true
+		result, err := tx.ExecContext(ctx, `UPDATE buffers SET pinned = ?, position = ?
+            WHERE id = ? AND network_id = ? AND kind = ? AND NOT closed AND (id = ? OR pinned = ?)`,
+			order.Pinned, index+1, room, network, kind, id, order.Pinned)
+		if err != nil {
+			return fmt.Errorf("place conversation %d: %w", room, err)
+		}
+		if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+			return errors.Join(ErrNotFound, err)
+		}
+	}
+	if !seen[id] {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit conversation order: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) OrderNetworks(ctx context.Context, order []domain.NetworkID) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -160,6 +201,19 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 	}
 	buffer, err := loadBuffer(ctx, s.writer, id)
 	return buffer, changed > 0, err
+}
+
+func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1,
+		read_upto = (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)
+		WHERE id = ? AND kind = 'query'`, id)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("close private chat %d: %w", id, err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return domain.Buffer{}, errors.Join(ErrNotFound, err)
+	}
+	return loadBuffer(ctx, s.writer, id)
 }
 
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {
@@ -321,13 +375,13 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 	}.Relayed(speaker, cut), nil
 }
 
-func (s *Store) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool) (domain.Buffer, error) {
+func (s *Store) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool, until domain.UnixMilli) (domain.Buffer, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("begin mute buffer: %w", err)
 	}
 	defer rollback(tx)
-	result, err := tx.ExecContext(ctx, `UPDATE buffers SET muted = ? WHERE id = ?`, muted, buffer)
+	result, err := tx.ExecContext(ctx, `UPDATE buffers SET muted = ?, muted_until = ? WHERE id = ?`, muted, until, buffer)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("mute buffer %d: %w", buffer, err)
 	}
@@ -405,16 +459,43 @@ func (s *Store) MuteNetwork(ctx context.Context, network domain.NetworkID, muted
 	return buffers, nil
 }
 
-func (s *Store) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domain.MessageID) (domain.ReadState, error) {
+func (s *Store) Bookmark(ctx context.Context, id domain.MessageID, saved bool) error {
+	flag := 0
+	if saved {
+		flag = flagBookmark
+	}
+	result, err := s.writer.ExecContext(ctx, `UPDATE messages SET flags = (flags & ~?) | ? WHERE id = ? AND flags & ? != 0`,
+		flagBookmark, flag, id, flagConversational)
+	if err != nil {
+		return fmt.Errorf("save bookmark: %w", err)
+	}
+	if matched, err := result.RowsAffected(); err != nil || matched == 0 {
+		return errors.Join(ErrNotFound, err)
+	}
+	return nil
+}
+
+func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change domain.ReadChange) (domain.ReadState, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.ReadState{}, fmt.Errorf("begin mark read: %w", err)
 	}
 	defer rollback(tx)
-	result, err := tx.ExecContext(ctx,
-		`UPDATE buffers
-		 SET read_upto = max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)))
-		 WHERE id = ?`, upTo, buffer)
+	var result sql.Result
+	if change.From > 0 {
+		result, err = tx.ExecContext(ctx, `UPDATE buffers
+			SET read_upto = (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id AND id < ?),
+			    read_version = read_version + 1
+			WHERE id = ? AND EXISTS (
+				SELECT 1 FROM messages WHERE buffer_id = buffers.id AND id = ? AND flags & ? = ?
+			)`, change.From, buffer, change.From, flagConversational|flagSelf, flagConversational)
+	} else {
+		result, err = tx.ExecContext(ctx, `UPDATE buffers
+			SET read_upto = CASE WHEN ? IS NULL OR read_version = ?
+				THEN max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)))
+				ELSE read_upto END
+			WHERE id = ?`, change.ReadVersion, change.ReadVersion, change.UpTo, buffer)
+	}
 	if err != nil {
 		return domain.ReadState{}, fmt.Errorf("mark read: %w", err)
 	}
@@ -428,7 +509,7 @@ func (s *Store) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domai
 	if err := tx.Commit(); err != nil {
 		return domain.ReadState{}, fmt.Errorf("commit mark read: %w", err)
 	}
-	return domain.ReadState{Buffer: buffer, ReadUpTo: loaded.ReadUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
 }
 
 func draftFlags(draft Draft) int {

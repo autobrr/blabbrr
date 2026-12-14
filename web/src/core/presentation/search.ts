@@ -15,6 +15,7 @@ function filters(query: SearchQuery, place: SearchScope, format: (ts: number) =>
     ...query.from.map((nick) => `from ${nick}`),
     ...query.in.map((name) => `in ${name}`),
     ...query.excluded.map((term) => `without "${term}"`),
+    ...(query.bookmarked ? ["bookmarked"] : []),
     ...(query.hasLink ? ["with a link"] : []),
     ...(query.mentions && place !== "mentions" ? ["mentions you"] : []),
     ...(query.after === undefined ? [] : [`after ${format(query.after)}`]),
@@ -33,6 +34,7 @@ export const searchTips: ReadonlyArray<{ example: string; meaning: string }> = [
   { example: '"whole words"', meaning: "only those words, in that order" },
   { example: "-word", meaning: "leave out a word" },
   { example: "has:link", meaning: "lines with a link" },
+  { example: "is:bookmark", meaning: "messages you bookmarked" },
   { example: "after:7d", meaning: "the last 7 days, or a date" },
 ]
 

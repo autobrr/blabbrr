@@ -43,8 +43,8 @@ export function createDrafts(port: Port) {
     }
   }
 
-  function change(buffer: BufferId, patch: Partial<DraftState>) {
-    commands.edited(buffer)
+  function change(buffer: BufferId, patch: Partial<DraftState>, recalling = false) {
+    commands.edited(buffer, recalling)
     if (patch === blank) drafts.delete(buffer)
     else drafts.set(buffer, { ...read(buffer), ...patch })
     listeners.forEach((listener) => listener())

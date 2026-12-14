@@ -1,4 +1,4 @@
-import { openPage } from "./browser.mjs"
+import { nickMenuLabels, openPage } from "./browser.mjs"
 
 const failures = []
 const check = (ok, label, detail = "") => {
@@ -71,7 +71,7 @@ if (first?.some((line) => line.via !== "") === true) {
 const plain = await until(raw, 10_000)
 check(plain !== null, "before it counts as a relay, the bridge's lines are its own, names and all", JSON.stringify((await bridgeLines()).slice(-2)))
 const named = new Map((plain ?? []).map((line) => [line.id, /^\[([^\]\s]+)\] /.exec(line.text)?.[1]]))
-check(JSON.stringify(await choose(bridge, `Treat ${bridge} as a relay`)) === JSON.stringify([`Treat ${bridge} as a relay`]), "right-clicking the bridge offers to treat it as a relay")
+check(JSON.stringify(await choose(bridge, `Treat ${bridge} as a relay`)) === JSON.stringify([...nickMenuLabels, `Treat ${bridge} as a relay`]), "right-clicking the bridge offers to treat it as a relay")
 const marked = await page.evaluate(() => {
   const rows = [...document.querySelectorAll(".row[data-row]")]
   for (const row of rows) {

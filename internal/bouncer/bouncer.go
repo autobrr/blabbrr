@@ -64,6 +64,7 @@ type ReplyPlan struct {
 type Snapshot struct {
 	Networks    []domain.NetworkStatus `json:"networks"`
 	Buffers     []domain.Buffer        `json:"buffers"`
+	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
 }
@@ -224,7 +225,11 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Head: head, Preferences: b.preferences()}
+	bookmarks, err := b.reader.Bookmarks(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences()}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -250,9 +255,24 @@ func (b *Bouncer) Members(ctx context.Context, buffer domain.BufferID) ([]domain
 	return running.session.Members(loaded.Name), nil
 }
 
-func (b *Bouncer) MarkRead(ctx context.Context, buffer domain.BufferID, upTo domain.MessageID) (domain.ReadState, error) {
+func (b *Bouncer) Bookmark(ctx context.Context, id domain.MessageID, saved bool) error {
+	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+		if err := b.store.Bookmark(ctx, id, saved); err != nil {
+			return struct{}{}, err
+		}
+		message, err := b.reader.Message(ctx, id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		b.hub.Publish(domain.MessagesRevised{Buffer: message.Buffer, Messages: []domain.Message{message}})
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (b *Bouncer) SetRead(ctx context.Context, buffer domain.BufferID, change domain.ReadChange) (domain.ReadState, error) {
 	return perform(ctx, b, func(ctx context.Context) (domain.ReadState, error) {
-		state, err := b.store.MarkRead(ctx, buffer, upTo)
+		state, err := b.store.SetRead(ctx, buffer, change)
 		if err != nil {
 			return domain.ReadState{}, err
 		}
@@ -261,9 +281,16 @@ func (b *Bouncer) MarkRead(ctx context.Context, buffer domain.BufferID, upTo dom
 	})
 }
 
-func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool) (domain.Buffer, error) {
+func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted bool, minutes int) (domain.Buffer, error) {
+	if minutes < 0 || minutes > 24*60 || (!muted && minutes != 0) {
+		return domain.Buffer{}, fmt.Errorf("%w: choose a mute duration up to 24 hours", ErrInvalid)
+	}
 	return perform(ctx, b, func(ctx context.Context) (domain.Buffer, error) {
-		changed, err := b.store.MuteBuffer(ctx, buffer, muted)
+		var until domain.UnixMilli
+		if minutes > 0 {
+			until = domain.UnixMilli(time.Now().Add(time.Duration(minutes) * time.Minute).UnixMilli())
+		}
+		changed, err := b.store.MuteBuffer(ctx, buffer, muted && minutes == 0, until)
 		if err != nil {
 			return domain.Buffer{}, err
 		}
@@ -642,12 +669,19 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	if bufferID, cached := running.buffers[domain.Fold(name)]; cached {
 		return bufferID, name, kind, nil
 	}
-	buffer, isNew, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
+	buffer, changed, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
 	if err != nil {
 		return 0, "", "", err
 	}
+	if kind == domain.BufferQuery && buffer.Closed {
+		buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false)
+		if err != nil {
+			return 0, "", "", err
+		}
+		changed = true
+	}
 	running.buffers[domain.Fold(name)] = buffer.ID
-	if isNew {
+	if changed {
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}
 	return buffer.ID, name, kind, nil

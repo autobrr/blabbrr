@@ -97,6 +97,10 @@ export const groupLabels = {
 export const messageLabels = {
   reply: "Reply",
   copy: "Copy message text",
+  more: "More message actions",
+  link: "Copy message link",
+  linked: "Message link copied.",
+  copyFailed: "Could not copy the message link.",
   idle: "Copy text",
   copied: "Copied",
 } as const
@@ -117,6 +121,9 @@ export const panels = {
   palette: { width: 36, height: null, drawer: false },
   search: { width: 44, height: 42, drawer: false },
   settings: { width: 60, height: 44, drawer: false },
+  quiet: { width: 26, height: 24, drawer: false },
+  shortcuts: { width: 32, height: 36, drawer: false },
+  conversation: { width: 28, height: null, drawer: true },
   setup: { width: 34, height: null, drawer: true },
   channel: { width: 44, height: null, drawer: true },
   "edit-network": { width: 44, height: null, drawer: true },

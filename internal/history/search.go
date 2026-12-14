@@ -203,6 +203,9 @@ func (s search) filterConditions() (where []string, args []any) {
 		where = append(where, `m.ts < ?`)
 		args = append(args, query.Before)
 	}
+	if query.Bookmarked {
+		where = append(where, fmt.Sprintf("m.flags & %d != 0", flagBookmark))
+	}
 	requiredFlags := flagConversational
 	if query.HasLink {
 		requiredFlags |= flagLink

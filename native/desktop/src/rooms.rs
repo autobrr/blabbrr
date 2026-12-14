@@ -24,6 +24,11 @@ impl Window {
             return;
         }
         match command {
+            RoomCommand::Pause => self.show(Screen::Quiet(Some(id)), tx),
+            RoomCommand::Pin => self.chat.order_buffer(id, true, None),
+            RoomCommand::Unpin => self.chat.order_buffer(id, false, None),
+            RoomCommand::Up => self.chat.order_buffer(id, menu.pinned, menu.up),
+            RoomCommand::Down => self.chat.order_buffer(id, menu.pinned, menu.down),
             RoomCommand::Read => self.chat.mark_read(&[id]),
             RoomCommand::Mute | RoomCommand::Unmute => self.mute_room(&menu.mute),
             RoomCommand::Hide | RoomCommand::Show => {
@@ -37,6 +42,9 @@ impl Window {
                 self.load_media();
             }
             RoomCommand::Settings => self.show(Screen::Modes(id), tx),
+            RoomCommand::Close => {
+                self.chat.command(id, "/close");
+            }
             RoomCommand::Leave => {
                 self.chat.command(id, "/part");
             }
@@ -203,6 +211,46 @@ impl Window {
         else {
             return body;
         };
+        if let Some(actions) = &row.actions {
+            let save = actions.save;
+            let link = self.chat.message_link(&actions.link);
+            body = body
+                .child(action("bookmark", &actions.bookmark).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.ticket += 1;
+                        s.chat.request(s.ticket, Call::Bookmark(id, save));
+                        s.show(Screen::None, tx);
+                    },
+                ))
+                .child(action("message-link", layout::MESSAGE_LINK).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.show(Screen::None, tx);
+                        let Some(url) = link.clone() else {
+                            s.notices.note(layout::MESSAGE_COPYFAILED, tx);
+                            return;
+                        };
+                        tx.copy_then(url, |s: &mut Window, result, tx| {
+                            s.notices.note(
+                                if result.is_ok() {
+                                    layout::MESSAGE_LINKED
+                                } else {
+                                    layout::MESSAGE_COPYFAILED
+                                },
+                                tx,
+                            );
+                        });
+                    },
+                ));
+            if let Some(label) = &actions.unread {
+                body = body.child(action("mark-unread", label).on_press(
+                    move |s: &mut Window, tx: &mut Tx| {
+                        s.ticket += 1;
+                        s.chat.request(s.ticket, Call::MarkUnread(room, id));
+                        s.show(Screen::None, tx);
+                    },
+                ));
+            }
+        }
         for (i, url) in row.links.iter().enumerate() {
             let link = url.to_owned();
             body = body.child(
@@ -224,6 +272,28 @@ impl Window {
     pub fn room_view(&self, sides: layout::SidePanels) -> El {
         let f = &self.form;
         match self.screen {
+            Screen::Shortcuts => self.shortcuts(),
+            Screen::Quiet(room) => {
+                let panel = self.chat.quiet_panel(room);
+                let mut options = stack().child(hint(panel.hint));
+                for choice in panel.choices {
+                    let minutes = choice.minutes;
+                    options = options.child(
+                        settings::settings_button(
+                            &format!("pause-{minutes}"),
+                            &choice.label,
+                            minutes == 0,
+                            self.rem(),
+                        )
+                        .w_full()
+                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                            s.chat.pause(room, minutes);
+                            s.show(Screen::None, tx);
+                        }),
+                    );
+                }
+                options
+            }
             Screen::Modes(room) => self.modes(room),
             Screen::Message(id) => self.message_actions(id),
             Screen::Preview(room) => {
@@ -338,22 +408,12 @@ impl Window {
                         "Network settings",
                         Screen::Network(c.network),
                     ))
-                    .child(f.input("join-name", "Channel name", false))
-                    .child(f.input("join-key", "Channel key (optional)", true))
-                    .child(action("join", "Join channel").on_press(
-                        move |s: &mut Window, tx: &mut Tx| {
-                            if !s.form.get("join-name").is_empty()
-                                && s.chat.command(
-                                    id,
-                                    &format!(
-                                        "/join {} {}",
-                                        s.form.get("join-name"),
-                                        s.form.get("join-key")
-                                    ),
-                                )
-                            {
-                                s.show(Screen::None, tx)
-                            }
+                    .child(nav(
+                        "join",
+                        "Join a channel…",
+                        Screen::Conversation {
+                            network: c.network,
+                            private_chat: false,
                         },
                     ));
                 if c.kind == "channel" {

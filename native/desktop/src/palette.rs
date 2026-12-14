@@ -2,6 +2,42 @@ use super::*;
 use blabbrr_core::{Choice, Destination, Palette};
 
 impl Window {
+    pub(super) fn move_unread(&mut self, backwards: bool, tx: &mut Tx) {
+        if let Some((room, after)) = self.chat.unread_target(backwards) {
+            let previous = self.chat.active;
+            self.chat.jump_unread(room, after);
+            self.switch(previous, tx);
+            self.land(tx);
+        } else {
+            self.notices.note("No other unread conversations.", tx);
+        }
+        self.show(Screen::None, tx);
+    }
+
+    pub(super) fn shortcuts(&self) -> El {
+        let rem = self.rem();
+        let mut list = col().w_full();
+        for &(meaning, key, modifier) in layout::SHORTCUT_ROWS {
+            let name = if modifier {
+                chrome::shortcut(key)
+            } else {
+                key.to_owned()
+            };
+            list = list.child(
+                group()
+                    .w_full()
+                    .min_h(2. * rem)
+                    .gap(0.75 * rem)
+                    .child(
+                        label(meaning, 0.875 * rem, 400., foreground())
+                            .min_w(0.)
+                            .grow(1.),
+                    )
+                    .child(drawer::keycap(Typeface::default(), &name, rem)),
+            );
+        }
+        list
+    }
     fn jump_list(&self, width: f32) -> Palette {
         self.chat
             .palette(self.form.get("filter"), self.side_panels(width).docking)
@@ -24,6 +60,15 @@ impl Window {
                 }
             }
             Mentions => self.mentions(tx),
+            Shortcuts => self.show(Screen::Shortcuts, tx),
+            Quiet => self.show(Screen::Quiet(None), tx),
+            Unread => self.move_unread(false, tx),
+            Bookmarks => {
+                self.show(Screen::Search, tx);
+                self.form.set("place", "everywhere");
+                self.form.set("filter", "is:bookmark");
+                self.search(false);
+            }
             Modes => {
                 if let Some(id) = self.chat.active {
                     self.show(Screen::Modes(id), tx)

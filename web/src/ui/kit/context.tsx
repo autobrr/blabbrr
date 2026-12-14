@@ -1,5 +1,6 @@
 import { createContext, use, useSyncExternalStore, type ReactNode } from "react"
 
+import type { Actions } from "./ActionMenu"
 import type { Alerts, AlertsState } from "@/core/alerts"
 import type { Session, SessionState } from "@/core/session"
 import type { Lookups } from "@/core/transport"
@@ -9,6 +10,8 @@ type Services = {
   readonly lookups: Lookups
   readonly alerts: Alerts
 }
+
+export const NickActions = createContext<(nick: string) => Actions>(() => [])
 
 const ServicesContext = createContext<Services | null>(null)
 

@@ -8,16 +8,16 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
-    ComposerBody, ComposerPanel, Control, Destination, DeviceState, Edit, GateField, GatePanel,
-    GateProblem, MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption,
-    MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft,
-    ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField,
-    NetworkForm, NetworkInvite, NetworkSection, Palette, PaletteGlyph, Pane, PasswordCheck,
-    PasswordField, People, PingAction, PingHit, Placed, PreviewCommand, PreviewExceptions,
-    PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon,
-    SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput,
-    SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow,
-    ThemeMode, TrackerPicker, Unavailable,
+    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DeviceState, Edit,
+    GateField, GatePanel, GateProblem, MemberContent, MemberRow, MentionAction, MentionCursor,
+    MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle,
+    ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor,
+    NetworkField, NetworkForm, NetworkInvite, NetworkSection, NickAction, NickCommand, Palette,
+    PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction, PingHit, Placed,
+    PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
+    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
+    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
+    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
 };
 mod transport;
 
@@ -50,6 +50,10 @@ pub struct Message {
 #[serde(rename_all = "camelCase")]
 pub struct MessageActions {
     pub reply_label: String,
+    pub bookmark: String,
+    pub save: bool,
+    pub unread: Option<String>,
+    pub link: String,
     pub context: Option<ReplyContext>,
 }
 
@@ -80,6 +84,7 @@ pub struct Channel {
     pub read_up_to: u64,
     pub unread: u64,
     pub mentions: u64,
+    pub pinned: bool,
     pub muted: bool,
     pub closed: bool,
     pub previews: String,
@@ -672,6 +677,17 @@ impl Chat {
     }
     pub fn row_version(&self) -> u64 {
         self.row_version
+    }
+    pub fn alerts_paused(&self) -> bool {
+        self.preferences["doNotDisturbUntil"]
+            .as_i64()
+            .is_some_and(|until| until != 0)
+    }
+    pub fn pause(&mut self, room: Option<u64>, minutes: i64) {
+        self.apply(json!({"op":"pause","room":room,"minutes":minutes}));
+    }
+    pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<u64>) {
+        self.apply(json!({"op":"orderBuffer","room":room,"pinned":pinned,"over":over}));
     }
     pub fn mark_read(&mut self, rooms: &[u64]) {
         self.apply(json!({"op":"mark","rooms":rooms}));

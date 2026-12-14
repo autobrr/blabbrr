@@ -80,6 +80,9 @@ impl Chat {
     pub fn append_mention(&self, text: &str, nick: &str) -> Option<String> {
         self.query(json!({"kind":"appendMention","text":text,"nick":nick}))
     }
+    pub fn recall(&self, text: &str, previous: bool) -> Option<String> {
+        self.query(json!({"kind":"recall","text":text,"direction":if previous { -1 } else { 1 }}))
+    }
     pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
         self.query(
             json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
@@ -94,7 +97,7 @@ impl Chat {
         plain: bool,
     ) -> Option<T> {
         let before = text.get(..pos)?;
-        if !before.contains('@') {
+        if !before.contains('@') && !before.starts_with('/') {
             return None;
         }
         self.query(json!({
@@ -347,6 +350,12 @@ impl Palette {
 }
 
 impl Chat {
+    pub fn quiet_panel(&self, room: Option<u64>) -> QuietPanel {
+        self.query(json!({"kind":"quiet","room":room}))
+    }
+    pub fn unread_target(&self, backwards: bool) -> Option<(u64, u64)> {
+        self.query(json!({"kind":"unreadTarget","backwards":backwards}))
+    }
     pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
         let docking =
             docking.map(|(channels, people)| json!({"channels":channels,"people":people}));
@@ -897,7 +906,42 @@ pub struct ModeEntry {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationForm {
+    pub server: u64,
+    pub title: String,
+    pub label: String,
+    pub placeholder: String,
+    pub key_label: Option<String>,
+    pub action: String,
+    pub error: Option<String>,
+    pub command: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct NickAction {
+    pub command: NickCommand,
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct QuietPanel {
+    pub hint: String,
+    pub choices: Vec<QuietChoice>,
+}
+
+#[derive(Deserialize)]
+pub struct QuietChoice {
+    pub minutes: i64,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
 pub struct RoomMenu {
+    pub up: Option<u64>,
+    pub down: Option<u64>,
+    pub pinned: bool,
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
     pub preview: RoomPreview,
@@ -939,6 +983,19 @@ impl Chat {
     }
     pub fn refresh_modes(&mut self) {
         self.apply(json!({"op":"refreshModes"}));
+    }
+    pub fn conversation(
+        &self,
+        id: u64,
+        private_chat: bool,
+        name: &str,
+        key: &str,
+        saving: bool,
+    ) -> Option<ConversationForm> {
+        self.query(json!({"kind":"conversation","id":id,"privateChat":private_chat,"name":name,"key":key,"saving":saving}))
+    }
+    pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
+        self.query(json!({"kind":"nickActions","nick":nick}))
     }
     pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
         self.query(json!({"kind":"roomMenu","id":room}))

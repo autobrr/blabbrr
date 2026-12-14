@@ -140,6 +140,8 @@ func (w *eventWriter) event(event domain.Event) error {
 		}{event.Buffer, event.Messages})
 	case domain.PreferencesChanged:
 		return w.write("preferences", "", event.Preferences)
+	case domain.BuffersOrdered:
+		return w.write("buffers-ordered", "", event)
 	case domain.NetworksOrdered:
 		return w.write("networks-ordered", "", struct {
 			Networks []domain.NetworkID `json:"networks"`
