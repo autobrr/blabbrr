@@ -9,6 +9,7 @@ on:
       - ".github/workflows/client-parity.yml"
       - ".github/check-install.sh"
       - ".github/package-desktop.sh"
+      - ".github/macos-signing.sh"
       - ".goreleaser.yaml"
       - "Dockerfile"
       - "compose.yaml"
@@ -29,6 +30,9 @@ concurrency:
 jobs:
   build:
     uses: ./.github/workflows/client-parity.yml
+    secrets:
+      MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+      MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
 
   package:
     needs: build
@@ -81,7 +85,7 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-install.sh .github/package-desktop.sh native/macos.sh
+          shellcheck site/install.sh .github/check-install.sh .github/package-desktop.sh .github/macos-signing.sh native/macos.sh
           sh .github/check-install.sh
       - name: Verify desktop checksums
         if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'

@@ -5,6 +5,11 @@ on:
     outputs:
       desktop:
         value: ${{ jobs.changes.outputs.desktop }}
+    secrets:
+      MACOS_SIGNING_P12:
+        required: false
+      MACOS_SIGNING_PASSWORD:
+        required: false
   push:
     branches: [main]
     paths:
@@ -38,7 +43,7 @@ jobs:
         run: |
           desktop=true
           if [[ $GITHUB_EVENT_NAME == pull_request ]] &&
-            git diff --quiet HEAD^1 HEAD -- native web Makefile .github/package-desktop.sh \
+            git diff --quiet HEAD^1 HEAD -- native web Makefile .github/package-desktop.sh .github/macos-signing.sh \
               .github/workflows/{client-parity,release}.yml .goreleaser.yaml ':(exclude)web/*.go' ':(exclude)*.md'; then
             desktop=false
           fi
@@ -51,6 +56,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
+    environment: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 'release' || '' }}
     timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -101,8 +107,17 @@ jobs:
       - name: Check Rune on macOS
         if: runner.os == 'macOS' && github.ref_type != 'tag'
         run: make -o web-deps parity-macos-remaining
+      - name: Load the macOS signing certificate
+        if: runner.os == 'macOS' && (github.event_name == 'pull_request' || github.ref_type == 'tag')
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: bash .github/macos-signing.sh
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         run: bash .github/package-desktop.sh
+      - name: Remove the macOS signing keychain
+        if: always() && runner.os == 'macOS'
+        run: bash .github/macos-signing.sh --remove
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
