@@ -2,13 +2,12 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 case ${PROBE_SHARD:-0} in
-    2|4)
-        nohup caffeinate -dimsu -t 3600 >/dev/null 2>&1 &
-        disown
-        echo "PROBE-REMEDY shard=${PROBE_SHARD:-0} caffeinate started"
+    1|2|3|4)
+        nohup bash -c 'while true; do caffeinate -u -t 1; sleep 60; done' >/dev/null 2>&1 &
+        echo "PROBE-REMEDY shard=${PROBE_SHARD:-0} activity loop started"
         ;;
     *)
         echo "PROBE-REMEDY shard=${PROBE_SHARD:-0} control"
         ;;
 esac
-bash "$here/probe-state.sh" job-start full
+bash "$here/probe-state.sh" job-start

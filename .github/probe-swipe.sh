@@ -67,12 +67,8 @@ instrument() {
 machine
 bash "$here/probe-state.sh" timing-start
 
-if [[ $shard == 1 || $shard == 2 || $shard == 3 ]]; then
-    remedy=-1
-    if [[ $shard == 3 ]]; then
-        remedy=28
-    fi
-    node "$here/probe-raf.mjs" "$PWD/web/node_modules/playwright-core/index.mjs" "$here/probe-state.sh" 42 12000 "$remedy"
+if [[ $shard == 1 ]]; then
+    node "$here/probe-raf.mjs" "$PWD/web/node_modules/playwright-core/index.mjs" "$here/probe-state.sh" 46 12000 -1
     bash "$here/probe-state.sh" timing-end
     echo "PROBE done"
     exit 0
@@ -80,6 +76,10 @@ fi
 
 tree=u
 sha=$change_sha
+if [[ $shard == 4 ]]; then
+    tree=m
+    sha=$base_sha
+fi
 fetch "$sha" "$work/$tree" || exit 2
 cd "$work/$tree" || exit 2
 (cd web && pnpm install --frozen-lockfile >/dev/null) || exit 2
@@ -87,7 +87,7 @@ pnpm --dir web exec playwright-core install webkit >/dev/null 2>&1
 instrument
 (cd web && pnpm exec vite build >/dev/null) || exit 2
 go build -o blabbrr ./cmd/blabbrr || exit 2
-for turn in 1 2 3 4; do
+for turn in 1 2 3 4 5; do
     once "replica-$tree-$turn"
 done
 echo "PROBE done"
