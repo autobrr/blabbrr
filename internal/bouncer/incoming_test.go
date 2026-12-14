@@ -196,3 +196,58 @@ func TestShutdownFinishesTheLineTakenFromTheQueue(t *testing.T) {
 		t.Fatalf("after shutdown, got head %d, err %v", head, err)
 	}
 }
+
+func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
+	b, old, _ := queuedChat(t, operationQueue)
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	post := func(s networkSink, text string) {
+		s.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: text, Time: time.Now()})
+	}
+	post(old, "before")
+	current, err := perform(ctx, b, func(runCtx context.Context) (networkSink, error) {
+		running, err := b.running(old.id)
+		if err != nil {
+			return networkSink{}, err
+		}
+		b.disconnect(running)
+		config := b.configOf(running)
+		config.Secrets.OnceCommands = []string{"NOTICE helper :new connection"}
+		if err := b.save(runCtx, running, config); err != nil {
+			return networkSink{}, err
+		}
+		next := old
+		next.generation = running.generation
+		return next, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := b.hub.Subscribe(10)
+	defer events.Close()
+	post(old, "late")
+	old.Topic("#lounge", domain.Topic{Text: "stale topic"})
+	old.Members("#lounge")
+	old.onceSent()
+	old.Status(ircconn.Status{Phase: domain.PhaseStopped, Nick: "old"})
+	post(current, "after")
+	head, err := perform(ctx, b, b.reader.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, complete, err := b.reader.Since(ctx, 0, 10)
+	if err != nil || !complete || head != 2 || len(got) != 2 || got[0].Text != "before" || got[1].Text != "after" {
+		t.Fatalf("reconnected history at %d: %+v (complete %v, %v)", head, got, complete, err)
+	}
+	networks, err := b.store.Networks(ctx)
+	if err != nil || len(networks) != 1 || len(networks[0].Config.Secrets.OnceCommands) != 1 {
+		t.Fatalf("the old connection cleared a new one-time command (%v)", err)
+	}
+	if n := len(events.Events()); n != 1 {
+		t.Fatalf("received %d events, want just the new message", n)
+	}
+	appended, ok := (<-events.Events()).(domain.MessageAppended)
+	if !ok || appended.Message.Text != "after" {
+		t.Fatalf("wrong event %+v", appended)
+	}
+}
