@@ -59,6 +59,8 @@ impl Window {
                 NickCommand::Mention => "mention",
                 NickCommand::Message => "message-nick",
                 NickCommand::Search => "search-nick",
+                NickCommand::Whois => "whois-nick",
+                NickCommand::Ignore => "ignore-nick",
             };
             menu = menu.item(
                 MenuItem::new(entry.label)
@@ -71,7 +73,7 @@ impl Window {
                         }
                         match command {
                             NickCommand::Mention => s.mention_member(&value, tx),
-                            NickCommand::Message => {
+                            NickCommand::Message | NickCommand::Whois | NickCommand::Ignore => {
                                 s.chat.command(room, &value);
                                 s.show(Screen::None, tx);
                             }

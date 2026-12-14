@@ -239,7 +239,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         } else {
           showChat()
           if (command === "search") openSearch({ text: value })
-          else session.command(bufferId, value).catch((error: unknown) => showFailure(error, `Could not open a chat with ${nick}.`))
+          else session.command(bufferId, value).catch((error: unknown) => showFailure(error, `Could not run “${label}” for ${nick}.`))
         }
       },
     }))]

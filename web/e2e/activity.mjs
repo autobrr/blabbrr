@@ -2503,7 +2503,7 @@ async function measureRelay(url) {
       const relayItem = menu.filter({ hasText: "relay" })
       await relayItem.waitFor()
       const choices = await menu.allTextContents()
-      assert.deepEqual(choices.slice(0, -1), nick === "ivy" ? [] : ["Mention", "Message", "Search messages"])
+      assert.deepEqual(choices.slice(0, -1), nick === "ivy" ? [] : ["Mention", "Message", "Search messages", "Whois", "Ignore"])
       result.push(await relayItem.evaluate((entry, buttons) => ({
         actions: [...buttons, entry.textContent],
         label: entry.textContent,

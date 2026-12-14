@@ -163,6 +163,14 @@ try {
   assert.equal(await byNick.locator("input").first().inputValue(), "from:CopperComet")
   await page.keyboard.press("Escape")
   await byNick.waitFor({ state: "hidden" })
+  for (const [label, note] of [["Whois", "The answer is in the server buffer."], ["Ignore", "Ignoring CopperComet!*@*."]]) {
+    await member.click({ button: "right" })
+    await page.getByRole("menuitem", { name: label, exact: true }).click()
+    await page.getByText(note, { exact: false }).first().waitFor()
+  }
+  await composer.fill("/unignore CopperComet")
+  await composer.press("Enter")
+  await page.getByText("No longer ignoring CopperComet!*@*.").first().waitFor()
   await member.click({ button: "right" })
   await page.getByRole("menuitem", { name: "Message", exact: true }).click()
   await query.waitFor()

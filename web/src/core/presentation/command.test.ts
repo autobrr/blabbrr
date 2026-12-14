@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { conversationForm, isCommand, nickActions } from "./command"
+import { commandSuggestions, conversationForm, isCommand, nickActions, recallable } from "./command"
 
 it("keeps the channel key separate and never sends text when opening a private chat", () => {
   for (const [name, expected] of [[" room ", "#room"], ["#room", "#room"], ["&room", "&room"], ["+room", "+room"]] as const) {
@@ -20,8 +20,20 @@ it("addresses one nickname without adding message text", () => {
     { command: "mention", label: "Mention", value: "Zeph_" },
     { command: "message", label: "Message", value: "/query Zeph_" },
     { command: "search", label: "Search messages", value: "from:Zeph_" },
+    { command: "whois", label: "Whois", value: "/whois Zeph_" },
+    { command: "ignore", label: "Ignore", value: "/ignore Zeph_" },
   ])
   for (const name of ["", "a,b", "#channel", "one two", "one\nother", "*"]) expect(nickActions(name)).toEqual([])
+})
+
+it("suggests the network commands and only offers a bare whois in a private chat", () => {
+  for (const verb of ["/nick", "/whois", "/away", "/back", "/ignore", "/unignore", "/list", "/notice"]) {
+    expect(commandSuggestions(verb, "server").map(([name]) => name)).toEqual([verb])
+  }
+  expect(commandSuggestions("/Who", "channel")).toEqual([["/whois", "nick"]])
+  expect(commandSuggestions("/Who", "query")).toEqual([["/whois", "[nick]"]])
+  expect(recallable("/whois Zeph_", "channel")).toBe(true)
+  expect(recallable("/notice NickServ identify test", "server")).toBe(false)
 })
 
 describe("isCommand", () => {

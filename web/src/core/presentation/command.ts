@@ -1,6 +1,6 @@
 export const closePrivateChat = "Close private chat"
 
-export type NickCommand = "mention" | "message" | "search"
+export type NickCommand = "mention" | "message" | "search" | "whois" | "ignore"
 
 function validNick(nick: string) {
   return nick !== "" && !/^[#&!+]/.test(nick) && !/[\s,*?!@:]/.test(nick)
@@ -30,6 +30,8 @@ export function nickActions(nick: string): { command: NickCommand; label: string
     { command: "mention", label: "Mention", value: nick },
     { command: "message", label: "Message", value: `/query ${nick}` },
     { command: "search", label: "Search messages", value: `from:${nick}` },
+    { command: "whois", label: "Whois", value: `/whois ${nick}` },
+    { command: "ignore", label: "Ignore", value: `/ignore ${nick}` },
   ]
 }
 
@@ -39,6 +41,14 @@ const commands: readonly [name: string, usage: string, scope?: "channel" | "quer
   ["/msg", "target message"],
   ["/me", "action", "conversation"],
   ["/close", closePrivateChat, "query"],
+  ["/nick", "new nickname"],
+  ["/whois", "nick"],
+  ["/away", "[message]"],
+  ["/back", "Return from away"],
+  ["/ignore", "[nick or mask]"],
+  ["/unignore", "nick or mask"],
+  ["/list", "[pattern]"],
+  ["/notice", "nick or channel · text"],
   ["/part", "[#channel] [reason]"],
   ["/invite", "nick [#channel]"],
   ["/topic", "new topic", "channel"],
@@ -60,8 +70,9 @@ const commands: readonly [name: string, usage: string, scope?: "channel" | "quer
 
 export function commandSuggestions(prefix: string, room: string) {
   const match = prefix.toLowerCase()
-  return commands.filter(([name, , scope]) =>
+  const choices = commands.filter(([name, , scope]) =>
     name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")))
+  return room === "query" ? choices.map((entry) => entry[0] === "/whois" ? ["/whois", "[nick]"] as const : entry) : choices
 }
 
 export function recallable(text: string, room: string) {
@@ -69,7 +80,7 @@ export function recallable(text: string, room: string) {
   if (!line || /[\r\n]/.test(text)) return false
   if (room === "query" && /^(?:identify|register|ghost|recover|release|regain|login|auth|set\s+password)\s/i.test(line)) return false
   if (!line.startsWith("/") || line.startsWith("//")) return true
-  return /^\/(?:me|part|leave|invite|topic|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close)(?:\s|$)/i.test(line)
+  return /^\/(?:me|part|leave|invite|topic|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close|nick|whois|away|back|ignore|unignore|list)(?:\s|$)/i.test(line)
     || /^\/(?:join|j|query)\s+\S+$/i.test(line)
 }
 

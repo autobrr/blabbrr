@@ -857,7 +857,14 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(0.016);
-    let actions = ["mention", "message-nick", "search-nick"].map(|key| {
+    let actions = [
+        "mention",
+        "message-nick",
+        "search-nick",
+        "whois-nick",
+        "ignore-nick",
+    ]
+    .map(|key| {
         rt.elements()
             .into_iter()
             .find(|e| !e.exiting && e.key.as_deref() == Some(key))
@@ -5938,6 +5945,8 @@ fn change_relay_on_author() {
         open_menu(&mut rt);
         assert_eq!(rt.find("message-nick").is_some(), i == 0);
         assert_eq!(rt.find("search-nick").is_some(), i == 0);
+        assert_eq!(rt.find("whois-nick").is_some(), i == 0);
+        assert_eq!(rt.find("ignore-nick").is_some(), i == 0);
         let elements = rt.elements();
         let action = elements
             .iter()

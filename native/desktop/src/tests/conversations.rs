@@ -175,7 +175,7 @@ fn everyday_chat() {
     wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.016);
-    for action in ["search-nick", "message-nick"] {
+    for action in ["search-nick", "whois-nick", "ignore-nick", "message-nick"] {
         wait_for(rt, |s| {
             matches!(s.chat.roster.state, RosterState::Ready { .. })
         });
@@ -188,6 +188,24 @@ fn everyday_chat() {
             assert_eq!(rt.state.screen, Screen::Search);
             assert_eq!(rt.state.form.get("filter"), "from:CopperComet");
             click(rt, "close");
+        } else if action == "whois-nick" {
+            wait_for(rt, |s| {
+                s.chat.session_notice.as_deref() == Some("The answer is in the server buffer.")
+            });
+        } else if action == "ignore-nick" {
+            wait_for(rt, |s| {
+                s.chat
+                    .session_notice
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Ignoring CopperComet!*@*."))
+            });
+            click(rt, "composer");
+            rt.key(Key::Text("/unignore CopperComet".into()).into());
+            rt.frame(0.016);
+            rt.key(Key::Enter.into());
+            wait_for(rt, |s| {
+                s.chat.session_notice.as_deref() == Some("No longer ignoring CopperComet!*@*.")
+            });
         }
     }
     wait_for(rt, |s| s.chat.active == Some(query));
@@ -223,6 +241,9 @@ fn everyday_chat() {
                     .is_some_and(|c| c.id == first)
         });
     }
+    rt.frame(6.1);
+    rt.frame(0.016);
+    assert!(rt.find("session-toast").is_none());
     rt.set_viewport((390., 844.), 1.);
     rt.frame(0.016);
     click(rt, "close-chat");
