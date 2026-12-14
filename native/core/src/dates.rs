@@ -10,6 +10,7 @@ use icu_datetime::{
 };
 use icu_locale_core::Locale;
 use serde::Deserialize;
+use std::{cell::RefCell, collections::HashMap};
 use writeable::TryWriteable;
 
 include!(concat!(env!("OUT_DIR"), "/dates.rs"));
@@ -64,6 +65,7 @@ fn patterns(locale: &Locale, prefs: DateTimeFormatterPreferences) -> Vec<(DateFo
 }
 
 struct Calendar {
+    timestamps: RefCell<HashMap<(DateFormat, chrono::NaiveDateTime), String>>,
     clock: NoCalendarFormatter<T>,
     full: DateTimeFormatter<YMDET>,
     weekday: DateTimeFormatter<MDE>,
@@ -79,6 +81,7 @@ impl Calendar {
         let mut clock = prefs;
         clock.hour_cycle = Some(HourCycle::Clock24);
         Ok(Self {
+            timestamps: RefCell::default(),
             clock: NoCalendarFormatter::try_new(clock, T::hm().with_alignment(Alignment::Column))?,
             full: DateTimeFormatter::try_new(prefs, YMDE::long().with_time_hms())?,
             weekday: DateTimeFormatter::try_new(prefs, MDE::long())?,
@@ -98,7 +101,17 @@ impl Calendar {
         else {
             return String::new();
         };
-        self.format_local(style, local)
+        if !matches!(style, DateFormat::Clock | DateFormat::Full) {
+            return self.format_local(style, local);
+        }
+        let mut cache = self.timestamps.borrow_mut();
+        if cache.len() >= 2048 {
+            cache.clear();
+        }
+        cache
+            .entry((style, local))
+            .or_insert_with(|| self.format_local(style, local))
+            .clone()
     }
 
     fn format_local(&self, style: DateFormat, local: chrono::NaiveDateTime) -> String {

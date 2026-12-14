@@ -22,7 +22,7 @@ type rooms struct {
 	help   domain.BufferID
 }
 
-var firstMoment = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+var firstMoment = time.Date(2026, 1, 10, 12, 0, 0, 0, time.Local)
 
 func openRooms(t *testing.T) rooms {
 	t.Helper()
@@ -730,6 +730,26 @@ func TestQuotedWordsMatchOnlyWholeWords(t *testing.T) {
 	}
 }
 
+func TestLiteralSearchSkipsLookalikesBeforeOfferingAnotherPage(t *testing.T) {
+	opened := openRooms(t)
+	stored := opened.say(t,
+		line(opened.lounge, 0, "puff", "aaaaXbbbb"),
+		line(opened.lounge, 1, "puff", "aaaa%bbbb"),
+		line(opened.lounge, 2, "puff", "aaaabbbb"),
+		line(opened.lounge, 3, "puff", "aaaa%bbbb"))
+	var before domain.MessageID
+	for _, index := range []int{3, 1} {
+		result, err := opened.reader.Search(t.Context(), SearchRequest{Text: "aaaa%bbbb", Before: before, Limit: 1})
+		if err != nil || len(result.Hits) != 1 || result.Hits[0].ID != stored[index].ID {
+			t.Fatalf("search before %d got %v (%v), want %d", before, ids(result.Hits), err, stored[index].ID)
+		}
+		before = result.Next
+	}
+	if before != 0 {
+		t.Fatalf("got another cursor %d with only a lookalike left", before)
+	}
+}
+
 func TestAQuotedWordWithManyLookalikesStillFillsThePage(t *testing.T) {
 	opened := openRooms(t)
 	drafts := make([]Draft, 0, 3000)
@@ -765,7 +785,7 @@ func FuzzParseQuery(f *testing.F) {
 		}
 		for _, scope := range []domain.BufferID{0, 7} {
 			wanted := search{query: query, scope: scope, limit: 40}
-			for _, plan := range []searchPlan{planScan, planTextIndex} {
+			for _, plan := range []searchPlan{planScan, planTextIndex, planTimeIndex} {
 				statement, args := wanted.statement(plan, 100)
 				if marks := strings.Count(statement, "?"); statement == "" || marks != len(args) {
 					t.Fatalf("%q built a statement with %d placeholders for %d values:\n%s", input, marks, len(args), statement)
@@ -1032,4 +1052,43 @@ func TestATopicIsKeptWithItsLookAndOnlyAChangeCounts(t *testing.T) {
 	if _, _, err := opened.store.SetTopic(ctx, 999, topic); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a topic for a buffer that does not exist gave %v, want not found", err)
 	}
+}
+
+func TestBufferMetaTracksTheRoomAndEffectiveMute(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	if _, err := opened.reader.BufferMeta(ctx, 987654); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown room returned %v", err)
+	}
+	first := opened.say(t, line(opened.help, 1, "ivy", "first"), line(opened.help, 2, "ivy", "second"))[0]
+	if _, err := opened.store.SetRead(ctx, opened.help, domain.ReadChange{UpTo: first.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opened.store.ChoosePreviews(ctx, opened.help, domain.PreviewsOff); err != nil {
+		t.Fatal(err)
+	}
+	room, err := opened.store.SetBufferClosed(ctx, opened.help, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(muted bool) {
+		t.Helper()
+		got, err := opened.reader.BufferMeta(ctx, opened.help)
+		if err != nil || got.ID != opened.help || got.Network != room.Network || got.Kind != domain.BufferChannel ||
+			got.Name != "#help" || !got.Closed || got.ReadUpTo != first.ID || got.Previews != domain.PreviewsOff || got.Muted != muted {
+			t.Fatalf("room metadata %+v (%v), want %s with muted=%t", got, err, room.Name, muted)
+		}
+	}
+	check(false)
+	for _, until := range []time.Time{time.Now().Add(time.Hour), time.Now().Add(-time.Hour)} {
+		if _, err := opened.store.MuteBuffer(ctx, opened.help, false, domain.UnixMilli(until.UnixMilli())); err != nil {
+			t.Fatal(err)
+		}
+		check(until.After(time.Now()))
+	}
+	muted, err := opened.store.MuteNetwork(ctx, room.Network, true)
+	if err != nil || len(muted) != 2 || !muted[0].Muted || !muted[1].Muted || muted[0].ID >= muted[1].ID {
+		t.Fatalf("network mute returned %+v (%v)", muted, err)
+	}
+	check(true)
 }

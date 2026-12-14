@@ -662,6 +662,140 @@ await closeKeyboard(draft, () => page.getByRole("button", { name: /people in #he
 await closeKeyboard(filter, () => swipe(164, { x: 40, steps: 5 }), "chat")
 check(await draft.inputValue() === "Keep this draft", "keyboard dismissal keeps the draft")
 
+const keyboard = (shown) =>
+  page.evaluate((visible) => {
+    if (visible === null) delete visualViewport.height
+    else Object.defineProperty(visualViewport, "height", { configurable: true, value: visible })
+    visualViewport.dispatchEvent(new Event("resize"))
+  }, shown ? height - 336 : null)
+const reading = () =>
+  page.evaluate(() => {
+    const box = document.querySelector(".scroller")
+    const top = box.getBoundingClientRect().top
+    const row = [...box.querySelectorAll(".row[data-row]")].find((item) => item.getBoundingClientRect().bottom > top)
+    return {
+      title: document.querySelector(".stage-title h1")?.textContent ?? null,
+      draft: document.querySelector(".composer textarea").value,
+      row: row?.dataset.row ?? null,
+      top: row ? Math.round(row.getBoundingClientRect().top - top) : null,
+    }
+  })
+async function returnWithoutFrames(back, closing) {
+  await page.evaluate((closing) => {
+    window.returned = new Promise((done) => {
+      const track = document.querySelector(".pane-track")
+      const dim = document.querySelector(".panes-scrim")
+      const request = window.requestAnimationFrame
+      const cancel = window.cancelAnimationFrame
+      const held = new Map()
+      let touched = null
+      let moved = null
+      let rested = null
+      let focused = null
+      const observer = new MutationObserver(() => {
+        moved ??= performance.now()
+        if (track.style.transform === "" && Number(track.style.getPropertyValue("--pane-offset")) === 0) rested ??= performance.now()
+      })
+      dim.addEventListener("click", () => { focused = document.activeElement === dim }, { once: true })
+      addEventListener("touchstart", (event) => {
+        touched = event.timeStamp
+        observer.observe(track, { attributeFilter: ["style"] })
+        window.requestAnimationFrame = (tick) => {
+          const id = -1 - held.size
+          held.set(id, tick)
+          return id
+        }
+        window.cancelAnimationFrame = (id) => {
+          if (held.has(id)) held.set(id, null)
+          else cancel(id)
+        }
+        if (closing) {
+          setTimeout(() => {
+            delete visualViewport.height
+            visualViewport.dispatchEvent(new Event("resize"))
+          }, 120)
+        }
+        setTimeout(() => {
+          window.requestAnimationFrame = request
+          window.cancelAnimationFrame = cancel
+          observer.disconnect()
+          for (const tick of held.values()) if (tick !== null) request(tick)
+          done({
+            first: moved === null ? null : Math.round(moved - touched),
+            took: rested === null ? null : Math.round(rested - touched),
+            frames: held.size,
+            focused,
+            shown: document.querySelector(".panes").dataset.shown,
+          })
+        }, 400)
+      }, { capture: true, once: true, passive: true })
+    })
+  }, closing)
+  await back()
+  const result = await page.evaluate(() => window.returned)
+  await shownAs("chat")
+  if (!closing) await keyboard(false)
+  return { ...result, left: (await settle()).chat.left, ...(await reading()) }
+}
+async function leaveDraft(open, side) {
+  await draft.tap()
+  await keyboard(true)
+  await draft.evaluate((input) => {
+    window.blurPane = null
+    input.addEventListener("blur", () => { window.blurPane = document.querySelector(".panes").dataset.shown }, { once: true })
+  })
+  await open()
+  await shownAs(side)
+  await page.waitForFunction(() => window.blurPane !== null, undefined, { timeout: 5000 })
+}
+await settle()
+const kept = await reading()
+await leaveDraft(() => channels.tap(), "start")
+const starved = [["channels", await returnWithoutFrames(scrim(width - 30), true)]]
+await leaveDraft(() => page.getByRole("button", { name: /people in #help/ }).tap(), "end")
+starved.push(["people", await returnWithoutFrames(scrim(30), true)])
+await page.getByRole("button", { name: /people in #help/ }).tap()
+await shownAs("end")
+await filter.tap()
+await keyboard(true)
+starved.push(["people search", await returnWithoutFrames(scrim(30), false)])
+check(
+  starved.every(([, at]) => at.first !== null && at.took !== null && at.first <= at.took && at.took <= 250 && at.frames > 0 && at.shown === "chat" && at.left === 0),
+  "a tap on the dimmed chat rests there within a quarter second while the closing keyboard holds back every frame",
+  starved.map(([name, at]) => `${name} ${at.took}ms on ${at.shown} (first motion at ${at.first}ms, ${at.frames} frames held)`).join(", "),
+)
+check(
+  starved.every(([, at]) => at.focused === false),
+  "a tap on the dimmed chat leaves focus where it was",
+  starved.map(([name, at]) => `${name} ${at.focused}`).join(", "),
+)
+check(
+  starved.every(([, at]) => at.title === kept.title && at.draft === kept.draft && at.row === kept.row && Math.abs(at.top - kept.top) <= 1),
+  "returning while the keyboard closes keeps the room, the draft and the message being read in place",
+  JSON.stringify([kept, ...starved.map(([, at]) => ({ title: at.title, draft: at.draft, row: at.row, top: at.top }))]),
+)
+
+const paintedTiles = async () => {
+  await browser.startTracing(page, { categories: ["disabled-by-default-devtools.timeline"] })
+  await channels.tap()
+  await shownAs("start")
+  await settle()
+  await scrim(width - 30)()
+  await shownAs("chat")
+  await settle()
+  const { traceEvents } = JSON.parse((await browser.stopTracing()).toString())
+  return traceEvents.filter((event) => event.name === "RasterTask" && event.ph !== "E").length
+}
+const tiles = await paintedTiles()
+const flattened = await page.addStyleTag({ content: ".pane-track, .panes-scrim { will-change: auto !important }" })
+const repainted = await paintedTiles()
+await flattened.evaluate((style) => style.remove())
+check(
+  repainted > 60 && tiles * 4 <= repainted,
+  "sliding the channels in and out moves the painted chat and its dim instead of painting them again",
+  `${tiles} tiles painted, ${repainted} once the chat and dim lose their own layers`,
+)
+
 const layout = () =>
   page.evaluate(() => {
     const panes = document.querySelector(".panes")

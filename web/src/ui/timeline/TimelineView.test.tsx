@@ -9,6 +9,7 @@ import type * as Context from "../kit"
 import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
+const noNicks = { index: new Map<string, string>(), self: "" }
 const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Context>(),
@@ -34,7 +35,7 @@ it("expires a jump into a cached conversation when React replays mount effects",
   try {
     act(() => root.render(
       <StrictMode>
-        <TimelineView noHover={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={() => []} onReply={vi.fn()} onEdit={vi.fn()} />
+        <TimelineView hasBanner={false} noHover={false} buffer={room} name={room.name} timeline={timeline} nick="me" nicks={noNicks} onReply={vi.fn()} onEdit={vi.fn()} />
       </StrictMode>,
     ))
     expect(host.querySelector("[data-flash]")?.getAttribute("data-row")).toBe("m7")
@@ -68,7 +69,7 @@ function renderPhone(room: Buffer) {
   const reports: number[] = []
   const rows = host.getElementsByTagName("article")
   const report = () => { reports.push(rows.length) }
-  const controls = { nicks: () => [], onReply: vi.fn(), onEdit: vi.fn() }
+  const controls = { nicks: noNicks, onReply: vi.fn(), onEdit: vi.fn() }
   session.near.mockImplementation(report)
   session.follow.mockImplementation(report)
   const sample = () => {
@@ -78,7 +79,7 @@ function renderPhone(room: Buffer) {
   const show = (timeline: Timeline) => {
     act(() => root.render(
       <Profiler id="history" onRender={sample}>
-        <TimelineView noHover buffer={room} name={room.name} timeline={timeline} nick="me" {...controls} />
+        <TimelineView hasBanner={false} noHover buffer={room} name={room.name} timeline={timeline} nick="me" {...controls} />
       </Profiler>,
     ))
     expect(resize).toBeDefined()
@@ -230,7 +231,7 @@ it("keeps the unread line with its message and the reply button focused when joi
     i === 1 ? { ...message(2), kind: "join", text: "" } : message(i + 1))
   const props = {
     chunk: { key: "first", messages }, previous: null, divider: 10, flash: null, noHover: true,
-    now: 100_000, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
+    now: 100_000, nicks: noNicks, onReply: vi.fn(), onJump: vi.fn(),
   }
   try {
     act(() => root.render(<ChunkView {...props} statusMode="grouped" />))
@@ -254,13 +255,14 @@ it("keeps the unread line with its message and the reply button focused when joi
 it("builds desktop actions only for messages the reader visits", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const host = document.createElement("div")
+  document.body.append(host)
   const root = createRoot(host)
   const messages: Message[] = Array.from({ length: 100 }, (_, i) => ({
     id: i + 1, ts: i * 1000, buffer: 1, nick: "birch", kind: "message", text: "hello", self: false, highlight: false,
   }))
   const props = {
     chunk: { key: "first", messages }, previous: null, divider: null, flash: null,
-    now: 100_000, statusMode: "grouped" as const, nicks: () => [], onReply: vi.fn(), onJump: vi.fn(),
+    now: 100_000, statusMode: "grouped" as const, nicks: noNicks, onReply: vi.fn(), onJump: vi.fn(),
   }
   try {
     act(() => root.render(<ChunkView {...props} noHover={false} />))
@@ -270,16 +272,92 @@ it("builds desktop actions only for messages the reader visits", () => {
     act(() => { rows[0]?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })) })
     expect(rows[0]?.querySelectorAll(".row-actions button")).toHaveLength(3)
     expect(host.querySelectorAll(".row-actions button")).toHaveLength(3)
-    act(() => { rows[1]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
-    expect(rows[1]?.querySelectorAll(".row-actions button")).toHaveLength(3)
+    const followup = rows[1]!
+    expect(followup.hasAttribute("data-lead")).toBe(false)
+    act(() => { followup.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+    expect(followup.querySelectorAll(".row-actions button")).toHaveLength(3)
+    const reply = (row: Element) => row.querySelector<HTMLButtonElement>("button[aria-label='Reply to birch']")!
+    act(() => reply(followup).focus())
     act(() => root.render(<ChunkView {...props} noHover />))
+    expect(document.activeElement).toBe(reply(followup))
     expect(host.querySelectorAll(".row-actions")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions button[aria-label='Reply to birch']")).toHaveLength(messages.length)
     expect(host.querySelectorAll(".row-actions .copy")).toHaveLength(0)
-    act(() => { rows[2]?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+    const next = rows[2]!
+    act(() => reply(next).focus())
     act(() => root.render(<ChunkView {...props} noHover={false} />))
-    expect(rows[2]?.querySelectorAll(".row-actions button")).toHaveLength(3)
+    expect(document.activeElement).toBe(reply(next))
+    expect(next.querySelectorAll(".row-actions button")).toHaveLength(3)
     expect(host.querySelectorAll(".row-actions")).toHaveLength(3)
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("only reads message text again when a name in it gains or loses highlighting", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const reads = new Set<number>()
+  const messages = Array.from({ length: 800 }, (_, i) => ({
+    ...message(i + 1),
+    get text() { reads.add(i); return i === 703 ? "ask [willow] here" : "hello there" },
+  }))
+  const props = {
+    chunk: { key: "first", messages }, previous: null, divider: null, flash: null, noHover: false,
+    now: 100_000, statusMode: "grouped" as const, onReply: vi.fn(), onJump: vi.fn(),
+  }
+  const show = (people: string[], self = "me") => {
+    reads.clear()
+    const index = new Map(people.map((name) => [name.toLowerCase(), name]))
+    act(() => root.render(<ChunkView {...props} nicks={{ index, self }} />))
+    return host.querySelector(".nick-ref")
+  }
+  try {
+    expect(show([])).toBeNull()
+    expect(reads.size).toBe(800)
+    expect(show(["oak"])).toBeNull()
+    expect(reads.size).toBe(0)
+    const hit = show(["willow"])
+    expect(hit?.textContent).toBe("willow")
+    expect([...reads]).toEqual([703])
+    expect(show(["oak", "willow"])).toBe(hit)
+    expect(reads.size).toBe(0)
+    expect(show(["willow"], "Willow")?.hasAttribute("data-self")).toBe(true)
+    expect([...reads]).toEqual([703])
+    expect(show([])).toBeNull()
+    expect([...reads]).toEqual([703])
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it("keeps the unread observer and scroll report stable through unrelated renders", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const observe = vi.fn()
+  const disconnect = vi.fn()
+  vi.stubGlobal("IntersectionObserver", class { observe = observe; disconnect = disconnect })
+  vi.stubGlobal("ResizeObserver", class { observe() {}; disconnect() {} })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const room: Buffer = { id: 1, network: 2, name: "#lounge", kind: "channel", muted: false, closed: false, readUpTo: 1, newest: 2, unread: 1, mentions: 0 }
+  const timeline: Timeline = { ...createTimeline(null, 1), status: "ready", chunks: [{ key: "a", messages: [message(1), message(2)] }] }
+  const show = (next: Timeline) => act(() => root.render(
+    <TimelineView hasBanner={false} noHover={false} buffer={{ ...room }} name={room.name} nick="me" timeline={next} nicks={noNicks} onReply={vi.fn()} onEdit={vi.fn()} />,
+  ))
+  try {
+    show(timeline)
+    expect(observe).toHaveBeenCalledWith(host.querySelector("[data-unread-line]"))
+    session.near.mockClear()
+    for (let i = 0; i < 12; i++) show(timeline)
+    expect(session.near).not.toHaveBeenCalled()
+    expect(observe).toHaveBeenCalledTimes(1)
+    expect(disconnect).not.toHaveBeenCalled()
+    show({ ...timeline, divider: null })
+    expect(disconnect).toHaveBeenCalledTimes(1)
   } finally {
     act(() => root.unmount())
     vi.unstubAllGlobals()

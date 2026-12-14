@@ -59,6 +59,13 @@ fn compare_badge(rt: &mut Runtime<Window>, key: &str, expected: &Value) {
                 && matches!(e.label.as_deref(), Some("1 unread" | "1 mentions"))
         })
         .unwrap();
+    if key == "room-4" {
+        let tag = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("room-4-network"))
+            .unwrap();
+        assert!(badge.rect[0] + badge.rect[2] < tag.rect[0]);
+    }
     let digit = elements
         .iter()
         .find(|e| !e.exiting && e.path.starts_with(&badge.path) && e.text.as_deref() == Some("1"))
@@ -160,6 +167,12 @@ fn unread_badges() {
         rt.key(Key::Escape.into());
         rt.frame(0.016);
     }
+    click(&mut rt, "directClosed");
+    assert!(rt.find("room-4").is_none());
+    click(&mut rt, "directClosed");
+    rt.settle_all();
+    rt.frame(0.016);
+    let tag = rt.find("room-4-network").unwrap();
     assert_eq!(items(&web["actions"]).len(), 3);
     for (i, action) in ["Mute", "Unmute", "Read"].iter().enumerate() {
         room_menu(&mut rt, 4);
@@ -168,6 +181,7 @@ fn unread_badges() {
         let shown = i == 1;
         wait_for(&mut rt, |s| s.chat.networks[0].revision == i as u64 + 2);
         assert_eq!(rt.state.chat.sidebar.mentions, u64::from(shown));
+        assert_eq!(rt.find("room-4-network").unwrap(), tag);
         assert_eq!(rt.state.chat.active, Some(3));
         assert_eq!(
             rt.state

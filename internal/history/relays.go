@@ -103,30 +103,35 @@ func (s *Store) SaveRelay(ctx context.Context, relay Relay, unwrap Unwrap) ([]do
 }
 
 func unlabel(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, folded string) ([]domain.MessageID, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, nick FROM messages WHERE buffer_id = ? AND speaker IS NOT NULL`, buffer)
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT nick FROM messages WHERE buffer_id = ? AND speaker IS NOT NULL`, buffer)
 	if err != nil {
-		return nil, fmt.Errorf("find relayed lines: %w", err)
+		return nil, fmt.Errorf("find relays: %w", err)
 	}
-	type sent struct {
-		id   domain.MessageID
-		nick string
-	}
-	lines, err := collect(rows, func(rows *sql.Rows) (sent, error) {
-		var line sent
-		return line, rows.Scan(&line.id, &line.nick)
+	names, err := collect(rows, func(rows *sql.Rows) (string, error) {
+		var nick string
+		return nick, rows.Scan(&nick)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("find relayed lines: %w", err)
+		return nil, fmt.Errorf("find relays: %w", err)
 	}
 	var cleared []domain.MessageID
-	for _, line := range lines {
-		if domain.Fold(line.nick) != folded {
+	for _, nick := range names {
+		if domain.Fold(nick) != folded {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE messages SET speaker = NULL, cut = 0, nick_folded = ? WHERE id = ?`, folded, line.id); err != nil {
-			return nil, fmt.Errorf("give line %d back to %s: %w", line.id, line.nick, err)
+		updated, err := tx.QueryContext(ctx, `UPDATE messages SET speaker = NULL, cut = 0, nick_folded = ?
+			WHERE buffer_id = ? AND nick = ? AND speaker IS NOT NULL RETURNING id`, folded, buffer, nick)
+		if err != nil {
+			return nil, fmt.Errorf("restore lines to %s: %w", nick, err)
 		}
-		cleared = append(cleared, line.id)
+		ids, err := collect(updated, func(rows *sql.Rows) (domain.MessageID, error) {
+			var id domain.MessageID
+			return id, rows.Scan(&id)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("restore lines to %s: %w", nick, err)
+		}
+		cleared = append(cleared, ids...)
 	}
 	return cleared, nil
 }

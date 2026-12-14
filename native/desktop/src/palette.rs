@@ -235,7 +235,13 @@ impl Window {
             .gap(0.5 * rem)
             .radius(radius_sm(rem))
             .fill(if active { selection() } else { bg() })
-            .on_pointer_move(move |s: &mut Window, _| s.select_choice(&key, room))
+            .on_pointer_move_local(move |s: &mut Window, _, tx| {
+                if s.form.jump_choice == key {
+                    tx.live_only();
+                } else {
+                    s.select_choice(&key, room);
+                }
+            })
             .child(
                 rune::icon(chrome::palette_icon(choice.glyph), rem)
                     .key(format!("jump-icon-{i}"))

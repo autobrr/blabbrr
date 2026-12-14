@@ -3,6 +3,8 @@ import { folded, sameNick } from "./roster"
 
 export type NickHit = { readonly from: number; readonly to: number; readonly nick: string; readonly self: boolean }
 
+export type TranscriptNames = { readonly index: ReadonlyMap<string, string>; readonly self: string }
+
 export type NickFinder = (text: string) => readonly NickHit[]
 
 const word = /[\p{L}\p{N}_\-[\]{}\\|^`]+/gu
@@ -38,13 +40,16 @@ export function trackNicks(known: ReadonlyMap<string, string>, me: string) {
     used.set(key, nick)
     return nick
   }, me)
-  const unchanged = (next: ReadonlyMap<string, string>, self: string) => {
+  return { find, unchanged: checkNames(used, me) }
+}
+
+function checkNames(used: ReadonlyMap<string, string | undefined>, me: string) {
+  return (next: ReadonlyMap<string, string>, self: string) => {
     for (const [key, nick] of used) {
       if (next.get(key) !== nick || (me !== self && nick !== undefined && sameNick(nick, me) !== sameNick(nick, self))) return false
     }
     return true
   }
-  return { find, unchanged }
 }
 
 function matchNicks(lookup: (key: string) => string | undefined, me: string): NickFinder {

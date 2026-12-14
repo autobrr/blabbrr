@@ -18,7 +18,7 @@ const sqliteBusy = 5
 
 type Batch struct {
 	tx       *sql.Tx
-	rows     *appender
+	rows     appender
 	networks []domain.NetworkID
 }
 
@@ -39,13 +39,21 @@ func Offline(ctx context.Context, path string, fill func(context.Context, *Batch
 		return inUse(fmt.Errorf("begin offline batch: %w", err))
 	}
 	defer rollback(tx)
-	rows, err := prepareAppender(ctx, tx)
+	insert, err := tx.PrepareContext(ctx, insertMessage)
 	if err != nil {
+		return fmt.Errorf("prepare import: %w", err)
+	}
+	defer insert.Close()
+	text, err := tx.PrepareContext(ctx, indexAppended)
+	if err != nil {
+		return fmt.Errorf("prepare text index: %w", err)
+	}
+	defer text.Close()
+	batch := &Batch{tx: tx, rows: appender{tx: tx, message: insert, text: text}}
+	if err := fill(ctx, batch); err != nil {
 		return err
 	}
-	defer rows.close()
-	batch := &Batch{tx: tx, rows: rows}
-	if err := fill(ctx, batch); err != nil {
+	if err := batch.rows.index(ctx); err != nil {
 		return err
 	}
 	for _, network := range batch.networks {

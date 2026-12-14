@@ -12,7 +12,7 @@ func (b *Bouncer) openQuery(ctx context.Context, id domain.NetworkID, nick strin
 		if err != nil {
 			return 0, err
 		}
-		room, _, _, err := b.bufferFor(ctx, running, nick)
+		room, _, _, err := b.bufferFor(ctx, running, nick, nil)
 		return room, err
 	})
 }

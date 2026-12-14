@@ -82,7 +82,7 @@ type Bouncer struct {
 	hub      *hub.Hub
 	log      zerolog.Logger
 	options  Options
-	ops      chan func(context.Context)
+	ops      chan operation
 	stopped  chan struct{}
 	ready    chan struct{}
 	sends    singleflight.Group
@@ -115,7 +115,7 @@ func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Opti
 		hub:      events,
 		log:      log,
 		options:  options,
-		ops:      make(chan func(context.Context), operationQueue),
+		ops:      make(chan operation, operationQueue),
 		stopped:  make(chan struct{}),
 		ready:    make(chan struct{}),
 		iconWake: make(chan struct{}, 1),
@@ -148,14 +148,8 @@ func (b *Bouncer) Run(ctx context.Context) error {
 		go b.fetchIcons(ctx, source)
 		go b.findUpstreams(ctx)
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case operation := <-b.ops:
-			operation(ctx)
-		}
-	}
+	b.process(ctx)
+	return nil
 }
 
 func (b *Bouncer) startSavedNetworks(ctx context.Context) error {
@@ -242,7 +236,7 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 }
 
 func (b *Bouncer) Members(ctx context.Context, buffer domain.BufferID) ([]domain.Member, error) {
-	loaded, err := b.reader.Buffer(ctx, buffer)
+	loaded, err := b.reader.BufferMeta(ctx, buffer)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +461,11 @@ func (b *Bouncer) stopSessions() {
 	}
 }
 
-func (b *Bouncer) enqueue(ctx context.Context, operation func(context.Context)) error {
+func (b *Bouncer) enqueue(ctx context.Context, run func(context.Context)) error {
+	return b.queue(ctx, operation{run: run})
+}
+
+func (b *Bouncer) queue(ctx context.Context, operation operation) error {
 	select {
 	case b.ops <- operation:
 		return nil
@@ -553,14 +551,7 @@ func (b *Bouncer) membersChanged(id domain.NetworkID, channel string) {
 }
 
 func (s networkSink) Line(line ircconn.Line) {
-	err := s.bouncer.enqueue(s.ctx, func(ctx context.Context) {
-		if !s.bouncer.knows(s.id) {
-			return
-		}
-		if _, err := s.bouncer.ingest(ctx, s.id, line, "", 0); err != nil {
-			s.bouncer.log.Error().Err(err).Str("target", line.Target).Msg("could not store an incoming line")
-		}
-	})
+	err := s.bouncer.queue(s.ctx, operation{network: s.id, line: &line})
 	if err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("dropped an incoming line after shutdown")
 	}
@@ -588,13 +579,6 @@ func (b *Bouncer) forgetOnce(ctx context.Context, id domain.NetworkID) {
 	}
 }
 
-func (b *Bouncer) knows(id domain.NetworkID) bool {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	_, known := b.networks[id]
-	return known
-}
-
 func (b *Bouncer) applyStatus(id domain.NetworkID, generation uint64, status ircconn.Status) {
 	b.mu.Lock()
 	running, known := b.networks[id]
@@ -613,52 +597,7 @@ func (b *Bouncer) applyStatus(id domain.NetworkID, generation uint64, status irc
 	b.hub.Publish(domain.NetworkChanged{Status: published})
 }
 
-func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.Line, clientTag string, replyTo domain.MessageID) (domain.Message, error) {
-	b.mu.RLock()
-	running, known := b.networks[id]
-	b.mu.RUnlock()
-	if !known {
-		return domain.Message{}, fmt.Errorf("%w: unknown network %d", ErrInvalid, id)
-	}
-	bufferID, name, kind, err := b.bufferFor(ctx, running, line.Target)
-	if err != nil {
-		return domain.Message{}, err
-	}
-	b.mu.RLock()
-	ownNick := running.status.Nick
-	b.mu.RUnlock()
-	relayed := b.relayed(ctx, bufferID, name, line)
-	said := line
-	said.Text = line.Text[relayed.Cut:]
-	reply := replyTarget(said, kind, replyTo)
-	if reply.Lead > 0 {
-		reply.Lead += relayed.Cut
-	}
-	draft := history.Draft{
-		Buffer:    bufferID,
-		Time:      domain.UnixMilli(line.Time.UnixMilli()),
-		Kind:      line.Kind,
-		Nick:      line.Nick,
-		Text:      line.Text,
-		Style:     line.Style,
-		Role:      line.Role,
-		Self:      line.Self,
-		MsgID:     line.MsgID,
-		ClientTag: clientTag,
-		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
-		Reply:     reply,
-		Speaker:   relayed.Speaker,
-		Cut:       relayed.Cut,
-	}
-	stored, err := b.store.Append(ctx, draft)
-	if err != nil {
-		return domain.Message{}, err
-	}
-	b.hub.Publish(domain.MessageAppended{Message: stored[0]})
-	return stored[0], nil
-}
-
-func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string) (domain.BufferID, string, domain.BufferKind, error) {
+func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string, beforeCreate func()) (domain.BufferID, string, domain.BufferKind, error) {
 	name, kind := domain.ServerBufferName, domain.BufferServer
 	switch {
 	case domain.IsChannelName(target):
@@ -668,6 +607,9 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	}
 	if bufferID, cached := running.buffers[domain.Fold(name)]; cached {
 		return bufferID, name, kind, nil
+	}
+	if beforeCreate != nil {
+		beforeCreate()
 	}
 	buffer, changed, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
 	if err != nil {

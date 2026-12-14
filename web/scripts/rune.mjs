@@ -6,7 +6,7 @@ import { bundleRune } from "./rune-bundle.mjs"
 import { renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Reply, Search, SendHorizontal, Settings, SquareTerminal, Ellipsis, GripVertical, Users, X } from "lucide-react"
+import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Reply, Search, SendHorizontal, Settings, Ellipsis, GripVertical, Users, X } from "lucide-react"
 
 const bundle = await bundleRune()
 await writeFile(process.argv[2], bundle.output[0].code)
@@ -14,7 +14,7 @@ await writeFile(process.argv[2], bundle.output[0].code)
 const { dateFormats } = await import("../src/core/presentation/day.ts")
 const styles = Object.keys(dateFormats).map((name) => name[0].toUpperCase() + name.slice(1))
 await writeFile(resolve(process.argv[2], "../dates.rs"),
-  '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq,Eq)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}\n" +
+  '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq,Eq,Hash)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}\n" +
   "#[cfg(test)] const DATE_FORMATS: &[DateFormat] = &[" + styles.map((name) => "DateFormat::" + name).join(",") + "];")
 
 const { calls } = await import("../src/native/calls.ts")
@@ -195,7 +195,7 @@ const icons = {
   MESSAGES: MessagesSquare, PANELS: PanelsTopLeft, BELL: Bell, SERVER: Server, USER: UserRound,
   HASH: Hash, GLOBE: Globe, FIND: Search, AT: AtSign, ARROW: CornerDownRight, PANEL: PanelLeftClose, OPEN: PanelLeftOpen, MENU: Menu,
   CLOSE: X, PLUS: Plus, BACK: ArrowLeft, ARROW_UP: ArrowUp, ARROW_DOWN: ArrowDown, DOWN: ChevronDown, UP: ChevronUp, LEFT: ChevronLeft, RIGHT: ChevronRight, PEOPLE: Users, MUTE: BellOff,
-  TERMINAL: SquareTerminal, OPTIONS: Ellipsis, GRIP: GripVertical, SEND: SendHorizontal, ATTACH: Paperclip, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
+  OPTIONS: Ellipsis, GRIP: GripVertical, SEND: SendHorizontal, ATTACH: Paperclip, GEAR: Settings, PALETTE: Palette, REPLY: Reply, COPY: Copy,
 }
 const glyphs = Object.entries(icons).map(([name, Icon]) => {
   const svg = renderToStaticMarkup(createElement(Icon))

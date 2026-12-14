@@ -1,0 +1,129 @@
+package bouncer
+
+import (
+	"context"
+	"errors"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+)
+
+const burstLimit = 64
+
+type operation struct {
+	run     func(context.Context)
+	network domain.NetworkID
+	line    *ircconn.Line
+}
+
+func (b *Bouncer) process(ctx context.Context) {
+	incoming := context.WithoutCancel(ctx)
+	var pending []history.Draft
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		b.storeIncoming(incoming, pending)
+		clear(pending)
+		pending = pending[:0]
+	}
+	defer flush()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case op := <-b.ops:
+			if op.run != nil {
+				flush()
+				op.run(ctx)
+				continue
+			}
+			if running, err := b.running(op.network); err == nil {
+				draft, err := b.draft(incoming, running, *op.line, 0, flush)
+				if err != nil {
+					b.log.Error().Err(err).Str("target", op.line.Target).Msg("could not prepare an incoming line")
+				} else {
+					pending = append(pending, draft)
+				}
+			}
+			if len(pending) >= burstLimit || len(b.ops) == 0 {
+				flush()
+			}
+		}
+	}
+}
+
+func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft) {
+	_, err := b.appendLines(ctx, drafts)
+	if err == nil {
+		return
+	}
+	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
+		for i := range drafts {
+			b.storeIncoming(ctx, drafts[i:i+1])
+		}
+		return
+	}
+	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
+}
+
+func (b *Bouncer) appendLines(ctx context.Context, drafts []history.Draft) ([]domain.Message, error) {
+	stored, err := b.store.Append(ctx, drafts...)
+	if err != nil {
+		return nil, err
+	}
+	for _, message := range stored {
+		b.hub.Publish(domain.MessageAppended{Message: message})
+	}
+	return stored, nil
+}
+
+func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.Line, clientTag string, replyTo domain.MessageID) (domain.Message, error) {
+	running, err := b.running(id)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	draft, err := b.draft(ctx, running, line, replyTo, nil)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	draft.ClientTag = clientTag
+	stored, err := b.appendLines(ctx, []history.Draft{draft})
+	if err != nil {
+		return domain.Message{}, err
+	}
+	return stored[0], nil
+}
+
+func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line, replyTo domain.MessageID, flush func()) (history.Draft, error) {
+	bufferID, name, kind, err := b.bufferFor(ctx, running, line.Target, flush)
+	if err != nil {
+		return history.Draft{}, err
+	}
+	b.mu.RLock()
+	ownNick := running.status.Nick
+	b.mu.RUnlock()
+	relayed := b.relayed(ctx, bufferID, name, line, flush)
+	said := line
+	said.Text = line.Text[relayed.Cut:]
+	reply := replyTarget(said, kind, replyTo)
+	if reply.Lead > 0 {
+		reply.Lead += relayed.Cut
+	}
+	return history.Draft{
+		Buffer:    bufferID,
+		Time:      domain.UnixMilli(line.Time.UnixMilli()),
+		Kind:      line.Kind,
+		Nick:      line.Nick,
+		Text:      line.Text,
+		Style:     line.Style,
+		Role:      line.Role,
+		Self:      line.Self,
+		MsgID:     line.MsgID,
+		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Reply:     reply,
+		Speaker:   relayed.Speaker,
+		Cut:       relayed.Cut,
+	}, nil
+}

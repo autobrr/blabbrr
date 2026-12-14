@@ -10,7 +10,9 @@ export const trackerPanel = {
   detail: "Every network at once",
 }
 
-export function trackerPicker(trackers: readonly Preset[], open: boolean, query: string) {
+type Tracker = Pick<Preset, "id" | "name" | "network">
+
+export function trackerPicker<T extends Tracker>(trackers: readonly T[], open: boolean, query: string) {
   return {
     ...trackerPanel,
     label: "Your tracker",
@@ -22,7 +24,7 @@ export function trackerPicker(trackers: readonly Preset[], open: boolean, query:
   }
 }
 
-function choices(trackers: readonly Preset[], open: boolean, query: string) {
+function choices<T extends Tracker>(trackers: readonly T[], open: boolean, query: string) {
   if (!open) return []
   return trackers.map((tracker, index) => ({ tracker, index, score: matchScore(tracker.id, query, [tracker.name, tracker.network]) }))
     .filter(({ score }) => score > 0)

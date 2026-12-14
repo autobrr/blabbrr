@@ -2,11 +2,11 @@ import { ArrowDown, ArrowUp } from "lucide-react"
 import { use, useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
-import type { NickFinder } from "@/core/roster"
+import type { TranscriptNames } from "@/core/roster"
 import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
-import { ActionMenuArea, NickActions, showFailure, useSession, useSessionState } from "../kit"
+import { ActionMenuArea, messageMenu, NickActions, showFailure, useSession, useSessionState } from "../kit"
 import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
@@ -17,11 +17,12 @@ import { copySelection } from "./selection"
 
 type Props = {
   readonly noHover: boolean
+  readonly hasBanner: boolean
   readonly buffer: Buffer
   readonly name: string
   readonly timeline: Timeline
   readonly nick: string
-  readonly nicks: NickFinder
+  readonly nicks: TranscriptNames
   readonly onReply: (message: Message) => void
   readonly onEdit: (pending: Pending) => void
 }
@@ -75,7 +76,7 @@ function firstVisible(content: HTMLElement, top: number) {
   }
 }
 
-export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
+export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick, nicks, onReply, onEdit }: Props) {
   const session = useSession()
   const bufferId = buffer.id
   const scroller = useRef<HTMLDivElement>(null)
@@ -106,7 +107,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   }
   const partial = shown !== blocks
   const openingLatest = partial && timeline.following
-  const shape = useMemo(() => ({ timeline, statusMode, partial }), [timeline, statusMode, partial])
+  const shape = useMemo(() => ({ timeline, statusMode, partial, hasBanner }), [timeline, statusMode, partial, hasBanner])
 
   const capture = useCallback(() => {
     const box = scroller.current
@@ -185,6 +186,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   const recall = useEffectEvent(() => {
     if (!timeline.following) anchor.current ??= scrollMemory.anchor(bufferId)
+    restore()
   })
 
   useLayoutEffect(() => {
@@ -225,12 +227,8 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   useLayoutEffect(() => {
     shownDetached.current = timeline.edge.kind === "detached"
-  })
-
-  useLayoutEffect(() => {
-    restore()
     report()
-  })
+  }, [timeline, statusMode, report])
 
   const onResize = useEffectEvent(() => {
     restore()
@@ -255,23 +253,17 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
 
   const divider = timeline.divider
   const unreadSeen = divider !== null && seenDivider === divider
-  useEffect(() => {
-    const box = scroller.current
-    const line = content.current?.querySelector("[data-unread-line]")
-    if (box === null || line === null || line === undefined) {
-      return
-    }
+  const observeUnread = useCallback((line: HTMLDivElement | null) => {
+    if (!line || divider === null || unreadSeen) return
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setSeenDivider(divider)
-        }
+        if (entries.some((entry) => entry.isIntersecting)) setSeenDivider(divider)
       },
-      { root: box },
+      { root: line.closest(".scroller") },
     )
     observer.observe(line)
     return () => observer.disconnect()
-  })
+  }, [divider, unreadSeen])
 
   const jump = useCallback((id: MessageId) => session.jump(bufferId, id), [session, bufferId])
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
@@ -282,13 +274,16 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
   const forNick = use(NickActions)
-  const authorActions = (target: Element) => {
-    const row = target.closest(".row[data-lead] > .nick")?.parentElement
+  const actionsFor = (target: Element) => {
+    const author = target.closest(".row[data-lead] > .nick")
+    if (!author && (!noHover || target.closest("a, button") || !target.closest(".text, time"))) return []
+    const row = target.closest<HTMLElement>("article.row[data-row^='m']")
     const id = Number(row?.dataset.row?.slice(1))
     if (!id) return []
     for (const { chunk } of shown) {
       const message = chunk.messages.find((m) => m.id === id)
       if (!message) continue
+      if (!author) return messageMenu(session, message, true)
       const relay = relayActions(message, (source, enabled) => {
         session.setRelay(bufferId, source, enabled).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${source}.`))
       })
@@ -297,7 +292,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     return []
   }
   return (
-    <ActionMenuArea className="timeline" actionsFor={authorActions}>
+    <ActionMenuArea className="timeline" actionsFor={actionsFor}>
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
@@ -314,6 +309,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
                 now={now}
                 statusMode={statusMode}
                 nicks={nicks}
+                unreadRef={divider === null ? undefined : observeUnread}
                 onReply={onReply}
                 onJump={jump}
               />

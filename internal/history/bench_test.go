@@ -91,6 +91,10 @@ func seedBenchStore(tb testing.TB) (*Store, benchRooms) {
 			draft.Buffer = rooms.help
 			draft.Text = benchChat[random.IntN(len(benchChat))] + " " + strings.Repeat("?", random.IntN(3))
 		}
+		draft.Highlight = (index+1)%50_000 == 0
+		if (index+1)%40_000 == 0 {
+			draft.Text += " https://example.test/news"
+		}
 		drafts = append(drafts, draft)
 		if len(drafts) == benchBatch || index == benchMessages-1 {
 			stored, err := store.Append(ctx, drafts...)
@@ -106,6 +110,11 @@ func seedBenchStore(tb testing.TB) (*Store, benchRooms) {
 
 func BenchmarkSearch(b *testing.B) {
 	store, rooms := seedBenchStore(b)
+	for id := domain.MessageID(62_003); id <= rooms.head; id += 62_003 {
+		if err := store.Bookmark(b.Context(), id, true); err != nil {
+			b.Fatal(err)
+		}
+	}
 	reader := store.Reader()
 	cases := []struct {
 		name  string
@@ -122,6 +131,14 @@ func BenchmarkSearch(b *testing.B) {
 		{"two-letter word, in a channel", "do", rooms.lounge},
 		{"word nobody said, everywhere", "zyzzyvas", 0},
 		{"nick only, in a channel", "from:nick7", rooms.lounge},
+		{"no such nick, everywhere", "from:missing", 0},
+		{"mentions, everywhere", "is:mention", 0},
+		{"links, everywhere", "has:link", 0},
+		{"common word, in a named channel", commonWord + " in:#help", 0},
+		{"common word, by an occasional speaker", commonWord + " from:nick7", 0},
+		{"common word, in mentions", commonWord + " is:mention", 0},
+		{"common word, bookmarked", commonWord + " is:bookmark", 0},
+		{"first day", "before:2026-01-02", 0},
 	}
 	for _, search := range cases {
 		b.Run(search.name, func(b *testing.B) {

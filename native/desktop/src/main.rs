@@ -393,8 +393,16 @@ struct TranscriptLine {
     gap: f32,
 }
 
-fn timestamp(ts: i64, rem: f32) -> El {
-    label(blabbrr_core::clock_time(ts), 0.75 * rem, 400., dim()).help(blabbrr_core::full_time(ts))
+fn timestamp(ts: i64, rem: f32, saved: bool) -> El {
+    let clock = blabbrr_core::clock_time(ts);
+    let length = clock.len();
+    let time = label(clock, 0.75 * rem, 400., dim()).help(blabbrr_core::full_time(ts));
+    if saved {
+        time.color(primary())
+            .spans(vec![rune::Span::new(0, length).underline(primary())])
+    } else {
+        time
+    }
 }
 
 fn grid_length(px: f32) -> f32 {
@@ -527,14 +535,11 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         .message_text(m, item, size)
         .key(format!("body-{id}"))
         .min_w(0.);
-    let time = timestamp(m.ts, rem);
-    let time = if item.actions.as_ref().is_some_and(|actions| !actions.save) {
-        time.color(primary()).spans(vec![
-            rune::Span::new(0, blabbrr_core::clock_time(m.ts).len()).underline(primary()),
-        ])
-    } else {
-        time
-    };
+    let time = timestamp(
+        m.ts,
+        rem,
+        item.actions.as_ref().is_some_and(|actions| !actions.save),
+    );
     let mut entry = layout
         .render(
             time.key(format!("message-time-{id}"))
@@ -623,11 +628,23 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         - if channels { layout::SIDEBAR } else { 0. }
         - if people { layout::PEOPLE } else { 0. };
     let compact = transcript < layout::TRANSCRIPT;
+    let header = rune::memo(
+        "header",
+        (
+            s.session,
+            style_key(s.rem()),
+            s.chat.header_version(),
+            s.chat.roster_version(),
+            sides.channels as u8,
+            sides.people as u8,
+        ),
+        || chrome::header(s, sides).key("header"),
+    );
     let mut main = col()
         .h_full()
         .min_w(0.0)
         .grow(1.0)
-        .child(chrome::header(s, sides).key("header"))
+        .child(header)
         .child(el().w_full().h(1.0).fill(edge()));
     if let Some(banner) = &s.chat.banner {
         main = main.child(stage::banner(banner, s.rem()));
@@ -698,7 +715,25 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     root = root.child(main.key("conversation"));
     if people && let Some(room) = s.chat.active {
-        root = root.child(chrome::people(s, room, chrome::PeoplePanel::Dock))
+        let menu = match &s.overlay {
+            Some(menus::Overlay::Member {
+                room,
+                nick,
+                point: None,
+            }) => Some((room, nick)),
+            _ => None,
+        };
+        let version = (
+            s.session,
+            style_key(s.rem()),
+            room,
+            s.chat.roster_version(),
+            &s.people_filter,
+            menu,
+        );
+        root = root.child(rune::memo("people-panel", version, || {
+            chrome::people(s, room, chrome::PeoplePanel::Dock)
+        }))
     }
     if let Some(panel) = appearance {
         root = root.child(s.appearance_panel(&panel, width, cx.window_size().1))

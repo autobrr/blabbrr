@@ -86,7 +86,15 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         .cursor(Cursor::Pointer)
         .child(role)
         .child(name)
-        .on_pointer_move(move |s: &mut Window, _| {
+        .on_pointer_move_local(move |s: &mut Window, _, tx| {
+            if s.mentions
+                .point
+                .as_ref()
+                .is_some_and(|point| point.index == i && point.key == key)
+            {
+                tx.live_only();
+                return;
+            }
             s.mentions.point = Some(MentionPoint {
                 key: key.clone(),
                 index: i,

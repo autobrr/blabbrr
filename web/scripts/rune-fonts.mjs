@@ -33,7 +33,8 @@ export async function embedFonts(output) {
   }
   if (!fonts.size) throw new Error("No web fonts to embed")
   const include = (path) => 'concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/node_modules/' + path + '")'
-  const files = [...fonts].map((path) => "include_bytes!(" + include(path) + ")")
+  await writeFile(resolve(output, "../fonts.txt"), [...fonts].join("\n"))
+  const files = [...fonts].map((_, index) => `include_bytes!(concat!(env!("OUT_DIR"), "/font-${index}"))`)
   const notices = [...licenses].map((path) => "include_str!(" + include(path) + ")")
   await writeFile(resolve(output, "../fonts.rs"), [
     "pub const FONTS: &[&[u8]] = &[", ...files.map((file) => file + ","), "];",

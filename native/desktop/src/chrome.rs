@@ -279,7 +279,13 @@ pub fn sidebar(s: &Window) -> El {
                     )
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
                 )
-                .child(mentions),
+                .child(mentions)
+                .child(el().h(1.).fill(sidebar_colors().border).pin(
+                    Some(0.),
+                    None,
+                    Some(0.),
+                    Some(-0.5 * layout::SIDEGAP * rem),
+                )),
         )
         .child(s.sidebar_rooms());
     if s.chat.alerts_paused() {
@@ -291,6 +297,12 @@ pub fn sidebar(s: &Window) -> El {
     list.child(
         group()
             .key("sidebar-tools")
+            .child(el().h(1.).fill(sidebar_colors().border).pin(
+                Some(0.),
+                Some(-0.5 * layout::SIDEGAP * rem),
+                Some(0.),
+                None,
+            ))
             .gap(0.25 * rem)
             .child(
                 tool(rem, "add-network", "Add a network", &PLUS, None)

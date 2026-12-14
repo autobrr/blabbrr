@@ -53,6 +53,8 @@ const measure = (page, lines) =>
       above: before === undefined ? null : Math.round(box(ours[0].querySelector(".nick")).top - box(before.querySelector(".text") ?? before).bottom),
       buttons: buttons(".row-actions button"),
       menus: buttons(".row-actions .message-more"),
+      header: box(ours[0].querySelector(".nick")),
+      texts,
       rows: ours.map((row) => box(row)),
     }
   }, lines)
@@ -76,10 +78,28 @@ if (phoneLines !== null) {
   const apart = targets.every((target, step) => step === 0 || target.top >= targets[step - 1].bottom)
   const inside = targets.every((target, step) => target.top >= run.rows[step].top - 0.5 && target.bottom <= run.rows[step].bottom + 0.5)
   check(sized(targets), "every line in the run keeps a reply button at least 44 pixels wide and 24 tall", sizes(targets))
-  check(sized(run.menus), "every line keeps a message menu button at least 44 pixels wide and 24 tall", sizes(run.menus))
+  check(run.menus.every(menu => !menu || menu.width <= 1), "the menu takes no reading space", sizes(run.menus))
+  check(targets[0].bottom <= run.texts[0].top + 2 && targets[0].top <= run.header.top, "the first reply sits beside the nickname")
+  check(run.texts.every((text, i) => text.right > targets[i].left + 20), "each message gets the space under Reply")
   check(apart && inside, "the reply buttons of neighbouring lines never overlap, and each stays on its own line", JSON.stringify(targets.map((target) => target && [Math.round(target.top), Math.round(target.bottom)])))
+  const wrapped = "A longer message " + "with words to wrap ".repeat(7) + "at the end."
+  await phone.page.locator(".composer textarea").fill(wrapped)
+  await phone.page.keyboard.press("Enter")
+  const followup = phone.page.locator("article.row[data-self]:not([data-pending])", { hasText: wrapped })
+  await followup.waitFor()
+  for (const width of [320, 390]) {
+    await phone.page.setViewportSize({ width, height: 844 })
+    const fit = await followup.evaluate(row => {
+      const button = row.querySelector(".row-actions button").getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(row.querySelector(".text"))
+      const [first, ...rest] = range.getClientRects()
+      return first.right <= button.left && first.top < button.bottom && rest.some(line => line.top >= button.bottom && line.right > button.left)
+    })
+    check(fit, "only the first line makes room for Reply at " + width + "px")
+  }
   await phone.page.locator(".row", { hasText: phoneLines[1] }).locator(".row-actions button").first().tap()
-  const answering = await phone.page.locator(".reply-bar").isVisible().catch(() => false)
+  const answering = await phone.page.locator(".reply-bar", { hasText: phoneLines[1] }).isVisible()
   check(answering, "tapping the reply button of a line in the middle of a run starts a reply to that line")
   const fit = await phone.page.evaluate(() => {
     const right = (selector) => document.querySelector(selector)?.getBoundingClientRect().right ?? null

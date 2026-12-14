@@ -29,31 +29,36 @@ export function roleMark(role: Role | undefined): RoleMark | null {
   return role === undefined ? null : facts[role].mark
 }
 
+const equivalents: Readonly<Record<string, string>> = { "[": "{", "]": "}", "\\": "|", "~": "^" }
+
 export function folded(text: string): string {
-  return text.toLowerCase().replace(/[[\]\\~]/g, (char) => ({ "[": "{", "]": "}", "\\": "|", "~": "^" })[char] ?? char)
+  return text.toLowerCase().replace(/[[\]\\~]/g, (char) => equivalents[char] ?? char)
 }
 
 export function sameNick(a: string, b: string): boolean {
   return folded(a) === folded(b)
 }
 
-function byNick(a: Member, b: Member): number {
-  const left = folded(a.nick)
-  const right = folded(b.nick)
-  return left < right ? -1 : left > right ? 1 : 0
+type RankedMember = { member: Member; key: string }
+
+function byNick(a: RankedMember, b: RankedMember): number {
+  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
 }
 
 export function rosterView(members: readonly Member[], query: string): RosterView {
   const wanted = folded(query.trim())
-  const shown = wanted === "" ? members : members.filter((member) => folded(member.nick).includes(wanted))
-  const buckets = new Map<Role | null, Member[]>()
-  for (const member of shown) {
+  const buckets = new Map<Role | null, RankedMember[]>()
+  let shown = 0
+  for (const member of members) {
+    const key = folded(member.nick)
+    if (!key.includes(wanted)) continue
+    shown++
     const role = member.role ?? null
     const bucket = buckets.get(role)
     if (bucket === undefined) {
-      buckets.set(role, [member])
+      buckets.set(role, [{ member, key }])
     } else {
-      bucket.push(member)
+      bucket.push({ member, key })
     }
   }
   const order: ReadonlyArray<Role | null> = [...roles, null]
@@ -61,10 +66,10 @@ export function rosterView(members: readonly Member[], query: string): RosterVie
   for (const role of order) {
     const bucket = buckets.get(role)
     if (bucket !== undefined) {
-      groups.push({ role, title: role === null ? (buckets.size === 1 ? onlyOne : everyone) : facts[role].group, members: bucket.sort(byNick) })
+      groups.push({ role, title: role === null ? (buckets.size === 1 ? onlyOne : everyone) : facts[role].group, members: bucket.sort(byNick).map((entry) => entry.member) })
     }
   }
-  return { groups, total: members.length, shown: shown.length }
+  return { groups, total: members.length, shown }
 }
 
 function summaryOf({ total, shown }: RosterView) {

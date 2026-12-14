@@ -34,6 +34,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   let offset = 0
   let target: Pane = "chat"
   let frame = 0
+  let deadline = 0
   let swipe: Swipe | null = null
   const scroll = paneWheel()
   let hasEnd = false
@@ -41,6 +42,8 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
   const stop = () => {
     cancelAnimationFrame(frame)
     frame = 0
+    clearTimeout(deadline)
+    deadline = 0
   }
 
   function paint(value: number, width = 0, dir = 1) {
@@ -108,6 +111,7 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       paint(to + distance * (1 - t) ** 3, span, sign)
       frame = requestAnimationFrame(tick)
     }
+    deadline = window.setTimeout(finish, Math.min(remainingMs + frameMs, maxSlideMs - frameMs - delay))
     if (late) {
       tick()
     } else {

@@ -46,7 +46,7 @@ type Store interface {
 }
 
 type Buffers interface {
-	Buffer(ctx context.Context, id domain.BufferID) (domain.Buffer, error)
+	BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error)
 }
 
 type Feed interface {
@@ -263,7 +263,7 @@ func (n *Notifier) deliverQueued(ctx context.Context) {
 func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 	ctx, cancel := context.WithTimeout(ctx, n.options.Timeout)
 	defer cancel()
-	buffer, err := n.buffers.Buffer(ctx, message.Buffer)
+	buffer, err := n.buffers.BufferMeta(ctx, message.Buffer)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
 		return

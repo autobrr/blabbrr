@@ -17,7 +17,7 @@ fn page(messages: Vec<Value>, head: u64, newer: bool) -> Value {
 }
 
 impl Chat {
-    fn input(&mut self, input: Value) {
+    fn input(&mut self, input: impl Into<Input>) {
         assert!(self.apply(input).is_some(), "{}", self.problem);
     }
     fn http(&mut self, path: &str) -> u64 {
@@ -32,7 +32,15 @@ impl Chat {
         id
     }
     fn response(&mut self, id: u64, payload: Value) {
-        self.input(json!({"op":"response","id":id,"status":200,"payload":payload}));
+        self.http_result(id, 200, payload);
+    }
+    fn http_result(&mut self, id: u64, status: i32, payload: Value) -> Changes {
+        self.apply(Input::Response {
+            id,
+            status,
+            body: payload.to_string(),
+        })
+        .unwrap_or_else(|| panic!("{}", self.problem))
     }
     fn stream_id(&self) -> u64 {
         self.effects
@@ -46,8 +54,12 @@ impl Chat {
     }
     fn frame(&mut self, kind: &str, value: Value) -> Changes {
         let id = self.stream_id();
-        self.apply(json!({"op":"frame","id":id,"type":kind,"data":value.to_string()}))
-            .expect("accepted frame")
+        self.apply(Input::Frames {
+            id,
+            kind: kind.into(),
+            data: vec![value.to_string()],
+        })
+        .expect("accepted frame")
     }
     fn ids(&self) -> Vec<u64> {
         self.lines.iter().map(|m| m.id).collect()
@@ -80,9 +92,7 @@ fn a_form_dismissed_by_a_notification_still_reports_a_rejection() {
         .apply(json!({"op":"notification","room":3,"id":5}))
         .unwrap();
     assert!(change.opened_notification);
-    chat.input(
-        json!({"op":"response","id":request,"status":409,"payload":{"error":"Network changed"}}),
-    );
+    chat.http_result(request, 409, json!({"error":"Network changed"}));
     assert_eq!(chat.session_notice.as_deref(), Some("Network changed"));
 }
 
@@ -223,7 +233,7 @@ fn pending_sends_belong_to_their_room_and_settle_independently() {
     chat.open(3);
     assert_eq!(chat.pending.len(), 1);
     assert_eq!(chat.pending[0].text, "first");
-    chat.input(json!({"op":"response","id":first,"status":400,"payload":{"error":"rejected"}}));
+    chat.http_result(first, 400, json!({"error":"rejected"}));
     assert_eq!(chat.pending[0].nick, "fox");
     assert!(
         matches!(&chat.pending[0].delivery, Delivery::Failed {note,actions} if note=="Not sent: rejected" && actions.len()==3)
@@ -237,7 +247,7 @@ fn pending_sends_belong_to_their_room_and_settle_independently() {
     chat.discard(&tag);
     assert_eq!(chat.pending.len(), 1);
     let retry = chat.http("/messages");
-    chat.input(json!({"op":"response","id":retry,"status":400,"payload":{"error":"rejected"}}));
+    chat.http_result(retry, 400, json!({"error":"rejected"}));
     chat.discard(&tag);
     assert!(chat.pending.is_empty());
 }
@@ -463,8 +473,9 @@ fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
         json!({"id":"pine","name":"Pîne Forest","network":"West Shore"}),
         json!({"id":"hill","name":"Hill","network":"West Shore"}),
     ];
-    assert!(chat.tracker_picker(&list, false, "").choices.is_empty());
-    assert_eq!(chat.tracker_picker(&list, true, "pine sho").choices, [0]);
+    let trackers = Trackers::new(&list);
+    assert!(trackers.picker(&chat, false, "").choices.is_empty());
+    assert_eq!(trackers.picker(&chat, true, "pine sho").choices, [0]);
 }
 
 #[test]
@@ -823,9 +834,7 @@ fn a_refused_command_keeps_the_draft_and_clears_the_error_on_edit() {
     assert!(chat.composer(command, None).unwrap().disabled);
     assert!(!chat.send(command));
     let request = chat.http("/messages");
-    chat.input(
-        json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
-    );
+    chat.http_result(request, 400, json!({"error":"channel locked"}));
     let composer = chat.composer(command, None).unwrap();
     assert!(!composer.disabled);
     assert_eq!(composer.error.as_deref(), Some("channel locked"));
@@ -866,7 +875,7 @@ fn the_server_selects_the_form_before_submission() {
         chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
         assert_eq!(chat.auth, Auth::Checking);
         let me = chat.http("/auth/me");
-        chat.input(json!({"op":"response","id":me,"status":401,"payload":null}));
+        chat.http_result(me, 401, json!(null));
         let check = chat.http("/auth/check-setup");
         chat.response(check, json!({"setupRequired":setup}));
         assert_eq!(chat.auth, if setup { Auth::Setup } else { Auth::Locked });
@@ -959,7 +968,7 @@ fn unreachable_servers_do_not_offer_login_or_setup() {
     };
     chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
     let me = chat.http("/auth/me");
-    chat.input(json!({"op":"response","id":me,"status":503,"payload":null}));
+    chat.http_result(me, 503, json!(null));
     assert_eq!(chat.auth, Auth::Unreachable);
     assert!(chat.gate_panel(false).is_none());
     assert_eq!(chat.unavailable().unwrap().retry, "Try again");
@@ -1219,7 +1228,7 @@ fn waiting_send_is_confirmed_once_after_reconnecting() {
             assert_eq!(first.len(), 1);
             let request = &first[0].1;
             assert_eq!(request["clientTag"], tag);
-            chat.input(json!({"op":"response","id":first[0].0,"status":0,"payload":null}));
+            chat.http_result(first[0].0, 0, json!(null));
             assert!(matches!(chat.pending[0].delivery, Delivery::Waiting { .. }));
             let old = chat.stream_id();
             match interruption {
@@ -1303,14 +1312,22 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     chat.input(json!({"op":"tick"}));
     assert_eq!(streams(&chat), 4);
     assert_ne!(chat.stream_id(), old);
-    chat.input(json!({"op":"frame","id":old,"type":"snapshot","data":snapshot(6).to_string()}));
+    chat.input(Input::Frames {
+        id: old,
+        kind: "snapshot".into(),
+        data: vec![snapshot(6).to_string()],
+    });
     assert_eq!(
         chat.link,
         Link::Reconnecting,
         "discard the prior stream snapshot"
     );
     chat.frame("snapshot", snapshot(6));
-    chat.input(json!({"op":"frame","id":old,"type":"error","data":""}));
+    chat.input(Input::Frames {
+        id: old,
+        kind: "error".into(),
+        data: vec![String::new()],
+    });
     assert_eq!(chat.link, Link::Live, "discard the prior stream error");
 }
 
@@ -1336,9 +1353,7 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
     let command = "/join #locked";
     assert!(chat.send(command));
     let request = chat.http("/messages");
-    chat.input(
-        json!({"op":"response","id":request,"status":400,"payload":{"error":"channel locked"}}),
-    );
+    chat.http_result(request, 400, json!({"error":"channel locked"}));
     assert!(chat.composer(command, None).unwrap().error.is_some());
     chat.attach(
         3,
@@ -1355,9 +1370,11 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
     let Effect::Http { id, .. } = chat.effects.remove(upload) else {
         unreachable!()
     };
-    let change = chat
-        .apply(json!({"op":"response","id":id,"status":201,"payload":{"url":"uploads/k3wq9d2mzp7abc5x/cat.png","name":"cat.png","size":3}}))
-        .unwrap();
+    let change = chat.http_result(
+        id,
+        201,
+        json!({"url":"uploads/k3wq9d2mzp7abc5x/cat.png","name":"cat.png","size":3}),
+    );
     assert!(
         matches!(&change.attached[..], [Attached { room: 3, link }] if link == "https://chat.example/blabbrr/uploads/k3wq9d2mzp7abc5x/cat.png")
     );
@@ -1376,4 +1393,78 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
         .attach_link("café", None, "https://chat.example/a.png")
         .unwrap();
     assert_eq!(placed.text, "café https://chat.example/a.png ");
+}
+
+#[test]
+fn buffered_messages_match_individual_delivery_in_every_room() {
+    fn run(batched: bool) -> Chat {
+        let mut chat = connected();
+        let history = chat.http("/messages?");
+        chat.response(history, page(vec![line(6)], 6, false));
+        chat.read(true, true);
+        let mut data = vec![];
+        for id in 7..70 {
+            let mut message = line(id);
+            if id % 3 == 0 {
+                message["buffer"] = json!(1);
+            }
+            if batched {
+                data.push(message.to_string());
+            } else {
+                chat.frame("message", message);
+            }
+        }
+        if batched {
+            chat.input(Input::Frames {
+                id: chat.stream_id(),
+                kind: "message".into(),
+                data,
+            });
+        }
+        chat
+    }
+    let batch = run(true);
+    let single = run(false);
+    assert_eq!(single.ids(), batch.ids());
+    assert_eq!(batch.lines.last().unwrap().id, 68);
+    assert_eq!(batch.channel().unwrap().read_up_to, 68);
+    assert_eq!(batch.sidebar.mentions, single.sidebar.mentions);
+    assert_eq!(batch.channels[0].mentions, 21);
+    assert_eq!(batch.channels[0].unread, single.channels[0].unread);
+    assert_eq!(batch.channels[0].newest, 69);
+    for chat in [&single, &batch] {
+        let north = &chat.sidebar.following[0];
+        assert_eq!(north.server_badge.as_ref().unwrap().label, "21");
+        assert_eq!(north.folded_badge.as_ref().unwrap().label, "21");
+        assert_eq!(chat.sidebar.networks_badge.as_ref().unwrap().label, "21");
+    }
+    assert_eq!(
+        batch.sidebar.following[0].unread,
+        single.sidebar.following[0].unread
+    );
+}
+
+#[test]
+fn live_chat_only_appends_keys_until_history_or_pending_rows_move() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page((2..=6).map(line).collect(), 6, false));
+    chat.read(true, true);
+    let version = chat.row_version();
+    chat.frame("message", line(7));
+    assert_eq!(chat.ids(), [2, 3, 4, 5, 6, 7]);
+    assert_eq!(chat.row_version(), version);
+    assert!(chat.send("draft"));
+    let version = chat.row_version();
+    chat.frame("message", line(8));
+    assert!(chat.row_version() > version);
+    chat.near(true, false);
+    let older = chat.http("before=");
+    let version = chat.row_version();
+    chat.response(
+        older,
+        json!({"head":8, "messages":[line(1)], "hasOlder":false, "hasNewer":false}),
+    );
+    assert_eq!(chat.ids(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert!(chat.row_version() > version);
 }

@@ -27,7 +27,7 @@ type ChannelSettings struct {
 }
 
 func (b *Bouncer) ChannelSettings(ctx context.Context, buffer domain.BufferID) (ChannelSettings, error) {
-	loaded, err := b.reader.Buffer(ctx, buffer)
+	loaded, err := b.reader.BufferMeta(ctx, buffer)
 	if err != nil {
 		return ChannelSettings{}, err
 	}
@@ -50,7 +50,7 @@ func (b *Bouncer) ChannelSettings(ctx context.Context, buffer domain.BufferID) (
 }
 
 func (b *Bouncer) Moderate(ctx context.Context, buffer domain.BufferID, action moderation.Action) (Moderated, error) {
-	loaded, err := b.reader.Buffer(ctx, buffer)
+	loaded, err := b.reader.BufferMeta(ctx, buffer)
 	if err != nil {
 		return Moderated{}, err
 	}
@@ -61,7 +61,7 @@ func (b *Bouncer) Moderate(ctx context.Context, buffer domain.BufferID, action m
 }
 
 func (b *Bouncer) Powers(ctx context.Context, buffer domain.BufferID) (Powers, error) {
-	loaded, err := b.reader.Buffer(ctx, buffer)
+	loaded, err := b.reader.BufferMeta(ctx, buffer)
 	if err != nil {
 		return Powers{}, err
 	}

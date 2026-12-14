@@ -1,35 +1,19 @@
-import { Bookmark, BookmarkMinus, Check, Copy, CornerDownRight, Link, Mail, Reply } from "lucide-react"
+import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 
-import type { NickFinder } from "@/core/roster"
 import type { Message, MessageId } from "@/protocol"
 
-import { copyMessageLink, ActionMenuButton, clockTime, fullTime, nickHue, RoleSymbol, useSession } from "../kit"
+import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, RoleSymbol, useSession } from "../kit"
 import { LinkPreview } from "../previews"
-import { createCopyFeedback, layout, messageActions, messageBody, messageLabels, sameMessageLayout, shownOf, type MessageLayout } from "@/core/presentation"
+import { createCopyFeedback, layout, messageActions, type messageBody, messageLabels, sameMessageLayout, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
 type Props = MessageLayout & {
   readonly flash: boolean
   readonly noHover: boolean
-  readonly nicks: NickFinder
+  readonly body: ReturnType<typeof messageBody>
   readonly onReply: (message: Message) => void
   readonly onJump: (id: MessageId) => void
-}
-
-function sameNames(before: Props, after: Props): boolean {
-  if (before.nicks === after.nicks) {
-    return true
-  }
-  const was = before.nicks(shownOf(before.message, before.showReply))
-  const now = after.nicks(shownOf(after.message, after.showReply))
-  return (
-    was.length === now.length &&
-    was.every((hit, index) => {
-      const other = now[index]
-      return other !== undefined && other.from === hit.from && other.to === hit.to && other.nick === hit.nick && other.self === hit.self
-    })
-  )
 }
 
 function sameRow(before: Props, after: Props): boolean {
@@ -39,18 +23,40 @@ function sameRow(before: Props, after: Props): boolean {
     before.flash === after.flash &&
     before.onReply === after.onReply &&
     before.onJump === after.onJump &&
-    sameNames(before, after)
+    before.body === after.body
   )
 }
 
-export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, noHover, nicks, onReply, onJump }: Props) {
+export const MessageRow = memo(function MessageRow({ message, lead, showReply, flash, noHover, body, onReply, onJump }: Props) {
   const [visited, setVisited] = useState<"row" | "menu" | null>(null)
   const controls = noHover || visited !== null
   const visit = visited ? undefined : () => setVisited("row")
-  const tools = messageActions(message, showReply)
-  const { context: reply, replyLabel } = tools
-  const body = messageBody(message, showReply, nicks)
+  const { context: reply, replyLabel } = messageActions(message, showReply)
   const link = body.links[0] ?? null
+  const actions = controls && (
+    <div className="row-actions">
+      <button type="button" tabIndex={noHover ? 0 : -1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
+        <Reply size={15} aria-hidden />
+      </button>
+      {!noHover && <CopyMessage message={message} />}
+      {noHover && visited !== "menu" ? (
+        <button
+          type="button"
+          className="message-more"
+          aria-haspopup="menu"
+          aria-label={messageLabels.more}
+          onClick={() => setVisited("menu")}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return
+            event.preventDefault()
+            setVisited("menu")
+          }}
+        />
+      ) : (
+        <MoreActions message={message} touch={noHover} initiallyOpen={visited === "menu"} />
+      )}
+    </div>
+  )
   return (
     <article
       className="row"
@@ -98,37 +104,14 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
         </p>
         {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
       </div>
-      {controls && (
-        <div className="row-actions">
-          <button type="button" tabIndex={-1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
-            <Reply size={15} aria-hidden />
-          </button>
-          {!noHover && <CopyMessage message={message} />}
-          {noHover && visited !== "menu" ? (
-            <button
-              type="button"
-              className="message-more"
-              aria-haspopup="menu"
-              aria-label={messageLabels.more}
-              onClick={() => setVisited("menu")}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowDown") return
-                event.preventDefault()
-                setVisited("menu")
-              }}
-            />
-          ) : (
-            <MoreActions message={message} tools={tools} initiallyOpen={visited === "menu"} />
-          )}
-        </div>
-      )}
+      {actions}
     </article>
   )
 }, sameRow)
 
-function MoreActions({ message, tools, initiallyOpen }: {
+function MoreActions({ message, touch, initiallyOpen }: {
   readonly message: Message
-  readonly tools: ReturnType<typeof messageActions>
+  readonly touch: boolean
   readonly initiallyOpen: boolean
 }) {
   const session = useSession()
@@ -137,11 +120,7 @@ function MoreActions({ message, tools, initiallyOpen }: {
       label={messageLabels.more}
       className="message-more"
       initiallyOpen={initiallyOpen}
-      actions={[[
-        { label: tools.bookmark, icon: tools.save ? Bookmark : BookmarkMinus, run: () => session.bookmark(message.id, tools.save) },
-        { label: messageLabels.link, icon: Link, run: () => void copyMessageLink(tools.link) },
-        ...(tools.unread ? [{ label: tools.unread, icon: Mail, run: () => session.markUnread(message.buffer, message.id) }] : []),
-      ]]}
+      actions={messageMenu(session, message, touch)}
     />
   )
 }

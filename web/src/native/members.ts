@@ -1,7 +1,6 @@
-import { mentionAt, mentionPanel, recentSpeakers, moderationPrompt, movesFor, type ModerationDraft } from "@/core/presentation"
+import { moderationPrompt, movesFor, type ModerationDraft } from "@/core/presentation"
 import { fine, memberList, roleMark, sameNick } from "@/core/roster"
-import type { Timeline } from "@/core/timeline"
-import type { Buffer, Member, MemberList } from "@/protocol"
+import type { MemberList } from "@/protocol"
 
 export function people(list: MemberList, me: string, filter: string, name: string) {
   const view = memberList(list.members, filter, name)
@@ -27,35 +26,4 @@ export function moderation(list: MemberList, me: string, channel: string, nick: 
   const move = moves.flat().find((candidate) => candidate.kind === draft.action)
   if (!move?.asks) return null
   return moderationPrompt(move.kind, them, channel, move.kind === "kick" ? undefined : list.byAccount[move.kind], draft)
-}
-
-type Room = Pick<Buffer, "id" | "kind" | "name">
-type Draft = { text: string; caret: number; dismissed: number | null }
-
-export function createMentionPicker() {
-  let last: {
-    chunks: Timeline["chunks"] | undefined
-    speakers: string[]
-    members: readonly Member[] | undefined
-    room: Room
-    self: string
-    loading: boolean
-    start: number
-    stem: string
-    panel: ReturnType<typeof mentionPanel>
-  } | undefined
-  return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean) => {
-    const mention = mentionAt(draft.text, draft.caret)
-    if (!mention || mention.start === draft.dismissed) return null
-    const { start, stem } = mention
-    const chunks = timeline?.chunks
-    if (last && last.chunks === chunks && last.members === members && last.self === self && last.loading === loading &&
-        last.room.id === room.id && last.room.kind === room.kind && last.room.name === room.name && last.start === start && last.stem === stem) {
-      return last.panel
-    }
-    const speakers = last && last.chunks === chunks ? last.speakers : recentSpeakers(timeline).map((m) => m.nick)
-    const panel = mentionPanel(room, mention, members, speakers, self, loading)
-    last = { chunks, speakers, members, room, self, loading, start, stem, panel }
-    return panel
-  }
 }

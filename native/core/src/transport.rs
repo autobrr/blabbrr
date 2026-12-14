@@ -1,14 +1,14 @@
-use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem};
+use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input};
 use reqwest::{
     Url,
     blocking::{Client, Response},
     cookie::{CookieStore, Jar},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     sync::{Arc, Weak, mpsc},
     thread,
     time::Duration,
@@ -148,7 +148,7 @@ impl Connection {
             }
             if let Some(notify) = target.upgrade() {
                 notify(Event::Input(
-                    json!({"op":"start", "preferred":login.preferred, "site":site}),
+                    json!({"op":"start", "preferred":login.preferred, "site":site}).into(),
                 ));
             }
         });
@@ -159,7 +159,6 @@ impl Connection {
         key: crate::Picture,
         done: impl FnOnce(Option<Vec<u8>>) + Send + 'static,
     ) {
-        use std::io::Read;
         let req = match key {
             crate::Picture::Icon(id, hash) => self
                 .client
@@ -221,23 +220,14 @@ impl Connection {
                 thread::spawn(move || {
                     let response = req.send().and_then(Response::error_for_status);
                     if let Ok(stream) = response {
-                        let mut kind = String::new();
-                        let mut data = Vec::new();
-                        for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                            if token.strong_count() == 0 {
-                                return;
-                            }
-                            if let Some(name) = line.strip_prefix("event:") {
-                                kind = name.trim().into()
-                            } else if let Some(part) = line.strip_prefix("data:") {
-                                data.push(part.trim_start().to_owned())
-                            } else if line.is_empty() && !data.is_empty() {
-                                let Some(send) = notify.upgrade() else { return };
-                                send(frame(id, &kind, &data.join("\n")));
-                                kind.clear();
-                                data.clear();
-                            }
-                        }
+                        let reader = BufReader::with_capacity(64 * 1024, stream);
+                        read_stream(reader, &token, |kind, data| {
+                            let Some(send) = notify.upgrade() else {
+                                return false;
+                            };
+                            send(Event::Input(Input::Frames { id, kind, data }));
+                            true
+                        });
                     } else if response.err().and_then(|e| e.status())
                         == Some(reqwest::StatusCode::UNAUTHORIZED)
                     {
@@ -251,7 +241,11 @@ impl Connection {
                     if token.strong_count() > 0
                         && let Some(send) = notify.upgrade()
                     {
-                        send(frame(id, "error", ""));
+                        send(Event::Input(Input::Frames {
+                            id,
+                            kind: "error".into(),
+                            data: vec![String::new()],
+                        }));
                     }
                 });
             }
@@ -296,13 +290,16 @@ impl Connection {
                             }
                         }),
                     };
-                    let (status, payload) = match req.map(|req| req.send()) {
-                        Some(Ok(r)) => (
-                            i32::from(r.status().as_u16()),
-                            r.json::<Value>().unwrap_or_default(),
-                        ),
-                        Some(Err(e)) => (if e.is_timeout() { -1 } else { 0 }, Value::Null),
-                        None => (-2, Value::Null),
+                    let (status, body) = match req.map(|req| req.send()) {
+                        Some(Ok(mut r)) => {
+                            let mut body = String::new();
+                            if r.read_to_string(&mut body).is_err() {
+                                body.clear();
+                            }
+                            (i32::from(r.status().as_u16()), body)
+                        }
+                        Some(Err(e)) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
+                        None => (-2, String::new()),
                     };
                     let Some(send) = target.upgrade() else { return };
                     if let Some((change, store, api, jar)) = pending
@@ -311,9 +308,7 @@ impl Connection {
                     {
                         send(Event::Notice("Couldn’t update the system keyring.".into()));
                     }
-                    send(Event::Input(
-                        json!({"op":"response","id":id,"status":status,"payload":payload}),
-                    ))
+                    send(Event::Input(Input::Response { id, status, body }))
                 });
             }
         }
@@ -327,8 +322,60 @@ impl Connection {
     }
 }
 
-fn frame(id: u64, kind: &str, data: &str) -> Event {
-    Event::Input(json!({"op":"frame","id":id,"type":kind,"data":data}))
+fn read_stream(
+    mut reader: BufReader<impl Read>,
+    lease: &Weak<()>,
+    mut send: impl FnMut(String, Vec<String>) -> bool,
+) {
+    let mut kind = String::new();
+    let mut data: Option<String> = None;
+    let mut messages = Vec::new();
+    let mut line = String::new();
+    while lease.strong_count() > 0 {
+        if !messages.is_empty()
+            && (messages.len() == 64 || !reader.buffer().contains(&b'\n'))
+            && !send("message".into(), std::mem::take(&mut messages))
+        {
+            return;
+        }
+        line.clear();
+        let read = reader.read_line(&mut line);
+        if lease.strong_count() == 0 {
+            return;
+        }
+        if matches!(read, Ok(0) | Err(_)) {
+            if !messages.is_empty() {
+                send("message".into(), messages);
+            }
+            return;
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if let Some(name) = line.strip_prefix("event:") {
+            kind.clear();
+            kind.push_str(name.trim());
+        } else if let Some(part) = line.strip_prefix("data:") {
+            if let Some(text) = &mut data {
+                text.push('\n');
+                text.push_str(part.trim_start());
+            } else {
+                data = Some(part.trim_start().to_owned());
+            }
+        } else if line.is_empty()
+            && let Some(data) = data.take()
+        {
+            if kind == "message" {
+                messages.push(data);
+                kind.clear();
+            } else {
+                if !messages.is_empty() && !send("message".into(), std::mem::take(&mut messages)) {
+                    return;
+                }
+                if !send(std::mem::take(&mut kind), vec![data]) {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
@@ -339,7 +386,7 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
                 Ok(next) => next,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let Some(send) = notify.upgrade() else { return };
-                    send(Event::Input(json!({"op":"tick"})));
+                    send(Event::Input(json!({"op":"tick"}).into()));
                     None
                 }
                 Err(_) => return,
@@ -349,5 +396,82 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
         } else {
             return;
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_batch_only_between_other_events_and_never_wait_on_the_socket() {
+        let lease = Arc::new(());
+        let mut stream = "event: message\r\ndata: 1\r\n\r\nevent: message\ndata: 2\n\n".to_string();
+        stream.push_str("event: read\ndata: first\ndata: second\n\n");
+        for id in 3..70 {
+            stream.push_str(&format!("event: message\ndata: {id}\n\n"));
+        }
+        stream.push_str("event: message\ndata: unfinished");
+        let mut events = vec![];
+        read_stream(
+            BufReader::new(stream.as_bytes()),
+            &Arc::downgrade(&lease),
+            |kind, data| {
+                events.push((kind, data));
+                true
+            },
+        );
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0], ("message".into(), vec!["1".into(), "2".into()]));
+        assert_eq!(events[1], ("read".into(), vec!["first\nsecond".into()]));
+        assert_eq!(
+            events[2].1,
+            (3..67).map(|i| i.to_string()).collect::<Vec<_>>()
+        );
+        assert_eq!(events[3].1, ["67", "68", "69"]);
+    }
+
+    #[test]
+    fn a_malformed_frame_does_not_drop_earlier_messages() {
+        let lease = Arc::new(());
+        let mut delivered = vec![];
+        read_stream(
+            BufReader::new(&b"event: message\ndata: first\n\nevent: message\ndata: \xff\n\n"[..]),
+            &Arc::downgrade(&lease),
+            |kind, data| {
+                assert_eq!(kind, "message");
+                delivered.extend(data);
+                true
+            },
+        );
+        assert_eq!(delivered, ["first"]);
+    }
+
+    #[test]
+    fn delivers_a_complete_message_before_reading_a_partial_line() {
+        struct Socket(bool);
+        impl Read for Socket {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                assert!(
+                    !self.0,
+                    "waited for the next frame before delivering the first"
+                );
+                self.0 = true;
+                (&b"event: message\ndata: first\n\nevent: message\ndata: partial"[..]).read(buf)
+            }
+        }
+        let lease = Arc::new(());
+        let mut delivered = false;
+        read_stream(
+            BufReader::new(Socket(false)),
+            &Arc::downgrade(&lease),
+            |kind, data| {
+                assert_eq!(kind, "message");
+                assert_eq!(data, ["first"]);
+                delivered = true;
+                false
+            },
+        );
+        assert!(delivered);
     }
 }
