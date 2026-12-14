@@ -293,6 +293,7 @@ async function measureComposer() {
     }
     const field = node.querySelector("textarea")
     const send = node.querySelector(".send")
+    box("attach", node.querySelector(".attach"))
     box("composer", field)
     box("send", send)
     const bar = node.querySelector(".reply-bar")
@@ -1363,7 +1364,7 @@ try {
           settings: rect(".app > .sidebar .sidebar-foot button:nth-child(3)"),
           channels: rect(".stage-head > button:first-child"), find: rect(".stage-head > button:nth-last-child(2)"),
           pings: rect(".stage-head > button:last-child"),
-          header: rect(".stage-head"), composer: rect(".composer textarea"), send: rect(".composer .send"),
+          header: rect(".stage-head"), attach: rect(".composer .attach"), composer: rect(".composer textarea"), send: rect(".composer .send"),
         },
         messageStart: message.x, messageWidth: message.width,
         lineHeight: Number.parseFloat(getComputedStyle(body.querySelector(".text")).lineHeight),

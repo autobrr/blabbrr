@@ -13,6 +13,8 @@ import {
   type PreferencesChange,
   type PreviewChoice,
   type ReadState,
+  type Account,
+  type Attachment,
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
@@ -45,9 +47,13 @@ const maxResendMs = 15_000
 export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable"
 export type Link = "idle" | StreamStatus
 
+export type Upload = { readonly name: string; readonly index: number; readonly total: number }
+
 export type SessionState = {
   readonly auth: Auth
   readonly username: string | null
+  readonly uploadLimit: number
+  readonly uploads: ReadonlyMap<BufferId, Upload>
   readonly link: Link
   readonly offline: boolean
   readonly synced: boolean
@@ -96,6 +102,7 @@ export type SessionOptions = {
     | "importSoju"
     | "saveMentionWords"
     | "changePreferences"
+    | "upload"
   >
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
@@ -135,6 +142,7 @@ export type Session = {
   readonly retry: (buffer: BufferId) => void
   readonly send: (buffer: BufferId, draft: Draft) => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
+  readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
@@ -161,6 +169,8 @@ export type Session = {
 const initial: SessionState = {
   auth: "checking",
   username: null,
+  uploadLimit: 0,
+  uploads: new Map(),
   link: "idle",
   offline: false,
   synced: false,
@@ -229,6 +239,7 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  const uploadQueues = new Map<BufferId, { total: number; done: number; tail: Promise<void> }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
@@ -419,6 +430,7 @@ export function createSession(options: SessionOptions): Session {
     heldUnread = null
     preferred = null
     parked.clear()
+    uploadQueues.clear()
     recency = []
     floor = null
     countedUpTo = 0
@@ -860,9 +872,9 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const connect = (username: string) => {
+  const connect = ({ username, uploadLimit }: Account) => {
     if (state.username !== null && state.username !== username) clearAccount()
-    patch({ auth: "open", username, active: state.synced ? state.active : null })
+    patch({ auth: "open", username, uploadLimit, active: state.synced ? state.active : null })
     stream ??= options.openStream({ onEvent, onStatus })
   }
 
@@ -994,6 +1006,55 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const showUpload = (buffer: BufferId, upload: Upload | null) => {
+    const uploads = new Map(state.uploads)
+    if (upload === null) uploads.delete(buffer)
+    else uploads.set(buffer, upload)
+    patch({ uploads })
+  }
+
+  const attach: Session["attach"] = (buffer, files, attached) => {
+    if (files.length === 0 || state.auth !== "open") return Promise.resolve()
+    if (state.uploadLimit <= 0) {
+      patch({ notice: "Uploads are turned off on this server." })
+      return Promise.resolve()
+    }
+    const owner = accountRevision
+    const mine = () => owner === accountRevision && state.auth === "open"
+    const queue = uploadQueues.get(buffer) ?? { total: 0, done: 0, tail: Promise.resolve() }
+    uploadQueues.set(buffer, queue)
+    queue.total += files.length
+    for (const file of files) {
+      queue.tail = queue.tail.then(async () => {
+        queue.done++
+        if (!mine()) return
+        if (file.size > state.uploadLimit) {
+          patch({ notice: `${file.name} is larger than the ${sizeLabel(state.uploadLimit)} this server takes.` })
+          return
+        }
+        showUpload(buffer, { name: file.name, index: queue.done, total: queue.total })
+        const expired = () => {
+          const rest = queue.total - queue.done
+          return `Sign in again to upload ${file.name}${rest > 0 ? ` and ${rest} more` : ""}.`
+        }
+        try {
+          const saved = await api.upload(file)
+          if (mine()) attached(saved.url)
+          else if (owner === accountRevision) patch({ notice: expired() })
+        } catch (error) {
+          if (owner !== accountRevision) return
+          patch({ notice: refused(error) ? expired() : uploadProblem(file.name, error) })
+        }
+      })
+    }
+    queue.tail = queue.tail.then(() => {
+      if (queue.done < queue.total) return
+      if (uploadQueues.get(buffer) === queue) uploadQueues.delete(buffer)
+      if (owner === accountRevision && state.uploads.has(buffer)) showUpload(buffer, null)
+    })
+    return queue.tail
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener)
@@ -1007,7 +1068,7 @@ export function createSession(options: SessionOptions): Session {
     start() {
       patch({ auth: "checking" })
       api.me().then(
-        (account) => connect(account.username),
+        connect,
         (error: unknown) => {
           if (!(error instanceof ApiError && error.failure === "unauthorized")) {
             patch({ auth: "unreachable" })
@@ -1030,11 +1091,11 @@ export function createSession(options: SessionOptions): Session {
       parked = new Map(sends)
     },
     async setUp(credentials) {
-      connect((await api.setUp(credentials)).username)
+      connect(await api.setUp(credentials))
     },
     async signIn(signIn) {
       if (leaving) await leaving
-      connect((await api.signIn(signIn)).username)
+      connect(await api.signIn(signIn))
     },
     signOut() {
       leaving ??= api.signOut().then(() => lock("signOut")).finally(() => { leaving = undefined })
@@ -1117,6 +1178,7 @@ export function createSession(options: SessionOptions): Session {
       transmit(buffer, pending.tag, 1)
     },
     command,
+    attach,
     resend(buffer, tag) {
       if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
     },
@@ -1309,6 +1371,20 @@ export function createSession(options: SessionOptions): Session {
     },
     dismissNotice: () => patch({ notice: null }),
   }
+}
+
+const megabyte = 1 << 20
+
+function sizeLabel(bytes: number): string {
+  return bytes >= megabyte ? `${Math.floor(bytes / megabyte)} MB` : `${bytes} bytes`
+}
+
+function uploadProblem(name: string, error: unknown): string {
+  if (!(error instanceof ApiError)) return `${name} was not uploaded.`
+  if (error.status === 413 && error.message === `The server answered ${error.status}.`) {
+    return `${name} was not uploaded: it is larger than the proxy in front of this server lets through.`
+  }
+  return `${name} was not uploaded: ${error.message.trim().replace(/[.!]+$/, "")}.`
 }
 
 function preferencesProblem(error: unknown, signedOut: boolean): string {

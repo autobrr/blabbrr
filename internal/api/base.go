@@ -4,10 +4,14 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
-var ErrBadBase = errors.New("api: bad base URL")
+var (
+	ErrBadBase   = errors.New("api: bad base URL")
+	ErrBadPublic = errors.New("api: bad public URL")
+)
 
 type Base struct {
 	path string
@@ -40,4 +44,24 @@ func outsidePath(letter rune) bool {
 		return false
 	}
 	return !strings.ContainsRune("-._~", letter)
+}
+
+type Public struct {
+	address string
+}
+
+func ParsePublic(raw string) (Public, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return Public{}, nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return Public{}, fmt.Errorf("%w: %q must be the address other people open blabbrr at, such as https://chat.example.com/", ErrBadPublic, raw)
+	}
+	return Public{address: strings.TrimSuffix(parsed.String(), "/") + "/"}, nil
+}
+
+func (p Public) link(path string) string {
+	return p.address + path
 }

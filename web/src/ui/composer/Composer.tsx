@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
-import { CornerDownRight, SendHorizontal, X } from "lucide-react"
+import { CornerDownRight, Paperclip, SendHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
-import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion } from "@/core/presentation"
+import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, mentionPanel, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
@@ -12,13 +12,21 @@ import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, useDraft } from "./drafts"
 import { MentionList } from "./MentionList"
 
-type Props = { readonly drafts: ReturnType<typeof createDrafts>; readonly buffer: Buffer; readonly members: Members; readonly network: NetworkStatus | null; readonly timeline: Timeline | null }
+type Props = {
+  readonly drafts: ReturnType<typeof createDrafts>
+  readonly buffer: Buffer
+  readonly members: Members
+  readonly network: NetworkStatus | null
+  readonly timeline: Timeline | null
+  readonly uploads: { readonly limit: number; readonly progress: UploadProgress | null }
+}
 
-export function Composer({ drafts, buffer, members, network, timeline }: Props) {
+export function Composer({ drafts, buffer, members, network, timeline, uploads }: Props) {
   const lookups = useLookups()
   const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
   const [pointed, setPointed] = useState<MentionPoint | null>(null)
@@ -35,11 +43,15 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
   })
   const explanation = replyExplanation(plan.data?.prefix)
 
+  useEffect(() => drafts.onCaret(setCaret), [drafts])
+
   useLayoutEffect(() => {
-    const at = caretTo.current
-    if (at !== null && input.current !== null) {
+    const field = input.current
+    if (field === null) return
+    const at = caretTo.current ?? drafts.takeCaret(buffer.id, field.value)
+    if (at !== null) {
       caretTo.current = null
-      input.current.setSelectionRange(at, at)
+      field.setSelectionRange(at, at)
     }
   })
 
@@ -65,7 +77,7 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
 
   useEffect(resumeTyping, [buffer.id, resumeTyping])
 
-  const panel = composerPanel(buffer, network, draft.text, running)
+  const panel = composerPanel(buffer, network, draft.text, running, uploads)
   useLayoutEffect(() => drafts.restoreSelection(buffer.id), [drafts, buffer.id, panel.kind])
 
   const refused = refusal !== null && (
@@ -248,6 +260,25 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
         />
       )}
       <div className="composer-row">
+        {panel.attach !== null && (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              tabIndex={-1}
+              onChange={({ currentTarget }) => {
+                void drafts.attach(buffer.id, [...(currentTarget.files ?? [])])
+                currentTarget.value = ""
+                resumeTyping()
+              }}
+            />
+            <button type="button" className="icon-button attach" aria-label={panel.attach.label} title={panel.attach.hint} onClick={() => picker.current?.click()}>
+              <Paperclip size={18} aria-hidden />
+            </button>
+          </>
+        )}
         <textarea
           ref={input}
           rows={1}
@@ -274,6 +305,12 @@ export function Composer({ drafts, buffer, members, network, timeline }: Props) 
             window.addEventListener("beforeinput", (event) => {
               if (event.inputType === "insertFromPaste" && event.target !== currentTarget) event.preventDefault()
             }, { capture: true, once: true, signal: AbortSignal.timeout(0) })
+          }}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files]
+            if (server || files.length === 0 || event.clipboardData.getData("text/plain") !== "") return
+            event.preventDefault()
+            void drafts.attach(buffer.id, files)
           }}
           onChange={(event) => {
             completion.current = null

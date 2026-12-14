@@ -1,4 +1,4 @@
-use crate::{Auth, Chat, Effect, Event, GateProblem};
+use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem};
 use reqwest::{
     Url,
     blocking::{Client, Response},
@@ -6,6 +6,8 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
+    fs::File,
     io::{BufRead, BufReader},
     sync::{Arc, Weak, mpsc},
     thread,
@@ -32,6 +34,7 @@ pub(crate) struct Connection {
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
     store: Option<Arc<dyn SessionStore>>,
+    held: HashMap<String, Arc<Attachment>>,
 }
 
 pub fn same_server(left: &str, right: &str) -> bool {
@@ -111,6 +114,7 @@ impl Connection {
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let api = endpoint(&login.server)?;
+        let site = format!("{}/", api.strip_suffix("/api").expect("validated API path"));
         let jar = Arc::new(Jar::default());
         let client = Client::builder()
             .no_proxy()
@@ -132,6 +136,7 @@ impl Connection {
             store: login.store.clone(),
             timer,
             stream: None,
+            held: HashMap::new(),
         };
         let target = Arc::downgrade(&connection.notify);
         thread::spawn(move || {
@@ -143,7 +148,7 @@ impl Connection {
             }
             if let Some(notify) = target.upgrade() {
                 notify(Event::Input(
-                    json!({"op":"start", "preferred":login.preferred}),
+                    json!({"op":"start", "preferred":login.preferred, "site":site}),
                 ));
             }
         });
@@ -186,12 +191,21 @@ impl Connection {
             done(result);
         });
     }
+    pub fn hold(&mut self, handle: String, file: Attachment) {
+        self.held.insert(handle, Arc::new(file));
+    }
     pub fn schedule(&self, delay: Option<u64>) {
         let _ = self.timer.send(delay);
     }
     pub fn perform(&mut self, effect: Effect) {
         match effect {
             Effect::Refused { error } => (self.notify)(Event::LoginFailed(error)),
+            Effect::Attached(_) => {}
+            Effect::Released { paths } => {
+                for path in paths {
+                    self.held.remove(&path);
+                }
+            }
             Effect::Result { id, error, value } => {
                 (self.notify)(Event::Response(id, error.map_or(Ok(value), Err)))
             }
@@ -246,6 +260,7 @@ impl Connection {
                 method,
                 path,
                 body,
+                file,
                 timeout_ms,
                 session,
             } => {
@@ -260,17 +275,34 @@ impl Connection {
                 if let Some(body) = body {
                     req = req.json(&body)
                 }
+                let upload = file.map(|handle| self.held.get(&handle).cloned());
                 let target = Arc::downgrade(&self.notify);
                 let pending = session
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
                 thread::spawn(move || {
-                    let (status, payload) = match req.send() {
-                        Ok(r) => (
+                    let req = match upload {
+                        None => Some(req),
+                        Some(file) => file.and_then(|file| {
+                            let req = req
+                                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
+                            match &*file {
+                                Attachment::Path(path) => std::fs::metadata(path)
+                                    .ok()
+                                    .filter(|meta| meta.is_file())
+                                    .and_then(|_| File::open(path).ok())
+                                    .map(|f| req.body(f)),
+                                Attachment::Bytes { bytes, .. } => Some(req.body(bytes.clone())),
+                            }
+                        }),
+                    };
+                    let (status, payload) = match req.map(|req| req.send()) {
+                        Some(Ok(r)) => (
                             i32::from(r.status().as_u16()),
                             r.json::<Value>().unwrap_or_default(),
                         ),
-                        Err(e) => (if e.is_timeout() { -1 } else { 0 }, Value::Null),
+                        Some(Err(e)) => (if e.is_timeout() { -1 } else { 0 }, Value::Null),
+                        None => (-2, Value::Null),
                     };
                     let Some(send) = target.upgrade() else { return };
                     if let Some((change, store, api, jar)) = pending

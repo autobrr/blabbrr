@@ -7,17 +7,17 @@ mod dates;
 pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
-    AccountPanel, AlertsPanel, Appearance, Badge, ChannelPanel, Choice, CommandItem, ComposerBody,
-    ComposerPanel, Control, ConversationForm, Destination, DeviceState, Edit, GateField, GatePanel,
-    GateProblem, MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption,
-    MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft,
-    ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField,
-    NetworkForm, NetworkInvite, NetworkSection, NickAction, NickCommand, Palette, PaletteGlyph,
-    Pane, PasswordCheck, PasswordField, People, PingAction, PingHit, PreviewCommand,
-    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
-    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, ThemeMode, TrackerPicker, Unavailable,
+    AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
+    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DeviceState, Edit,
+    GateField, GatePanel, GateProblem, MemberContent, MemberRow, MentionAction, MentionCursor,
+    MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle,
+    ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor,
+    NetworkField, NetworkForm, NetworkInvite, NetworkSection, NickAction, NickCommand, Palette,
+    PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction, PingHit, Placed,
+    PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
+    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
+    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
+    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Unavailable,
 };
 mod transport;
 
@@ -236,8 +236,13 @@ enum Effect {
         method: String,
         path: String,
         body: Option<Value>,
+        file: Option<String>,
         timeout_ms: u64,
         session: Option<transport::SessionChange>,
+    },
+    Attached(Attached),
+    Released {
+        paths: Vec<String>,
     },
     Stream {
         id: u64,
@@ -478,6 +483,17 @@ pub struct Command {
     pub room: u64,
     pub text: String,
 }
+#[derive(Deserialize, Debug)]
+pub struct Attached {
+    pub room: u64,
+    pub link: String,
+}
+
+pub enum Attachment {
+    Path(std::path::PathBuf),
+    Bytes { name: String, bytes: Vec<u8> },
+}
+
 #[derive(Deserialize)]
 pub struct Notification {
     pub title: String,
@@ -488,6 +504,7 @@ pub struct Notification {
 
 pub struct Changes {
     pub completed: Option<Command>,
+    pub attached: Vec<Attached>,
     pub notifications: Vec<Notification>,
     pub opened_notification: bool,
     pub media: bool,
@@ -605,6 +622,7 @@ pub struct Chat {
     pub target: Option<Landing>,
     pub flash: Option<u64>,
     row_version: u64,
+    uploads: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
     #[cfg(test)]
     effects: Vec<Effect>,
@@ -703,6 +721,29 @@ impl Chat {
             self.apply(json!({"op":"read","following":following,"attending":attending}));
         }
     }
+    pub fn attach(&mut self, room: u64, files: Vec<Attachment>) {
+        let files: Vec<Value> = files
+            .into_iter()
+            .map(|file| {
+                self.uploads += 1;
+                let handle = format!("upload:{}", self.uploads);
+                let (name, size) = match &file {
+                    Attachment::Path(path) => (
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        std::fs::metadata(path).map_or(0, |meta| meta.len()),
+                    ),
+                    Attachment::Bytes { name, bytes } => (name.clone(), bytes.len() as u64),
+                };
+                if let Some(connection) = &mut self.connection {
+                    connection.hold(handle.clone(), file);
+                }
+                json!({"path":handle,"name":name,"size":size})
+            })
+            .collect();
+        self.apply(json!({"op":"attach","room":room,"files":files}));
+    }
     pub fn command(&mut self, room: u64, text: &str) -> bool {
         self.apply(json!({"op":"command","room":room,"text":text}))
             .is_some()
@@ -796,17 +837,23 @@ impl Chat {
         if let Some(target) = update.target {
             self.target = Some(target);
         }
-        if let Some(connection) = &mut self.connection {
-            for effect in update.effects {
-                connection.perform(effect)
+        let mut attached = Vec::new();
+        for effect in update.effects {
+            match (effect, &mut self.connection) {
+                (Effect::Attached(link), _) => attached.push(link),
+                (effect, Some(connection)) => connection.perform(effect),
+                #[cfg(test)]
+                (effect, None) => self.effects.push(effect),
+                #[cfg(not(test))]
+                (_, None) => {}
             }
+        }
+        if let Some(connection) = &self.connection {
             connection.schedule(update.delay);
-        } else {
-            #[cfg(test)]
-            self.effects.extend(update.effects);
         }
         Some(Changes {
             completed: update.completed,
+            attached,
             notifications: update.notifications,
             opened_notification: update.opened,
             media,

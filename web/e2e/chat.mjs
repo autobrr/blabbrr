@@ -253,6 +253,75 @@ check(
   `${anchorBefore.top.toFixed(1)} px then ${anchorAfter?.toFixed(1)} px`,
 )
 
+await page.click(".pill-bottom").catch(() => undefined)
+await frames(5)
+const box = page.locator(".composer textarea")
+const picture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64")
+const stamp = Date.now().toString(36)
+await box.fill(`the graph ${stamp}:`)
+const chooser = page.waitForEvent("filechooser")
+await page.getByRole("button", { name: "Attach a file" }).click()
+await (await chooser).setFiles({ name: "My graph (1).png", mimeType: "image/png", buffer: picture })
+await page.waitForFunction(() => /\/uploads\/[a-z2-7]{16}\/My-graph-1-\.png $/.test(document.querySelector(".composer textarea").value), null, { timeout: 10_000 })
+const attached = await box.inputValue()
+const link = attached.slice(`the graph ${stamp}: `.length).trim()
+check(
+  attached === `the graph ${stamp}: ${link} ` && link.startsWith(new URL("uploads/", page.url().split("?")[0]).href),
+  "attaching a file puts a link to it on this server in the message box",
+  attached,
+)
+check(await page.evaluate(() => document.activeElement?.tagName === "TEXTAREA"), "the cursor is back in the message box after the file is picked")
+const stranger = await browser.newContext()
+const served = await stranger.request.get(link)
+const headers = served.headers()
+check(
+  served.status() === 200 && Buffer.compare(await served.body(), picture) === 0 && headers["content-type"] === "image/png" &&
+    headers["content-disposition"] === "inline; filename=My-graph-1-.png" && headers["x-content-type-options"] === "nosniff",
+  "someone who is not signed in gets the picture back under that link",
+  `${served.status()} ${headers["content-type"]} ${headers["content-disposition"]}`,
+)
+const refused = await stranger.request.post(new URL("api/uploads?name=a.txt", page.url().split("?")[0]).href, { headers: { "X-Requested-With": "blabbrr" }, data: "words" })
+check(refused.status() === 401, "someone who is not signed in cannot upload", `${refused.status()}`)
+await stranger.close()
+
+await page.keyboard.type("for @")
+await page.locator(".mentions [role='option']").first().waitFor({ timeout: 8_000 })
+await box.evaluate((node) => {
+  const data = new DataTransfer()
+  data.items.add(new File(["a few words\n"], "notes on it.txt", { type: "text/plain" }))
+  node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+})
+await page.waitForFunction(() => /\/uploads\/[a-z2-7]{16}\/notes-on-it\.txt $/.test(document.querySelector(".composer textarea").value), null, { timeout: 10_000 })
+await frames(5)
+const both = await box.inputValue()
+const pasted = both.trim().split(" ").at(-1)
+check(both === `${attached}for @ ${pasted} `, "a pasted file lands as a second link where the cursor was", both)
+check(
+  (await page.locator(".mentions").count()) === 0 && (await box.evaluate((node) => node.selectionStart === node.value.length)),
+  "the name list closes once the cursor has moved past the link",
+)
+const shared = both.trim()
+await page.keyboard.press("Enter")
+await page.waitForFunction(
+  (text) => [...document.querySelectorAll(".row[data-self][data-row^='m'] .text")].some((line) => line.textContent === text),
+  shared,
+  { timeout: 10_000 },
+)
+const posted = page.locator(".row[data-self][data-row^='m']").last()
+check(
+  (await posted.locator(`.text a[href="${link}"]`).count()) === 1 && (await posted.locator(`.text a[href="${pasted}"]`).count()) === 1 && (await box.inputValue()) === "",
+  "the sent line shows both files as ordinary links and the box clears",
+)
+const onIrc = await page.evaluate(
+  async ([buffer, text]) => {
+    const recent = await (await fetch(`/api/buffers/${buffer}/messages?limit=200`)).json()
+    return recent.messages.filter((message) => message.text === text).length
+  },
+  [bufferId, shared],
+)
+check(onIrc === 1, "IRC got one line with the two links", `${onIrc} on the server`)
+await shot("upload-sent")
+
 await page.click(".add-network")
 const setupPanel = page.locator("[data-panel='setup']")
 await setupPanel.getByRole("combobox", { name: "Your tracker" }).waitFor()

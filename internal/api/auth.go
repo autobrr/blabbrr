@@ -20,7 +20,12 @@ type credentialsBody struct {
 }
 
 type holderReply struct {
-	Username string `json:"username"`
+	Username    string `json:"username"`
+	UploadLimit int64  `json:"uploadLimit"`
+}
+
+func (s *Server) holder(holder auth.Holder) holderReply {
+	return holderReply{Username: holder.Username, UploadLimit: s.uploads.Limit()}
 }
 
 func (s *Server) checkSetup(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +72,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder aut
 		return
 	}
 	s.sessions.RememberMe(r.Context(), remember)
-	respond(w, status, holderReply{Username: holder.Username})
+	respond(w, status, s.holder(holder))
 }
 
 func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, pass auth.Pass) bool {
@@ -89,7 +94,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	respond(w, http.StatusOK, holderReply{Username: holderOf(r.Context()).Username})
+	respond(w, http.StatusOK, s.holder(holderOf(r.Context())))
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +112,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info().Msg("password changed, every other sign-in ended")
 	if s.holdPass(w, r, pass) {
-		respond(w, http.StatusOK, holderReply{Username: holderOf(r.Context()).Username})
+		respond(w, http.StatusOK, s.holder(holderOf(r.Context())))
 	}
 }
 
