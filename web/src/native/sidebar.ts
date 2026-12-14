@@ -7,8 +7,8 @@ export function sidebar({ active, networks, buffers, preferences }: SessionState
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
   const indexOf = ({ buffer }: NetworkSection["rooms"][number]) => indices.get(buffer.id)
-  function section({ network, server, rooms, foldedBadge, serverBadge, unread, label, detail, holdsActive, up, down }: NetworkSection) {
-    return { id: network.id, server: server?.id, rooms: rooms.map(indexOf), foldedBadge, serverBadge, unread, label, detail, holdsActive, up, down }
+  function section({ network, server, rooms, foldedBadge, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }: NetworkSection) {
+    return { id: network.id, server: server?.id, rooms: rooms.map(indexOf), foldedBadge, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }
   }
   const room = buffers.find((entry) => entry.id === active)
   const network = networks.find((entry) => entry.id === room?.network)

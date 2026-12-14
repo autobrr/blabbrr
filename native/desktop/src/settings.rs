@@ -247,19 +247,14 @@ impl Window {
     fn network_card(&self, network: &Network) -> El {
         let id = network.id;
         let rem = self.rem();
-        let phase = match network.phase.as_str() {
-            "ready" => sidebar_colors().connected,
-            "stopped" => dim(),
-            _ => blue(),
-        };
-        let status = group()
+        let mut status = group()
             .key(format!("network-status-{id}"))
             .gap(0.375 * rem)
             .child(
                 el().key(format!("network-phase-{id}"))
                     .size(0.55 * rem, 0.55 * rem)
                     .radius(rem)
-                    .fill(phase),
+                    .fill(networks::phase_dot_color(network.controls.dot, false)),
             )
             .child(
                 body_text(&network.controls.status, 0.8125 * rem, 400., dim())
@@ -268,6 +263,9 @@ impl Window {
                     .grow(1.)
                     .wrap(),
             );
+        if let Some(tooltip) = &network.controls.tooltip {
+            status = status.help(tooltip.clone());
+        }
         let info = col()
             .w_full()
             .px(0.5 * rem)

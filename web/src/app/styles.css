@@ -849,20 +849,6 @@
     pointer-events: none;
   }
 
-  .network-icon {
-    position: relative;
-    flex: none;
-  }
-
-  .network-icon .phase-dot {
-    position: absolute;
-    inset-inline-end: -0.15rem;
-    inset-block-end: -0.1rem;
-    inline-size: 0.375rem;
-    block-size: 0.375rem;
-    box-shadow: 0 0 0 1.5px var(--sidebar);
-  }
-
   .network-mark {
     display: grid;
     place-items: center;
@@ -909,12 +895,6 @@
     opacity: 0.55;
   }
 
-  .network-phase {
-    font-weight: 500;
-    font-size: 0.75rem;
-    color: var(--accent-ink);
-  }
-
   .network-detail {
     padding: 0 0.5rem 0.25rem var(--name-start);
     overflow-wrap: anywhere;
@@ -927,24 +907,19 @@
     inline-size: 0.55rem;
     block-size: 0.55rem;
     border-radius: 50%;
+    background: transparent;
+  }
+
+  .phase-dot[data-dot="problem"] {
+    background: var(--destructive);
+  }
+
+  .phase-dot[data-dot="busy"] {
     background: var(--accent-ink);
   }
 
-  [data-phase="ready"] .phase-dot {
-    background: var(--success);
-  }
-
-  [data-phase="stopped"] .phase-dot {
+  .phase-dot[data-dot="off"] {
     background: var(--quiet-ink);
-  }
-
-  [data-phase="connecting"] .phase-dot,
-  [data-phase="authenticating"] .phase-dot,
-  [data-phase="joining"] .phase-dot,
-  [data-phase="waiting"] .phase-dot {
-    @media (prefers-reduced-motion: no-preference) {
-      animation: breathe 1.4s ease-in-out infinite alternate;
-    }
   }
 
   .list-label {

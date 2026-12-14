@@ -17,6 +17,17 @@ const QUIET: &str = "quiet-networks";
 
 const NAME_START: f32 = layout::FOLDWIDTH + layout::ROOMGAP;
 
+pub(super) fn phase_dot_color(dot: blabbrr_core::NetworkDot, sidebar: bool) -> Color {
+    match dot {
+        blabbrr_core::NetworkDot::None => Color::TRANSPARENT,
+        blabbrr_core::NetworkDot::Problem => danger(),
+        blabbrr_core::NetworkDot::Busy if sidebar => sidebar_colors().brand,
+        blabbrr_core::NetworkDot::Busy => blue(),
+        blabbrr_core::NetworkDot::Off if sidebar => sidebar_colors().quiet,
+        blabbrr_core::NetworkDot::Off => dim(),
+    }
+}
+
 fn sidebar_note(value: &str, rem: f32) -> El {
     let size = layout::SIDENOTE * rem;
     col().w_full().pl(NAME_START * rem).pr(0.5 * rem).child(
@@ -397,17 +408,11 @@ impl Window {
             );
             name = name.disabled(server.is_none());
         }
-        if !n.detail.is_empty() {
-            name = name.help(n.detail.clone());
+        if let Some(tooltip) = &section.tooltip {
+            name = name.help(tooltip.clone());
         }
-        let color = if n.phase == "ready" && self.chat.link == Link::Live {
-            sidebar_colors().connected
-        } else {
-            sidebar_colors().quiet
-        };
-        let marked = self.chat.preferences["networkIcons"] != false;
-        if marked {
-            let mark = self.icon(n).unwrap_or_else(|| {
+        if self.chat.preferences["networkIcons"] != false {
+            name = name.child(self.icon(n).unwrap_or_else(|| {
                 let ink = nick_color(&n.name);
                 row()
                     .size(rem, rem)
@@ -415,42 +420,31 @@ impl Window {
                     .radius(0.25 * rem)
                     .fill(mix(sidebar_colors().bg, ink, 0.18))
                     .child(label(&n.initial, 0.625 * rem, 650., ink))
-            });
-            name = name.child(
-                row().size(rem, rem).child(mark).child(
-                    el().size(0.375 * rem, 0.375 * rem)
-                        .radius(0.2 * rem)
-                        .fill(color)
-                        .pin(None, None, Some(-0.15 * rem), Some(-0.1 * rem)),
-                ),
-            );
+            }));
         }
-        name = name.child(
-            label(
-                &n.name,
-                0.875 * rem,
-                700.,
-                if selected {
-                    sidebar_colors().active_fg
-                } else if n.muted {
-                    sidebar_colors().quiet
-                } else {
-                    sidebar_colors().fg
-                },
+        name = name
+            .child(
+                label(
+                    &n.name,
+                    0.875 * rem,
+                    700.,
+                    if selected {
+                        sidebar_colors().active_fg
+                    } else if n.muted {
+                        sidebar_colors().quiet
+                    } else {
+                        sidebar_colors().fg
+                    },
+                )
+                .min_w(0.)
+                .truncate(),
             )
-            .min_w(0.)
-            .truncate(),
-        );
-        if !marked {
-            name = name.child(
-                el().size(0.5 * rem, 0.5 * rem)
-                    .radius(0.25 * rem)
-                    .fill(color),
+            .child(
+                el().key(format!("sidebar-phase-{id}"))
+                    .size(0.55 * rem, 0.55 * rem)
+                    .radius(rem)
+                    .fill(phase_dot_color(section.dot, true)),
             );
-        }
-        if !section.label.is_empty() {
-            name = name.child(hint(&section.label));
-        }
         if n.muted {
             name = name
                 .child(spacer())

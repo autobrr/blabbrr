@@ -44,8 +44,8 @@ function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkSt
     <article className="network-card" data-network={network.id} aria-label={network.name} data-phase={network.phase}>
       <div className="network-card-name">
         <h3>{network.name}</h3>
-        <p>
-          <span className="phase-dot" aria-hidden />
+        <p title={controls.tooltip}>
+          <span className="phase-dot" data-dot={controls.dot} aria-hidden />
           {controls.status}
         </p>
       </div>

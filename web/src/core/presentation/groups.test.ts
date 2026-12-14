@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { buffer, type NetworkStatus } from "@/protocol"
+import { buffer, networkPhases, type NetworkStatus } from "@/protocol"
 
 import { groupNetworks, placed } from "./groups"
-import { networkMenu, sidebarFor, unreadTarget } from "./sidebar"
+import { networkControls, networkMenu, sidebarFor, unreadTarget } from "./sidebar"
 
 const network = (id: number, muted = false): NetworkStatus => ({ id, name: `net${id}`, phase: "ready", nick: "silt", muted, revision: 1 })
 
@@ -50,6 +50,41 @@ describe("sidebarFor", () => {
     const shown = (active: number | null) => sidebarFor(networks, [room], active, true).quiet.filter((section) => section.holdsActive)
     expect(shown(7).map((section) => section.network.id)).toEqual([1])
     expect(shown(null)).toEqual([])
+  })
+
+  it("maps each network phase to its dot state and tooltip in the sidebar and settings controls", () => {
+    const networks: NetworkStatus[] = networkPhases.map((phase, index) => ({
+      id: index + 1, name: `net-${phase}`, phase, nick: "silt", muted: false, detail: "connection refused", revision: 1,
+    }))
+    const expectedDots = {
+      connecting: "busy",
+      authenticating: "busy",
+      joining: "busy",
+      ready: "none",
+      waiting: "problem",
+      stopped: "off",
+    }
+    const expectedTooltips = {
+      connecting: "Connecting",
+      authenticating: "Signing in",
+      joining: "Joining channels",
+      ready: undefined,
+      waiting: "Reconnecting: connection refused",
+      stopped: "Switched off",
+    }
+    const { following } = sidebarFor(networks, [], null, false)
+    for (const section of following) {
+      const { phase } = section.network
+      expect(section.dot).toBe(expectedDots[phase])
+      expect(section.tooltip).toBe(expectedTooltips[phase])
+      expect(section.detail).toBe(phase === "waiting" ? "connection refused" : undefined)
+      const controls = networkControls(section.network)
+      expect(controls.dot).toBe(expectedDots[phase])
+      expect(controls.tooltip).toBe(expectedTooltips[phase])
+    }
+    const bareWaiting: NetworkStatus = { id: 9, name: "bare", phase: "waiting", nick: "silt", muted: false, revision: 1 }
+    expect(sidebarFor([bareWaiting], [], null, false).following[0]?.tooltip).toBe("Reconnecting")
+    expect(networkControls(bareWaiting).tooltip).toBe("Reconnecting")
   })
 })
 

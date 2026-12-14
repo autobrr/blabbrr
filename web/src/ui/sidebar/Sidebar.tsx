@@ -118,7 +118,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   }
 
   const networkSection = (section: NetworkSection, grip: Grip) => {
-    const { network, server, rooms, label, unread } = section
+    const { network, server, rooms, dot, tooltip, unread } = section
     const shut = folded.has(network.id)
 
     return (
@@ -158,7 +158,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
             aria-expanded={folding ? !shut : undefined}
             aria-controls={folding ? `${listId}-${network.id}` : undefined}
             aria-current={server?.id === active ? "page" : undefined}
-            title={network.detail}
+            title={tooltip}
             disabled={!folding && !server}
             onClick={() => {
               if (folding) setFolded(network.id, !shut)
@@ -166,10 +166,9 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
             }}
           >
             {folding && <ChevronDown className="network-chevron" data-state={shut ? "closed" : "open"} aria-hidden />}
-            {marked && <span className="network-icon"><NetworkMark network={network} /><span className="phase-dot" aria-hidden /></span>}
+            {marked && <NetworkMark network={network} />}
             <span className="network-name">{network.name}</span>
-            {!marked && <span className="phase-dot" aria-hidden />}
-            {label !== "" && <span className="network-phase">{label}</span>}
+            <span className="phase-dot" data-dot={dot} aria-hidden />
             {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
             <Badge value={shut ? section.foldedBadge : section.serverBadge} />
           </button>
