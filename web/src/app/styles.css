@@ -470,6 +470,29 @@
     border-inline-end: 1px solid var(--sidebar-border);
   }
 
+  .sidebar-foot,
+  .sidebar-tools {
+    position: relative;
+  }
+
+  .sidebar-foot::before,
+  .sidebar-tools::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    block-size: 1px;
+    background: var(--sidebar-border);
+    pointer-events: none;
+  }
+
+  .sidebar-foot::before {
+    inset-block-start: calc(-0.5 * var(--side-gap));
+  }
+
+  .sidebar-tools::after {
+    inset-block-end: calc(-0.5 * var(--side-gap));
+  }
+
   .sidebar-foot {
     display: flex;
     align-items: center;
@@ -532,6 +555,12 @@
     align-content: start;
     gap: 0.375rem;
     padding-inline: var(--side-inset);
+  }
+
+  .following-networks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.375rem;
   }
 
   .network-slot {
@@ -679,10 +708,8 @@
     background: var(--press);
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    .network-row:not(:hover, :focus-within) .network-menu:not([data-state="open"]) {
-      opacity: 0;
-    }
+  .network-head .badge {
+    margin-inline-start: auto;
   }
 
   .network-head[data-mode="fold"] {
@@ -706,38 +733,6 @@
 
   .network-chevron[data-state="closed"]:dir(rtl) {
     rotate: 90deg;
-  }
-
-  .network-server {
-    flex: none;
-    color: var(--quiet-ink);
-  }
-
-  .network-server svg {
-    inline-size: 1rem;
-    block-size: 1rem;
-  }
-
-  .network-server[aria-current="page"] {
-    background: var(--sidebar-accent);
-    color: var(--sidebar-accent-foreground);
-  }
-
-  .network-server[data-unread]::after {
-    content: "";
-    position: absolute;
-    inset-block-start: 0.375rem;
-    inset-inline-end: 0.375rem;
-    inline-size: 0.375rem;
-    block-size: 0.375rem;
-    border-radius: 50%;
-    background: var(--accent-ink);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .network-row:not(:hover, :focus-within) .network-server:not([aria-current], [data-unread]) {
-      opacity: 0;
-    }
   }
 
   .network-fold {
@@ -782,6 +777,15 @@
       --fold-size: 2.75rem;
     }
 
+    .sidebar-tools kbd {
+      display: none;
+    }
+
+    .network-menu {
+      inline-size: 2.75rem;
+    }
+
+    .network-menu,
     .network-fold,
     .network-head[data-mode="fold"] {
       block-size: 2.75rem;
@@ -829,6 +833,34 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .network-rooms {
+    position: relative;
+  }
+
+  .network-rooms::after {
+    content: "";
+    position: absolute;
+    inset-block: 0.125rem;
+    inset-inline-start: calc(0.5 * var(--fold-size));
+    inline-size: 1px;
+    background: var(--sidebar-border);
+    pointer-events: none;
+  }
+
+  .network-icon {
+    position: relative;
+    flex: none;
+  }
+
+  .network-icon .phase-dot {
+    position: absolute;
+    inset-inline-end: -0.15rem;
+    inset-block-end: -0.1rem;
+    inline-size: 0.375rem;
+    block-size: 0.375rem;
+    box-shadow: 0 0 0 1.5px var(--sidebar);
   }
 
   .network-mark {
@@ -883,8 +915,7 @@
     color: var(--accent-ink);
   }
 
-  .network-detail,
-  .list-label {
+  .network-detail {
     padding: 0 0.5rem 0.25rem var(--name-start);
     overflow-wrap: anywhere;
     font-size: var(--side-note);
@@ -917,7 +948,56 @@
   }
 
   .list-label {
-    padding-block: 0.25rem 0.125rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    inline-size: 100%;
+    block-size: max(2rem, 32px);
+    padding-inline: 0.5rem;
+    border-radius: var(--radius-lg);
+    color: var(--quiet-ink);
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 650;
+    text-align: start;
+  }
+
+  .list-label > span:first-child {
+    flex: 1;
+    text-transform: uppercase;
+    letter-spacing: 0.075em;
+  }
+
+  .list-label svg[data-state="closed"] {
+    rotate: -90deg;
+  }
+
+  .list-label svg[data-state="closed"]:dir(rtl) {
+    rotate: 90deg;
+  }
+
+  .list-label:hover {
+    background: var(--hover);
+  }
+
+  .sidebar-group:not([data-group="following"]) .room {
+    padding-inline-start: 0.5rem;
+  }
+
+  .room-icon {
+    flex: none;
+    color: var(--quiet-ink);
+  }
+
+  .room-network {
+    flex: none;
+    max-inline-size: 32%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--quiet-ink);
+    font-size: 0.6875rem;
+    font-weight: 500;
   }
 
   .room {
@@ -987,6 +1067,10 @@
   }
 
   @media (pointer: fine) {
+    .list-label {
+      block-size: var(--side-row);
+    }
+
     .sidebar .tool {
       padding-block: var(--tool-pad);
     }

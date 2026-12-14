@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { buffer, type NetworkStatus } from "@/protocol"
 
 import { groupNetworks, placed } from "./groups"
-import { networkMenu, sidebarFor } from "./sidebar"
+import { networkMenu, sidebarFor, unreadTarget } from "./sidebar"
 
 const network = (id: number, muted = false): NetworkStatus => ({ id, name: `net${id}`, phase: "ready", nick: "silt", muted, revision: 1 })
 
@@ -20,6 +20,30 @@ describe("groupNetworks", () => {
 })
 
 describe("sidebarFor", () => {
+  it("lists pins and DMs once, with their network, and counts only hidden activity on folded networks", () => {
+    const networks = [network(2), network(1), network(3, true)]
+    const room = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 20, unread: 17, mentions: 0 })
+    const dm = { ...room, kind: "query" as const, name: "fern" }
+    const rooms = [
+      room, { ...dm, id: 2 }, { ...dm, id: 3, network: 2 }, { ...room, id: 4, pinned: true },
+      { ...dm, id: 5, network: 2, pinned: true }, { ...room, id: 6, muted: true },
+      { ...room, id: 7, closed: true }, { ...room, id: 8, kind: "server" as const, unread: 3 },
+      { ...dm, id: 9, network: 3, muted: true }, { ...room, id: 10, mentions: 1, unread: 2 },
+    ]
+    const groups = sidebarFor(networks, rooms, 1, true)
+    expect(groups.pinned.map(({ buffer }) => buffer.id)).toEqual([5, 4])
+    expect(groups.direct.map(({ network, buffer }) => [network.name, buffer.id])).toEqual([["net2", 3], ["net1", 2]])
+    expect(groups.quiet[0]?.rooms.map(({ buffer }) => buffer.id)).toEqual([9])
+    const section = groups.following[1]!
+    expect(section.rooms.map(({ buffer }) => buffer.id)).toEqual([1, 6, 10])
+    expect(section.foldedBadge).toMatchObject({ label: "22", mention: true })
+    expect(section.serverBadge?.label).toBe("3")
+    expect(groups.following[0]?.foldedBadge).toBeNull()
+    expect(section.unread).toEqual([1, 2, 4, 6, 8, 10])
+    expect(unreadTarget(networks, rooms, 4, true, false)?.room).toBe(3)
+    expect(unreadTarget(networks, rooms, 5, true, true)?.room).toBe(10)
+  })
+
   it("keeps the open channel visible in the collapsed muted group", () => {
     const networks = [network(1, true), network(2, true)]
     const room = buffer.parse({ id: 7, network: 1, name: "#room", kind: "channel", muted: true, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })

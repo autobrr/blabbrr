@@ -64,7 +64,8 @@ fn everyday_chat() {
     rt.key(Key::Command('/').into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::None);
-    click(rt, &format!("join-{network}"));
+    click(rt, &format!("manage-{network}-trigger"));
+    click(rt, "network-action-Join");
     compare_widths(rt, &web, "conversation");
     click(rt, "conversation-key");
     rt.key(Key::Text("masked".into()).into());
@@ -260,7 +261,8 @@ fn everyday_chat() {
     });
     click(rt, "close-chat");
     wait_for(rt, |s| s.chat.active != Some(june));
-    click(rt, &format!("join-{network}"));
+    click(rt, &format!("manage-{network}-trigger"));
+    click(rt, "network-action-Join");
     assert_eq!(rt.state.form.get("conversation-key"), "");
     click(rt, "conversation-name");
     rt.key(Key::Text("flowers".into()).into());

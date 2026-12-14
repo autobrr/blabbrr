@@ -1101,7 +1101,13 @@ pub struct Badge {
 }
 
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Sidebar {
+    pub pinned: Vec<usize>,
+    pub direct: Vec<usize>,
+    pub pinned_badge: Option<Badge>,
+    pub direct_badge: Option<Badge>,
+    pub networks_badge: Option<Badge>,
     pub following: Vec<NetworkSection>,
     pub quiet: Vec<NetworkSection>,
     pub mentions: u64,
@@ -1115,20 +1121,15 @@ pub struct Sidebar {
 pub struct NetworkSection {
     pub id: u64,
     pub server: Option<u64>,
-    pub server_waiting: bool,
+    pub server_badge: Option<Badge>,
+    pub folded_badge: Option<Badge>,
     pub label: String,
     pub detail: Option<String>,
     pub up: Option<u64>,
     pub down: Option<u64>,
     pub unread: Vec<u64>,
     pub holds_active: bool,
-    pub rooms: Vec<SidebarRoom>,
-}
-
-#[derive(Deserialize)]
-pub struct SidebarRoom {
-    pub index: usize,
-    pub pinned: bool,
+    pub rooms: Vec<usize>,
 }
 
 impl Sidebar {

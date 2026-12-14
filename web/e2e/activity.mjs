@@ -987,6 +987,7 @@ async function unreadBadges(url) {
   try {
     const room = page.locator(".sidebar .room", { hasText: "spruce" })
     const badge = room.locator(".badge")
+    const network = room.locator(".room-network")
     const total = page.locator(".sidebar-tools .badge")
     const styles = []
     const sample = async (target) => {
@@ -1019,12 +1020,22 @@ async function unreadBadges(url) {
       for (const [theme, scheme] of [["meridian", "dark"], ["meridian", "light"], ["kanagawa-wave", "dark"], ["bubblegum", "light"]]) {
         await switchTheme(page, theme, scheme)
         const sidebar = await sample(badge)
+        const marker = await badge.boundingBox()
+        const tag = await network.boundingBox()
+        assert.ok(marker.x + marker.width < tag.x)
         if (mention) assert.deepEqual(await sample(total), sidebar)
         await page.keyboard.press("Control+k")
         const jump = await sample(page.locator('[data-panel="palette"] .badge'))
         await dismissPanel(page, "palette")
         styles.push({ theme, scheme, mention, sidebar, jump })
       }
+    }
+    const tag = await network.boundingBox()
+    for (const closed of [true, false]) {
+      const header = page.locator('[data-group="direct"] .list-label')
+      await header.click()
+      assert.equal(await room.isVisible(), !closed)
+      if (closed) assert.equal(await header.locator(".badge").textContent(), "2")
     }
     const actions = []
     for (const [action, shown] of [["Mute spruce", false], ["Unmute spruce", true], ["Mark as read", false]]) {
@@ -1035,6 +1046,7 @@ async function unreadBadges(url) {
       await page.getByRole("menuitem", { name: action, exact: true }).click()
       assert((await response).ok())
       for (const target of [badge, total]) await target.waitFor({ state: shown ? "visible" : "detached" })
+      assert.deepEqual(await network.boundingBox(), tag, "the network name stays in place")
       assert.equal(await page.locator('.sidebar .room[aria-current="page"] .room-name').textContent(), "maple")
     }
     await room.click({ button: "right" })
@@ -2098,10 +2110,16 @@ async function movingPanels(url) {
   }
 }
 
+const networkChannels = bothNetworks.buffers.map(room => room.kind === "query" ? { ...room, kind: "channel" } : room)
 const orderedRooms = {
   ...bothNetworks,
-  buffers: [{ ...bothNetworks.buffers[0], kind: "channel", name: "#test" }, ...bothNetworks.buffers.slice(1), { ...bothNetworks.buffers[4], id: 8, network: 1, name: "North" }],
+  buffers: [
+    { ...networkChannels[0], name: "#test" },
+    ...networkChannels.slice(1),
+    { ...networkChannels[4], id: 8, network: 1, name: "North" },
+  ],
 }
+
 function orderRequests(steps, expected) {
   const stream = controlledStream(steps)
   return menuRequests(stream, expected.map(networks => ["/api/networks/order", { networks }, () => {
@@ -2320,7 +2338,7 @@ async function orderHeaders(url) {
 }
 
 function networkStream() {
-  const initial = { ...bothNetworks, preferences: { revision: 1, gatherMuted: false } }
+  const initial = { ...bothNetworks, buffers: networkChannels, preferences: { revision: 1, gatherMuted: false } }
   const stream = controlledStream([initial, north])
   const south = initial.networks[1]
   const read = id => ["/api/buffers/" + id + "/read", { upTo: head, readVersion: 0 }, { buffer: id, readUpTo: head, unread: 0, mentions: 0 }]

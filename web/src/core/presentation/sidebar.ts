@@ -74,35 +74,81 @@ export function networkLocation(network: NetworkStatus, server: boolean) {
   return { where: server ? "Server notices and commands" : network.name, note: phases[network.phase][1] }
 }
 
+type SidebarEntry = {
+  readonly network: NetworkStatus
+  readonly buffer: Buffer
+  readonly peers: readonly Buffer[]
+  readonly index: number
+}
+
+function totalBadge(rooms: readonly Buffer[]) {
+  let total = 0
+  let mentions = 0
+  for (const room of rooms) {
+    if (!waiting(room)) continue
+    total += Math.max(room.unread, room.mentions)
+    mentions += room.mentions
+  }
+  if (!total) return null
+  return {
+    label: total > 999 ? "999+" : String(total), mention: mentions > 0,
+    title: mentions ? `${total} unread, ${mentions} mentions` : `${total} unread`,
+  }
+}
+
 export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean) {
   const { following, quiet } = groupNetworks(networks, gather)
-  const rooms = new Map<NetworkId, Buffer[]>()
+  const byNetwork = new Map<NetworkId, Buffer[]>()
   for (const buffer of buffers) {
     if (buffer.closed) continue
-    const list = rooms.get(buffer.network)
+    const list = byNetwork.get(buffer.network)
     if (list) list.push(buffer)
-    else rooms.set(buffer.network, [buffer])
+    else byNetwork.set(buffer.network, [buffer])
   }
+  const pinned: SidebarEntry[] = []
+  const direct: SidebarEntry[] = []
+  const inNetworks: Buffer[] = []
   function section(network: NetworkStatus, index: number, group: readonly NetworkStatus[]) {
-    const own = rooms.get(network.id) ?? []
-    const queries = own.filter((room) => room.kind === "query")
-    const pinned = new Set(own.filter((room) => room.pinned || room.id === active || waiting(room)).map((room) => room.id))
+    const own = byNetwork.get(network.id) ?? []
+    const server = own.find((room) => room.kind === "server")
+    const rooms: SidebarEntry[] = []
+    for (const kind of ["channel", "query"]) {
+      const peers = own.filter((room) => room.kind === kind)
+      peers.forEach((buffer, index) => {
+        const entry = { network, buffer, peers, index }
+        if (gather && network.muted) rooms.push(entry)
+        else if (buffer.pinned) pinned.push(entry)
+        else if (kind === "query") direct.push(entry)
+        else rooms.push(entry)
+      })
+    }
+    const contents = rooms.map(entry => entry.buffer)
+    if (server) contents.unshift(server)
+    if (!network.muted) inNetworks.push(...contents)
     return {
       network, label: phases[network.phase][0], detail: network.phase === "waiting" ? network.detail : undefined,
-      server: own.find((room) => room.kind === "server"),
-      channels: own.filter((room) => room.kind === "channel"), queries, pinned,
+      server, rooms, foldedBadge: totalBadge(contents), serverBadge: server ? roomBadge(server) : null,
       unread: own.filter(behind).map((room) => room.id),
       up: group[index - 1]?.id, down: group[index + 1]?.id,
       holdsActive: own.some((room) => room.id === active),
     }
   }
-  return { following: following.map(section), quiet: quiet.map(section) }
+  const visible = following.map(section)
+  return {
+    pinned, direct, following: visible, quiet: quiet.map(section),
+    pinnedBadge: totalBadge(pinned.map(entry => entry.buffer)), directBadge: totalBadge(direct.map(entry => entry.buffer)),
+    networksBadge: totalBadge(inNetworks),
+  }
 }
 
 export function unreadTarget(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean, backwards: boolean) {
-  const { following, quiet } = sidebarFor(networks, buffers, active, gather)
-  const rooms = [...following, ...quiet].flatMap(({ server, channels, queries }) =>
-    server ? [server, ...channels, ...queries] : [...channels, ...queries])
+  const { pinned, direct, following, quiet } = sidebarFor(networks, buffers, active, gather)
+  const rooms = [
+    ...pinned.map(entry => entry.buffer), ...direct.map(entry => entry.buffer),
+    ...[...following, ...quiet].flatMap(({ server, rooms }) => [
+      ...(server ? [server] : []), ...rooms.map(entry => entry.buffer),
+    ]),
+  ]
   if (backwards) rooms.reverse()
   const at = rooms.findIndex((entry) => entry.id === active)
   const next = [...rooms.slice(at + 1), ...rooms.slice(0, Math.max(at, 0))].find(waiting)
@@ -155,7 +201,7 @@ export function networkMenu({ network, server, unread, up, down }: NetworkSectio
   const controls = networkControls(network)
   return [
     [
-      ...(server ? [networkItem("server", "Open server messages"), networkItem("join", "Join a channel…"), networkItem("chat", "Start a private chat…")] : []),
+      ...(server ? [networkItem("join", "Join a channel…"), networkItem("chat", "Start a private chat…"), networkItem("server", "Open server messages")] : []),
       folded ? networkItem("expand", "Expand channels") : networkItem("collapse", "Collapse channels"),
       ...(unread.length ? [networkItem("read", "Mark all as read")] : []),
       network.muted ? networkItem("unmute", `Unmute ${network.name}`) : networkItem("mute", `Mute ${network.name}`),

@@ -86,12 +86,8 @@ await dialog.waitFor({ state: "detached" })
 await page.locator(".stage-title .topic-line:focus").waitFor({ timeout: 3_000 })
 check(true, "closing the dialog puts focus back on the topic")
 
-const serverButton = page.locator(".sidebar .network-server").first()
-if ((await serverButton.count()) > 0) {
-  await serverButton.click({ force: true })
-} else {
-  await page.locator(".sidebar .network-head").first().click()
-}
+await page.locator(".sidebar .network-menu").first().click()
+await page.getByRole("menuitem", { name: "Open server messages" }).click()
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "Simnet")
 check(await until(page, async () => (await line(page)) === "Message of the day"), "the server messages show the message of the day in the header", String(await line(page)))
 await page.locator(".stage-title .topic-line").click()
@@ -166,12 +162,8 @@ await phone.page.keyboard.press("Escape")
 await phoneDialog.waitFor({ state: "detached" })
 await phone.page.click("[aria-label='Show networks and channels']")
 await phone.page.waitForFunction(() => document.querySelector(".panes")?.dataset.shown !== "chat")
-const phoneServer = phone.page.locator(".sidebar .network-server").first()
-if ((await phoneServer.count()) > 0) {
-  await phoneServer.tap({ force: true })
-} else {
-  await phone.page.locator(".sidebar .network-head").first().tap()
-}
+await phone.page.locator(".sidebar .network-menu").first().tap()
+await phone.page.getByRole("menuitem", { name: "Open server messages" }).tap()
 await phone.page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "Simnet" && document.querySelector(".panes")?.dataset.shown === "chat")
 const phoneMotdLine = await phone.page.evaluate(() => {
   const topic = document.querySelector(".stage-title .topic-line")
