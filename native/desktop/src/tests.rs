@@ -5387,9 +5387,7 @@ fn follow_replies() {
             "Following after reply {id}"
         );
         if id == 84 {
-            rt.state.settings["background"] = json!(true);
-            rt.request_close();
-            assert!(!rt.state.focused, "minimized window is still attending");
+            rt.window_focus(false);
         }
         advance_fixture();
         wait_for(&mut rt, |s| {
@@ -5399,10 +5397,9 @@ fn follow_replies() {
             assert_eq!(
                 rt.state.chat.channel().unwrap().read_up_to,
                 84,
-                "marked a background message read before blur"
+                "marked a background message read"
             );
             rt.set_live_visible(false);
-            rt.window_focus(false);
             rt.window_focus(true);
             assert_eq!(
                 rt.state.chat.channel().unwrap().read_up_to,
@@ -5438,6 +5435,12 @@ fn follow_replies() {
     assert_eq!(
         rt.state.chat.flash, None,
         "Latest retained a reply highlight"
+    );
+    rt.state.settings["background"] = json!(true);
+    assert_eq!(
+        rt.request_close(),
+        rune::CloseResponse::Close,
+        "a saved Minimize on close choice kept the window open"
     );
 }
 
@@ -8018,23 +8021,28 @@ fn copy_selection() {
 fn device_permission() {
     use blabbrr_core::{DeviceState, Notification};
     use rune_notify::Permission;
+    use std::cell::Cell;
     use std::sync::mpsc::{Sender, channel};
 
     struct FakeDevice {
         requests: Sender<(bool, alerts::Answer)>,
         posted: Sender<u64>,
+        silenced: Sender<bool>,
     }
     impl alerts::Device for FakeDevice {
         fn permission(&self, ask: bool, answer: alerts::Answer) {
             self.requests.send((ask, answer)).unwrap();
         }
-        fn post(&self, session: &str, _: bool, alert: Notification) {
+        fn post(&self, session: &str, silent: bool, alert: Notification) {
             assert_eq!(session, "saved login");
             self.posted.send(alert.message).unwrap();
+            self.silenced.send(silent).unwrap();
         }
     }
     let (requests, incoming) = channel();
     let (posted, delivered) = channel();
+    let (silenced, sounds) = channel();
+    let muted = Cell::new(false);
     let next = |ask| {
         let (asked, response) = incoming.try_recv().expect("missing permission query");
         assert_eq!(asked, ask);
@@ -8045,6 +8053,7 @@ fn device_permission() {
     rt.state.settings["server"] = json!(rt.state.form.get("server"));
     rt.state.settings["username"] = json!("fox");
     rt.state.settings["remember"] = json!(true);
+    rt.state.settings["background"] = json!(true);
     let restored = "saved login";
     rt.state.settings["notificationSession"] = json!(restored);
     rt.update(|s, tx| {
@@ -8100,6 +8109,8 @@ fn device_permission() {
     ] {
         click(&mut rt, "settings");
         click(&mut rt, "section-Account");
+        assert!(rt.find("logout").is_some());
+        assert!(rt.find("quit").is_none());
         replace_input(&mut rt, "password-input-0", "fixture current");
         replace_input(&mut rt, "password-input-1", "fixture replacement");
         replace_input(&mut rt, "password-input-2", "fixture replacement");
@@ -8114,7 +8125,11 @@ fn device_permission() {
                 .any(|el| el.text.as_deref() == Some(result))
         });
     }
-    rt.state.device = Some(Box::new(FakeDevice { requests, posted }));
+    rt.state.device = Some(Box::new(FakeDevice {
+        requests,
+        posted,
+        silenced,
+    }));
     click(&mut rt, "settings");
     let initial = next(false);
     rt.frame(5.1);
@@ -8149,7 +8164,33 @@ fn device_permission() {
         } else {
             assert_eq!(hint, web[name]["hint"].as_str().unwrap());
         }
+        let get = |key: &str| {
+            els.iter()
+                .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} while {name}"))
+        };
+        let mute = get("silent");
+        assert_eq!(mute.role, "checkbox");
+        assert_eq!(mute.label.as_deref(), Some("Mute notification sounds"));
+        let help = "Notifications still appear on this device, without a sound.";
+        assert_eq!(mute.description.as_deref(), Some(help));
+        assert_eq!(get("silent-hint").text.as_deref(), Some(help));
+        assert_eq!(mute.disabled, name != "on", "mute sounds while {name}");
+        assert_eq!(
+            mute.opacity,
+            if name == "on" { 1. } else { 0.5 },
+            "mute sounds while {name}"
+        );
+        assert_eq!(
+            get("mark-silent").fill == blue(),
+            muted.get(),
+            "mute sounds ticked while {name}"
+        );
+        assert_eq!(rt.state.settings["silent"] == true, muted.get());
+        assert!(rt.find("background").is_none());
     };
+    compare(&mut rt, "off");
+    click(&mut rt, "silent");
     compare(&mut rt, "off");
     click(&mut rt, "notifications");
     let grant = next(true);
@@ -8163,6 +8204,33 @@ fn device_permission() {
     grant(Permission::Allowed);
     compare(&mut rt, "on");
     before_grant(Permission::NotDetermined);
+    compare(&mut rt, "on");
+    click(&mut rt, "silent");
+    muted.set(true);
+    compare(&mut rt, "on");
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_focused(&rt, "notifications");
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_focused(&rt, "silent");
+    for ticked in [false, true] {
+        rt.key(Key::Text(" ".into()).into());
+        muted.set(ticked);
+        compare(&mut rt, "on");
+    }
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+    click(&mut rt, "settings");
+    next(false)(Permission::Allowed);
+    click(&mut rt, "section-Notifications");
     compare(&mut rt, "on");
     click(&mut rt, "notifications");
     click(&mut rt, "notifications");
@@ -8200,6 +8268,11 @@ fn device_permission() {
         Some(87),
         "only the latest waiting message should be delivered"
     );
+    assert_eq!(
+        sounds.try_recv().ok(),
+        Some(true),
+        "muted alert had a sound"
+    );
     assert!(delivered.try_recv().is_err());
     notify(&mut rt, 88);
     next(false)(Permission::Unavailable);
@@ -8223,6 +8296,9 @@ fn device_permission() {
         delivered.try_recv().is_err(),
         "posted after switching notifications off"
     );
+    click(&mut rt, "silent");
+    muted.set(false);
+    compare(&mut rt, "on");
     notify(&mut rt, 90);
     let withheld = next(false);
     rt.frame(5.1);
@@ -8233,6 +8309,7 @@ fn device_permission() {
         Some(90),
         "stalled permission read blocked delivery"
     );
+    assert_eq!(sounds.try_recv().ok(), Some(false), "alert lost its sound");
     withheld(Permission::Denied);
     compare(&mut rt, "on");
     notify(&mut rt, 91);
