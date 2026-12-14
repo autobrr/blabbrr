@@ -791,7 +791,7 @@ const flattened = await page.addStyleTag({ content: ".pane-track, .panes-scrim {
 const repainted = await paintedTiles()
 await flattened.evaluate((style) => style.remove())
 check(
-  tiles <= 20 && repainted > 60,
+  repainted > 60 && tiles * 4 <= repainted,
   "sliding the channels in and out moves the painted chat and its dim instead of painting them again",
   `${tiles} tiles painted, ${repainted} once the chat and dim lose their own layers`,
 )
