@@ -49,6 +49,11 @@ EOF
             version=${GITHUB_REF_NAME#v}
         fi
         export BLABBRR_VERSION=${version%%[-+]*}
+        identity=${BLABBRR_SIGN_IDENTITY:-}
+        if [[ ${GITHUB_REF_TYPE:-} == tag && $identity != autobrr ]]; then
+            echo "Release builds must be signed by autobrr" >&2
+            exit 1
+        fi
         bash native/macos.sh --package "$binary"
         mkdir "$work/disk" "$work/mount"
         ditto "$(dirname "$binary")/blabbrr.app" "$work/disk/blabbrr.app"
@@ -59,6 +64,11 @@ EOF
         trap 'hdiutil detach "$work/mount"' EXIT
         app="$work/mount/blabbrr.app"
         codesign --verify --strict "$app"
+        if [[ -n $identity ]]; then
+            signature=$(codesign --display --verbose=2 --requirements - "$app" 2>&1)
+            grep -Fxq "Authority=$identity" <<< "$signature"
+            grep -Eq '^designated => identifier "org\.autobrr\.blabbrr" and certificate leaf = H"[0-9a-f]{40}"$' <<< "$signature"
+        fi
         test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$BLABBRR_VERSION"
         test -s "$app/Contents/Resources/blabbrr.icns"
         "$app/Contents/MacOS/blabbrr" --font-licenses > "$work/licenses.txt"
