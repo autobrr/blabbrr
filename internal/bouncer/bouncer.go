@@ -70,6 +70,7 @@ type Snapshot struct {
 }
 
 type Options struct {
+	Autobrr  bool
 	Timing   ircconn.Timing
 	Icons    IconSource
 	Previews PreviewSource
@@ -97,6 +98,7 @@ type Bouncer struct {
 }
 
 type network struct {
+	live       liveNetwork
 	id         domain.NetworkID
 	config     domain.NetworkConfig
 	session    *ircconn.Session
@@ -396,7 +398,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	config, away := running.config, running.away
 	b.mu.Unlock()
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
-	session := ircconn.Start(ctx, ircconn.Config{
+	connection := ircconn.Config{
 		Address:         config.Address,
 		TLS:             config.TLS,
 		Nick:            config.Nick,
@@ -410,7 +412,14 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 		Ignored:         config.Ignored,
 		Away:            away,
 		Timing:          b.options.Timing,
-	}, sink)
+	}
+	if _, _, soju := sojuBinding(config); b.options.Autobrr && !soju && config.Upstream == "" {
+		connection.Live = true
+		connection.OnSupport = func(support ircconn.Support) {
+			sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
+		}
+	}
+	session := ircconn.Start(ctx, connection, sink)
 	b.mu.Lock()
 	running.session = session
 	b.mu.Unlock()
@@ -418,6 +427,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 }
 
 func (b *Bouncer) disconnect(running *network) {
+	running.live.reset()
 	b.mu.Lock()
 	session := running.session
 	running.session = nil
@@ -451,6 +461,7 @@ func (b *Bouncer) stopSessions() {
 	b.mu.RLock()
 	sessions := make([]*ircconn.Session, 0, len(b.networks))
 	for _, running := range b.networks {
+		running.live.reset()
 		if running.session != nil {
 			sessions = append(sessions, running.session)
 		}
@@ -580,6 +591,9 @@ func (b *Bouncer) forgetOnce(ctx context.Context, running *network) {
 }
 
 func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
+	if status.Phase != domain.PhaseReady && status.Phase != domain.PhaseJoining {
+		running.live.reset()
+	}
 	b.mu.Lock()
 	running.status.Phase = status.Phase
 	running.status.Detail = status.Detail

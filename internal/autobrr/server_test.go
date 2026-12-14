@@ -1,0 +1,303 @@
+package autobrr
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/rs/zerolog"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/hub"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+type fixture struct {
+	server   *simnet.Server
+	address  string
+	password string
+	cert     *x509.Certificate
+	store    *history.Store
+	events   *hub.Subscription
+}
+
+func start(t testing.TB) fixture {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	store, err := history.Open(ctx, filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, _, err := auth.New(store, auth.Options{}).Create(ctx, auth.Credentials{Username: "ivy", Password: "local-fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	server.Join("Bot[", "#feed")
+	server.Join("Other", "#private")
+	log := zerolog.Nop()
+	events := hub.New()
+	feed := events.Subscribe(256)
+	t.Cleanup(feed.Close)
+	chat := bouncer.New(store, events, log, bouncer.Options{Autobrr: true})
+	group, workers := errgroup.WithContext(ctx)
+	group.Go(func() error { return chat.Run(workers) })
+	t.Cleanup(func() {
+		cancel()
+		if err := group.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := chat.AddNetwork(ctx, domain.NetworkConfig{
+		Name: "local", Address: server.Addr(), Nick: "reader",
+		Channels: []domain.ChannelConfig{{Name: "#feed"}, {Name: "#private"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(http.NotFoundHandler())
+	tc, certificate := ts.TLS.Clone(), ts.Certificate()
+	ts.Close()
+	var network net.ListenConfig
+	tcp, err := network.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := tls.NewListener(tcp, tc)
+	group.Go(func() error { return serve(workers, listener, chat, log) })
+	password, err := bouncer.IssueAutobrrGrant(ctx, store, "local", []string{"#feed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := fixture{server: server, address: listener.Addr().String(), password: password, cert: certificate, store: store, events: feed}
+	for range 2 {
+		result.waitFor(t, func(m domain.Message) bool { return m.Kind == domain.KindJoin && m.Self })
+	}
+	return result
+}
+
+func (f fixture) waitFor(t testing.TB, match func(domain.Message) bool) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case event := <-f.events.Events():
+			if message, ok := event.(domain.MessageAppended); ok && match(message.Message) {
+				return
+			}
+		case <-f.events.Lagged():
+			t.Fatal("the test did not keep up with chat")
+		case <-deadline.C:
+			t.Fatal("no matching chat event")
+		}
+	}
+}
+
+type peer struct {
+	net.Conn
+	read *bufio.Reader
+}
+
+func (f fixture) connect(t testing.TB, password string) peer {
+	t.Helper()
+	roots := x509.NewCertPool()
+	roots.AddCert(f.cert)
+	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	conn, err := dialer.DialContext(t.Context(), "tcp", f.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	p := peer{Conn: conn, read: bufio.NewReader(conn)}
+	p.send(t, "PASS "+password, "NICK observer", "USER observer s e observer")
+	return p
+}
+
+func (p peer) send(t testing.TB, lines ...string) {
+	t.Helper()
+	for _, line := range lines {
+		if _, err := fmt.Fprintf(p.Conn, "%s\r\n", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (p peer) expect(t testing.TB, parts ...string) {
+	t.Helper()
+	for _, part := range parts {
+		line, err := p.read.ReadString('\n')
+		if err != nil || !strings.HasSuffix(line, "\r\n") || !strings.Contains(line, part) {
+			t.Fatalf("expected %q, got %q (%v)", part, line, err)
+		}
+	}
+}
+
+func (p peer) closed(t testing.TB) {
+	t.Helper()
+	line, err := p.read.ReadString('\n')
+	var ne net.Error
+	if len(line) != 0 || err == nil || (errors.As(err, &ne) && ne.Timeout()) {
+		t.Fatalf("expected a closed connection, got %q (%v)", line, err)
+	}
+}
+
+func TestAutobrrReceivesOnlyNewAuthorizedAnnouncementsOverTLS(t *testing.T) {
+	f := start(t)
+	var sent atomic.Int64
+	f.server.OnHeard(func(simnet.Heard) { sent.Add(1) })
+	post := func(text string) {
+		f.server.Say("Bot[", "#feed", text)
+		f.waitFor(t, func(m domain.Message) bool { return m.Text == text })
+	}
+	post("before")
+	bad := f.connect(t, "incorrect")
+	bad.expect(t, " 464 ")
+	bad.closed(t)
+	p := f.connect(t, f.password)
+	p.expect(t, " 001 observer ", " 005 observer CASEMAPPING=rfc1459 CHANTYPES=# ", " 376 observer ")
+	p.send(t, "JOIN #private", "PRIVMSG #feed :injected", "JOIN #feed")
+	p.expect(t, " 403 ", " 481 ", " JOIN #feed", " 353 observer = #feed ", " 366 observer #feed ")
+	f.server.Say("Bot[", "reader", "direct")
+	f.server.Say("Other", "#private", "not granted")
+	f.server.Notice("Bot[", "#feed", "notice")
+	f.server.SayTagged("Bot[", "#feed", "backfill", map[string]string{"batch": "old"})
+	f.server.Say("Bot[", "#feed", "\x0304example\x0f release")
+	post("next")
+	p.expect(t, ":Bot[!b@b PRIVMSG #feed :\x0304example\x0f release\r\n", " PRIVMSG #feed :next\r\n")
+	p.send(t, "PING :probe42")
+	p.expect(t, "PONG :probe42")
+	if sent.Load() != 0 {
+		t.Fatal("the read-only connection sent upstream traffic")
+	}
+	if err := f.store.RevokeAutobrr(t.Context(), "local"); err != nil {
+		t.Fatal(err)
+	}
+	post("after revocation")
+	p.closed(t)
+	again := f.connect(t, f.password)
+	again.expect(t, " 464 ")
+	post("still in chat")
+}
+
+func TestUpstreamLossClosesAutobrr(t *testing.T) {
+	f := start(t)
+	p := f.connect(t, f.password)
+	p.expect(t, " 001 ", " 005 ", " 376 ")
+	p.send(t, "JOIN #feed")
+	p.expect(t, " JOIN #feed", " 353 ", " 366 ")
+	f.server.DropConnections()
+	p.closed(t)
+}
+
+func TestListenerRequiresExplicitTLSConfiguration(t *testing.T) {
+	for _, c := range []Config{{Listen: "127.0.0.1:0"}, {Cert: "c", Key: "k"}, {Listen: "127.0.0.1:0", Cert: "missing", Key: "missing"}} {
+		if err := c.Serve(t.Context(), nil, zerolog.Nop()); err == nil {
+			t.Fatal("started without a TLS identity")
+		}
+	}
+	if err := (Config{}).Serve(t.Context(), nil, zerolog.Nop()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAutobrrWaitsForStartupButRejectsInvalidLoginsImmediately(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		begin := time.Now()
+		if _, err := awaitUpstream(ctx, func() (*bouncer.Feed, error) { return nil, bouncer.ErrAutobrrLogin }); !errors.Is(err, bouncer.ErrAutobrrLogin) || time.Since(begin) != 0 {
+			t.Fatalf("rejected login took %s (%v)", time.Since(begin), err)
+		}
+		ready := new(bouncer.Feed)
+		feed, err := awaitUpstream(ctx, func() (*bouncer.Feed, error) {
+			if time.Since(begin) < time.Second {
+				return nil, bouncer.ErrOffline
+			}
+			return ready, nil
+		})
+		if err != nil || feed != ready || time.Since(begin) >= registrationTimeout {
+			t.Fatalf("could not wait for join: %s (%v)", time.Since(begin), err)
+		}
+		begin = time.Now()
+		_, err = awaitUpstream(ctx, func() (*bouncer.Feed, error) { return nil, bouncer.ErrOffline })
+		if !errors.Is(err, bouncer.ErrOffline) || time.Since(begin) >= registrationTimeout {
+			t.Fatalf("missing upstream took %s (%v)", time.Since(begin), err)
+		}
+		short, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		_, err = awaitUpstream(short, func() (*bouncer.Feed, error) { return nil, bouncer.ErrOffline })
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("registration ignored cancellation: %v", err)
+		}
+	})
+}
+
+func TestAutobrrRestartsWithoutReplayingTheGap(t *testing.T) {
+	f := start(t)
+	attach := func() peer {
+		t.Helper()
+		p := f.connect(t, f.password)
+		p.expect(t, " 001 ", " 005 ", " 376 ")
+		p.send(t, "JOIN #feed")
+		p.expect(t, " JOIN #feed", " 353 ", " 366 ")
+		return p
+	}
+	p := attach()
+	f.server.Say("Bot[", "#feed", "first")
+	p.expect(t, " PRIVMSG #feed :first\r\n")
+	p.send(t, "QUIT")
+	p.closed(t)
+	f.server.Say("Bot[", "#feed", "missed")
+	f.waitFor(t, func(m domain.Message) bool { return m.Text == "missed" })
+	back := attach()
+	f.server.Say("Bot[", "#feed", "new")
+	back.expect(t, " PRIVMSG #feed :new\r\n")
+	if got := f.server.Members("#feed"); len(got) != 2 {
+		t.Fatalf("autobrr changed upstream membership: %v", got)
+	}
+	f.server.Say("Bot[", "#feed", "after")
+	f.waitFor(t, func(m domain.Message) bool {
+		if m.Kind == domain.KindJoin || m.Kind == domain.KindPart {
+			t.Errorf("unexpected upstream membership event: %+v", m)
+		}
+		return m.Text == "after"
+	})
+	back.expect(t, " PRIVMSG #feed :after\r\n")
+}
+
+func TestAutobrrLimitsFramesAndRefusesChannelKeys(t *testing.T) {
+	f := start(t)
+	p := f.connect(t, f.password)
+	p.expect(t, " 001 ", " 005 ", " 376 ")
+	p.send(t, "JOIN #feed key", "PING :still here")
+	p.expect(t, " 475 ", "PONG :still here")
+	p.send(t, "PING :"+strings.Repeat("x", maxFrame))
+	p.closed(t)
+}
