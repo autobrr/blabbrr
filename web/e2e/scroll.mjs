@@ -67,7 +67,8 @@ const bufferId = await page.evaluate(() => Number(localStorage.getItem("snug.las
 await page.evaluate(() => {
   window.blabbrrFrames = []
   window.blabbrrLongTasks = []
-  new PerformanceObserver((list) => window.blabbrrLongTasks.push(...list.getEntries().map((entry) => entry.duration))).observe({ type: "longtask" })
+  window.blabbrrScrollPhases = []
+  new PerformanceObserver((list) => window.blabbrrLongTasks.push(...list.getEntries())).observe({ type: "longtask" })
   let last = performance.now()
   const tick = (now) => {
     window.blabbrrFrames.push(now - last)
@@ -76,6 +77,10 @@ await page.evaluate(() => {
   }
   requestAnimationFrame(tick)
 })
+
+const phase = (name) => page.evaluate((name) => {
+  window.blabbrrScrollPhases.push(performance.mark(name))
+}, name)
 
 const trace = process.env.BLABBRR_TRACE
 if (trace !== undefined) {
@@ -114,6 +119,7 @@ const holdStill = () => page.evaluate(() => new Promise((resolve) => {
   requestAnimationFrame(tick)
 }))
 
+await phase("reading near the latest message")
 await page.evaluate((delta) => {
   document.querySelector(".scroller").scrollTop -= delta
 }, viewport.height * 2)
@@ -122,6 +128,7 @@ const near = await holdStill()
 check(near.worst <= 0.5 && near.grew > 0, "new messages arrive below without moving what is being read", `${near.grew} rows arrived, worst ${near.worst.toFixed(2)} px in 6 s`)
 check(/new (message|mention)/.test((await page.locator(".pill-bottom").textContent()) ?? ""), "the new-message count shows while reading back", (await page.locator(".pill-bottom").textContent()) ?? "")
 
+await phase("flinging to the top")
 const flung = await page.evaluate(() => new Promise((resolve) => {
   const box = document.querySelector(".scroller")
   const rowsBefore = box.querySelectorAll("[data-row^='m']").length
@@ -159,6 +166,7 @@ const fewestUpSteps = 220
 const mostUpSteps = 900
 const wantedBack = 2000
 let upSteps = 0
+await phase("paging back")
 const upStarted = performance.now()
 const pacedPxPerSecond = Number(process.env.BLABBRR_SCROLL_SPEED ?? 0)
 for (let back = 0; upSteps < fewestUpSteps || (back <= wantedBack && upSteps < mostUpSteps); upSteps++) {
@@ -199,11 +207,13 @@ check(maxRows <= 800 && maxChunks <= 16, "the page keeps a bounded number of row
 check(far.lastId < start.lastId, "newer messages were dropped from the page while reading far back", `newest shown ${far.lastId}, was ${start.lastId}`)
 check(start.firstId - far.firstId > 1600, "scrolled thousands of messages back", `${start.firstId - far.firstId} ids`)
 
+await phase("holding still in history")
 const held = await holdStill()
 guest?.close()
 check(held.worst <= 0.5, "nothing moves while the reader holds still and the channel keeps talking", `worst ${held.worst.toFixed(2)} px in 6 s`)
 
 const contiguous = async () => {
+  await phase("checking message order")
   const shown = await page.evaluate(() => [...document.querySelectorAll(".scroller [data-row^='m']")].map((row) => Number(row.dataset.row.slice(1))))
   const expected = []
   let cursor = shown[0] - 1
@@ -223,6 +233,7 @@ check(run.same && run.shown.length > 0, "the rows on the page are exactly the se
 const pill = page.locator(".pill-bottom")
 check(await pill.isVisible(), "a jump-to-latest control shows while reading back", (await pill.textContent()) ?? "")
 
+await phase("paging forward")
 const downSteps = 60
 worstDrift = 0
 for (let index = 0; index < downSteps; index++) {
@@ -242,6 +253,7 @@ check(worstDrift <= 1, "a row keeps its place while scrolling forward through hi
 run = await contiguous()
 check(run.same, "still no gap after paging forward", `${run.shown.length} rows`)
 
+await phase("jump to latest")
 await pill.click()
 await settle()
 await page.waitForFunction(() => document.querySelector(".scroller").scrollTop === 0, null, { timeout: 5000 })
@@ -253,19 +265,22 @@ check(!(await pill.isVisible()), "the jump control goes away at the bottom")
 
 const perf = await page.evaluate(() => {
   const sorted = [...window.blabbrrFrames].sort((left, right) => left - right)
+  const longest = window.blabbrrLongTasks.sort((left, right) => right.duration - left.duration)[0]
   return {
     frames: sorted.length,
     median: sorted[Math.floor(sorted.length / 2)],
     p99: sorted[Math.floor(sorted.length * 0.99)],
     worst: sorted.at(-1),
     longTasks: window.blabbrrLongTasks.length,
-    longestTask: Math.max(0, ...window.blabbrrLongTasks),
+    longestTask: longest?.duration ?? 0,
+    longestPhase: longest ? window.blabbrrScrollPhases.findLast((mark) => mark.startTime <= longest.startTime)?.name ?? "setup" : null,
     heapMB: performance.memory === undefined ? null : Math.round(performance.memory.usedJSHeapSize / 1048576),
     domNodes: document.querySelectorAll("*").length,
   }
 })
 console.log("frames", JSON.stringify(perf))
-check(perf.longestTask < 100, "no long freeze while scrolling", `${perf.longTasks} long tasks, longest ${Math.round(perf.longestTask)} ms`)
+const where = perf.longestPhase ? ` during ${perf.longestPhase}` : ""
+check(perf.longestTask < 100, "no long freeze while scrolling", `${perf.longTasks} long tasks, longest ${Math.round(perf.longestTask)} ms${where}`)
 
 const real = problems.filter((problem) => !problem.includes("Service Worker registration blocked"))
 check(real.length === 0, "no console errors", real.join(" | "))

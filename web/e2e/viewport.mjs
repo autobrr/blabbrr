@@ -187,6 +187,7 @@ async function longChatSwipeGaps() {
       const chat = panes.querySelector(".pane-chat")
       const sideWidth = panes.querySelector(".pane-side").getBoundingClientRect().width
       const destination = target === "start" ? sideWidth : -sideWidth
+      const atDestination = (frame) => Math.abs(frame.left - destination) < 1
       const frames = []
       let released = false
       let running = true
@@ -211,12 +212,12 @@ async function longChatSwipeGaps() {
       send("touchend")
       const deadline = performance.now() + 4000
       while (performance.now() < deadline) {
-        if (panes.dataset.shown === target && Math.abs(chat.getBoundingClientRect().left - destination) < 1) break
+        if (panes.dataset.shown === target && atDestination(frames.at(-1))) break
         await new Promise(requestAnimationFrame)
       }
       running = false
       const first = frames.findIndex((frame) => Math.abs(frame.left) >= 1)
-      const arrived = frames.findIndex((frame, index) => index >= Math.max(0, first) && Math.abs(frame.left - destination) < 1)
+      const arrived = frames.findIndex(atDestination)
       const motion = first >= 0 && arrived >= first ? frames.slice(first, arrived + 1) : []
       let dragGap = 0
       let glideGap = 0
