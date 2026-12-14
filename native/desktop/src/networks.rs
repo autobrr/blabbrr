@@ -191,6 +191,7 @@ impl Window {
             &chrome::DOWN
         };
         let mut group = col()
+            .key(format!("sidebar-group-{key}"))
             .w_full()
             .role("region")
             .label(title)

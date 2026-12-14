@@ -1544,7 +1544,7 @@ try {
   }, catalog.themes)
   await page.keyboard.press("Escape")
   await palette.waitFor({ state: "hidden" })
-  await composer.fill("/query CopperComet Hello from Chromium")
+  await composer.fill("/query CopperComet")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "CopperComet")
   const privateRooms = []
