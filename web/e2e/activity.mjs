@@ -2355,47 +2355,72 @@ async function networkProblemDots(url) {
   const { browser, page } = await openHistory(url, ".sidebar .network-head")
   try {
     await page.evaluate(() => document.fonts.ready)
+    const expectedDots = ["none", "problem", "busy", "busy", "busy", "off"]
+    const expectedTooltips = [null, "Reconnecting: connection refused", "Connecting", "Signing in", "Joining channels", "Switched off"]
     const styles = []
     for (const [theme, scheme] of [["meridian", "dark"], ["meridian", "light"]]) {
       await switchTheme(page, theme, scheme)
+      assert.equal(await page.locator(".sidebar .network-phase").count(), 0)
       const sidebarDots = await measureControls(page.locator(".sidebar .network-head .phase-dot"))
-      const sidebarPhases = await page.locator(".sidebar .network-head").evaluateAll((heads) =>
+      const sidebarMeta = await page.locator(".sidebar .network-head").evaluateAll((heads) =>
         heads.map((head) => {
           const dot = head.querySelector(".phase-dot")
           const rect = dot.getBoundingClientRect()
-          return { phase: head.dataset.phase, problem: dot.hasAttribute("data-problem"), width: rect.width, height: rect.height }
+          return {
+            phase: head.dataset.phase,
+            dot: dot.dataset.dot,
+            title: head.getAttribute("title"),
+            text: head.textContent.trim(),
+            width: rect.width,
+            height: rect.height,
+          }
         }),
       )
-      assert.equal(sidebarPhases.length, 6)
-      assert.deepEqual(sidebarPhases.filter((entry) => entry.problem).map((entry) => entry.phase), ["waiting"])
-      const sidebar = sidebarDots[1]
-      assert.equal(sidebar.fill[3], 1)
-      for (const [index, entry] of sidebarPhases.entries()) {
-        assert.ok(Math.abs(entry.width - sidebar.height) < 0.2 && Math.abs(entry.height - sidebar.height) < 0.2)
-        if (entry.phase !== "waiting") assert.equal(sidebarDots[index].fill[3], 0)
+      assert.equal(sidebarMeta.length, 6)
+      assert.deepEqual(sidebarMeta.map((entry) => entry.dot), expectedDots)
+      assert.deepEqual(sidebarMeta.map((entry) => entry.title), expectedTooltips)
+      assert.deepEqual(sidebarMeta.map((entry) => entry.text), ["RReadyNet", "PProblemNet", "DDialNet", "AAuthNet", "JJoinNet", "OOffNet"])
+      const size = sidebarDots[1].height
+      for (const [index, entry] of sidebarMeta.entries()) {
+        assert.ok(Math.abs(entry.width - size) < 0.2 && Math.abs(entry.height - size) < 0.2)
+        assert.equal(sidebarDots[index].fill[3], entry.dot === "none" ? 0 : 1)
       }
       const panel = await openSettings(page, "networks")
       await panel.locator(".network-card").first().waitFor()
       const cardDots = await measureControls(panel.locator(".network-card .phase-dot"))
-      const cardPhases = await panel.locator(".network-card").evaluateAll((cards) =>
+      const cardMeta = await panel.locator(".network-card").evaluateAll((cards) =>
         cards.map((card) => {
           const dot = card.querySelector(".phase-dot")
+          const status = card.querySelector("p")
           const rect = dot.getBoundingClientRect()
-          return { phase: card.dataset.phase, problem: dot.hasAttribute("data-problem"), width: rect.width, height: rect.height, x: rect.x }
+          return {
+            phase: card.dataset.phase,
+            dot: dot.dataset.dot,
+            title: status.getAttribute("title"),
+            width: rect.width,
+            height: rect.height,
+            x: rect.x,
+          }
         }),
       )
-      assert.equal(cardPhases.length, 6)
-      assert.deepEqual(cardPhases.filter((entry) => entry.problem).map((entry) => entry.phase), ["waiting"])
-      const settings = cardDots[1]
-      assert.deepEqual(settings.fill, sidebar.fill)
-      assert.ok(Math.abs(settings.height - sidebar.height) < 0.2)
-      for (const [index, entry] of cardPhases.entries()) {
-        assert.ok(Math.abs(entry.width - settings.height) < 0.2 && Math.abs(entry.height - settings.height) < 0.2)
-        assert.ok(Math.abs(entry.x - cardPhases[0].x) < 0.2)
-        if (entry.phase !== "waiting") assert.equal(cardDots[index].fill[3], 0)
+      assert.equal(cardMeta.length, 6)
+      assert.deepEqual(cardMeta.map((entry) => entry.dot), expectedDots)
+      assert.deepEqual(cardMeta.map((entry) => entry.title), expectedTooltips)
+      assert.deepEqual(cardDots[1].fill, sidebarDots[1].fill)
+      for (const [index, entry] of cardMeta.entries()) {
+        assert.equal(cardDots[index].fill[3], entry.dot === "none" ? 0 : 1)
+        assert.ok(Math.abs(entry.width - size) < 0.2 && Math.abs(entry.height - size) < 0.2)
+        assert.ok(Math.abs(entry.x - cardMeta[0].x) < 0.2)
       }
       await dismissPanel(page, "settings")
-      styles.push({ theme, scheme, sidebar, settings })
+      styles.push({
+        theme,
+        scheme,
+        size,
+        tooltips: expectedTooltips,
+        sidebar: sidebarDots.map((dot) => dot.fill),
+        settings: cardDots.map((dot) => dot.fill),
+      })
     }
     return styles
   } finally {

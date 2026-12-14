@@ -877,12 +877,6 @@
     opacity: 0.55;
   }
 
-  .network-phase {
-    font-weight: 500;
-    font-size: 0.75rem;
-    color: var(--accent-ink);
-  }
-
   .network-detail,
   .list-label {
     padding: 0 0.5rem 0.25rem var(--name-start);
@@ -899,8 +893,16 @@
     background: transparent;
   }
 
-  .phase-dot[data-problem] {
+  .phase-dot[data-dot="problem"] {
     background: var(--destructive);
+  }
+
+  .phase-dot[data-dot="busy"] {
+    background: var(--accent-ink);
+  }
+
+  .phase-dot[data-dot="off"] {
+    background: var(--quiet-ink);
   }
 
   .list-label {

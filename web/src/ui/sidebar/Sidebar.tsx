@@ -117,7 +117,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   }
 
   const networkSection = (section: NetworkSection, grip: Grip) => {
-    const { network, server, channels, queries, label, problem, pinned, unread } = section
+    const { network, server, channels, queries, dot, tooltip, pinned, unread } = section
     const shut = folded.has(network.id)
     const privateTucked = shut && queries.every((buffer) => !pinned.has(buffer.id))
     return (
@@ -144,14 +144,13 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
                 data-muted={network.muted ? "" : undefined}
                 aria-expanded={!shut}
                 aria-controls={`${listId}-${network.id}`}
-                title={network.detail}
+                title={tooltip}
                 onClick={() => setFolded(network.id, !shut)}
               >
                 <ChevronDown className="network-chevron" data-state={shut ? "closed" : "open"} aria-hidden />
                 {marked && <NetworkMark network={network} />}
                 <span className="network-name">{network.name}</span>
-                <span className="phase-dot" data-problem={problem ? "" : undefined} aria-hidden />
-                {label !== "" && <span className="network-phase">{label}</span>}
+                <span className="phase-dot" data-dot={dot} aria-hidden />
                 {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
               </button>
               {server !== undefined && (
@@ -187,14 +186,13 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
                 data-phase={network.phase}
                 data-muted={network.muted ? "" : undefined}
                 aria-current={server !== undefined && server.id === active ? "page" : undefined}
-                title={network.detail}
+                title={tooltip}
                 disabled={server === undefined}
                 onClick={() => server !== undefined && onPick(server.id)}
               >
                 {marked && <NetworkMark network={network} />}
                 <span className="network-name">{network.name}</span>
-                <span className="phase-dot" data-problem={problem ? "" : undefined} aria-hidden />
-                {label !== "" && <span className="network-phase">{label}</span>}
+                <span className="phase-dot" data-dot={dot} aria-hidden />
                 {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
               </button>
             </>

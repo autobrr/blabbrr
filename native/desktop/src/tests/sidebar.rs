@@ -310,11 +310,17 @@ fn network_problem_dots() {
         rt.state.chat.networks.len() == 6 && rt.find("sidebar-phase-2").is_some()
     });
     let expected = [json!(["meridian", "dark"]), json!(["meridian", "light"])];
-    let check_dot = |rt: &Runtime<Window>, prefix: &str, measured: &Value, label: &str| {
+    let check_dots = |rt: &Runtime<Window>,
+                      dot_prefix: &str,
+                      tip_prefix: &str,
+                      fills: &Value,
+                      tooltips: &Value,
+                      height: f32,
+                      label: &str| {
         let elements = rt.elements();
-        let height = measured["height"].as_f64().unwrap() as f32;
         for id in 1..=6 {
-            let key = format!("{prefix}-{id}");
+            let index = id - 1;
+            let key = format!("{dot_prefix}-{id}");
             let dot = elements
                 .iter()
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str()))
@@ -324,15 +330,25 @@ fn network_problem_dots() {
                 "{label}: {key} Rune {:?}, Chromium {height}",
                 dot.rect
             );
-            if id == 2 {
-                compare_ink(dot.fill, &measured["fill"], label);
-            } else {
+            if id == 1 {
                 assert_eq!(
                     dot.fill,
                     Color::TRANSPARENT,
                     "{label}: {key} should be clear"
                 );
+            } else {
+                compare_ink(dot.fill, &fills[index], &format!("{label} {key}"));
             }
+            let tip_key = format!("{tip_prefix}-{id}");
+            let holder = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(tip_key.as_str()))
+                .unwrap_or_else(|| panic!("{label}: missing {tip_key}"));
+            assert_eq!(
+                holder.help.as_deref(),
+                tooltips[index].as_str(),
+                "{label}: {tip_key} tooltip"
+            );
         }
     };
     for sample in measured_cases(&web, &expected, |v| json!([v["theme"], v["scheme"]])) {
@@ -342,19 +358,40 @@ fn network_problem_dots() {
         rt.frame(0.016);
         rt.settle_all();
         rt.frame(0.016);
+        let size = sample["size"].as_f64().unwrap() as f32;
         let mode = format!("{} {}", sample["theme"], sample["scheme"]);
-        check_dot(
+        check_dots(
             &rt,
             "sidebar-phase",
+            "network",
             &sample["sidebar"],
+            &sample["tooltips"],
+            size,
             &format!("sidebar {mode}"),
         );
+        for word in [
+            "Connecting",
+            "Signing in",
+            "Joining channels",
+            "Reconnecting",
+            "Off",
+        ] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .all(|e| e.exiting || e.text.as_deref() != Some(word)),
+                "sidebar {mode}: unexpected inline phase text {word}"
+            );
+        }
         rt.state.chat.preferences["networkClick"] = json!("fold");
         rt.frame(0.016);
-        check_dot(
+        check_dots(
             &rt,
             "sidebar-phase",
+            "network",
             &sample["sidebar"],
+            &sample["tooltips"],
+            size,
             &format!("sidebar fold {mode}"),
         );
         rt.state.chat.preferences["networkClick"] = json!("open");
@@ -362,10 +399,13 @@ fn network_problem_dots() {
         click(&mut rt, "settings");
         click(&mut rt, "section-Networks");
         rt.frame(0.016);
-        check_dot(
+        check_dots(
             &rt,
             "network-phase",
+            "network-status",
             &sample["settings"],
+            &sample["tooltips"],
+            size,
             &format!("settings {mode}"),
         );
         let elements = rt.elements();
