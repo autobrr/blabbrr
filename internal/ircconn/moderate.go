@@ -17,7 +17,7 @@ type waiter struct {
 }
 
 func (s *Session) Moderate(ctx context.Context, channel string, action moderation.Action) error {
-	if !s.conn.Connected() {
+	if !s.online() {
 		return ErrOffline
 	}
 	steps, err := s.server().Plan(s.seat(channel, action.Nick), action)
@@ -50,7 +50,7 @@ type reader struct {
 }
 
 func (s *Session) Settings(ctx context.Context, channel string) (moderation.Settings, error) {
-	if !s.conn.Connected() {
+	if !s.online() {
 		return moderation.Settings{}, ErrOffline
 	}
 	reading, err := s.server().Read(s.seat(channel, ""))
@@ -94,7 +94,7 @@ func (s *Session) stopReading(pending *reader) {
 
 func (s *Session) Powers(channel string) []moderation.Kind {
 	seat := s.seat(channel, "")
-	if !seat.Joined || !s.conn.Connected() {
+	if !seat.Joined || !s.online() {
 		return nil
 	}
 	return s.server().Powers(seat.Me)
@@ -152,6 +152,7 @@ func (s *Session) onAnswer(_ string, message ircmsg.Message, err error) {
 	reply := moderation.Reply{Nick: message.Nick(), Command: message.Command, Params: message.Params}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.answerInquiriesLocked(message)
 	for _, pending := range s.readers {
 		if !pending.reading.Done() && pending.reading.Take(reply) && pending.reading.Done() {
 			close(pending.finished)
@@ -171,6 +172,7 @@ func (s *Session) dropWaitersLocked() {
 		settle(pending, ErrOffline)
 	}
 	s.waiters = nil
+	s.dropInquiriesLocked()
 	for _, pending := range s.readers {
 		if !pending.offline && !pending.reading.Done() {
 			pending.offline = true

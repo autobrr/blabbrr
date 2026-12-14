@@ -198,6 +198,7 @@ type ChatterOptions struct {
 	UserNick  string
 	HoldNick  time.Duration
 	TalkEvery time.Duration
+	Still     bool
 }
 
 func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
@@ -214,9 +215,16 @@ func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
 	for _, role := range demoRoles {
 		server.Mode("ChanServ", role.channel, role.change, role.nick)
 	}
+	if options.Still {
+		<-ctx.Done()
+		return
+	}
 
 	replies := make(chan Heard, 64)
 	server.OnHeard(func(heard Heard) {
+		if heard.Command == "NOTICE" {
+			return
+		}
 		select {
 		case replies <- heard:
 		default:

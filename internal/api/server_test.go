@@ -855,9 +855,13 @@ func TestTheServerBufferTakesCommandsAndSaysPlainlyWhatItCannotDo(t *testing.T) 
 	if code != http.StatusBadRequest || !strings.Contains(body, `"a raw line is one line of text"`) {
 		t.Errorf("a raw line with a line break answered %d %s, want it refused as one line", code, body)
 	}
-	code, body = send("/whois zeph")
-	if code != http.StatusBadRequest || !strings.Contains(body, `"blabbrr does not know /whois. To send it to the server as it is, type /quote WHOIS zeph"`) {
+	code, body = send("/motd irc.example")
+	if code != http.StatusBadRequest || !strings.Contains(body, `"blabbrr does not know /motd. To send it to the server as it is, type /quote MOTD irc.example"`) {
 		t.Errorf("an unknown command answered %d %s, want the way to send it anyway", code, body)
+	}
+	code, body = send("/msg nobody hello")
+	if code != http.StatusConflict || !strings.Contains(body, `"No such nick/channel"`) {
+		t.Errorf("a message the network refused answered %d %s, want the reason the network gave", code, body)
 	}
 	code, body = send("/join #help")
 	var joined struct {

@@ -32,6 +32,7 @@ func demoCommand(load func() settings) *cobra.Command {
 		nick      string
 		seed      int
 		talkEvery time.Duration
+		still     bool
 		simListen string
 	)
 	command := &cobra.Command{
@@ -49,7 +50,7 @@ func demoCommand(load func() settings) *cobra.Command {
 					return err
 				},
 				alongside: func(ctx context.Context) {
-					simnet.RunChatter(ctx, server, simnet.ChatterOptions{UserNick: nick, HoldNick: 8 * time.Second, TalkEvery: talkEvery})
+					simnet.RunChatter(ctx, server, simnet.ChatterOptions{UserNick: nick, HoldNick: 8 * time.Second, TalkEvery: talkEvery, Still: still})
 				},
 				previews: previews.New(publicweb.Unguarded(&http.Client{Transport: demoWeb()}, "blabbrr-demo")),
 			})
@@ -58,6 +59,7 @@ func demoCommand(load func() settings) *cobra.Command {
 	command.Flags().StringVar(&nick, "nick", "silt", "your nick on the simulated network")
 	command.Flags().IntVar(&seed, "seed", 250_000, "messages of history to generate on the first run")
 	command.Flags().DurationVar(&talkEvery, "talk-every", 1500*time.Millisecond, "pause between simulated lines")
+	command.Flags().BoolVar(&still, "still", false, "keep the simulated members silent, so the only new lines are your own")
 	command.Flags().StringVar(&simListen, "sim-listen", "127.0.0.1:16697", "address of the simulated IRC network; a second demo needs its own, with its own --listen and --data-dir")
 	return command
 }

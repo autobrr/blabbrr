@@ -27,6 +27,7 @@ var (
 	ErrStopped      = errors.New("bouncer: stopped")
 	ErrPartialSend  = errors.New("bouncer: only part of the message was sent")
 	ErrUnknownSlash = errors.New("bouncer: unknown command")
+	ErrRefused      = errors.New("bouncer: the server refused the message")
 )
 
 const (
@@ -104,6 +105,7 @@ type network struct {
 	status     domain.NetworkStatus
 	buffers    map[string]domain.BufferID
 	site       string
+	away       string
 }
 
 func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Options) *Bouncer {
@@ -397,7 +399,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	b.mu.Lock()
 	running.generation++
 	generation := running.generation
-	config := running.config
+	config, away := running.config, running.away
 	b.mu.Unlock()
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
 	session := ircconn.Start(ctx, ircconn.Config{
@@ -411,6 +413,8 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 		OnceCommands:    config.Secrets.OnceCommands,
 		OnceSent:        sink.onceSent,
 		Channels:        channels,
+		Ignored:         config.Ignored,
+		Away:            away,
 		Timing:          b.options.Timing,
 	}, sink)
 	b.mu.Lock()
@@ -641,7 +645,7 @@ func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.
 		Self:      line.Self,
 		MsgID:     line.MsgID,
 		ClientTag: clientTag,
-		Highlight: !line.Self && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Reply:     reply,
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,

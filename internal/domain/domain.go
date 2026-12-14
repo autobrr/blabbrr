@@ -341,6 +341,7 @@ type NetworkConfig struct {
 	Upstream string          `json:"upstream,omitempty"`
 	Website  string          `json:"website,omitempty"`
 	Channels []ChannelConfig `json:"channels"`
+	Ignored  []string        `json:"ignored,omitempty"`
 	Disabled bool            `json:"disabled,omitzero"`
 	Secrets  NetworkSecrets  `json:"-"`
 }

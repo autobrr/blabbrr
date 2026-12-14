@@ -78,6 +78,28 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 			sent.Opened = messages[0].Buffer
 		}
 		return sent, err
+	case commandNotice:
+		messages, err := b.say(ctx, buffer.Network, parsed.target, parsed.text, ircconn.SayOptions{Notice: true}, request.ClientTag, 0, withoutSecrets)
+		sent := Sent{Messages: messages}
+		if len(messages) > 0 && messages[0].Buffer != buffer.ID && !domain.IsChannelName(parsed.target) {
+			sent.Note = "The notice is in the server buffer."
+		}
+		return sent, err
+	case commandNick:
+		note, err := b.rename(ctx, buffer.Network, parsed.target)
+		return Sent{Note: note}, err
+	case commandWhois:
+		note, err := b.whois(ctx, buffer, parsed.target)
+		return Sent{Note: note}, err
+	case commandList:
+		note, err := b.list(ctx, buffer, parsed.text)
+		return Sent{Note: note}, err
+	case commandAway:
+		note, err := b.away(ctx, buffer.Network, parsed.text)
+		return Sent{Note: note}, err
+	case commandIgnore, commandUnignore:
+		note, err := b.ignore(ctx, buffer.Network, parsed.target, parsed.kind == commandIgnore)
+		return Sent{Note: note}, err
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
@@ -114,6 +136,12 @@ func (b *Bouncer) sessionOf(id domain.NetworkID) (*ircconn.Session, error) {
 }
 
 func (b *Bouncer) offline(err error) error {
+	if refused, ok := errors.AsType[ircconn.RefusedError](err); ok {
+		if refused.Reason == "" {
+			return ErrRefused
+		}
+		return fmt.Errorf("%w: %s", ErrRefused, refused.Reason)
+	}
 	switch {
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
@@ -128,29 +156,46 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	if err != nil {
 		return nil, err
 	}
-	lines, sayErr := session.Say(ctx, target, text, options)
-	if len(lines) == 0 {
+	var (
+		stored   []domain.Message
+		storeErr error
+	)
+	options.Sent = func(line ircconn.Line) error {
+		if text := kept(line.Text); text != line.Text {
+			line.Text, line.Style = text, nil
+		}
+		if options.Notice && !domain.IsChannelName(line.Target) {
+			line = aside(line)
+		}
+		tag := lineTag(clientTag, len(stored))
+		var message domain.Message
+		message, storeErr = perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
+			return b.ingest(ctx, id, line, tag, replyTo)
+		})
+		if storeErr != nil {
+			return storeErr
+		}
+		stored = append(stored, message)
+		return nil
+	}
+	_, sayErr := session.Say(ctx, target, text, options)
+	switch {
+	case storeErr != nil:
+		return stored, storeErr
+	case sayErr == nil:
+		return stored, nil
+	case len(stored) == 0:
 		return nil, b.offline(sayErr)
 	}
-	messages, err := perform(ctx, b, func(ctx context.Context) ([]domain.Message, error) {
-		stored := make([]domain.Message, 0, len(lines))
-		for index, line := range lines {
-			line.Text = kept(line.Text)
-			message, err := b.ingest(ctx, id, line, lineTag(clientTag, index), replyTo)
-			if err != nil {
-				return stored, err
-			}
-			stored = append(stored, message)
+	if refused, ok := errors.AsType[ircconn.RefusedError](sayErr); ok && refused.Reason != "" {
+		_, err := perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
+			return b.ingest(ctx, id, refused.Line(), "", 0)
+		})
+		if err != nil {
+			return stored, err
 		}
-		return stored, nil
-	})
-	if err != nil {
-		return messages, err
 	}
-	if sayErr != nil {
-		return messages, fmt.Errorf("%w: %w", ErrPartialSend, sayErr)
-	}
-	return messages, nil
+	return stored, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
 }
 
 func lineTag(clientTag string, index int) string {

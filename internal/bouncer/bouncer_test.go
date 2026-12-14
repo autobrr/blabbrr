@@ -46,8 +46,14 @@ type chat struct {
 
 func startChat(t *testing.T) chat {
 	t.Helper()
+	return startChatOn(t, simnet.Options{})
+}
+
+func startChatOn(t *testing.T, network simnet.Options) chat {
+	t.Helper()
 	ctx := t.Context()
-	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
+	server, err := simnet.Listen(ctx, "127.0.0.1:0", network)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +274,7 @@ func TestSendRefusesWhatItCannotDeliver(t *testing.T) {
 		{"no text", SendRequest{Buffer: started.lounge, Text: "   ", ClientTag: "a"}, ErrInvalid},
 		{"no tag", SendRequest{Buffer: started.lounge, Text: "hello"}, ErrInvalid},
 		{"a tag that could match other tags", SendRequest{Buffer: started.lounge, Text: "hello", ClientTag: "a#2"}, ErrInvalid},
-		{"a command blabbrr does not know", SendRequest{Buffer: started.lounge, Text: "/whois zeph", ClientTag: "b"}, ErrUnknownSlash},
+		{"a command blabbrr does not know", SendRequest{Buffer: started.lounge, Text: "/motd irc.example", ClientTag: "b"}, ErrUnknownSlash},
 		{"the status buffer", SendRequest{Buffer: started.status, Text: "hello", ClientTag: "c"}, ErrNotSendable},
 		{"a channel that does not exist", SendRequest{Buffer: 9999, Text: "hello", ClientTag: "d"}, history.ErrNotFound},
 		{"a reply to a line that does not exist", SendRequest{Buffer: started.lounge, Text: "hello", ClientTag: "e", ReplyTo: 9999}, history.ErrNotFound},
@@ -400,6 +406,11 @@ func TestAMessageToNickServKeepsThePasswordOutOfTheHistory(t *testing.T) {
 	if len(stored) != 1 || stored[0].Text != "IDENTIFY ••••••" || stored[0].Buffer != started.bufferNamed(t, "NickServ").ID || sent.Opened != 0 {
 		t.Fatalf("stored %+v (opened %d), want one hidden line in the NickServ chat and the server buffer kept open", stored, sent.Opened)
 	}
+	styled, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: "/msg NickServ IDENTIFY \x02reader\x02 hunter2", ClientTag: "ns-2"})
+	if err != nil || len(styled.Messages) != 1 || styled.Messages[0].Text != "IDENTIFY ••••••" || len(styled.Messages[0].Style) != 0 {
+		t.Fatalf("stored %+v (%v), want the hidden line without the formatting of the text it replaced", styled.Messages, err)
+	}
+	started.server.Hold("zeph")
 	queried, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: "/query zeph hi", ClientTag: "q-1"})
 	if err != nil || queried.Opened != started.bufferNamed(t, "zeph").ID {
 		t.Fatalf("/query opened %d (%v), want the chat with zeph", queried.Opened, err)

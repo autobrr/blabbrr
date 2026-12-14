@@ -22,6 +22,9 @@ var standings = map[byte]int{'q': 5, 'a': 4, 'o': 3, 'h': 2, 'v': 1}
 var setterNeeds = map[byte]int{'q': 5, 'a': 5, 'o': 3, 'h': 3, 'v': 2}
 
 func sourceOf(nick string) string {
+	if strings.Contains(nick, ".") {
+		return nick
+	}
 	lower := strings.ToLower(nick)
 	return nick + "!" + lower + "@" + lower + ".sim"
 }
