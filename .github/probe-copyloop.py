@@ -15,7 +15,15 @@ logger = r'''() => {
   const scroller = document.querySelector(".scroller")
   const name = (node) => node && node.tagName ? node.tagName.toLowerCase() + "." + String(node.className).slice(0, 24) : String(node)
   const rowOf = (node) => node && node.closest ? node.closest("[data-row]")?.dataset.row ?? null : null
-  scroller.addEventListener("scroll", () => note("scroll", Math.round(scroller.scrollTop)), { passive: true })
+  window.__scrolls = []
+  window.__firstClick = -1
+  scroller.addEventListener("scroll", () => {
+    note("scroll", Math.round(scroller.scrollTop))
+    window.__scrolls.push(Math.round(scroller.scrollTop))
+  }, { passive: true })
+  document.addEventListener("click", () => {
+    if (window.__firstClick < 0) window.__firstClick = window.__scrolls.length
+  }, true)
   for (const type of ["mousemove", "mousedown", "mouseup", "click"]) {
     document.addEventListener(type, (event) => note(type, [Math.round(event.clientX), Math.round(event.clientY), name(event.target), rowOf(event.target)]), true)
   }
@@ -51,6 +59,7 @@ dump = r'''() => {
     copy: rect(row?.querySelector("button.copy")),
     hovered: [...document.querySelectorAll(".row:hover")].map((node) => node.dataset.row),
     rows: [...document.querySelectorAll("[data-row]")].slice(-5).map((node) => [node.dataset.row, rect(node)]),
+    late: window.__firstClick < 0 ? null : window.__scrolls.slice(window.__firstClick),
     log: window.__log.slice(-90),
   }
 }'''
@@ -63,9 +72,10 @@ assert first in body
 body = body.replace(first, "  try {\n    await page.evaluate(" + logger + ")\n    const row = page.locator('[data-row=\"m84\"]')\n")
 last = "    return labels\n  } finally {"
 assert last in body
-body = body.replace(last, "    globalThis.lastDump = await page.evaluate(" + dump + ")\n    return labels\n  } catch (error) {\n    error.message += \"\\nDUMP \" + JSON.stringify(await page.evaluate(" + dump + ").catch((problem) => String(problem)))\n    throw error\n  } finally {")
-assert body.count("await copy.click()") >= 2
+body = body.replace(last, "    globalThis.lastDump = await page.evaluate(" + dump + ")\n    return labels\n  } catch (error) {\n    globalThis.lastDump = await page.evaluate(" + dump + ").catch(() => null)\n    throw error\n  } finally {")
+assert body.count("await copy.click()") >= 2 or body.count("await press()") >= 2
 body = body.replace("await copy.click()", "await copy.click({ timeout: 5000 })")
+body = body.replace("await copy.waitFor()", "await copy.waitFor({ timeout: 5000 })")
 s = s[:start] + body + s[end:]
 
 cut = s.index('server.listen(0, "127.0.0.1")')
@@ -85,14 +95,11 @@ for (let round = 0; round < rounds; round++) {
   const began = Date.now()
   try {
     await copyFeedback("http://127.0.0.1:" + server.address().port)
-    console.log("COPY", label, "round", round, "ok", Date.now() - began)
-    if (round === 0) console.log("COPY-PASS-DUMP", label, JSON.stringify(globalThis.lastDump).slice(0, 9000))
+    console.log("COPY", label, "round", round, "ok", Date.now() - began, "late", JSON.stringify(globalThis.lastDump?.late))
   } catch (error) {
     failed++
-    const text = String(error.message)
-    const mark = text.indexOf("\\nDUMP ")
-    console.log("COPY", label, "round", round, "FAIL", Date.now() - began, text.slice(0, mark < 0 ? 900 : Math.min(mark, 900)).split("\\n").join(" | "))
-    if (mark >= 0) console.log("COPY-FAIL-DUMP", label, text.slice(mark + 6, mark + 9000))
+    const dump = globalThis.lastDump
+    console.log("COPY", label, "round", round, "FAIL", Date.now() - began, "late", JSON.stringify(dump?.late), "hovered", JSON.stringify(dump?.hovered), String(error.message).slice(0, 300).split("\\n").join(" | "))
   }
 }
 console.log("COPY-LOOP", label, "failed", failed, "of", rounds)
