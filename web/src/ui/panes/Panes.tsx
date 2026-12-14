@@ -112,7 +112,9 @@ export function Panes({ ref, returnTarget, start, startLabel, end, endLabel, chi
       data-shown={settled}
       data-landing={landing}
       onPointerDownCapture={(event) => {
-        if (event.pointerType === "touch" && event.target instanceof Element && event.target.closest("[data-pane-toggle]") && editingPane()) {
+        if (event.pointerType !== "touch" || !(event.target instanceof Element)) return
+        const toggle = event.target.closest("[data-pane-toggle]")
+        if (toggle !== null && (toggle === scrim.current || editingPane())) {
           event.preventDefault()
         }
       }}

@@ -132,6 +132,44 @@ it.each(["start", "end"] as const)("a delayed tap on the dimmed chat returns fro
   slide.destroy()
 })
 
+describe.each(["start", "end"] as const)("a return from %s while the closing keyboard holds back every frame", (side) => {
+  it.each([0, 40, 145])("rests at chat within 200 ms of a tap handled after %i ms", (delay) => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", () => ({ matches: false }))
+    const track = document.createElement("div")
+    const start = document.createElement("aside")
+    start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)
+    const scrim = document.createElement("button")
+    const landed: Pane[] = []
+    const settled: Pane[] = []
+    const slide = paneMotion({
+      track, start, scrim, land: (pane) => landed.push(pane),
+      settle: (pane) => settled.push(pane), choose: (pane) => slide.sync(pane, true),
+    })
+    slide.sync(side, true)
+    vi.advanceTimersByTime(300)
+    expect(settled).toEqual([side])
+    const held: FrameRequestCallback[] = []
+    vi.stubGlobal("requestAnimationFrame", (tick: FrameRequestCallback) => held.push(tick))
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => { held[id - 1] = () => {} })
+    const tap = new MouseEvent("click")
+    Object.defineProperty(tap, "timeStamp", { value: performance.now() })
+    vi.advanceTimersByTime(delay)
+    scrim.dispatchEvent(tap)
+    expect(settled).toEqual([side])
+    vi.advanceTimersByTime(200 - delay)
+    expect(settled).toEqual([side, "chat"])
+    expect(landed.at(-1)).toBe("chat")
+    expect(track.style.getPropertyValue("--pane-offset")).toBe("0")
+    expect(track.style.transform).toBe("")
+    expect(scrim.style.opacity).toBe("0")
+    for (const tick of held) tick(performance.now())
+    vi.advanceTimersByTime(300)
+    expect(settled).toEqual([side, "chat"])
+    slide.destroy()
+  })
+})
+
 function interrupt(side: "start" | "end", pixels: number, delay: number, action: "tap" | "late tap" | "reverse") {
   const track = document.createElement("div")
   const start = document.createElement("aside")
@@ -252,6 +290,7 @@ it("coalesces multiple touch moves into one animation frame and writes transform
   vi.stubGlobal("matchMedia", () => ({ matches: false }))
   const frames: FrameRequestCallback[] = []
   vi.stubGlobal("requestAnimationFrame", (tick: FrameRequestCallback) => frames.push(tick))
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames[id - 1] = () => {} })
   const track = document.createElement("div")
   const start = document.createElement("aside")
   start.getBoundingClientRect = () => new DOMRect(0, 0, 304, 800)

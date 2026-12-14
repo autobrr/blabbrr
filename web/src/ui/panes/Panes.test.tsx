@@ -98,6 +98,22 @@ it.each(["start", "end"] as const)("keeps the chat covered until Escape closes %
   expect(field.closest("[inert]")).toBeNull()
 })
 
+it.each(["start", "end"] as const)("leaves focus in %s when a finger taps the dimmed chat", (side) => {
+  const { field, move, advance, scrim, host } = mount()
+  field.focus()
+  move(side)
+  advance(220)
+  const pane = host.querySelector(`.pane-side[data-pane='${side}']`)
+  expect(document.activeElement).toBe(pane)
+  const press = (pointerType: string) => {
+    const event = Object.assign(new Event("pointerdown", { bubbles: true, cancelable: true }), { pointerType })
+    scrim.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(press("mouse")).toBe(false)
+  expect(press("touch")).toBe(true)
+})
+
 it("lets the user type after a mention while the member list closes", () => {
   const { move, advance, returnTarget, field, dismiss } = mount()
   move("end")
