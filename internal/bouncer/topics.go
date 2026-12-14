@@ -7,24 +7,15 @@ import (
 )
 
 func (s networkSink) Topic(target string, topic domain.Topic) {
-	err := s.bouncer.enqueue(s.ctx, func(ctx context.Context) {
-		if err := s.bouncer.setTopic(ctx, s.id, target, topic); err != nil {
+	s.enqueue(func(ctx context.Context, running *network) {
+		if err := s.bouncer.setTopic(ctx, running, target, topic); err != nil {
 			s.bouncer.log.Error().Err(err).Str("target", target).Msg("could not keep a topic or a message of the day")
 		}
 	})
-	if err != nil {
-		s.bouncer.log.Debug().Err(err).Msg("dropped a topic after shutdown")
-	}
 }
 
-func (b *Bouncer) setTopic(ctx context.Context, id domain.NetworkID, target string, topic domain.Topic) error {
+func (b *Bouncer) setTopic(ctx context.Context, running *network, target string, topic domain.Topic) error {
 	if target != "" && !domain.IsChannelName(target) {
-		return nil
-	}
-	b.mu.RLock()
-	running, known := b.networks[id]
-	b.mu.RUnlock()
-	if !known {
 		return nil
 	}
 	buffer, _, _, err := b.bufferFor(ctx, running, target, nil)

@@ -524,68 +524,63 @@ type networkSink struct {
 	generation uint64
 }
 
-func (s networkSink) Status(status ircconn.Status) {
-	err := s.bouncer.enqueue(s.ctx, func(context.Context) { s.bouncer.applyStatus(s.id, s.generation, status) })
-	if err != nil {
-		s.bouncer.log.Debug().Err(err).Msg("dropped a network status after shutdown")
+func (b *Bouncer) currentNetwork(id domain.NetworkID, generation uint64) *network {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	running := b.networks[id]
+	if running == nil || running.generation != generation {
+		return nil
 	}
+	return running
+}
+
+func (s networkSink) enqueue(run func(context.Context, *network)) {
+	err := s.bouncer.enqueue(s.ctx, func(ctx context.Context) {
+		if running := s.bouncer.currentNetwork(s.id, s.generation); running != nil {
+			run(ctx, running)
+		}
+	})
+	if err != nil {
+		s.bouncer.log.Debug().Err(err).Msg("dropped a network event after shutdown")
+	}
+}
+
+func (s networkSink) Status(status ircconn.Status) {
+	s.enqueue(func(_ context.Context, running *network) { s.bouncer.applyStatus(running, status) })
 }
 
 func (s networkSink) Members(channel string) {
-	err := s.bouncer.enqueue(s.ctx, func(context.Context) { s.bouncer.membersChanged(s.id, channel) })
-	if err != nil {
-		s.bouncer.log.Debug().Err(err).Msg("dropped a member change after shutdown")
-	}
-}
-
-func (b *Bouncer) membersChanged(id domain.NetworkID, channel string) {
-	b.mu.RLock()
-	running, known := b.networks[id]
-	b.mu.RUnlock()
-	if !known {
-		return
-	}
-	if buffer, cached := running.buffers[domain.Fold(channel)]; cached {
-		b.hub.Publish(domain.MembersChanged{Buffer: buffer})
-	}
+	s.enqueue(func(_ context.Context, running *network) {
+		if buffer, cached := running.buffers[domain.Fold(channel)]; cached {
+			s.bouncer.hub.Publish(domain.MembersChanged{Buffer: buffer})
+		}
+	})
 }
 
 func (s networkSink) Line(line ircconn.Line) {
-	err := s.bouncer.queue(s.ctx, operation{network: s.id, line: &line})
+	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, line: &line})
 	if err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("dropped an incoming line after shutdown")
 	}
 }
 
 func (s networkSink) onceSent() {
-	err := s.bouncer.enqueue(s.ctx, func(ctx context.Context) { s.bouncer.forgetOnce(ctx, s.id) })
-	if err != nil {
-		s.bouncer.log.Debug().Err(err).Msg("kept the one-time commands after shutdown")
-	}
+	s.enqueue(s.bouncer.forgetOnce)
 }
 
-func (b *Bouncer) forgetOnce(ctx context.Context, id domain.NetworkID) {
-	running, err := b.running(id)
-	if err != nil {
-		return
-	}
+func (b *Bouncer) forgetOnce(ctx context.Context, running *network) {
 	config := b.configOf(running)
 	if len(config.Secrets.OnceCommands) == 0 {
 		return
 	}
 	config.Secrets.OnceCommands = nil
 	if err := b.save(ctx, running, config); err != nil {
-		b.log.Error().Err(err).Int64("network", int64(id)).Msg("could not forget the one-time commands; they go out again on the next sign-in")
+		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not forget the one-time commands; they go out again on the next sign-in")
 	}
 }
 
-func (b *Bouncer) applyStatus(id domain.NetworkID, generation uint64, status ircconn.Status) {
+func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	b.mu.Lock()
-	running, known := b.networks[id]
-	if !known || running.generation != generation {
-		b.mu.Unlock()
-		return
-	}
 	running.status.Phase = status.Phase
 	running.status.Detail = status.Detail
 	if status.Nick != "" {

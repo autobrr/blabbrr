@@ -12,9 +12,10 @@ import (
 const burstLimit = 64
 
 type operation struct {
-	run     func(context.Context)
-	network domain.NetworkID
-	line    *ircconn.Line
+	run        func(context.Context)
+	network    domain.NetworkID
+	generation uint64
+	line       *ircconn.Line
 }
 
 func (b *Bouncer) process(ctx context.Context) {
@@ -39,7 +40,7 @@ func (b *Bouncer) process(ctx context.Context) {
 				op.run(ctx)
 				continue
 			}
-			if running, err := b.running(op.network); err == nil {
+			if running := b.currentNetwork(op.network, op.generation); running != nil {
 				draft, err := b.draft(incoming, running, *op.line, 0, flush)
 				if err != nil {
 					b.log.Error().Err(err).Str("target", op.line.Target).Msg("could not prepare an incoming line")
