@@ -5706,12 +5706,21 @@ fn order_headers() {
             let (_, dy) = rt.find(&format!("{control}-2")).unwrap();
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);
+            for step in 1..layout::DRAGSLACKPX as usize {
+                rt.pointer_move(x + step as f32, y);
+                rt.frame(0.016);
+                assert_eq!(
+                    sort(&rt.state).dragging_id(),
+                    None,
+                    "lift inside the slack from {control}"
+                );
+            }
             rt.pointer_move(x + layout::DRAGSLACKPX + 2., y);
             rt.frame(0.016);
             assert_eq!(
                 sort(&rt.state).dragging_id(),
                 Some("1"),
-                "sideways start from {control}"
+                "slow sideways start from {control}"
             );
             for step in 1..=12 {
                 rt.pointer_move(x, y + (dy - y) * step as f32 / 12.);

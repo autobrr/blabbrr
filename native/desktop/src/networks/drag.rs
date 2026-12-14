@@ -135,13 +135,9 @@ impl Grip {
             max_scroll: m.scroll.get().max[1],
             viewport_rect: Some(m.viewport),
         };
-        if let Input::Pointer(drag) = &input
-            && drag.phase == Phase::Move
+        let resting = matches!(&input, Input::Pointer(drag) if drag.phase == Phase::Move
             && !state.is_active()
-            && drag.dx.hypot(drag.dy) <= layout::DRAGSLACKPX
-        {
-            return;
-        }
+            && drag.dx.hypot(drag.dy) <= layout::DRAGSLACKPX);
         use rune_kit_core::sortable::SortablePhase;
         if matches!(input, Input::Pointer(_))
             && matches!(state.phase(),SortablePhase::Pressed {from_index,..}|SortablePhase::PointerDragging {from_index,..} if *from_index != index)
@@ -167,7 +163,10 @@ impl Grip {
                 step,
             },
             Input::Pointer(drag) => {
-                let point = drag.window_point();
+                let mut point = drag.window_point();
+                if resting {
+                    point = [point[0] - drag.dx, point[1] - drag.dy];
+                }
                 let dt_secs = (tx.clock() - m.last) as f32;
                 m.last = tx.clock();
                 if drag.phase == Phase::Down {
