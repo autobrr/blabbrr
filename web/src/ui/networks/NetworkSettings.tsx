@@ -45,7 +45,7 @@ function NetworkRow({ network, onEdit, onRemove }: { readonly network: NetworkSt
       <div className="network-card-name">
         <h3>{network.name}</h3>
         <p>
-          <span className="phase-dot" aria-hidden />
+          <span className="phase-dot" data-problem={controls.problem ? "" : undefined} aria-hidden />
           {controls.status}
         </p>
       </div>

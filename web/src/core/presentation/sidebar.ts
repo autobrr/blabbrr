@@ -89,6 +89,7 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     const pinned = new Set(own.filter((room) => room.pinned || room.id === active || waiting(room)).map((room) => room.id))
     return {
       network, label: phases[network.phase][0], detail: network.phase === "waiting" ? network.detail : undefined,
+      problem: network.phase === "waiting",
       server: own.find((room) => room.kind === "server"),
       channels: own.filter((room) => room.kind === "channel"), queries, pinned,
       unread: own.filter(behind).map((room) => room.id),
@@ -131,10 +132,12 @@ const networkItem = <C extends NetworkCommand>(command: C, label: string) => ({
 
 export function networkControls(network: NetworkStatus) {
   const stopped = network.phase === "stopped"
+  const problem = network.phase === "waiting"
   const status = connectionStatus[network.phase]
   const power = stopped ? networkItem("connect", "Connect") : networkItem("disconnect", "Disconnect")
   return {
     stopped,
+    problem,
     status: network.nick === "" ? status : `${status} as ${network.nick}`,
     power,
     actions: [networkItem("edit", "Edit"), power, networkItem("remove", "Remove")],

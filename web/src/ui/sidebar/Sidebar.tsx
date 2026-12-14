@@ -117,7 +117,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   }
 
   const networkSection = (section: NetworkSection, grip: Grip) => {
-    const { network, server, channels, queries, label, pinned, unread } = section
+    const { network, server, channels, queries, label, problem, pinned, unread } = section
     const shut = folded.has(network.id)
     const privateTucked = shut && queries.every((buffer) => !pinned.has(buffer.id))
     return (
@@ -150,7 +150,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
                 <ChevronDown className="network-chevron" data-state={shut ? "closed" : "open"} aria-hidden />
                 {marked && <NetworkMark network={network} />}
                 <span className="network-name">{network.name}</span>
-                <span className="phase-dot" aria-hidden />
+                <span className="phase-dot" data-problem={problem ? "" : undefined} aria-hidden />
                 {label !== "" && <span className="network-phase">{label}</span>}
                 {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
               </button>
@@ -193,7 +193,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
               >
                 {marked && <NetworkMark network={network} />}
                 <span className="network-name">{network.name}</span>
-                <span className="phase-dot" aria-hidden />
+                <span className="phase-dot" data-problem={problem ? "" : undefined} aria-hidden />
                 {label !== "" && <span className="network-phase">{label}</span>}
                 {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
               </button>

@@ -38,7 +38,6 @@ pub struct SidebarColors {
     pub brand: Color,
     pub quiet: Color,
     pub dim: Color,
-    pub connected: Color,
 }
 thread_local! {
     static THEME: Cell<Palette> = Cell::new(Palette::default());
@@ -396,7 +395,6 @@ pub fn use_theme(
             brand: mix(brand, ink, 0.5),
             quiet: mix(side, ink, 0.74),
             dim: mix(side, ink, 0.84),
-            connected: color("success"),
         },
     });
     let sans = sans(colors);

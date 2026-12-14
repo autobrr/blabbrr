@@ -896,24 +896,11 @@
     inline-size: 0.55rem;
     block-size: 0.55rem;
     border-radius: 50%;
-    background: var(--accent-ink);
+    background: transparent;
   }
 
-  [data-phase="ready"] .phase-dot {
-    background: var(--success);
-  }
-
-  [data-phase="stopped"] .phase-dot {
-    background: var(--quiet-ink);
-  }
-
-  [data-phase="connecting"] .phase-dot,
-  [data-phase="authenticating"] .phase-dot,
-  [data-phase="joining"] .phase-dot,
-  [data-phase="waiting"] .phase-dot {
-    @media (prefers-reduced-motion: no-preference) {
-      animation: breathe 1.4s ease-in-out infinite alternate;
-    }
+  .phase-dot[data-problem] {
+    background: var(--destructive);
   }
 
   .list-label {

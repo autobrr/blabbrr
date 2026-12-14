@@ -122,6 +122,7 @@ pub struct Network {
 #[derive(Deserialize, Debug, Default)]
 pub struct NetworkControls {
     pub stopped: bool,
+    pub problem: bool,
     pub status: String,
     pub actions: Vec<CommandItem<NetworkCommand>>,
     pub removal: RemovalPrompt,

@@ -2351,6 +2351,58 @@ function networkStream() {
   })
 }
 
+async function networkProblemDots(url) {
+  const { browser, page } = await openHistory(url, ".sidebar .network-head")
+  try {
+    await page.evaluate(() => document.fonts.ready)
+    const styles = []
+    for (const [theme, scheme] of [["meridian", "dark"], ["meridian", "light"]]) {
+      await switchTheme(page, theme, scheme)
+      const sidebarDots = await measureControls(page.locator(".sidebar .network-head .phase-dot"))
+      const sidebarPhases = await page.locator(".sidebar .network-head").evaluateAll((heads) =>
+        heads.map((head) => {
+          const dot = head.querySelector(".phase-dot")
+          const rect = dot.getBoundingClientRect()
+          return { phase: head.dataset.phase, problem: dot.hasAttribute("data-problem"), width: rect.width, height: rect.height }
+        }),
+      )
+      assert.equal(sidebarPhases.length, 6)
+      assert.deepEqual(sidebarPhases.filter((entry) => entry.problem).map((entry) => entry.phase), ["waiting"])
+      const sidebar = sidebarDots[1]
+      assert.equal(sidebar.fill[3], 1)
+      for (const [index, entry] of sidebarPhases.entries()) {
+        assert.ok(Math.abs(entry.width - sidebar.height) < 0.2 && Math.abs(entry.height - sidebar.height) < 0.2)
+        if (entry.phase !== "waiting") assert.equal(sidebarDots[index].fill[3], 0)
+      }
+      const panel = await openSettings(page, "networks")
+      await panel.locator(".network-card").first().waitFor()
+      const cardDots = await measureControls(panel.locator(".network-card .phase-dot"))
+      const cardPhases = await panel.locator(".network-card").evaluateAll((cards) =>
+        cards.map((card) => {
+          const dot = card.querySelector(".phase-dot")
+          const rect = dot.getBoundingClientRect()
+          return { phase: card.dataset.phase, problem: dot.hasAttribute("data-problem"), width: rect.width, height: rect.height, x: rect.x }
+        }),
+      )
+      assert.equal(cardPhases.length, 6)
+      assert.deepEqual(cardPhases.filter((entry) => entry.problem).map((entry) => entry.phase), ["waiting"])
+      const settings = cardDots[1]
+      assert.deepEqual(settings.fill, sidebar.fill)
+      assert.ok(Math.abs(settings.height - sidebar.height) < 0.2)
+      for (const [index, entry] of cardPhases.entries()) {
+        assert.ok(Math.abs(entry.width - settings.height) < 0.2 && Math.abs(entry.height - settings.height) < 0.2)
+        assert.ok(Math.abs(entry.x - cardPhases[0].x) < 0.2)
+        if (entry.phase !== "waiting") assert.equal(cardDots[index].fill[3], 0)
+      }
+      await dismissPanel(page, "settings")
+      styles.push({ theme, scheme, sidebar, settings })
+    }
+    return styles
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
@@ -3540,6 +3592,21 @@ try {
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
+  const phaseNetworks = {
+    head,
+    networks: [
+      { id: 1, name: "ReadyNet", nick: "fox", phase: "ready", revision: 1 },
+      { id: 2, name: "ProblemNet", nick: "fox", phase: "waiting", detail: "connection refused", revision: 1 },
+      { id: 3, name: "DialNet", nick: "fox", phase: "connecting", revision: 1 },
+      { id: 4, name: "AuthNet", nick: "fox", phase: "authenticating", revision: 1 },
+      { id: 5, name: "JoinNet", nick: "fox", phase: "joining", revision: 1 },
+      { id: 6, name: "OffNet", nick: "fox", phase: "stopped", detail: "Switched off", revision: 1 },
+    ],
+    buffers: [
+      { id: 3, network: 1, kind: "query", name: "maple", readUpTo: head, newest: head, unread: 0, mentions: 0 },
+    ],
+  }
+  await run("sidebar::network_problem_dots", networkProblemDots, [phaseNetworks, null])
   const marked = messages.slice()
   marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
   marked[78] = { ...marked[78], highlight: true }

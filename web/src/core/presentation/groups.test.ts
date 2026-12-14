@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { buffer, type NetworkStatus } from "@/protocol"
+import { buffer, networkPhases, type NetworkStatus } from "@/protocol"
 
 import { groupNetworks, placed } from "./groups"
-import { networkMenu, sidebarFor } from "./sidebar"
+import { networkControls, networkMenu, sidebarFor } from "./sidebar"
 
 const network = (id: number, muted = false): NetworkStatus => ({ id, name: `net${id}`, phase: "ready", nick: "silt", muted, revision: 1 })
 
@@ -26,6 +26,16 @@ describe("sidebarFor", () => {
     const shown = (active: number | null) => sidebarFor(networks, [room], active, true).quiet.filter((section) => section.holdsActive)
     expect(shown(7).map((section) => section.network.id)).toEqual([1])
     expect(shown(null)).toEqual([])
+  })
+
+  it("marks only waiting networks as having a problem in the sidebar and settings controls", () => {
+    const networks: NetworkStatus[] = networkPhases.map((phase, index) => ({
+      id: index + 1, name: `net-${phase}`, phase, nick: "silt", muted: false, detail: "connection refused", revision: 1,
+    }))
+    const { following } = sidebarFor(networks, [], null, false)
+    expect(following.filter((section) => section.problem).map((section) => section.network.phase)).toEqual(["waiting"])
+    expect(following.filter((section) => section.detail !== undefined).map((section) => section.network.phase)).toEqual(["waiting"])
+    expect(networks.filter((entry) => networkControls(entry).problem).map((entry) => entry.phase)).toEqual(["waiting"])
   })
 })
 

@@ -333,11 +333,6 @@ impl Window {
                     .child(label(&n.initial, 0.625 * rem, 650., ink))
             }));
         }
-        let color = if n.phase == "ready" && self.chat.link == Link::Live {
-            sidebar_colors().connected
-        } else {
-            sidebar_colors().quiet
-        };
         name = name
             .child(
                 label(
@@ -356,9 +351,14 @@ impl Window {
                 .truncate(),
             )
             .child(
-                el().size(0.5 * rem, 0.5 * rem)
-                    .radius(0.25 * rem)
-                    .fill(color),
+                el().key(format!("sidebar-phase-{id}"))
+                    .size(0.55 * rem, 0.55 * rem)
+                    .radius(rem)
+                    .fill(if section.problem {
+                        danger()
+                    } else {
+                        Color::TRANSPARENT
+                    }),
             );
         if !section.label.is_empty() {
             name = name.child(hint(&section.label));

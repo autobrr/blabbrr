@@ -1118,6 +1118,7 @@ pub struct NetworkSection {
     pub server_waiting: bool,
     pub label: String,
     pub detail: Option<String>,
+    pub problem: bool,
     pub up: Option<u64>,
     pub down: Option<u64>,
     pub unread: Vec<u64>,
