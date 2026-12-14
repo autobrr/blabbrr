@@ -57,13 +57,14 @@ async function touchMenus(url) {
 async function measure(name, panel) {
   for (const width of [1040, 640, 639, 390, 320, 1280]) {
     await page.setViewportSize({ width, height: 800 })
-    await panel.waitFor()
-    await panel.evaluate(async (node) => {
+    const drawer = width < 640 && (name === "conversation" || name === "private")
+    const frame = panel.and(page.locator(`[data-slot="${drawer ? "drawer" : "dialog"}-content"][data-state="open"]`))
+    await frame.evaluate(async (node) => {
       await new Promise(requestAnimationFrame)
       await Promise.allSettled(node.getAnimations().map((animation) => animation.finished))
     })
-    dialogs[name + width] = await panel.boundingBox()
-    assert.equal(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth), true, name + width)
+    dialogs[name + width] = await frame.boundingBox()
+    assert.equal(await frame.evaluate((node) => node.scrollWidth <= node.clientWidth), true, name + width)
   }
 }
 
@@ -89,8 +90,6 @@ try {
   const form = page.locator('[data-panel="conversation"]')
   const join = page.locator(".sidebar .network-join").first()
   await join.click()
-  await form.waitFor()
-  await form.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)))
   await measure("conversation", form)
   await form.getByLabel("Channel key (optional)").fill("masked")
   assert.equal(await form.getByLabel("Channel key (optional)").evaluate((field) => getComputedStyle(field).webkitTextSecurity), "disc")
