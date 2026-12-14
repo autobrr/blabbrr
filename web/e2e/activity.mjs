@@ -9,7 +9,7 @@ import { controlsFor } from "../src/core/presentation/controls.ts"
 import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
+import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
@@ -2503,7 +2503,7 @@ async function measureRelay(url) {
       const relayItem = menu.filter({ hasText: "relay" })
       await relayItem.waitFor()
       const choices = await menu.allTextContents()
-      assert.deepEqual(choices.slice(0, -1), nick === "ivy" ? [] : ["Mention", "Message", "Search messages", "Whois", "Ignore"])
+      assert.deepEqual(choices.slice(0, -1), nick === "ivy" ? [] : nickMenuLabels)
       result.push(await relayItem.evaluate((entry, buttons) => ({
         actions: [...buttons, entry.textContent],
         label: entry.textContent,

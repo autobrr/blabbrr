@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -1405,8 +1405,8 @@ try {
   await nick.focus()
   await page.keyboard.press("Shift+F10")
   await actions.first().waitFor()
-  rosters.nickActions = (await actions.allTextContents()).slice(0, 5)
-  assert.deepEqual(rosters.nickActions, ["Mention", "Message", "Search messages", "Whois", "Ignore"])
+  rosters.nickActions = (await actions.allTextContents()).slice(0, nickMenuLabels.length)
+  assert.deepEqual(rosters.nickActions, nickMenuLabels)
   await page.keyboard.press("Escape")
   await nick.and(page.locator(":focus")).waitFor({ timeout: 3000 })
   await page.keyboard.press("Tab")
