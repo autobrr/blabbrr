@@ -61,17 +61,44 @@ export function roomBadge(buffer: Buffer) {
   return { mention: false, label: buffer.unread > 999 ? "999+" : String(buffer.unread), title: String(buffer.unread) + " unread" }
 }
 
-const phases = {
-  connecting: ["Connecting", "connecting"],
-  authenticating: ["Signing in", "signing in"],
-  joining: ["Joining channels", "joining channels"],
-  ready: ["", ""],
-  waiting: ["Reconnecting", "reconnecting"],
-  stopped: ["Off", "switched off"],
-} satisfies Record<NetworkStatus["phase"], [string, string]>
+export type NetworkDot = "none" | "problem" | "busy" | "off"
+
+const locationNotes = {
+  connecting: "connecting",
+  authenticating: "signing in",
+  joining: "joining channels",
+  ready: "",
+  waiting: "reconnecting",
+  stopped: "switched off",
+} satisfies Record<NetworkStatus["phase"], string>
+
+const phaseDots = {
+  connecting: "busy",
+  authenticating: "busy",
+  joining: "busy",
+  ready: "none",
+  waiting: "problem",
+  stopped: "off",
+} satisfies Record<NetworkStatus["phase"], NetworkDot>
+
+const connectionStatus = {
+  connecting: "Connecting",
+  authenticating: "Signing in",
+  joining: "Joining channels",
+  ready: "Connected",
+  waiting: "Reconnecting",
+  stopped: "Switched off",
+} satisfies Record<NetworkStatus["phase"], string>
+
+function phaseTooltip(network: NetworkStatus): string | undefined {
+  if (network.phase === "ready") return undefined
+  const status = connectionStatus[network.phase]
+  if (network.phase === "waiting" && network.detail) return `${status}: ${network.detail}`
+  return status
+}
 
 export function networkLocation(network: NetworkStatus, server: boolean) {
-  return { where: server ? "Server notices and commands" : network.name, note: phases[network.phase][1] }
+  return { where: server ? "Server notices and commands" : network.name, note: locationNotes[network.phase] }
 }
 
 export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean) {
@@ -88,7 +115,8 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     const queries = own.filter((room) => room.kind === "query")
     const pinned = new Set(own.filter((room) => room.pinned || room.id === active || waiting(room)).map((room) => room.id))
     return {
-      network, label: phases[network.phase][0], detail: network.phase === "waiting" ? network.detail : undefined,
+      network, detail: network.phase === "waiting" ? network.detail : undefined,
+      dot: phaseDots[network.phase], tooltip: phaseTooltip(network),
       server: own.find((room) => room.kind === "server"),
       channels: own.filter((room) => room.kind === "channel"), queries, pinned,
       unread: own.filter(behind).map((room) => room.id),
@@ -116,15 +144,6 @@ export function initialOf(name: string): string {
   return (letter ?? "?").toLocaleUpperCase()
 }
 
-const connectionStatus = {
-  connecting: "Connecting",
-  authenticating: "Signing in",
-  joining: "Joining channels",
-  ready: "Connected",
-  waiting: "Reconnecting",
-  stopped: "Switched off",
-} as const
-
 const networkItem = <C extends NetworkCommand>(command: C, label: string) => ({
   command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove" || command === "join" || command === "chat",
 })
@@ -135,6 +154,8 @@ export function networkControls(network: NetworkStatus) {
   const power = stopped ? networkItem("connect", "Connect") : networkItem("disconnect", "Disconnect")
   return {
     stopped,
+    dot: phaseDots[network.phase],
+    tooltip: phaseTooltip(network),
     status: network.nick === "" ? status : `${status} as ${network.nick}`,
     power,
     actions: [networkItem("edit", "Edit"), power, networkItem("remove", "Remove")],

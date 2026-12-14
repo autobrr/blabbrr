@@ -2351,6 +2351,83 @@ function networkStream() {
   })
 }
 
+async function networkProblemDots(url) {
+  const { browser, page } = await openHistory(url, ".sidebar .network-head")
+  try {
+    await page.evaluate(() => document.fonts.ready)
+    const expectedDots = ["none", "problem", "busy", "busy", "busy", "off"]
+    const expectedTooltips = [null, "Reconnecting: connection refused", "Connecting", "Signing in", "Joining channels", "Switched off"]
+    const styles = []
+    for (const [theme, scheme] of [["meridian", "dark"], ["meridian", "light"]]) {
+      await switchTheme(page, theme, scheme)
+      assert.equal(await page.locator(".sidebar .network-phase").count(), 0)
+      const sidebarDots = await measureControls(page.locator(".sidebar .network-head .phase-dot"))
+      const sidebarMeta = await page.locator(".sidebar .network-head").evaluateAll((heads) =>
+        heads.map((head) => {
+          const dot = head.querySelector(".phase-dot")
+          const rect = dot.getBoundingClientRect()
+          return {
+            phase: head.dataset.phase,
+            dot: dot.dataset.dot,
+            title: head.getAttribute("title"),
+            text: head.textContent.trim(),
+            width: rect.width,
+            height: rect.height,
+          }
+        }),
+      )
+      assert.equal(sidebarMeta.length, 6)
+      assert.deepEqual(sidebarMeta.map((entry) => entry.dot), expectedDots)
+      assert.deepEqual(sidebarMeta.map((entry) => entry.title), expectedTooltips)
+      assert.deepEqual(sidebarMeta.map((entry) => entry.text), ["RReadyNet", "PProblemNet", "DDialNet", "AAuthNet", "JJoinNet", "OOffNet"])
+      const size = sidebarDots[1].height
+      for (const [index, entry] of sidebarMeta.entries()) {
+        assert.ok(Math.abs(entry.width - size) < 0.2 && Math.abs(entry.height - size) < 0.2)
+        assert.equal(sidebarDots[index].fill[3], entry.dot === "none" ? 0 : 1)
+      }
+      const panel = await openSettings(page, "networks")
+      await panel.locator(".network-card").first().waitFor()
+      const cardDots = await measureControls(panel.locator(".network-card .phase-dot"))
+      const cardMeta = await panel.locator(".network-card").evaluateAll((cards) =>
+        cards.map((card) => {
+          const dot = card.querySelector(".phase-dot")
+          const status = card.querySelector("p")
+          const rect = dot.getBoundingClientRect()
+          return {
+            phase: card.dataset.phase,
+            dot: dot.dataset.dot,
+            title: status.getAttribute("title"),
+            width: rect.width,
+            height: rect.height,
+            x: rect.x,
+          }
+        }),
+      )
+      assert.equal(cardMeta.length, 6)
+      assert.deepEqual(cardMeta.map((entry) => entry.dot), expectedDots)
+      assert.deepEqual(cardMeta.map((entry) => entry.title), expectedTooltips)
+      assert.deepEqual(cardDots[1].fill, sidebarDots[1].fill)
+      for (const [index, entry] of cardMeta.entries()) {
+        assert.equal(cardDots[index].fill[3], entry.dot === "none" ? 0 : 1)
+        assert.ok(Math.abs(entry.width - size) < 0.2 && Math.abs(entry.height - size) < 0.2)
+        assert.ok(Math.abs(entry.x - cardMeta[0].x) < 0.2)
+      }
+      await dismissPanel(page, "settings")
+      styles.push({
+        theme,
+        scheme,
+        size,
+        tooltips: expectedTooltips,
+        sidebar: sidebarDots.map((dot) => dot.fill),
+        settings: cardDots.map((dot) => dot.fill),
+      })
+    }
+    return styles
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
@@ -3540,6 +3617,21 @@ try {
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
+  const phaseNetworks = {
+    head,
+    networks: [
+      { id: 1, name: "ReadyNet", nick: "fox", phase: "ready", revision: 1 },
+      { id: 2, name: "ProblemNet", nick: "fox", phase: "waiting", detail: "connection refused", revision: 1 },
+      { id: 3, name: "DialNet", nick: "fox", phase: "connecting", revision: 1 },
+      { id: 4, name: "AuthNet", nick: "fox", phase: "authenticating", revision: 1 },
+      { id: 5, name: "JoinNet", nick: "fox", phase: "joining", revision: 1 },
+      { id: 6, name: "OffNet", nick: "fox", phase: "stopped", detail: "Switched off", revision: 1 },
+    ],
+    buffers: [
+      { id: 3, network: 1, kind: "query", name: "maple", readUpTo: head, newest: head, unread: 0, mentions: 0 },
+    ],
+  }
+  await run("sidebar::network_problem_dots", networkProblemDots, [phaseNetworks, null])
   const marked = messages.slice()
   marked[77] = { ...marked[77], kind: "topic", text: "Topic" }
   marked[78] = { ...marked[78], highlight: true }

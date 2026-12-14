@@ -119,9 +119,20 @@ pub struct Network {
     pub initial: String,
     pub controls: NetworkControls,
 }
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkDot {
+    #[default]
+    None,
+    Problem,
+    Busy,
+    Off,
+}
 #[derive(Deserialize, Debug, Default)]
 pub struct NetworkControls {
     pub stopped: bool,
+    pub dot: NetworkDot,
+    pub tooltip: Option<String>,
     pub status: String,
     pub actions: Vec<CommandItem<NetworkCommand>>,
     pub removal: RemovalPrompt,

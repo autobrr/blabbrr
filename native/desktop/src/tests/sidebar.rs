@@ -300,3 +300,144 @@ fn scroll_headers() {
     }
     toggle(&mut rt, false);
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs checks problem dots across all network phases"]
+fn network_problem_dots() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.state.chat.networks.len() == 6 && rt.find("sidebar-phase-2").is_some()
+    });
+    let expected = [json!(["meridian", "dark"]), json!(["meridian", "light"])];
+    let check_dots = |rt: &Runtime<Window>,
+                      dot_prefix: &str,
+                      tip_prefix: &str,
+                      fills: &Value,
+                      tooltips: &Value,
+                      height: f32,
+                      label: &str| {
+        let elements = rt.elements();
+        for id in 1..=6 {
+            let index = id - 1;
+            let key = format!("{dot_prefix}-{id}");
+            let dot = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str()))
+                .unwrap_or_else(|| panic!("{label}: missing {key}"));
+            assert!(
+                (dot.rect[2] - height).abs() < 0.5 && (dot.rect[3] - height).abs() < 0.5,
+                "{label}: {key} Rune {:?}, Chromium {height}",
+                dot.rect
+            );
+            if id == 1 {
+                assert_eq!(
+                    dot.fill,
+                    Color::TRANSPARENT,
+                    "{label}: {key} should be clear"
+                );
+            } else {
+                compare_ink(dot.fill, &fills[index], &format!("{label} {key}"));
+            }
+            let tip_key = format!("{tip_prefix}-{id}");
+            let holder = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(tip_key.as_str()))
+                .unwrap_or_else(|| panic!("{label}: missing {tip_key}"));
+            assert_eq!(
+                holder.help.as_deref(),
+                tooltips[index].as_str(),
+                "{label}: {tip_key} tooltip"
+            );
+        }
+    };
+    for sample in measured_cases(&web, &expected, |v| json!([v["theme"], v["scheme"]])) {
+        rt.state.settings["theme"] = sample["theme"].clone();
+        rt.state.settings["light"] = json!(sample["scheme"] == "light");
+        rt.state.version += 1;
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let size = sample["size"].as_f64().unwrap() as f32;
+        let mode = format!("{} {}", sample["theme"], sample["scheme"]);
+        check_dots(
+            &rt,
+            "sidebar-phase",
+            "network",
+            &sample["sidebar"],
+            &sample["tooltips"],
+            size,
+            &format!("sidebar {mode}"),
+        );
+        for word in [
+            "Connecting",
+            "Signing in",
+            "Joining channels",
+            "Reconnecting",
+            "Off",
+        ] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .all(|e| e.exiting || e.text.as_deref() != Some(word)),
+                "sidebar {mode}: unexpected inline phase text {word}"
+            );
+        }
+        rt.state.chat.preferences["networkClick"] = json!("fold");
+        rt.frame(0.016);
+        check_dots(
+            &rt,
+            "sidebar-phase",
+            "network",
+            &sample["sidebar"],
+            &sample["tooltips"],
+            size,
+            &format!("sidebar fold {mode}"),
+        );
+        rt.state.chat.preferences["networkClick"] = json!("open");
+        rt.frame(0.016);
+        click(&mut rt, "settings");
+        click(&mut rt, "section-Networks");
+        rt.frame(0.016);
+        check_dots(
+            &rt,
+            "network-phase",
+            "network-status",
+            &sample["settings"],
+            &sample["tooltips"],
+            size,
+            &format!("settings {mode}"),
+        );
+        let elements = rt.elements();
+        let text_x = |id: u64| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("connection-{id}")))
+                .unwrap()
+                .rect[0]
+        };
+        let aligned = text_x(1);
+        for id in 2..=6 {
+            assert!(
+                (text_x(id) - aligned).abs() < 0.5,
+                "settings {mode}: connection-{id} x shifted from {aligned}"
+            );
+        }
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+    }
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.link == blabbrr_core::Link::Reconnecting);
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let ready_dot = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("sidebar-phase-1"))
+        .expect("reserved dot slot on ready network");
+    assert_eq!(ready_dot.fill, Color::TRANSPARENT);
+    let dot = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("sidebar-phase-2"))
+        .expect("problem dot while stream reconnects");
+    assert_eq!(dot.fill, danger());
+}

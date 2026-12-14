@@ -6,9 +6,9 @@ import { topicFor } from "./topic"
 export function sidebar({ active, networks, buffers, preferences }: SessionState) {
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
-  function section({ network, server, channels, queries, pinned, unread, label, detail, holdsActive, up, down }: NetworkSection) {
+  function section({ network, server, channels, queries, pinned, unread, detail, dot, tooltip, holdsActive, up, down }: NetworkSection) {
     const rooms = [...channels, ...queries].map(({ id }) => ({ index: indices.get(id), pinned: pinned.has(id) }))
-    return { id: network.id, server: server?.id, serverWaiting: !!server && waiting(server), rooms, unread, label, detail, holdsActive, up, down }
+    return { id: network.id, server: server?.id, serverWaiting: !!server && waiting(server), rooms, unread, detail, dot, tooltip, holdsActive, up, down }
   }
   const room = buffers.find((entry) => entry.id === active)
   const network = networks.find((entry) => entry.id === room?.network)
