@@ -56,6 +56,9 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_BUILD_JOBS: 3
     steps:
+      - name: Keep macOS from treating the runner as idle
+        if: runner.os == 'macOS'
+        run: nohup bash -c 'while true; do caffeinate -u -t 1; sleep 60; done' >/dev/null 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
