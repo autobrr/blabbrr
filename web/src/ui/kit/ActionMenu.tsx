@@ -1,5 +1,5 @@
 import { Ellipsis, type LucideIcon } from "lucide-react"
-import { useLayoutEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactElement, type ReactNode } from "react"
 
 import {
   ContextMenu,
@@ -33,8 +33,8 @@ export function dismissActionMenus() {
   for (const dismiss of openMenus) dismiss()
 }
 
-function useActionMenu() {
-  const [open, setOpen] = useState(false)
+function useActionMenu(initiallyOpen = false) {
+  const [open, setOpen] = useState(initiallyOpen)
   const after = useRef<Action | null>(null)
   useLayoutEffect(() => {
     if (!open) return
@@ -129,11 +129,63 @@ export function ActionMenu({ actions, holdOpens = true, children }: ActionMenuPr
   )
 }
 
-export function ActionMenuButton({ actions, label, className }: { readonly actions: Actions; readonly label: string; readonly className?: string }) {
+type AreaProps = {
+  readonly actionsFor: (target: Element) => Actions
+  readonly className: string
+  readonly children: ReactNode
+}
+
+export function ActionMenuArea({ actionsFor, className, children }: AreaProps) {
   const menu = useActionMenu()
-  if (!hasAny(actions)) {
-    return null
+  const [actions, setActions] = useState<Actions>([])
+  const prepare = (target: EventTarget) => {
+    if (!(target instanceof Element)) return false
+    const next = actionsFor(target)
+    if (!hasAny(next)) return false
+    setActions(next)
+    return true
   }
+  return (
+    <ContextMenu open={menu.open} onOpenChange={menu.setOpen}>
+      <ContextMenuTrigger asChild>
+        <AreaTrigger prepare={prepare} className={className}>{children}</AreaTrigger>
+      </ContextMenuTrigger>
+      <ContextMenuContent onCloseAutoFocus={menu.closed}>{entries(actions, ContextMenuItem, ContextMenuSeparator, menu.run)}</ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+function AreaTrigger({ prepare, className, children, ref, onPointerDown, onPointerUp, onPointerMove, onPointerCancel, onContextMenu }:
+  ComponentProps<"div"> & { readonly prepare: (target: EventTarget) => boolean }) {
+  return (
+    <div
+      ref={ref}
+      className={className}
+      onContextMenu={(event) => {
+        if (!event.defaultPrevented && prepare(event.target)) onContextMenu?.(event)
+      }}
+      onPointerDown={(event) => {
+        if (event.pointerType !== "mouse" && prepare(event.target)) onPointerDown?.(event)
+      }}
+      onPointerMove={onPointerMove}
+      onPointerCancel={onPointerCancel}
+      onPointerUp={onPointerUp}
+    >
+      {children}
+    </div>
+  )
+}
+
+type ButtonProps = {
+  readonly actions: Actions
+  readonly label: string
+  readonly className?: string
+  readonly initiallyOpen?: boolean
+}
+
+export function ActionMenuButton({ actions, label, className, initiallyOpen }: ButtonProps) {
+  const menu = useActionMenu(initiallyOpen)
+  if (!hasAny(actions)) return null
   return (
     <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
       <DropdownMenuTrigger className={className} aria-label={label}>

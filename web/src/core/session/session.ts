@@ -16,7 +16,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -79,11 +79,15 @@ export type SessionOptions = {
     | "page"
     | "send"
     | "markRead"
+    | "markUnread"
+    | "bookmark"
     | "muteBuffer"
+    | "muteFor"
     | "choosePreviews"
     | "setRelay"
     | "moderate"
     | "muteNetwork"
+    | "orderBuffers"
     | "orderNetworks"
     | "addNetwork"
     | "editNetwork"
@@ -135,8 +139,12 @@ export type Session = {
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
   readonly markRead: (buffer: BufferId) => void
+  readonly bookmark: (message: MessageId, saved: boolean) => void
+  readonly markUnread: (buffer: BufferId, from: MessageId) => void
+  readonly pause: (buffer: BufferId | null, minutes: number) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
+  readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -172,7 +180,10 @@ const initial: SessionState = {
 const kindOrder = { server: 0, channel: 1, query: 2 } as const
 
 function inSidebarOrder(left: Buffer, right: Buffer): number {
-  return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] || left.name.toLowerCase().localeCompare(right.name.toLowerCase())
+  return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] ||
+    Number(!!right.pinned) - Number(!!left.pinned) ||
+    (left.position || Number.MAX_SAFE_INTEGER) - (right.position || Number.MAX_SAFE_INTEGER) ||
+    left.name.toLowerCase().localeCompare(right.name.toLowerCase())
 }
 
 function arranged<T extends { id: number }>(items: readonly T[], order: readonly number[]): T[] {
@@ -218,10 +229,13 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  let bookmarks: Set<MessageId> | undefined
+  let heldUnread: BufferId | null = null
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
   let streaming = false
   let owed: Cancel | null = null
+  let navigation = 0
   let opening: BufferId | null = null
   let book: Book = emptyBook
 
@@ -300,9 +314,34 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  let quietTimer: Cancel | null = null
+  const refreshQuiet = () => {
+    quietTimer?.()
+    quietTimer = null
+    const instant = now()
+    let next = Infinity
+    const until = state.preferences.doNotDisturbUntil ?? 0
+    const preferences = until > 0 && until <= instant ? { ...state.preferences, doNotDisturbUntil: 0 } : state.preferences
+    if (until > instant) next = until
+    let refreshed: Buffer[] | undefined
+    for (const [index, room] of state.buffers.entries()) {
+      if (!room.mutedUntil) continue
+      if (room.mutedUntil > instant) {
+        next = Math.min(next, room.mutedUntil)
+        continue
+      }
+      refreshed ??= [...state.buffers]
+      const muted = state.networks.some((entry) => entry.id === room.network && entry.muted)
+      refreshed[index] = { ...room, muted, mutedUntil: undefined }
+    }
+    if (refreshed || preferences !== state.preferences) patch({ buffers: refreshed ?? state.buffers, preferences })
+    if (next !== Infinity) quietTimer = later(refreshQuiet, Math.min(next - instant, 86_400_000))
+  }
+
   const settle = (step: Step) => {
     book = step.book
     patch({ preferences: shown(book), savedPreferences: book.saved, preferencesProblem: book.problem })
+    refreshQuiet()
     const change = step.send
     if (change === null) {
       return
@@ -316,6 +355,7 @@ export function createSession(options: SessionOptions): Session {
         if (connection !== stream) return
         const signedOut = refused(error)
         settle(answered(book, { problem: preferencesProblem(error, signedOut) }))
+        if (change.doNotDisturbUntil !== undefined && !signedOut) patch({ notice: "Could not change Do Not Disturb." })
       },
     )
   }
@@ -361,6 +401,8 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const disconnect = () => {
+    quietTimer?.()
+    quietTimer = null
     orderSave = null
     muteTurns.clear()
     stream?.close()
@@ -373,6 +415,8 @@ export function createSession(options: SessionOptions): Session {
 
   const clearAccount = () => {
     accountRevision++
+    bookmarks = undefined
+    heldUnread = null
     preferred = null
     parked.clear()
     recency = []
@@ -432,9 +476,28 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const withBookmark = (message: Message) => {
+    const saved = bookmarks?.has(message.id)
+    return saved === undefined || !!message.bookmarked === saved ? message : { ...message, bookmarked: saved }
+  }
+
+  const restoreBookmarks = (saved: readonly MessageId[] | undefined) => {
+    bookmarks = saved && new Set(saved)
+    if (!bookmarks) return
+    for (const [buffer, timeline] of state.timelines) {
+      const loaded = messagesOf(timeline)
+      if (timeline.edge.kind === "detached") loaded.push(...timeline.edge.tail)
+      const changed = loaded.map(withBookmark).filter((line, index) => line !== loaded[index])
+      if (changed.length) dispatch(buffer, { type: "revised", messages: changed })
+    }
+  }
+
   const load = (buffer: BufferId, fetch: Fetch) => {
     const request = api.page(buffer, fetch.cursor, limits.page).then(
-      (page) => dispatch(buffer, { type: "page", fetch, page }),
+      (page) => {
+        const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
+        dispatch(buffer, { type: "page", fetch, page: current })
+      },
       (error: unknown) => {
         if (state.timelines.get(buffer)?.load !== fetch.load) return
         refused(error)
@@ -491,7 +554,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
-    if (!attending || state.active !== buffer || state.notification?.buffer === buffer) return
+    if (!attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
     return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
@@ -519,8 +582,13 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       flight.inflight = true
-      api.markRead(buffer, upTo).then(
-        () => {
+      const version = bufferOf(buffer)?.readVersion ?? 0
+      api.markRead(buffer, upTo, version).then(
+        (saved) => {
+          if (reads.get(buffer) === flight && (saved.readVersion ?? 0) > version) {
+            applyRead(saved)
+            return
+          }
           if (reads.get(buffer) !== flight) return
           flight.inflight = false
           flight.sent = upTo
@@ -537,11 +605,31 @@ export function createSession(options: SessionOptions): Session {
     }, readDelayMs)
   }
 
+  const reconcileRead = (id: BufferId, next: Pick<Buffer, "readVersion" | "unread" | "readUpTo">) => {
+    const known = bufferOf(id)
+    const version = next.readVersion ?? 0
+    if (!known || version < (known.readVersion ?? 0)) return
+    if (heldUnread === id && (next.unread === 0 || next.readUpTo > known.readUpTo)) heldUnread = null
+    if (version === (known.readVersion ?? 0)) return
+    reads.get(id)?.cancel?.()
+    reads.delete(id)
+    if (state.active === id && next.unread > 0) {
+      heldUnread = id
+      dispatch(id, { type: "divider", at: next.readUpTo })
+    }
+  }
+
   const applyRead = (read: ReadState) => {
+    const known = bufferOf(read.buffer)
+    if (!known) return
+    const version = read.readVersion ?? 0
+    const previous = known.readVersion ?? 0
+    if (version < previous || (version === previous && read.readUpTo < known.readUpTo)) return
+    reconcileRead(read.buffer, read)
     patch({
-      buffers: state.buffers.map((entry) =>
-        entry.id === read.buffer && read.readUpTo >= entry.readUpTo ? { ...entry, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions } : entry,
-      ),
+      buffers: state.buffers.map((entry) => entry.id === read.buffer
+        ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions }
+        : entry),
     })
   }
 
@@ -600,25 +688,19 @@ export function createSession(options: SessionOptions): Session {
 
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
+    reconcileRead(buffer.id, buffer)
+    if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
+      buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, unread: was.unread, mentions: was.mentions }
+    }
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
+    if (was?.mutedUntil || buffer.mutedUntil) refreshQuiet()
     if (opening === buffer.id && !buffer.closed) {
-      opening = null
       open(buffer.id)
     } else if (buffer.closed && was?.closed === false && state.active === buffer.id) {
       const home = state.buffers.find((entry) => entry.network === buffer.network && entry.kind === "server")
       if (home !== undefined) {
         open(home.id)
       }
-    }
-  }
-
-  const openWhenKnown = (buffer: BufferId) => {
-    const known = bufferOf(buffer)
-    if (known !== undefined && !known.closed) {
-      opening = null
-      open(buffer)
-    } else {
-      opening = buffer
     }
   }
 
@@ -665,6 +747,8 @@ export function createSession(options: SessionOptions): Session {
       case "snapshot": {
         roster.invalidate()
         const first = !state.synced
+        const current = state.active === null ? undefined : bufferOf(state.active)
+        for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
@@ -675,12 +759,19 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        refreshQuiet()
+        restoreBookmarks(event.snapshot.bookmarks)
         if (!event.resumed) {
           applyGap(event.snapshot.head)
         }
-        if (first && state.active === null) {
+        if (opening !== null && bufferOf(opening)?.closed === false) {
+          open(opening)
+        } else if (current?.kind === "query" && !current.closed && bufferOf(current.id)?.closed) {
+          const home = state.buffers.find((entry) => entry.network === current.network && entry.kind === "server")
+          if (home) open(home.id)
+        } else if (first && state.active === null) {
           const start =
-            state.buffers.find((buffer) => buffer.id === preferred) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers[0]
+            state.buffers.find((buffer) => buffer.id === preferred && !(buffer.closed && buffer.kind === "query")) ?? state.buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? state.buffers.find((buffer) => !buffer.closed)
           if (start !== undefined) {
             open(start.id)
           }
@@ -708,6 +799,12 @@ export function createSession(options: SessionOptions): Session {
         roster.invalidate(event.buffer)
         return
       case "revised":
+        if (bookmarks) {
+          for (const message of event.messages) {
+            if (message.bookmarked) bookmarks.add(message.id)
+            else bookmarks.delete(message.id)
+          }
+        }
         dispatch(event.buffer, { type: "revised", messages: event.messages })
         return
       case "preferences":
@@ -716,6 +813,15 @@ export function createSession(options: SessionOptions): Session {
       case "networkRemoved":
         forget(event.network)
         return
+      case "buffersOrdered": {
+        const positions = new Map(event.buffers.map((id, index) => [id, index + 1]))
+        const buffers = state.buffers.map((entry) => {
+          const position = positions.get(entry.id)
+          return position === undefined ? entry : { ...entry, pinned: event.pinned, position }
+        })
+        patch({ buffers: buffers.sort(inSidebarOrder) })
+        return
+      }
       case "networksOrdered":
         confirmOrder(event.networks)
         if (!orderSave) {
@@ -809,9 +915,14 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const enter = (buffer: BufferId) => {
+    navigation++
+    opening = null
     waitingRoom = null
     const entering = state.active !== buffer
-    if (entering) patch({ active: buffer })
+    if (entering) {
+      heldUnread = null
+      patch({ active: buffer })
+    }
     const cached = state.timelines.has(buffer)
     ensure(buffer)
     if (entering && cached) {
@@ -822,6 +933,36 @@ export function createSession(options: SessionOptions): Session {
 
   const cancelNotificationJump = () => {
     if (state.notification?.opening) patch({ notification: null })
+  }
+
+  const command = async (buffer: BufferId, text: string) => {
+    const line = text.trim()
+    if (line === "") {
+      return
+    }
+    const connection = stream
+    const request = ++navigation
+    opening = null
+    let result
+    try {
+      result = await api.send(buffer, { text: line, clientTag: newTag() })
+    } catch (error) {
+      if (connection === stream && refused(error)) {
+        throw new Error("Sign in again to send this.", { cause: error })
+      }
+      throw error
+    }
+    if (connection !== stream) return
+    if (result.partial) {
+      patch({ notice: "Only the first lines of that message were sent." })
+    }
+    if (result.note !== undefined) {
+      patch({ notice: result.note })
+    }
+    if (request === navigation && result.opened !== undefined) {
+      if (bufferOf(result.opened)?.closed === false) open(result.opened)
+      else opening = result.opened
+    }
   }
 
   const open = (buffer: BufferId) => {
@@ -902,7 +1043,14 @@ export function createSession(options: SessionOptions): Session {
     async changePassword(currentPassword, newPassword) {
       await api.changePassword(currentPassword, newPassword)
     },
-    open,
+    open(buffer) {
+      const room = bufferOf(buffer)
+      if (room?.kind === "query" && room.closed) {
+        command(buffer, "/query").catch((error: unknown) => patch({ notice: error instanceof Error ? error.message : "Could not reopen the chat." }))
+        return
+      }
+      open(buffer)
+    },
     retryMembers: () => roster.retry(),
     warm,
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
@@ -968,32 +1116,7 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)
     },
-    async command(buffer, text) {
-      const line = text.trim()
-      if (line === "") {
-        return
-      }
-      const connection = stream
-      let result
-      try {
-        result = await api.send(buffer, { text: line, clientTag: newTag() })
-      } catch (error) {
-        if (connection === stream && refused(error)) {
-          throw new Error("Sign in again to send this.", { cause: error })
-        }
-        throw error
-      }
-      if (connection !== stream) return
-      if (result.partial) {
-        patch({ notice: "Only the first lines of that message were sent." })
-      }
-      if (result.note !== undefined) {
-        patch({ notice: result.note })
-      }
-      if (result.opened !== undefined) {
-        openWhenKnown(result.opened)
-      }
-    },
+    command,
     resend(buffer, tag) {
       if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
     },
@@ -1012,13 +1135,62 @@ export function createSession(options: SessionOptions): Session {
         considerRead(state.active)
       }
     },
+    orderBuffer(room, pinned, over) {
+      const current = bufferOf(room)
+      if (!current || current.closed || current.kind === "server" || over === room) return
+      const group = state.buffers.filter((entry) =>
+        !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
+      ).map((entry) => entry.id)
+      const to = over === undefined ? 0 : group.indexOf(over)
+      if (to < 0) return
+      const order = group.filter((id) => id !== room)
+      order.splice(to, 0, room)
+      if (sameOrder(order, group)) return
+      const connection = stream
+      api.orderBuffers(room, order, pinned).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
+      })
+    },
+    bookmark(message, saved) {
+      const connection = stream
+      api.bookmark(message, saved).then(
+        () => {
+          if (stream === connection) patch({ notice: saved ? "Message bookmarked." : "Bookmark removed." })
+        },
+        (error: unknown) => {
+          if (connection === stream && !refused(error)) patch({ notice: "Could not update this bookmark." })
+        },
+      )
+    },
+    markUnread(buffer, from) {
+      const connection = stream
+      api.markUnread(buffer, from).then(
+        (read) => {
+          if (stream === connection && (read.readVersion ?? 0) > (bufferOf(buffer)?.readVersion ?? 0)) applyRead(read)
+        },
+        (error: unknown) => {
+          if (stream === connection && !refused(error)) patch({ notice: "Could not mark that message unread." })
+        },
+      )
+    },
     markRead(buffer) {
+      if (heldUnread === buffer) heldUnread = null
       const known = bufferOf(buffer)
       if (known === undefined || known.readUpTo >= known.newest) {
         return
       }
       patch({ buffers: state.buffers.map((entry) => (entry.id === buffer ? { ...entry, readUpTo: entry.newest, unread: 0, mentions: 0 } : entry)) })
       scheduleRead(buffer)
+    },
+    pause(buffer, minutes) {
+      if (buffer === null) {
+        settle(asked(book, { doNotDisturbUntil: minutes > 0 ? now() + minutes * 60_000 : minutes }))
+        return
+      }
+      const connection = stream
+      api.muteFor(buffer, minutes).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) patch({ notice: "Could not mute that conversation." })
+      })
     },
     mute(target, muted) {
       const key = "buffer" in target ? `buffer ${target.buffer}` : `network ${target.network}`

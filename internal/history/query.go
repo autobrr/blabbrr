@@ -12,19 +12,20 @@ import (
 )
 
 type Query struct {
-	Terms    []string         `json:"terms"`
-	Words    []string         `json:"words,omitempty"`
-	Excluded []string         `json:"excluded,omitempty"`
-	From     []string         `json:"from,omitempty"`
-	In       []string         `json:"in,omitempty"`
-	After    domain.UnixMilli `json:"after,omitzero"`
-	Before   domain.UnixMilli `json:"before,omitzero"`
-	HasLink  bool             `json:"hasLink,omitzero"`
-	Mentions bool             `json:"mentions,omitzero"`
+	Terms      []string         `json:"terms"`
+	Words      []string         `json:"words,omitempty"`
+	Excluded   []string         `json:"excluded,omitempty"`
+	From       []string         `json:"from,omitempty"`
+	In         []string         `json:"in,omitempty"`
+	After      domain.UnixMilli `json:"after,omitzero"`
+	Before     domain.UnixMilli `json:"before,omitzero"`
+	Bookmarked bool             `json:"bookmarked,omitzero"`
+	HasLink    bool             `json:"hasLink,omitzero"`
+	Mentions   bool             `json:"mentions,omitzero"`
 }
 
 func (q Query) Selective() bool {
-	return len(q.Terms) > 0 || len(q.Words) > 0 || len(q.From) > 0 || q.After != 0 || q.Before != 0 || q.HasLink || q.Mentions
+	return len(q.Terms) > 0 || len(q.Words) > 0 || len(q.From) > 0 || q.After != 0 || q.Before != 0 || q.HasLink || q.Mentions || q.Bookmarked
 }
 
 func ParseQuery(input string, now time.Time) Query {
@@ -61,6 +62,10 @@ func (q *Query) applyOperator(token string, now time.Time) bool {
 		}
 		q.HasLink = true
 	case "is", "mentions":
+		if strings.EqualFold(name, "is") && strings.EqualFold(value, "bookmark") {
+			q.Bookmarked = true
+			return true
+		}
 		if !strings.EqualFold(value, "mention") && !strings.EqualFold(value, "me") {
 			return false
 		}

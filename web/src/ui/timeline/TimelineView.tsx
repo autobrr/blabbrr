@@ -1,12 +1,13 @@
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { use, useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { NickFinder } from "@/core/roster"
 import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
-import { useSession, useSessionState } from "../kit"
+import { ActionMenuArea, NickActions, showFailure, useSession, useSessionState } from "../kit"
+import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
 import { currentSpeed, edgeMargin, scrollSpeed, stillSpeed, type Speed } from "./edge"
@@ -38,11 +39,16 @@ function newestRows(blocks: RowBlock[], mode: StatusMode) {
   return first > 0 ? blocks.slice(first) : blocks
 }
 
-function nearestRows(blocks: RowBlock[], start?: string, end?: string) {
+type PageBlock = RowBlock & { readonly edge?: "older" | "newer" }
+
+function nearestRows(blocks: RowBlock[], start?: string, end?: string): PageBlock[] {
   const first = blocks.findIndex(block => block.chunk.key === start)
-  if (first > 1) return blocks.slice(first - 1)
+  const older = blocks[first - 1]
+  if (first > 1 && older) return [{ ...older, edge: "older" }, ...blocks.slice(first)]
   const last = blocks.findLastIndex(block => block.chunk.key === end)
-  return last >= 0 && last < blocks.length - 2 ? blocks.slice(0, last + 2) : blocks
+  const newer = blocks[last + 1]
+  if (last >= 0 && last < blocks.length - 2 && newer) return [...blocks.slice(0, last + 1), { ...newer, edge: "newer" }]
+  return blocks
 }
 
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
@@ -90,7 +96,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const end = chunks.at(-1)?.key
   const page = useMemo(() => noHover ? { start, end, load, target } : null, [noHover, start, end, load, target])
   const ready = useDeferredValue(page)
-  let shown = blocks
+  let shown: PageBlock[] = blocks
   if (page && ready && ready !== page && timeline.status === "ready") {
     if (ready.load !== load && timeline.edge.kind === "attached" && target?.row === "latest" && timeline.following) {
       shown = newestRows(blocks, statusMode)
@@ -161,9 +167,9 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
     const fromTop = box.scrollHeight - box.clientHeight - fromBottom
     const towardOlder = currentSpeed(speed.current, performance.now())
     session.follow(bufferId, fromBottom < followSlackPx)
-    session.near(bufferId, "older", fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
-    session.near(bufferId, "newer", fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
-  }, [session, bufferId, openingLatest])
+    session.near(bufferId, "older", !partial && fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
+    session.near(bufferId, "newer", !partial && fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
+  }, [session, bufferId, openingLatest, partial])
 
   const onScroll = useCallback(() => {
     const box = scroller.current
@@ -275,16 +281,32 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
   const retry = () => session.retry(bufferId)
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
+  const forNick = use(NickActions)
+  const authorActions = (target: Element) => {
+    const row = target.closest(".row[data-lead] > .nick")?.parentElement
+    const id = Number(row?.dataset.row?.slice(1))
+    if (!id) return []
+    for (const { chunk } of shown) {
+      const message = chunk.messages.find((m) => m.id === id)
+      if (!message) continue
+      const relay = relayActions(message, (source, enabled) => {
+        session.setRelay(bufferId, source, enabled).catch((error: unknown) => showFailure(error, `blabbrr could not change how it reads ${source}.`))
+      })
+      return !message.self && !message.via && message.kind !== "action" ? [...forNick(message.nick), ...relay] : relay
+    }
+    return []
+  }
   return (
-    <div className="timeline">
+    <ActionMenuArea className="timeline" actionsFor={authorActions}>
       <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={retry} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
-            {shown.map(({ chunk, before, divider }) => (
+            {shown.map(({ chunk, before, divider, edge }) => (
               <ChunkView
                 key={chunk.key}
                 chunk={chunk}
+                edge={edge}
                 noHover={noHover}
                 previous={before}
                 divider={divider}
@@ -315,7 +337,7 @@ export function TimelineView({ noHover, buffer, name, timeline, nick, nicks, onR
           {latest.text}
         </button>
       )}
-    </div>
+    </ActionMenuArea>
   )
 }
 

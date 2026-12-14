@@ -27,6 +27,8 @@ const (
 	commandIgnore
 	commandUnignore
 	commandList
+	commandOpenQuery
+	commandCloseQuery
 )
 
 type command struct {
@@ -83,7 +85,19 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 			return command{}, fmt.Errorf("%w: /me needs words, in a channel or a private chat", ErrInvalid)
 		}
 		return command{kind: commandAction, target: buffer.Name, text: rest}, nil
-	case "msg", "query":
+	case "query":
+		if rest == "" && buffer.Kind == domain.BufferQuery {
+			return command{kind: commandOpenQuery, target: buffer.Name}, nil
+		}
+		target, _, withMessage := strings.Cut(rest, " ")
+		if !withMessage {
+			if target == "" || domain.IsChannelName(target) || strings.ContainsAny(target, " ,*?!@:\r\n\x00\t") {
+				return command{}, fmt.Errorf("%w: write /query and a nickname", ErrInvalid)
+			}
+			return command{kind: commandOpenQuery, target: target}, nil
+		}
+		fallthrough
+	case "msg":
 		target, words, _ := strings.Cut(rest, " ")
 		words = strings.TrimSpace(words)
 		if target == "" || words == "" {
@@ -93,6 +107,11 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 			return command{}, fmt.Errorf("%w: /msg goes to one nick or channel at a time", ErrInvalid)
 		}
 		return command{kind: commandMessage, target: target, text: words, opens: strings.EqualFold(verb, "query")}, nil
+	case "close":
+		if buffer.Kind != domain.BufferQuery || rest != "" {
+			return command{}, fmt.Errorf("%w: use /close in a private chat", ErrInvalid)
+		}
+		return command{kind: commandCloseQuery}, nil
 	case "notice":
 		target, words, _ := strings.Cut(rest, " ")
 		words = strings.TrimSpace(words)

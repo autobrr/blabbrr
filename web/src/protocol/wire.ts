@@ -44,6 +44,7 @@ export const message = z.object({
   text: z.string(),
   self: z.boolean().default(false),
   highlight: z.boolean().default(false),
+  bookmarked: z.boolean().optional(),
   clientTag: z.string().optional(),
   reply: reply.optional(),
   style: z.array(span).optional().catch(undefined),
@@ -66,6 +67,10 @@ export const buffer = z.object({
   muted: z.boolean().default(false),
   closed: z.boolean().default(false),
   readUpTo: id,
+  readVersion: id.optional(),
+  pinned: z.boolean().optional(),
+  mutedUntil: id.optional(),
+  position: id.optional(),
   newest: id,
   unread: z.number().int(),
   mentions: z.number().int(),
@@ -107,13 +112,14 @@ export const networkSettings = z.object({
 
 export const networkRemoved = z.object({ id })
 
+export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
 
 export const sojuNetwork = z.object({ name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
-export const readState = z.object({ buffer: id, readUpTo: id, unread: z.number().int(), mentions: z.number().int() })
+export const readState = z.object({ buffer: id, readUpTo: id, readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
 
 export const networkClicks = ["messages", "fold"] as const
 
@@ -128,6 +134,7 @@ export const defaultPreferences = {
 } as const
 
 export const preferences = z.object({
+  doNotDisturbUntil: z.number().int().min(-1).optional().catch(undefined),
   revision: z.number().int().nonnegative().catch(0),
   statusMessages: z.enum(statusModes).catch(defaultPreferences.statusMessages),
   networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),
@@ -151,6 +158,7 @@ export const linkPreview = z.object({
 })
 
 export const snapshot = z.object({
+  bookmarks: z.array(id).optional(),
   networks: z.array(networkStatus),
   buffers: z.array(buffer),
   head: id,
@@ -174,6 +182,7 @@ export const searchQuery = z.object({
   after: z.number().optional(),
   before: z.number().optional(),
   hasLink: z.boolean().default(false),
+  bookmarked: z.boolean().optional(),
   mentions: z.boolean().default(false),
 })
 

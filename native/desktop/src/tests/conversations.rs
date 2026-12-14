@@ -1,0 +1,346 @@
+use super::*;
+
+fn compare_widths(rt: &mut Runtime<Window>, web: &Value, name: &str) {
+    for width in [1040, 640, 639, 390, 320, 1280] {
+        rt.set_viewport((width as f32, 800.), 1.);
+        rt.settle_all();
+        rt.frame(0.016);
+        compare_dialog(rt, &web["dialogs"], &format!("{name}{width}"));
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/conversations.mjs opens chats and measures the conversation controls"]
+fn everyday_chat() {
+    let web: Value = serde_json::from_str(
+        &std::fs::read_to_string(env::var("BLABBRR_WEB_LAYOUT").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let rt = &mut focused_window((1280., 800.));
+    wait_for(rt, |s| s.chat.synced);
+    let room = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.name == "#lounge")
+        .unwrap()
+        .id;
+    let help = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.name == "#help")
+        .unwrap()
+        .id;
+    click(rt, &format!("room-{room}"));
+    wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    let network = rt.state.chat.network().unwrap().id;
+    rt.key(Key::Command('/').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Shortcuts);
+    compare_widths(rt, &web, "shortcuts");
+    assert_eq!(
+        json!(
+            layout::SHORTCUT_ROWS
+                .iter()
+                .map(|(name, _, _)| name)
+                .collect::<Vec<_>>()
+        ),
+        web["conversations"]["shortcuts"]
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Command('/'),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Shortcuts);
+    rt.key(Key::Command('/').into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+    click(rt, &format!("join-{network}"));
+    compare_widths(rt, &web, "conversation");
+    click(rt, "conversation-key");
+    rt.key(Key::Text("masked".into()).into());
+    rt.frame(0.016);
+    assert!(!rt.state.form.fields["conversation-key"].is_revealed());
+    click(rt, "close");
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    rt.key(Key::Text("dnd".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Quiet(None));
+    compare_widths(rt, &web, "quiet");
+    assert_eq!(
+        json!(
+            rt.state
+                .chat
+                .quiet_panel(None)
+                .choices
+                .into_iter()
+                .map(|c| c.label)
+                .collect::<Vec<_>>()
+        ),
+        web["conversations"]["quiet"]
+    );
+    click(rt, "pause--1");
+    wait_for(rt, |s| s.chat.preferences["doNotDisturbUntil"] == -1);
+    click(rt, "quiet-active");
+    click(rt, "close");
+    click(rt, "settings");
+    click(rt, "section-Notifications");
+    rt.update(|_, tx| tx.scroll_key_to("quiet-mode", 0.));
+    rt.frame(0.016);
+    click(rt, "quiet-mode");
+    click(rt, "pause-0");
+    assert_eq!(rt.state.screen, Screen::Settings);
+    assert_eq!(
+        rt.state.form.section(),
+        Some(layout::Section::Notifications)
+    );
+    click(rt, "close");
+    wait_until(rt, |rt| rt.find("quiet-active").is_none());
+    room_menu(rt, help);
+    click(rt, "room-action-Pause");
+    click(rt, "pause-15");
+    wait_for(rt, |s| {
+        s.chat.channels.iter().any(|c| c.id == help && c.muted)
+    });
+    room_menu(rt, help);
+    click(rt, "room-action-Unmute");
+    wait_for(rt, |s| {
+        s.chat.channels.iter().any(|c| c.id == help && !c.muted)
+    });
+    click(rt, "composer");
+    rt.key(Key::Text("/query CopperComet Hello from Rune".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.kind == "query")
+            && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
+    });
+    let query = rt.state.chat.active.unwrap();
+    room_menu(rt, query);
+    click(rt, "room-action-Close");
+    wait_for(rt, |s| {
+        s.chat.active != Some(query) && s.chat.channels.iter().any(|c| c.id == query && c.closed)
+    });
+    assert!(rt.state.overlay.is_none());
+    assert!(rt.find(&format!("room-{query}")).is_none());
+    click(rt, "composer");
+    rt.key(Key::Text("/query coppercomet".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| {
+        s.chat.active == Some(query) && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
+    });
+    click(rt, "composer");
+    rt.key(Key::Text("/qu".into()).into());
+    rt.frame(0.016);
+    let commands = rt
+        .state
+        .suggestions()
+        .unwrap()
+        .options
+        .into_iter()
+        .map(|hit| hit.nick)
+        .collect::<Vec<_>>();
+    assert_eq!(json!(commands), web["conversations"]["commands"]);
+    for key in [Key::Down, Key::Up, Key::Tab] {
+        rt.key(key.into());
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.draft.text, "/query ");
+    rt.key(Key::Text("CopperComet".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(rt, |s| s.draft.text.is_empty() && !s.chat.running);
+    rt.key(Key::Text("unfinished".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "/query CopperComet");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "unfinished");
+    click(rt, &format!("room-{room}"));
+    wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    for action in ["search-nick", "whois-nick", "ignore-nick", "message-nick"] {
+        wait_for(rt, |s| {
+            matches!(s.chat.roster.state, RosterState::Ready { .. })
+        });
+        let (x, y) = rt.find("member-CopperComet").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        click(rt, action);
+        if action == "search-nick" {
+            assert_eq!(rt.state.screen, Screen::Search);
+            assert_eq!(rt.state.form.get("filter"), "from:CopperComet");
+            click(rt, "close");
+        } else if action == "whois-nick" {
+            wait_for(rt, |s| {
+                s.chat.session_notice.as_deref() == Some("The answer is in the server buffer.")
+            });
+        } else if action == "ignore-nick" {
+            wait_for(rt, |s| {
+                s.chat
+                    .session_notice
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Ignoring CopperComet!*@*."))
+            });
+            click(rt, "composer");
+            rt.key(Key::Text("/unignore CopperComet".into()).into());
+            rt.frame(0.016);
+            rt.key(Key::Enter.into());
+            wait_for(rt, |s| {
+                s.chat.session_notice.as_deref() == Some("No longer ignoring CopperComet!*@*.")
+            });
+        }
+    }
+    wait_for(rt, |s| s.chat.active == Some(query));
+    click(rt, &format!("manage-{network}-trigger"));
+    click(rt, "network-action-Chat");
+    compare_widths(rt, &web, "private");
+    assert!(rt.find("conversation-key").is_none());
+    click(rt, "conversation-name");
+    rt.key(Key::Text("JuneBug".into()).into());
+    rt.frame(0.016);
+    click(rt, "open-conversation");
+    settled(rt);
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.name == "JuneBug")
+    });
+    let june = rt.state.chat.active.unwrap();
+    for (action, pinned, first) in [
+        ("Pin", true, june),
+        ("Unpin", false, june),
+        ("Down", false, query),
+        ("Up", false, june),
+    ] {
+        room_menu(rt, june);
+        click(rt, &format!("room-action-{action}"));
+        wait_for(rt, |s| {
+            s.chat
+                .channel()
+                .is_some_and(|c| c.id == june && c.pinned == pinned)
+                && s.chat
+                    .channels
+                    .iter()
+                    .find(|c| c.id == june || c.id == query)
+                    .is_some_and(|c| c.id == first)
+        });
+    }
+    rt.frame(6.1);
+    rt.frame(0.016);
+    assert!(rt.find("session-toast").is_none());
+    rt.set_viewport((390., 844.), 1.);
+    rt.frame(0.016);
+    click(rt, "close-chat");
+    wait_for(rt, |s| s.chat.active != Some(june));
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    assert!(rt.find(&format!("room-{june}")).is_none());
+    for key in [Key::Command('k'), Key::Text("junebug".into()), Key::Enter] {
+        rt.key(key.into());
+        rt.frame(0.016);
+    }
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.id == june && !c.closed)
+    });
+    click(rt, "close-chat");
+    wait_for(rt, |s| s.chat.active != Some(june));
+    click(rt, &format!("join-{network}"));
+    assert_eq!(rt.state.form.get("conversation-key"), "");
+    click(rt, "conversation-name");
+    rt.key(Key::Text("flowers".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    settled(rt);
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.name == "#flowers")
+    });
+    click(rt, &format!("room-{help}"));
+    wait_for(rt, |s| {
+        s.chat.active == Some(help) && !s.chat.loading && !s.chat.lines.is_empty()
+    });
+    let id = rt
+        .state
+        .chat
+        .lines
+        .iter()
+        .rev()
+        .find(|m| !m.mine && m.kind == "message" && rt.find(&format!("more-{}", m.id)).is_some())
+        .unwrap()
+        .id;
+    let more = format!("more-{id}");
+    let saved = |s: &Window| {
+        s.chat
+            .rows
+            .iter()
+            .find(|row| s.chat.lines[row.first].id == id)
+            .and_then(|row| row.actions.as_ref())
+            .is_some_and(|actions| !actions.save)
+    };
+    click(rt, &more);
+    click(rt, "bookmark");
+    wait_for(rt, saved);
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    rt.key(Key::Text("bookmarks".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Search);
+    assert_eq!(rt.state.form.get("filter"), "is:bookmark");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    click(rt, &more);
+    click(rt, "message-link");
+    let write = rt.take_copy_request().unwrap();
+    let link = format!(
+        "{}/?buffer={help}&message={id}",
+        env::var("BLABBRR_URL").unwrap().trim_end_matches('/')
+    );
+    assert_eq!(write.content().text(), link);
+    assert!(rt.complete_copy(write.id().unwrap(), Ok(())));
+    rt.frame(0.016);
+    click(rt, &more);
+    click(rt, "bookmark");
+    wait_for(rt, |s| !saved(s));
+    click(rt, &more);
+    click(rt, "mark-unread");
+    wait_for(rt, |s| {
+        s.chat
+            .channel()
+            .is_some_and(|c| c.unread > 0 && c.read_up_to < id)
+    });
+    click(rt, &format!("room-{query}"));
+    wait_for(rt, |s| s.chat.active == Some(query));
+    let (to, _) = rt
+        .state
+        .chat
+        .unread_target(false)
+        .expect("a room is unread");
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: rune::Mods {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    wait_for(rt, |s| s.chat.active == Some(to));
+    click(rt, &format!("room-{query}"));
+    wait_for(rt, |s| s.chat.active == Some(query));
+}

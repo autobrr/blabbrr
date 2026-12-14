@@ -56,10 +56,11 @@ type Feed interface {
 }
 
 type Options struct {
-	Contact string
-	Hold    time.Duration
-	Timeout time.Duration
-	Client  *http.Client
+	DoNotDisturb func() bool
+	Contact      string
+	Hold         time.Duration
+	Timeout      time.Duration
+	Client       *http.Client
 }
 
 type Note struct {
@@ -171,6 +172,10 @@ func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, e
 	}
 }
 
+func (n *Notifier) quiet() bool {
+	return n.options.DoNotDisturb != nil && n.options.DoNotDisturb()
+}
+
 func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 	waiting := make(map[domain.BufferID]held)
 	timer := time.NewTimer(n.options.Hold)
@@ -185,7 +190,7 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 		case event := <-feed.Events():
 			switch event := event.(type) {
 			case domain.MessageAppended:
-				if !event.Message.Highlight {
+				if !event.Message.Highlight || n.quiet() {
 					continue
 				}
 				due := time.Now().Add(n.options.Hold)
@@ -193,6 +198,14 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 					due = earlier.due
 				}
 				waiting[event.Message.Buffer] = held{message: event.Message, due: due}
+			case domain.PreferencesChanged:
+				if event.Preferences.Quiet(domain.UnixMilli(time.Now().UnixMilli())) {
+					clear(waiting)
+				}
+			case domain.BufferChanged:
+				if event.Buffer.Muted || event.Buffer.Closed {
+					delete(waiting, event.Buffer.ID)
+				}
 			case domain.ReadChanged:
 				if entry, known := waiting[event.State.Buffer]; known && event.State.ReadUpTo >= entry.message.ID {
 					delete(waiting, event.State.Buffer)
@@ -255,7 +268,7 @@ func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
 		return
 	}
-	if buffer.Muted || buffer.Closed || buffer.ReadUpTo >= message.ID {
+	if n.quiet() || buffer.Muted || buffer.Closed || buffer.ReadUpTo >= message.ID {
 		return
 	}
 	note := describe(message, buffer)

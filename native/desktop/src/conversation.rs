@@ -156,14 +156,28 @@ impl Window {
         true
     }
     pub(super) fn panel_shortcut(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.chat.auth != Auth::Open || self.overlay.is_some() {
+            return false;
+        }
+        if self.screen == Screen::None
+            && ev.mods.alt
+            && ev.mods.shift
+            && !ev.mods.ctrl
+            && !ev.mods.logo
+            && matches!(ev.key, Key::Up | Key::Down)
+        {
+            self.move_unread(ev.key == Key::Up, tx);
+            return true;
+        }
         let Key::Command(key) = ev.key else {
             return false;
         };
-        if self.chat.auth != Auth::Open || self.overlay.is_some() || ev.mods.alt || ev.mods.shift {
+        if ev.mods.alt || (ev.mods.shift && key != layout::SHORTCUTS_KEY) {
             return false;
         }
         let target = match key.to_ascii_uppercase() {
             layout::JUMP_KEY => Screen::Jump,
+            layout::SHORTCUTS_KEY => Screen::Shortcuts,
             layout::SEARCH_KEY if self.screen != Screen::Search => Screen::Search,
             layout::SETTINGS_KEY => Screen::Settings,
             _ => return false,

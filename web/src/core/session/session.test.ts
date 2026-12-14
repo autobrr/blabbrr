@@ -36,7 +36,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -63,11 +63,15 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
+    orderBuffers: () => Promise.resolve(),
+    bookmark: () => Promise.resolve(),
+    markUnread: (buffer, from) => Promise.resolve({ buffer, readUpTo: from - 1, readVersion: 1, unread: 2, mentions: 1 }),
     markRead: (target, upTo) => {
       reads.push({ buffer: target, upTo })
       return Promise.resolve({ buffer: target, readUpTo: upTo, unread: 0, mentions: 0 })
     },
     addNetwork: () => new Promise<NetworkStatus>((resolve, reject) => adds.push({ resolve, reject })),
+    muteFor: (target, minutes) => Promise.resolve(buffer(target, { muted: true, mutedUntil: now() + minutes * 60_000 })),
     muteBuffer: (target, muted) => new Promise((resolve, reject) => mutes.push({ target: `buffer ${target}`, muted, resolve: () => resolve(buffer(target, { muted })), reject })),
     choosePreviews: (target, choice) => new Promise((resolve, reject) => choices.push({ buffer: target, choice, resolve: () => resolve(buffer(target, { previews: choice })), reject })),
     muteNetwork: (target, muted) =>
@@ -98,7 +102,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {})
       }
     },
     newTag: () => `tag-${++tags}`,
-    now: () => 42,
+    now,
     later: (run, delayMs) => {
       const timer = { run, delayMs, cancelled: false }
       timers.push(timer)
@@ -557,6 +561,29 @@ describe("session", () => {
     expect(told).toBe(2)
   })
 
+  it("refreshes both added and removed bookmarks after a disconnect without moving the reader", async () => {
+    const built = await started([message(1, { bookmarked: true }), message(2), message(3)], { bookmarks: [1] })
+    built.session.follow(1, false)
+    const before = built.session.getState().timelines.get(1)!
+    const snapshot = { networks: [network], buffers: [buffer(1)], head: 3, preferences: defaultPreferences, bookmarks: [2] }
+    built.emit({ type: "snapshot", resumed: true, snapshot })
+    const after = built.session.getState().timelines.get(1)!
+    expect(messagesOf(after).filter((entry) => entry.bookmarked).map((entry) => entry.id)).toEqual([2])
+    expect(messagesOf(after)[2]).toBe(messagesOf(before)[2])
+    expect(after.following).toBe(false)
+    expect(after.load).toBe(before.load)
+    built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, bookmarks: [] } })
+    expect(messagesOf(built.session.getState().timelines.get(1)!).some((entry) => entry.bookmarked)).toBe(false)
+  })
+
+  it("keeps a bookmark added while the history response is on the way", async () => {
+    const built = await started([message(1), message(2, { buffer: 2 })], { bookmarks: [] })
+    built.session.open(2)
+    built.emit({ type: "revised", buffer: 2, messages: [message(2, { buffer: 2, bookmarked: true })] })
+    await built.flush()
+    expect(messagesOf(built.session.getState().timelines.get(2)!)[0]?.bookmarked).toBe(true)
+  })
+
   it("relabels the lines it shows when the server finds that their nick relays others, and leaves the rest alone", async () => {
     const built = await started([message(1, { nick: "Bridge", text: "[ivy] hi" }), message(2), message(3, { nick: "Bridge", text: "[oak] yo" })])
     const before = built.session.getState().timelines.get(1)
@@ -860,6 +887,42 @@ describe("session", () => {
     expect(built.session.getState().buffers[0]).toMatchObject({ unread: 0, readUpTo: 5 })
   })
 
+  it("holds an unread line through new messages, focus and delayed reads until returning to the room", async () => {
+    const built = await started([message(1), message(2), message(3)], { buffers: [buffer(1, { newest: 3 }), buffer(2)] })
+    const { session } = built
+    session.markUnread(1, 2)
+    await built.flush()
+    built.emit({ type: "read", state: { buffer: 1, readUpTo: 3, unread: 0, mentions: 0 } })
+    built.emit({ type: "message", message: message(4) })
+    session.attend(false)
+    session.attend(true)
+    built.runTimers()
+    expect(built.reads).toEqual([])
+    expect(session.getState().buffers[0]).toMatchObject({ readUpTo: 1, unread: 3, mentions: 1 })
+    session.open(2)
+    session.open(1)
+    built.runTimers()
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 4 }])
+  })
+
+  it.each(["read", "snapshot", "buffer"])("resumes reading after another device clears a manual unread marker (%s)", async (path) => {
+    const built = await started([message(1), message(2), message(3)], { buffers: [buffer(1, { newest: 3 })] })
+    built.session.markUnread(1, 2)
+    await built.flush()
+    const saved = buffer(1, { newest: 3, readVersion: 1, readUpTo: 3, unread: 0 })
+    if (path === "read") built.emit({ type: "read", state: { ...saved, buffer: saved.id } })
+    if (path === "buffer") built.emit({ type: "buffer", buffer: saved })
+    if (path === "snapshot") {
+      built.link("reconnecting")
+      built.link("live")
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [saved], head: 3, preferences: defaultPreferences } })
+    }
+    built.emit({ type: "message", message: message(4) })
+    built.runTimers()
+    expect(built.session.getState().buffers[0]).toMatchObject({ readUpTo: 4, unread: 0, readVersion: 1 })
+    expect(built.reads).toEqual([{ buffer: 1, upTo: 4 }])
+  })
+
   it.each(["replay", "reset", "menu"])("keeps unread counts until resumed history arrives or is marked read (%s)", async (path) => {
     const built = await started([message(1)])
     built.session.attend(false)
@@ -1061,6 +1124,64 @@ describe("session", () => {
     expect(built.session.getState().timelines.get(5)?.pending ?? []).toEqual([])
     await built.session.command(5, "   ")
     expect(built.sends).toHaveLength(1)
+  })
+
+  it.each(["answer", "buffer"])("respects a later room choice while a DM is waiting for its %s", async (waiting) => {
+    const dm = buffer(7, { kind: "query", name: "Zeph" })
+    const built = await started([], { buffers: [buffer(1), buffer(2), { ...dm, closed: true }] })
+    built.session.open(7)
+    if (waiting === "answer") built.emit({ type: "buffer", buffer: dm })
+    else built.sends[0]!.resolve({ messages: [], partial: false, opened: 7 })
+    await built.flush()
+    built.session.open(2)
+    if (waiting === "answer") built.sends[0]!.resolve({ messages: [], partial: false, opened: 7 })
+    else built.emit({ type: "buffer", buffer: dm })
+    await built.flush()
+    expect(built.session.getState().active).toBe(2)
+  })
+
+  it("follows the newest request when two private chats open out of order", async () => {
+    const built = await started([], { buffers: [buffer(1), buffer(2, { kind: "query" }), buffer(3, { kind: "query" })] })
+    const first = built.session.command(1, "/query Rain")
+    const second = built.session.command(1, "/query Zeph")
+    built.sends[1]!.resolve({ messages: [], partial: false, opened: 3 })
+    await second
+    built.sends[0]!.resolve({ messages: [], partial: false, opened: 2 })
+    await first
+    expect(built.session.getState().active).toBe(3)
+  })
+
+  it("finishes opening a DM when a reconnect supplies the missing room", async () => {
+    const built = await started([], { buffers: [buffer(1)] })
+    const pending = built.session.command(1, "/query Rain")
+    built.sends[0]!.resolve({ messages: [], partial: false, opened: 7 })
+    await pending
+    const dm = buffer(7, { kind: "query", name: "Rain" })
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1), dm], head: 0, preferences: defaultPreferences } })
+    expect(built.session.getState().active).toBe(7)
+  })
+
+  it("keeps a closed DM out of view through reconnects until it is chosen or receives a message", async () => {
+    const dm = buffer(7, { kind: "query", name: "Zeph" })
+    const home = buffer(5, { kind: "server", name: "Simnet" })
+    const closed = { ...dm, closed: true }
+    const built = await started([], { buffers: [buffer(1), home, dm] })
+    built.session.open(7)
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [home, closed], head: 0, preferences: defaultPreferences } })
+    expect(built.session.getState().active).toBe(5)
+    built.session.open(7)
+    expect(built.sends[0]).toMatchObject({ buffer: 7, body: { text: "/query" } })
+    built.sends[0]?.resolve({ messages: [], partial: false, opened: 7 })
+    await built.flush()
+    expect(built.session.getState().active).toBe(5)
+    built.emit({ type: "buffer", buffer: dm })
+    expect(built.session.getState().active).toBe(7)
+    built.emit({ type: "buffer", buffer: closed })
+    expect(built.session.getState().active).toBe(5)
+    built.emit({ type: "buffer", buffer: dm })
+    built.emit({ type: "message", message: message(1, { buffer: dm.id, highlight: true }) })
+    expect(built.session.getState().active).toBe(5)
+    expect(built.session.getState().buffers.find((entry) => entry.id === dm.id)).toMatchObject({ unread: 1, mentions: 1 })
   })
 
   it("leaves a parted channel for the server buffer, but keeps a closed channel open when the user went there", async () => {
@@ -1531,6 +1652,69 @@ describe("signing in", () => {
     expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: null })
     built.link("live")
     expect(built.session.getState().link).toBe("idle")
+  })
+
+  it("uses the saved order within each group and refuses to drop a room across groups", async () => {
+    const saves: unknown[] = []
+    const built = rig([], { orderBuffers: (...args) => { saves.push(args); return Promise.resolve() } })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    const buffers = [
+      buffer(1, { name: "#alpha" }), buffer(2, { name: "#beta" }), buffer(3, { name: "#zulu", pinned: true }),
+      buffer(4, { name: "silk", kind: "query" }), buffer(5, { name: "#a", closed: true }),
+      buffer(6, { name: "#alpha", network: 2 }),
+    ]
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers, head: 0, preferences: defaultPreferences } })
+    const ids = () => built.session.getState().buffers.filter((entry) => !entry.closed).map((entry) => entry.id)
+    expect(ids()).toEqual([3, 1, 2, 4, 6])
+    for (const over of [3, 4, 5, 6]) built.session.orderBuffer(1, false, over)
+    built.session.orderBuffer(1, false, 2)
+    built.session.orderBuffer(1, true)
+    expect(saves).toEqual([[1, [2, 1], false], [1, [1, 3], true]])
+    built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: false })
+    expect(ids()).toEqual([3, 2, 1, 4, 6])
+    built.emit({ type: "buffersOrdered", buffers: [1, 3], pinned: true })
+    expect(ids()).toEqual([1, 3, 2, 4, 6])
+    built.session.orderBuffer(3, false)
+    expect(saves.at(-1)).toEqual([3, [3, 2], false])
+    built.session.stop()
+  })
+
+  it("expires temporary mutes and Do Not Disturb without clearing permanent mutes or unread messages", async () => {
+    let now = 100
+    const built = rig([], {}, () => now)
+    const { session, emit } = built
+    session.start()
+    await built.flush()
+    built.link("live")
+    const buffers = [
+      buffer(1), buffer(2, { muted: true, mutedUntil: 200, unread: 2 }),
+      buffer(3, { muted: true }), buffer(4, { network: 2, muted: true, mutedUntil: 400 }),
+    ]
+    emit({ type: "snapshot", resumed: false, snapshot: {
+      networks: [network, { ...network, id: 2, muted: true }], buffers, head: 0,
+      preferences: { ...defaultPreferences, doNotDisturbUntil: 300 },
+    } })
+    const room = (id: number) => session.getState().buffers.find((entry) => entry.id === id)
+    expect(room(2)?.muted).toBe(true)
+    now = 200
+    built.runTimers()
+    expect(room(2)).toMatchObject({ muted: false, unread: 2 })
+    expect(session.getState().preferences.doNotDisturbUntil).toBe(300)
+    emit({ type: "buffer", buffer: buffer(2, { muted: true, mutedUntil: 900 }) })
+    now = 400
+    built.runTimers()
+    expect(session.getState().preferences.doNotDisturbUntil).toBe(0)
+    for (const id of [2, 3, 4]) expect(room(id)?.muted).toBe(true)
+    session.pause(null, -1)
+    expect(built.settings[0]?.change).toEqual({ doNotDisturbUntil: -1 })
+    now = 1000
+    built.runTimers()
+    expect(room(2)?.muted).toBe(false)
+    expect(session.getState().preferences.doNotDisturbUntil).toBe(-1)
+    session.stop()
+    expect(built.timers.every((timer) => timer.cancelled)).toBe(true)
   })
 
   describe("network order", () => {

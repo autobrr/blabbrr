@@ -38,7 +38,8 @@ async function testBinary(crate) {
 export async function checkNative(crate, test, env, demo) {
   if (desktopOnly && crate === "blabbrr-core") return
   const command = [await testBinary(crate), test, "--exact", "--ignored", "--format", "pretty", "--color", "never"]
-  const setup = demo ? ["bash", "native/demo.sh", ...(demo === "gate" ? ["--fresh"] : []), "bash", "native/check.sh", demo] : []
+  const flags = { gate: ["--fresh"], conversations: ["--small"] }
+  const setup = demo ? ["bash", "native/demo.sh", ...(flags[demo] ?? []), "bash", "native/check.sh", demo] : []
   let matches = 0
   await run([...setup, ...command], env, (line) => {
     console.log(line)

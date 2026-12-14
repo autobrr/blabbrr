@@ -17,6 +17,33 @@ func status(mode domain.StatusMode) domain.PreferencesChange {
 	return domain.PreferencesChange{StatusMessages: &mode}
 }
 
+func TestDoNotDisturbSurvivesSavingAndExpiresAtTheChosenTime(t *testing.T) {
+	current := prefs.Default()
+	for _, until := range []domain.UnixMilli{900, -1, 0} {
+		next, err := prefs.Apply(current, domain.PreferencesChange{DoNotDisturbUntil: &until})
+		if err != nil || next.Revision != current.Revision+1 {
+			t.Fatalf("update %d: %+v (%v)", until, next, err)
+		}
+		document, err := prefs.Encode(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current = prefs.Decode(document)
+		if differs(current, next) {
+			t.Fatalf("lost preference: %+v", current)
+		}
+		for _, instant := range []domain.UnixMilli{0, 899, 900, 901} {
+			if current.Quiet(instant) != (until == -1 || until > instant) {
+				t.Fatalf("quiet until %d at %d", until, instant)
+			}
+		}
+	}
+	invalid := domain.UnixMilli(-2)
+	if _, err := prefs.Apply(current, domain.PreferencesChange{DoNotDisturbUntil: &invalid}); err == nil {
+		t.Fatal("accepted invalid pause")
+	}
+}
+
 func TestAChangeMovesTheRevisionOnlyWhenSomethingChanged(t *testing.T) {
 	start := prefs.Default()
 	if start.StatusMessages != domain.StatusGrouped || start.Revision != 0 {

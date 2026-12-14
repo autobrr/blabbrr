@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 
-import { layout, pingLabels, settingsPanel, settingsSummaries, type PingEditor } from "@/core/presentation"
+import { layout, pingLabels, quietTitle, settingsPanel, settingsSummaries, type PingEditor } from "@/core/presentation"
 import type { BufferId, MessageId, NetworkId } from "@/protocol"
 
 import { AccountSettings } from "../account"
@@ -18,6 +18,7 @@ import { TextSettings } from "./TextSettings"
 
 type Actions = {
   readonly onJump: (buffer: BufferId, message: MessageId) => void
+  readonly onQuiet: () => void
   readonly onAddNetwork: () => void
   readonly onEditNetwork: (network: NetworkId) => void
   readonly onRemoveNetwork: (network: NetworkId) => void
@@ -146,7 +147,7 @@ function SettingsBody({ start, editor, ...actions }: Actions & { readonly editor
   )
 }
 
-function SectionBody({ section, editor, onJump, onAddNetwork, onEditNetwork, onRemoveNetwork }: Actions & { readonly editor: PingEditor; readonly section: SettingsSection }) {
+function SectionBody({ section, editor, onQuiet, onJump, onAddNetwork, onEditNetwork, onRemoveNetwork }: Actions & { readonly editor: PingEditor; readonly section: SettingsSection }) {
   const pingsId = useId()
   const deviceId = useId()
   switch (section) {
@@ -170,6 +171,9 @@ function SectionBody({ section, editor, onJump, onAddNetwork, onEditNetwork, onR
             <h3 id={deviceId}>{pingLabels.device}</h3>
             <DeviceAlerts />
           </section>
+          <div className="border-t p-4">
+            <Button type="button" variant="outline" className="w-full" aria-haspopup="dialog" onClick={onQuiet}>{quietTitle}</Button>
+          </div>
         </>
       )
     case "networks":

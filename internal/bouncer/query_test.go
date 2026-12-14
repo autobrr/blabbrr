@@ -1,0 +1,68 @@
+package bouncer
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+)
+
+func TestOpeningAChatSendsNothingAndClosingKeepsTheConversation(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	send := func(room domain.BufferID, text, tag string) Sent {
+		t.Helper()
+		sent, err := chat.bouncer.Send(ctx, SendRequest{Buffer: room, Text: text, ClientTag: tag})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	opened := send(chat.lounge, "/query Zeph", "first")
+	room := opened.Opened
+	if room == 0 || len(opened.Messages) != 0 || chat.bufferNamed(t, "Zeph").Newest != 0 {
+		t.Fatalf("opening an empty private chat gave %+v", opened)
+	}
+	chat.server.Say("Zeph", "reader", "first line")
+	chat.waitFor(t, "private message", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Buffer == room && line.Message.Text == "first line"
+	})
+	closeChat := func(tag string) {
+		t.Helper()
+		send(room, "/close", tag)
+		closed := chat.bufferNamed(t, "Zeph")
+		if !closed.Closed || closed.Newest == 0 || closed.ReadUpTo != closed.Newest || closed.Mentions != 0 {
+			t.Fatalf("closed chat: %+v", closed)
+		}
+	}
+	closeChat("close")
+	if reopened := send(chat.status, "/QUERY zeph", "again"); reopened.Opened != room || len(reopened.Messages) != 0 || chat.bufferNamed(t, "Zeph").Closed {
+		t.Fatalf("reopened chat: %+v, want the same chat %d", reopened, room)
+	}
+	closeChat("close-again")
+	chat.server.Say("ZEPH", "reader", "second line")
+	chat.waitFor(t, "a message reopening the chat", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Buffer == room && line.Message.Text == "second line"
+	})
+	if chat := chat.bufferNamed(t, "Zeph"); chat.Closed || chat.Unread != 1 || chat.Mentions != 1 {
+		t.Fatalf("chat after incoming message: %+v", chat)
+	}
+	page, err := chat.reader.Page(ctx, room, history.Latest(), 10)
+	if err != nil || len(page.Messages) != 2 || page.Messages[0].Text != "first line" || page.Messages[1].Text != "second line" {
+		t.Fatalf("history after reopen: %+v, %v", page, err)
+	}
+}
+
+func TestPrivateChatCommandsRejectOtherDestinations(t *testing.T) {
+	for _, line := range []string{"/query", "/query #chat", "/query &local", "/query *", "/query a,b", "/query a\tb", "/query :bob", "/query bob\nother", "/close", "/msg Bob"} {
+		if _, err := parseCommand(line, domain.Buffer{Kind: domain.BufferChannel, Name: "#chat"}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%q: got %v, want invalid command", line, err)
+		}
+	}
+	if _, err := parseCommand("/close #other", domain.Buffer{Kind: domain.BufferQuery}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("closing another room: %v", err)
+	}
+}

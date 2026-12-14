@@ -178,7 +178,7 @@ func seedHistory(ctx context.Context, store *history.Store, byName map[string]do
 		}
 	}
 	for _, buffer := range byName {
-		if _, err := store.MarkRead(ctx, buffer, math.MaxInt64); err != nil {
+		if _, err := store.SetRead(ctx, buffer, domain.ReadChange{UpTo: math.MaxInt64}); err != nil {
 			return err
 		}
 	}

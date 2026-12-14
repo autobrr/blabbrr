@@ -56,6 +56,7 @@ impl Window {
 
     fn submit_network(&mut self, tx: &mut Tx) {
         match self.screen {
+            Screen::Conversation { .. } => self.submit_conversation(),
             Screen::Setup => self.create(tx),
             Screen::Soju => self.submit_soju(tx),
             _ => self.save_network(tx),

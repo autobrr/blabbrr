@@ -173,6 +173,132 @@ func TestPageSaysWhatLiesBeyondIt(t *testing.T) {
 	}
 }
 
+func TestMarkUnreadKeepsTheChosenLineThroughLateReads(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	stored := opened.say(t,
+		line(opened.lounge, 0, "sky", "first"),
+		line(opened.help, 1, "sky", "different room"),
+		line(opened.lounge, 2, "sky", "read this later"),
+		line(opened.lounge, 3, "sky", "last"))
+	change := func(update domain.ReadChange, want domain.MessageID, unread int, version int64) {
+		t.Helper()
+		got, err := opened.store.SetRead(ctx, opened.lounge, update)
+		if err != nil || got.ReadUpTo != want || got.Unread != unread || got.ReadVersion != version {
+			t.Fatalf("read marker %+v (%v), want position %d, count %d and version %d", got, err, want, unread, version)
+		}
+	}
+	change(domain.ReadChange{UpTo: stored[3].ID}, stored[3].ID, 0, 0)
+	if _, err := opened.store.SetRead(ctx, opened.lounge, domain.ReadChange{From: stored[1].ID}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v for a line in another conversation", err)
+	}
+	change(domain.ReadChange{From: stored[2].ID}, stored[0].ID, 2, 1)
+	change(domain.ReadChange{UpTo: stored[3].ID, ReadVersion: new(int64(0))}, stored[0].ID, 2, 1)
+	change(domain.ReadChange{UpTo: stored[3].ID, ReadVersion: new(int64(1))}, stored[3].ID, 0, 1)
+	change(domain.ReadChange{From: stored[0].ID}, 0, 3, 2)
+}
+
+func TestConversationOrder(t *testing.T) {
+	ctx := t.Context()
+	r := openRooms(t)
+	home, err := r.reader.Buffer(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, _, err := r.store.EnsureBuffer(ctx, home.Network, "finch", domain.BufferQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "other", Address: "127.0.0.1:2", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, _, err := r.store.EnsureBuffer(ctx, other.ID, "#help", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(id domain.BufferID, pinned bool, position int) {
+		t.Helper()
+		room, err := r.reader.Buffer(ctx, id)
+		if err != nil || room.Pinned != pinned || room.Position != position {
+			t.Fatalf("room %d should be pinned=%t at %d, got %+v (%v)", id, pinned, position, room, err)
+		}
+	}
+	move := func(id domain.BufferID, pinned bool, ordered ...domain.BufferID) error {
+		return r.store.OrderBuffers(ctx, id, domain.BuffersOrdered{Buffers: ordered, Pinned: pinned})
+	}
+	if err := move(r.help, false, r.help, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(r.lounge, true, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(direct.ID, true, direct.ID); err != nil {
+		t.Fatal(err)
+	}
+	verify(direct.ID, true, 1)
+	for _, wrong := range [][]domain.BufferID{{}, {r.help}, {r.lounge, r.lounge}, {r.lounge, direct.ID}, {r.lounge, elsewhere.ID}, {r.lounge, 999}} {
+		if err := move(r.lounge, false, wrong...); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("accepted invalid order %v: %v", wrong, err)
+		}
+		verify(r.lounge, true, 1)
+		verify(r.help, false, 1)
+	}
+	if err := move(r.help, false, r.help, r.lounge); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stale move unpinned another room: %v", err)
+	}
+	if err := move(r.help, true, r.lounge, r.help); err != nil {
+		t.Fatal(err)
+	}
+	verify(r.lounge, true, 1)
+	verify(r.help, true, 2)
+	if _, err := r.store.SetBufferClosed(ctx, r.help, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(r.lounge, true, r.help, r.lounge); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("moved a closed room: %v", err)
+	}
+	if err := move(r.lounge, false, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	verify(r.lounge, false, 1)
+}
+
+func TestBookmarkSearch(t *testing.T) {
+	opened := openRooms(t)
+	ctx := t.Context()
+	stored := opened.say(t,
+		line(opened.lounge, 0, "sky", "a saved message"),
+		line(opened.help, 1, "leaf", "saved in another room"),
+		line(opened.lounge, 2, "sky", "also in this room"))
+	for _, message := range stored[:2] {
+		if err := opened.store.Bookmark(ctx, message.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(query string, ids ...domain.MessageID) {
+		t.Helper()
+		result, err := opened.reader.Search(ctx, SearchRequest{Text: query, Limit: 20})
+		if err != nil || len(result.Hits) != len(ids) {
+			t.Fatalf("search %q returned %d results (%v), want %d", query, len(result.Hits), err, len(ids))
+		}
+		for i, hit := range result.Hits {
+			if hit.ID != ids[i] || !hit.Bookmarked {
+				t.Fatalf("got %+v, want saved message %d", hit, ids[i])
+			}
+		}
+	}
+	find("is:bookmark", stored[1].ID, stored[0].ID)
+	find("is:bookmark from:sky saved", stored[0].ID)
+	if err := opened.store.Bookmark(ctx, stored[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	find("is:bookmark", stored[1].ID)
+	if err := opened.store.Bookmark(ctx, 9999, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing message: %v", err)
+	}
+}
+
 func TestReadMarkerOnlyMovesForwardAndStopsAtTheNewestMessage(t *testing.T) {
 	opened := openRooms(t)
 	var stored []domain.Message
@@ -192,7 +318,7 @@ func TestReadMarkerOnlyMovesForwardAndStopsAtTheNewestMessage(t *testing.T) {
 		{0, newest, 0},
 	}
 	for _, step := range steps {
-		state, err := opened.store.MarkRead(t.Context(), opened.lounge, step.upTo)
+		state, err := opened.store.SetRead(t.Context(), opened.lounge, domain.ReadChange{UpTo: step.upTo})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +326,7 @@ func TestReadMarkerOnlyMovesForwardAndStopsAtTheNewestMessage(t *testing.T) {
 			t.Fatalf("mark read up to %d gave marker %d with %d unread, want %d with %d", step.upTo, state.ReadUpTo, state.Unread, step.want, step.unread)
 		}
 	}
-	if _, err := opened.store.MarkRead(t.Context(), 9999, 1); err == nil {
+	if _, err := opened.store.SetRead(t.Context(), 9999, domain.ReadChange{UpTo: 1}); err == nil {
 		t.Fatal("marking a channel that does not exist gave no error")
 	}
 }
@@ -741,7 +867,7 @@ func TestAChannelJoinedWhileItsNetworkIsMutedIsMutedToo(t *testing.T) {
 	if _, err := opened.store.MuteNetwork(ctx, 999, true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("muting a network that does not exist gave %v, want not found", err)
 	}
-	if _, err := opened.store.MuteBuffer(ctx, 999, true); !errors.Is(err, ErrNotFound) {
+	if _, err := opened.store.MuteBuffer(ctx, 999, true, 0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("muting a buffer that does not exist gave %v, want not found", err)
 	}
 }

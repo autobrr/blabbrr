@@ -1,4 +1,5 @@
 import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
+import { closePrivateChat } from "./command"
 import { groupNetworks } from "./groups"
 import { choiceFor, previewsShown } from "./previews"
 
@@ -17,28 +18,41 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
   return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
 }
 
-export type RoomCommand = "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave"
+export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close"
 
-export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">) {
+export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, peers: readonly Buffer[] = [], index = -1) {
   const mute = roomMute(buffer, network)
+  const neighbor = (offset: number) => {
+    const peer = index < 0 ? undefined : peers[index + offset]
+    return peer && !!peer.pinned === !!buffer.pinned ? peer.id : undefined
+  }
+  const up = neighbor(-1)
+  const down = neighbor(1)
   const shown = previewsShown(preferences, buffer)
   const preview = {
     choice: choiceFor(preferences, buffer, !shown),
     notice: shown ? `Links in ${buffer.name} stay plain now` : `Links in ${buffer.name} show a preview now`,
   }
   const item = (command: RoomCommand, label: string) => ({
-    command, label, destructive: command === "leave", opensDialog: command === "settings",
+    command, label, destructive: command === "leave", opensDialog: command === "settings" || command === "pause",
   })
   const groups = [
     [
       ...(behind(buffer) ? [item("read", "Mark as read")] : []),
       item(mute.muted ? "mute" : "unmute", mute.label),
+      ...(mute.muted && buffer.kind !== "server" ? [item("pause", "Mute for…")] : []),
       ...(buffer.kind === "server" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
     ],
+    buffer.kind === "server" || buffer.closed ? [] : [
+      buffer.pinned ? item("unpin", "Unpin conversation") : item("pin", "Pin conversation"),
+      ...(up !== undefined ? [item("up", "Move up")] : []),
+      ...(down !== undefined ? [item("down", "Move down")] : []),
+    ],
     buffer.kind === "channel" && !buffer.closed ? [item("settings", "Channel settings")] : [],
+    buffer.kind === "query" && !buffer.closed ? [item("close", closePrivateChat)] : [],
     buffer.kind === "channel" ? [item("leave", `Leave ${buffer.name}`)] : [],
   ].filter((group) => group.length > 0)
-  return { groups, mute, preview }
+  return { groups, mute, preview, up, down, pinned: !!buffer.pinned }
 }
 
 export function roomBadge(buffer: Buffer) {
@@ -72,7 +86,7 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   function section(network: NetworkStatus, index: number, group: readonly NetworkStatus[]) {
     const own = rooms.get(network.id) ?? []
     const queries = own.filter((room) => room.kind === "query")
-    const pinned = new Set(own.filter((room) => room.id === active || waiting(room)).map((room) => room.id))
+    const pinned = new Set(own.filter((room) => room.pinned || room.id === active || waiting(room)).map((room) => room.id))
     return {
       network, label: phases[network.phase][0], detail: network.phase === "waiting" ? network.detail : undefined,
       server: own.find((room) => room.kind === "server"),
@@ -83,6 +97,16 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     }
   }
   return { following: following.map(section), quiet: quiet.map(section) }
+}
+
+export function unreadTarget(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean, backwards: boolean) {
+  const { following, quiet } = sidebarFor(networks, buffers, active, gather)
+  const rooms = [...following, ...quiet].flatMap(({ server, channels, queries }) =>
+    server ? [server, ...channels, ...queries] : [...channels, ...queries])
+  if (backwards) rooms.reverse()
+  const at = rooms.findIndex((entry) => entry.id === active)
+  const next = [...rooms.slice(at + 1), ...rooms.slice(0, Math.max(at, 0))].find(waiting)
+  return next ? { room: next.id, after: next.readUpTo } : null
 }
 
 export type NetworkSection = ReturnType<typeof sidebarFor>["following"][number]
@@ -102,7 +126,7 @@ const connectionStatus = {
 } as const
 
 const networkItem = <C extends NetworkCommand>(command: C, label: string) => ({
-  command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove",
+  command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove" || command === "join" || command === "chat",
 })
 
 export function networkControls(network: NetworkStatus) {
@@ -125,13 +149,13 @@ export function networkControls(network: NetworkStatus) {
   }
 }
 
-export type NetworkCommand = "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
+export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
 
 export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean) {
   const controls = networkControls(network)
   return [
     [
-      ...(server ? [networkItem("server", "Open server messages")] : []),
+      ...(server ? [networkItem("server", "Open server messages"), networkItem("join", "Join a channel…"), networkItem("chat", "Start a private chat…")] : []),
       folded ? networkItem("expand", "Expand channels") : networkItem("collapse", "Collapse channels"),
       ...(unread.length ? [networkItem("read", "Mark all as read")] : []),
       network.muted ? networkItem("unmute", `Unmute ${network.name}`) : networkItem("mute", `Mute ${network.name}`),

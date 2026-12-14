@@ -49,6 +49,10 @@ elif [[ ${1:-} == --fresh ]]; then
     shift
     seed=5000
 else
+    if [[ ${1:-} == --small ]]; then
+        shift
+        seed=5000
+    fi
     printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
 fi
 "${demo[@]}" --data-dir "$data" --listen "$address" --base-url "$base" --secure-cookies=false \

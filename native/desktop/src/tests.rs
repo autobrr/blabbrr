@@ -1,6 +1,7 @@
 use super::*;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
+mod conversations;
 mod sidebar;
 mod transfers;
 
@@ -856,7 +857,21 @@ fn inspect_moderation(rt: &mut Runtime<Window>, rosters: &Value) {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(0.016);
-    assert!(rt.find("mention").is_some());
+    let actions = [
+        "mention",
+        "message-nick",
+        "search-nick",
+        "whois-nick",
+        "ignore-nick",
+    ]
+    .map(|key| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .label
+    });
+    assert_eq!(json!(actions), rosters["nickActions"]);
     assert!(rt.find("move-ban").is_some());
     rt.key(Key::Escape.into());
     rt.frame(0.016);
@@ -5623,6 +5638,8 @@ fn order_headers() {
         rt.state.chat.networks[0].id, 1,
         "Alt+Shift should not reorder"
     );
+    assert_eq!(rt.state.chat.channel().unwrap().name, "spruce");
+    click(&mut rt, &format!("room-{}", active.unwrap()));
     for (i, (control, key)) in [
         ("fold", Some(Key::Down)),
         ("network", Some(Key::Up)),
@@ -5926,6 +5943,10 @@ fn change_relay_on_author() {
         rt.key(Key::Escape.into());
         rt.frame(0.016);
         open_menu(&mut rt);
+        assert_eq!(rt.find("message-nick").is_some(), i == 0);
+        assert_eq!(rt.find("search-nick").is_some(), i == 0);
+        assert_eq!(rt.find("whois-nick").is_some(), i == 0);
+        assert_eq!(rt.find("ignore-nick").is_some(), i == 0);
         let elements = rt.elements();
         let action = elements
             .iter()
@@ -7684,8 +7705,8 @@ fn chat_controls() {
             );
         };
         let (x, y) = rt.find("line-84").unwrap();
-        assert_eq!(items(&view["buttons"]).len(), 2);
-        for (key, button) in ["fast-reply-84", "copy-84"]
+        assert_eq!(items(&view["buttons"]).len(), 3);
+        for (key, button) in ["fast-reply-84", "copy-84", "more-84"]
             .into_iter()
             .zip(items(&view["buttons"]))
         {
@@ -8258,6 +8279,16 @@ fn device_permission() {
     );
 
     notify(&mut rt, 95);
+    let pending = next(false);
+    rt.state.chat.preferences["doNotDisturbUntil"] = json!(-1);
+    pending(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted during Do Not Disturb"
+    );
+    rt.state.chat.preferences["doNotDisturbUntil"] = json!(0);
+    notify(&mut rt, 96);
     let unread = next(false);
     rt.state
         .chat
@@ -9112,7 +9143,7 @@ fn jump_actions() {
                 .collect();
             assert_eq!(json!(keys), web["keys"], "Jump to inventory");
         }
-        if !query.is_empty() {
+        if key == "history" {
             replace_input(&mut rt, "filter", query);
         }
         assert_eq!(activate(&mut rt, key), action["title"], "{key}");
@@ -9130,7 +9161,7 @@ fn jump_actions() {
                 .collect::<Vec<_>>()
         };
         match key {
-            "search" | "mentions" | "history" => {
+            "search" | "mentions" | "history" | "bookmarks" => {
                 assert_eq!(rt.state.screen, Screen::Search);
                 assert_eq!(rt.state.form.get("filter"), query);
                 let scope = elements
@@ -9154,7 +9185,16 @@ fn jump_actions() {
                     "{key}"
                 );
             }
-            "goto-4" => {
+            "shortcuts" => assert_eq!(rt.state.screen, Screen::Shortcuts),
+            "quiet" => assert_eq!(rt.state.screen, Screen::Quiet(None)),
+            "goto-4" | "unread" => {
+                if key == "unread" {
+                    assert!(
+                        elements
+                            .iter()
+                            .any(|e| e.text.as_deref() == Some("No other unread conversations."))
+                    );
+                }
                 assert_eq!(rt.state.screen, Screen::None);
                 assert_eq!(rt.state.chat.channel().unwrap().name, current);
             }

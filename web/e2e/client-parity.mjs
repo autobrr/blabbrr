@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -1207,7 +1207,7 @@ async function measurePeople(selector) {
 
 try {
   await page.locator(".room").first().waitFor()
-  for (const [key, name] of [["k", "palette"], ["f", "search"], [",", "settings"]]) {
+  for (const [key, name] of [["k", "palette"], ["f", "search"], [",", "settings"], ["/", "shortcuts"]]) {
     await page.evaluate(() => document.activeElement.blur())
     await page.keyboard.press("Control+" + key)
     const panel = page.locator(`[data-panel="${name}"]`)
@@ -1405,7 +1405,8 @@ try {
   await nick.focus()
   await page.keyboard.press("Shift+F10")
   await actions.first().waitFor()
-  assert.equal(await actions.first().textContent(), "Mention")
+  rosters.nickActions = (await actions.allTextContents()).slice(0, nickMenuLabels.length)
+  assert.deepEqual(rosters.nickActions, nickMenuLabels)
   await page.keyboard.press("Escape")
   await nick.and(page.locator(":focus")).waitFor({ timeout: 3000 })
   await page.keyboard.press("Tab")
@@ -1553,16 +1554,19 @@ try {
   await page.waitForSelector('html[data-theme="meridian"][data-scheme="dark"]')
   for (const [size, value] of textSizes.entries()) {
     await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)
-    const label = await heading.evaluate((node) => {
+    const { label, row, name } = await heading.evaluate((node) => {
       const box = node.getBoundingClientRect()
       const style = getComputedStyle(node)
-      return { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) }
+      const current = node.closest(".network-rooms").querySelector('.room[aria-current="page"]')
+      return {
+        label: { text: node.textContent, x: box.x + parseFloat(style.paddingLeft), bottom: box.bottom, top: parseFloat(style.paddingTop) },
+        row: current.getBoundingClientRect().toJSON(),
+        name: current.querySelector(".room-name").getBoundingClientRect().toJSON(),
+      }
     })
-    const row = await query.boundingBox()
-    const name = await query.locator(".room-name").boundingBox()
     assert.equal(label.text, "Private")
     assert.ok(Math.abs(label.x - name.x) < 0.1)
-    assert.ok(Math.abs(label.bottom - row.y) < 0.1)
+    assert.ok(Math.abs(label.bottom - row.y) < 0.1, JSON.stringify({ label, row, value }))
     const [room] = await measureControls(query)
     privateRooms.push({ size, label, indent: name.x - row.x, ink: room.ink, style: await measureControls(heading) })
   }

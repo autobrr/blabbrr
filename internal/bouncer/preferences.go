@@ -3,11 +3,16 @@ package bouncer
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/prefs"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
 )
+
+func (b *Bouncer) DoNotDisturb() bool {
+	return b.preferences().Quiet(domain.UnixMilli(time.Now().UnixMilli()))
+}
 
 func (b *Bouncer) Preferences(ctx context.Context) (domain.Preferences, error) {
 	if err := b.settled(ctx); err != nil {

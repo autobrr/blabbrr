@@ -16,6 +16,8 @@ export const owner = { username: process.env.BLABBRR_E2E_USER ?? "e2e", password
 
 export const writeHeaders = { "Content-Type": "application/json", "X-Requested-With": "blabbrr-e2e" }
 
+export const nickMenuLabels = ["Mention", "Message", "Search messages", "Whois", "Ignore"]
+
 export async function renderedFonts(page) {
   const session = await page.context().newCDPSession(page)
   await session.send("DOM.enable")

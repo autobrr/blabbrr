@@ -55,7 +55,11 @@ import {
   channelSettings,
   networkControls,
   sidebarFor,
+  unreadTarget,
+  quietPanel,
   roomBadge,
+  conversationForm,
+  nickActions,
   roomMenu,
   searchPlan,
   appendMention,
@@ -208,6 +212,8 @@ type Input =
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "mark"; rooms: number[] }
+  | { op: "pause"; room: number | null; minutes: number }
+  | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
   | { op: "open" | "warm"; room: number }
   | { op: "jump"; room: number; id: number; unread?: boolean }
   | { op: "notification"; room: number; id: number }
@@ -229,6 +235,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...session,
       signOut: api.signOut,
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
+      openConversation: (room, command) => session.submitForm(session.command(room, command)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
@@ -258,6 +265,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
       importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
+      bookmark: (message, saved) => session.bookmark(message, saved),
+      markUnread: (buffer, from) => session.markUnread(buffer, from),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
@@ -337,6 +346,8 @@ export function input(raw: string) {
     case "command":
       session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
       return
+    case "pause": session.pause(event.room, event.minutes); return
+    case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
     case "mark":
       for (const room of event.rooms) session.markRead(room)
       return
@@ -383,6 +394,9 @@ export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
   const state = session.getState()
+  if (previous?.auth === "open" && (state.auth !== "open" || previous.username !== state.username)) {
+    composer = createComposer(session)
+  }
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
   const timeline = active === null ? undefined : state.timelines.get(active)
@@ -470,6 +484,8 @@ type QueryInput =
   | { kind: "site"; site: string; hide: boolean }
   | { kind: "previewOptions"; id: number; site: string }
   | { kind: "anchor"; id: number }
+  | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
+  | { kind: "nickActions"; nick: string }
   | { kind: "roomMenu"; id: number }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -480,9 +496,12 @@ type QueryInput =
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "wheel"; origin: Pane; dx: number; at: number }
+  | { kind: "quiet"; room: number | null }
+  | { kind: "unreadTarget"; backwards: boolean }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
+  | { kind: "recall"; text: string; direction: 1 | -1 }
   | { kind: "mentionStart"; text: string; caret: number }
   | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
@@ -594,16 +613,32 @@ function answer(request: QueryInput) {
     return { neverPreview: change(preferences.neverPreview, request.site) }
   }
   if (request.kind === "channelPanel") return channel?.room === request.id ? channel.panel(request.drafts) : null
+  if (request.kind === "conversation") {
+    const network = networks.find((entry) => entry.id === request.id)
+    const server = buffers.find((room) => room.network === request.id && room.kind === "server")
+    return network && server ? { server: server.id, ...conversationForm(network.name, request.privateChat, request.name, request.key, request.saving) } : null
+  }
+  if (request.kind === "nickActions") return nickActions(request.nick)
   if (request.kind === "roomMenu") {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
-    return room && network ? roomMenu(room, network, preferences) : null
+    if (!room || !network) return null
+    const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
+    return roomMenu(room, network, preferences, peers, peers.indexOf(room))
   }
   if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)
     return chat ? previewOptions(preferences, chat, request.site) : null
   }
   const room = buffers.find((b) => b.id === active)
+  if (request.kind === "quiet") {
+    const name = buffers.find((entry) => entry.id === request.room)?.name
+    return quietPanel(request.room === null ? null : name ?? "this conversation", preferences.doNotDisturbUntil)
+  }
+  if (request.kind === "unreadTarget") {
+    const target = unreadTarget(networks, buffers, active, preferences.gatherMuted, request.backwards)
+    return target && [target.room, target.after]
+  }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
     return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
@@ -613,6 +648,11 @@ function answer(request: QueryInput) {
     const timeline = timelines.get(room.id)
     const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
     return message ? draftReply(message) : null
+  }
+  if (request.kind === "recall") {
+    const text = composer.recall(room.id, request.text, request.direction)
+    if (text !== null) composer.edited(room.id, true)
+    return text
   }
   if (request.kind === "composer") {
     const network = networks.find((entry) => entry.id === room.network) ?? null
@@ -632,7 +672,7 @@ function answer(request: QueryInput) {
   if (request.kind === "reply") return replyTarget(recentSpeakers(timeline), request.current, request.direction)?.id ?? null
   if (request.kind === "complete") {
     const { text, caret } = request
-    const mention = room.kind === "server" ? null : mentionAt(text, caret)
+    const mention = mentionAt(text, caret)
     const next = mention && request.nick
       ? insertMention(text, mention, request.nick)
       : completeNick(text, caret, completionNames(recentSpeakers(timeline), members), request.previous)

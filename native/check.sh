@@ -6,6 +6,12 @@ export BLABBRR_URL="http://127.0.0.1:${BLABBRR_DEMO_PORT:?}"
 export BLABBRR_E2E_USER=demo
 export BLABBRR_E2E_PASSWORD="${BLABBRR_DEMO_PASSWORD:?}"
 case ${1:-} in
+    conversations)
+        export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/conversations.json"
+        node web/e2e/conversations.mjs > "$BLABBRR_WEB_LAYOUT"
+        shift
+        exec "$@"
+        ;;
     gate)
         export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/gate.json"
         node web/e2e/gate.mjs > "$BLABBRR_WEB_LAYOUT"

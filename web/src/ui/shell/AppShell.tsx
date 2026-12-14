@@ -1,17 +1,17 @@
-import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users } from "lucide-react"
+import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
-import { draftReply, layout, memberButton, mentionCount, networkLocation, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { closePrivateChat, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
-import type { BufferId, Message, MessageId, NetworkId } from "@/protocol"
+import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
-import { dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
-import { NetworkEditor, RemoveNetwork } from "../networks"
-import { Palette } from "../palette"
+import { ConversationDialog, NetworkEditor, RemoveNetwork } from "../networks"
+import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { Button, toast, Toaster } from "../primitives"
 import { SearchDialog, type SearchRequest } from "../search"
@@ -27,7 +27,10 @@ import { useDocked } from "./panels"
 type Panel =
   | { readonly kind: "search"; readonly request: SearchRequest }
   | { readonly kind: "setup"; readonly from?: SettingsSection }
+  | { readonly kind: "quiet"; readonly room: BufferId | null; readonly from?: SettingsSection }
+  | { readonly kind: "conversation"; readonly privateChat: boolean }
   | { readonly kind: "palette" }
+  | { readonly kind: "shortcuts" }
   | { readonly kind: "appearance" }
   | { readonly kind: "settings"; readonly section: SettingsSection | null }
   | { readonly kind: "edit"; readonly from?: SettingsSection }
@@ -126,19 +129,39 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const openSettings = useCallback((section: SettingsSection | null) => setPanel({ kind: "settings", section }), [])
   const openSearch = useCallback((request: SearchRequest) => setPanel({ kind: "search", request }), [])
   const searching = panel?.kind === "search"
+  const moveUnread = useCallback((backwards: boolean) => {
+    const { networks, buffers, active, preferences } = session.getState()
+    const next = unreadTarget(networks, buffers, active, preferences.gatherMuted, backwards)
+    setPanel(null)
+    if (!next) {
+      toast("No other unread conversations.")
+      return
+    }
+    showPane.current?.("chat")
+    session.jump(next.room, next.after, true)
+  }, [session])
+  const chatting = panel === null
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+      if (event.isComposing) return
+      if (chatting && !event.defaultPrevented && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        event.preventDefault()
+        moveUnread(event.key === "ArrowUp")
         return
       }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toUpperCase()
+      if (event.shiftKey && key !== panelKeys.shortcuts) return
       if (key === panelKeys.jump) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "palette" ? null : { kind: "palette" }))
       } else if (key === panelKeys.search && !searching) {
         event.preventDefault()
         openSearch({ text: "" })
+      } else if (key === panelKeys.shortcuts) {
+        event.preventDefault()
+        setPanel((current) => current?.kind === "shortcuts" ? null : { kind: "shortcuts" })
       } else if (key === panelKeys.settings) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "settings" ? null : { kind: "settings", section: null }))
@@ -146,7 +169,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [openSearch, searching])
+  }, [chatting, moveUnread, openSearch, searching])
 
   useEffect(() => {
     if (notice === null) {
@@ -206,13 +229,42 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     [bufferId, drafts, peopleDocked, showChat, touch],
   )
 
+  const forNick = useCallback((nick: string) => {
+    if (bufferId === undefined) return []
+    return [nickActions(nick).map(({ command, label, value }) => ({
+      label, icon: nickIcons[command], takesFocus: true,
+      run: () => {
+        if (command === "mention") {
+          mention(value)
+        } else {
+          showChat()
+          if (command === "search") openSearch({ text: value })
+          else session.command(bufferId, value).catch((error: unknown) => showFailure(error, `Could not run “${label}” for ${nick}.`))
+        }
+      },
+    }))]
+  }, [bufferId, mention, openSearch, session, showChat])
+
+  const leave = (room: Buffer, command: "/part" | "/close") => {
+    session.command(room.id, command).catch((error: unknown) => showFailure(error, `Could not close ${room.name}.`))
+  }
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
   const sidebar = (
     <Sidebar
       onPick={pick}
+      onLeave={leave}
       onJump={() => setPanel({ kind: "palette" })}
       onSearch={() => openSearch({ text: "" })}
       onMentions={showMentions}
+      onQuiet={(room) => {
+        showPane.current?.("chat")
+        setPanel({ kind: "quiet", room })
+      }}
+      onConversation={(id, privateChat) => {
+        setSubject(id)
+        showPane.current?.("chat")
+        setPanel({ kind: "conversation", privateChat })
+      }}
       onAddNetwork={() => setPanel({ kind: "setup" })}
       onEditNetwork={(id) => {
         setSubject(id)
@@ -316,6 +368,11 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
           <AtSign aria-hidden />
           {mentions > 0 && <span className="dot" aria-hidden />}
         </IconAction>
+        {buffer?.kind === "query" && !buffer.closed && (
+          <IconAction label={closePrivateChat} onClick={() => leave(buffer, "/close")}>
+            <X aria-hidden />
+          </IconAction>
+        )}
       </header>
       {banner !== null && <p className="banner" role="status">{banner}</p>}
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
@@ -337,7 +394,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     </main>
   )
 
-  return (
+  const app = (
     <div className="app" style={columns as React.CSSProperties} data-wide={wide ? "" : undefined} data-channels={channelsDocked ? "" : undefined} data-people={peopleDocked ? "" : undefined}>
       {wide ? (
         <>
@@ -367,14 +424,22 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         onPick={pick}
         onSearch={(text) => openSearch(text === "" ? { text } : { text, scope: "everywhere" })}
         onMentions={showMentions}
+        onUnread={() => moveUnread(false)}
+        onQuiet={() => setPanel({ kind: "quiet", room: null })}
+        onShortcuts={() => setPanel({ kind: "shortcuts" })}
         onAddNetwork={() => setPanel({ kind: "setup" })}
         onAppearance={() => setPanel({ kind: "appearance" })}
         onSettings={openSettings}
         onChannelSettings={channelSettings}
         docking={sides.docking && { ...sides.docking, toggle: docked.toggle }}
       />
+      {panel?.kind === "quiet" && <QuietDialog room={panel.room} onClose={close} />}
+      <Shortcuts open={panel?.kind === "shortcuts"} onClose={close} />
       <SearchDialog request={panel?.kind === "search" ? panel.request : null} scope={buffer} onClose={close} onJump={jump} />
       <SetupDialog open={panel?.kind === "setup"} onClose={close} />
+      {panel?.kind === "conversation" && subjectStatus && (
+        <ConversationDialog network={subjectStatus} privateChat={panel.privateChat} onClose={close} />
+      )}
       <NetworkEditor open={panel?.kind === "edit" && subjectStatus !== null} network={subject} name={subjectStatus?.name ?? ""} onClose={close} />
       <RemoveNetwork open={panel?.kind === "remove" && subjectStatus !== null} network={subjectStatus} onClose={close} />
       <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />
@@ -383,6 +448,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         section={panel?.kind === "settings" ? panel.section : null}
         onClose={close}
         onJump={jump}
+        onQuiet={() => setPanel({ kind: "quiet", room: null, from: "notifications" })}
         onAddNetwork={() => setPanel({ kind: "setup", from: "networks" })}
         onEditNetwork={(id) => {
           setSubject(id)
@@ -398,4 +464,5 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {moderation.dialog}
     </div>
   )
+  return <NickActions value={forNick}>{app}</NickActions>
 }

@@ -51,7 +51,7 @@ const order = (await rooms()).map((entry) => entry.name)
 
 await room("#help").click({ button: "right" })
 await menu.waitFor()
-check(JSON.stringify(await items(menu)) === JSON.stringify(["Mute #help", "Show link previews", "Channel settings", "Leave #help"]), "right-clicking a channel offers to mute it, show its link previews, its settings, or leave it", JSON.stringify(await items(menu)))
+check(JSON.stringify(await items(menu)) === JSON.stringify(["Mute #help", "Mute for…", "Show link previews", "Pin conversation", "Move up", "Move down", "Channel settings", "Leave #help"]), "right-clicking a channel offers to mute it, show its link previews, its settings, or leave it", JSON.stringify(await items(menu)))
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/menus-room.png` })
 }

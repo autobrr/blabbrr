@@ -45,7 +45,7 @@ export function createMentionPicker() {
     panel: ReturnType<typeof mentionPanel>
   } | undefined
   return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean) => {
-    const mention = room.kind === "server" ? null : mentionAt(draft.text, draft.caret)
+    const mention = mentionAt(draft.text, draft.caret)
     if (!mention || mention.start === draft.dismissed) return null
     const { start, stem } = mention
     const chunks = timeline?.chunks

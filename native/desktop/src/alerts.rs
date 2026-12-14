@@ -242,6 +242,7 @@ impl Window {
             && self.chat.active == Some(room)
             && self.screen == Screen::None;
         !reading
+            && !self.chat.alerts_paused()
             && self
                 .chat
                 .channels

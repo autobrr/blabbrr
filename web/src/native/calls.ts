@@ -3,6 +3,7 @@ import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
 export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
+  openConversation: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
   editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
 }
@@ -20,14 +21,17 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions"
+type Internal = "me" | "setupState" | "setUp" | "signIn" | "page" | "send" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions"
 type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
-export type DialogMethod = Exclude<keyof Api, Internal | BrowserPush>
+export type DialogMethod = Exclude<keyof DialogApi, Internal | BrowserPush>
 
 export const calls = {
+  openConversation: ["OpenConversation", "u64", "String"],
   signOut: ["Logout"],
   changePassword: ["Password", "String", "String"],
   moderate: ["Moderate", "u64", "Value"],
+  bookmark: ["Bookmark", "u64", "bool"],
+  markUnread: ["MarkUnread", "u64", "u64"],
   muteBuffer: ["MuteRoom", "u64", "bool"],
   choosePreviews: ["Previews", "u64", "String"],
   linkPreview: ["Preview", "u64", "String"],
