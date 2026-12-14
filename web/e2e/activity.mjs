@@ -2516,7 +2516,7 @@ async function takeUpload(req, res) {
   let size = 0
   for await (const chunk of req) size += chunk.length
   uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
-  if (name === "notices.mjs") await new Promise(resolve => { heldUpload = resolve })
+  if (name === "notices.mjs") await new Promise(resolve => heldUpload.resolve(resolve))
   res.setHeader("Content-Type", "application/json")
   if (name === "calendar.json") {
     res.writeHead(500)
@@ -2529,13 +2529,14 @@ async function takeUpload(req, res) {
 
 function uploadStream(start) {
   const stream = controlledStream([start])
+  const held = heldUpload = Promise.withResolvers()
   return (path, res) => {
     if (path !== "/advance") return stream(path, res)
-    assert.ok(heldUpload, "no upload is waiting")
-    heldUpload()
-    heldUpload = undefined
-    res.writeHead(204)
-    res.end()
+    void held.promise.then(release => {
+      release()
+      res.writeHead(204)
+      res.end()
+    })
     return true
   }
 }
