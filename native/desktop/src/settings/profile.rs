@@ -165,13 +165,6 @@ impl Window {
                     }
                 }),
         );
-        if self.settings["background"] == true {
-            device = device.child(
-                settings_button("quit", "Quit blabbrr", false, rem)
-                    .w_full()
-                    .on_press(|_: &mut Window, tx: &mut Tx| tx.quit()),
-            );
-        }
         stack()
             .gap(0.)
             .child(setting_group(0, &panel.password, rem).child(fields))

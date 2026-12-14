@@ -744,15 +744,6 @@ fn app() -> App<Window> {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
     });
-    let app = app.on_close_request(|s: &mut Window, tx: &mut Tx| {
-        if s.chat.auth == Auth::Open && s.settings["background"] == true {
-            s.focus_changed(false, tx);
-            tx.minimize();
-            rune::CloseResponse::Defer
-        } else {
-            rune::CloseResponse::Close
-        }
-    });
     let handle = app.handle();
     if !cfg!(test) && env::var_os("BLABBRR_DEMO_PASSWORD").is_none() {
         account::notifications(handle.clone())

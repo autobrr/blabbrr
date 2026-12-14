@@ -1,6 +1,9 @@
 use super::*;
 use blabbrr_core::{AlertsPanel, PingAction, PingHit};
 
+const MUTE_SOUNDS: &str = "Mute notification sounds";
+const MUTE_HINT: &str = "Notifications still appear on this device, without a sound.";
+
 impl Window {
     fn edit_pings(&mut self, action: PingAction<'_>, tx: &mut Tx) {
         let typing = matches!(action, PingAction::Type(_));
@@ -73,8 +76,8 @@ impl Window {
                 .w_full()
                 .wrap(),
         );
+        let state = self.device_state();
         if let Some(action) = &alerts.device.action {
-            let state = self.device_state();
             device = device.child(
                 settings_button(
                     "notifications",
@@ -87,23 +90,30 @@ impl Window {
                 .on_press(Window::toggle_device),
             );
         }
-        for (key, title) in [("silent", "Silent"), ("background", "Minimize on close")] {
-            let enabled = self.settings[key] == true;
-            device = device.child(
-                settings_button(
-                    key,
-                    &format!("{}  {title}", if enabled { "✓" } else { "○" }),
-                    false,
-                    rem,
-                )
-                .w_full()
-                .on_press(move |s: &mut Window| {
-                    s.settings[key] = json!(!enabled);
-                    s.version += 1;
-                    s.persist()
-                }),
-            );
+        let muted = self.settings["silent"] == true;
+        let active = state == blabbrr_core::DeviceState::On;
+        let mut mute = self
+            .form_check("silent", MUTE_SOUNDS, muted)
+            .description(MUTE_HINT)
+            .disabled(!active);
+        if active {
+            mute = mute.on_press(move |s: &mut Window| {
+                s.settings["silent"] = json!(!muted);
+                s.version += 1;
+                s.persist()
+            });
+        } else {
+            mute = mute.cursor(Cursor::Default).opacity(0.5);
         }
+        device = device.child(
+            stack().gap(0.25 * rem).child(mute).child(
+                body_text(MUTE_HINT, 0.875 * rem, 400., dim())
+                    .key("silent-hint")
+                    .pl(1.6 * rem)
+                    .w_full()
+                    .wrap(),
+            ),
+        );
         let quiet = settings_button("quiet-mode", layout::QUIET_TITLE, false, rem)
             .w_full()
             .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Quiet(None), tx));
