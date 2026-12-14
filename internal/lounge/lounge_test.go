@@ -82,7 +82,7 @@ const soup = `{
 }`
 
 type home struct {
-	t   *testing.T
+	t   testing.TB
 	dir string
 }
 
@@ -94,7 +94,7 @@ type row struct {
 	msg     string
 }
 
-func newHome(t *testing.T, users map[string]string) home {
+func newHome(t testing.TB, users map[string]string) home {
 	t.Helper()
 	dir := t.TempDir()
 	for _, folder := range []string{"users", "logs"} {
@@ -138,6 +138,22 @@ func (h home) log(user, schema string, rows ...row) {
 
 func minute(count int) int64 {
 	return time.Date(2025, 3, 9, 18, 0, 0, 0, time.UTC).Add(time.Duration(count) * time.Minute).UnixMilli()
+}
+
+func BenchmarkImport(b *testing.B) {
+	source := newHome(b, map[string]string{"soup": soup})
+	rows := make([]row, 120_000)
+	for i := range rows {
+		rows[i] = row{libera, fmt.Sprintf("#room%d", i%40), minute(i), "message",
+			fmt.Sprintf(`{"from":{"mode":"","nick":"reader%d"},"text":"Here's a message %d %s","self":false}`, i%37, i, strings.Repeat("more chat ", i%12))}
+	}
+	source.log("soup", currentSchema, rows...)
+	for b.Loop() {
+		report, err := Import(b.Context(), Request{Database: filepath.Join(b.TempDir(), "history.db"), Home: source.dir})
+		if err != nil || report.Lines != len(rows) {
+			b.Fatalf("imported %d of %d lines: %v", report.Lines, len(rows), err)
+		}
+	}
 }
 
 func conversation() []row {
@@ -490,6 +506,35 @@ func TestImportLeavesNothingWhenTheHistoryCannotBeRead(t *testing.T) {
 	}
 	if after := open(t, database); len(after.networks) != 0 || len(after.buffers) != 0 {
 		t.Fatalf("a failed import left %d networks and %d buffers", len(after.networks), len(after.buffers))
+	}
+}
+
+func TestLogReaderReleasesTheSourceWhenWritingStops(t *testing.T) {
+	source := newHome(t, map[string]string{"soup": soup})
+	rows := make([]row, 512)
+	for i := range rows {
+		rows[i] = row{libera, "#lounge", minute(i), "message", `{"from":{"nick":"mira"},"text":"hello"}`}
+	}
+	source.log("soup", currentSchema, rows...)
+	path := filepath.Join(source.dir, "logs", "soup.sqlite3")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopped := errors.New("write failed")
+	calls := 0
+	_, err := readLog(ctx, path, func(loggedLine) error {
+		calls++
+		return stopped
+	})
+	if !errors.Is(err, stopped) || calls != 1 || ctx.Err() != nil {
+		t.Fatalf("read stopped after %d calls with %v (context %v)", calls, err, ctx.Err())
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "BEGIN EXCLUSIVE; ROLLBACK"); err != nil {
+		t.Fatalf("could not reclaim the source log: %v", err)
 	}
 }
 
