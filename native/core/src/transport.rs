@@ -282,9 +282,10 @@ impl Connection {
                             let req = req
                                 .header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
                             match &*file {
-                                Attachment::Path(path) => File::open(path)
+                                Attachment::Path(path) => std::fs::metadata(path)
                                     .ok()
-                                    .filter(|f| f.metadata().is_ok_and(|meta| meta.is_file()))
+                                    .filter(|meta| meta.is_file())
+                                    .and_then(|_| File::open(path).ok())
                                     .map(|f| req.body(f)),
                                 Attachment::Bytes { bytes, .. } => Some(req.body(bytes.clone())),
                             }

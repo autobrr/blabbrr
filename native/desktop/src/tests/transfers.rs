@@ -149,6 +149,19 @@ fn composer_uploads() {
         &mut rt,
         &json!("e2e was not uploaded: it could not be read."),
     );
+    #[cfg(unix)]
+    {
+        let name = format!("blabbrr-{}.pipe", std::process::id());
+        let pipe = env::temp_dir().join(&name);
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.is_ok_and(|status| status.success()));
+        rt.drop_files(vec![pipe.clone()], Some(rt.find("composer").unwrap()));
+        notice(
+            &mut rt,
+            &json!(format!("{name} was not uploaded: it could not be read.")),
+        );
+        std::fs::remove_file(pipe).unwrap();
+    }
 
     let note = |rt: &Runtime<Window>| {
         rt.elements()
