@@ -76,7 +76,7 @@ func (m *memory) DropPushDevice(_ context.Context, endpoint string) error {
 
 type rooms map[domain.BufferID]domain.Buffer
 
-func (r rooms) Buffer(_ context.Context, id domain.BufferID) (domain.Buffer, error) {
+func (r rooms) BufferMeta(_ context.Context, id domain.BufferID) (domain.Buffer, error) {
 	buffer, known := r[id]
 	if !known {
 		return domain.Buffer{}, errors.New("no such buffer")

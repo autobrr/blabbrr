@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
@@ -31,13 +32,21 @@ func aside(line ircconn.Line) ircconn.Line {
 
 func (b *Bouncer) tell(ctx context.Context, id domain.NetworkID, from string, texts []string) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+		running, err := b.running(id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		drafts := make([]history.Draft, 0, len(texts))
 		for _, text := range texts {
 			line := ircconn.Line{Kind: domain.KindNotice, Nick: from, Text: text, Time: time.Now(), Quiet: true}
-			if _, err := b.ingest(ctx, id, line, "", 0); err != nil {
+			draft, err := b.draft(ctx, running, line, 0, nil)
+			if err != nil {
 				return struct{}{}, err
 			}
+			drafts = append(drafts, draft)
 		}
-		return struct{}{}, nil
+		_, err = b.appendLines(ctx, drafts)
+		return struct{}{}, err
 	})
 	return err
 }
