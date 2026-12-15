@@ -148,6 +148,14 @@ To use a verified copy, point the stopped server at the new data directory and s
 
 If an older server reports `no such column: filename` after an upgrade, stop it. Restart with the newer binary to keep using the upgraded history. To roll back, run the older binary against a copy of the pre-upgrade backup.
 
+### Compress older messages while the server is quiet
+
+Background compression is off by default. To enable it, start the server with `--history-compression announce` for announcement channels or `--history-compression all` for all conversations. The same choices work in `BLABBRR_HISTORY_COMPRESSION`. Use `off` to stop new compression. Previously compressed messages remain searchable.
+
+The server checks for a quiet period and enough free space before compressing small groups of older messages. It leaves the last seven days and the newest 2,048 messages in each conversation alone. Compression may fall behind on a busy server. It frees pages for reuse and can temporarily increase disk usage.
+
+If an existing history has more than 250,000 messages, use `storage compact` and switch to its verified copy first. That prepares the indexes without delaying the next connection to IRC. Check the startup log if compression stays off.
+
 ## Share files
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.

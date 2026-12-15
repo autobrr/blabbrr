@@ -275,6 +275,15 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 	if len(drafts) == 0 {
 		return nil, nil
 	}
+	if s.compressionAfter.Load() != 0 {
+		begin := time.Now()
+		s.deferCompression(begin.Add(3 * time.Second))
+		defer func() {
+			if time.Since(begin) >= 50*time.Millisecond {
+				s.deferCompression(time.Now().Add(time.Minute))
+			}
+		}()
+	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin append: %w", err)

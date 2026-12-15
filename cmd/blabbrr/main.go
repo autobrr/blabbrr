@@ -109,11 +109,13 @@ func rootCommand() *cobra.Command {
 		RunE: func(command *cobra.Command, _ []string) error {
 			return run(command.Context(), load(), hooks{
 				historySync: config.GetString("history-sync"),
+				compression: config.GetString("history-compression"),
 				icons:       icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent)),
 				autobrr: autobrr.Config{Listen: config.GetString("autobrr-listen"), Cert: config.GetString("autobrr-cert"), Key: config.GetString("autobrr-key")},
 			})
 		},
 	}
+	serve.Flags().String("history-compression", "off", "compress older history in the background (off, announce or all)")
 	serve.Flags().String("history-sync", "normal", "sync the history journal at checkpoints (normal) or on each commit (full)")
 	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
@@ -125,6 +127,7 @@ func rootCommand() *cobra.Command {
 
 type hooks struct {
 	historySync string
+	compression string
 	autobrr     autobrr.Config
 	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
 	alongside   func(ctx context.Context)
@@ -142,6 +145,10 @@ func uploadLimit(megabytes string) (int64, error) {
 
 func run(ctx context.Context, config settings, extra hooks) error {
 	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.TimeOnly}).With().Timestamp().Logger()
+	compression, err := compressionOptions(extra.compression)
+	if err != nil {
+		return err
+	}
 	base, err := api.ParseBase(config.BaseURL)
 	if err != nil {
 		return err
@@ -186,6 +193,19 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			log.Error().Err(err).Msg("closing the history database failed")
 		}
 	}()
+	haveSpace := func() bool {
+		report, err := disk.Report()
+		return err == nil && report.CanGrowHistory(32<<20)
+	}
+	if compression != nil {
+		if !haveSpace() {
+			log.Warn().Msg("background compression disabled until restart, check the free disk reserve and storage budget")
+			compression = nil
+		} else if err := store.PrepareCompression(ctx); err != nil {
+			log.Warn().Err(err).Msg("background compression disabled until restart")
+			compression = nil
+		}
+	}
 	dist, err := web.Dist()
 	if err != nil {
 		return err
@@ -223,6 +243,13 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		})
 	})
 	group.Go(func() error { return chat.Maintain(groupCtx) })
+	if compression != nil {
+		group.Go(func() error {
+			return store.CompressWhileIdle(groupCtx, *compression, func() bool { return chat.Ingestion().Queued == 0 && haveSpace() }, func(err error) {
+				log.Warn().Err(err).Msg("background compression paused")
+			})
+		})
+	}
 	group.Go(func() error { return watchSpace(groupCtx, disk, log) })
 	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
 	group.Go(func() error {

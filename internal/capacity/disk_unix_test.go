@@ -43,6 +43,9 @@ func TestPendingUploadCountsOnlyUnallocatedBlocksAgainstFreeSpace(t *testing.T) 
 	if err != nil || report.State() != "low" || report.Pending != 25*unit || report.Files != 0 || *report.Free != free {
 		t.Fatalf("unexpected usage during upload: %+v %v", report, err)
 	}
+	if !report.CanGrowHistory(11*unit) || report.CanGrowHistory(11*unit+1) {
+		t.Fatal("history growth ignored the outstanding upload blocks")
+	}
 	if _, err := b.Reserve(unit + 1); !errors.Is(err, ErrSpace) {
 		t.Fatalf("released logical quota before completion: %v", err)
 	}
