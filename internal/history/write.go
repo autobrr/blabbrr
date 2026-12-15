@@ -327,14 +327,20 @@ func rollbackAppend(tx *sql.Tx, cause error) error {
 }
 
 type appender struct {
+	assigned            domain.MessageID
+	labels              importNames
 	received            int64
 	tx                  *sql.Tx
 	message             *sql.Stmt
 	firstText, lastText domain.MessageID
 }
 
-const insertMessage = `INSERT INTO message_log (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received)
-		 VALUES (?, ?, ?, ?, ` + nameParameter + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0))`
+const (
+	messageColumns = "buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received"
+	messageValues  = `?, ?, ?, ?, ` + nameParameter + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0)`
+	insertMessage  = "INSERT INTO message_log (" + messageColumns + ") VALUES (" + messageValues + ")"
+	importMessage  = "INSERT INTO message_log (" + messageColumns + ",id) VALUES (" + messageValues + ",?)"
+)
 
 func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error) {
 	reply, err := resolveReply(ctx, a.tx, draft)
@@ -355,9 +361,19 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		return domain.Message{}, err
 	}
 	speaker, cut := relayedBy(draft)
-	result, err := a.message.ExecContext(ctx, draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
+	args := [18]any{draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
 		domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), nullable(draft.ClientTag), replyTo, replyKind, lead, style, nullable(string(draft.Role)),
-		nullable(speaker), cut, a.received)
+		nullable(speaker), cut, a.received, a.assigned}
+	n := 17
+	if a.assigned != 0 {
+		if len(a.labels) > 0 {
+			args[2] = a.labels.field(string(draft.Kind))
+			args[3] = a.labels.field(draft.Nick)
+			args[4] = a.labels.field(domain.Fold(draft.author()))
+		}
+		n++
+	}
+	result, err := a.message.ExecContext(ctx, args[:n]...)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("append message: %w", err)
 	}

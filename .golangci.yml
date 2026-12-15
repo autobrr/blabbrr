@@ -208,10 +208,20 @@ linters:
           deny:
             - { pkg: github.com/SherClockHolmes/webpush-go, desc: "only push signs and encrypts a notification; add a device with Notifier.Register and let Notifier.Run send" }
         sql-stays-behind-history:
-          files: [$all, "!**/internal/history/**", "!**/internal/lounge/**"]
+          files: [$all, "!**/internal/history/**", "!**/internal/lounge/**", "!**/internal/backlog/**"]
           deny:
-            - { pkg: database/sql, desc: "only history runs SQL; read through history.Reader and write through the bouncer" }
+            - { pkg: database/sql, desc: "use history.Reader and the bouncer for saved chat. Only the offline readers query external archives" }
             - { pkg: modernc.org/sqlite, desc: "only history opens SQLite; history.Open sets WAL, the single writer and the read-only reader pool" }
+        offline-archive-readers:
+          list-mode: strict
+          files: ["**/internal/backlog/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/history
+            - github.com/s0up4200/blabbrr/internal/ircconn
+            - github.com/s0up4200/blabbrr/internal/mentions
+            - modernc.org/sqlite
         lounge-imports-only-domain-history-and-the-formatter:
           list-mode: strict
           files: ["**/internal/lounge/**", "!$test"]
@@ -355,6 +365,10 @@ linters:
           - forbidigo
         text: take the context of the caller
       - path: ^internal/history/store\.go$
+        linters:
+          - forbidigo
+        text: history\.Open is the one place that opens the database
+      - path: ^internal/backlog/(source|backlogtest/snapshot)\.go$
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database

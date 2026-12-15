@@ -32,6 +32,8 @@ type SealResult struct {
 }
 
 type blockSource struct {
+	used           int
+	bucket         int64
 	counts         blockCounts
 	lines          []blockLine
 	oldest, newest domain.UnixMilli
@@ -120,8 +122,7 @@ func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSourc
 	}
 	defer rows.Close()
 	var result blockSource
-	used := 16
-	var bucket int64
+
 	for rows.Next() {
 		var line blockLine
 		var ts domain.UnixMilli
@@ -133,33 +134,40 @@ func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSourc
 		if received >= request.Cutoff.Unix() {
 			break
 		}
-		size := len(line.text) + len(line.style) + 24
-		if used+size > maxBlockSize {
-			result.boundary = true
-			if len(result.lines) == 0 {
-				result.through = line.id
-			}
+		if !result.appendLine(request.Buffer, line, ts, received, live, eligible, link) {
 			break
 		}
-		period := received / (30 * 24 * 60 * 60)
-		if len(result.lines) == 0 {
-			bucket = period
-			result.oldest, result.newest = ts, ts
-		} else if (line.id-1)/blockSpan != (result.lines[0].id-1)/blockSpan || period != bucket {
-			result.boundary = true
-			break
-		}
-		result.oldest = min(result.oldest, ts)
-		result.newest = max(result.newest, ts)
-		result.counts.add(request.Buffer, line.id, ts, received, live, eligible, link, len(line.text)+len(line.style))
-		result.lines = append(result.lines, line)
-		result.through = line.id
-		used += size
 	}
 	if err := rows.Err(); err != nil {
 		return blockSource{}, fmt.Errorf("collect compressible records: %w", err)
 	}
 	return result, nil
+}
+
+func (s *blockSource) appendLine(room domain.BufferID, line blockLine, ts domain.UnixMilli, received int64, live, eligible, link bool) bool {
+	size := len(line.text) + len(line.style) + 24
+	if len(s.lines) >= maxBlockRows || s.used+16+size > maxBlockSize {
+		s.boundary = true
+		if len(s.lines) == 0 {
+			s.through = line.id
+		}
+		return false
+	}
+	period := received / (30 * 24 * 60 * 60)
+	if len(s.lines) == 0 {
+		s.bucket = period
+		s.oldest, s.newest = ts, ts
+	} else if (line.id-1)/blockSpan != (s.lines[0].id-1)/blockSpan || period != s.bucket {
+		s.boundary = true
+		return false
+	}
+	s.oldest = min(s.oldest, ts)
+	s.newest = max(s.newest, ts)
+	s.counts.add(room, line.id, ts, received, live, eligible, link, len(line.text)+len(line.style))
+	s.lines = append(s.lines, line)
+	s.through = line.id
+	s.used += size
+	return true
 }
 
 func installBlock(ctx context.Context, tx *sql.Tx, room domain.BufferID, source blockSource, block compressedBlock, removeIndex bool) error {

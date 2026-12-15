@@ -78,7 +78,7 @@ func (a *appender) index(ctx context.Context) error {
 		}
 		end := min(segment.last, a.lastText)
 		if _, err := a.tx.ExecContext(ctx, segment.sql(`INSERT INTO $index(rowid,text)
-  SELECT id,text FROM message_log WHERE id BETWEEN ? AND ? AND flags & ? !=0 ORDER BY id`), first, end, flagConversational); err != nil {
+  SELECT id,text FROM message_log WHERE id BETWEEN ? AND ? AND flags & ? !=0 AND block_id IS NULL ORDER BY id`), first, end, flagConversational); err != nil {
 			return fmt.Errorf("index message text: %w", err)
 		}
 		first = end + 1

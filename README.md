@@ -87,6 +87,41 @@ The importer never changes The Lounge's files, and it skips networks blabbrr alr
 
 Import before you add other networks. If blabbrr already has history, Mentions and searches across all networks list the imported messages above it.
 
+### Copy saved history from soju
+
+The direct IRC switch keeps history already in blabbrr. If older messages are still in soju’s SQLite message store, you can import them separately, one network at a time. The importer works offline. It reads a **standalone SQLite backup** and never sends messages to IRC or autobrr. It cannot read soju text logs or PostgreSQL.
+
+1. Make a private SQLite backup. Keep the original with its journal and WAL files. A copy of the main file alone can be missing recent messages.
+2. Stop blabbrr and back up its data directory. Keep it stopped through the import. While it’s stopped, it can miss IRC messages and announcements.
+3. Preview the import. Omit `--user` and `--network` to see the choices when there’s more than one. Use the source IDs printed by the command.
+
+```sh
+./blabbrr import-soju --from ../soju.db --data-dir ./data
+./blabbrr import-soju --from ../soju.db --user 1 --network 3 --data-dir ./data --into-name Lantern --compress
+```
+
+By default, the copy gets a separate, disconnected network. Use `--name` to name it. Use `--empty` instead of `--data-dir` to start with a blank directory. The importer leaves the soju login, passwords and join settings behind. **Keep the backup, working files and output private.** A copy of an existing blabbrr directory includes its accounts, saved credentials and uploads.
+
+To add messages to an existing network in the copy, use its exact name with `--into-name` or its blabbrr ID with `--into`. Check the counts first. blabbrr matches conversations by IRC name. If the time ranges overlap, choose how to handle possible duplicates.
+
+- `--overlap match` pairs lines one for one by millisecond, message type, nick, text and IRC message ID. Two identical source lines and one matching saved line leave two lines. Independent messages can look identical.
+- `--overlap keep` keeps both copies of every match. If in doubt, import into a separate network instead.
+
+Inserting older lines can change later message IDs in the copy. The preview reports how many. blabbrr updates replies and read positions and keeps bookmarks. Reopen connected clients after switching directories. Search across networks follows message IDs, so imported lines can appear before newer conversations.
+
+All supported events are included. Repeat `--skip-events` or list `join,part,quit,nick,mode,topic,kick` separated by commas. Use `activity` for all seven. Messages, actions and notices stay. To fill in skipped events later, import the **same snapshot** into the same network with fewer exclusions. This won’t delete saved lines or change what gets logged in future.
+
+**Processed** counts lines already handled in a previous import of this snapshot. Some may have expired or been removed since. Repeating the import leaves them out. **Present** counts matches in the current history when using `--overlap match`.
+
+Repeat the preview with your chosen options and add `--output` to write a new directory outside the original. Leave space for the original database and uploads, the estimated extra history, and temporary files. Use `--compress` to compress imported history as it’s written. Use `--json` for a report with counts and sizes only.
+
+```sh
+./blabbrr import-soju --from ../soju.db --user 1 --network 3 --data-dir ./data \
+  --into-name Lantern --compress --overlap match --skip-events join,part,quit --output ../with-history
+```
+
+If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs unchanged. On other platforms, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
+
 ## Find your conversations
 
 Open the network menu to join a channel or start a private chat. You can also right-click a nickname (touch and hold on a phone) and choose **Message**, or type `/query nick` to open a chat without sending anything.
