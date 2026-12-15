@@ -269,7 +269,10 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 		}
 		if reserve {
 			if r.prior == nil || !r.unread || r.read == 0 && r.original == 0 {
-				if (r.room.ReadThrough == nil || line.ID <= *r.room.ReadThrough) && (r.room.ReadBefore == nil || line.Time <= *r.room.ReadBefore) {
+				if (r.room.ReadThrough != nil && line.ID > *r.room.ReadThrough) || (r.room.ReadBefore != nil && line.Time > *r.room.ReadBefore) {
+					unreadReached = true
+				}
+				if !unreadReached {
 					result.read = result.slots
 				}
 			}

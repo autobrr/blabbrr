@@ -222,6 +222,7 @@ linters:
             - github.com/s0up4200/blabbrr/internal/ircconn
             - github.com/s0up4200/blabbrr/internal/mentions
             - modernc.org/sqlite
+            - github.com/lib/pq
         lounge-imports-only-domain-history-and-the-formatter:
           list-mode: strict
           files: ["**/internal/lounge/**", "!$test"]
@@ -368,7 +369,7 @@ linters:
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database
-      - path: ^internal/backlog/(source|backlogtest/snapshot)\.go$
+      - path: ^internal/backlog/(source|postgres|backlogtest/snapshot)\.go$
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database

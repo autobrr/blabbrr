@@ -290,3 +290,27 @@ func (o archiveOptions) copy(ctx context.Context, config settings, p *history.Im
 	}
 	return id, nil
 }
+
+func quasselCommand(load func() settings) *cobra.Command {
+	var pg backlog.Postgres
+	cmd := archiveCommand(load, "quassel", func(ctx context.Context, path string, selected backlog.Selection) (*backlog.Snapshot, error) {
+		if pg.Socket != "" {
+			return backlog.OpenQuasselPostgres(ctx, pg, selected)
+		}
+		if path == "" {
+			return nil, errors.New("choose --from or a local --pg-socket and --pg-database")
+		}
+		return backlog.OpenQuassel(ctx, path, selected)
+	})
+	f := cmd.Flags()
+	f.StringVar(&pg.Socket, "pg-socket", "", "absolute socket directory for a local, restored PostgreSQL copy")
+	f.Uint16Var(&pg.Port, "pg-port", 5432, "port number of the local PostgreSQL socket")
+	f.StringVar(&pg.Database, "pg-database", "", "name of the restored PostgreSQL database")
+	f.StringVar(&pg.Role, "pg-role", "", "Local PostgreSQL role (defaults to your OS username)")
+	cmd.MarkFlagsOneRequired("from", "pg-socket")
+	cmd.MarkFlagsRequiredTogether("pg-socket", "pg-database")
+	for _, flag := range []string{"pg-socket", "pg-port", "pg-database", "pg-role"} {
+		cmd.MarkFlagsMutuallyExclusive("from", flag)
+	}
+	return cmd
+}
