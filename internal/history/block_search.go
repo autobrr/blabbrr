@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -124,20 +125,19 @@ func (s *search) blocks(ctx context.Context, db queryer, before domain.MessageID
 		if err := db.QueryRowContext(ctx, "SELECT data FROM history_blocks WHERE id=?", id).Scan(&data); err != nil {
 			return blockWindow{}, fmt.Errorf("read compressed text: %w", err)
 		}
-		block, err := loadBlock(data)
+		err := walkBlock(data, func(_ int, message domain.MessageID, text, _ []byte) {
+			if message <= s.after || message >= before {
+				return
+			}
+			checked++
+			if s.query.likelyMatch(text, terms) {
+				window.ids = append(window.ids, message)
+			}
+		})
 		if err != nil {
 			return blockWindow{}, fmt.Errorf("read compressed block %d: %w", id, err)
 		}
 		decoded++
-		for _, line := range block.lines {
-			if line.id <= s.after || line.id >= before {
-				continue
-			}
-			checked++
-			if s.query.likelyMatch(line.text, terms) {
-				window.ids = append(window.ids, line.id)
-			}
-		}
 		if !probed && len(window.ids) >= min(s.limit, 8) && len(window.ids)*8 >= checked && last >= before-s.probeSize() {
 			probed = true
 			page, err := s.densePage(ctx, db, before)
@@ -204,39 +204,47 @@ func (s search) withArchived(ctx context.Context, db queryer, before domain.Mess
 	return hits, nil
 }
 
-func asciiLower(text string) string {
-	for i := range len(text) {
-		if text[i] >= 'A' && text[i] <= 'Z' {
-			b := []byte(text)
-			for j := i; j < len(b); j++ {
-				if b[j] >= 'A' && b[j] <= 'Z' {
-					b[j] += 'a' - 'A'
-				}
-			}
-			return string(b)
+func lowerASCIIInPlace(text []byte) bool {
+	ascii := true
+	for i, c := range text {
+		switch {
+		case c >= utf8.RuneSelf:
+			ascii = false
+		case c >= 'A' && c <= 'Z':
+			text[i] += 'a' - 'A'
 		}
 	}
-	return text
+	return ascii
 }
 
-func (q Query) likelyMatch(text string, terms []string) bool {
-	folded := strings.ToLower(text)
+func (q Query) likelyMatch(text []byte, terms []string) bool {
+	if len(terms) == 0 && len(q.Words) == 0 && len(q.Excluded) == 0 {
+		return true
+	}
+	folded := text
+	if !lowerASCIIInPlace(text) && len(terms) > 0 {
+		folded = bytes.ToLower(text)
+	}
 	for _, term := range terms {
-		if !strings.Contains(folded, term) {
+		if !bytes.Contains(folded, []byte(term)) {
 			return false
 		}
 	}
 	for _, term := range q.Words {
-		if !hasWords(text, term) {
+		if !hasWords(string(text), term) {
 			return false
 		}
 	}
-	if len(q.Excluded) != 0 {
-		folded = asciiLower(text)
-	}
-	for _, term := range q.Excluded {
-		if strings.IndexByte(term, 0) < 0 && strings.IndexByte(text, 0) < 0 && utf8.ValidString(term) && strings.Contains(folded, asciiLower(term)) {
-			return false
+	if len(q.Excluded) != 0 && bytes.IndexByte(text, 0) < 0 {
+		for _, term := range q.Excluded {
+			if strings.IndexByte(term, 0) >= 0 || !utf8.ValidString(term) {
+				continue
+			}
+			needle := []byte(term)
+			lowerASCIIInPlace(needle)
+			if bytes.Contains(text, needle) {
+				return false
+			}
 		}
 	}
 	return true

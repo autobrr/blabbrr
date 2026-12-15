@@ -396,3 +396,34 @@ func TestInterleavedSearchKeepsSparseMatchesInOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchingCompressedTextPreservesOriginalSpellingAndStyle(t *testing.T) {
+	r := openRooms(t)
+	drafts := make([]Draft, 768)
+	for i := range drafts {
+		word := "LOUD"
+		if i%13 == 0 {
+			word = "LOUD Kilo Åland"
+		}
+		d := line(r.lounge, i, "announcer", fmt.Sprintf("%s item %d", word, i))
+		d.Style = []domain.Span{{Text: d.Text, Bold: true}}
+		drafts[i] = d
+	}
+	messages := r.say(t, drafts...)
+	want := map[SearchRequest][]domain.Message{}
+	for _, text := range []string{"LOUD -item", "lOuD ÅLAND", "kilo", "loud -åland", "\"LOUD\" -ITEM", "loud -Åland", "LOUD item 12"} {
+		req := SearchRequest{Text: text, Limit: 31}
+		want[req] = archiveHits(t, r, req)
+	}
+	sealForTest(t, r, r.lounge, messages[len(messages)-1].ID)
+	for req, original := range want {
+		got := archiveHits(t, r, req)
+		if !reflect.DeepEqual(got, original) {
+			t.Fatalf("%q changed after compression, got %d messages, want %d", req.Text, len(got), len(original))
+		}
+	}
+	got, _, err := r.reader.Since(t.Context(), 0, len(messages))
+	if err != nil || !reflect.DeepEqual(got, messages) {
+		t.Fatalf("read after search returned %d of %d messages: %v", len(got), len(messages), err)
+	}
+}

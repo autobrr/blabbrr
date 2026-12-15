@@ -84,20 +84,39 @@ func encodeBlock(lines []blockLine) (compressedBlock, error) {
 	return compressedBlock{data: data, filter: blockFilter(lines), raw: len(raw)}, nil
 }
 
+var blockScratch = sync.Pool{New: func() any { return new([maxBlockSize]byte) }}
+
 func decodeBlock(data []byte) ([]blockLine, error) {
+	var lines []blockLine
+	err := walkBlock(data, func(count int, id domain.MessageID, text, style []byte) {
+		if lines == nil {
+			lines = make([]blockLine, 0, count)
+		}
+		lines = append(lines, blockLine{id: id, text: string(text), style: string(style)})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return lines, nil
+}
+
+func walkBlock(data []byte, visit func(int, domain.MessageID, []byte, []byte)) error {
 	if len(data) == 0 || len(data) > maxBlockSize+1024 {
-		return nil, errBlock
+		return errBlock
 	}
 	d, err := decoder()
 	if err != nil {
-		return nil, fmt.Errorf("open history decoder: %w", err)
+		return fmt.Errorf("open history decoder: %w", err)
 	}
-	raw, err := d.DecodeAll(data, make([]byte, 0, maxBlockSize))
+	buf := blockScratch.Get().(*[maxBlockSize]byte)
+	defer blockScratch.Put(buf)
+	raw, err := d.DecodeAll(data, buf[:0])
+	defer clear(buf[:])
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errBlock, err)
+		return fmt.Errorf("%w: %w", errBlock, err)
 	}
 	if !bytes.HasPrefix(raw, []byte(blockMagic)) {
-		return nil, errBlock
+		return errBlock
 	}
 	raw = raw[len(blockMagic):]
 	take := func() uint64 {
@@ -108,41 +127,40 @@ func decodeBlock(data []byte) ([]blockLine, error) {
 		raw = raw[k:]
 		return n
 	}
-	field := func() (string, bool) {
+	field := func() ([]byte, bool) {
 		n := take()
 		if n > uint64(len(raw)) {
-			return "", false
+			return nil, false
 		}
-		b := raw[:n]
+		b := raw[:n:n]
 		raw = raw[n:]
-		return string(b), true
+		return b, true
 	}
 	count := take()
 	if count == 0 || count > maxBlockRows {
-		return nil, errBlock
+		return errBlock
 	}
-	lines := make([]blockLine, count)
 	var last domain.MessageID
-	for i := range lines {
+	for range count {
 		delta := take()
 		if delta == 0 || delta > uint64(newestPossibleID-last) {
-			return nil, errBlock
+			return errBlock
 		}
 		last += domain.MessageID(delta)
 		text, ok := field()
 		if !ok {
-			return nil, errBlock
+			return errBlock
 		}
 		style, ok := field()
 		if !ok {
-			return nil, errBlock
+			return errBlock
 		}
-		lines[i] = blockLine{id: last, text: text, style: style}
+		visit(int(count), last, text, style)
 	}
 	if len(raw) != 0 {
-		return nil, errBlock
+		return errBlock
 	}
-	return lines, nil
+	return nil
 }
 
 func gramPositions(text string, size int, yield func(uint16) bool) bool {
