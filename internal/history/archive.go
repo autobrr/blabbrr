@@ -12,9 +12,11 @@ import (
 type Archive struct {
 	Format         string
 	Owner, Network int64
+	UUID           string `json:",omitempty"`
 	Name, Nick     string
 	Rooms          []ArchiveRoom
 	Unassigned     int64
+	OtherNetworks  int64 `json:",omitzero"`
 }
 
 type ArchiveRoom struct {
@@ -64,7 +66,9 @@ func (o ImportOptions) validate() error {
 }
 
 func (a Archive) validate() error {
-	if a.Format == "" || a.Owner <= 0 || a.Network <= 0 || len(a.Rooms) == 0 {
+	numeric := a.Owner > 0 && a.Network > 0 && a.UUID == ""
+	named := a.UUID != "" && a.Owner == 0 && a.Network == 0
+	if a.Format == "" || !numeric && !named || len(a.Rooms) == 0 {
 		return errors.New("choose a single account and network with saved history")
 	}
 	names := make(map[string]bool, len(a.Rooms))
@@ -98,16 +102,17 @@ type ImportCounts struct {
 }
 
 type ImportReport struct {
-	Buffers    int                                 `json:"conversations"`
-	NewBuffers int                                 `json:"newConversations"`
-	Scanned    int64                               `json:"scanned"`
-	Overlap    int64                               `json:"overlappingRows"`
-	Matches    int64                               `json:"possibleMatches"`
-	Renumbered int64                               `json:"renumbered"`
-	Estimate   int64                               `json:"estimatedAdditionalBytes"`
-	Unassigned int64                               `json:"unassigned"`
-	ByKind     map[domain.MessageKind]ImportCounts `json:"byKind"`
-	Total      ImportCounts                        `json:"total"`
+	Buffers       int                                 `json:"conversations"`
+	NewBuffers    int                                 `json:"newConversations"`
+	Scanned       int64                               `json:"scanned"`
+	Overlap       int64                               `json:"overlappingRows"`
+	Matches       int64                               `json:"possibleMatches"`
+	Renumbered    int64                               `json:"renumbered"`
+	Estimate      int64                               `json:"estimatedAdditionalBytes"`
+	OtherNetworks int64                               `json:"otherNetworks,omitzero"`
+	Unassigned    int64                               `json:"unassigned"`
+	ByKind        map[domain.MessageKind]ImportCounts `json:"byKind"`
+	Total         ImportCounts                        `json:"total"`
 }
 
 func (c *ImportCounts) add(other ImportCounts) {

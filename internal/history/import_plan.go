@@ -76,6 +76,7 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 	p := &ImportPlan{source: src, Network: options.Into, archive: archive, options: options, basePath: path}
 	p.Report.ByKind = make(map[domain.MessageKind]ImportCounts)
 	p.Report.Unassigned = archive.Unassigned
+	p.Report.OtherNetworks = archive.OtherNetworks
 	if path == "" && options.Compress {
 		p.labels = make(importNames)
 	}
@@ -263,7 +264,11 @@ type importDigest struct {
 
 func (p *ImportPlan) fingerprint(room ArchiveRoom) (*importDigest, error) {
 	digest := &importDigest{h: sha256.New()}
-	key, err := json.Marshal([]any{p.archive.Format, p.archive.Owner, p.archive.Network, room.ID, room.Name, room.Kind})
+	scope := []any{p.archive.Format, p.archive.Owner, p.archive.Network, room.ID, room.Name, room.Kind}
+	if p.archive.UUID != "" {
+		scope = append(scope, p.archive.UUID)
+	}
+	key, err := json.Marshal(scope)
 	if err != nil {
 		return nil, err
 	}

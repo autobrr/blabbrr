@@ -16,15 +16,22 @@ const (
 )
 
 type Report struct {
-	User       string
-	HasHistory bool
-	Networks   []NetworkReport
-	Lines      int
-	Unreadable int
+	User        string
+	HasHistory  bool
+	Networks    []NetworkReport
+	Lines       int
+	Unreadable  int
+	Rows        int
+	Skipped     int
+	Unsupported int
+	Unassigned  int
+	Unmapped    map[string]int
 }
 
 type NetworkReport struct {
 	Name     string
+	UUID     string
+	Rows     int
 	Skipped  string
 	Channels int
 	Lines    int
@@ -84,9 +91,10 @@ func Import(ctx context.Context, request Request) (Report, error) {
 		if !report.HasHistory {
 			return nil
 		}
-		report.Unreadable, err = readLog(ctx, source.log, func(line loggedLine) error {
+		summary, err := readLog(ctx, source.log, func(line loggedLine) error {
 			seated, known := seats[line.network]
 			if !known {
+				report.Skipped++
 				return nil
 			}
 			draft, err := seated.file(ctx, batch, line)
@@ -108,6 +116,12 @@ func Import(ctx context.Context, request Request) (Report, error) {
 			}
 			return nil
 		})
+		report.Rows, report.Unreadable, report.Unsupported, report.Unassigned = summary.Rows, summary.Unreadable, summary.Unsupported, summary.Unassigned
+		for i, network := range report.Networks {
+			report.Networks[i].Rows = summary.Networks[network.UUID]
+			delete(summary.Networks, network.UUID)
+		}
+		report.Unmapped = summary.Networks
 		return err
 	})
 	if err != nil {
@@ -123,7 +137,7 @@ func place(ctx context.Context, batch *history.Batch, networks []network, report
 	}
 	seats := make(map[string]*seat, len(networks))
 	for index, each := range networks {
-		entry := NetworkReport{Name: each.config.Name, Channels: len(each.config.Channels), Notes: each.notes}
+		entry := NetworkReport{Name: each.config.Name, UUID: each.uuid, Channels: len(each.config.Channels), Notes: each.notes}
 		switch {
 		case each.invalid != "":
 			entry.Skipped, entry.Notes = each.invalid, nil
