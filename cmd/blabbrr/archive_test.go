@@ -46,9 +46,9 @@ func archiveCLI(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func checkWindowsPreviewOnly(t *testing.T, args []string, output string) {
+func checkWindowsPreviewOnly(t *testing.T, output string, err error) {
 	t.Helper()
-	if _, err := archiveCLI(t, append(args, "--output", output)...); err == nil || !strings.Contains(err.Error(), "Windows") {
+	if err == nil || !strings.Contains(err.Error(), "Windows") {
 		t.Errorf("expected a Windows preview-only error, got %v", err)
 	}
 	for _, path := range []string{output, output + ".partial"} {
@@ -92,7 +92,8 @@ func TestArchiveCLI(t *testing.T) {
 		t.Fatal("preview published output")
 	}
 	if runtime.GOOS == "windows" {
-		checkWindowsPreviewOnly(t, args, dest)
+		_, err := archiveCLI(t, append(args, "--output", dest)...)
+		checkWindowsPreviewOnly(t, dest, err)
 		return
 	}
 	if _, err := archiveCLI(t, append(args, "--output", dest, "--storage-budget", "1")...); !errors.Is(err, capacity.ErrSpace) {
@@ -159,11 +160,11 @@ func TestArchiveCLIBoundaries(t *testing.T) {
 		}
 	}
 	output := filepath.Join(t.TempDir(), "standalone")
+	out, err := archiveCLI(t, append(args, "--output", output)...)
 	if runtime.GOOS == "windows" {
-		checkWindowsPreviewOnly(t, args, output)
+		checkWindowsPreviewOnly(t, output, err)
 		return
 	}
-	out, err := archiveCLI(t, append(args, "--output", output)...)
 	if err != nil || !strings.Contains(out, "Verified the copy") || strings.Contains(out, "private-payload") {
 		t.Fatalf("archive: %v %s", err, out)
 	}

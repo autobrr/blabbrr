@@ -214,6 +214,8 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 	var time domain.UnixMilli
 	var last int64
 	shiftRemaining := false
+	reserve := r.original == 0 && r.prior == nil || r.prior != nil && r.prior.first > 0
+	useSourceRead := reserve && (r.prior == nil || !r.unread || r.read == 0 && r.original == 0)
 	err = src.ReadRoom(ctx, r.room, func(line ArchiveLine) error {
 		if err := hash.add(line); err != nil {
 			return err
@@ -226,13 +228,16 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 			return fmt.Errorf("message %d is out of source order", line.ID)
 		}
 		time, last = line.Time, line.ID
-		reserve := r.original == 0 && r.prior == nil || r.prior != nil && r.prior.first > 0
 		if r.prior != nil && !r.prior.skipped.Includes(line.Kind) {
 			stats.count(line.Kind, ImportCounts{Processed: 1})
 			if reserve {
 				result.slots++
 			}
 			return nil
+		}
+		if useSourceRead && (r.room.ReadThrough != nil && line.ID > *r.room.ReadThrough ||
+			r.room.ReadBefore != nil && line.Time > *r.room.ReadBefore) {
+			unreadReached = true
 		}
 		if p.options.Skip.Includes(line.Kind) {
 			stats.count(line.Kind, ImportCounts{Skipped: 1})
@@ -268,13 +273,8 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 			return err
 		}
 		if reserve {
-			if r.prior == nil || !r.unread || r.read == 0 && r.original == 0 {
-				if (r.room.ReadThrough != nil && line.ID > *r.room.ReadThrough) || (r.room.ReadBefore != nil && line.Time > *r.room.ReadBefore) {
-					unreadReached = true
-				}
-				if !unreadReached {
-					result.read = result.slots
-				}
+			if useSourceRead && !unreadReached {
+				result.read = result.slots
 			}
 		} else {
 			if !r.unread || !unreadReached && line.Time <= r.latest {

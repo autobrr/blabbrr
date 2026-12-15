@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,6 +54,10 @@ func TestQuasselCLI(t *testing.T) {
 		t.Fatal(preview, err)
 	}
 	copied, err := call("--from", file, "--skip-events", "join", "--output", dst)
+	if runtime.GOOS == "windows" {
+		checkWindowsPreviewOnly(t, dst, err)
+		return
+	}
 	if err != nil || copied != preview {
 		t.Fatal(copied, err)
 	}
