@@ -53,7 +53,7 @@ type Request struct {
 	Home       string
 	User       string
 	Progress   func(lines int)
-	CheckSpace func(bytes int64) error
+	CheckSpace func(history.ImportSpace) error
 }
 
 func Import(ctx context.Context, request Request) (Report, error) {
@@ -70,28 +70,19 @@ func Import(ctx context.Context, request Request) (Report, error) {
 			}
 			estimate = info.Size()
 		}
-		if err := request.CheckSpace(estimate); err != nil {
+		if err := request.CheckSpace(history.ImportSpace{Additional: estimate}); err != nil {
 			return Report{}, err
 		}
 	}
 	var report Report
-	err = history.Offline(ctx, request.Database, func(ctx context.Context, batch *history.Batch) error {
+	err = history.Offline(ctx, request.Database, request.CheckSpace, func(ctx context.Context, batch *history.Batch) error {
 		report = Report{User: source.user, HasHistory: source.log != ""}
 		seats, err := place(ctx, batch, source.networks, &report)
 		if err != nil {
 			return err
 		}
-		check := func() error {
-			if request.CheckSpace == nil {
-				return nil
-			}
-			if err := batch.Flush(ctx); err != nil {
-				return err
-			}
-			return request.CheckSpace(0)
-		}
 		if !report.HasHistory {
-			return check()
+			return nil
 		}
 		report.Unreadable, err = readLog(ctx, source.log, func(line loggedLine) error {
 			seated, known := seats[line.network]
@@ -107,8 +98,8 @@ func Import(ctx context.Context, request Request) (Report, error) {
 			}
 			report.Networks[seated.index].Lines++
 			report.Lines++
-			if report.Lines%8192 == 0 {
-				if err := check(); err != nil {
+			if report.Lines%8192 == 0 && request.CheckSpace != nil {
+				if err := batch.Flush(ctx); err != nil {
 					return err
 				}
 			}
@@ -117,9 +108,6 @@ func Import(ctx context.Context, request Request) (Report, error) {
 			}
 			return nil
 		})
-		if err == nil && request.CheckSpace != nil {
-			return request.CheckSpace(0)
-		}
 		return err
 	})
 	if err != nil {

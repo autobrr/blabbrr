@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -41,9 +42,6 @@ func (r *Reader) PreviewRetention(ctx context.Context, change RetentionChange, n
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM message_log").Scan(&head); err != nil {
 		return RetentionPreview{}, fmt.Errorf("read preview boundary: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return RetentionPreview{}, fmt.Errorf("finish preview snapshot: %w", err)
-	}
 	if change.Resume && !clockGap(current.LastCheck, now) {
 		return RetentionPreview{}, ErrStaleRetention
 	}
@@ -81,11 +79,11 @@ func (r *Reader) PreviewRetention(ctx context.Context, change RetentionChange, n
 		}
 		impact := RoomImpact{Buffer: room.ID, Effective: policy}
 		if !policy.Forever() {
-			limits, err := thresholds(ctx, r.db, policy, room.ID, now, head)
+			limits, err := thresholds(ctx, tx, policy, room.ID, now, head)
 			if err != nil {
 				return RetentionPreview{}, err
 			}
-			if err := r.previewRoom(ctx, limits, head, &impact); err != nil {
+			if err := previewRoom(ctx, tx, limits, head, &impact); err != nil {
 				return RetentionPreview{}, err
 			}
 		}
@@ -93,6 +91,9 @@ func (r *Reader) PreviewRetention(ctx context.Context, change RetentionChange, n
 	}
 	if !found {
 		return RetentionPreview{}, ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return RetentionPreview{}, fmt.Errorf("finish preview snapshot: %w", err)
 	}
 	var revision int64
 	if err := r.db.QueryRowContext(ctx, "SELECT revision FROM history_settings").Scan(&revision); err != nil {
@@ -104,12 +105,12 @@ func (r *Reader) PreviewRetention(ctx context.Context, change RetentionChange, n
 	return preview, nil
 }
 
-func (r *Reader) previewRows(ctx context.Context, limits retentionLimits, after, head domain.MessageID, impact *previewTotal, scope string, extra ...any) error {
+func previewRows(ctx context.Context, tx *sql.Tx, limits retentionLimits, after, head domain.MessageID, impact *previewTotal, scope string, extra ...any) error {
 	for after < head {
 		var n, expiring, protected, size int64
 		var oldest *domain.UnixMilli
 		args := append(limits.args(), after, head, previewBatchSize)
-		err := r.db.QueryRowContext(ctx, `WITH candidates AS (
+		err := tx.QueryRowContext(ctx, `WITH candidates AS (
  SELECT id,ts,text,style,original_bytes,`+pastLimit+` AS outside,`+canExpire+` AS eligible
  FROM message_log WHERE buffer_id=?1 AND id>?6 AND id<=?7 `+scope+` ORDER BY id LIMIT ?8)
  SELECT count(*),coalesce(max(id),0),count(*) FILTER(WHERE outside AND eligible),
@@ -148,13 +149,13 @@ func (l retentionLimits) args() []any {
 	return []any{l.buffer, l.through, l.cutoff, protectedFlags, l.earlier}
 }
 
-func thresholds(ctx context.Context, db queryer, rule Retention, id domain.BufferID, now time.Time, head domain.MessageID) (retentionLimits, error) {
+func thresholds(ctx context.Context, tx *sql.Tx, rule Retention, id domain.BufferID, now time.Time, head domain.MessageID) (retentionLimits, error) {
 	limits := retentionLimits{buffer: id, earlier: rule.IncludeEarlier}
 	if rule.Days > 0 {
 		limits.cutoff = now.Unix() - int64(rule.Days)*86400
 	}
 	if rule.Count > 0 && int64(rule.Count) < int64(head) {
-		err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM message_log WHERE buffer_id=? AND id<=? ORDER BY id DESC LIMIT 1 OFFSET ?),0)`, id, head, rule.Count).Scan(&limits.through)
+		err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM message_log WHERE buffer_id=? AND id<=? ORDER BY id DESC LIMIT 1 OFFSET ?),0)`, id, head, rule.Count).Scan(&limits.through)
 		if err != nil {
 			return retentionLimits{}, fmt.Errorf("find the message count cutoff: %w", err)
 		}

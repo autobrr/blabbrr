@@ -106,27 +106,27 @@ func (out *previewTotal) include(counts *blockCounts, limits retentionLimits) bo
 	return false
 }
 
-func (r *Reader) previewRoom(ctx context.Context, limits retentionLimits, head domain.MessageID, impact *RoomImpact) error {
+func previewRoom(ctx context.Context, tx *sql.Tx, limits retentionLimits, head domain.MessageID, impact *RoomImpact) error {
 	total := previewTotal{RoomImpact: impact}
 	var through domain.MessageID
-	if err := r.db.QueryRowContext(ctx, "SELECT coalesce(max(last_id),0) FROM history_blocks WHERE buffer_id=? AND last_id<=?", limits.buffer, head).Scan(&through); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(last_id),0) FROM history_blocks WHERE buffer_id=? AND last_id<=?", limits.buffer, head).Scan(&through); err != nil {
 		return fmt.Errorf("find compressed messages: %w", err)
 	}
 	if through != 0 {
-		if err := r.previewBlocks(ctx, limits, through, &total); err != nil {
+		if err := previewBlocks(ctx, tx, limits, through, &total); err != nil {
 			return err
 		}
-		if err := r.previewRows(ctx, limits, 0, through, &total, "AND block_id IS NULL"); err != nil {
+		if err := previewRows(ctx, tx, limits, 0, through, &total, "AND block_id IS NULL"); err != nil {
 			return err
 		}
 	}
-	return r.previewRows(ctx, limits, through, head, &total, "")
+	return previewRows(ctx, tx, limits, through, head, &total, "")
 }
 
-func (r *Reader) previewBlocks(ctx context.Context, limits retentionLimits, through domain.MessageID, total *previewTotal) error {
+func previewBlocks(ctx context.Context, tx *sql.Tx, limits retentionLimits, through domain.MessageID, total *previewTotal) error {
 	var after domain.MessageID
 	for after < through {
-		rows, err := r.db.QueryContext(ctx, `SELECT h.id,h.last_id,c.summary FROM history_blocks h
+		rows, err := tx.QueryContext(ctx, `SELECT h.id,h.last_id,c.summary FROM history_blocks h
   LEFT JOIN history_block_counts c ON c.block_id=h.id
  WHERE h.buffer_id=? AND h.last_id>? AND h.last_id<=? ORDER BY h.last_id LIMIT 256`, limits.buffer, after, through)
 		if err != nil {
@@ -151,7 +151,7 @@ func (r *Reader) previewBlocks(ctx context.Context, limits retentionLimits, thro
 		for _, item := range blocks {
 			var counts blockCounts
 			if !counts.decode(item.data) || counts.Room != limits.buffer || counts.Last != item.last || !total.include(&counts, limits) {
-				if err := r.previewRows(ctx, limits, after, item.last, total, "AND block_id=?9", item.id); err != nil {
+				if err := previewRows(ctx, tx, limits, after, item.last, total, "AND block_id=?9", item.id); err != nil {
 					return err
 				}
 			}

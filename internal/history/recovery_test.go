@@ -13,7 +13,7 @@ func TestVerifiedCopyRestoresMixedHistory(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "history.db")
 	target := filepath.Join(t.TempDir(), "snug.db")
-	if err := Offline(ctx, path, func(ctx context.Context, b *Batch) error {
+	if err := Offline(ctx, path, nil, func(ctx context.Context, b *Batch) error {
 		network, err := b.AddNetwork(ctx, domain.NetworkConfig{Name: "private-network", Address: "127.0.0.1:1", Disabled: true})
 		if err != nil {
 			return err
@@ -73,6 +73,66 @@ func TestVerifyDetectsMissingPostings(t *testing.T) {
 	}
 	if err := Verify(ctx, path); err == nil {
 		t.Fatal("verified a missing search posting")
+	}
+}
+
+func TestLegacyVerificationChecksOnlySearchableMessagesWithoutUpgrading(t *testing.T) {
+	ctx := t.Context()
+	path, db := openPreviousHistory(t)
+	if _, err := db.ExecContext(ctx, `INSERT INTO networks(id,name,config) VALUES(1,'local','{}');
+ INSERT INTO buffers(id,network_id,name,folded,kind) VALUES(1,1,'#lobby','#lobby','channel');
+ INSERT INTO messages(buffer_id,ts,kind,nick,nick_folded,text,flags)
+ VALUES(1,42,'join','sky','sky','lobby',0),(1,43,'message','sky','sky','rarecomet',8);
+ INSERT INTO messages_fts(rowid,text) SELECT id,text FROM messages WHERE flags & 8 !=0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, damage, term string
+		hits               int
+	}{
+		{"missing", "INSERT INTO messages_fts(messages_fts,rowid,text) SELECT 'delete',id,text FROM messages WHERE id=2", "rar", 0},
+		{"extra", "INSERT INTO messages_fts(rowid,text) SELECT id,text FROM messages WHERE id=1", "lob", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backup := filepath.Join(t.TempDir(), "backup.db")
+			if err := Backup(ctx, path, backup, func() error { return nil }); err != nil {
+				t.Fatalf("rejected an unindexed join: %v", err)
+			}
+			db, err := openWriter(dsn(backup, "NORMAL"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, test.damage); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := Verify(ctx, backup); err == nil {
+				t.Error("verified an old store with damaged search postings")
+			}
+			if err := Backup(ctx, backup, filepath.Join(t.TempDir(), "damaged.db"), func() error { return nil }); err == nil {
+				t.Error("accepted a backup with damaged search postings")
+			}
+			db, err = openWriter(dsn(backup, "NORMAL"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var version, records, hits int
+			err = db.QueryRowContext(ctx, `SELECT user_version,(SELECT count(*) FROM messages),
+ (SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?) FROM pragma_user_version`, test.term).Scan(&version, &records, &hits)
+			if err != nil || version != 0 || records != 2 || hits != test.hits {
+				t.Fatalf("version %d, rows %d, hits %d: %v", version, records, hits, err)
+			}
+			if _, err := db.ExecContext(ctx, `SELECT filename FROM migrations;
+ INSERT INTO messages(buffer_id,ts,kind,nick,nick_folded,text,flags) VALUES(1,44,'part','sky','sky','gone',0)`); err != nil {
+				t.Fatalf("old server could not use the store: %v", err)
+			}
+		})
 	}
 }
 

@@ -69,7 +69,7 @@ Point `--from` at the folder that holds `users` and `logs` (the volume mounted a
 - Turns on-connect NickServ `identify` commands into the network's account login, and `/msg` commands (such as messages to an invite bot) into invite commands.
 - Does not copy other on-connect commands, client certificate logins or proxy settings, and reports them when it finishes.
 
-The importer checks the storage budget and free disk space. If it runs out of space, it rolls back the import. Free up space before trying again.
+The storage budget covers the resulting database and uploads. An import also needs temporary disk space for SQLite's write-ahead log. The importer estimates that space before committing, but other programs can still use it. If the importer runs out of space, it rolls back the import. Free up space before trying again.
 
 The importer never changes The Lounge's files, and it skips networks blabbrr already has under the same name so you can run it again without duplicates. Stop The Lounge before you start blabbrr so both clients do not sign in with the same nick.
 
@@ -138,7 +138,9 @@ Stop blabbrr before backing up, verifying or compressing the database. While it 
 ./blabbrr storage inspect --data-dir ../blabbrr-compact
 ```
 
-**Backup** copies the database and uploads, then checks the copy. **Compact** creates a separate copy that stores older announcement text and formatting in compressed blocks. It keeps the last seven days and at least the newest 2,048 messages per conversation uncompressed. You can search both in the same window and open a result in its original conversation. Use `--all` to include chats and private messages. Adjust the recent window with `--days` and `--recent`. Compare the two directories with `storage inspect` to see how much space you saved.
+**Backup** copies the database and uploads, then checks the copy. **Compact** creates a separate copy that stores older announcement text and formatting in compressed blocks. By default it skips the last seven days and the newest 2,048 messages per conversation. You can search both in the same window and open a result in its original conversation. Use `--all` to include chats and private messages.
+
+Increasing `--days` or `--recent` leaves existing blocks compressed. Start from an uncompressed source if you need a larger uncompressed window. Compare the two directories with `storage inspect` to see how much space you saved.
 
 Each command publishes its destination only after verification. Both leave the original in place. Keep every copy private. After an interrupted shutdown, SQLite can recover committed messages from the write-ahead log when you run a storage command. Keep the database and its journal files together.
 

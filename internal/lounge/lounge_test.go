@@ -2,6 +2,7 @@ package lounge
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 )
@@ -448,7 +451,7 @@ func TestImportKeepsNetworksThatBlabbrrAlreadyHas(t *testing.T) {
 	source.log("soup", currentSchema, conversation()...)
 	database := filepath.Join(t.TempDir(), "snug.db")
 	mine := domain.NetworkConfig{Name: "libera", Address: "irc.mine.test:6697", Nick: "mine"}
-	err := history.Offline(t.Context(), database, func(ctx context.Context, batch *history.Batch) error {
+	err := history.Offline(t.Context(), database, nil, func(ctx context.Context, batch *history.Batch) error {
 		_, err := batch.AddNetwork(ctx, mine)
 		return err
 	})
@@ -639,13 +642,13 @@ func TestImportRollsBackWhenStorageRunsOut(t *testing.T) {
 	database := filepath.Join(t.TempDir(), "snug.db")
 	low := errors.New("no space")
 	checks := 0
-	_, err := Import(t.Context(), Request{Database: database, Home: source.dir, CheckSpace: func(estimate int64) error {
+	_, err := Import(t.Context(), Request{Database: database, Home: source.dir, CheckSpace: func(space history.ImportSpace) error {
 		checks++
-		if checks == 1 && estimate <= 0 {
+		if checks == 1 && (space.Additional <= 0 || space.Database != 0) {
 			t.Fatal("missing initial size estimate")
 		}
-		if checks > 1 && estimate != 0 {
-			t.Fatal("repeated the initial estimate over a partially written database")
+		if checks > 1 && (space.Database <= 0 || space.Additional <= 0) {
+			t.Fatalf("missing database or journal growth at check %d: %+v", checks, space)
 		}
 		if checks == 3 {
 			return low
@@ -657,5 +660,69 @@ func TestImportRollsBackWhenStorageRunsOut(t *testing.T) {
 	}
 	if after := open(t, database); len(after.networks) != 0 || len(after.buffers) != 0 {
 		t.Fatal("failed size check left imported data")
+	}
+}
+
+func TestImportReservesSpaceForTheLastBatchBeforeCommit(t *testing.T) {
+	ctx := t.Context()
+	source := newHome(t, map[string]string{"soup": soup})
+	lines := make([]row, 8191)
+	for i := range lines {
+		text := fmt.Sprintf(`{"from":{"nick":"AnnounceBot"},"text":"local generated fixture %x %d"}`, sha256.Sum256([]byte(strconv.Itoa(i))), i)
+		lines[i] = row{libera, "#lounge", minute(i), "message", text}
+	}
+	source.log("soup", currentSchema, lines...)
+	database := filepath.Join(t.TempDir(), "snug.db")
+	var final history.ImportSpace
+	budget := int64(3 << 20)
+	req := Request{Database: database, Home: source.dir, CheckSpace: func(space history.ImportSpace) error {
+		if space.Database == 0 {
+			if space.Additional >= budget {
+				t.Fatal("expected the source log to fit")
+			}
+			return nil
+		}
+		final = space
+		if space.Database > budget {
+			return capacity.ErrSpace
+		}
+		return nil
+	}}
+	report, err := Import(ctx, req)
+	if !errors.Is(err, capacity.ErrSpace) {
+		t.Fatalf("imported %d lines, database %d bytes, budget %d: %v", report.Lines, final.Database, budget, err)
+	}
+	t.Run("rollback", func(t *testing.T) {
+		if after := open(t, database); len(after.networks) != 0 || len(after.buffers) != 0 {
+			t.Fatal("an oversized final batch left imported data")
+		}
+	})
+	budget = 4 << 20
+	if report, err := Import(ctx, req); err != nil || report.Lines != len(lines) {
+		t.Fatalf("retry imported %d lines: %v", report.Lines, err)
+	}
+	info, err := os.Stat(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Database != info.Size() || final.Additional <= budget {
+		t.Fatalf("before commit %+v, database after close %d, budget %d", final, info.Size(), budget)
+	}
+	other := newHome(t, map[string]string{"soup": strings.Replace(soup, "Libera", "Other", 1)})
+	req.Home = other.dir
+	req.CheckSpace = func(space history.ImportSpace) error {
+		if space.Database == 0 {
+			return nil
+		}
+		if space.Additional <= space.Database-info.Size() || space.Additional >= info.Size() {
+			t.Fatalf("expected journal space for the changed pages of an existing database, got %+v", space)
+		}
+		return capacity.ErrSpace
+	}
+	if _, err := Import(ctx, req); !errors.Is(err, capacity.ErrSpace) {
+		t.Fatalf("accepted a network without room for the journal: %v", err)
+	}
+	if after := open(t, database); len(after.networks) != 2 {
+		t.Fatalf("a failed second import left %d networks", len(after.networks))
 	}
 }

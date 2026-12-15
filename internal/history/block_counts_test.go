@@ -1,13 +1,116 @@
 package history
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
+
+func TestPreviewDuringExpiryOrPolicyChange(t *testing.T) {
+	for _, action := range []string{"expire", "change settings"} {
+		t.Run(action, func(t *testing.T) {
+			r := openRooms(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			now := time.Now()
+			r.say(t, archiveFixture(t, r.lounge, 0, 17)...)
+			sealForTest(t, r, r.lounge, 12)
+			change := RetentionChange{Buffer: r.lounge, Rule: &Retention{Count: 1}}
+			if err := r.store.SetRetention(ctx, change, 0, now); err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := r.reader.Due(ctx, now)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("expiry jobs: %d %v", len(jobs), err)
+			}
+			batch, ok, err := jobs[0].Next(ctx)
+			if err != nil || !ok {
+				t.Fatalf("batch: %v %v", ok, err)
+			}
+			want, err := r.reader.PreviewRetention(ctx, change, now)
+			if err != nil || len(want.Rooms) != 1 || want.Rooms[0].Expiring != 16 {
+				t.Fatalf("initial preview %+v: %v", want, err)
+			}
+
+			var readers [8]Reader
+			start, resume := make(chan struct{}), make(chan struct{})
+			scanning := make(chan struct{}, len(readers))
+			for i := range readers {
+				db, err := openReader(r.store.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				readers[i].db = db
+				db.SetMaxOpenConns(1)
+				conn, err := db.Conn(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pause := sync.OnceFunc(func() {
+					select {
+					case scanning <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+					select {
+					case <-resume:
+					case <-ctx.Done():
+					}
+				})
+				err = conn.Raw(func(raw any) error {
+					return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(op sqlite.AuthorizerActionCode, table, column, _, _ string) sqlite.AuthorizerReturnCode {
+						if op == sqlite.AuthRead && table == "message_log" && column == "original_bytes" {
+							pause()
+						}
+						return sqlite.AuthorizerOK
+					})
+				})
+				if err := errors.Join(err, conn.Close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			for i := range readers {
+				wg.Go(func() {
+					<-start
+					got, err := readers[i].PreviewRetention(ctx, change, now)
+					if action == "change settings" {
+						if !errors.Is(err, ErrStaleRetention) {
+							t.Errorf("stale preview %+v: %v", got, err)
+						}
+					} else if err != nil || !reflect.DeepEqual(got, want) {
+						t.Errorf("preview across expiry %+v, want %+v: %v", got, want, err)
+					}
+				})
+			}
+			close(start)
+			defer wg.Wait()
+			defer close(resume)
+			for range readers {
+				select {
+				case <-scanning:
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+			if action == "change settings" {
+				if err := r.store.SetRetention(ctx, RetentionChange{Buffer: r.lounge}, want.Revision, now); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, n, err := r.store.PruneStep(ctx, batch, now); err != nil || n != 16 {
+				t.Fatalf("expired %d: %v", n, err)
+			}
+		})
+	}
+}
 
 func TestPreviewMatchesAllMessageHeadersAfterCompression(t *testing.T) {
 	ctx := t.Context()

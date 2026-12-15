@@ -36,7 +36,10 @@ func TestFullDiskKeepsHistorySearchable(t *testing.T) {
 				}
 			case "seal":
 				run = func() error {
-					_, err := r.store.Seal(ctx, SealRequest{Buffer: r.lounge, Through: 300, Cutoff: now.Add(time.Hour)})
+					result, err := r.store.Seal(ctx, SealRequest{Buffer: r.lounge, Through: 300, Cutoff: now.Add(time.Hour)})
+					if err == nil && result.Records == 0 {
+						t.Fatal("seal returned success without compressing any messages")
+					}
 					return err
 				}
 			case "expire":
@@ -53,7 +56,21 @@ func TestFullDiskKeepsHistorySearchable(t *testing.T) {
 					t.Fatalf("batch %v %v", ok, err)
 				}
 				exec(`CREATE TABLE spill(x BLOB); CREATE TRIGGER spill_pressure AFTER DELETE ON message_log BEGIN INSERT INTO spill VALUES(zeroblob(131072)); END`)
-				run = func() error { _, _, err := r.store.PruneStep(ctx, batch, now); return err }
+				run = func() error {
+					_, removed, err := r.store.PruneStep(ctx, batch, now)
+					if err != nil {
+						return err
+					}
+					if removed != len(batch.ids) {
+						t.Fatalf("expired %d of %d messages", removed, len(batch.ids))
+					}
+					for _, id := range batch.ids {
+						if _, err := r.reader.Message(ctx, id); !errors.Is(err, ErrNotFound) {
+							t.Fatalf("expired message %d: %v", id, err)
+						}
+					}
+					return nil
+				}
 			}
 			req := SearchRequest{Scope: r.lounge, Text: "Example.Scene", Limit: 41}
 			want := archiveHits(t, r, req)

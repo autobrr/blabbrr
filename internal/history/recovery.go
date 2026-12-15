@@ -154,7 +154,14 @@ func verifyIndexes(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("read store version: %w", err)
 	}
 	if version == 0 {
-		if _, err := db.ExecContext(ctx, `INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')`); err != nil {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("open legacy search check: %w", err)
+		}
+		_, err = tx.ExecContext(ctx, `ALTER TABLE messages RENAME TO message_log;
+ CREATE VIEW messages AS SELECT id,text FROM message_log WHERE flags & 8!=0;
+ INSERT INTO messages_fts(messages_fts,rank) VALUES('integrity-check',1)`)
+		if err := errors.Join(err, tx.Rollback()); err != nil {
 			return fmt.Errorf("check legacy search postings: %w", err)
 		}
 		return nil

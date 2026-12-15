@@ -129,8 +129,12 @@ func TestCompactRequiresNewDestinationAndLeavesSourceIntact(t *testing.T) {
 			t.Fatal("invalid setting accepted")
 		}
 	}
+	help, err := runBlabbrr(t, "", "storage", "compact", "--help")
+	if err != nil || !strings.Contains(help, "uncompressed source") {
+		t.Errorf("compact help: %s %v", help, err)
+	}
 	text, err := run("--all", "--days=14", "--recent=20")
-	if err != nil || !strings.Contains(text, "Compressed 0 messages") {
+	if err != nil || !strings.Contains(text, "Compressed 0 messages") || !strings.Contains(text, "uncompressed source") {
 		t.Fatalf("copy %s: %v", text, err)
 	}
 	if _, err := run(); err == nil {

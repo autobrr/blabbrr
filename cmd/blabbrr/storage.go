@@ -19,6 +19,7 @@ import (
 func storageCommand(load func() settings) *cobra.Command {
 	root := &cobra.Command{Use: "storage", Short: "Inspect, back up and verify message history"}
 	options := history.CompactOptions{AnnounceSource: presets.AnnounceSource}
+	const window = "--days and --recent leave existing blocks compressed. To keep more messages uncompressed, start from an uncompressed source."
 	compact := &cobra.Command{
 		Use:   "compact DIRECTORY",
 		Short: "Create a verified copy with older announcements compressed",
@@ -33,13 +34,14 @@ func storageCommand(load func() settings) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Verified the new copy. Compressed %d messages in %d blocks. Your original history is still in place.\n", totals.Messages, totals.Blocks)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Verified the new copy. Compressed %d messages in %d blocks. Your original history is still in place.\n%s\n", totals.Messages, totals.Blocks, window)
 			return err
 		},
 	}
+	compact.Long = compact.Short + ".\n\n" + window
 	compact.Flags().BoolVar(&options.All, "all", false, "include chats and direct messages")
-	compact.Flags().IntVar(&options.Days, "days", 7, "keep at least this many days in the recent search index")
-	compact.Flags().IntVar(&options.Recent, "recent", 2048, "keep at least this many recent messages per conversation")
+	compact.Flags().IntVar(&options.Days, "days", 7, "skip messages from the last N days")
+	compact.Flags().IntVar(&options.Recent, "recent", 2048, "skip the newest N messages per conversation")
 	root.AddCommand(compact,
 		&cobra.Command{Use: "inspect", Short: "Count database, search index and upload bytes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			dir := load().DataDir

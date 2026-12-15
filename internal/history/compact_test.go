@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,7 @@ func TestCompactCopyPreservesSourceAndRecentText(t *testing.T) {
 	ctx := t.Context()
 	r.say(t, archiveFixture(t, r.lounge, 0, 320)...)
 	r.say(t, archiveFixture(t, r.help, 0, 160)...)
-	if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET received=? WHERE id!=300", time.Now().AddDate(0, -1, 0).Unix()); err != nil {
+	if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET received=?", time.Now().AddDate(0, -1, 0).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.store.SetChannelType(ctx, r.help, "chat"); err != nil {
@@ -58,13 +59,44 @@ func TestCompactCopyPreservesSourceAndRecentText(t *testing.T) {
 		if actual := archiveHits(t, rooms{store: store, reader: store.Reader()}, req); !reflect.DeepEqual(actual, expected) {
 			t.Fatal("search changed after restoring a compressed database")
 		}
-		var n int
-		if err := store.writer.QueryRowContext(ctx, `SELECT count(*) FROM message_log WHERE block_id IS NOT NULL AND text IS NULL`).Scan(&n); err != nil || n != entry.want {
-			t.Fatalf("%d compressed: %v", n, err)
+		var n, through int
+		if err := store.writer.QueryRowContext(ctx, `SELECT count(*),coalesce(max(id),0) FROM message_log WHERE block_id IS NOT NULL AND text IS NULL`).Scan(&n, &through); err != nil || n != entry.want || through != entry.want {
+			t.Fatalf("%d compressed through %d, want %d: %v", n, through, entry.want, err)
 		}
 	}
 	if _, err := os.Stat(target); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompactAgeLimitAndLargerRecentWindowOnAnExistingCopy(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	r.say(t, archiveFixture(t, r.lounge, 0, 256)...)
+	if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET received=? WHERE id<=128", time.Now().AddDate(0, 0, -8).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source.db")
+	if _, err := r.store.writer.ExecContext(ctx, "VACUUM INTO ?", source); err != nil {
+		t.Fatal(err)
+	}
+	for _, recent := range []int{0, 2048} {
+		target := filepath.Join(t.TempDir(), "copy.db")
+		_, err := CompactCopy(ctx, source, target, func() error { return nil }, CompactOptions{Days: 7, Recent: recent, All: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := openReader(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var compressed, plain int
+		err = db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE id<=128 AND block_id IS NOT NULL),
+ count(*) FILTER (WHERE id>128 AND block_id IS NULL) FROM message_log`).Scan(&compressed, &plain)
+		if err := errors.Join(err, db.Close()); err != nil || compressed != 128 || plain != 128 {
+			t.Fatalf("recent %d: %d old messages compressed, %d recent messages plain: %v", recent, compressed, plain, err)
+		}
+		source = target
 	}
 }
 

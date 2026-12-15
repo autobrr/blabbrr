@@ -64,15 +64,16 @@ func importLounge(ctx context.Context, config settings, request lounge.Request) 
 	if err != nil {
 		return lounge.Report{}, err
 	}
-	request.CheckSpace = func(bytes int64) error {
+	request.CheckSpace = func(space history.ImportSpace) error {
 		report, err := disk.Report()
 		if err != nil {
 			return err
 		}
-		if limits.Storage > 0 && bytes > limits.Storage-report.Database-report.Files {
+		database := cmp.Or(space.Database, report.Database+space.Additional)
+		if limits.Storage > 0 && database > limits.Storage-report.Files {
 			return fmt.Errorf("import exceeds --storage-budget: %w", capacity.ErrSpace)
 		}
-		return capacity.Require(config.DataDir, limits.Reserve+bytes)
+		return capacity.Require(config.DataDir, limits.Reserve+space.Additional)
 	}
 	request.Database = filepath.Join(config.DataDir, "snug.db")
 	report, err := lounge.Import(ctx, request)
