@@ -40,7 +40,19 @@ func (w *roomWriter) flush(ctx context.Context) error {
 			last = s.old.id
 		}
 	}
+	var update, record *sql.Stmt
 	if first > 0 {
+		update, err = tx.PrepareContext(ctx, "UPDATE message_log SET id=?,block_id=NULL,original_bytes=NULL,text=?,style=? WHERE id=? AND buffer_id=?")
+		if err != nil {
+			return err
+		}
+		defer update.Close()
+		record, err = tx.PrepareContext(ctx, "INSERT INTO import_moves VALUES(?,?)")
+		if err != nil {
+			return err
+		}
+		defer record.Close()
+
 		if err := removePostings(ctx, tx, first, last, " WHERE buffer_id=? AND id BETWEEN ? AND ?", w.id, first, last); err != nil {
 			return err
 		}
@@ -70,7 +82,7 @@ func (w *roomWriter) flush(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := w.move(ctx, tx, id, s.old); err != nil {
+		if err := w.move(ctx, update, record, id, s.old); err != nil {
 			return err
 		}
 		if s.old.block != 0 {
@@ -119,8 +131,8 @@ func (w *roomWriter) flush(ctx context.Context) error {
 	return nil
 }
 
-func (w *roomWriter) move(ctx context.Context, tx *sql.Tx, id domain.MessageID, old savedLine) error {
-	result, err := tx.ExecContext(ctx, `UPDATE message_log SET id=?,block_id=NULL,original_bytes=NULL,text=?,style=? WHERE id=? AND buffer_id=?`,
+func (w *roomWriter) move(ctx context.Context, update, record *sql.Stmt, id domain.MessageID, old savedLine) error {
+	result, err := update.ExecContext(ctx,
 		id, old.text, old.style, old.id, w.id)
 	if err != nil {
 		return err
@@ -128,7 +140,7 @@ func (w *roomWriter) move(ctx context.Context, tx *sql.Tx, id domain.MessageID, 
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return errors.New("saved history changed during the import")
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO import_moves VALUES(?,?)", old.id, id)
+	_, err = record.ExecContext(ctx, old.id, id)
 	return err
 }
 

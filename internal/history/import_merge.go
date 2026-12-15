@@ -22,79 +22,81 @@ type savedLine struct {
 	block                int64
 }
 
+const maxDelayedTimes = 4096
+
+const savedFields = `SELECT m.id,m.ts,` + messageKind + `,` + messageNick + `,coalesce(m.msgid,''),coalesce(m.text,''),m.style,coalesce(m.block_id,0),coalesce(m.received,m.ts/1000),m.received IS NOT NULL,m.flags & ?1=0 AND m.client_tag IS NULL,m.flags & ?2!=0`
+
 type savedLines struct {
-	db    *sql.DB
-	room  domain.BufferID
-	after domain.MessageID
-	page  []savedLine
-	at    domain.UnixMilli
-	tie   map[[32]byte]int
-	tieAt domain.UnixMilli
+	db         *sql.DB
+	byTime     *sql.Stmt
+	room       domain.BufferID
+	after      domain.MessageID
+	page       []savedLine
+	done       bool
+	blockID    int64
+	block      *decodedBlock
+	delayed    map[domain.UnixMilli]bool
+	tie        map[[32]byte]int
+	tieAt      domain.UnixMilli
+	checkLater bool
 }
 
-func (s *savedLines) next(ctx context.Context) (*savedLine, error) {
-	if len(s.page) == 0 {
-		if s.db == nil {
-			return nil, nil
+func (s *savedLines) load(ctx context.Context, after domain.MessageID, at *domain.UnixMilli) ([]savedLine, bool, error) {
+	var rows *sql.Rows
+	var err error
+	if at == nil {
+		rows, err = s.db.QueryContext(ctx, savedFields+" FROM message_log m WHERE buffer_id=?3 AND m.id>?4 ORDER BY m.id LIMIT 256", protectedFlags, flagLink, s.room, after)
+	} else {
+		rows, err = s.byTime.QueryContext(ctx, protectedFlags, flagLink, s.room, after, *at)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var page []savedLine
+	var bytes int
+	for rows.Next() {
+		var line savedLine
+		if err := rows.Scan(&line.id, &line.at, &line.kind, &line.nick, &line.msgid, &line.text, &line.style, &line.block, &line.received, &line.live, &line.eligible, &line.link); err != nil {
+			return nil, false, err
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.ts,`+messageKind+`,`+messageNick+`,coalesce(m.msgid,''),coalesce(m.text,''),m.style,coalesce(m.block_id,0),coalesce(m.received,m.ts/1000),m.received IS NOT NULL,m.flags & ?1=0 AND m.client_tag IS NULL,m.flags & ?2!=0
- FROM message_log m WHERE buffer_id=?3 AND m.id>?4 ORDER BY m.id LIMIT 256`, protectedFlags, flagLink, s.room, s.after)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var bytes int
-		for rows.Next() {
-			var line savedLine
-			if err := rows.Scan(&line.id, &line.at, &line.kind, &line.nick, &line.msgid, &line.text, &line.style, &line.block, &line.received, &line.live, &line.eligible, &line.link); err != nil {
-				return nil, err
-			}
-			if s.after != 0 && line.at < s.at {
-				return nil, errors.New("saved messages are out of time order. Choose a separate archive with --name to keep their order intact")
-			}
-			s.after, s.at = line.id, line.at
-			s.page = append(s.page, line)
-			bytes += len(line.text) + len(line.nick) + len(line.msgid)
-			if bytes >= 2<<20 {
-				break
-			}
-		}
-		if err := errors.Join(rows.Close(), rows.Err()); err != nil {
-			return nil, err
-		}
-		if len(s.page) == 0 {
-			s.db = nil
-			return nil, nil
-		}
-		var current int64
-		var b *decodedBlock
-		for i := range s.page {
-			line := &s.page[i]
-			if line.block == 0 {
-				continue
-			}
-			if current != line.block {
-				var data []byte
-				if err := s.db.QueryRowContext(ctx, "SELECT data FROM history_blocks WHERE id=?", line.block).Scan(&data); err != nil {
-					return nil, err
-				}
-				b, err = loadBlock(data)
-				if err != nil {
-					return nil, err
-				}
-				current = line.block
-			}
-			original, err := b.find(line.id)
-			if err != nil {
-				return nil, err
-			}
-			line.text = original.text
-			if original.style != "" {
-				line.style = original.style
-			}
+		page = append(page, line)
+		bytes += len(line.text) + len(line.nick) + len(line.msgid)
+		if bytes >= 2<<20 {
+			break
 		}
 	}
-	return &s.page[0], nil
+	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
+		return nil, false, err
+	}
+
+	for i := range page {
+		line := &page[i]
+		if line.block == 0 {
+			continue
+		}
+		if s.blockID != line.block {
+			var data []byte
+			if err := s.db.QueryRowContext(ctx, "SELECT data FROM history_blocks WHERE id=?", line.block).Scan(&data); err != nil {
+				return nil, false, err
+			}
+			s.block, err = loadBlock(data)
+			if err != nil {
+				return nil, false, err
+			}
+			s.blockID = line.block
+		}
+		original, err := s.block.find(line.id)
+		if err != nil {
+			return nil, false, err
+		}
+		line.text = original.text
+		if original.style != "" {
+			line.style = original.style
+		}
+	}
+
+	return page, len(page) < 256 && bytes < 2<<20, nil
 }
 
 type importStep struct {
@@ -127,46 +129,85 @@ func sameLine(kind domain.MessageKind, nick, text, msgid string) [32]byte {
 	return sha256.Sum256([]byte(string(kind) + ":" + strconv.Itoa(len(who)) + ":" + who + strconv.Itoa(len(msgid)) + ":" + msgid + text))
 }
 
+func (s *savedLines) count(old savedLine) error {
+	key := sameLine(old.kind, old.nick, old.text, old.msgid)
+	if _, seen := s.tie[key]; !seen && len(s.tie) >= 65536 {
+		return errors.New("too many distinct saved lines in one millisecond. Use a separate archive")
+	}
+	s.tie[key]++
+	return nil
+}
+
+func (s *savedLines) countDelayed(ctx context.Context, at domain.UnixMilli, after domain.MessageID) error {
+	for {
+		rows, done, err := s.load(ctx, after, &at)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := s.count(row); err != nil {
+				return err
+			}
+		}
+		if done {
+			return nil
+		}
+		after = rows[len(rows)-1].id
+	}
+}
+
 func (s *savedLines) match(ctx context.Context, src *ArchiveLine, move func(savedLine) error) (bool, error) {
-	if src != nil && src.Time != s.tieAt {
+	if src != nil && (s.tie == nil || s.tieAt != src.Time) {
+		if s.tie == nil {
+			s.tie = make(map[[32]byte]int)
+		}
 		clear(s.tie)
 		s.tieAt = src.Time
+		s.checkLater = s.delayed[src.Time] || len(s.delayed) == maxDelayedTimes
 	}
 	for {
-		old, err := s.next(ctx)
-		if err != nil {
-			return false, err
+		if len(s.page) == 0 && !s.done {
+			var err error
+			s.page, s.done, err = s.load(ctx, s.after, nil)
+			if err != nil {
+				return false, err
+			}
 		}
-		if old == nil || src != nil && old.at > src.Time {
+		if len(s.page) == 0 || src != nil && s.page[0].at > src.Time {
 			break
 		}
+		old := s.page[0]
 		if src != nil && old.at == src.Time {
-			if s.tie == nil {
-				s.tie = make(map[[32]byte]int)
+			if err := s.count(old); err != nil {
+				return false, err
 			}
-			if len(s.tie) >= 65536 {
-				return false, errors.New("too many distinct saved lines in one millisecond. Use a separate archive")
-			}
-			s.tie[sameLine(old.kind, old.nick, old.text, old.msgid)]++
 		}
-		if err := move(*old); err != nil {
+		if err := move(old); err != nil {
 			return false, err
 		}
+		s.after = old.id
 		s.page = s.page[1:]
 	}
-	if src != nil && len(s.tie) != 0 {
-		var key [32]byte
-		if src.original != nil {
-			key = *src.original
-		} else {
-			key = sameLine(src.Kind, src.Nick, src.Text, src.MsgID)
-		}
-		if s.tie[key] != 0 {
-			s.tie[key]--
-			return true, nil
-		}
+	if src == nil {
+		return false, nil
 	}
-	return false, nil
+	var key [32]byte
+	if src.original != nil {
+		key = *src.original
+	} else {
+		key = sameLine(src.Kind, src.Nick, src.Text, src.MsgID)
+	}
+	if s.checkLater && s.tie[key] == 0 && len(s.page) > 0 {
+		if err := s.countDelayed(ctx, src.Time, s.page[0].id); err != nil {
+			return false, err
+		}
+		s.checkLater = false
+	}
+	if s.tie[key] == 0 {
+		return false, nil
+	}
+	s.tie[key]--
+	return true, nil
 }
 
 func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r roomPlan, emit func(importStep) error) (roomResult, error) {
@@ -181,7 +222,14 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 	if err != nil {
 		return result, err
 	}
-	old := savedLines{db: db, room: r.target}
+	old := savedLines{db: db, room: r.target, delayed: r.delayed}
+	if len(r.delayed) > 0 {
+		old.byTime, err = db.PrepareContext(ctx, savedFields+" FROM message_log m INDEXED BY messages_time WHERE buffer_id=?3 AND m.id>?4 AND m.ts=?5 ORDER BY m.id LIMIT 256")
+		if err != nil {
+			return result, err
+		}
+		defer old.byTime.Close()
+	}
 	assign := func(step importStep) error {
 		result.slots++
 		step.slot = result.slots
@@ -249,16 +297,16 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 		if !reserve && r.original > 0 && line.Time <= r.latest {
 			if line.Time >= r.earliest {
 				stats.Overlap++
-			}
-			matched, err := old.match(ctx, &line, shift)
-			if err != nil {
-				return err
-			}
-			if matched {
-				stats.Matches++
-				if p.options.Overlap != "keep" {
-					stats.count(line.Kind, ImportCounts{Existing: 1})
-					return nil
+				matched, err := old.match(ctx, &line, shift)
+				if err != nil {
+					return err
+				}
+				if matched {
+					stats.Matches++
+					if p.options.Overlap != "keep" {
+						stats.count(line.Kind, ImportCounts{Existing: 1})
+						return nil
+					}
 				}
 			}
 			shiftRemaining = true

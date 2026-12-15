@@ -37,6 +37,7 @@ type roomPlan struct {
 	original int64
 	earliest domain.UnixMilli
 	latest   domain.UnixMilli
+	delayed  map[domain.UnixMilli]bool
 	unread   bool
 	prior    *importReceipt
 	result   roomResult
@@ -172,10 +173,7 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 
 func (r *roomPlan) lookup(ctx context.Context, db *sql.DB, network domain.NetworkID) error {
 	var kind domain.BufferKind
-	err := db.QueryRowContext(ctx, `SELECT b.id,b.kind,b.read_upto,count(m.id),coalesce(max(m.id)>b.read_upto,0),
- coalesce(min(m.ts),0),coalesce(max(m.ts),0)
- FROM buffers b LEFT JOIN message_log m ON m.buffer_id=b.id
- WHERE b.network_id=? AND b.folded=? GROUP BY b.id`, network, domain.Fold(r.room.Name)).Scan(&r.target, &kind, &r.read, &r.original, &r.unread, &r.earliest, &r.latest)
+	err := db.QueryRowContext(ctx, "SELECT id,kind,read_upto FROM buffers WHERE network_id=? AND folded=?", network, domain.Fold(r.room.Name)).Scan(&r.target, &kind, &r.read)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -185,7 +183,32 @@ func (r *roomPlan) lookup(ctx context.Context, db *sql.DB, network domain.Networ
 	if kind != r.room.Kind {
 		return fmt.Errorf("conversation %d has a different type in blabbrr", r.room.ID)
 	}
-	return nil
+	rows, err := db.QueryContext(ctx, "SELECT id,ts FROM message_log WHERE buffer_id=? ORDER BY id", r.target)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var id domain.MessageID
+	var at domain.UnixMilli
+	for rows.Next() {
+		if err := rows.Scan(&id, &at); err != nil {
+			return err
+		}
+		if r.original == 0 {
+			r.earliest, r.latest = at, at
+		}
+		if at < r.latest && len(r.delayed) < maxDelayedTimes {
+			if r.delayed == nil {
+				r.delayed = make(map[domain.UnixMilli]bool)
+			}
+			r.delayed[at] = true
+		}
+		r.earliest = min(r.earliest, at)
+		r.latest = max(r.latest, at)
+		r.original++
+	}
+	r.unread = id > r.read
+	return rows.Err()
 }
 
 func (p *ImportPlan) receipt(ctx context.Context, db *sql.DB, src ArchiveSource, r *roomPlan) error {

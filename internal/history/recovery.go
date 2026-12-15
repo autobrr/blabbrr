@@ -78,14 +78,18 @@ func checkFormat(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func withExclusiveStore(ctx context.Context, path string, work func(*sql.DB) error) (err error) {
+func withExclusiveStore(ctx context.Context, path string, work func(*sql.DB) error) error {
+	return withLockedStore(ctx, path, true, work)
+}
+
+func withLockedStore(ctx context.Context, path string, enableWAL bool, work func(*sql.DB) error) (err error) {
 	if err := existingStore(path); err != nil {
 		return err
 	}
 	if err := registerFunctions(); err != nil {
 		return err
 	}
-	db, err := openOffline(path)
+	db, err := openLocked(path, enableWAL)
 	if err != nil {
 		return err
 	}

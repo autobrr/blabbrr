@@ -161,14 +161,22 @@ func dsn(path string, mode string) string {
 }
 
 func openOffline(path string) (*sql.DB, error) {
+	return openLocked(path, true)
+}
+
+func openLocked(path string, enableWAL bool) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", path, err)
 	}
 	query := url.Values{}
-	for _, pragma := range []string{"busy_timeout(1000)", "locking_mode(EXCLUSIVE)", "cache_size(-16000)", "foreign_keys(ON)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
+	for _, pragma := range []string{"busy_timeout(1000)", "locking_mode(EXCLUSIVE)", "cache_size(-16000)", "foreign_keys(ON)"} {
 		query.Add("_pragma", pragma)
 	}
+	if enableWAL {
+		query.Add("_pragma", "journal_mode(WAL)")
+	}
+	query.Add("_pragma", "synchronous(NORMAL)")
 	query.Set("_txlock", "immediate")
 	location := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: query.Encode()}
 	db, err := sql.Open("sqlite", location.String())
