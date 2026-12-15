@@ -83,8 +83,10 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 	defer cancel()
 	s, server, login := directFixture(t)
 	old := domain.NetworkConfig{Name: "My network", Address: login.Address, Nick: "old", Account: "reader/Example@blabbrr", Upstream: "localhost", Disabled: true,
-		Ignored: []string{"bots"}, Secrets: domain.NetworkSecrets{AccountPassword: login.Password, ServerPassword: "old-pass", InviteCommands: []string{"OldBot do-not-copy"}, OnceCommands: []string{"do-not-send"}, ChannelKeys: map[string]string{"#locked": "old-key"}},
+		Ignored: []string{"bots"}, Secrets: domain.NetworkSecrets{AccountPassword: login.Password, ServerPassword: "old-pass", ChannelKeys: map[string]string{"#locked": "old-key"}},
 		Channels: []domain.ChannelConfig{{Name: "#OPEN", Muted: true}, {Name: "#closed"}, {Name: "#local"}}}
+	old.AddInvite("OldBot do-not-copy", false)
+	old.AddInvite("OldBot do-not-send", true)
 	saved, err := s.bouncer.AddNetwork(ctx, old)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +186,7 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 		t.Fatalf("move %+v: %v", status, err)
 	}
 	direct := savedConfig()
-	if direct.Address != server.Addr() || direct.Upstream != "" || direct.Disabled || direct.Username != "ident" || direct.Realname != "Test Reader" || direct.Account != "upstream" || !slices.Equal(direct.Ignored, old.Ignored) || direct.Secrets.AccountPassword != "different" || direct.Secrets.ServerPassword != "" || len(direct.Secrets.InviteCommands)+len(direct.Secrets.OnceCommands) != 0 || len(direct.Secrets.ChannelKeys) != 1 || direct.Secrets.ChannelKeys["#locked"] != "new-key" {
+	if direct.Address != server.Addr() || direct.Upstream != "" || direct.Disabled || direct.Username != "ident" || direct.Realname != "Test Reader" || direct.Account != "upstream" || !slices.Equal(direct.Ignored, old.Ignored) || direct.Secrets.AccountPassword != "different" || direct.Secrets.ServerPassword != "" || len(direct.Invites)+len(direct.Secrets.Commands) != 0 || len(direct.Secrets.ChannelKeys) != 1 || direct.Secrets.ChannelKeys["#locked"] != "new-key" {
 		t.Fatal("direct settings missing or old credentials retained")
 	}
 	if _, err := s.bouncer.MoveSoju(ctx, request); !errors.Is(err, ErrInvalid) {

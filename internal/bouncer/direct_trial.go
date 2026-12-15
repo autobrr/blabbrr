@@ -27,7 +27,7 @@ type directTrial struct {
 }
 
 func newDirectTrial(config domain.NetworkConfig, cancelSave context.CancelCauseFunc) *directTrial {
-	trial := &directTrial{nick: config.Nick, invites: len(config.Secrets.InviteCommands) > 0, pending: make(map[string]string), done: make(chan struct{}), released: make(chan struct{})}
+	trial := &directTrial{nick: config.Nick, invites: len(config.Invites) > 0, pending: make(map[string]string), done: make(chan struct{}), released: make(chan struct{})}
 	trial.cancelSave.Store(&cancelSave)
 	for _, ch := range config.Channels {
 		trial.pending[domain.Fold(ch.Name)] = ch.Name

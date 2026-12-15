@@ -22,7 +22,7 @@ it("keeps an explicitly empty whole command separate from filling in its parts",
   expect(panel(draft, false, String).invalid?.field).toBe(command.key)
   expect(request(draft).values).toEqual({ nick: "fox" })
   draft.fields[command.key] = "  Other invite fox  "
-  expect(request(draft).values).toEqual({ nick: "fox", invite_command: "Other invite fox" })
+  expect(request(draft)).toMatchObject({ values: { nick: "fox", invite_command: "Other invite fox" }, secrets: {} })
 })
 
 it("includes the feed command only while joining the feed and preserves channel order", () => {
@@ -31,12 +31,13 @@ it("includes the feed command only while joining the feed and preserves channel 
   draft.fields["token-USERNAME"] = "other"
   draft.fields["token-IRCKEY"] = "sample"
   draft.fields["setup-channels"] = " #chat, #help  ,,#test "
-  const values = { nick: "fox", invite_command: "Bot join other sample" }
+  const values = { nick: "fox", invite_command: "Bot join other ${secret:irc_key}" }
   draft.joinAnnounce = true
   expect(request(draft)).toEqual({
     preset: tracker.id, tls: true, address: tracker.address, channels: ["#chat", "#help", "#test"],
-    joinAnnounce: true, values: { ...values, announce_invite: "Bot feed other sample" },
+    joinAnnounce: true, values: { ...values, announce_invite: "Bot feed other ${secret:irc_key}" }, secrets: { irc_key: "sample" },
   })
   draft.joinAnnounce = false
   expect(request(draft).values).toEqual(values)
+  expect(request(draft).secrets).toEqual({ irc_key: "sample" })
 })

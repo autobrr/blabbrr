@@ -828,8 +828,24 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `"hasAccountPassword":true`) || strings.Contains(body, "hunter2") {
 		t.Fatalf("the settings answered %d %s, want them without the password itself", code, body)
 	}
+	invites := `{"address":"` + started.irc.Addr() + `","nick":"reader","invites":[{"text":"Gate enter #chat reader ${secret:irc_key}"},{"text":"Gate unlock disposable-whole"}],"inviteSecrets":{"irc_key":"disposable-key"}}`
+	if code, body = call(http.MethodPut, path, invites); code != http.StatusOK || strings.Contains(body, "disposable-") {
+		t.Fatalf("saving invite commands answered %d %s, want the status without a saved value", code, body)
+	}
+	code, body = call(http.MethodGet, path, "")
+	if code != http.StatusOK || strings.Contains(body, "disposable-") || !strings.Contains(body, `"inviteCommands":[]`) ||
+		!strings.Contains(body, `"template":"Gate enter #chat reader ${secret:irc_key}"`) || !strings.Contains(body, `"inviteSecrets":[{"name":"irc_key","state":"saved","usedBy":["c1"]}]`) ||
+		!strings.Contains(body, `{"id":"c2","state":"saved"}`) {
+		t.Fatalf("the settings answered %d %s, want the template, the name of its value and a saved whole command, and no value", code, body)
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"reader","invites":[{"id":"c1","text":"Gate enter\nQUIT ${secret:irc_key}"}],"inviteSecrets":{"irc_key":"disposable-next"}}`); code != http.StatusBadRequest || strings.Contains(body, "disposable-") {
+		t.Fatalf("a command over two lines answered %d %s, want a refusal that repeats no value", code, body)
+	}
 	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"renamed","inviteCommands":[]}`); code != http.StatusOK || !strings.Contains(body, `"nick":"renamed"`) {
 		t.Fatalf("the edit answered %d %s, want the new nick", code, body)
+	}
+	if code, body = call(http.MethodGet, path, ""); code != http.StatusOK || !strings.Contains(body, `"id":"c1"`) || !strings.Contains(body, `{"id":"c2","state":"saved"}`) {
+		t.Fatalf("after an edit from an earlier client the settings answered %d %s, want the invite commands it could not show kept", code, body)
 	}
 	if code, body = call(http.MethodPut, path, `{"address":"","nick":"renamed"}`); code != http.StatusBadRequest {
 		t.Errorf("an edit without a server answered %d %s, want 400", code, body)

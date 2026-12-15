@@ -90,6 +90,7 @@ type Config struct {
 	ServerPassword  string
 	InviteCommands  []string
 	OnceCommands    []string
+	Problems        []string
 	OnceSent        func()
 	Channels        []Channel
 	Ignored         []string
@@ -562,6 +563,9 @@ func (s *Session) finishAuthentication(generation uint64) {
 
 func (s *Session) joinChannels() {
 	s.report(domain.PhaseJoining, "")
+	for _, problem := range s.config.Problems {
+		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
+	}
 	for _, command := range s.config.InviteCommands {
 		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
 		if found && bot != "" {

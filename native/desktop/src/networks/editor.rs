@@ -20,8 +20,23 @@ impl Form {
                 .map(|&key| NetworkInvite {
                     key,
                     value: self.get(&format!("invite-{key}")).into(),
+                    id: self
+                        .fields
+                        .get(&format!("invite-id-{key}"))
+                        .map(|id| id.text.clone()),
                 })
                 .collect(),
+            secrets: self
+                .fields
+                .keys()
+                .filter_map(|key| {
+                    key.strip_prefix("clear-")
+                        .unwrap_or(key)
+                        .strip_prefix("secret-")
+                })
+                .map(|name| (name.to_owned(), password(&format!("secret-{name}"))))
+                .collect(),
+            legacy: self.on("legacy"),
         }
     }
 }
@@ -37,9 +52,15 @@ impl Window {
         self.form.set("nick", draft.nick);
         self.form.set("website", draft.website);
         self.form.set("tls", if draft.tls { "yes" } else { "" });
-        for NetworkInvite { key, value } in draft.invites {
+        for NetworkInvite { key, value, id } in draft.invites {
             self.form.invite_keys.push(key);
             self.form.set(&format!("invite-{key}"), value);
+            if let Some(id) = id {
+                self.form.set(&format!("invite-id-{key}"), id);
+            }
+        }
+        if draft.legacy {
+            self.form.set("legacy", "yes");
         }
         self.form.data = settings;
     }
@@ -249,7 +270,21 @@ impl Window {
                             group()
                                 .key(format!("invite-row-{i}"))
                                 .gap(0.25 * rem)
-                                .child(self.network_input(&key, &row.label, "", true, false, small))
+                                .child({
+                                    let input = self.network_input(
+                                        &key,
+                                        &row.label,
+                                        &row.placeholder,
+                                        row.masked,
+                                        false,
+                                        small,
+                                    );
+                                    if row.masked {
+                                        input
+                                    } else {
+                                        col().min_w(0.).grow(1.).child(input)
+                                    }
+                                })
                                 .child(
                                     chrome::button(
                                         &format!("remove-invite-{i}"),
@@ -261,6 +296,7 @@ impl Window {
                                         move |s: &mut Window| {
                                             s.form.invite_keys.retain(|k| *k != i);
                                             s.form.fields.remove(&key);
+                                            s.form.fields.remove(&format!("invite-id-{i}"));
                                         },
                                     ),
                                 ),

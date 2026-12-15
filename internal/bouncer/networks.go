@@ -16,22 +16,53 @@ func reachedDifferently(before, after domain.NetworkConfig) bool {
 	return before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
 		before.Username != after.Username || before.Realname != after.Realname ||
 		before.Secrets.AccountPassword != after.Secrets.AccountPassword || before.Secrets.ServerPassword != after.Secrets.ServerPassword ||
-		!slices.Equal(before.Secrets.InviteCommands, after.Secrets.InviteCommands)
+		!slices.Equal(before.Invites, after.Invites) || !maps.Equal(before.Secrets.Commands, after.Secrets.Commands) ||
+		!maps.Equal(before.Secrets.InviteSecrets, after.Secrets.InviteSecrets) ||
+		before.Secrets.Readable(domain.SecretAccountPassword) != after.Secrets.Readable(domain.SecretAccountPassword) ||
+		before.Secrets.Readable(domain.SecretServerPassword) != after.Secrets.Readable(domain.SecretServerPassword)
+}
+
+// InviteSetting describes a saved invite command without its secrets. A
+// command with no template is secret as a whole, and only its state is told.
+type InviteSetting struct {
+	ID       string             `json:"id"`
+	Template string             `json:"template,omitempty"`
+	State    domain.SecretState `json:"state"`
+}
+
+// InviteSecretSetting names a value that invite templates use, and the commands that use it.
+type InviteSecretSetting struct {
+	Name   string             `json:"name"`
+	State  domain.SecretState `json:"state"`
+	UsedBy []string           `json:"usedBy"`
 }
 
 type NetworkSettings struct {
-	ID                 domain.NetworkID `json:"id"`
-	Name               string           `json:"name"`
-	Address            string           `json:"address"`
-	TLS                bool             `json:"tls"`
-	Nick               string           `json:"nick"`
-	Account            string           `json:"account"`
-	HasAccountPassword bool             `json:"hasAccountPassword"`
-	HasServerPassword  bool             `json:"hasServerPassword"`
-	InviteCommands     []string         `json:"inviteCommands"`
-	Connected          bool             `json:"connected"`
-	Website            string           `json:"website"`
-	GuessedWebsite     string           `json:"guessedWebsite"`
+	ID                   domain.NetworkID   `json:"id"`
+	Name                 string             `json:"name"`
+	Address              string             `json:"address"`
+	TLS                  bool               `json:"tls"`
+	Nick                 string             `json:"nick"`
+	Account              string             `json:"account"`
+	HasAccountPassword   bool               `json:"hasAccountPassword"`
+	HasServerPassword    bool               `json:"hasServerPassword"`
+	AccountPasswordState domain.SecretState `json:"accountPasswordState"`
+	ServerPasswordState  domain.SecretState `json:"serverPasswordState"`
+	// InviteCommands stays empty. Earlier clients read saved commands from it.
+	InviteCommands []string              `json:"inviteCommands"`
+	Invites        []InviteSetting       `json:"invites"`
+	InviteSecrets  []InviteSecretSetting `json:"inviteSecrets"`
+	Connected      bool                  `json:"connected"`
+	Website        string                `json:"website"`
+	GuessedWebsite string                `json:"guessedWebsite"`
+}
+
+// InviteEdit is one row of the invite commands after an edit. A row with an
+// ID and no text keeps that saved command as it is. Text replaces it, or adds
+// a command when the row has no ID.
+type InviteEdit struct {
+	ID   string  `json:"id"`
+	Text *string `json:"text"`
 }
 
 type NetworkEdit struct {
@@ -41,9 +72,14 @@ type NetworkEdit struct {
 	Account         string
 	AccountPassword *string
 	ServerPassword  *string
-	InviteCommands  []string
-	Website         string
+	// Invites replaces the invite commands. Nil keeps them, for a client that cannot show them.
+	Invites []InviteEdit
+	// InviteSecrets replaces the named values, and removes the ones set to nil or to nothing.
+	InviteSecrets map[string]*string
+	Website       string
 }
+
+const maxInvites = 32
 
 func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (NetworkSettings, error) {
 	return perform(ctx, b, func(context.Context) (NetworkSettings, error) {
@@ -52,21 +88,96 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 			return NetworkSettings{}, err
 		}
 		config := b.configOf(running)
-		return NetworkSettings{
-			ID:                 id,
-			Name:               config.Name,
-			Address:            config.Address,
-			TLS:                config.TLS,
-			Nick:               config.Nick,
-			Account:            config.Account,
-			HasAccountPassword: config.Secrets.AccountPassword != "",
-			HasServerPassword:  config.Secrets.ServerPassword != "",
-			InviteCommands:     append([]string{}, config.Secrets.InviteCommands...),
-			Connected:          !config.Disabled,
-			Website:            config.Website,
-			GuessedWebsite:     b.guessSite(config),
-		}, nil
+		settings := NetworkSettings{
+			ID:                   id,
+			Name:                 config.Name,
+			Address:              config.Address,
+			TLS:                  config.TLS,
+			Nick:                 config.Nick,
+			Account:              config.Account,
+			AccountPasswordState: config.Secrets.State(domain.SecretAccountPassword),
+			ServerPasswordState:  config.Secrets.State(domain.SecretServerPassword),
+			InviteCommands:       []string{},
+			Invites:              []InviteSetting{},
+			InviteSecrets:        []InviteSecretSetting{},
+			Connected:            !config.Disabled,
+			Website:              config.Website,
+			GuessedWebsite:       b.guessSite(config),
+		}
+		settings.HasAccountPassword = settings.AccountPasswordState != domain.SecretNone
+		settings.HasServerPassword = settings.ServerPasswordState != domain.SecretNone
+		for _, invite := range config.Invites {
+			if invite.Once {
+				continue
+			}
+			setting := InviteSetting{ID: invite.ID, Template: invite.Template, State: domain.SecretNone}
+			if invite.Template == "" {
+				setting.State = config.Secrets.State(domain.CommandField(invite.ID))
+			}
+			settings.Invites = append(settings.Invites, setting)
+			for _, name := range domain.SecretReferences(invite.Template) {
+				at := slices.IndexFunc(settings.InviteSecrets, func(secret InviteSecretSetting) bool { return secret.Name == name })
+				if at < 0 {
+					at = len(settings.InviteSecrets)
+					settings.InviteSecrets = append(settings.InviteSecrets, InviteSecretSetting{Name: name, State: config.Secrets.State(domain.InviteSecretField(name))})
+				}
+				settings.InviteSecrets[at].UsedBy = append(settings.InviteSecrets[at].UsedBy, invite.ID)
+			}
+		}
+		return settings, nil
 	})
+}
+
+// applyInvites turns the rows of an edit into the saved commands. The
+// one-time commands are not part of an edit and stay as they are.
+func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
+	for name, value := range edit.InviteSecrets {
+		if !domain.ValidSecretName(name) || (value != nil && strings.ContainsAny(*value, "\r\n\x00")) {
+			return fmt.Errorf("%w: name an invite value with lowercase letters, digits and underscores, and keep it on one line", ErrInvalid)
+		}
+		replacement := ""
+		if value != nil {
+			replacement = strings.TrimSpace(*value)
+		}
+		config.Secrets.Replace(domain.InviteSecretField(name), replacement)
+	}
+	if edit.Invites != nil {
+		if len(edit.Invites) > maxInvites {
+			return fmt.Errorf("%w: a network takes up to %d invite commands", ErrInvalid, maxInvites)
+		}
+		before := config.Invites
+		var kept []domain.InviteCommand
+		for _, invite := range before {
+			if invite.Once {
+				kept = append(kept, invite)
+			}
+		}
+		config.Invites = kept
+		for _, row := range edit.Invites {
+			at := slices.IndexFunc(before, func(invite domain.InviteCommand) bool { return invite.ID == row.ID && !invite.Once })
+			if row.Text == nil {
+				if at < 0 || slices.ContainsFunc(config.Invites, func(invite domain.InviteCommand) bool { return invite.ID == row.ID }) {
+					return fmt.Errorf("%w: an invite command changed since you opened the settings. Open them again", ErrInvalid)
+				}
+				config.Invites = append(config.Invites, before[at])
+				continue
+			}
+			text := strings.TrimSpace(*row.Text)
+			if text == "" {
+				continue
+			}
+			if err := domain.CheckInvite(text); err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalid, err)
+			}
+			if at >= 0 && before[at].Template != "" && before[at].Template == text {
+				config.Invites = append(config.Invites, before[at])
+				continue
+			}
+			config.AddInvite(text, false)
+		}
+	}
+	config.PruneInvites()
+	return nil
 }
 
 func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit NetworkEdit) (domain.NetworkStatus, error) {
@@ -81,13 +192,9 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		}
 		edit.Website = site
 	}
-	invites := make([]string, 0, len(edit.InviteCommands))
-	for _, command := range edit.InviteCommands {
-		if command = strings.TrimSpace(command); command != "" {
-			if strings.ContainsAny(command, "\r\n") || !strings.Contains(command, " ") {
-				return domain.NetworkStatus{}, fmt.Errorf("%w: an invite command is the bot's nick, a space and the message", ErrInvalid)
-			}
-			invites = append(invites, command)
+	for _, password := range []*string{edit.AccountPassword, edit.ServerPassword} {
+		if password != nil && strings.ContainsAny(*password, "\r\n\x00") {
+			return domain.NetworkStatus{}, fmt.Errorf("%w: a password stays on one line", ErrInvalid)
 		}
 	}
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
@@ -102,12 +209,14 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 			config.Upstream = ""
 		}
 		if edit.AccountPassword != nil {
-			config.Secrets.AccountPassword = *edit.AccountPassword
+			config.Secrets.Replace(domain.SecretAccountPassword, *edit.AccountPassword)
 		}
 		if edit.ServerPassword != nil {
-			config.Secrets.ServerPassword = *edit.ServerPassword
+			config.Secrets.Replace(domain.SecretServerPassword, *edit.ServerPassword)
 		}
-		config.Secrets.InviteCommands = invites
+		if err := applyInvites(&config, edit); err != nil {
+			return domain.NetworkStatus{}, err
+		}
 		if err := b.save(ctx, running, config); err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -172,12 +281,8 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		if !slices.ContainsFunc(config.Channels, sameChannel(name)) {
 			config.Channels = append(slices.Clone(config.Channels), domain.ChannelConfig{Name: name})
 		}
-		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
-		if config.Secrets.ChannelKeys == nil {
-			config.Secrets.ChannelKeys = map[string]string{}
-		}
 		if key != "" {
-			config.Secrets.ChannelKeys[name] = key
+			config.Secrets.Replace(domain.ChannelKeyField(name), key)
 		}
 		if err := b.save(ctx, running, config); err != nil {
 			return 0, err
@@ -208,8 +313,12 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		}
 		config := b.configOf(running)
 		config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
-		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
-		delete(config.Secrets.ChannelKeys, name)
+		for channel := range config.Secrets.ChannelKeys {
+			if domain.Fold(channel) == domain.Fold(name) {
+				config.Secrets.Replace(domain.ChannelKeyField(channel), "")
+			}
+		}
+		config.Secrets.Replace(domain.ChannelKeyField(name), "")
 		if err := b.save(ctx, running, config); err != nil {
 			return struct{}{}, err
 		}

@@ -26,9 +26,11 @@ type DirectRequest struct {
 	AccountPassword string           `json:"accountPassword"`
 	ServerPassword  string           `json:"serverPassword"`
 	InviteCommands  []string         `json:"inviteCommands"`
-	Channels        []DirectChannel  `json:"channels"`
-	BackedUp        bool             `json:"backedUp"`
-	Paused          bool             `json:"paused"`
+	// InviteSecrets holds the values that the invite commands name as ${secret:name}.
+	InviteSecrets map[string]string `json:"inviteSecrets"`
+	Channels      []DirectChannel   `json:"channels"`
+	BackedUp      bool              `json:"backedUp"`
+	Paused        bool              `json:"paused"`
 }
 
 type DirectChannel struct {
@@ -58,16 +60,27 @@ func (d DirectRequest) config() (domain.NetworkConfig, error) {
 	if len(d.InviteCommands) > 32 || len(d.Channels) > 1024 {
 		return zero, fmt.Errorf("%w: choose up to 1024 channels and 32 invites", ErrInvalid)
 	}
+	for name, value := range d.InviteSecrets {
+		if !domain.ValidSecretName(name) || strings.ContainsAny(value, "\r\n\x00") {
+			return zero, fmt.Errorf("%w: check the values of the invite commands", ErrInvalid)
+		}
+		c.Secrets.Put(domain.InviteSecretField(name), strings.TrimSpace(value))
+	}
 	for _, value := range d.InviteCommands {
 		invite := strings.TrimSpace(value)
 		if invite == "" {
 			continue
 		}
-		bot, text, ok := strings.Cut(invite, " ")
-		if !ok || bot == "" || domain.IsChannelName(bot) || strings.ContainsAny(bot, ",$:*?!@\t") || strings.TrimSpace(text) == "" || len(invite) > 490 || strings.ContainsAny(invite, "\r\n\x00") {
+		if domain.CheckInvite(invite) != nil || len(invite) > 490 {
 			return zero, fmt.Errorf("%w: an invite needs a bot nick followed by a message", ErrInvalid)
 		}
-		c.Secrets.InviteCommands = append(c.Secrets.InviteCommands, invite)
+		if added := c.AddInvite(invite, false); !c.Sendable(added) {
+			return zero, fmt.Errorf("%w: enter every value the invite commands need", ErrInvalid)
+		}
+	}
+	c.PruneInvites()
+	if _, problems := c.InviteLines(false); len(problems) > 0 {
+		return zero, fmt.Errorf("%w: an invite needs a bot nick followed by a message that fits in one IRC line", ErrInvalid)
 	}
 	seen := make(map[string]bool, len(d.Channels))
 	for _, ch := range d.Channels {
@@ -78,12 +91,7 @@ func (d DirectRequest) config() (domain.NetworkConfig, error) {
 		}
 		seen[folded] = true
 		c.Channels = append(c.Channels, domain.ChannelConfig{Name: name})
-		if ch.Key != "" {
-			if c.Secrets.ChannelKeys == nil {
-				c.Secrets.ChannelKeys = make(map[string]string)
-			}
-			c.Secrets.ChannelKeys[name] = ch.Key
-		}
+		c.Secrets.Put(domain.ChannelKeyField(name), ch.Key)
 	}
 	return c, nil
 }

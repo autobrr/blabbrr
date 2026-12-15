@@ -47,6 +47,7 @@ type settings struct {
 	HistoryCompression                          string
 	Listen                                      string
 	DataDir                                     string
+	KeyFile                                     string
 	BaseURL                                     string
 	SecureCookies                               bool
 	PushContact                                 string
@@ -81,6 +82,7 @@ func rootCommand() *cobra.Command {
 	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", SilenceUsage: true}
 	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
 	root.PersistentFlags().String("data-dir", "data", "folder for the history database")
+	root.PersistentFlags().String("encryption-key-file", "", "file with the keys that encrypt saved credentials; defaults to blabbrr.key in the data folder, which blabbrr generates. A file you name is never generated (BLABBRR_ENCRYPTION_KEY_FILE)")
 	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/ (BLABBRR_BASE_URL)")
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
@@ -96,6 +98,7 @@ func rootCommand() *cobra.Command {
 			HistoryCompression: config.GetString("history-compression"),
 			Listen:             config.GetString("listen"),
 			DataDir:            config.GetString("data-dir"),
+			KeyFile:            config.GetString("encryption-key-file"),
 			BaseURL:            config.GetString("base-url"),
 			SecureCookies:      config.GetBool("secure-cookies"),
 			PushContact:        config.GetString("push-contact"),
@@ -123,7 +126,7 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
 	_ = config.BindPFlags(serve.Flags())
-	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load), archiveCommand(load, "soju", backlog.OpenSoju), quasselCommand(load))
+	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load), archiveCommand(load, "soju", backlog.OpenSoju), quasselCommand(load), encryptionCommand(load))
 	return root
 }
 
@@ -187,10 +190,11 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err != nil {
 		return err
 	}
-	store, err := history.OpenWithSync(ctx, path, extra.historySync)
+	store, err := history.OpenWith(ctx, path, history.Options{Sync: extra.historySync, KeyFile: config.KeyFile})
 	if err != nil {
 		return err
 	}
+	logCredentials(log, store)
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
 		defer cancel()

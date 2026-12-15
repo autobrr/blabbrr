@@ -90,7 +90,7 @@ func withAccounts(ctx context.Context, config settings, use func(context.Context
 		return err
 	}
 	defer db.close()
-	store, err := history.Open(ctx, db.path)
+	store, err := history.OpenWith(ctx, db.path, history.Options{KeyFile: config.KeyFile})
 	if err != nil {
 		return err
 	}

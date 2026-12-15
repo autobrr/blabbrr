@@ -145,7 +145,7 @@ await editor.getByRole("button", { name: "Save and reconnect" }).click()
 await editor.waitFor({ state: "detached", timeout: 10_000 })
 check(true, "saving closes the editor")
 const edited = await api(page, "GET", `/api/networks/${added.body.id}`)
-check(edited.body?.nick === "spare2" && edited.body?.inviteCommands.length === 0, "the edit is saved", JSON.stringify({ nick: edited.body?.nick, invites: edited.body?.inviteCommands.length }))
+check(edited.body?.nick === "spare2" && edited.body?.invites.length === 0, "the edit is saved", JSON.stringify({ nick: edited.body?.nick, invites: edited.body?.invites.length }))
 await spare.locator(".network-head[data-phase='ready']").waitFor({ timeout: 15_000 })
 check(true, "the network reconnects after the edit")
 
@@ -166,6 +166,68 @@ check(
   withSite.body?.website === "example.org" && stillReady === 1,
   "the website is kept as example.org and the network stays connected",
   JSON.stringify({ website: withSite.body?.website, stillReady }),
+)
+
+const reopen = async () => {
+  await spare.locator(".network-head").hover()
+  await menuOf(spare).click()
+  await page.getByRole("menuitem", { name: "Edit network" }).click()
+  await editor.locator("form").waitFor()
+}
+const saveInvites = async () => {
+  await editor.locator("button[type='submit']").click()
+  await editor.waitFor({ state: "detached", timeout: 10_000 })
+  await spare.locator(".network-head[data-phase='ready']").waitFor({ timeout: 15_000 })
+  return api(page, "GET", `/api/networks/${added.body.id}`)
+}
+const template = "Gatekeeper enter #spare spare2 ${secret:irc_key}"
+await reopen()
+await editor.getByRole("button", { name: "Add an invite command" }).click()
+await editor.getByLabel("Invite command 1", { exact: true }).fill(template)
+const ircKey = editor.getByLabel("IRC key", { exact: true })
+await ircKey.waitFor({ timeout: 3000 })
+await editor.locator("button[type='submit']").click()
+await editError.waitFor({ timeout: 5000 })
+check(/IRC key/.test(await editError.textContent()), "a command that names a key waits for the key", await editError.textContent())
+await ircKey.fill("disposable-irc-key")
+check((await ircKey.evaluate((field) => getComputedStyle(field).getPropertyValue("-webkit-text-security"))) === "disc", "the key is masked as it is typed")
+if (shots !== null) {
+  await editor.screenshot({ path: `${shots}/invite-key.png` })
+}
+const templated = await saveInvites()
+check(
+  templated.body?.invites[0]?.template === template && templated.body?.inviteSecrets[0]?.state === "saved" && !JSON.stringify(templated.body).includes("disposable-irc-key"),
+  "the settings return the template and that a key is saved, never the key",
+  JSON.stringify(templated.body?.invites),
+)
+await reopen()
+const firstCommand = editor.getByLabel("Invite command 1", { exact: true })
+check((await firstCommand.inputValue()) === template && !(await firstCommand.evaluate((field) => field.hasAttribute("data-masked"))), "the saved template is shown as it was written")
+check((await ircKey.inputValue()) === "" && (await ircKey.getAttribute("placeholder")) === "Saved. Type a new one to change it.", "the saved key shows as saved, without its value", await ircKey.getAttribute("placeholder"))
+await editor.getByRole("button", { name: "Add an invite command" }).click()
+await editor.getByLabel("Invite command 2", { exact: true }).fill("Gatekeeper hello disposable-whole-command")
+const whole = await saveInvites()
+check(
+  whole.body?.invites.length === 2 && whole.body.invites[1].template === undefined && whole.body.invites[1].state === "saved" &&
+    whole.body.inviteSecrets[0]?.state === "saved" && !JSON.stringify(whole.body).includes("disposable"),
+  "a command without a named key is saved whole and hidden, and the key stays saved",
+  JSON.stringify(whole.body?.invites),
+)
+await reopen()
+const hidden = editor.getByLabel("Invite command 2", { exact: true })
+check((await hidden.inputValue()) === "" && (await hidden.getAttribute("placeholder")) === "Saved and hidden. Type a new command to replace it.", "the hidden command comes back as a saved row with no text", await hidden.getAttribute("placeholder"))
+check((await editor.locator("button[type='submit']").textContent()) === "Save", "nothing changed, so saving would not reconnect")
+if (shots !== null) {
+  await ircKey.scrollIntoViewIfNeeded()
+  await editor.screenshot({ path: `${shots}/invite-saved.png` })
+}
+await ircKey.locator("xpath=ancestor::div[contains(@class,'form-field')]").getByRole("button", { name: "Remove the saved one" }).click()
+check(await ircKey.isDisabled(), "removing the saved key is an explicit choice")
+const removed = await saveInvites()
+check(
+  removed.body?.inviteSecrets[0]?.state === "none" && removed.body.invites.length === 2 && removed.body.invites[1].state === "saved",
+  "the key is removed and both commands stay",
+  JSON.stringify(removed.body?.inviteSecrets),
 )
 
 await spare.locator(".network-head").hover()

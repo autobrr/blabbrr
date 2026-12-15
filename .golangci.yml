@@ -66,12 +66,13 @@ linters:
           allow:
             - $gostd
             - github.com/sasha-s/go-deadlock
-        history-imports-only-domain-sqlite-and-zstd:
+        history-imports-only-domain-encryption-sqlite-and-zstd:
           list-mode: strict
           files: ["**/internal/history/**", "!$test"]
           allow:
             - $gostd
             - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/encryption
             - github.com/autobrr/autobrr/pkg/sqlite3store
             - github.com/klauspost/compress/zstd
             - modernc.org/sqlite

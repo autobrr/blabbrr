@@ -117,7 +117,7 @@ func checkFormat(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read history format: %w", err)
 	}
-	if version < 0 || version > 2 {
+	if version < 0 || version > 3 {
 		return fmt.Errorf("history format %d requires a newer version of blabbrr", version)
 	}
 	var tables int

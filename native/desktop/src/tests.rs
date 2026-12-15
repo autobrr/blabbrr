@@ -1982,7 +1982,14 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     assert_eq!(i, items(&web["fields"]).len());
     assert_eq!(find("panel-title").text.as_deref(), web["title"].as_str());
     assert_eq!(find("tls").label.as_deref(), web["tls"].as_str());
-    assert!(find("invite-0").text.is_none());
+    assert_eq!(web["inviteMasked"], false);
+    assert_eq!(find("invite-0").text.as_deref(), web["invite"].as_str());
+    assert!(
+        web["invite"]
+            .as_str()
+            .unwrap()
+            .contains("${secret:irc_key}")
+    );
     compare_boxes(rt, &elements, &boxes, width);
     let action = |rt: &Runtime<Window>, key: &str| {
         assert!(
@@ -2029,8 +2036,26 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     action(rt, "save");
     edit_click(rt, "add-invite");
     edit_click(rt, "invite-1");
-    rt.paste("bot join a|b");
+    rt.paste("bot join ${secret:pid}");
     rt.frame(0.016);
+    let secure = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key) && e.text.is_none())
+    };
+    assert!(secure(rt, "secret-pid"));
+    let named = rt.state.network_editor(id).unwrap().form.unwrap().fields;
+    assert!(named.iter().any(|field| matches!(
+        field,
+        blabbrr_core::NetworkField::Secret { key, label, toggle: None, .. }
+            if key == "secret-pid" && label == "Passkey (PID)"
+    )));
+    assert_eq!(web["named"]["masked"], true);
+    assert_eq!(web["named"]["placeholder"], "");
+    rt.update(|s, _| s.form.set("invite-1", "bot join a|b"));
+    rt.frame(0.016);
+    assert!(rt.find("secret-pid").is_none());
+    assert!(secure(rt, "invite-1"));
     action(rt, "reconnect");
     edit_click(rt, "remove-invite-1");
     action(rt, "save");
@@ -4505,8 +4530,34 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     rt.frame(0.016);
     save(rt);
     open(rt);
-    assert_eq!(rt.state.form.get("invite-0"), "bot join a|b");
+    assert_eq!(rt.state.form.get("invite-0"), "");
+    assert_eq!(rt.state.form.data["invites"][0]["state"], "saved");
+    assert!(!rt.state.form.data.to_string().contains("a|b"));
     assert!(rt.find("invite-1").is_none());
+    edit_click(rt, "add-invite");
+    edit_click(rt, "invite-1");
+    rt.paste("bot enter ${secret:irc_key}");
+    rt.frame(0.016);
+    click(rt, "save-network");
+    rt.frame(0.016);
+    assert!(rt.state.form.error.contains("IRC key"));
+    edit_click(rt, "secret-irc_key");
+    rt.paste("disposable-irc-key");
+    rt.frame(0.016);
+    assert!(rt.state.form.fields["secret-irc_key"].is_secure());
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.get("invite-1"), "bot enter ${secret:irc_key}");
+    assert_eq!(rt.state.form.get("secret-irc_key"), "");
+    assert_eq!(rt.state.form.data["inviteSecrets"][0]["state"], "saved");
+    assert!(!rt.state.form.data.to_string().contains("disposable"));
+    assert!(rt.find("clear-secret-irc_key").is_some());
+    edit_click(rt, "clear-secret-irc_key");
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.data["inviteSecrets"][0]["state"], "none");
+    assert_eq!(rt.state.form.data["invites"][0]["state"], "saved");
+    edit_click(rt, "remove-invite-1");
     assert_eq!(rt.state.form.get("serverPassword"), "");
     assert!(rt.find("clear-serverPassword").is_some());
     edit_click(rt, "remove-invite-0");

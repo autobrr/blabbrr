@@ -541,7 +541,7 @@ func TestEditingANetworkReconnectsWithTheNewSettings(t *testing.T) {
 	if edited, err := started.bouncer.NetworkSettings(ctx, settings.ID); err != nil || edited.Website != "example.org" {
 		t.Fatalf("the settings read %+v (%v), want the website kept as example.org", edited, err)
 	}
-	for _, bad := range []NetworkEdit{{Address: settings.Address}, {Nick: "x"}, {Address: settings.Address, Nick: "two words"}, {Address: settings.Address, Nick: "ok", InviteCommands: []string{"nobotname"}}, {Address: settings.Address, Nick: "ok", Website: "192.168.1.2"}} {
+	for _, bad := range []NetworkEdit{{Address: settings.Address}, {Nick: "x"}, {Address: settings.Address, Nick: "two words"}, {Address: settings.Address, Nick: "ok", Invites: []InviteEdit{{Text: new("nobotname")}}}, {Address: settings.Address, Nick: "ok", Website: "192.168.1.2"}} {
 		if _, err := started.bouncer.EditNetwork(ctx, settings.ID, bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("the edit %+v gave %v, want a refusal", bad, err)
 		}
@@ -575,10 +575,12 @@ func TestAOneTimeCommandIsForgottenOnceItWentOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	added, err := started.bouncer.AddNetwork(ctx, domain.NetworkConfig{
+	linked := domain.NetworkConfig{
 		Name: "linked", Address: server.Addr(), Nick: "linker", Account: "linker",
-		Secrets: domain.NetworkSecrets{AccountPassword: "hunter2", OnceCommands: []string{"CableGuy IDENTIFY linker k3y"}},
-	})
+		Secrets: domain.NetworkSecrets{AccountPassword: "hunter2", InviteSecrets: map[string]string{"irc_key": "k3y"}},
+	}
+	linked.AddInvite("CableGuy IDENTIFY linker ${secret:irc_key}", true)
+	added, err := started.bouncer.AddNetwork(ctx, linked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +595,7 @@ func TestAOneTimeCommandIsForgottenOnceItWentOut(t *testing.T) {
 			t.Fatal(err)
 		}
 		index := slices.IndexFunc(networks, func(network domain.Network) bool { return network.ID == added.ID })
-		if index >= 0 && len(networks[index].Config.Secrets.OnceCommands) == 0 && networks[index].Config.Secrets.AccountPassword == "hunter2" {
+		if index >= 0 && len(networks[index].Config.Invites) == 0 && len(networks[index].Config.Secrets.InviteSecrets) == 0 && networks[index].Config.Secrets.AccountPassword == "hunter2" {
 			return
 		}
 		if time.Now().After(deadline) {

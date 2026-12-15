@@ -1,26 +1,63 @@
 import type { NetworkSettings } from "@/protocol"
 
+import { secretLabel, secretReference, secretReferences, validSecretName } from "./invite"
+
 export const title = (name: string) => `Edit ${name}`
 export const loading = "Loading the settings"
 export const retry = "Try again"
 
+type State = "none" | "saved" | "unreadable"
+
+export type Invite = { key: number; value: string; id?: string }
+
 export type Draft = Pick<NetworkSettings, "address" | "tls" | "nick" | "account" | "website"> & {
   accountPassword: string | null
   serverPassword: string | null
-  invites: { key: number; value: string }[]
+  invites: Invite[]
+  secrets: Record<string, string | null>
+  legacy: boolean
 }
 
+const secretKey = "secret-"
+type PasswordKey = "accountPassword" | "serverPassword"
+
 export function initial(settings: NetworkSettings): Draft {
-  const { address, tls, nick, account, website, inviteCommands } = settings
-  return { address, tls, nick, account, website, accountPassword: "", serverPassword: "", invites: inviteCommands.map((value, key) => ({ key, value })) }
+  const { address, tls, nick, account, website, inviteCommands, invites } = settings
+  return {
+    address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
+    invites: invites?.map(({ id, template }, key) => ({ key, id, value: template ?? "" })) ?? inviteCommands.map((value, key) => ({ key, value })),
+  }
 }
 
 function password(value: string | null) {
   return value === "" ? undefined : value ?? ""
 }
 
-export function change(draft: Draft) {
-  return {
+function saved(settings: NetworkSettings, row: Invite) {
+  return row.id === undefined ? undefined : settings.invites?.find(({ id }) => id === row.id)
+}
+
+function names(draft: Draft): string[] {
+  return [...new Set(draft.invites.flatMap(({ value }) => secretReferences(value)))]
+}
+
+type InviteEdit = { id?: string; text?: string }
+
+export type Change = {
+  address: string
+  tls: boolean
+  nick: string
+  account: string
+  accountPassword: string | undefined
+  serverPassword: string | undefined
+  website: string
+  inviteCommands?: string[]
+  invites?: InviteEdit[]
+  inviteSecrets?: Record<string, string | null>
+}
+
+export function change(draft: Draft): Change {
+  const edit = {
     address: draft.address.trim(),
     tls: draft.tls,
     nick: draft.nick.trim(),
@@ -28,37 +65,93 @@ export function change(draft: Draft) {
     accountPassword: password(draft.accountPassword),
     serverPassword: password(draft.serverPassword),
     website: draft.website.trim(),
-    inviteCommands: draft.invites.map(({ value }) => value.trim()).filter(Boolean),
+  }
+  if (draft.legacy) return { ...edit, inviteCommands: draft.invites.map(({ value }) => value.trim()).filter(Boolean) }
+  const used = names(draft)
+  const inviteSecrets: Record<string, string | null> = {}
+  for (const [name, value] of Object.entries(draft.secrets)) {
+    if (used.includes(name) && (value === null || value.trim() !== "")) inviteSecrets[name] = value
+  }
+  return {
+    ...edit,
+    invites: draft.invites.flatMap(({ id, value }): InviteEdit[] => {
+      const text = value.trim()
+      if (text !== "") return id === undefined ? [{ text }] : [{ id, text }]
+      return id === undefined ? [] : [{ id }]
+    }),
+    inviteSecrets,
   }
 }
 
-function secret(key: "accountPassword" | "serverPassword", label: string, saved: boolean, value: string | null, hint?: string) {
+const savedHint = "Saved. Type a new one to change it."
+const unreadableHint = "blabbrr cannot read the saved one. Type it again."
+
+function secret(key: string, label: string, state: State, value: string | null, hint?: string) {
   const removed = value === null
   return {
     kind: "secret", key, label, hint, disabled: removed,
-    placeholder: removed ? "Removed when you save" : saved ? "Saved. Type a new one to change it." : "",
-    toggle: !saved ? null : removed ? "Keep the saved one" : "Remove the saved one",
+    placeholder: removed ? "Removed when you save" : state === "unreadable" ? unreadableHint : state === "saved" ? savedHint : "",
+    toggle: state === "none" ? null : removed ? "Keep the saved one" : "Remove the saved one",
   } as const
+}
+
+function state(settings: NetworkSettings, key: PasswordKey): State {
+  const has = key === "accountPassword" ? settings.hasAccountPassword : settings.hasServerPassword
+  return settings[`${key}State`] ?? (has ? "saved" : "none")
+}
+
+function list(numbers: readonly number[]) {
+  return numbers.length < 2 ? `${numbers[0]}` : `${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`
+}
+
+function invitesChanged(settings: NetworkSettings, draft: Draft) {
+  if (draft.legacy) {
+    const commands = draft.invites.map(({ value }) => value.trim()).filter(Boolean)
+    return commands.length !== settings.inviteCommands.length || commands.some((value, i) => value !== settings.inviteCommands[i])
+  }
+  const before = settings.invites ?? []
+  const { inviteSecrets = {}, invites = [] } = change(draft)
+  return Object.keys(inviteSecrets).length > 0 || invites.length !== before.length ||
+    invites.some(({ id, text }, i) => id !== before[i]?.id || (text !== undefined && text !== before[i]?.template))
 }
 
 export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) {
   const edit = change(draft)
   const reconnects = edit.address !== settings.address || edit.tls !== settings.tls || edit.nick !== settings.nick ||
-    edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined ||
-    edit.inviteCommands.length !== settings.inviteCommands.length || edit.inviteCommands.some((value, i) => value !== settings.inviteCommands[i])
+    edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined || invitesChanged(settings, draft)
   const website = settings.guessedWebsite
+  const used = draft.legacy ? [] : names(draft)
+  const known = new Map(settings.inviteSecrets.map(({ name, state }) => [name, state]))
+  const rows = draft.invites.map((row, index) => {
+    const before = saved(settings, row)
+    const whole = before !== undefined && before.template === undefined
+    return {
+      key: row.key, label: `Invite command ${index + 1}`, remove: `Remove invite command ${index + 1}`,
+      masked: before?.template === undefined,
+      placeholder: !whole ? "" : before.state === "unreadable" ? "blabbrr cannot read this command. Type it again." : "Saved and hidden. Type a new command to replace it.",
+    }
+  })
   const fields = [
     { kind: "text", key: "address", label: "Server", required: true, hint: "The address and port, like irc.example.org:6697." },
     { kind: "check", key: "tls", label: "Use an encrypted connection (TLS)" },
     { kind: "text", key: "nick", label: "Nick", required: true },
     { kind: "text", key: "account", label: "Account", required: false, hint: "Leave it empty when the network has no accounts." },
-    secret("accountPassword", "Account password", settings.hasAccountPassword, draft.accountPassword),
-    secret("serverPassword", "Server password", settings.hasServerPassword, draft.serverPassword, "Only a few networks ask for one."),
+    secret("accountPassword", "Account password", state(settings, "accountPassword"), draft.accountPassword),
+    secret("serverPassword", "Server password", state(settings, "serverPassword"), draft.serverPassword, "Only a few networks ask for one."),
     {
       kind: "invites", key: "invites", label: "Invite commands", add: "Add an invite command",
-      hint: "blabbrr sends each one after it signs in: the bot's nick, then the message.",
-      rows: draft.invites.map(({ key }, index) => ({ key, label: `Invite command ${index + 1}`, remove: `Remove invite command ${index + 1}` })),
+      hint: draft.legacy
+        ? "blabbrr sends each one after it signs in: the bot's nick, then the message."
+        : `blabbrr sends each one after it signs in: the bot's nick, then the message. Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. A command without one stays hidden once you save it.`,
+      rows,
     },
+    ...used.filter(validSecretName).map((name) => {
+      const lines = draft.invites.flatMap(({ value }, index) => (secretReferences(value).includes(name) ? [index + 1] : []))
+      return secret(
+        secretKey + name, secretLabel(name), known.get(name) ?? "none", draft.secrets[name] === null ? null : draft.secrets[name] ?? "",
+        `Fills ${secretReference(name)} in invite command ${list(lines)}. blabbrr adds it only as it sends the command.`,
+      )
+    }),
     {
       kind: "text", key: "website", label: "Website", required: false, placeholder: website || "tracker.example",
       hint: website === ""
@@ -66,11 +159,23 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
         : `Its icon shows beside the network’s name. Leave it empty to use ${website}.`,
     },
   ] as const
-  const missing = fields.find((field) => field.kind === "text" && field.required && !draft[field.key])
   return {
     hint: "blabbrr reconnects only when you change how it signs in. Channels stay as they are.",
     action: saving ? "Saving" : reconnects && settings.connected ? "Save and reconnect" : "Save",
-    invalid: missing ? { field: missing.key, reason: "Fill in this field." } : null,
+    invalid: invalid(draft, used, known),
     fields,
   }
+}
+
+function invalid(draft: Draft, used: readonly string[], known: ReadonlyMap<string, State>) {
+  for (const key of ["address", "nick"] as const) {
+    if (!draft[key]) return { field: key, reason: "Fill in this field." }
+  }
+  for (const row of draft.invites) {
+    if (secretReferences(row.value).some((name) => !validSecretName(name))) {
+      return { field: `invite-${row.key}`, reason: `Name a key with lowercase letters, digits and underscores, such as ${secretReference("irc_key")}.` }
+    }
+  }
+  const missing = used.find((name) => (known.get(name) ?? "none") === "none" && !(draft.secrets[name] ?? "").trim())
+  return missing === undefined ? null : { field: secretKey + missing, reason: `Type the ${secretLabel(missing)} that ${secretReference(missing)} stands for, or take it out of the command.` }
 }

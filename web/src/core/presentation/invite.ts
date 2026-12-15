@@ -1,5 +1,6 @@
 export type InvitePart = {
   readonly token: string
+  readonly name: string
   readonly label: string
   readonly secret: boolean
   readonly fromNick: boolean
@@ -8,16 +9,48 @@ export type InvitePart = {
 export type InviteSegment = { readonly kind: "text"; readonly text: string } | { readonly kind: "part"; readonly part: InvitePart; readonly value: string }
 
 const known: Readonly<Record<string, Omit<InvitePart, "token">>> = {
-  IRCKEY: { label: "IRC key", secret: true, fromNick: false },
-  INVITEKEY: { label: "Invite key", secret: true, fromNick: false },
-  PASSKEY: { label: "Passkey", secret: true, fromNick: false },
-  PID: { label: "Passkey (PID)", secret: true, fromNick: false },
-  USERNAME: { label: "Site username", secret: false, fromNick: true },
-  SITEUSERNAME: { label: "Site username", secret: false, fromNick: true },
+  IRCKEY: { name: "irc_key", label: "IRC key", secret: true, fromNick: false },
+  INVITEKEY: { name: "invite_key", label: "Invite key", secret: true, fromNick: false },
+  PASSKEY: { name: "passkey", label: "Passkey", secret: true, fromNick: false },
+  PID: { name: "pid", label: "Passkey (PID)", secret: true, fromNick: false },
+  USERNAME: { name: "username", label: "Site username", secret: false, fromNick: true },
+  SITEUSERNAME: { name: "username", label: "Site username", secret: false, fromNick: true },
 }
 
 export function inviteParts(fill: readonly string[]): readonly InvitePart[] {
-  return fill.map((token) => ({ token, ...(known[token] ?? { label: token, secret: true, fromNick: false }) }))
+  return fill.map((token) => ({ token, ...(known[token] ?? { name: "key_" + token.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 28), label: token, secret: true, fromNick: false }) }))
+}
+
+const reference = /\$\{secret:([^}]*)\}/g
+
+export const secretReference = (name: string) => "${secret:" + name + "}"
+export const validSecretName = (name: string) => /^[a-z][a-z0-9_]{0,31}$/.test(name)
+
+export function secretReferences(template: string): string[] {
+  return [...new Set([...template.matchAll(reference)].map((match) => match[1] ?? ""))]
+}
+
+export function secretLabel(name: string): string {
+  return Object.values(known).find((part) => part.secret && part.name === name)?.label ?? name
+}
+
+export function inviteTemplate(segments: readonly InviteSegment[]): { command: string; secrets: Record<string, string> } | null {
+  const secrets: Record<string, string> = {}
+  let command = ""
+  for (const segment of segments) {
+    if (segment.kind === "text") {
+      command += segment.text
+      continue
+    }
+    if (segment.value === "") return null
+    if (!segment.part.secret) {
+      command += segment.value
+      continue
+    }
+    secrets[segment.part.name] = segment.value
+    command += secretReference(segment.part.name)
+  }
+  return { command, secrets }
 }
 
 export function partValue(part: InvitePart, typed: Readonly<Record<string, string>>, nick: string): string {

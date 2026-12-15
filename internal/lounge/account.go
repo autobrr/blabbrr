@@ -193,7 +193,9 @@ func convert(saved savedNetwork) network {
 		converted.config.Account = ran.account
 		converted.config.Secrets.AccountPassword = ran.password
 	}
-	converted.config.Secrets.InviteCommands = ran.invites
+	for _, invite := range ran.invites {
+		converted.config.AddInvite(invite, false)
+	}
 
 	for _, channel := range saved.Channels {
 		name := strings.TrimSpace(channel.Name)
@@ -205,12 +207,7 @@ func convert(saved savedNetwork) network {
 		case slices.ContainsFunc(converted.config.Channels, func(joined domain.ChannelConfig) bool { return domain.Fold(joined.Name) == domain.Fold(name) }):
 		default:
 			converted.config.Channels = append(converted.config.Channels, domain.ChannelConfig{Name: name, Muted: channel.Muted})
-			if channel.Key != "" {
-				if converted.config.Secrets.ChannelKeys == nil {
-					converted.config.Secrets.ChannelKeys = make(map[string]string)
-				}
-				converted.config.Secrets.ChannelKeys[name] = channel.Key
-			}
+			converted.config.Secrets.Put(domain.ChannelKeyField(name), channel.Key)
 		}
 	}
 

@@ -34,7 +34,7 @@ func storageCommand(load func() settings) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Verified the new copy. Compressed %d messages in %d blocks. Your original history is still in place.\n%s\n", totals.Messages, totals.Blocks, window)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Verified the new copy. Compressed %d messages in %d blocks. Your original history is still in place.\n%s\n%s", totals.Messages, totals.Blocks, window, keyNote(load(), args[0]))
 			return err
 		},
 	}
@@ -89,7 +89,7 @@ Compression indexes  %s
 			if err := copyData(cmd.Context(), load(), args[0], 1, history.Backup); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Copied uploads and verified the backup database.")
+			_, err := fmt.Fprint(cmd.OutOrStdout(), "Copied uploads and verified the backup database.\n", keyNote(load(), args[0]))
 			return err
 		}},
 		&cobra.Command{Use: "verify", Short: "Check the stopped server's database and search indexes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {

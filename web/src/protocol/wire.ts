@@ -97,6 +97,8 @@ export const networkStatus = z.object({
 
 export const networkMute = z.object({ network: networkStatus, buffers: z.array(buffer) })
 
+const secretState = z.enum(["none", "saved", "unreadable"])
+
 export const networkSettings = z.object({
   id,
   name: z.string(),
@@ -106,10 +108,17 @@ export const networkSettings = z.object({
   account: z.string(),
   hasAccountPassword: z.boolean(),
   hasServerPassword: z.boolean(),
+  accountPasswordState: secretState.optional(),
+  serverPasswordState: secretState.optional(),
   inviteCommands: z
     .array(z.string())
     .nullish()
     .transform((commands) => commands ?? []),
+  invites: z.array(z.object({ id: z.string(), template: z.string().optional(), state: secretState })).optional(),
+  inviteSecrets: z
+    .array(z.object({ name: z.string(), state: secretState, usedBy: z.array(z.string()).nullish().transform((ids) => ids ?? []) }))
+    .nullish()
+    .transform((secrets) => secrets ?? []),
   connected: z.boolean(),
   website: z.string().catch(""),
   guessedWebsite: z.string().catch(""),

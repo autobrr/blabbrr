@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -109,15 +108,7 @@ func (b *Bouncer) rememberKey(ctx context.Context, network domain.NetworkID, cha
 			return struct{}{}, nil
 		}
 		name := config.Channels[at].Name
-		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
-		if config.Secrets.ChannelKeys == nil {
-			config.Secrets.ChannelKeys = map[string]string{}
-		}
-		if key == "" {
-			delete(config.Secrets.ChannelKeys, name)
-		} else {
-			config.Secrets.ChannelKeys[name] = key
-		}
+		config.Secrets.Replace(domain.ChannelKeyField(name), key)
 		return struct{}{}, b.save(ctx, running, config)
 	})
 	return err

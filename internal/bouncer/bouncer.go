@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -421,6 +422,12 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	generation := running.generation
 	config, away := running.config, running.away
 	b.mu.Unlock()
+	for _, field := range []domain.SecretField{domain.SecretAccountPassword, domain.SecretServerPassword} {
+		if !config.Secrets.Readable(field) {
+			b.settle(running, domain.PhaseStopped, "blabbrr cannot read "+field.Describe()+" with the current encryption key. Restore the key file, or enter the password again in Edit network.")
+			return
+		}
+	}
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
 	connection := b.connection(config, channels, away, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
@@ -434,6 +441,14 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 }
 
 func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Channel, away string, onSupport func(ircconn.Support)) ircconn.Config {
+	invites, problems := config.InviteLines(false)
+	once, onceProblems := config.InviteLines(true)
+	problems = append(problems, onceProblems...)
+	for _, channel := range config.Channels {
+		if field := domain.ChannelKeyField(channel.Name); !config.Secrets.Readable(field) {
+			problems = append(problems, "blabbrr cannot read "+field.Describe()+" with the current encryption key. Join the channel with its key again to save it.")
+		}
+	}
 	connection := ircconn.Config{
 		Username: config.Username, Realname: config.Realname, RequireSASL: config.FromSoju != "" && config.Account != "" && config.Secrets.AccountPassword != "",
 		Address:         config.Address,
@@ -442,8 +457,9 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 		Account:         config.Account,
 		AccountPassword: config.Secrets.AccountPassword,
 		ServerPassword:  config.Secrets.ServerPassword,
-		InviteCommands:  config.Secrets.InviteCommands,
-		OnceCommands:    config.Secrets.OnceCommands,
+		InviteCommands:  invites,
+		OnceCommands:    once,
+		Problems:        problems,
 		Channels:        channels,
 		Ignored:         config.Ignored,
 		Away:            away,
@@ -619,10 +635,12 @@ func (s networkSink) onceSent() {
 
 func (b *Bouncer) forgetOnce(ctx context.Context, running *network) {
 	config := b.configOf(running)
-	if len(config.Secrets.OnceCommands) == 0 {
+	sent := func(invite domain.InviteCommand) bool { return invite.Once && config.Sendable(invite) }
+	if !slices.ContainsFunc(config.Invites, sent) {
 		return
 	}
-	config.Secrets.OnceCommands = nil
+	config.Invites = slices.DeleteFunc(slices.Clone(config.Invites), sent)
+	config.PruneInvites()
 	if err := b.save(ctx, running, config); err != nil {
 		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not forget the one-time commands; they go out again on the next sign-in")
 	}

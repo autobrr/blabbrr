@@ -350,16 +350,9 @@ type NetworkConfig struct {
 	Website  string          `json:"website,omitempty"`
 	Channels []ChannelConfig `json:"channels"`
 	Ignored  []string        `json:"ignored,omitempty"`
+	Invites  []InviteCommand `json:"invites,omitempty"`
 	Disabled bool            `json:"disabled,omitzero"`
 	Secrets  NetworkSecrets  `json:"-"`
-}
-
-type NetworkSecrets struct {
-	ServerPassword  string
-	AccountPassword string
-	InviteCommands  []string
-	OnceCommands    []string
-	ChannelKeys     map[string]string
 }
 
 type SiteIcon struct {

@@ -136,6 +136,9 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 				printPlan()
 			}
 			fmt.Fprintf(out, "Verified the copy in %q. Destination network ID %d. Your original data is still in place.\n", o.output, id)
+			if !o.empty {
+				fmt.Fprint(out, keyNote(config, o.output))
+			}
 		}
 	} else if !o.json {
 		if p.Report.Overlap > 0 && o.importOptions.Overlap == "" {

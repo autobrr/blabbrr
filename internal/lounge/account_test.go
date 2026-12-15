@@ -67,7 +67,7 @@ func TestConvertKeepsTheSASLLoginOverAnIdentifyCommand(t *testing.T) {
 		Name: "Libera", Host: "irc.libera.test", Nick: "soup", SASL: "plain", SASLAccount: "soup", SASLPassword: "sasl-secret",
 		Commands: []string{"/msg NickServ identify other old-secret"},
 	})
-	if converted.config.Account != "soup" || converted.config.Secrets.AccountPassword != "sasl-secret" || len(converted.config.Secrets.InviteCommands) != 0 {
+	if converted.config.Account != "soup" || converted.config.Secrets.AccountPassword != "sasl-secret" || len(converted.config.Invites) != 0 {
 		t.Fatalf("converted = %+v secrets = %+v", converted.config, converted.config.Secrets)
 	}
 }

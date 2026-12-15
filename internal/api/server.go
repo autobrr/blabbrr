@@ -509,6 +509,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Preset       string            `json:"preset"`
 		Values       map[string]string `json:"values"`
+		Secrets      map[string]string `json:"secrets"`
 		Channels     []string          `json:"channels"`
 		JoinAnnounce bool              `json:"joinAnnounce"`
 		Address      string            `json:"address"`
@@ -528,7 +529,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	if body.TLS != nil {
 		preset.TLS = *body.TLS
 	}
-	config, err := preset.Plan(presets.Setup{Values: body.Values, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
+	config, err := preset.Plan(presets.Setup{Values: body.Values, Secrets: body.Secrets, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -560,14 +561,15 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Address         string   `json:"address"`
-		TLS             bool     `json:"tls"`
-		Nick            string   `json:"nick"`
-		Account         string   `json:"account"`
-		AccountPassword *string  `json:"accountPassword"`
-		ServerPassword  *string  `json:"serverPassword"`
-		InviteCommands  []string `json:"inviteCommands"`
-		Website         string   `json:"website"`
+		Address         string               `json:"address"`
+		TLS             bool                 `json:"tls"`
+		Nick            string               `json:"nick"`
+		Account         string               `json:"account"`
+		AccountPassword *string              `json:"accountPassword"`
+		ServerPassword  *string              `json:"serverPassword"`
+		Invites         []bouncer.InviteEdit `json:"invites"`
+		InviteSecrets   map[string]*string   `json:"inviteSecrets"`
+		Website         string               `json:"website"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -579,7 +581,8 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		Account:         body.Account,
 		AccountPassword: body.AccountPassword,
 		ServerPassword:  body.ServerPassword,
-		InviteCommands:  body.InviteCommands,
+		Invites:         body.Invites,
+		InviteSecrets:   body.InviteSecrets,
 		Website:         body.Website,
 	})
 	if err != nil {

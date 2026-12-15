@@ -220,7 +220,7 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 		}
 		b.disconnect(running)
 		config := b.configOf(running)
-		config.Secrets.OnceCommands = []string{"NOTICE helper :new connection"}
+		config.AddInvite("helper new connection", true)
 		if err := b.save(runCtx, running, config); err != nil {
 			return networkSink{}, err
 		}
@@ -248,7 +248,7 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 		t.Fatalf("reconnected history at %d: %+v (complete %v, %v)", head, got, complete, err)
 	}
 	networks, err := b.store.Networks(ctx)
-	if err != nil || len(networks) != 1 || len(networks[0].Config.Secrets.OnceCommands) != 1 {
+	if err != nil || len(networks) != 1 || len(networks[0].Config.Invites) != 1 {
 		t.Fatalf("the old connection cleared a new one-time command (%v)", err)
 	}
 	if n := len(events.Events()); n != 1 {

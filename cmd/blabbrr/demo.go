@@ -125,7 +125,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		{Name: simnet.HelpChannel},
 		{Name: simnet.AnnounceChannel, Muted: true},
 	}
-	network, err := store.SaveNetwork(ctx, domain.NetworkConfig{
+	config := domain.NetworkConfig{
 		Name:     demoNetworkName,
 		Address:  address,
 		Nick:     nick,
@@ -133,9 +133,11 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		Channels: channels,
 		Secrets: domain.NetworkSecrets{
 			AccountPassword: demoAccountPass,
-			InviteCommands:  []string{fmt.Sprintf("%s enter %s %s %s", simnet.InviteBot, simnet.LoungeChannel, nick, demoInviteKey)},
+			InviteSecrets:   map[string]string{"irc_key": demoInviteKey},
 		},
-	})
+	}
+	config.AddInvite(fmt.Sprintf("%s enter %s %s %s", simnet.InviteBot, simnet.LoungeChannel, nick, domain.SecretReference("irc_key")), false)
+	network, err := store.SaveNetwork(ctx, config)
 	if err != nil {
 		return nil, err
 	}

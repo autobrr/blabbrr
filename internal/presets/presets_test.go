@@ -18,10 +18,13 @@ func filled(preset Preset) map[string]string {
 	for _, field := range preset.Fields {
 		if field.Required {
 			values[field.Name] = "value-for-" + field.Name
+			if len(field.Fill) > 0 {
+				values[field.Name] = "Bot value-for-" + field.Name
+			}
 		}
 	}
 	if preset.field(FieldAnnounceInvite).Default != "" {
-		values[FieldAnnounceInvite] = "value-for-" + FieldAnnounceInvite
+		values[FieldAnnounceInvite] = "Bot value-for-" + FieldAnnounceInvite
 	}
 	values[FieldNick] = "reader"
 	return values
@@ -84,9 +87,39 @@ func TestInviteCommandGoesOutOncePerAnnounceChannelWithTheUsersOwnValues(t *test
 		t.Fatal(err)
 	}
 	want := []string{"Satsuki enter #lounge reader s3cret", "Satsuki enter #announce reader s3cret"}
-	if !slices.Equal(config.Secrets.InviteCommands, want) {
-		t.Fatalf("planned the invite commands %q, want %q", config.Secrets.InviteCommands, want)
+	if got := sent(config, false); !slices.Equal(got, want) {
+		t.Fatalf("planned the invite commands %q, want %q", got, want)
 	}
+	for _, invite := range config.Invites {
+		if invite.Template != "" {
+			t.Fatalf("a command typed whole is stored as the template %q, want all of it kept secret", invite.Template)
+		}
+	}
+
+	values[FieldInviteCommand] = strings.NewReplacer("USERNAME", "reader", "IRCKEY", "${secret:irc_key}").Replace(template)
+	if _, err := preset.Plan(Setup{Values: values, JoinAnnounce: true}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a template without the value of its key gave %v, want a refusal", err)
+	}
+	config, err = preset.Plan(Setup{Values: values, Secrets: map[string]string{"irc_key": "s3cret", "unused": "x"}, JoinAnnounce: true, Channels: []string{"#lounge"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(config, false); !slices.Equal(got, want) {
+		t.Fatalf("the templates send %q, want %q", got, want)
+	}
+	if len(config.Secrets.InviteSecrets) != 1 || config.Secrets.InviteSecrets["irc_key"] != "s3cret" || len(config.Secrets.Commands) != 0 {
+		t.Fatalf("the plan keeps %d values and %d whole commands, want the one key that both commands share", len(config.Secrets.InviteSecrets), len(config.Secrets.Commands))
+	}
+	for _, invite := range config.Invites {
+		if strings.Contains(invite.Template, "s3cret") || !strings.Contains(invite.Template, "${secret:irc_key}") {
+			t.Fatalf("the stored template is %q, want it to name the key and not hold it", invite.Template)
+		}
+	}
+}
+
+func sent(config domain.NetworkConfig, once bool) []string {
+	lines, _ := config.InviteLines(once)
+	return lines
 }
 
 func TestChannelsAreCheckedAndNeverJoinedTwice(t *testing.T) {
@@ -308,15 +341,15 @@ func TestATrackerAMemberCheckedAsksForItsChatInviteAndSendsTheAnnounceOneOnlyFor
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Drone enter #redacted reader s3cret"}; !slices.Equal(chatOnly.Secrets.InviteCommands, want) {
-		t.Fatalf("without the announce channels it plans %q, want only %q", chatOnly.Secrets.InviteCommands, want)
+	if want := []string{"Drone enter #redacted reader s3cret"}; !slices.Equal(sent(chatOnly, false), want) {
+		t.Fatalf("without the announce channels it plans %q, want only %q", sent(chatOnly, false), want)
 	}
 	both, err := preset.Plan(Setup{Values: values, Channels: preset.Chat, JoinAnnounce: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Drone enter #redacted reader s3cret", "Drone enter #red-announce reader s3cret"}; !slices.Equal(both.Secrets.InviteCommands, want) {
-		t.Fatalf("with the announce channels it plans %q, want %q", both.Secrets.InviteCommands, want)
+	if want := []string{"Drone enter #redacted reader s3cret", "Drone enter #red-announce reader s3cret"}; !slices.Equal(sent(both, false), want) {
+		t.Fatalf("with the announce channels it plans %q, want %q", sent(both, false), want)
 	}
 
 	missing := maps.Clone(values)
@@ -355,12 +388,12 @@ func TestATrackerThatLinksTheNickOnceAsksForTheLinkWithoutRequiringIt(t *testing
 	}
 	values := filled(preset)
 	config, err := preset.Plan(Setup{Values: values, Channels: preset.Chat})
-	if err != nil || len(config.Secrets.OnceCommands) != 0 || len(config.Secrets.InviteCommands) != 0 {
+	if err != nil || len(config.Invites) != 0 {
 		t.Fatalf("a returning member got %+v (%v), want nothing sent to CableGuy", config.Secrets, err)
 	}
 	values[FieldOnceCommand] = "CableGuy IDENTIFY reader k3y"
 	config, err = preset.Plan(Setup{Values: values, Channels: preset.Chat})
-	if err != nil || !slices.Equal(config.Secrets.OnceCommands, []string{"CableGuy IDENTIFY reader k3y"}) || len(config.Secrets.InviteCommands) != 0 {
+	if err != nil || !slices.Equal(sent(config, true), []string{"CableGuy IDENTIFY reader k3y"}) || len(sent(config, false)) != 0 {
 		t.Fatalf("a new member got %+v (%v), want the link sent once and not on every connect", config.Secrets, err)
 	}
 	for _, bad := range []string{"CableGuy IDENTIFY reader IRCKEY", "CableGuy", "CableGuy IDENTIFY reader k3y\r\nQUIT"} {
