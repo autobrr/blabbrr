@@ -59,14 +59,14 @@ func (w *roomWriter) flush(ctx context.Context) error {
 			a.assigned = id
 			m := s.fresh
 			m.Buffer = w.id
-			stored, err := a.add(ctx, m)
-			if err != nil {
-				return err
-			}
-			if stored.Reply == nil && m.Reply.ID == 0 && m.Reply.MsgID != "" {
+			if m.Reply.ID == 0 && m.Reply.MsgID != "" {
 				if _, err := tx.ExecContext(ctx, "INSERT INTO import_replies VALUES(?,?,?,?)", id, w.id, m.Reply.MsgID, m.Reply.Lead); err != nil {
 					return err
 				}
+				m.Reply = ReplyTarget{}
+			}
+			if _, err := a.add(ctx, m); err != nil {
+				return err
 			}
 			continue
 		}

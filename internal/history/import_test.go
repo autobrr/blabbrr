@@ -233,6 +233,30 @@ func TestImportInterruptedCopy(t *testing.T) {
 	}
 }
 
+func TestImportTaggedRepliesRequireUniqueTargets(t *testing.T) {
+	a, rows := testArchive(), archiveRows(260)
+	saved, added := rows[:256], rows[256:]
+	saved[0].MsgID, saved[1].Reply.MsgID = "shared", "shared"
+	saved[2].MsgID = "unique"
+	base, n := writeArchive(t, previewArchive(t, "", a, saved, ImportOptions{Compress: true}))
+
+	added[0].Reply.MsgID = "shared"
+	added[1].MsgID = "shared"
+	added[2].Reply.MsgID = "shared"
+	added[3].Reply.MsgID = "unique"
+	path, _ := writeArchive(t, previewArchive(t, base, a, added, ImportOptions{Into: n}))
+	messages, _ := archiveView(t, path, len(rows))
+	tail := messages[len(saved):]
+	for _, i := range []int{0, 2} {
+		if reply := tail[i].Reply; reply != nil {
+			t.Errorf("ambiguous reply at %d linked to %d", tail[i].ID, reply.To)
+		}
+	}
+	if messages[1].Reply == nil || messages[1].Reply.To != messages[0].ID || tail[3].Reply == nil || tail[3].Reply.To != messages[2].ID {
+		t.Fatal("lost an existing link or a unique reply to saved history")
+	}
+}
+
 func TestImportDisjointHistory(t *testing.T) {
 	a, saved := testArchive(), archiveRows(2)
 	saved[0].MsgID = "saved"

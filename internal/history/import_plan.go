@@ -308,7 +308,7 @@ func (p *ImportPlan) jobKey(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	if err := json.MarshalWrite(hasher, []any{"archive-v2", p.archive, p.options, p.Report}, json.Deterministic(true)); err != nil {
+	if err := json.MarshalWrite(hasher, []any{"archive-v3", p.archive, p.options, p.Report}, json.Deterministic(true)); err != nil {
 		return "", err
 	}
 	for _, r := range p.rooms {
