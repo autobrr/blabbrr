@@ -243,13 +243,11 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		})
 	})
 	group.Go(func() error { return chat.Maintain(groupCtx) })
-	if compression != nil {
-		group.Go(func() error {
-			return store.CompressWhileIdle(groupCtx, *compression, func() bool { return chat.Ingestion().Queued == 0 && haveSpace() }, func(err error) {
-				log.Warn().Err(err).Msg("background compression paused")
-			})
+	group.Go(func() error {
+		return store.MaintainWhileIdle(groupCtx, compression, func() bool { return chat.Ingestion().Queued == 0 && haveSpace() }, func(err error) {
+			log.Warn().Err(err).Msg("background history maintenance paused")
 		})
-	}
+	})
 	group.Go(func() error { return watchSpace(groupCtx, disk, log) })
 	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
 	group.Go(func() error {

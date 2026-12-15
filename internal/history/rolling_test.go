@@ -118,7 +118,7 @@ func TestContinuousCompressionCanStopWhileWaiting(t *testing.T) {
 	r := openRooms(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := r.store.CompressWhileIdle(ctx, CompactOptions{Days: 7, Recent: 2, All: true}, func() bool { return false }, func(err error) { t.Error(err) }); err != nil {
+	if err := r.store.MaintainWhileIdle(ctx, &CompactOptions{Days: 7, Recent: 2, All: true}, func() bool { return false }, func(err error) { t.Error(err) }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -147,7 +147,7 @@ func TestContinuousCompressionDefersToLiveTrafficAndRechecksSettings(t *testing.
 		var idle atomic.Bool
 		var worker sync.WaitGroup
 		worker.Go(func() {
-			if err := r.store.CompressWhileIdle(ctx, options, idle.Load, func(err error) { t.Error(err) }); err != nil {
+			if err := r.store.MaintainWhileIdle(ctx, &options, idle.Load, func(err error) { t.Error(err) }); err != nil {
 				t.Error(err)
 			}
 		})
@@ -198,7 +198,7 @@ func TestContinuousCompressionWaitsForAPauseBetweenBursts(t *testing.T) {
 		}
 		var worker sync.WaitGroup
 		worker.Go(func() {
-			if err := r.store.CompressWhileIdle(ctx, CompactOptions{Days: 7, Recent: 1, All: true}, func() bool { return true }, func(err error) { t.Error(err) }); err != nil {
+			if err := r.store.MaintainWhileIdle(ctx, &CompactOptions{Days: 7, Recent: 1, All: true}, func() bool { return true }, func(err error) { t.Error(err) }); err != nil {
 				t.Error(err)
 			}
 		})

@@ -103,6 +103,8 @@ For example, to keep a month of announcements and all your other conversations, 
 
 blabbrr rotates the search index as history grows. Each new index covers up to 250,000 message IDs. Rotation keeps earlier conversations searchable and leaves your retention rules alone.
 
+When the server is quiet, blabbrr can reclaim space in small, mostly empty search indexes. It also refreshes search data for compressed messages. Both tasks run even with compression turned off. Your history limits still decide which messages to keep.
+
 Both clients search recent and compressed messages together. A long search may stop partway through the history. Choose **Search older messages** to continue. Try `from:ivy in:#lounge after:7d` to narrow the search.
 
 ### Leave room for incoming messages

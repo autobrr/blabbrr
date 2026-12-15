@@ -81,7 +81,7 @@ func TestGroupFiltersSeparateAdjacentTriples(t *testing.T) {
 	drafts[0].Text = "Example x264 266 ÉX_abc"
 	r.say(t, drafts...)
 	sealForTest(t, r, r.help, 320)
-	summary, _, _, err := groupFilter(ctx, r.store.writer, 0)
+	summary, _, _, err := groupFilter(ctx, r.store.writer, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
