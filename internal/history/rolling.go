@@ -53,7 +53,7 @@ func (r *Reader) CompressionJobs(ctx context.Context, options CompactOptions, no
 		return nil, err
 	}
 	state, err := r.Storage(ctx, options.AnnounceSource)
-	if err != nil || state.Paused || state.PendingWALPages > 4096 {
+	if err != nil || state.Paused || state.PendingWALPages > maxPendingPages {
 		return nil, err
 	}
 	jobs, err := options.jobs(ctx, r.db, state, now)
@@ -90,18 +90,32 @@ func (o CompactOptions) jobs(ctx context.Context, db *sql.DB, state Storage, now
 	return jobs, nil
 }
 
-func (s *Store) deferMaintenance(until time.Time) {
-	next := until.UnixMilli()
-	for before := s.maintainAfter.Load(); before != 0 && before < next; before = s.maintainAfter.Load() {
-		if s.maintainAfter.CompareAndSwap(before, next) {
+const (
+	maxPendingPages     = 4096
+	maxTrafficDelay     = 3 * time.Second
+	messageDelay        = 150 * time.Millisecond
+	maintenanceInterval = 30 * time.Second
+	readTolerance       = 4 * messageDelay
+)
+
+func (s *Store) deferMaintenance(now time.Time, messages int) {
+	for after := s.maintainAfter.Load(); after != 0; after = s.maintainAfter.Load() {
+		next := max(after, now.UnixMilli()) + int64(messages)*messageDelay.Milliseconds()
+		if next > now.Add(maxTrafficDelay).UnixMilli() {
+			next = now.Add(maxTrafficDelay).UnixMilli()
+		}
+		if next <= after || s.maintainAfter.CompareAndSwap(after, next) {
 			return
 		}
 	}
 }
 
+func (s *Store) canReadIndexes() bool {
+	return s.maintainAfter.Load() <= time.Now().Add(readTolerance).UnixMilli() && s.waitingPages.Load() <= maxPendingPages
+}
+
 func (s *Store) maintenanceReady() bool {
-	after := s.maintainAfter.Load()
-	return (after == 0 || time.Now().UnixMilli() >= after) && s.waitingPages.Load() <= 4096
+	return s.maintainAfter.Load() <= time.Now().UnixMilli() && s.waitingPages.Load() <= maxPendingPages
 }
 
 func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, idle func() bool, failed func(error)) error {
@@ -118,16 +132,23 @@ func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, 
 	defer tick.Stop()
 	var jobs []SealRequest
 	var refresh, nextIndex time.Time
+	nextUnderLoad := time.Now().Add(2 * time.Minute)
 	indexes := indexMaintenance{store: s, idle: idle}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case now := <-tick.C:
-			if !s.maintenanceReady() || !idle() {
+			recent := s.maintainAfter.Load() > now.Add(-maxTrafficDelay).UnixMilli()
+			if !s.maintenanceReady() || recent && now.Before(nextUnderLoad) {
+				tick.Reset(time.Second + messageDelay)
+				continue
+			}
+			if !idle() {
 				tick.Reset(time.Second)
 				continue
 			}
+			nextUnderLoad = now.Add(maintenanceInterval)
 			if !now.Before(nextIndex) {
 				nextIndex = now.Add(time.Minute)
 				worked, err := indexes.step(ctx)

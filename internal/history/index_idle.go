@@ -53,7 +53,7 @@ func (m *indexMaintenance) refreshGroup(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("start compressed search update: %w", err)
 	}
 	defer rollback(tx)
-	summary, masks, n, err := groupFilter(read, tx, stripe, s.maintenanceReady)
+	summary, masks, n, err := groupFilter(read, tx, stripe, s.canReadIndexes)
 	if errors.Is(err, errIndexDeferred) {
 		return true, nil
 	}

@@ -103,7 +103,7 @@ For example, to keep a month of announcements and all your other conversations, 
 
 blabbrr rotates the search index as history grows. Each new index covers up to 250,000 message IDs. Rotation keeps earlier conversations searchable and leaves your retention rules alone.
 
-When the server is quiet, blabbrr can reclaim space in small, mostly empty search indexes. It also refreshes search data for compressed messages. Both tasks run even with compression turned off. Your history limits still decide which messages to keep.
+blabbrr reclaims space in small, mostly empty search indexes in the background. It also refreshes search data for compressed messages. Both tasks run even with compression turned off. Your history limits still decide which messages to keep.
 
 Both clients search recent and compressed messages together. A long search may stop partway through the history. Choose **Search older messages** to continue. Try `from:ivy in:#lounge after:7d` to narrow the search.
 
@@ -150,11 +150,11 @@ To use a verified copy, point the stopped server at the new data directory and s
 
 If an older server reports `no such column: filename` after an upgrade, stop it. Restart with the newer binary to keep using the upgraded history. To roll back, run the older binary against a copy of the pre-upgrade backup.
 
-### Compress older messages while the server is quiet
+### Compress older messages in the background
 
 Background compression is off by default. To enable it, start the server with `--history-compression announce` for announcement channels or `--history-compression all` for all conversations. The same choices work in `BLABBRR_HISTORY_COMPRESSION`. Use `off` to stop new compression. Previously compressed messages remain searchable.
 
-The server checks for a quiet period and enough free space before compressing small groups of older messages. It leaves the last seven days and the newest 2,048 messages in each conversation alone. Compression may fall behind on a busy server. It frees pages for reuse and can temporarily increase disk usage.
+The server checks for enough free space before each batch. It can compress older messages during light traffic and pauses during bursts or slow writes. A busy server can fall behind. The last seven days and the newest 2,048 messages in each conversation stay uncompressed unless you compressed them earlier. SQLite can reuse the freed pages. Disk usage can grow temporarily.
 
 If an existing history has more than 250,000 messages, use `storage compact` and switch to its verified copy first. That prepares the indexes without delaying the next connection to IRC. Check the startup log if compression stays off.
 
