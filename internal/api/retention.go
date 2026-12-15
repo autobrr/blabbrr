@@ -18,10 +18,11 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := struct {
 		history.Storage
-		Ingestion bouncer.Ingestion `json:"ingestion"`
-		Capacity  *capacity.Report  `json:"capacity,omitempty"`
-		Pressure  string            `json:"pressure,omitempty"`
-	}{Storage: current, Ingestion: s.chat.Ingestion()}
+		Cleanup   bouncer.CleanupStatus `json:"cleanup"`
+		Ingestion bouncer.Ingestion     `json:"ingestion"`
+		Capacity  *capacity.Report      `json:"capacity,omitempty"`
+		Pressure  string                `json:"pressure,omitempty"`
+	}{Storage: current, Ingestion: s.chat.Ingestion(), Cleanup: s.chat.CleanupStatus()}
 	if s.disk != nil {
 		report, err := s.disk.Report()
 		if err != nil {
@@ -93,4 +94,45 @@ func (s *Server) saveLogging(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.storage(w, r)
+}
+func (s *Server) previewCleanup(w http.ResponseWriter, r *http.Request) {
+	var body history.CleanupRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	review, err := s.chat.PreviewCleanup(r.Context(), body)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, review)
+}
+
+func (s *Server) cleanupStatus(w http.ResponseWriter, _ *http.Request) {
+	respond(w, http.StatusOK, s.chat.CleanupStatus())
+}
+
+func (s *Server) confirmCleanup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Confirmation string `json:"confirmation"`
+		Stop         string `json:"stop"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	var status bouncer.CleanupStatus
+	var err error
+	switch {
+	case body.Confirmation != "" && body.Stop == "":
+		status, err = s.chat.ConfirmCleanup(r.Context(), body.Confirmation)
+	case body.Stop != "" && body.Confirmation == "":
+		status, err = s.chat.StopCleanup(body.Stop)
+	default:
+		err = history.ErrCleanup
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, status)
 }

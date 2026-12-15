@@ -14,11 +14,14 @@ export function StorageSettings() {
     confirm: session.confirmRetention,
     setType: session.setChannelType,
     saveLogging: session.saveLogging,
+    previewCleanup: lookups.previewCleanup,
+    confirmCleanup: session.confirmCleanup,
+    cleanupStatus: lookups.cleanupStatus,
     formFailure: session.formFailure,
   }), [lookups, session])
   const state = useSyncExternalStore(editor.subscribe, editor.get)
   const { dispatch } = editor
-  const { busy, problem, saved, paused, usage, warning, scope, draft, picker, review, logging, labels } = useMemo(() => storagePanel(state), [state])
+  const { busy, problem, saved, paused, usage, warning, scope, draft, picker, review, logging, cleanup, progress, canClean, clean, labels } = useMemo(() => storagePanel(state), [state])
   const back = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const status = useRef<HTMLElement>(null)
@@ -26,15 +29,21 @@ export function StorageSettings() {
   const editing = logging !== null
   const eventButton = useRef<HTMLButtonElement>(null)
   const wasEditing = useRef(false)
+  const cleanButton = useRef<HTMLButtonElement>(null)
+  const wasCleaning = useRef(false)
+  const cleaning = cleanup !== null
+  const reviewingCleanup = Boolean(cleanup?.review)
   useEffect(() => {
     dispatch({ kind: "enter" })
     return () => dispatch({ kind: "leave" })
   }, [dispatch])
   useEffect(() => {
-    if (review || editing) back.current?.focus()
+    if (review || editing || cleaning) back.current?.focus()
     else if (wasEditing.current) eventButton.current?.focus({ preventScroll: true })
+    else if (wasCleaning.current) (cleanButton.current ?? status.current)?.focus()
     wasEditing.current = editing
-  }, [review, editing])
+    wasCleaning.current = cleaning
+  }, [review, editing, cleaning, reviewingCleanup])
 
   useEffect(() => {
     if (choosing) search.current?.focus()
@@ -45,13 +54,19 @@ export function StorageSettings() {
 
   return (
     <div className="storage-settings" aria-busy={!!busy}>
-      {!logging && <section className="setting" ref={status}>
+      {!logging && !cleanup && <section className="setting" ref={status} tabIndex={-1}>
         <h3>{labels.messageHistory}</h3>
         {usage && <p className="settings-hint">{usage}</p>}
         {warning && <p role="status" className="text-sm text-destructive">{warning}</p>}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
         {(busy ?? saved) && <p role="status" className="text-sm">{busy ?? saved}</p>}
         {!scope && !busy && <Button variant="outline" onClick={() => dispatch({ kind: "enter" })}>{labels.retry}</Button>}
+        {progress && !review && !picker && (
+          <>
+            <p className="text-sm" role="status">{progress.title} · {progress.detail}</p>
+            {progress.stop && <Button disabled={!!busy} variant="outline" onClick={() => dispatch({ kind: "stopCleanup" })}>{progress.stop}</Button>}
+          </>
+        )}
         {paused && !review && !picker && (
           <>
             <p className="settings-hint">{labels.paused}</p>
@@ -77,6 +92,44 @@ export function StorageSettings() {
             {picker.next && <Button variant="outline" onClick={() => dispatch({ kind: "next" })}>{labels.next}</Button>}
             <Button variant="ghost" onClick={() => dispatch({ kind: "back" })}>{labels.cancel}</Button>
           </div>
+        </section>
+      ) : cleanup ? (
+        <section className="setting">
+          <h3>{cleanup.review?.heading ?? cleanup.title}</h3>
+          <p className="text-sm font-medium wrap-anywhere">{cleanup.target}</p>
+          {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+          {busy && <p role="status" className="text-sm">{busy}</p>}
+          {cleanup.review ? (
+            <>
+              <p className="settings-hint">{cleanup.review.range}</p>
+              <ul className="text-sm">{cleanup.review.rows.map(row => <li key={row}>{row}</li>)}</ul>
+              <p className="settings-hint">{cleanup.protected}</p>
+              {cleanup.review.warning && <p className="text-sm">{cleanup.review.warning}</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button ref={back} disabled={!!busy} variant="outline" onClick={() => dispatch({ kind: "back" })}>{labels.cancel}</Button>
+                {cleanup.review.confirm && <Button variant="destructive" disabled={!!busy} onClick={() => dispatch({ kind: "removeEvents" })}>{cleanup.review.confirm}</Button>}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="settings-hint">{cleanup.help}</p>
+              <p className="settings-hint">{cleanup.protected}</p>
+              <div className="grid grid-cols-2 gap-3">
+                {cleanup.choices.map(row => <Label key={row.key} className="flex gap-2">
+                  <Checkbox checked={row.selected} disabled={!!busy} onCheckedChange={() => dispatch({ kind: "cleanupEvent", text: row.key })} />
+                  {row.title}
+                </Label>)}
+              </div>
+              <Label className="flex gap-2">
+                <Checkbox checked={cleanup.includeEarlier} disabled={!!busy} onCheckedChange={() => dispatch({ kind: "cleanupEarlier" })} />
+                {cleanup.earlier}
+              </Label>
+              <div className="flex flex-wrap gap-2">
+                <Button ref={back} disabled={!!busy} variant="outline" onClick={() => dispatch({ kind: "back" })}>{labels.cancel}</Button>
+                <Button disabled={!!busy || !cleanup.canReview} onClick={() => dispatch({ kind: "reviewCleanup" })}>{cleanup.submit}</Button>
+              </div>
+            </>
+          )}
         </section>
       ) : logging ? (
         <section className="setting min-w-0" ref={status}>
@@ -179,7 +232,10 @@ export function StorageSettings() {
             <section className="setting">
               <h3>{labels.logging}</h3>
               <p className="settings-hint">{scope.events}</p>
-              <Button ref={eventButton} variant="outline" disabled={!!busy} onClick={() => dispatch({ kind: "logging" })}>{labels.editEvents}</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button ref={eventButton} variant="outline" disabled={!!busy} onClick={() => dispatch({ kind: "logging" })}>{labels.editEvents}</Button>
+                {canClean && <Button ref={cleanButton} variant="outline" disabled={!!busy} onClick={() => dispatch({ kind: "cleanup" })}>{clean}</Button>}
+              </div>
             </section>
           )}
         </>

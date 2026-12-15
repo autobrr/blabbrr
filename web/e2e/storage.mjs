@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 
 import { baseUrl, dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use the disposable IRC simulator")
@@ -24,14 +25,74 @@ const capture = async name => {
     await panel.screenshot({path: process.env.BLABBRR_STORAGE_SHOTS + "/" + name + ".png", animations: "disabled" })
   }
 }
-async function selectRoom() {
+async function selectRoom(name = "#lounge") {
   await button(names.pick).click()
   const input = form.getByRole("searchbox")
-  await input.fill("#lounge")
-  const option = form.getByRole("button", { name: /^#lounge ·/ })
+  await input.fill(name)
+  const option = form.getByRole("button", { name: new RegExp("^" + name + " ·") })
   await option.click()
   await read("Channel type")
 }
+async function checkCleanup() {
+  const name = "#help"
+  const id = (await current()).rooms.find(room => room.name === name).id
+  assert.match(process.env.BLABBRR_SIM_PORT, /^\d+$/)
+  const guest = ircVisitor("pastvisitor", "127.0.0.1:" + process.env.BLABBRR_SIM_PORT)
+  try {
+    await guest.ready
+    const present = async expected => page.waitForFunction(async ({ id, expected }) => {
+      const result = await fetch("/api/buffers/" + id + "/members")
+      return result.ok && (await result.json()).members.some(member => member.nick === "pastvisitor") === expected
+    }, { id, expected }, { polling: 100 })
+    guest.send("JOIN " + name)
+    await present(true)
+    guest.send("PART " + name + " :finished")
+    await present(false)
+  } finally { guest.close() }
+  const clean = "Clean up past events…"
+  const review = "Preview cleanup"
+  const remove = "Permanently delete"
+  await selectRoom(name)
+  const before = await current()
+  await button(clean).click()
+  assert.equal(await button(review).isEnabled(), false)
+  const join = form.getByRole("checkbox", { name: "Joins", exact: true })
+  await join.click()
+  const old = form.getByRole("checkbox", { name: "Include imports and pre-upgrade history" })
+  assert.equal(await old.isChecked(), false)
+  await old.click()
+  await button(review).click()
+  await read("Includes imports and pre-upgrade history.")
+  await button(remove).waitFor()
+  await button("Cancel").click()
+  await old.click()
+  await checkWidths()
+  await capture("cleanup")
+  await button(review).click()
+  await button(remove).waitFor()
+  await read("Excludes imports and pre-upgrade history.")
+  assert.equal((await current()).expired, before.expired)
+  await checkWidths()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await capture("permanent-phone")
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await capture("permanent")
+  await button(remove).click()
+  await form.getByText(/^Event cleanup complete/).waitFor()
+  const after = await current()
+  assert.equal(after.cleanup.state, "done")
+  assert.equal(after.cleanup.total, after.cleanup.removed)
+  assert.ok(after.cleanup.removed >= 1)
+  assert.equal(after.expired, before.expired + after.cleanup.removed)
+  assert.deepEqual(after.logging, before.logging)
+  await button(clean).click()
+  await join.click()
+  await button(review).click()
+  await read("No events to remove")
+  assert.equal(await button(remove).count(), 0)
+  return { clean, review, remove }
+}
+
 async function checkLogging(id) {
   const events = ["Joins", "Parts", "Quits", "Nick changes", "Mode changes", "Topic changes", "Kicks"]
   const choice = (kind, label) => form.getByRole("group", { name: kind, exact: true })
@@ -187,8 +248,9 @@ try {
   await read("Retention saved.")
   assert.deepEqual(await room(),opening)
   const logging = await checkLogging(opening.id)
+  const cleanup = await checkCleanup()
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
-  console.log(JSON.stringify({names,summary,policy,warning,logging}))
+  console.log(JSON.stringify({names,summary,policy,warning,logging,cleanup}))
 } catch (error) {
   console.error((await form.textContent({timeout:500}).catch(() => "Storage unavailable"))?.slice(0,600),problems.slice(0,2))
   throw error

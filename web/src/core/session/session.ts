@@ -101,6 +101,7 @@ export type SessionOptions = {
     | "removeNetwork"
     | "importSoju"
     | "moveSoju"
+    | "confirmCleanup"
     | "saveLogging"
     | "setChannelType"
     | "confirmRetention"
@@ -166,6 +167,7 @@ export type Session = {
   readonly removeNetwork: (network: NetworkId) => Promise<void>
   readonly moveSoju: Api["moveSoju"]
   readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
+  readonly confirmCleanup: Api["confirmCleanup"]
   readonly saveLogging: Api["saveLogging"]
   readonly setChannelType: Api["setChannelType"]
   readonly confirmRetention: Api["confirmRetention"]
@@ -1380,6 +1382,7 @@ export function createSession(options: SessionOptions): Session {
       await api.removeNetwork(network)
       if (connection === stream) forget(network)
     },
+    confirmCleanup: command => api.confirmCleanup(command),
     saveLogging: change => api.saveLogging(change),
     setChannelType: (buffer, type) => api.setChannelType(buffer, type),
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),

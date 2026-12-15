@@ -24,17 +24,21 @@ fn open(rt: &mut Runtime<Window>) {
 }
 
 fn choose(rt: &mut Runtime<Window>) {
+    choose_room(rt, "#lounge");
+}
+
+fn choose_room(rt: &mut Runtime<Window>, name: &str) {
     edit_click(rt, "storage-choose");
-    replace_input(rt, "storage-search", "#lounge");
+    replace_input(rt, "storage-search", name);
     let list = panel(rt).picker.unwrap();
     assert_eq!(
         list.search,
-        "#lounge",
+        name,
         "typed {:?}",
         rt.state.form.get("storage-search")
     );
     assert_eq!(list.choices.len(), 1);
-    assert!(list.choices[0].label.starts_with("#lounge · "));
+    assert!(list.choices[0].label.starts_with(&format!("{name} · ")));
     edit_click(rt, "storage-choice-0");
     ready(rt);
 }
@@ -184,6 +188,7 @@ fn history_settings() {
     ready(rt);
     assert_eq!(panel(rt).draft.mode, "inherit");
     event_settings(rt, &web["logging"]);
+    past_events(rt, &web["cleanup"]);
 }
 
 fn event_settings(rt: &mut Runtime<Window>, web: &Value) {
@@ -260,4 +265,69 @@ fn event_settings(rt: &mut Runtime<Window>, web: &Value) {
     );
     change(rt, "Simnet", "reset");
     change(rt, "All networks", "reset");
+}
+
+fn past_events(rt: &mut Runtime<Window>, web: &Value) {
+    choose_room(rt, "#help");
+    named_control(&rt.elements(), "storage-clean", "button", &web["clean"]);
+    edit_click(rt, "storage-clean");
+    ready(rt);
+    let initial = panel(rt).cleanup.unwrap();
+    assert_eq!(initial.choices.len(), 7);
+    assert!(!initial.can_review && !initial.include_earlier);
+    for width in [1280., 640., 639., 390., 320., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        rt.settle_all();
+        rt.frame(0.016);
+        for row in &initial.choices {
+            let (x, _) = rt.find(&format!("cleanup-{}", row.key)).unwrap();
+            assert!(
+                (0.0..width).contains(&x),
+                "{} center {x} at {width}",
+                row.key
+            );
+        }
+    }
+    for row in &initial.choices {
+        let key = format!("cleanup-{}", row.key);
+        edit_click(rt, &key);
+        let draft = panel(rt).cleanup.unwrap();
+        assert_eq!(draft.choices.iter().filter(|row| row.selected).count(), 1);
+        assert!(draft.can_review);
+        edit_click(rt, &key);
+    }
+    edit_click(rt, "cleanup-part");
+    edit_click(rt, "cleanup-earlier");
+    named_control(&rt.elements(), "cleanup-review", "button", &web["review"]);
+    edit_click(rt, "cleanup-review");
+    ready(rt);
+    let review = panel(rt).cleanup.unwrap().review.unwrap();
+    assert_eq!(review.rows.len(), 1);
+    assert!(review.rows[0].starts_with("Parts · "));
+    assert_eq!(review.range, "Includes imports and pre-upgrade history.");
+    edit_click(rt, "cleanup-cancel");
+    assert!(panel(rt).cleanup.unwrap().include_earlier);
+    edit_click(rt, "cleanup-earlier");
+    edit_click(rt, "cleanup-review");
+    ready(rt);
+    assert_eq!(
+        panel(rt).cleanup.unwrap().review.unwrap().range,
+        "Excludes imports and pre-upgrade history."
+    );
+    named_control(&rt.elements(), "cleanup-confirm", "button", &web["remove"]);
+    edit_click(rt, "cleanup-confirm");
+    ready(rt);
+    wait_until(rt, |rt| {
+        panel(rt)
+            .progress
+            .is_some_and(|p| p.title == "Event cleanup complete")
+    });
+    assert!(panel(rt).can_clean);
+    edit_click(rt, "storage-clean");
+    edit_click(rt, "cleanup-part");
+    edit_click(rt, "cleanup-review");
+    ready(rt);
+    let review = panel(rt).cleanup.unwrap().review.unwrap();
+    assert_eq!(review.heading, "No events to remove");
+    assert!(review.confirm.is_none() && rt.find("cleanup-confirm").is_none());
 }

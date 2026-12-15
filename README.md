@@ -201,6 +201,10 @@ For example, to keep a month of announcements and all your other conversations, 
 
 Existing history stays intact. Skipped events can’t be recovered from blabbrr. Messages, actions, notices and errors still go into history. Use **Settings → Chat** to hide saved events. Offline imports have their own `--skip-events` option.
 
+To remove old events once, choose **Clean up past events**. Select the event types and choose **Preview cleanup**. The preview counts events to delete and events that stay protected. A more specific **Save** choice protects that event type. Imports and pre-upgrade history need a separate check mark.
+
+**Permanently delete** removes only reviewed events. You can stop cleanup and preview the remaining events later. Stopping cannot restore deleted events. The database can reuse space before the file shrinks. Cleanup leaves future logging and retention rules unchanged.
+
 **Expiry permanently removes messages from the server’s history.** Choosing **Keep forever** stops cleanup where that rule applies. A network or conversation with its own limit keeps that limit. Changing a rule cannot bring back expired messages. Cleanup runs in small batches. After an extended shutdown or a large clock change, check the server clock and review the paused cleanup in Storage. Uploaded files and separate backups have their own lifetimes.
 
 blabbrr rotates the search index as history grows. Each new index covers up to 250,000 message IDs. Rotation keeps earlier conversations searchable and leaves your retention rules alone.
