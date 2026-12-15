@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import type { RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+import type { LoggingChange, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
 
 import { createStorageEditor, storagePanel } from "./storage"
 
@@ -9,7 +9,7 @@ const year = { ...forever, days: 365 }
 
 function fixture(): StorageReport {
   return {
-    revision: 1, default: forever, expired: 0, lastCheck: 0, paused: false, fileBytes: 4096,
+    revision: 1, logging: { revision: 3, all: {}, networks: {}, rooms: {} }, default: forever, expired: 0, lastCheck: 0, paused: false, fileBytes: 4096,
     databaseBytes: 4096, walBytes: 8192, reusableBytes: 0,
     networks: [{ id: 1, name: "First", rule: year }, { id: 2, name: "Second", rule: null }],
     rooms: Array.from({ length: 400 }, (_, index) => ({
@@ -30,11 +30,12 @@ async function start(data = fixture()) {
   const confirm = vi.fn(() => Promise.resolve(data))
   const preview = vi.fn((_: RetentionChange) => Promise.resolve(impact))
   const setType = vi.fn(() => Promise.resolve(data))
-  const editor = createStorageEditor({ read, confirm, preview, setType, formFailure: () => () => {} })
+  const saveLogging = vi.fn((_: LoggingChange) => Promise.resolve(data))
+  const editor = createStorageEditor({ read, confirm, preview, setType, saveLogging, formFailure: () => () => {} })
   editor.dispatch({ kind: "enter" })
   await Promise.resolve()
   const panel = () => storagePanel(editor.get())
-  return { data, panel, dispatch: editor.dispatch, confirm, preview, setType, read }
+  return { data, panel, dispatch: editor.dispatch, confirm, preview, setType, read, saveLogging }
 }
 
 describe("history settings shared by web and Rune", () => {
@@ -206,5 +207,84 @@ describe("history settings shared by web and Rune", () => {
     expect(panel().review).toBeNull()
     dispatch({ kind: "confirm" })
     expect(confirm).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("choosing which events to keep", () => {
+  it("inherits each kind independently and can restore one kind in one channel", async () => {
+    const data = fixture()
+    data.logging = { revision: 13, all: { join: "skip", mode: "skip" }, networks: { 1: { mode: "save", quit: "skip" } }, rooms: { 10: { nick: "skip" } } }
+    const { dispatch, panel, saveLogging, preview, confirm } = await start(data)
+    dispatch({ kind: "select", text: "room-10" })
+    dispatch({ kind: "logging" })
+    const row = (key: string) => panel().logging?.rows.find(r => r.key === key)
+    expect(row("join")?.effective).toBe("skip")
+    expect(row("quit")?.effective).toBe("skip")
+    expect(row("mode")?.effective).toBe("save")
+    expect(row("nick")?.effective).toBe("skip")
+    expect(row("topic")?.effective).toBe("save")
+    expect(panel().logging?.rows).toHaveLength(7)
+    expect(panel().logging?.dirty).toBe(false)
+    dispatch({ kind: "event", text: "quit-save" })
+    dispatch({ kind: "event", text: "nick-inherit" })
+    dispatch({ kind: "event", text: "message-skip" })
+    expect(row("nick")?.effective).toBe("save")
+    expect(row("quit")?.options.find(o => o.selected)?.key).toBe("quit-save")
+    expect(panel().logging?.dirty).toBe(true)
+    dispatch({ kind: "saveEvents" })
+    expect(saveLogging).toHaveBeenCalledWith({ revision: 13, buffer: 10, rule: { quit: "save" } })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(preview).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(panel().logging).toBeNull()
+    dispatch({ kind: "select", text: "room-11" })
+    dispatch({ kind: "logging" })
+    expect(row("quit")?.effective).toBe("save")
+    expect(row("mode")?.effective).toBe("skip")
+  })
+
+  it("resets just this scope and cancels without changing the saved rule or a retention draft", async () => {
+    const data = fixture()
+    data.logging!.networks[1] = { part: "skip" }
+    const { dispatch, panel, saveLogging } = await start(data)
+    dispatch({ kind: "logging" })
+    expect(panel().logging?.rows.every(r => r.options.length === 2)).toBe(true)
+    dispatch({ kind: "event", text: "join-skip" })
+    dispatch({ kind: "event", text: "join-save" })
+    expect(panel().logging?.dirty).toBe(false)
+    dispatch({ kind: "back" })
+    dispatch({ kind: "select", text: "network-1" })
+    dispatch({ kind: "mode", text: "limited" })
+    dispatch({ kind: "count", text: "390" })
+    dispatch({ kind: "logging" })
+    dispatch({ kind: "resetEvents" })
+    dispatch({ kind: "back" })
+    expect(panel().draft.count).toBe("390")
+    expect(saveLogging).not.toHaveBeenCalled()
+    dispatch({ kind: "logging" })
+    expect(panel().logging?.dirty).toBe(false)
+    dispatch({ kind: "resetEvents" })
+    dispatch({ kind: "saveEvents" })
+    expect(saveLogging).toHaveBeenCalledWith({ revision: 3, network: 1, rule: {} })
+  })
+
+  it("reloads a change made on another device and ignores late replies after closing", async () => {
+    const { panel, dispatch, read, saveLogging } = await start()
+    const newer = fixture()
+    newer.logging = { revision: 4, all: { topic: "skip" }, networks: {}, rooms: {} }
+    saveLogging.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }))
+    read.mockResolvedValueOnce(newer)
+    dispatch({ kind: "logging" })
+    dispatch({ kind: "event", text: "mode-skip" })
+    dispatch({ kind: "saveEvents" })
+    await vi.waitFor(() => expect(panel().problem).toContain("another device"))
+    expect(panel().logging?.dirty).toBe(false)
+    expect(panel().logging?.rows.find(item => item.key === "topic")?.effective).toBe("skip")
+    dispatch({ kind: "event", text: "mode-skip" })
+    dispatch({ kind: "saveEvents" })
+    expect(saveLogging).toHaveBeenLastCalledWith({ revision: 4, rule: { mode: "skip", topic: "skip" } })
+    dispatch({ kind: "leave" })
+    await Promise.resolve()
+    expect(panel().scope).toBeNull()
   })
 })

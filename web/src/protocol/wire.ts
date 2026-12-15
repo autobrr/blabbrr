@@ -388,7 +388,21 @@ export function isConversational(kind: MessageKind): boolean {
 
 const retention = z.object({ days: id, count: id, includeEarlier: z.boolean() })
 const channelType = z.enum(["auto", "chat", "announce"])
+const eventKind = z.enum(["join", "part", "quit", "nick", "mode", "topic", "kick"])
+const eventRule = z.partialRecord(eventKind, z.enum(["save", "skip"]))
+const loggingReport = z.object({
+  revision: id,
+  all: eventRule,
+  networks: z.record(z.string(), eventRule),
+  rooms: z.record(z.string(), eventRule),
+})
+export type EventKind = z.infer<typeof eventKind>
+export type EventRule = z.infer<typeof eventRule>
+export type LoggingReport = z.infer<typeof loggingReport>
+export type LoggingChange = { revision: number; rule: EventRule; buffer?: BufferId; network?: NetworkId }
+
 export const storageReport = z.object({
+  logging: loggingReport.optional(),
   revision: id,
   default: retention,
   databaseBytes: id,

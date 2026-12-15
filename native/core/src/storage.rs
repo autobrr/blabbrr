@@ -6,6 +6,12 @@ pub enum StorageAction<'a> {
     Enter,
     Leave,
     Choose,
+    Logging,
+    Event(&'a str),
+    #[serde(rename = "resetEvents")]
+    ResetEvents,
+    #[serde(rename = "saveEvents")]
+    SaveEvents,
     Back,
     Earlier,
     Review,
@@ -35,6 +41,7 @@ pub struct StoragePanel {
     pub scope: Option<Scope>,
     pub draft: Draft,
     pub review: Option<Review>,
+    pub logging: Option<Logging>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +66,8 @@ pub struct Labels {
     pub retry: String,
     pub message_history: String,
     pub retention: String,
+    pub logging: String,
+    pub edit_events: String,
     pub previous: String,
     pub next: String,
     pub auto: String,
@@ -85,6 +94,7 @@ pub struct Choice {
 pub struct Scope {
     pub label: String,
     pub current: String,
+    pub events: Option<String>,
     pub inherited: Option<String>,
     pub channel: Option<Channel>,
     pub next: Option<String>,
@@ -94,6 +104,35 @@ pub struct Scope {
 pub struct Channel {
     pub r#type: String,
     pub auto: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Logging {
+    pub target: String,
+    pub help: String,
+    pub note: String,
+    pub summary: String,
+    pub reset: String,
+    pub can_reset: bool,
+    pub dirty: bool,
+    pub submit: String,
+    pub rows: Vec<EventRow>,
+}
+
+#[derive(Deserialize)]
+pub struct EventRow {
+    pub key: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub options: Vec<EventOption>,
+}
+
+#[derive(Deserialize)]
+pub struct EventOption {
+    pub key: String,
+    pub label: String,
+    pub selected: bool,
 }
 
 #[derive(Deserialize)]

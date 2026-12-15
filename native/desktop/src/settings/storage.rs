@@ -1,11 +1,16 @@
 use super::*;
-use blabbrr_core::storage::{Picker, Review, Scope, StorageAction as Action, StoragePanel};
+use blabbrr_core::storage::{
+    Logging, Picker, Review, Scope, StorageAction as Action, StoragePanel,
+};
 
 impl Window {
     pub(super) fn storage_settings(&self, panel: &StoragePanel) -> El {
         let rem = self.rem();
         let labels = &panel.labels;
         let busy = panel.busy.is_some();
+        if let Some(logging) = &panel.logging {
+            return event_settings(panel, logging, rem);
+        }
         let mut info = setting_group(0, &labels.message_history, rem);
         if let Some(usage) = &panel.usage {
             info = info.child(note("storage-usage", usage, rem));
@@ -256,8 +261,100 @@ impl Window {
                         tx.scroll_to_instant("drawer", 0., 0.);
                     }),
             );
-        body.child(rules)
+        let mut body = body.child(rules);
+        if let Some(summary) = &scope.events {
+            body = body.child(setting(4, &l.logging, summary, rem).child(action(
+                "storage-edit-events",
+                &l.edit_events,
+                Action::Logging,
+                busy,
+                rem,
+            )));
+        }
+        body
     }
+}
+
+fn event_settings(panel: &StoragePanel, logging: &Logging, rem: f32) -> El {
+    let busy = panel.busy.is_some();
+    let mut group = setting_group(0, &panel.labels.logging, rem);
+    if let Some(problem) = &panel.problem {
+        group = group.child(feedback("storage-error", problem, rem));
+    }
+    if let Some(status) = &panel.busy {
+        group = group.child(note("storage-status", status, rem).role("status"));
+    }
+    group = group
+        .child(
+            body_text(&logging.target, 0.875 * rem, 600., foreground())
+                .key("storage-event-scope")
+                .w_full()
+                .wrap(),
+        )
+        .child(note("storage-event-help", &logging.help, rem))
+        .child(note("storage-event-note", &logging.note, rem))
+        .child(action(
+            "storage-event-cancel",
+            &panel.labels.cancel,
+            Action::Back,
+            busy,
+            rem,
+        ))
+        .child(action(
+            "storage-event-reset",
+            &logging.reset,
+            Action::ResetEvents,
+            busy || !logging.can_reset,
+            rem,
+        ));
+    for event in &logging.rows {
+        let mut line = col()
+            .key(format!("storage-event-{}", event.key))
+            .label(&event.title)
+            .role("group")
+            .w_full()
+            .gap(0.25 * rem)
+            .child(
+                body_text(&event.title, 0.875 * rem, 500., foreground())
+                    .w_full()
+                    .wrap(),
+            );
+        if let Some(detail) = &event.detail {
+            line = line.child(note(
+                &format!("storage-event-{}-value", event.key),
+                detail,
+                rem,
+            ));
+        }
+        let mut actions = row().gap(0.25 * rem).w_full();
+        for option in &event.options {
+            let value = option.key.clone();
+            actions = actions.child(
+                settings_button(
+                    &format!("storage-event-{value}"),
+                    &option.label,
+                    option.selected,
+                    rem,
+                )
+                .px(0.375 * rem)
+                .grow(1.)
+                .checked(option.selected)
+                .disabled(busy)
+                .on_press(move |s: &mut Window| s.chat.storage(Action::Event(&value))),
+            );
+        }
+        group = group.child(line.child(actions));
+    }
+    group
+        .child(note("storage-event-summary", &logging.summary, rem).role("status"))
+        .child(
+            settings_button("storage-event-save", &logging.submit, true, rem)
+                .disabled(busy || !logging.dirty)
+                .on_press(|s: &mut Window, tx: &mut Tx| {
+                    s.chat.storage(Action::SaveEvents);
+                    tx.scroll_to_instant("drawer", 0., 0.);
+                }),
+        )
 }
 
 fn storage_review(panel: &StoragePanel, review: &Review, rem: f32, dark: bool) -> El {
