@@ -314,3 +314,85 @@ func TestRemovingArchivedHistoryEvictsTheOldText(t *testing.T) {
 		t.Fatalf("deleted #1: %v", err)
 	}
 }
+
+func TestCommonSearchDoesNotOpenOlderBlocksForAFullPage(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	r.say(t, archiveFixture(t, r.help, 0, 64)...)
+	compressed := archiveFixture(t, r.lounge, 64, 192)
+	recent := archiveFixture(t, r.help, 64, 192)
+	var drafts []Draft
+	var want []domain.MessageID
+	for i := range compressed {
+		drafts = append(drafts, recent[i])
+		want = append(want, domain.MessageID(64+len(drafts)))
+		if i%6 != 0 {
+			compressed[i].Text = "some other message"
+		} else {
+			want = append(want, domain.MessageID(65+len(drafts)))
+		}
+		drafts = append(drafts, compressed[i])
+	}
+	r.say(t, drafts...)
+	sealForTest(t, r, r.help, 64)
+	sealForTest(t, r, r.lounge, 448)
+	if _, err := r.store.writer.ExecContext(ctx, "UPDATE history_blocks SET data=x'00' WHERE last_id=64"); err != nil {
+		t.Fatal(err)
+	}
+	req := SearchRequest{Text: "Example.Scene", Limit: 40}
+	for n := range 4 {
+		page, err := r.reader.Search(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Hits) != req.Limit || page.Next != want[len(want)-req.Limit] {
+			t.Fatalf("page %d: hits %d, next %d", n, len(page.Hits), page.Next)
+		}
+		for i, m := range page.Hits {
+			id := want[len(want)-1]
+			if m.ID != id {
+				t.Fatalf("page %d hit %d got #%d, want #%d", n, i, m.ID, id)
+			}
+			want = want[:len(want)-1]
+		}
+		req.Before = page.Next
+	}
+	req.Before = 65
+	if _, err := r.reader.Search(ctx, req); !errors.Is(err, errBlock) {
+		t.Fatalf("expected the damaged block when searching earlier: %v", err)
+	}
+}
+
+func TestInterleavedSearchKeepsSparseMatchesInOrder(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	if _, err := r.store.writer.ExecContext(ctx, "UPDATE search_ranges SET last_id=251"); err != nil {
+		t.Fatal(err)
+	}
+	var drafts []Draft
+	var want []domain.MessageID
+	for n := range 80 {
+		for i := range 6 {
+			q := "some other message"
+			if i == 3 && n%9 == 0 {
+				q = "comet RareComet"
+			}
+			drafts = append(drafts, line(r.help, n, "user", q))
+			if i == 3 && n%9 == 0 {
+				want = append(want, domain.MessageID(len(drafts)))
+			}
+		}
+		drafts = append(drafts, line(r.lounge, n, "bot", fmt.Sprintf("comet in a repeating long line with a different number %d", n)))
+		want = append(want, domain.MessageID(len(drafts)))
+	}
+	r.say(t, drafts...)
+	sealForTest(t, r, r.lounge, 560)
+	sealForTest(t, r, r.help, 280)
+	slices.Reverse(want)
+	for _, limit := range []int{1, 2, 7, 40, 200} {
+		got := archiveHits(t, r, SearchRequest{Text: "comet", Limit: limit})
+		if !slices.Equal(ids(got), want) {
+			t.Fatalf("limit %d got %d mixed matches, want %d", limit, len(got), len(want))
+		}
+	}
+}

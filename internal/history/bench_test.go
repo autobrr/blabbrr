@@ -225,7 +225,8 @@ func BenchmarkAnnounceHistory(b *testing.B) {
 	b.ReportMetric(float64(count)/b.Elapsed().Seconds(), "lines/s")
 }
 
-func BenchmarkUnreadAcrossRooms(b *testing.B) {
+func seedBusyRooms(b *testing.B) (*Store, []Draft) {
+	b.Helper()
 	ctx := b.Context()
 	store, existing := openBenchStore(b)
 	reader := store.Reader()
@@ -233,7 +234,7 @@ func BenchmarkUnreadAcrossRooms(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	var batch [400]Draft
+	batch := make([]Draft, 400)
 	for i := range batch {
 		room, _, err := store.EnsureBuffer(ctx, meta.Network, "#room"+strconv.Itoa(i), domain.BufferChannel, false)
 		if err != nil {
@@ -246,10 +247,17 @@ func BenchmarkUnreadAcrossRooms(b *testing.B) {
 			batch[j].Time = 1_750_000_000_000 + domain.UnixMilli(i)
 			batch[j].Highlight = i%32 == 0
 		}
-		if _, err := store.Append(ctx, batch[:]...); err != nil {
+		if _, err := store.Append(ctx, batch...); err != nil {
 			b.Fatal(err)
 		}
 	}
+	return store, batch
+}
+
+func BenchmarkUnreadAcrossRooms(b *testing.B) {
+	ctx := b.Context()
+	store, batch := seedBusyRooms(b)
+	reader := store.Reader()
 	b.ReportAllocs()
 	for b.Loop() {
 		rooms, err := reader.Buffers(ctx)
@@ -268,6 +276,59 @@ func BenchmarkUnreadAcrossRooms(b *testing.B) {
 		}
 		if active != len(batch) {
 			b.Fatalf("got %d rooms with messages, want %d", active, len(batch))
+		}
+	}
+}
+
+func seedCompressedRooms(b *testing.B) (*Store, domain.MessageID) {
+	b.Helper()
+	ctx := b.Context()
+	store, batch := seedBusyRooms(b)
+	if err := store.PrepareCompression(ctx); err != nil {
+		b.Fatal(err)
+	}
+	last := domain.MessageID(256 * len(batch))
+	for _, item := range batch {
+		sealed, err := store.Seal(ctx, SealRequest{Buffer: item.Buffer, Through: last, Cutoff: time.Now().Add(time.Hour)})
+		if err != nil || sealed.Records != 256 {
+			b.Fatalf("compressed %d messages: %v", sealed.Records, err)
+		}
+	}
+	return store, last
+}
+
+func BenchmarkSearchMissingFromCompressedRooms(b *testing.B) {
+	ctx := b.Context()
+	store, _ := seedCompressedRooms(b)
+	if err := indexGroups(ctx, store.writer); err != nil {
+		b.Fatal(err)
+	}
+	reader := store.Reader()
+	req := SearchRequest{Text: "missing phrase", Limit: 40}
+	b.ReportAllocs()
+	for b.Loop() {
+		page, err := reader.Search(ctx, req)
+		if err != nil || len(page.Hits) != 0 || page.Next != 0 {
+			b.Fatalf("got %d hits, next %d: %v", len(page.Hits), page.Next, err)
+		}
+	}
+}
+
+func BenchmarkSearchAcrossCompressedRooms(b *testing.B) {
+	ctx := b.Context()
+	store, last := seedCompressedRooms(b)
+	reader := store.Reader()
+	req := SearchRequest{Text: "incoming", Limit: 40, Before: last/2 + 1}
+	b.ReportAllocs()
+	for b.Loop() {
+		page, err := reader.Search(ctx, req)
+		if err != nil || len(page.Hits) != req.Limit || page.Next != req.Before-domain.MessageID(req.Limit) {
+			b.Fatalf("got %d hits, next %d: %v", len(page.Hits), page.Next, err)
+		}
+		for i, m := range page.Hits {
+			if m.ID != req.Before-1-domain.MessageID(i) {
+				b.Fatalf("unexpected hit %d at position %d", m.ID, i)
+			}
 		}
 	}
 }

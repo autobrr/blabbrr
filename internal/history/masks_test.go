@@ -48,7 +48,12 @@ func TestCompressedSearchRetainsMatchesWhenGroupMasksChange(t *testing.T) {
 	if err := verifyIndexes(ctx, r.store.writer); err != nil {
 		t.Fatal(err)
 	}
-	for _, sql := range []string{"UPDATE history_block_masks SET bits=x'00'", "DELETE FROM history_block_masks", "UPDATE history_block_filters SET catalog=x'00'"} {
+	for _, sql := range []string{
+		"UPDATE history_block_masks SET bits=x'00'",
+		"DELETE FROM history_block_masks",
+		"UPDATE history_block_filters SET catalog=x'00'",
+		"UPDATE history_block_filters SET summary=x'00'",
+	} {
 		if _, err := r.store.writer.ExecContext(ctx, sql); err != nil {
 			t.Fatal(err)
 		}
