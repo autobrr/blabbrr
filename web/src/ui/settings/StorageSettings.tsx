@@ -13,22 +13,28 @@ export function StorageSettings() {
     preview: lookups.previewRetention,
     confirm: session.confirmRetention,
     setType: session.setChannelType,
+    saveLogging: session.saveLogging,
     formFailure: session.formFailure,
   }), [lookups, session])
   const state = useSyncExternalStore(editor.subscribe, editor.get)
   const { dispatch } = editor
-  const { busy, problem, saved, paused, usage, warning, scope, draft, picker, review, labels } = useMemo(() => storagePanel(state), [state])
+  const { busy, problem, saved, paused, usage, warning, scope, draft, picker, review, logging, labels } = useMemo(() => storagePanel(state), [state])
   const back = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const status = useRef<HTMLElement>(null)
   const choosing = picker !== null
+  const editing = logging !== null
+  const eventButton = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
   useEffect(() => {
     dispatch({ kind: "enter" })
     return () => dispatch({ kind: "leave" })
   }, [dispatch])
   useEffect(() => {
-    if (review) back.current?.focus()
-  }, [review])
+    if (review || editing) back.current?.focus()
+    else if (wasEditing.current) eventButton.current?.focus({ preventScroll: true })
+    wasEditing.current = editing
+  }, [review, editing])
 
   useEffect(() => {
     if (choosing) search.current?.focus()
@@ -39,7 +45,7 @@ export function StorageSettings() {
 
   return (
     <div className="storage-settings" aria-busy={!!busy}>
-      <section className="setting" ref={status}>
+      {!logging && <section className="setting" ref={status}>
         <h3>{labels.messageHistory}</h3>
         {usage && <p className="settings-hint">{usage}</p>}
         {warning && <p role="status" className="text-sm text-destructive">{warning}</p>}
@@ -52,7 +58,7 @@ export function StorageSettings() {
             <Button disabled={!!busy} variant="outline" onClick={() => dispatch({ kind: "resume" })}>{labels.resume}</Button>
           </>
         )}
-      </section>
+      </section>}
       {picker ? (
         <section className="setting">
           <h3>{labels.change}</h3>
@@ -71,6 +77,39 @@ export function StorageSettings() {
             {picker.next && <Button variant="outline" onClick={() => dispatch({ kind: "next" })}>{labels.next}</Button>}
             <Button variant="ghost" onClick={() => dispatch({ kind: "back" })}>{labels.cancel}</Button>
           </div>
+        </section>
+      ) : logging ? (
+        <section className="setting min-w-0" ref={status}>
+          <h3>{labels.logging}</h3>
+          {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+          {busy && <p role="status" className="text-sm">{busy}</p>}
+          <p className="font-medium break-words">{logging.target}</p>
+          <p className="settings-hint">{logging.help}</p>
+          <p className="settings-hint">{logging.note}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={back} variant="outline" disabled={!!busy} onClick={() => dispatch({ kind: "back" })}>{labels.cancel}</Button>
+            <Button variant="outline" disabled={!!busy || !logging.canReset} onClick={() => dispatch({ kind: "resetEvents" })}>{logging.reset}</Button>
+          </div>
+          <div className="@container grid min-w-0 gap-4">
+            {logging.rows.map(row => (
+              <div key={row.key} className="grid min-w-0 gap-1 @min-[27rem]:grid-cols-[1fr_auto] @min-[27rem]:items-center" role="group" aria-label={row.title}>
+                <div>
+                  <h4 className="text-sm font-medium">{row.title}</h4>
+                  {row.detail && <p className="settings-hint">{row.detail}</p>}
+                </div>
+                <div className="grid min-w-0 auto-cols-fr grid-flow-col gap-1 @min-[27rem]:w-52">
+                  {row.options.map(option => (
+                    <Button key={option.key} className="min-w-0 px-2" aria-pressed={option.selected} disabled={!!busy}
+                      variant={option.selected ? "default" : "outline"} onClick={() => dispatch({ kind: "event", text: option.key })}>
+                      {option.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="settings-hint" role="status">{logging.summary}</p>
+          <Button disabled={!!busy || !logging.dirty} onClick={() => dispatch({ kind: "saveEvents" })}>{logging.submit}</Button>
         </section>
       ) : review ? (
         <section className="setting">
@@ -136,6 +175,13 @@ export function StorageSettings() {
             <p className="settings-hint">{labels.protected}</p>
             <Button disabled={!!busy} onClick={() => dispatch({ kind: "review" })}>{labels.review}</Button>
           </section>
+          {scope.events && (
+            <section className="setting">
+              <h3>{labels.logging}</h3>
+              <p className="settings-hint">{scope.events}</p>
+              <Button ref={eventButton} variant="outline" disabled={!!busy} onClick={() => dispatch({ kind: "logging" })}>{labels.editEvents}</Button>
+            </section>
+          )}
         </>
       )}
     </div>

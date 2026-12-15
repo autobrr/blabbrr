@@ -82,7 +82,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
-			} else {
+			} else if !b.logging.Skips(op.network, draft.Buffer, draft.Kind) {
 				pending = append(pending, draft)
 				if b.options.Autobrr {
 					outbound = append(outbound, running.live.prepare(op.line))
@@ -207,4 +207,15 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,
 	}, nil
+}
+
+func (b *Bouncer) SetLogging(ctx context.Context, change history.LoggingChange) error {
+	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+		updated, err := b.store.SetLogging(ctx, change)
+		if err == nil {
+			b.logging = updated
+		}
+		return struct{}{}, err
+	})
+	return err
 }

@@ -75,6 +75,7 @@ type RoomRetention struct {
 }
 
 type Storage struct {
+	Logging         Logging            `json:"logging"`
 	PendingWALPages int64              `json:"pendingWalPages,omitempty"`
 	FileBytes       int64              `json:"fileBytes"`
 	WALBytes        int64              `json:"walBytes"`
@@ -96,6 +97,10 @@ func (r *Reader) Storage(ctx context.Context, detect func(string, string) string
 	}
 	defer rollback(tx)
 	current, err := storage(ctx, tx, detect)
+	if err != nil {
+		return Storage{}, err
+	}
+	current.Logging, err = readLogging(ctx, tx)
 	if err != nil {
 		return Storage{}, err
 	}

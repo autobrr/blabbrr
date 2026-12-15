@@ -338,6 +338,7 @@ export function input(raw: string) {
         preview: (change) => api.previewRetention(change),
         confirm: session.confirmRetention,
         setType: session.setChannelType,
+        saveLogging: session.saveLogging,
         formFailure: session.formFailure,
       })
       storage.subscribe(() => { cachedStorage = undefined })

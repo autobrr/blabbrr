@@ -78,6 +78,7 @@ type Options struct {
 }
 
 type Bouncer struct {
+	logging         history.Logging
 	moves           []moveReview
 	moving          atomic.Bool
 	ingestStats     ingestion
@@ -155,6 +156,11 @@ func (b *Bouncer) Run(ctx context.Context) error {
 	if err := b.loadRelays(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
+	logging, err := b.reader.Logging(ctx)
+	if err != nil && ctx.Err() == nil {
+		return err
+	}
+	b.logging = logging
 	if err := b.startSavedNetworks(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}

@@ -197,6 +197,10 @@ For example, to keep a month of announcements and all your other conversations, 
 - Messages received before the upgrade and imported messages stay unless you include them. Their dates come from the original history. Your own messages, bookmarks and highlights stay protected, so a conversation can contain more than the chosen count.
 - **Auto** recognises announcement channels by matching the server and channel against autobrr’s tracker definitions. You can override the label with **Chat** or **Announce**. Changing the label preserves the retention rule and access for autobrr.
 
+**Choose events** controls what blabbrr saves from now on, including events played back after a reconnect. All event types start enabled. Choose **Save** or **Skip** for joins, parts, quits, nick changes, mode changes, topic changes and kicks. **Inherit** follows the network or the default for that event. A conversation can save joins even when its network skips them.
+
+Existing history stays intact. Skipped events can’t be recovered from blabbrr. Messages, actions, notices and errors still go into history. Use **Settings → Chat** to hide saved events. Offline imports have their own `--skip-events` option.
+
 **Expiry permanently removes messages from the server’s history.** Choosing **Keep forever** stops cleanup where that rule applies. A network or conversation with its own limit keeps that limit. Changing a rule cannot bring back expired messages. Cleanup runs in small batches. After an extended shutdown or a large clock change, check the server clock and review the paused cleanup in Storage. Uploaded files and separate backups have their own lifetimes.
 
 blabbrr rotates the search index as history grows. Each new index covers up to 250,000 message IDs. Rotation keeps earlier conversations searchable and leaves your retention rules alone.

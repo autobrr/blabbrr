@@ -183,4 +183,81 @@ fn history_settings() {
     edit_click(rt, "storage-confirm");
     ready(rt);
     assert_eq!(panel(rt).draft.mode, "inherit");
+    event_settings(rt, &web["logging"]);
+}
+
+fn event_settings(rt: &mut Runtime<Window>, web: &Value) {
+    let change = |rt: &mut Runtime<Window>, target: &str, key: &str| {
+        edit_click(rt, "storage-choose");
+        let choices = panel(rt).picker.unwrap().choices;
+        let index = choices.iter().position(|v| v.label == target).unwrap();
+        edit_click(rt, &format!("storage-choice-{index}"));
+        ready(rt);
+        edit_click(rt, "storage-edit-events");
+        let join = &panel(rt).logging.unwrap().rows[0];
+        if target == "All networks" {
+            assert_eq!(join.options.len(), 2);
+        } else if key == "join-save" {
+            assert_eq!(join.detail.as_deref(), Some("Skipped · All networks"));
+        }
+        edit_click(rt, &format!("storage-event-{key}"));
+        edit_click(rt, "storage-event-save");
+        ready(rt);
+    };
+    change(rt, "All networks", "join-skip");
+    change(rt, "Simnet", "join-save");
+    choose(rt);
+    edit_click(rt, "storage-edit-events");
+    let rows = panel(rt).logging.unwrap().rows;
+    assert_eq!(rows[0].detail.as_deref(), Some("Saved · Network"));
+    assert_eq!(rows.len(), 7);
+    for width in [1280., 640., 639., 390., 320., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        rt.settle_all();
+        rt.frame(0.016);
+        for row in &rows {
+            for option in &row.options {
+                let key = format!("storage-event-{}", option.key);
+                let (x, _) = rt.find(&key).unwrap_or_else(|| panic!("{key} at {width}"));
+                assert!((0.0..width).contains(&x), "{key} at {width}");
+            }
+        }
+    }
+    for (i, event) in rows.iter().enumerate() {
+        assert_eq!(event.title, web["events"][i]);
+        assert_eq!(event.options.len(), 3);
+        assert!(event.options[0].selected);
+        edit_click(rt, &format!("storage-event-{}-skip", event.key));
+        assert!(panel(rt).logging.unwrap().rows[i].options[2].selected);
+    }
+    edit_click(rt, "storage-event-cancel");
+    edit_click(rt, "storage-edit-events");
+    assert!(!panel(rt).logging.unwrap().dirty);
+    for key in ["join-skip", "quit-save", "part-skip", "part-inherit"] {
+        edit_click(rt, &format!("storage-event-{key}"));
+    }
+    assert_eq!(panel(rt).logging.unwrap().summary, web["summary"]);
+    edit_click(rt, "storage-event-save");
+    ready(rt);
+    assert_eq!(panel(rt).saved.as_deref(), Some("Event settings saved."));
+    assert_eq!(
+        panel(rt).scope.unwrap().events.as_deref(),
+        web["summary"].as_str()
+    );
+    edit_click(rt, "storage-edit-events");
+    let saved = panel(rt).logging.unwrap();
+    assert!(
+        saved.rows[0].options[2].selected
+            && saved.rows[1].options[0].selected
+            && saved.rows[2].options[1].selected
+    );
+    edit_click(rt, "storage-event-reset");
+    edit_click(rt, "storage-event-save");
+    ready(rt);
+    assert_eq!(
+        panel(rt).scope.unwrap().events.as_deref(),
+        Some("All event types are saved.")
+    );
+    change(rt, "Simnet", "reset");
+    change(rt, "All networks", "reset");
 }

@@ -1,6 +1,9 @@
-import type { ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+import type { EventRule, LoggingChange, ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+
+import { eventChoices } from "./eventLogging"
 
 type Port = {
+  saveLogging: (change: LoggingChange) => Promise<StorageReport>
   read: () => Promise<StorageReport>
   preview: (change: RetentionChange) => Promise<RetentionPreview>
   confirm: (confirmation: string) => Promise<StorageReport>
@@ -13,6 +16,7 @@ type Mode = "inherit" | "forever" | "limited"
 type Draft = { mode: Mode; days: string; count: string; earlier: boolean }
 type Review = { preview: RetentionPreview; change: RetentionChange }
 type State = {
+  events: EventRule | null
   data: StorageReport | null
   selected: string
   draft: Draft
@@ -25,6 +29,8 @@ type State = {
 }
 
 export type StorageAction =
+  | { kind: "logging" | "saveEvents" | "resetEvents" }
+  | { kind: "event"; text: string }
   | { kind: "enter" | "leave" | "choose" | "back" | "earlier" | "review" | "resume" | "confirm" | "next" | "previous" }
   | { kind: "select" | "search" | "days" | "count"; text: string }
   | { kind: "mode"; text: Mode }
@@ -33,6 +39,7 @@ export type StorageAction =
 const forever = { days: 0, count: 0, includeEarlier: false }
 const pageSize = 8
 const start: State = {
+  events: null,
   data: null, selected: "default", draft: draftOf(forever), search: null, offset: 0, review: null,
   busy: null, problem: null, saved: null,
 }
@@ -190,9 +197,11 @@ export function storagePanel(state: State) {
   const matches = search === null ? [] : all.filter(item => item.label.toLowerCase().includes(search.trim().toLowerCase()))
   const room = scope?.room
   const source = room?.detectedBy
+  const logging = data?.logging && scope ? eventChoices(data.logging, scope, state.events) : null
   const picked = draft.mode === "inherit" ? scope?.parent : null
   return {
     labels: {
+      logging: "Event logging", editEvents: "Choose events",
       messageHistory: "Message history", retention: "Retention", previous: "Previous", next: "Next",
       auto: "Auto", chat: "Chat", announce: "Announce",
       change: "Choose network or conversation", find: "Find a network, channel or DM", none: "No conversations match.",
@@ -213,7 +222,9 @@ export function storagePanel(state: State) {
       search, previous: offset > 0, next: offset + pageSize < matches.length,
       choices: matches.slice(offset, offset + pageSize).map(item => ({ key: item.key, label: item.label, summary: current(item) })),
     },
+    logging: logging?.editor ?? null,
     scope: scope ? {
+      events: logging?.summary ?? null,
       label: scope.label, current: current(scope), inherited: scope.parent ? "Inherit from " + scope.source : null,
       channel: room?.kind === "channel" ? {
         type: room.type,
@@ -239,7 +250,7 @@ export function createStorageEditor(port: Port) {
     const scope = all.find(item => item.key === selected) ?? all[0]
     if (scope) update({ ...start, data, selected: scope.key, draft: draftOf(scope.rule), saved })
   }
-  const run = async <T>(busy: string, request: () => Promise<T>, apply: (result: T) => void) => {
+  const run = async <T>(busy: string, request: () => Promise<T>, apply: (result: T) => void, conflict?: () => void) => {
     const id = ++turn
     const failure = port.formFailure()
     update({ busy, saved: null, problem: null })
@@ -247,6 +258,10 @@ export function createStorageEditor(port: Port) {
       const result = await request()
       if (turn === id) apply(result)
     } catch (error) {
+      if (turn === id && conflict && error instanceof Error && "status" in error && error.status === 409) {
+        conflict()
+        return
+      }
       failure(error)
       if (turn === id) update({ busy: null, review: null, problem: error instanceof Error ? error.message : "Could not update storage settings." })
     }
@@ -267,12 +282,32 @@ export function createStorageEditor(port: Port) {
     const scope = scopes(data).find(item => item.key === selected)
     if (!scope) return
     if (action.kind === "back") {
-      update({ search: null, review: null, problem: null })
+      update({ search: null, review: null, events: null, problem: null })
       return
     }
     if (review) {
       if (action.kind === "confirm") {
         void run("Saving retention", () => port.confirm(review.preview.confirmation), result => select(result, selected, "resume" in review.change ? "Cleanup resumed." : "Retention saved."))
+      }
+      return
+    }
+    if (action.kind === "logging" || state.events) {
+      if (!data.logging || state.search !== null) return
+      const events = eventChoices(data.logging, scope, state.events)
+      if (action.kind === "logging") update({ events: events.saved, problem: null, saved: null })
+      if (action.kind === "event") update({ events: events.edit(action.text), problem: null })
+      if (action.kind === "resetEvents") update({ events: {}, problem: null })
+      if (action.kind === "saveEvents" && events.editor?.dirty) {
+        void run("Saving event settings", () => port.saveLogging(events.change), result => {
+          update({ data: result, events: null, busy: null, saved: "Event settings saved." })
+        }, () => {
+          void run("Reading storage", port.read, latest => {
+            select(latest, selected)
+            const target = scopes(latest).find(item => item.key === selected)
+            const events = target && latest.logging ? eventChoices(latest.logging, target, null).saved : null
+            update({ events, problem: "Event settings changed on another device. Review the current choices and try again." })
+          })
+        })
       }
       return
     }
@@ -313,6 +348,9 @@ export function createStorageEditor(port: Port) {
         })
         return
       }
+      case "event":
+      case "resetEvents":
+      case "saveEvents":
       case "confirm": return
       default: return action.kind satisfies never
     }

@@ -32,11 +32,82 @@ async function selectRoom() {
   await option.click()
   await read("Channel type")
 }
+async function checkLogging(id) {
+  const events = ["Joins", "Parts", "Quits", "Nick changes", "Mode changes", "Topic changes", "Kicks"]
+  const choice = (kind, label) => form.getByRole("group", { name: kind, exact: true })
+    .getByRole("button", { name: label, exact: true })
+  const edit = async () => {
+    await button("Choose events").click()
+    await read("Event logging")
+    await button("Save event settings").waitFor()
+  }
+  const at = async name => {
+    await button(names.pick).click()
+    await form.getByRole("button", { name }).click()
+    await edit()
+  }
+  const save = async () => {
+    await button("Save event settings").click()
+    await read("Event settings saved.")
+  }
+  await at(/^All networks/)
+  assert.equal(await choice("Joins", "Inherit").count(), 0)
+  await choice("Joins", "Skip").click()
+  await save()
+  await at(/^Simnet/)
+  await read("Skipped · All networks")
+  await choice("Joins", "Save").click()
+  await save()
+  await selectRoom()
+  await edit()
+  await read("Saved · Network")
+  await checkWidths()
+  for (const kind of events) {
+    assert.equal(await choice(kind, "Inherit").getAttribute("aria-pressed"), "true")
+    await choice(kind, "Skip").click()
+    assert.equal(await choice(kind, "Skip").getAttribute("aria-pressed"), "true")
+  }
+  await button("Cancel").click()
+  assert.equal((await current()).logging.rooms[id], undefined)
+  await edit()
+  await choice("Joins", "Skip").click()
+  await choice("Quits", "Save").click()
+  await choice("Parts", "Skip").click()
+  await choice("Parts", "Inherit").click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await form.getByRole("group", { name: "Joins", exact: true }).scrollIntoViewIfNeeded()
+  await capture("events-phone")
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await capture("events")
+  await save()
+  assert.deepEqual((await current()).logging.rooms[id], { join: "skip", quit: "save" })
+  await edit()
+  assert.equal(await choice("Joins", "Skip").getAttribute("aria-pressed"), "true")
+  const summary = await form.getByRole("status").filter({ hasText: "Skipping" }).textContent()
+  await button("Inherit all events").click()
+  await save()
+  assert.equal((await current()).logging.rooms[id], undefined)
+  for (const [target, reset] of [[/^Simnet/, "Inherit all events"], [/^All networks/, "Set all to Save"]]) {
+    await at(target)
+    await button(reset).click()
+    await save()
+  }
+  const result = (await current()).logging
+  assert.deepEqual(result.all, {})
+  assert.deepEqual(result.networks, {})
+  return { events, summary }
+}
+
 async function checkWidths() {
   for (const width of [1280, 640, 639, 390, 320, 1280]) {
     await page.setViewportSize({ width, height: 800 })
-    await form.waitFor()
-    assert(await panel.evaluate(panel => [panel, ...panel.querySelectorAll(".settings-section,.setting,button")].every(e => e.scrollWidth <= e.clientWidth + 1)), "storage overflow at " + width)
+    const view = width < 640 ? "section" : "split"
+    await panel.locator(`.settings[data-view="${view}"] .storage-settings`).waitFor()
+    await panel.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)))
+    const overflow = await panel.evaluate(panel => [panel, ...panel.querySelectorAll(".settings-section,.setting,button")]
+      .filter(e => e.scrollWidth > e.clientWidth + 1)
+      .map(e => [e.tagName, e.innerText.slice(0, 40), e.clientWidth, e.scrollWidth]))
+    assert.deepEqual(overflow, [], "storage overflow at " + width + " " + JSON.stringify(overflow))
   }
 }
 try {
@@ -115,8 +186,9 @@ try {
   await button(names.save).click()
   await read("Retention saved.")
   assert.deepEqual(await room(),opening)
+  const logging = await checkLogging(opening.id)
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
-  console.log(JSON.stringify({names,summary,policy,warning}))
+  console.log(JSON.stringify({names,summary,policy,warning,logging}))
 } catch (error) {
   console.error((await form.textContent({timeout:500}).catch(() => "Storage unavailable"))?.slice(0,600),problems.slice(0,2))
   throw error

@@ -2,6 +2,7 @@ import {
   storageReport,
   retentionPreview,
   type StorageReport,
+  type LoggingChange,
   type ChannelType,
   type RetentionChange,
   type RetentionPreview,
@@ -182,6 +183,7 @@ export type Api = {
   readonly storage: () => Promise<StorageReport>
   readonly previewRetention: (change: RetentionChange) => Promise<RetentionPreview>
   readonly confirmRetention: (confirmation: string) => Promise<StorageReport>
+  readonly saveLogging: (change: LoggingChange) => Promise<StorageReport>
   readonly setChannelType: (buffer: BufferId, type: ChannelType) => Promise<StorageReport>
   readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
@@ -336,6 +338,7 @@ export function createApi(options: ApiOptions = {}): Api {
     storage: () => request("GET", "/api/storage", storageReport),
     previewRetention: (change) => request("POST", "/api/storage/preview", retentionPreview, { body: change, timeoutMs: 610_000 }),
     confirmRetention: (confirmation) => request("PUT", "/api/storage/retention", storageReport, { body: { confirmation } }),
+    saveLogging: change => request("PUT", "/api/storage/logging", storageReport, { body: change }),
     setChannelType: (buffer, type) => request("PUT", `/api/buffers/${buffer}/type`, storageReport, { body: { type } }),
     mentionWords: async (signal) => (await request("GET", "/api/mention-words", mentionWords, { signal })).words,
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,

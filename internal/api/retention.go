@@ -82,3 +82,15 @@ func (s *Server) channelType(w http.ResponseWriter, r *http.Request) {
 	}
 	s.storage(w, r)
 }
+
+func (s *Server) saveLogging(w http.ResponseWriter, r *http.Request) {
+	var body history.LoggingChange
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.chat.SetLogging(r.Context(), body); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.storage(w, r)
+}
