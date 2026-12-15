@@ -81,6 +81,9 @@ func BenchmarkAutobrrWhileSearchingAndExpiring(b *testing.B) {
 	var expired int64
 	for b.Loop() {
 		if epoch > 0 && epoch%129 == 0 {
+			if err := p.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+				b.Fatal(err)
+			}
 			p.send(b, "QUIT")
 			p.closed(b)
 			p = join()

@@ -14,7 +14,7 @@ import (
 const (
 	burstLimit   = 64
 	drainTimeout = 5 * time.Second
-	burstDelay   = 2 * time.Millisecond
+	burstDelay   = 12 * time.Millisecond
 )
 
 type operation struct {

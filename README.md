@@ -1,6 +1,6 @@
 # blabbrr
 
-blabbrr is a self-hosted IRC client for tracker chat. It stays connected when you close your browser and syncs chat history and read markers across devices.
+blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
 
 ![The #lounge conversation in blabbrr on desktop](site/screenshots/showcase/chat.png)
 
@@ -26,11 +26,13 @@ On macOS the desktop app asks for Keychain access again after each update, so ch
 
 ## Connect to IRC
 
-Choose **Add a network** in the sidebar. Pick a tracker, enter an IRC server such as `irc.example.net:6697`, or select **Import from soju**. blabbrr signs in and rejoins your channels after a reconnect.
+Choose **Add a network** in the sidebar. Pick a tracker or enter an IRC server such as `irc.example.net:6697`. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
+
+If you already use soju, **Import from soju** connects through that server. To share announcements with autobrr, use a direct IRC connection.
 
 ### Send live announcements to autobrr
 
-blabbrr can share its direct IRC connection with one autobrr client per network. The listener is off by default. autobrr can read new channel messages but cannot send commands upstream or fetch history. It can miss announcements while disconnected.
+blabbrr can share its direct IRC connection with one autobrr client per network. The listener is off by default. autobrr can read new channel messages but cannot send commands upstream or fetch history. A full queue, a failed history write or a delay of more than two seconds closes the feed. A reconnect starts with live announcements. Anything missed stays out of autobrr.
 
 1. Disable the network in autobrr. In blabbrr, connect directly to the IRC server and join the channels. Keep invite commands and channel keys in blabbrr.
 2. Start blabbrr with a private TLS listener. This example assumes both programs run on the same host and autobrr trusts the certificate for `localhost`.
@@ -53,7 +55,7 @@ Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` aga
 
 ### Move from The Lounge
 
-Stop blabbrr and import your setup from The Lounge:
+Stop blabbrr and run the importer for The Lounge.
 
 ```sh
 ./blabbrr import-thelounge --from ~/.thelounge
@@ -81,6 +83,42 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Type `/` to see commands. Use ↑ and ↓ to recall recent input in the current conversation.
 - Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
+## Manage message history
+
+blabbrr keeps history on your server. It works with a direct IRC connection, even when every client is closed. Importing networks from soju is optional.
+
+Open **Settings → Storage** in the browser or Rune. **Keep forever** is the default. You can set a rule for every network, for one network or for a single conversation. A conversation’s own rule takes priority. Choose **Inherit** to follow its network again.
+
+For example, to keep a month of announcements and all your other conversations, leave the default alone. Select the announcement channel, choose **Set limits** and enter **30** in **Days**. Choose **Review changes** to see how many messages would expire before you save.
+
+- **Days** counts from the time blabbrr received the message. **Messages** keeps the newest lines in each conversation. If you enter both, the first limit a message exceeds applies.
+- Messages received before the upgrade and imported messages stay unless you include them. Their dates come from the original history. Your own messages, bookmarks and highlights stay protected, so a conversation can contain more than the chosen count.
+- **Auto** recognises announcement channels by matching the server and channel against autobrr’s tracker definitions. You can override the label with **Chat** or **Announce**. Changing the label preserves the retention rule and access for autobrr.
+
+**Expiry permanently removes messages from the server’s history.** Choosing **Keep forever** stops cleanup where that rule applies. A network or conversation with its own limit keeps that limit. Changing a rule cannot bring back expired messages. Cleanup runs in small batches. After an extended shutdown or a large clock change, check the server clock and review the paused cleanup in Storage. Uploaded files and separate backups have their own lifetimes.
+
+A long search may stop partway through the history. Choose **Search older messages** to continue. Try `from:ivy in:#lounge after:7d` to narrow the search.
+
+### Leave room for incoming messages
+
+**Storage** shows the database, its write-ahead log, uploads and space the database can reuse. Cleanup frees space inside the database. The file can stay the same size as blabbrr reuses that space. After at least six hours of growth, blabbrr can estimate when uploads might pause. Restarting the server clears those samples.
+
+You can set a budget in MiB. This example allows 20 GiB for the database and uploads together, limits uploads to 2 GiB in total and leaves at least 256 MiB free on disk when accepting a file.
+
+```sh
+./blabbrr serve --storage-budget 20480 --upload-budget 2048 --storage-reserve 256
+```
+
+Both budgets default to unlimited. The free-space reserve defaults to 64 MiB. Use `--upload-limit` for the size of **one file**. The equivalent environment variables are `BLABBRR_STORAGE_BUDGET`, `BLABBRR_UPLOAD_BUDGET`, `BLABBRR_STORAGE_RESERVE` and `BLABBRR_UPLOAD_LIMIT`.
+
+If blabbrr cannot open the uploads folder at startup, chat stays available. Fix the folder and restart blabbrr to restore file sharing.
+
+At a limit, blabbrr pauses new uploads. History can keep growing beyond the budget. A budget never deletes messages or files. If writes fail, free space and check **Storage** for missed messages or interrupted feeds. The counters cover the time since startup. An interrupted feed can miss announcements even when the messages reached history.
+
+Rotate the server’s own diagnostic logs through your service manager or container runtime. Never rotate, compress or move the open database files (`snug.db`, `snug.db-wal` and `snug.db-shm`).
+
+By default, `--history-sync normal` syncs the journal at checkpoints. A power failure can lose recent commits. For a sync on every commit, use `--history-sync full`. This can delay announcements on slower disks. You can also set `BLABBRR_HISTORY_SYNC`.
+
 ## Share files
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
@@ -102,6 +140,12 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 | `make parity-timing` | Check pane gestures, phone and desktop scrolling, and viewport changes in Chromium before building Rust |
 | `make rune-check` | Test the desktop and web clients without opening a window |
 | `make precommit` | Run linters, unit tests and client parity checks |
+
+To test live delivery alongside search and expiry, run this against the local simulator. It uses a temporary database and a TLS client that checks announcement order. The benchmark reports the message count, expired messages and the 99th percentile delivery time. Allow at least five minutes to exercise cleanup and reconnects.
+
+```sh
+go test ./internal/autobrr -run '^$' -bench '^BenchmarkAutobrrWhileSearchingAndExpiring$' -benchtime=5m -timeout=10m
+```
 
 The desktop demo needs Rust, Bash, curl and OpenSSL. Install Chromium for `make rune-check` and add `golangci-lint` for `make precommit`.
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -122,7 +123,8 @@ func (f fixture) waitFor(t testing.TB, match func(domain.Message) bool) {
 
 type peer struct {
 	net.Conn
-	read *bufio.Reader
+	read  *bufio.Reader
+	close func()
 }
 
 func (f fixture) connect(t testing.TB, password string) peer {
@@ -134,11 +136,12 @@ func (f fixture) connect(t testing.TB, password string) peer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	closePeer := sync.OnceFunc(func() { _ = conn.Close() })
+	t.Cleanup(closePeer)
 	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	p := peer{Conn: conn, read: bufio.NewReader(conn)}
+	p := peer{Conn: conn, read: bufio.NewReader(conn), close: closePeer}
 	p.send(t, "PASS "+password, "NICK observer", "USER observer s e observer")
 	return p
 }
@@ -164,6 +167,7 @@ func (p peer) expect(t testing.TB, parts ...string) {
 
 func (p peer) closed(t testing.TB) {
 	t.Helper()
+	defer p.close()
 	line, err := p.read.ReadString('\n')
 	var ne net.Error
 	if len(line) != 0 || err == nil || (errors.As(err, &ne) && ne.Timeout()) {
@@ -211,10 +215,7 @@ func TestAutobrrReceivesOnlyNewAuthorizedAnnouncementsOverTLS(t *testing.T) {
 
 func TestUpstreamLossClosesAutobrr(t *testing.T) {
 	f := start(t)
-	p := f.connect(t, f.password)
-	p.expect(t, " 001 ", " 005 ", " 376 ")
-	p.send(t, "JOIN #feed")
-	p.expect(t, " JOIN #feed", " 353 ", " 366 ")
+	p := f.attach(t, f.password)
 	f.server.DropConnections()
 	p.closed(t)
 	if stats := f.chat.Ingestion(); stats.Interruptions != 1 || stats.Failures != 0 {
@@ -264,24 +265,64 @@ func TestAutobrrWaitsForStartupButRejectsInvalidLoginsImmediately(t *testing.T) 
 	})
 }
 
+func (f fixture) attach(t testing.TB, password string) peer {
+	t.Helper()
+	p := f.connect(t, password)
+	p.expect(t, " 001 ", " 005 ", " 376 ")
+	p.send(t, "JOIN #feed")
+	p.expect(t, " JOIN #feed", " 353 ", " 366 ")
+	return p
+}
+
+func TestAutobrrKeepsIdenticalChannelsOnDifferentNetworksSeparate(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	other, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.Close)
+	other.Join("Bot[", "#feed")
+	if _, err := f.chat.AddNetwork(ctx, domain.NetworkConfig{
+		Name: "second", Address: other.Addr(), Nick: "reader",
+		Channels: []domain.ChannelConfig{{Name: "#feed"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor(t, func(m domain.Message) bool { return m.Kind == domain.KindJoin && m.Self })
+	password, err := bouncer.IssueAutobrrGrant(ctx, f.store, "second", []string{"#feed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := f.attach(t, f.password)
+	remote := f.attach(t, password)
+	for i := range 32 {
+		f.server.Say("Bot[", "#feed", fmt.Sprintf("local %d", i))
+		other.Say("Bot[", "#feed", fmt.Sprintf("second %d", i))
+	}
+	for i := range 32 {
+		local.expect(t, fmt.Sprintf(" PRIVMSG #feed :local %d\r\n", i))
+		remote.expect(t, fmt.Sprintf(" PRIVMSG #feed :second %d\r\n", i))
+	}
+	if err := f.store.RevokeAutobrr(ctx, "local"); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Say("Bot[", "#feed", "revoked")
+	local.closed(t)
+	other.Say("Bot[", "#feed", "still live")
+	remote.expect(t, " PRIVMSG #feed :still live\r\n")
+}
+
 func TestAutobrrRestartsWithoutReplayingTheGap(t *testing.T) {
 	f := start(t)
-	attach := func() peer {
-		t.Helper()
-		p := f.connect(t, f.password)
-		p.expect(t, " 001 ", " 005 ", " 376 ")
-		p.send(t, "JOIN #feed")
-		p.expect(t, " JOIN #feed", " 353 ", " 366 ")
-		return p
-	}
-	p := attach()
+	p := f.attach(t, f.password)
 	f.server.Say("Bot[", "#feed", "first")
 	p.expect(t, " PRIVMSG #feed :first\r\n")
 	p.send(t, "QUIT")
 	p.closed(t)
 	f.server.Say("Bot[", "#feed", "missed")
 	f.waitFor(t, func(m domain.Message) bool { return m.Text == "missed" })
-	back := attach()
+	back := f.attach(t, f.password)
 	f.server.Say("Bot[", "#feed", "new")
 	back.expect(t, " PRIVMSG #feed :new\r\n")
 	if got := f.server.Members("#feed"); len(got) != 2 {

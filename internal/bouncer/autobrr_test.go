@@ -99,49 +99,51 @@ func TestFeedRequiresCurrentMembershipAndOnlyFollowsCommittedLines(t *testing.T)
 func TestFeedDropsOnStorageFailureOrOverloadWithoutLosingChat(t *testing.T) {
 	for _, which := range []string{"rollback", "lagging"} {
 		t.Run(which, func(t *testing.T) {
-			b, sink, password := feedFixture(t)
-			feed := openFeedFixture(t, b, sink, password)
-			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
-			defer cancel()
-			if err := feed.Join(ctx, "#lounge"); err != nil {
-				t.Fatal(err)
-			}
-			total := 4
-			if which == "lagging" {
-				total = maxFeedLines + 2
-			}
-			for i := range total {
-				line := ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: "announce", LiveText: "announce", Received: time.Now(), Time: time.Now()}
-				if which == "rollback" && i == 1 {
-					line.Style = []domain.Span{{Text: "\xff"}}
+			synctest.Test(t, func(t *testing.T) {
+				b, sink, password := feedFixture(t)
+				feed := openFeedFixture(t, b, sink, password)
+				ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+				defer cancel()
+				if err := feed.Join(ctx, "#lounge"); err != nil {
+					t.Fatal(err)
 				}
-				sink.Line(line)
-			}
-			head, err := perform(ctx, b, b.reader.Head)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if which == "rollback" {
-				total--
-			}
-			stats := b.Ingestion()
-			var failures int64
-			if which == "rollback" {
-				failures = 1
-			}
-			if stats.Failures != failures {
-				t.Fatalf("ingest report: %+v", stats)
-			}
-			reason := "queue full"
-			if which == "rollback" {
-				reason = "history write failed"
-			}
-			if err := feed.RecordInterruption(); err != "autobrr: "+reason {
-				t.Fatalf("interruption reason %v, want %q", err, reason)
-			}
-			if head != domain.MessageID(total+1) || feed.Err() == nil {
-				t.Fatalf("head=%d, wanted %d and a terminal error, got %v", head, total+1, feed.Err())
-			}
+				total := 4
+				if which == "lagging" {
+					total = maxFeedLines + 2
+				}
+				for i := range total {
+					line := ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: "announce", LiveText: "announce", Received: time.Now(), Time: time.Now()}
+					if which == "rollback" && i == 1 {
+						line.Style = []domain.Span{{Text: "\xff"}}
+					}
+					sink.Line(line)
+				}
+				head, err := perform(ctx, b, b.reader.Head)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if which == "rollback" {
+					total--
+				}
+				stats := b.Ingestion()
+				var failures int64
+				if which == "rollback" {
+					failures = 1
+				}
+				if stats.Failures != failures {
+					t.Fatalf("ingest report: %+v", stats)
+				}
+				reason := "queue full"
+				if which == "rollback" {
+					reason = "history write failed"
+				}
+				if err := feed.RecordInterruption(); err != "autobrr: "+reason {
+					t.Fatalf("interruption reason %v, want %q", err, reason)
+				}
+				if head != domain.MessageID(total+1) || feed.Err() == nil {
+					t.Fatalf("head=%d, wanted %d and a terminal error, got %v", head, total+1, feed.Err())
+				}
+			})
 		})
 	}
 }
@@ -312,54 +314,104 @@ func TestFeedRequiresADirectEnabledNetwork(t *testing.T) {
 }
 
 func TestFeedCatchesUpOnAFreshBurstAfterTheWriterStalls(t *testing.T) {
-	b, sink, password := feedFixture(t)
-	feed := openFeedFixture(t, b, sink, password)
-	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
-	defer cancel()
-	if err := feed.Join(ctx, "#lounge"); err != nil {
-		t.Fatal(err)
-	}
-	const burst = 1000
-	for n := range burst {
-		text := strconv.Itoa(n)
-		sink.Line(ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: text, LiveText: text, Received: time.Now(), Time: time.Now()})
-	}
-	if _, err := perform(ctx, b, b.reader.Head); err != nil {
-		t.Fatal(err)
-	}
-	if err := feed.Check(ctx); err != nil {
-		t.Fatalf("fresh burst stopped after %d lines: %v", len(feed.Messages()), err)
-	}
-	for n := range burst {
-		select {
-		case msg := <-feed.Messages():
-			if msg.Text != strconv.Itoa(n) {
-				t.Fatalf("line %d was %q", n, msg.Text)
-			}
-		case <-ctx.Done():
-			t.Fatalf("missing announcement %d", n)
-		}
-	}
-}
-
-func TestFeedDropsAnOldAnnouncementEvenWithAnEmptyQueue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, sink, password := feedFixture(t)
 		feed := openFeedFixture(t, b, sink, password)
-		ctx := t.Context()
+		ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+		defer cancel()
 		if err := feed.Join(ctx, "#lounge"); err != nil {
 			t.Fatal(err)
 		}
-		received := time.Now()
+		const burst = 1000
+		for n := range burst {
+			text := strconv.Itoa(n)
+			sink.Line(ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: text, LiveText: text, Received: time.Now(), Time: time.Now()})
+		}
+		if _, err := perform(ctx, b, b.reader.Head); err != nil {
+			t.Fatal(err)
+		}
+		if err := feed.Check(ctx); err != nil {
+			t.Fatalf("fresh burst stopped after %d lines: %v", len(feed.Messages()), err)
+		}
+		for n := range burst {
+			select {
+			case msg := <-feed.Messages():
+				if msg.Text != strconv.Itoa(n) {
+					t.Fatalf("line %d was %q", n, msg.Text)
+				}
+			case <-ctx.Done():
+				t.Fatalf("missing announcement %d", n)
+			}
+		}
+	})
+}
+
+func TestFeedDropsOldMessagesAndResumesWithoutReplayingTheGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, sink, password := feedFixture(t)
+		old := openFeedFixture(t, b, sink, password)
+		ctx := t.Context()
+		if err := old.Join(ctx, "#lounge"); err != nil {
+			t.Fatal(err)
+		}
+		send := func(text string) {
+			sink.Line(ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: text, LiveText: text, Received: time.Now(), Time: time.Now()})
+		}
+		if err := b.enqueue(ctx, func(ctx context.Context) {
+			select {
+			case <-time.After(MaxAnnounceDelay + time.Second):
+			case <-ctx.Done():
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		send("first")
+		send("second")
+		if head, err := perform(ctx, b, b.reader.Head); err != nil || head != 3 {
+			t.Fatal(head, err)
+		}
+		if old.RecordInterruption() != "autobrr: announcement too old" || len(old.Messages()) != 0 {
+			t.Fatal("missing gap or delivered stale messages")
+		}
+		send("detached")
+		next, err := b.OpenFeed(ctx, password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer next.Close()
+		if err := next.Join(ctx, "#lounge"); err != nil {
+			t.Fatal(err)
+		}
+		old.Close()
+		send("fresh")
+		if head, err := perform(ctx, b, b.reader.Head); err != nil || head != 5 {
+			t.Fatal(head, err)
+		}
+		if err := next.Check(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(next.Messages()) != 1 {
+			t.Fatalf("after reconnect received %d messages", len(next.Messages()))
+		}
 		select {
-		case <-time.After(MaxAnnounceDelay + time.Millisecond):
+		case item := <-next.Messages():
+			if item.Text != "fresh" {
+				t.Fatalf("replayed %q", item.Text)
+			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
-		sink.Line(ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: "late", LiveText: "late", Received: received, Time: time.Now()})
-		head, err := perform(ctx, b, b.reader.Head)
-		if err != nil || head != 2 || len(feed.Messages()) != 0 || feed.RecordInterruption() != "autobrr: announcement too old" {
-			t.Fatalf("head=%d, error=%v, waiting=%d feed=%v", head, err, len(feed.Messages()), feed.Err())
+		lines, done, err := b.reader.Since(ctx, 1, 6)
+		if err != nil || !done || len(lines) != 4 {
+			t.Fatalf("history count=%d, complete=%t: %v", len(lines), done, err)
+		}
+		for i, text := range []string{"first", "second", "detached", "fresh"} {
+			if lines[i].Text != text || lines[i].ID != domain.MessageID(i+2) {
+				t.Fatalf("lost or reordered line %d", i)
+			}
+		}
+		if stats := b.Ingestion(); stats.Failures != 0 || stats.Interruptions != 1 || stats.Queued != 0 {
+			t.Fatalf("unexpected health %+v", stats)
 		}
 	})
 }
