@@ -268,3 +268,94 @@ func TestAutomaticCompressionRequiresPreparationBeforeAHeavyIndexBuild(t *testin
 		t.Fatal("unable to append with deferred compression")
 	}
 }
+
+func TestCompressionProgressDuringSteadyTraffic(t *testing.T) {
+	testCompressionWithClock(t, func(t *testing.T) {
+		r := openRooms(t)
+		ctx := t.Context()
+		if err := r.store.PrepareCompression(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.say(t, archiveFixture(t, r.help, 0, 1280)...)
+		if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET received=?", time.Now().AddDate(0, -1, 0).Unix()); err != nil {
+			t.Fatal(err)
+		}
+		r.startMaintenance(t, &CompactOptions{Days: 7, Recent: 256, All: true})
+		archived := func() int {
+			t.Helper()
+			synctest.Wait()
+			var total int
+			if err := r.store.reader.QueryRowContext(ctx, "SELECT count(*) FROM message_log WHERE block_id IS NOT NULL").Scan(&total); err != nil {
+				t.Fatal(err)
+			}
+			return total
+		}
+		pair := []Draft{line(r.lounge, 0, "water", "still online"), line(r.lounge, 0, "sun", "yes")}
+		<-time.After(57 * time.Second)
+		for range 350 {
+			r.say(t, pair...)
+			<-time.After(200 * time.Millisecond)
+		}
+		if n := archived(); n != 0 {
+			t.Fatalf("compressed %d messages during a burst", n)
+		}
+		for range 80 {
+			r.say(t, pair...)
+			<-time.After(500 * time.Millisecond)
+			r.say(t, pair[0])
+			r.say(t, pair[1])
+			<-time.After(500 * time.Millisecond)
+		}
+		if n := archived(); n == 0 || n > 3*maxBlockRows {
+			t.Fatalf("expected one to three blocks during light traffic, compressed %d messages", n)
+		}
+		<-time.After(70 * time.Second)
+		if n := archived(); n != 1024 {
+			t.Fatalf("after the pause, compressed %d of 1024 eligible messages", n)
+		}
+	})
+}
+
+func TestSearchCleanupProgressDuringSteadyTraffic(t *testing.T) {
+	testCompressionWithClock(t, func(t *testing.T) {
+		r := openRooms(t)
+		ctx := t.Context()
+		if err := r.store.PrepareCompression(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.say(t, archiveFixture(t, r.help, 0, 4096)...)
+		sealForTest(t, r, r.help, 4096)
+		r.startMaintenance(t, nil)
+		for range 300 {
+			r.say(t, line(r.lounge, 0, "water", "still online"))
+			<-time.After(time.Second)
+		}
+		synctest.Wait()
+		var discarded, queued, groups int
+		if err := r.store.reader.QueryRowContext(ctx, `SELECT
+   (SELECT sum(discarded) FROM search_ranges),
+   (SELECT count(*) FROM history_group_queue),
+   (SELECT count(*) FROM history_block_filters)`).Scan(&discarded, &queued, &groups); err != nil {
+			t.Fatal(err)
+		}
+		if discarded != 0 || queued != 0 || groups != 1 {
+			t.Fatalf("discarded entries %d, jobs %d, published groups %d", discarded, queued, groups)
+		}
+		if got := archiveHits(t, r, SearchRequest{Text: "id=4095", Limit: 3}); len(got) != 1 {
+			t.Fatalf("found %d copies of the archived message", len(got))
+		}
+	})
+}
+
+func (r rooms) startMaintenance(t *testing.T, options *CompactOptions) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	var worker sync.WaitGroup
+	worker.Go(func() {
+		if err := r.store.MaintainWhileIdle(ctx, options, func() bool { return true }, func(err error) { t.Error(err) }); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(func() { cancel(); worker.Wait() })
+	synctest.Wait()
+}

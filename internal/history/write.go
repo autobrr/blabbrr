@@ -277,10 +277,10 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 	}
 	if s.maintainAfter.Load() != 0 {
 		begin := time.Now()
-		s.deferMaintenance(begin.Add(3 * time.Second))
+		s.deferMaintenance(begin, len(drafts))
 		defer func() {
 			if time.Since(begin) >= 50*time.Millisecond {
-				s.deferMaintenance(time.Now().Add(time.Minute))
+				s.deferMaintenance(time.Now().Add(time.Minute), 0)
 			}
 		}()
 	}
