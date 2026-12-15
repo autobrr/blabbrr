@@ -22,7 +22,7 @@ func (s *Store) wrote(count int) {
 }
 
 func (s *Store) Checkpoint(ctx context.Context, failed func(error)) (err error) {
-	db, err := openCheckpointer(s.writerDSN)
+	db, err := openWriter(s.writerDSN)
 	if err != nil {
 		return err
 	}

@@ -29,9 +29,21 @@ func TestOfflineAddsOnlyTheNewConversationsToSearch(t *testing.T) {
 			reply.Reply.MsgID = original.MsgID
 			join := line(room, 3, "oak", "imported join")
 			join.Kind = domain.KindJoin
-			for _, draft := range []Draft{original, reply, join} {
+			for i, draft := range []Draft{original, reply, join} {
 				if err := batch.Append(ctx, draft); err != nil {
 					return err
+				}
+				if i == 0 {
+					if err := batch.Flush(ctx); err != nil {
+						return err
+					}
+					var indexed int
+					if err := batch.tx.QueryRowContext(ctx, "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'imp' AND rowid=(SELECT max(id) FROM message_log)").Scan(&indexed); err != nil {
+						return err
+					}
+					if indexed != 1 {
+						t.Fatal("the current entry was not indexed at the space check")
+					}
 				}
 			}
 			if name == "interrupted" {

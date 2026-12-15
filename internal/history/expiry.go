@@ -53,7 +53,7 @@ func (r *Reader) Due(ctx context.Context, now time.Time) ([]Expiry, error) {
 		return nil, err
 	}
 	var last, legacy domain.MessageID
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT max(id) FROM messages),0), legacy_head FROM history_settings`).Scan(&last, &legacy); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT max(id) FROM message_log),0), legacy_head FROM history_settings`).Scan(&last, &legacy); err != nil {
 		return nil, fmt.Errorf("read expiry boundary: %w", err)
 	}
 	var work []Expiry
@@ -112,7 +112,7 @@ func (job *Expiry) Next(ctx context.Context) (ExpiryBatch, bool, error) {
 		return ExpiryBatch{}, false, nil
 	}
 	args := append(job.limits.args(), job.after, job.until, expiryBatchSize)
-	rows, err := job.reader.db.QueryContext(ctx, `SELECT id FROM messages WHERE buffer_id=?1 AND `+pastLimit+` AND `+canExpire+`
+	rows, err := job.reader.db.QueryContext(ctx, `SELECT id FROM message_log WHERE buffer_id=?1 AND `+pastLimit+` AND `+canExpire+`
  AND id>?6 AND id<=?7 ORDER BY id LIMIT ?8`, args...)
 	if err != nil {
 		return ExpiryBatch{}, false, fmt.Errorf("find messages due to expire: %w", err)
@@ -160,23 +160,32 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 	}
 	args := append(batch.limits.args(), string(ids))
 	const where = ` WHERE buffer_id=?1 AND ` + pastLimit + ` AND ` + canExpire + ` AND id IN (SELECT value FROM json_each(?6))`
-	if _, err := tx.ExecContext(ctx, `INSERT INTO messages_fts(messages_fts,rowid,text)
- SELECT 'delete',id,text FROM messages`+where+` AND flags & ? !=0`, append(args, flagConversational)...); err != nil {
+	if err := removePostings(ctx, tx, batch.ids[0], batch.ids[len(batch.ids)-1], where, args...); err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("remove expired messages from search: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, `DELETE FROM messages`+where+` RETURNING id`, args...)
+	rows, err := tx.QueryContext(ctx, `DELETE FROM message_log`+where+` RETURNING id,coalesce(block_id,0)`, args...)
 	if err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("expire messages: %w", err)
 	}
+	affected := map[int64][]domain.MessageID{}
 	var newest domain.MessageID
 	removed, err := collect(rows, func(row *sql.Rows) (domain.MessageID, error) {
 		var id domain.MessageID
-		err := row.Scan(&id)
+		var block int64
+		err := row.Scan(&id, &block)
+		if block != 0 {
+			affected[block] = append(affected[block], id)
+		}
 		newest = max(newest, id)
 		return id, err
 	})
 	if err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("read expired ids: %w", err)
+	}
+	for block, ids := range affected {
+		if err := forgetBlockLines(ctx, tx, block, ids); err != nil {
+			return domain.Buffer{}, 0, err
+		}
 	}
 	if len(removed) == 0 {
 		return domain.Buffer{}, 0, nil

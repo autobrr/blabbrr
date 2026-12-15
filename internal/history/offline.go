@@ -44,21 +44,16 @@ func Offline(ctx context.Context, path string, fill func(context.Context, *Batch
 		return fmt.Errorf("prepare import: %w", err)
 	}
 	defer insert.Close()
-	text, err := tx.PrepareContext(ctx, indexAppended)
-	if err != nil {
-		return fmt.Errorf("prepare text index: %w", err)
-	}
-	defer text.Close()
-	batch := &Batch{tx: tx, rows: appender{tx: tx, message: insert, text: text}}
+	batch := &Batch{tx: tx, rows: appender{tx: tx, message: insert}}
 	if err := fill(ctx, batch); err != nil {
 		return err
 	}
-	if err := batch.rows.index(ctx); err != nil {
+	if err := batch.Flush(ctx); err != nil {
 		return err
 	}
 	for _, network := range batch.networks {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE buffers SET read_upto = coalesce((SELECT max(id) FROM messages WHERE buffer_id = buffers.id), 0)
+			`UPDATE buffers SET read_upto = coalesce((SELECT max(id) FROM message_log WHERE buffer_id = buffers.id), 0)
 			 WHERE network_id = ?`, network); err != nil {
 			return fmt.Errorf("mark network %d read: %w", network, err)
 		}
@@ -129,4 +124,12 @@ func (b *Batch) AddBuffer(ctx context.Context, draft BufferDraft) (domain.Buffer
 func (b *Batch) Append(ctx context.Context, draft Draft) error {
 	_, err := b.rows.add(ctx, draft)
 	return err
+}
+
+func (b *Batch) Flush(ctx context.Context) error {
+	if err := b.rows.index(ctx); err != nil {
+		return err
+	}
+	b.rows.firstText, b.rows.lastText = 0, 0
+	return nil
 }

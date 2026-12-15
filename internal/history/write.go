@@ -161,10 +161,7 @@ func (s *Store) DeleteNetwork(ctx context.Context, id domain.NetworkID) error {
 		return fmt.Errorf("begin network delete: %w", err)
 	}
 	defer rollback(tx)
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO messages_fts (messages_fts, rowid, text)
-		 SELECT 'delete', m.id, m.text FROM messages m JOIN buffers b ON b.id = m.buffer_id
-		 WHERE b.network_id = ? AND m.flags & ? != 0`, id, flagConversational); err != nil {
+	if err := removePostings(ctx, tx, 1, newestPossibleID, `WHERE buffer_id IN (SELECT id FROM buffers WHERE network_id=?)`, id); err != nil {
 		return fmt.Errorf("drop the text index of network %d: %w", id, err)
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE id = ?`, id)
@@ -177,6 +174,7 @@ func (s *Store) DeleteNetwork(ctx context.Context, id domain.NetworkID) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit network delete: %w", err)
 	}
+	clearBlocks()
 	return nil
 }
 
@@ -205,7 +203,7 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 
 func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1,
-		read_upto = (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)
+		read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
 		WHERE id = ? AND kind = 'query'`, id)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("close private chat %d: %w", id, err)
@@ -282,7 +280,7 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		return nil, fmt.Errorf("begin append: %w", err)
 	}
 	defer rollback(tx)
-	rows := appender{received: time.Now().Unix(), tx: tx, message: tx.StmtContext(ctx, s.insert), text: tx.StmtContext(ctx, s.indexText)}
+	rows := appender{received: time.Now().Unix(), tx: tx, message: tx.StmtContext(ctx, s.insert)}
 	messages := make([]domain.Message, 0, len(drafts))
 	for _, draft := range drafts {
 		message, err := rows.add(ctx, draft)
@@ -320,28 +318,14 @@ func rollbackAppend(tx *sql.Tx, cause error) error {
 }
 
 type appender struct {
-	received  int64
-	tx        *sql.Tx
-	message   *sql.Stmt
-	text      *sql.Stmt
-	firstText domain.MessageID
+	received            int64
+	tx                  *sql.Tx
+	message             *sql.Stmt
+	firstText, lastText domain.MessageID
 }
 
-const indexAppended = `INSERT INTO messages_fts (rowid, text)
-	SELECT id, text FROM messages WHERE id >= ? AND flags & ? != 0 ORDER BY id`
-
-func (a *appender) index(ctx context.Context) error {
-	if a.firstText == 0 {
-		return nil
-	}
-	if _, err := a.text.ExecContext(ctx, a.firstText, flagConversational); err != nil {
-		return fmt.Errorf("index message text: %w", err)
-	}
-	return nil
-}
-
-const insertMessage = `INSERT INTO messages (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0))`
+const insertMessage = `INSERT INTO message_log (buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received)
+		 VALUES (?, ?, ?, ?, ` + nameParameter + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0))`
 
 func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error) {
 	reply, err := resolveReply(ctx, a.tx, draft)
@@ -372,8 +356,11 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("append message id: %w", err)
 	}
-	if a.firstText == 0 && draft.Kind.Conversational() {
-		a.firstText = domain.MessageID(id)
+	if draft.Kind.Conversational() {
+		if a.firstText == 0 {
+			a.firstText = domain.MessageID(id)
+		}
+		a.lastText = domain.MessageID(id)
 	}
 	return domain.Message{
 		ID:        domain.MessageID(id),
@@ -465,7 +452,7 @@ func (s *Store) Bookmark(ctx context.Context, id domain.MessageID, saved bool) e
 	if saved {
 		flag = flagBookmark
 	}
-	result, err := s.writer.ExecContext(ctx, `UPDATE messages SET flags = (flags & ~?) | ? WHERE id = ? AND flags & ? != 0`,
+	result, err := s.writer.ExecContext(ctx, `UPDATE message_log SET flags = (flags & ~?) | ? WHERE id = ? AND flags & ? != 0`,
 		flagBookmark, flag, id, flagConversational)
 	if err != nil {
 		return fmt.Errorf("save bookmark: %w", err)
@@ -485,15 +472,15 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 	var result sql.Result
 	if change.From > 0 {
 		result, err = tx.ExecContext(ctx, `UPDATE buffers
-			SET read_upto = (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id AND id < ?),
+			SET read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id AND id < ?),
 			    read_version = read_version + 1
 			WHERE id = ? AND EXISTS (
-				SELECT 1 FROM messages WHERE buffer_id = buffers.id AND id = ? AND flags & ? = ?
+				SELECT 1 FROM message_log WHERE buffer_id = buffers.id AND id = ? AND flags & ? = ?
 			)`, change.From, buffer, change.From, flagConversational|flagSelf, flagConversational)
 	} else {
 		result, err = tx.ExecContext(ctx, `UPDATE buffers
 			SET read_upto = CASE WHEN ? IS NULL OR read_version = ?
-				THEN max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM messages WHERE buffer_id = buffers.id)))
+				THEN max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)))
 				ELSE read_upto END
 			WHERE id = ?`, change.ReadVersion, change.ReadVersion, change.UpTo, buffer)
 	}
@@ -544,7 +531,7 @@ func nullable(value string) any {
 	return value
 }
 
-const candidateColumns = `id, coalesce(speaker, nick), substr(text, cut + 1), ts`
+const candidateColumns = `id, coalesce(speaker, ` + messageNick + `), substr(` + messageText + `, cut + 1), ts`
 
 type replyCandidate struct {
 	id   domain.MessageID
@@ -562,10 +549,10 @@ func resolveReply(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Reply, 
 	switch {
 	case target.ID != 0:
 		return oneCandidate(ctx, tx, domain.ReplyExplicit,
-			`SELECT `+candidateColumns+` FROM messages WHERE id = ? AND buffer_id = ?`, target.ID, draft.Buffer)
+			`SELECT `+candidateColumns+` FROM message_log m WHERE id = ? AND buffer_id = ?`, target.ID, draft.Buffer)
 	case target.MsgID != "":
 		return oneCandidate(ctx, tx, domain.ReplyTagged,
-			`SELECT `+candidateColumns+` FROM messages WHERE buffer_id = ? AND msgid = ? ORDER BY id DESC LIMIT 1`, draft.Buffer, target.MsgID)
+			`SELECT `+candidateColumns+` FROM message_log m WHERE buffer_id = ? AND msgid = ? ORDER BY id DESC LIMIT 1`, draft.Buffer, target.MsgID)
 	case target.Nick == "" || domain.Fold(target.Nick) == domain.Fold(draft.author()):
 		return nil, nil
 	case target.QuotePrefix != "":
@@ -590,8 +577,8 @@ func oneCandidate(ctx context.Context, tx *sql.Tx, certainty domain.ReplyCertain
 func addressedCandidate(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Reply, error) {
 	var candidate replyCandidate
 	err := tx.QueryRowContext(ctx,
-		`SELECT `+candidateColumns+` FROM messages
-		 WHERE buffer_id = ? AND nick_folded = ? AND flags & ? != 0
+		`SELECT `+candidateColumns+` FROM message_log m
+		 WHERE buffer_id = ? AND nick_folded = `+nameParameter+` AND flags & ? != 0
 		 ORDER BY id DESC LIMIT 1`, draft.Buffer, domain.Fold(draft.Reply.Nick), flagConversational).
 		Scan(&candidate.id, &candidate.nick, &candidate.text, &candidate.ts)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -608,8 +595,8 @@ func addressedCandidate(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.R
 
 func quotedCandidate(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Reply, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT `+candidateColumns+` FROM messages
-		 WHERE buffer_id = ? AND nick_folded = ? AND flags & ? != 0
+		`SELECT `+candidateColumns+` FROM message_log m
+		 WHERE buffer_id = ? AND nick_folded = `+nameParameter+` AND flags & ? != 0
 		 ORDER BY id DESC LIMIT ?`, draft.Buffer, domain.Fold(draft.Reply.Nick), flagConversational, quotedReplyLookback)
 	if err != nil {
 		return nil, fmt.Errorf("resolve quoted reply: %w", err)

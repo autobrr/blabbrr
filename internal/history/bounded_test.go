@@ -131,11 +131,11 @@ func fillSearchHistory(t *testing.T, store *Store, room domain.BufferID, nick, t
 		t.Fatal(err)
 	}
 	if _, err := store.writer.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<40000)
- INSERT INTO messages(buffer_id,ts,kind,nick,nick_folded,text,flags)
+ INSERT INTO message_log(buffer_id,ts,kind,nick,nick_folded,text,flags)
  SELECT ?1,i,'message',?2,?2,?3,8 FROM n`, room, nick, text); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.writer.ExecContext(ctx, `INSERT INTO messages_fts(rowid,text) SELECT id,text FROM messages WHERE id>?`, head); err != nil {
+	if _, err := store.writer.ExecContext(ctx, `INSERT INTO messages_fts(rowid,text) SELECT id,text FROM message_log WHERE id>?`, head); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -145,7 +145,7 @@ func TestSearchSeeksIntoAnOlderDateRange(t *testing.T) {
 	fillSearchHistory(t, r.store, r.lounge, "ivy", "joined the chat")
 	query := Query{Terms: []string{"chat"}, Before: 4000}
 	request := search{query: query, limit: 40}
-	plan, err := r.reader.choosePlan(t.Context(), request, newestPossibleID)
+	plan, err := r.reader.choosePlan(t.Context(), r.reader.db, request, newestPossibleID)
 	if err != nil {
 		t.Fatal(err)
 	}

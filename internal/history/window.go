@@ -17,18 +17,11 @@ const (
 	searchBudget   = 85 * time.Millisecond
 )
 
-func (s search) scanThrough(ctx context.Context, db queryer, before domain.MessageID) (domain.MessageID, error) {
-	size := scanWindow
+func (s search) scanThrough(ctx context.Context, db queryer, before domain.MessageID, size int) (domain.MessageID, error) {
 	var oldest domain.MessageID
 	var filters []string
 	var args []any
 	room := s.scope
-	if room == 0 && len(s.query.In) == 1 {
-		err := db.QueryRowContext(ctx, `SELECT CASE count(*) WHEN 1 THEN min(id) ELSE 0 END FROM buffers WHERE folded=?`, s.query.In[0]).Scan(&room)
-		if err != nil {
-			return 0, fmt.Errorf("read search scope: %w", err)
-		}
-	}
 	restrictRoom := func() {
 		if room != 0 {
 			filters = append(filters, "m.buffer_id=?")
@@ -36,6 +29,9 @@ func (s search) scanThrough(ctx context.Context, db queryer, before domain.Messa
 		}
 	}
 	switch {
+	case s.hotOnly:
+		restrictRoom()
+		filters = append(filters, "m.block_id IS NULL")
 	case s.query.Bookmarked:
 		filters = append(filters, fmt.Sprintf("m.flags & %d != 0", flagBookmark))
 	case s.query.Mentions:
@@ -43,7 +39,7 @@ func (s search) scanThrough(ctx context.Context, db queryer, before domain.Messa
 		filters = append(filters, fmt.Sprintf("m.flags & %d != 0", flagHighlight))
 	case len(s.query.From) == 1:
 		restrictRoom()
-		filters = append(filters, "m.nick_folded=?")
+		filters = append(filters, "m.nick_folded="+nameParameter)
 		args = append(args, s.query.From[0])
 	case s.query.HasLink && room != 0:
 		restrictRoom()
@@ -55,7 +51,7 @@ func (s search) scanThrough(ctx context.Context, db queryer, before domain.Messa
 	}
 	filters = append(filters, "m.id<?")
 	args = append(args, before, size)
-	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT m.id FROM messages m WHERE `+strings.Join(filters, " AND ")+` ORDER BY m.id DESC LIMIT 1 OFFSET ?),0)`, args...).Scan(&oldest)
+	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT m.id FROM message_log m WHERE `+strings.Join(filters, " AND ")+` ORDER BY m.id DESC LIMIT 1 OFFSET ?),0)`, args...).Scan(&oldest)
 	if err != nil {
 		return 0, fmt.Errorf("seek search window: %w", err)
 	}
@@ -86,7 +82,7 @@ func (q Query) indexedCandidates() string {
 
 func (s search) indexedThrough(ctx context.Context, db queryer, before domain.MessageID, size int) (domain.MessageID, error) {
 	var floor domain.MessageID
-	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT f.rowid FROM messages_fts f WHERE messages_fts MATCH ? AND f.rowid<? ORDER BY f.rowid DESC LIMIT 1 OFFSET ?),0)`, s.query.indexedCandidates(), before, size).Scan(&floor)
+	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT f.rowid FROM `+s.segment.name()+` f WHERE `+s.segment.name()+` MATCH ? AND f.rowid<? ORDER BY f.rowid DESC LIMIT 1 OFFSET ?),0)`, s.query.indexedCandidates(), before, size).Scan(&floor)
 	if err != nil {
 		return 0, fmt.Errorf("seek search index window: %w", err)
 	}

@@ -1,0 +1,212 @@
+package history
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const blockSpan = 262144
+
+var ErrSealChanged = errors.New("messages changed during compression")
+
+type SealRequest struct {
+	Buffer   domain.BufferID
+	Through  domain.MessageID
+	Cutoff   time.Time
+	Revision int64
+}
+
+type SealResult struct {
+	Next        domain.MessageID
+	Records     int
+	Raw, Stored int
+}
+
+type blockSource struct {
+	counts         blockCounts
+	lines          []blockLine
+	oldest, newest domain.UnixMilli
+	through        domain.MessageID
+}
+
+func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, error) {
+	source, err := readBlock(ctx, s.reader, request)
+	if err != nil || source.through == 0 {
+		return SealResult{}, err
+	}
+	var block compressedBlock
+	if len(source.lines) > 0 {
+		block, err = encodeBlock(source.lines)
+		if err != nil {
+			return SealResult{}, err
+		}
+	}
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return SealResult{}, fmt.Errorf("begin compression: %w", err)
+	}
+	defer rollback(tx)
+	var revision int64
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM history_settings").Scan(&revision); err != nil {
+		return SealResult{}, fmt.Errorf("read storage revision: %w", err)
+	}
+	if revision != request.Revision {
+		return SealResult{}, ErrSealChanged
+	}
+	current, err := readBlock(ctx, tx, request)
+	if err != nil {
+		return SealResult{}, err
+	}
+	if source.through != current.through || source.oldest != current.oldest || source.newest != current.newest || !slices.Equal(source.lines, current.lines) {
+		return SealResult{}, ErrSealChanged
+	}
+	result := SealResult{Next: source.through}
+	if block.storageSize() < block.raw {
+		if err := installBlock(ctx, tx, request.Buffer, current, block, true); err != nil {
+			return SealResult{}, err
+		}
+		result.Records = len(source.lines)
+		result.Raw = block.raw
+		result.Stored = block.storageSize()
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE buffers SET sealed_through=? WHERE id=?", result.Next, request.Buffer); err != nil {
+		return SealResult{}, fmt.Errorf("record compression progress: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return SealResult{}, fmt.Errorf("commit compressed messages: %w", err)
+	}
+	s.wrote(result.Records)
+	return result, nil
+}
+
+func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSource, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,ts,coalesce(received,ts/1000),text,coalesce(style,''),received IS NOT NULL,flags & ?4=0 AND client_tag IS NULL, flags & ?5!=0 FROM message_log
+ WHERE buffer_id=?1 AND id>(SELECT sealed_through FROM buffers WHERE id=?1) AND id<=?2 AND block_id IS NULL ORDER BY id LIMIT ?3`,
+		request.Buffer, request.Through, maxBlockRows, protectedFlags, flagLink)
+	if err != nil {
+		return blockSource{}, fmt.Errorf("read compressible records: %w", err)
+	}
+	defer rows.Close()
+	var result blockSource
+	used := 16
+	var bucket int64
+	for rows.Next() {
+		var line blockLine
+		var ts domain.UnixMilli
+		var received int64
+		var live, eligible, link bool
+		if err := rows.Scan(&line.id, &ts, &received, &line.text, &line.style, &live, &eligible, &link); err != nil {
+			return blockSource{}, fmt.Errorf("read message payload: %w", err)
+		}
+		if received >= request.Cutoff.Unix() {
+			break
+		}
+		size := len(line.text) + len(line.style) + 24
+		if used+size > maxBlockSize {
+			if len(result.lines) == 0 {
+				result.through = line.id
+			}
+			break
+		}
+		period := received / (30 * 24 * 60 * 60)
+		if len(result.lines) == 0 {
+			bucket = period
+			result.oldest, result.newest = ts, ts
+		} else if (line.id-1)/blockSpan != (result.lines[0].id-1)/blockSpan || period != bucket {
+			break
+		}
+		result.oldest = min(result.oldest, ts)
+		result.newest = max(result.newest, ts)
+		result.counts.add(request.Buffer, line.id, ts, received, live, eligible, link, len(line.text)+len(line.style))
+		result.lines = append(result.lines, line)
+		result.through = line.id
+		used += size
+	}
+	if err := rows.Err(); err != nil {
+		return blockSource{}, fmt.Errorf("collect compressible records: %w", err)
+	}
+	return result, nil
+}
+
+func installBlock(ctx context.Context, tx *sql.Tx, room domain.BufferID, source blockSource, block compressedBlock, removeIndex bool) error {
+	ids := make([]domain.MessageID, len(source.lines))
+	for i, line := range source.lines {
+		ids[i] = line.id
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return fmt.Errorf("encode block IDs: %w", err)
+	}
+	first, last := ids[0], ids[len(ids)-1]
+	var id int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO history_blocks(buffer_id,first_id,last_id,min_ts,max_ts,records,raw_bytes,summary,data)
+ VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, room, first, last, source.oldest, source.newest, len(ids), block.raw, block.filter, block.data).Scan(&id); err != nil {
+		return fmt.Errorf("install history block: %w", err)
+	}
+	counts, err := source.counts.encode()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO history_block_counts VALUES (?,?)", id, counts); err != nil {
+		return fmt.Errorf("store block counts: %w", err)
+	}
+	const members = ` WHERE id IN (SELECT value FROM json_each(?)) AND block_id IS NULL`
+	if !removeIndex {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO compact_rows SELECT value,? FROM json_each(?)`, id, string(encoded)); err != nil {
+			return fmt.Errorf("collect compressed message identifiers: %w", err)
+		}
+		return nil
+	}
+	if err := removePostings(ctx, tx, first, last, members, string(encoded)); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE message_log SET block_id=?,text=NULL,style=NULL,
+ original_bytes=length(CAST(text AS BLOB))+coalesce(length(CAST(style AS BLOB)),0)`+members, id, string(encoded))
+	if err != nil {
+		return fmt.Errorf("publish compressed messages: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != int64(len(ids)) {
+		return ErrSealChanged
+	}
+	return nil
+}
+
+func forgetBlockLines(ctx context.Context, tx *sql.Tx, id int64, removed []domain.MessageID) error {
+	var data []byte
+	if err := tx.QueryRowContext(ctx, `SELECT data FROM history_blocks WHERE id=?`, id).Scan(&data); err != nil {
+		return fmt.Errorf("read expiring block: %w", err)
+	}
+	cachedBlock(data).Store(nil)
+	lines, err := decodeBlock(data)
+	if err != nil {
+		return err
+	}
+	original := len(lines)
+	lines = slices.DeleteFunc(lines, func(l blockLine) bool { return slices.Contains(removed, l.id) })
+	if len(lines)+len(removed) != original {
+		return errBlock
+	}
+	if len(lines) == 0 {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM history_blocks WHERE id=?", id); err != nil {
+			return fmt.Errorf("remove empty history block: %w", err)
+		}
+		return nil
+	}
+	b, err := encodeBlock(lines)
+	if err != nil {
+		return err
+	}
+	last := lines[len(lines)-1].id
+	if _, err := tx.ExecContext(ctx, `UPDATE history_blocks SET first_id=?1,last_id=?2,records=?3,raw_bytes=?4,summary=?5,data=?6,
+ (min_ts,max_ts)=(SELECT min(ts),max(ts) FROM message_log WHERE block_id=?7) WHERE id=?7`, lines[0].id, last, len(lines), b.raw, b.filter, b.data, id); err != nil {
+		return fmt.Errorf("repack history block: %w", err)
+	}
+	return nil
+}

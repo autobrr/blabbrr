@@ -36,7 +36,6 @@ type Store struct {
 	reader        *sql.DB
 	logins        *sqlite3store.SQLite3Store
 	insert        *sql.Stmt
-	indexText     *sql.Stmt
 }
 
 type Reader struct {
@@ -57,6 +56,9 @@ var registerFunctions = sync.OnceValue(func() error {
 		folded, _ := args[1].(string)
 		return strings.Contains(strings.ToLower(text), folded), nil
 	}); err != nil {
+		return err
+	}
+	if err := sqlite.RegisterDeterministicScalarFunction("blabbrr_payload", 2, payload); err != nil {
 		return err
 	}
 	return sqlite.RegisterDeterministicScalarFunction(wordsFunction, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
@@ -81,19 +83,17 @@ func OpenWithSync(ctx context.Context, path, mode string) (*Store, error) {
 	if err := registerFunctions(); err != nil {
 		return nil, fmt.Errorf("register the search functions: %w", err)
 	}
-	writer, err := sql.Open("sqlite", writerDSN)
+	writer, err := openWriter(writerDSN)
 	if err != nil {
-		return nil, fmt.Errorf("open history writer: %w", err)
+		return nil, err
 	}
-	writer.SetMaxOpenConns(1)
-	writer.SetMaxIdleConns(1)
-	if err := migrate(ctx, writer); err != nil {
+	if err := migrateWriter(ctx, path, writer); err != nil {
 		return nil, errors.Join(err, writer.Close())
 	}
 	if _, err := writer.ExecContext(ctx, `DELETE FROM sessions WHERE expiry < julianday('now')`); err != nil {
 		return nil, errors.Join(fmt.Errorf("drop the logins that ran out: %w", err), writer.Close())
 	}
-	reader, err := sql.Open("sqlite", dsn(path, ""))
+	reader, err := openReader(path)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), writer.Close())
 	}
@@ -104,13 +104,8 @@ func OpenWithSync(ctx context.Context, path, mode string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("prepare append: %w", err), reader.Close(), writer.Close())
 	}
-	indexText, err := writer.PrepareContext(ctx, indexAppended)
-	if err != nil {
-		defer insert.Close()
-		return nil, errors.Join(fmt.Errorf("prepare text index: %w", err), reader.Close(), writer.Close())
-	}
 	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert, indexText: indexText}, nil
+	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert}, nil
 }
 
 func (s *Store) Logins() *sqlite3store.SQLite3Store {
@@ -122,16 +117,20 @@ func (s *Store) Reader() *Reader {
 }
 
 func (s *Store) Close(ctx context.Context) error {
+	defer clearBlocks()
 	_, optimizeErr := s.writer.ExecContext(ctx, "PRAGMA optimize")
-	return errors.Join(optimizeErr, s.insert.Close(), s.indexText.Close(), s.reader.Close(), s.writer.Close())
+	return errors.Join(optimizeErr, s.insert.Close(), s.reader.Close(), s.writer.Close())
 }
 
-func openCheckpointer(writerDSN string) (*sql.DB, error) {
+func openReader(path string) (*sql.DB, error) { return sql.Open("sqlite", dsn(path, "")) }
+
+func openWriter(writerDSN string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
-		return nil, fmt.Errorf("open history checkpoint connection: %w", err)
+		return nil, fmt.Errorf("open history writer: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	return db, nil
 }
 
@@ -139,14 +138,14 @@ func dsn(path string, mode string) string {
 	pragmas := []string{
 		"busy_timeout(5000)",
 		"foreign_keys(ON)",
-		"mmap_size(33554432)",
-		"cache_size(-16000)",
+		"mmap_size(8388608)",
 	}
 	query := url.Values{}
 	if mode == "" {
 		query.Set("mode", "ro")
+		pragmas = append(pragmas, "cache_size(-2048)")
 	} else {
-		pragmas = append(pragmas, "journal_mode(WAL)", "synchronous("+mode+")", "wal_autocheckpoint(8192)")
+		pragmas = append(pragmas, "cache_size(-8192)", "journal_mode(WAL)", "synchronous("+mode+")", "wal_autocheckpoint(8192)")
 		query.Set("_txlock", "immediate")
 	}
 	for _, pragma := range pragmas {
@@ -179,6 +178,24 @@ func openOffline(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+func migrateWriter(ctx context.Context, path string, writer *sql.DB) (err error) {
+	var version int
+	if err := writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return inUse(fmt.Errorf("read history format: %w", err))
+	}
+	if version >= 2 {
+		return migrate(ctx, writer)
+	}
+	writer.SetMaxIdleConns(0)
+	defer writer.SetMaxIdleConns(1)
+	exclusive, err := openOffline(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, exclusive.Close()) }()
+	return inUse(migrate(ctx, exclusive))
+}
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS migrations (filename TEXT PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("create migrations table: %w", err)
@@ -203,22 +220,40 @@ func applyMigration(ctx context.Context, db *sql.DB, name string) error {
 		return fmt.Errorf("begin migration %s: %w", filename, err)
 	}
 	defer rollback(tx)
-	var applied int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM migrations WHERE filename = ?`, filename).Scan(&applied); err != nil {
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("read history format: %w", err)
+	}
+	var column string
+	switch version {
+	case 0:
+		column = "filename"
+	case 1, 2:
+		column = "script"
+	default:
+		return fmt.Errorf("history format %d requires a newer version of blabbrr", version)
+	}
+	var applied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM migrations WHERE `+column+`=?)`, filename).Scan(&applied); err != nil {
 		return fmt.Errorf("check migration %s: %w", filename, err)
 	}
-	if applied > 0 {
+	if applied {
 		return nil
 	}
 	body, err := migrationFiles.ReadFile(name)
 	if err != nil {
 		return fmt.Errorf("read migration %s: %w", filename, err)
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO migrations VALUES (?)`, filename); err != nil {
+		return fmt.Errorf("record migration %s: %w", filename, err)
+	}
 	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 		return fmt.Errorf("apply migration %s: %w", filename, err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO migrations (filename) VALUES (?)`, filename); err != nil {
-		return fmt.Errorf("record migration %s: %w", filename, err)
+	if filename == "025_history_blocks.sql" {
+		if err := refreshSearchViews(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration %s: %w", filename, err)

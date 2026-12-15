@@ -38,8 +38,8 @@ func (s *Store) Relays(ctx context.Context) ([]Relay, error) {
 
 func (s *Store) Recent(ctx context.Context, buffer domain.BufferID, nick string, limit int) ([]string, error) {
 	rows, err := s.writer.QueryContext(ctx,
-		`SELECT text FROM messages
-		 WHERE buffer_id = ? AND nick_folded = ? AND kind = ? AND speaker IS NULL
+		`SELECT `+messageText+` FROM message_log m
+		 WHERE buffer_id = ? AND nick_folded = `+nameParameter+` AND `+messageKind+` = ? AND speaker IS NULL
 		 ORDER BY id DESC LIMIT ?`, buffer, domain.Fold(nick), string(domain.KindMessage), limit)
 	if err != nil {
 		return nil, fmt.Errorf("read the recent lines of %s: %w", nick, err)
@@ -103,7 +103,7 @@ func (s *Store) SaveRelay(ctx context.Context, relay Relay, unwrap Unwrap) ([]do
 }
 
 func unlabel(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, folded string) ([]domain.MessageID, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT nick FROM messages WHERE buffer_id = ? AND speaker IS NOT NULL`, buffer)
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT `+messageNick+` FROM message_log m WHERE buffer_id = ? AND speaker IS NOT NULL`, buffer)
 	if err != nil {
 		return nil, fmt.Errorf("find relays: %w", err)
 	}
@@ -119,8 +119,8 @@ func unlabel(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, folded str
 		if domain.Fold(nick) != folded {
 			continue
 		}
-		updated, err := tx.QueryContext(ctx, `UPDATE messages SET speaker = NULL, cut = 0, nick_folded = ?
-			WHERE buffer_id = ? AND nick = ? AND speaker IS NOT NULL RETURNING id`, folded, buffer, nick)
+		updated, err := tx.QueryContext(ctx, `UPDATE message_log AS m SET speaker = NULL, cut = 0, nick_folded = `+nameParameter+`
+			WHERE buffer_id = ? AND `+messageNick+` = ? AND speaker IS NOT NULL RETURNING id`, folded, buffer, nick)
 		if err != nil {
 			return nil, fmt.Errorf("restore lines to %s: %w", nick, err)
 		}
@@ -138,7 +138,7 @@ func unlabel(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, folded str
 
 func label(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, folded string, unwrap Unwrap) ([]domain.MessageID, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, text FROM messages WHERE buffer_id = ? AND nick_folded = ? AND kind = ? AND speaker IS NULL`,
+		`SELECT id, `+messageText+` FROM message_log m WHERE buffer_id = ? AND nick_folded = `+nameParameter+` AND `+messageKind+` = ? AND speaker IS NULL`,
 		buffer, folded, string(domain.KindMessage))
 	if err != nil {
 		return nil, fmt.Errorf("find the lines to relabel: %w", err)
@@ -154,7 +154,7 @@ func label(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, folded strin
 	if err != nil {
 		return nil, fmt.Errorf("find the lines to relabel: %w", err)
 	}
-	update, err := tx.PrepareContext(ctx, `UPDATE messages SET speaker = ?, cut = ?, nick_folded = ? WHERE id = ?`)
+	update, err := tx.PrepareContext(ctx, `UPDATE message_log SET speaker = ?, cut = ?, nick_folded = `+nameParameter+` WHERE id = ?`)
 	if err != nil {
 		return nil, fmt.Errorf("prepare relabel: %w", err)
 	}

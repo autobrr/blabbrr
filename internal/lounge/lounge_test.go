@@ -628,3 +628,34 @@ func TestImportAsksWhichUserWhenTheLoungeHasSeveral(t *testing.T) {
 		t.Fatalf("import of mira: %+v, %v", report, err)
 	}
 }
+
+func TestImportRollsBackWhenStorageRunsOut(t *testing.T) {
+	source := newHome(t, map[string]string{"soup": soup})
+	lines := make([]row, 8193)
+	for i := range lines {
+		lines[i] = row{libera, "#lounge", minute(i), "message", `{"from":{"nick":"mira"},"text":"fixture"}`}
+	}
+	source.log("soup", currentSchema, lines...)
+	database := filepath.Join(t.TempDir(), "snug.db")
+	low := errors.New("no space")
+	checks := 0
+	_, err := Import(t.Context(), Request{Database: database, Home: source.dir, CheckSpace: func(estimate int64) error {
+		checks++
+		if checks == 1 && estimate <= 0 {
+			t.Fatal("missing initial size estimate")
+		}
+		if checks > 1 && estimate != 0 {
+			t.Fatal("repeated the initial estimate over a partially written database")
+		}
+		if checks == 3 {
+			return low
+		}
+		return nil
+	}})
+	if !errors.Is(err, low) || checks != 3 {
+		t.Fatalf("import check %d: %v", checks, err)
+	}
+	if after := open(t, database); len(after.networks) != 0 || len(after.buffers) != 0 {
+		t.Fatal("failed size check left imported data")
+	}
+}

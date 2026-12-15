@@ -15,9 +15,9 @@ const (
 	maxSearchLimit       = 200
 	candidateWindow      = 64
 	timeWindow           = 8192
+	metadataWindow       = 256
+	sparseFactor         = 10
 )
-
-const textIndexFirst = ` FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid` + replyJoin
 
 type SearchRequest struct {
 	Text   string
@@ -44,10 +44,12 @@ const (
 )
 
 type search struct {
-	query Query
-	scope domain.BufferID
-	after domain.MessageID
-	limit int
+	segment searchRange
+	query   Query
+	scope   domain.BufferID
+	after   domain.MessageID
+	limit   int
+	hotOnly bool
 }
 
 func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResult, error) {
@@ -57,40 +59,107 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 		result.Empty = true
 		return result, nil
 	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("open search snapshot: %w", err)
+	}
+	defer rollback(tx)
 	wanted := search{query: query, scope: request.Scope, limit: min(max(request.Limit, 1), maxSearchLimit)}
-	before := request.Before
+	before := min(newestPossibleID, request.Before)
 	if before <= 0 {
-		head, err := r.Head(ctx)
+		head, err := appendHead(ctx, tx)
 		if err != nil {
 			return SearchResult{}, err
 		}
 		before = head + 1
 	}
-	plan, err := r.choosePlan(ctx, wanted, before)
+	if before <= 1 {
+		return result, nil
+	}
+
+	if query.indexedCandidates() != "" {
+		wanted.segment, err = rangeBefore(ctx, tx, before)
+		if err != nil {
+			return SearchResult{}, err
+		}
+	}
+	if wanted.scope == 0 && len(query.In) == 1 {
+		err := tx.QueryRowContext(ctx, `SELECT CASE count(*) WHEN 1 THEN min(id) ELSE 0 END FROM buffers WHERE folded=?`, query.In[0]).Scan(&wanted.scope)
+		if err != nil {
+			return SearchResult{}, fmt.Errorf("read search scope: %w", err)
+		}
+	}
+	plan, err := r.choosePlan(ctx, tx, wanted, before)
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("search: %w", err)
 	}
+	separate := plan == planTextIndex || plan == planScan && (len(query.needles()) > 0 || len(query.Excluded) > 0)
+	if separate {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM history_blocks)").Scan(&separate); err != nil {
+			return SearchResult{}, fmt.Errorf("check compressed history: %w", err)
+		}
+	}
+	windowSize := scanWindow
+	if separate && (query.Mentions || query.Bookmarked || len(query.From) == 1 || query.HasLink) {
+		floor, err := wanted.scanThrough(ctx, tx, before, r.window)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		sparse := floor == 0 || before-floor > domain.MessageID(r.window*sparseFactor)
+		if sparse || len(query.needles()) == 0 {
+			windowSize = metadataWindow
+			plan = planScan
+			separate = false
+		}
+	}
+	wanted.hotOnly = separate
 	end := time.Now().Add(searchBudget)
 	for round := 0; ; round++ {
+		var archive blockWindow
 		switch plan {
 		case planTimeIndex:
 			wanted.after = 0
 		case planScan:
-			wanted.after, err = wanted.scanThrough(ctx, r.db, before)
+			if query.HasLink && wanted.scope != 0 && !separate {
+				before, err = seekRoomLinks(ctx, tx, wanted.scope, before)
+				if err != nil {
+					return SearchResult{}, err
+				}
+				if before <= 1 {
+					return result, nil
+				}
+			}
+			wanted.after, err = wanted.scanThrough(ctx, tx, before, windowSize)
 		case planTextIndex:
+			if before <= wanted.segment.first {
+				wanted.segment, err = rangeBefore(ctx, tx, before)
+				if err != nil {
+					return SearchResult{}, err
+				}
+			}
 			size := scanWindow
 			if round == 0 {
 				size = max(wanted.limit*2, 128)
 			}
-			wanted.after, err = wanted.indexedThrough(ctx, r.db, before, size)
+			wanted.after, err = wanted.indexedThrough(ctx, tx, before, size)
+			wanted.after = max(wanted.after, wanted.segment.first-1)
+		}
+		if err == nil && separate {
+			archive, err = wanted.blocks(ctx, tx, before, end)
 		}
 		if err != nil {
 			return SearchResult{}, err
 		}
 		statement, args := wanted.statement(plan, before)
-		batch, err := queryMessages(ctx, r.db, statement, args...)
+		batch, err := queryMessages(ctx, tx, statement, args...)
 		if err != nil {
 			return SearchResult{}, fmt.Errorf("search: %w", err)
+		}
+		if separate {
+			batch, err = wanted.withArchived(ctx, tx, before, archive, batch)
+			if err != nil {
+				return SearchResult{}, err
+			}
 		}
 		remaining := wanted.limit - len(result.Hits)
 		if len(batch) > remaining {
@@ -110,12 +179,12 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 	}
 }
 
-func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.MessageID) (searchPlan, error) {
+func (r *Reader) choosePlan(ctx context.Context, db queryer, wanted search, before domain.MessageID) (searchPlan, error) {
 	dates, dateArgs := wanted.query.timeConditions()
 	if len(dates) != 0 {
 		var wide bool
-		err := r.db.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM messages m WHERE `+strings.Join(dates, ` AND `)+` LIMIT 1 OFFSET ?)`,
+		err := db.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM message_log m WHERE `+strings.Join(dates, ` AND `)+` LIMIT 1 OFFSET ?)`,
 			append(dateArgs, timeWindow)...).Scan(&wide)
 		if err != nil {
 			return 0, fmt.Errorf("probe the time range: %w", err)
@@ -134,9 +203,9 @@ func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.Me
 	}
 	var candidates int
 	var lowest domain.MessageID
-	err := r.db.QueryRowContext(ctx,
+	err := db.QueryRowContext(ctx,
 		`SELECT count(*), coalesce(min(rowid), 0) FROM (
-			SELECT f.rowid FROM messages_fts f WHERE messages_fts MATCH ? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT ?)`,
+			SELECT f.rowid FROM `+wanted.segment.name()+` f WHERE `+wanted.segment.name()+` MATCH ? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT ?)`,
 		indexed, before, r.window).Scan(&candidates, &lowest)
 	if err != nil {
 		return 0, fmt.Errorf("probe the text index: %w", err)
@@ -145,8 +214,8 @@ func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.Me
 		return planTextIndex, nil
 	}
 	var filtered int
-	err = r.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM (SELECT 1 FROM messages m WHERE `+strings.Join(filters, ` AND `)+` AND m.id >= ? AND m.id < ? LIMIT ?)`,
+	err = db.QueryRowContext(ctx,
+		`SELECT count(*) FROM (SELECT 1 FROM message_log m WHERE `+strings.Join(filters, ` AND `)+` AND m.id >= ? AND m.id < ? LIMIT ?)`,
 		append(args, lowest, before, r.window)...).Scan(&filtered)
 	if err != nil {
 		return 0, fmt.Errorf("probe the message filters: %w", err)
@@ -158,18 +227,24 @@ func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.Me
 }
 
 func (s search) statement(plan searchPlan, before domain.MessageID) (string, []any) {
-	filters, filterArgs := s.filterConditions()
-	needles := s.query.needles()
+	text := messageText
+	if s.hotOnly {
+		text = "m.text"
+	}
+	filters, filterArgs := s.filterConditions(text)
+	where, args := plainConditions(s.query.needles(), text)
+	if s.hotOnly {
+		where = append(where, "m.block_id IS NULL")
+	}
+	where, args = append(where, filters...), append(args, filterArgs...)
 	switch plan {
 	case planScan, planTimeIndex:
-		where, args := plainConditions(needles)
-		where, args = append(where, filters...), append(args, filterArgs...)
 		if s.after != 0 {
 			where, args = append(where, `m.id > ?`), append(args, s.after)
 		}
 		if plan == planTimeIndex {
 			dates, dateArgs := s.query.timeConditions()
-			ids := `SELECT m.id FROM messages m INDEXED BY messages_time WHERE ` + strings.Join(dates, ` AND `)
+			ids := `SELECT m.id FROM message_log m INDEXED BY messages_time WHERE ` + strings.Join(dates, ` AND `)
 			where = append(where, `m.id IN (`+ids+`)`)
 			args = append(args, dateArgs...)
 		}
@@ -177,26 +252,25 @@ func (s search) statement(plan searchPlan, before domain.MessageID) (string, []a
 		page := ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY m.id DESC LIMIT ?`
 		return messageSelect + messageFrom + page, args
 	case planTextIndex:
-		where, args := plainConditions(needles)
-		where, args = append(where, filters...), append(args, filterArgs...)
-		where, args = append(where, `messages_fts MATCH ?`), append(args, s.query.indexedCandidates())
+		where, args = append(where, s.segment.name()+` MATCH ?`), append(args, s.query.indexedCandidates())
 		if s.after != 0 {
 			where, args = append(where, `f.rowid > ?`), append(args, s.after)
 		}
 		where, args = append(where, `f.rowid < ?`), append(args, before, s.limit+1)
+		textIndexFirst := ` FROM ` + s.segment.name() + ` f CROSS JOIN message_log m ON m.id = f.rowid` + replyJoin
 		return messageSelect + textIndexFirst + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY f.rowid DESC LIMIT ?`, args
 	}
 	return "", nil
 }
 
-func plainConditions(terms []string) (where []string, args []any) {
+func plainConditions(terms []string, text string) (where []string, args []any) {
 	for _, term := range terms {
 		if strings.ContainsAny(term, "%_") {
-			where = append(where, literalFunction+`(m.text, ?)`)
+			where = append(where, literalFunction+`(`+text+`, ?)`)
 			args = append(args, strings.ToLower(term))
 			continue
 		}
-		where = append(where, `m.text LIKE ? ESCAPE '\'`)
+		where = append(where, text+` LIKE ? ESCAPE '\'`)
 		args = append(args, containsLiterally(term))
 	}
 	return where, args
@@ -206,14 +280,14 @@ func containsLiterally(term string) string {
 	return "%" + likeWildcards.Replace(term) + "%"
 }
 
-func (s search) filterConditions() (where []string, args []any) {
+func (s search) filterConditions(text string) (where []string, args []any) {
 	query := s.query
 	for _, words := range query.Words {
-		where = append(where, wordsFunction+`(m.text, ?)`)
+		where = append(where, wordsFunction+`(`+text+`, ?)`)
 		args = append(args, words)
 	}
 	for _, term := range query.Excluded {
-		where = append(where, `m.text NOT LIKE ? ESCAPE '\'`)
+		where = append(where, text+` NOT LIKE ? ESCAPE '\'`)
 		args = append(args, containsLiterally(term))
 	}
 	filters, filterArgs := s.indexConditions()
@@ -238,7 +312,7 @@ func (s search) indexConditions() (where []string, args []any) {
 		}
 	}
 	if len(query.From) > 0 {
-		where = append(where, `m.nick_folded IN (`+placeholders(len(query.From))+`)`)
+		where = append(where, `m.nick_folded IN (`+strings.TrimSuffix(strings.Repeat(nameParameter+", ", len(query.From)), ", ")+`)`)
 		for _, nick := range query.From {
 			args = append(args, nick)
 		}
@@ -269,7 +343,12 @@ func (query Query) timeConditions() (where []string, args []any) {
 
 func indexedFragments(term string) []string {
 	var fragments []string
-	for fragment := range strings.FieldsFuncSeq(term, func(char rune) bool { return char == '%' || char == '_' }) {
+	folded := strings.ContainsAny(term, "%_")
+	delimiter := func(char rune) bool {
+		return char == '%' || char == '_' ||
+			folded && (char >= utf8.RuneSelf || strings.ContainsRune("iIkK", char))
+	}
+	for fragment := range strings.FieldsFuncSeq(term, delimiter) {
 		if utf8.RuneCountInString(fragment) >= indexedFragmentRunes {
 			fragments = append(fragments, fragment)
 		}

@@ -18,13 +18,13 @@ const (
 	newestPossibleID = domain.MessageID(1 << 62)
 )
 
-const messageSelect = `SELECT m.id, m.buffer_id, m.ts, m.kind, m.nick, m.text, m.flags,
+const messageSelect = `SELECT m.id, m.buffer_id, m.ts, ` + messageKind + `, ` + messageNick + `, coalesce(m.text,''), m.flags,
 	coalesce(m.client_tag, ''), coalesce(m.reply_to, 0), coalesce(m.reply_kind, ''), m.reply_lead,
-	coalesce(r.speaker, r.nick, ''), coalesce(substr(r.text, r.cut + 1, 160), ''), coalesce(m.style, ''), coalesce(m.role, ''),
-	coalesce(m.speaker, ''), m.cut,r.id IS NULL`
+	coalesce(r.speaker, ` + originalNick + `, ''), coalesce(substr(` + originalText + `, r.cut + 1, 160), ''), coalesce(m.style,''), coalesce(m.role, ''),
+	coalesce(m.speaker, ''), m.cut,r.id IS NULL,coalesce(m.block_id,0)`
 
-const replyJoin = ` LEFT JOIN messages r ON r.id = m.reply_to`
-const messageFrom = ` FROM messages m` + replyJoin
+const replyJoin = ` LEFT JOIN message_log r ON r.id = m.reply_to`
+const messageFrom = ` FROM message_log m` + replyJoin
 
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -63,9 +63,9 @@ type Page struct {
 const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id`
 
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
-	coalesce((SELECT max(id) FROM messages WHERE buffer_id = b.id), 0),
-	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d LIMIT %d)),
-	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d)),
+	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
+	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d LIMIT %d)),
+	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d)),
 	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
 	flagConversational|flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap) + bufferFrom
 
@@ -103,7 +103,7 @@ func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buf
 }
 
 func (r *Reader) Bookmarks(ctx context.Context) ([]domain.MessageID, error) {
-	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`SELECT id FROM messages WHERE flags & %d != 0 ORDER BY id`, flagBookmark))
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`SELECT id FROM message_log WHERE flags & %d != 0 ORDER BY id`, flagBookmark))
 	if err != nil {
 		return nil, fmt.Errorf("list bookmarks: %w", err)
 	}
@@ -123,7 +123,7 @@ func (r *Reader) Head(ctx context.Context) (domain.MessageID, error) {
 
 func appendHead(ctx context.Context, db queryer) (domain.MessageID, error) {
 	var head domain.MessageID
-	if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)`).Scan(&head); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='message_log'),0)`).Scan(&head); err != nil {
 		return 0, fmt.Errorf("read head: %w", err)
 	}
 	return head, nil
@@ -152,7 +152,7 @@ func (r *Reader) ByClientTag(ctx context.Context, tag string) ([]domain.Message,
 func (r *Reader) Distance(ctx context.Context, target domain.Message, limit int) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = ? AND id > ? AND flags & ? != 0 LIMIT ?)`,
+		`SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = ? AND id > ? AND flags & ? != 0 LIMIT ?)`,
 		target.Buffer, target.ID, flagConversational, limit).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("measure reply distance: %w", err)
@@ -198,7 +198,7 @@ func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor
 		page.OlderTime = precedes[0].Time
 	}
 	err = tx.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM messages WHERE buffer_id = ? AND id > ?)`, buffer, messages[len(messages)-1].ID).Scan(&page.HasNewer)
+		`SELECT EXISTS (SELECT 1 FROM message_log WHERE buffer_id = ? AND id > ?)`, buffer, messages[len(messages)-1].ID).Scan(&page.HasNewer)
 	if err != nil {
 		return Page{}, fmt.Errorf("probe newer messages: %w", err)
 	}
@@ -292,18 +292,40 @@ func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 }
 
 func queryMessages(ctx context.Context, db queryer, query string, args ...any) ([]domain.Message, error) {
+	if pool, ok := db.(*sql.DB); ok {
+		tx, err := pool.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("open message snapshot: %w", err)
+		}
+		defer rollback(tx)
+		db = tx
+	}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query messages: %w", err)
 	}
-	messages, err := collect(rows, scanMessage)
-	if err != nil {
+	var pending pagePayloads
+	var messages []domain.Message
+	defer rows.Close()
+	for rows.Next() {
+		message, err := pending.scan(rows, len(messages))
+		if err != nil {
+			return nil, fmt.Errorf("query messages: %w", err)
+		}
+		messages = append(messages, message)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("query messages: %w", err)
+	}
+	if len(pending) > 0 {
+		if err := pending.fill(ctx, db, messages); err != nil {
+			return nil, err
+		}
 	}
 	return messages, nil
 }
 
-func scanMessage(rows *sql.Rows) (domain.Message, error) {
+func (pending *pagePayloads) scan(rows *sql.Rows, index int) (domain.Message, error) {
 	var (
 		message      domain.Message
 		kind         string
@@ -314,17 +336,17 @@ func scanMessage(rows *sql.Rows) (domain.Message, error) {
 		replyNick    string
 		replySnippet string
 		replyMissing bool
+		block        int64
 		style        []byte
 		role         string
 		speaker      string
 		cut          int
 	)
 	err := rows.Scan(&message.ID, &message.Buffer, &message.Time, &kind, &message.Nick, &message.Text, &flags,
-		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut, &replyMissing)
+		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut, &replyMissing, &block)
 	if err != nil {
 		return domain.Message{}, err
 	}
-	message.Style = readMessageStyle(message.Text, style)
 	message.Kind = domain.MessageKind(kind)
 	message.Role = domain.Role(role)
 	message.Self = flags&flagSelf != 0
@@ -333,8 +355,18 @@ func scanMessage(rows *sql.Rows) (domain.Message, error) {
 	if replyTo != 0 {
 		message.Reply = &domain.Reply{
 			To: replyTo, Unavailable: replyMissing, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),
-			Body: replyBody(message.Text, replyLead),
 		}
+	}
+	if block != 0 {
+		if *pending == nil {
+			*pending = make(pagePayloads)
+		}
+		(*pending)[block] = append((*pending)[block], pendingPayload{index, speaker, cut, replyLead})
+		return message, nil
+	}
+	message.Style = readMessageStyle(message.Text, style)
+	if message.Reply != nil {
+		message.Reply.Body = replyBody(message.Text, replyLead)
 	}
 	return message.Relayed(speaker, cut), nil
 }
@@ -354,7 +386,7 @@ func collect[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error
 
 func (r *Reader) MsgID(ctx context.Context, id domain.MessageID) (string, error) {
 	var msgid string
-	err := r.db.QueryRowContext(ctx, `SELECT coalesce(msgid, '') FROM messages WHERE id = ?`, id).Scan(&msgid)
+	err := r.db.QueryRowContext(ctx, `SELECT coalesce(msgid, '') FROM message_log WHERE id = ?`, id).Scan(&msgid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}

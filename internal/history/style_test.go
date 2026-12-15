@@ -22,7 +22,7 @@ func TestHistoryStoresStyledMessageTextOnce(t *testing.T) {
 	}
 	message := r.say(t, draft)[0]
 	var style []byte
-	if err := r.store.writer.QueryRowContext(ctx, "SELECT style FROM messages WHERE id = ?", message.ID).Scan(&style); err != nil {
+	if err := r.store.writer.QueryRowContext(ctx, "SELECT style FROM message_log WHERE id = ?", message.ID).Scan(&style); err != nil {
 		t.Fatal(err)
 	}
 	if len(style) == 0 || len(style) > 24 || bytes.Contains(style, []byte(body)) {
@@ -38,7 +38,7 @@ func TestOldAndUnusualStylesKeepTheirOriginalValues(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()
 	legacy := r.say(t, line(r.lounge, 0, "ivy", "old"))[0]
-	if _, err := r.store.writer.ExecContext(ctx, `UPDATE messages SET style = '[{"text":"old","bold":true}]' WHERE id = ?`, legacy.ID); err != nil {
+	if _, err := r.store.writer.ExecContext(ctx, `UPDATE message_log SET style = '[{"text":"old","bold":true}]' WHERE id = ?`, legacy.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertSpan := func(id domain.MessageID, span domain.Span) {
@@ -66,7 +66,7 @@ func TestBrokenStylesLeaveReadablePlainText(t *testing.T) {
 	for _, damaged := range [][]byte{
 		{1}, {1, 0x80}, {1, 1, 2}, {1, 2, 1, 1, 1, 1}, {1, 1, 3, 1}, {1, 1, 2, 64, 0}, {1, 1, 2, 1, 1}, {2, 1, 2, 1}, []byte("[{}"),
 	} {
-		if _, err := r.store.writer.ExecContext(ctx, "UPDATE messages SET style = ? WHERE id = ?", damaged, msg.ID); err != nil {
+		if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET style = ? WHERE id = ?", damaged, msg.ID); err != nil {
 			t.Fatal(err)
 		}
 		got, err := r.reader.Message(ctx, msg.ID)
