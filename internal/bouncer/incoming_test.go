@@ -288,6 +288,42 @@ func TestShutdownFinishesMessagesAlreadyQueued(t *testing.T) {
 	}
 }
 
+func TestShutdownAppliesQueuedNickChangesBeforeCheckingMentions(t *testing.T) {
+	b, sink, stop := queuedChat(t, operationQueue)
+	if err := b.enqueue(t.Context(), func(ctx context.Context) {
+		post := func(text string) {
+			sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: text, Time: time.Now()})
+		}
+		post("hello reader")
+		sink.Status(ircconn.Status{Phase: domain.PhaseReady, Nick: "new"})
+		sink.Topic("#lounge", domain.Topic{Text: "updated"})
+		if err := b.enqueue(ctx, func(context.Context) { t.Error("ran a user command during shutdown") }); err != nil {
+			t.Error(err)
+		}
+		post("hello new")
+		post("hello reader")
+		stop()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.stopped:
+	case <-time.After(waitLimit):
+		t.Fatal("bouncer did not stop")
+	}
+	got, complete, err := b.reader.Since(t.Context(), 0, 3)
+	if err != nil || !complete || len(got) != 3 {
+		t.Fatalf("queued messages: %+v (complete %v, %v)", got, complete, err)
+	}
+	if !got[0].Highlight || !got[1].Highlight || got[2].Highlight {
+		t.Errorf("mentions before and after the nick change: %v, %v, %v", got[0].Highlight, got[1].Highlight, got[2].Highlight)
+	}
+	room, err := b.reader.Buffer(t.Context(), got[0].Buffer)
+	if err != nil || room.Topic.Text != "updated" {
+		t.Errorf("queued topic: %q, err %v", room.Topic.Text, err)
+	}
+}
+
 func TestFullQueueStopsAcceptingMessagesAndReleasesBlockedSenders(t *testing.T) {
 	b, sink, stop := queuedChat(t, 1)
 	busy, release := make(chan struct{}), make(chan struct{})

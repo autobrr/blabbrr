@@ -564,12 +564,8 @@ func (b *Bouncer) currentNetwork(id domain.NetworkID, generation uint64) *networ
 	return running
 }
 
-func (s networkSink) enqueue(run func(context.Context, *network)) {
-	err := s.bouncer.enqueue(s.ctx, func(ctx context.Context) {
-		if running := s.bouncer.currentNetwork(s.id, s.generation); running != nil {
-			run(ctx, running)
-		}
-	})
+func (s networkSink) enqueue(update func(context.Context, *network)) {
+	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, update: update})
 	if err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("dropped a network event after shutdown")
 	}

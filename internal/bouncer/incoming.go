@@ -21,6 +21,7 @@ type operation struct {
 	run        func(context.Context)
 	network    domain.NetworkID
 	generation uint64
+	update     func(context.Context, *network)
 	line       *ircconn.Line
 }
 
@@ -56,7 +57,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 		pending = pending[:0]
 	}
 	receive := func(op operation) {
+		if op.run != nil {
+			flush()
+			if ctx.Err() == nil {
+				op.run(ctx)
+			}
+			return
+		}
 		if running := b.currentNetwork(op.network, op.generation); running != nil {
+			if op.update != nil {
+				flush()
+				op.update(incoming, running)
+				return
+			}
 			if !op.line.Received.IsZero() {
 				longest(time.Since(op.line.Received), &b.ingestStats.longestWait)
 			}
@@ -92,12 +105,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 		case <-due:
 			flush()
 		case op := <-b.ops:
-			if op.run != nil {
-				flush()
-				op.run(ctx)
-			} else {
-				receive(op)
-			}
+			receive(op)
 		}
 	}
 	close(b.draining)
@@ -108,11 +116,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 		if incoming.Err() != nil {
 			break
 		}
-		if op.line != nil {
-			receive(op)
-		} else {
-			flush()
-		}
+		receive(op)
 	}
 	flush()
 	if incoming.Err() != nil {
