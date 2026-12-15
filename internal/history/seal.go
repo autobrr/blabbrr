@@ -17,10 +17,12 @@ const blockSpan = 262144
 var ErrSealChanged = errors.New("messages changed during compression")
 
 type SealRequest struct {
-	Buffer   domain.BufferID
-	Through  domain.MessageID
-	Cutoff   time.Time
-	Revision int64
+	Buffer          domain.BufferID
+	Through         domain.MessageID
+	Cutoff          time.Time
+	Revision        int64
+	waitForBlock    bool
+	requireAnnounce func(string, string) string
 }
 
 type SealResult struct {
@@ -34,12 +36,16 @@ type blockSource struct {
 	lines          []blockLine
 	oldest, newest domain.UnixMilli
 	through        domain.MessageID
+	boundary       bool
 }
 
 func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, error) {
 	source, err := readBlock(ctx, s.reader, request)
 	if err != nil || source.through == 0 {
 		return SealResult{}, err
+	}
+	if request.waitForBlock && !source.boundary && len(source.lines) < maxBlockRows/2 {
+		return SealResult{}, nil
 	}
 	var block compressedBlock
 	if len(source.lines) > 0 {
@@ -53,12 +59,31 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 		return SealResult{}, fmt.Errorf("begin compression: %w", err)
 	}
 	defer rollback(tx)
+	if request.waitForBlock && !s.compressionReady() {
+		return SealResult{}, ErrSealChanged
+	}
 	var revision int64
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM history_settings").Scan(&revision); err != nil {
 		return SealResult{}, fmt.Errorf("read storage revision: %w", err)
 	}
 	if revision != request.Revision {
 		return SealResult{}, ErrSealChanged
+	}
+	if request.requireAnnounce != nil {
+		var room RoomRetention
+		var address string
+		err := tx.QueryRowContext(ctx, `SELECT b.name,b.channel_type,coalesce(json_extract(n.config,'$.config.address'),'')
+		 FROM buffers b JOIN networks n ON n.id=b.network_id WHERE b.id=? AND b.kind=?`, request.Buffer, domain.BufferChannel).Scan(&room.Name, &room.Type, &address)
+		if errors.Is(err, sql.ErrNoRows) {
+			return SealResult{}, ErrSealChanged
+		}
+		if err != nil {
+			return SealResult{}, fmt.Errorf("read compression channel: %w", err)
+		}
+		room.DetectedBy = request.requireAnnounce(address, room.Name)
+		if !room.announce() {
+			return SealResult{}, ErrSealChanged
+		}
 	}
 	current, err := readBlock(ctx, tx, request)
 	if err != nil {
@@ -110,6 +135,7 @@ func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSourc
 		}
 		size := len(line.text) + len(line.style) + 24
 		if used+size > maxBlockSize {
+			result.boundary = true
 			if len(result.lines) == 0 {
 				result.through = line.id
 			}
@@ -120,6 +146,7 @@ func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSourc
 			bucket = period
 			result.oldest, result.newest = ts, ts
 		} else if (line.id-1)/blockSpan != (result.lines[0].id-1)/blockSpan || period != bucket {
+			result.boundary = true
 			break
 		}
 		result.oldest = min(result.oldest, ts)

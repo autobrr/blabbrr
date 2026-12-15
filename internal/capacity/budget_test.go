@@ -239,3 +239,36 @@ func TestBudgetStaysClosedUntilUploadsCanBeCounted(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryGrowthReservesOnlyOutstandingDiskWrites(t *testing.T) {
+	free := int64(100 << 20)
+	usage := Report{Limits: Limits{Reserve: 64 << 20}, Free: &free}
+	if !usage.CanGrowHistory(32 << 20) {
+		t.Fatal("rejected free space")
+	}
+	usage.Pending = 15 << 20
+	usage.held = 5 << 20
+	if usage.CanGrowHistory(32 << 20) {
+		t.Fatal("ignored unallocated blocks of an upload")
+	}
+	usage.held = 4 << 20
+	if !usage.CanGrowHistory(32 << 20) {
+		t.Fatal("counted an allocated upload twice")
+	}
+	usage.Limits.Storage = 36 << 20
+	if usage.CanGrowHistory(32 << 20) {
+		t.Fatal("ignored pending upload in shared storage budget")
+	}
+	usage.Pending = 0
+	usage.Limits.Storage = 0
+	usage.Free = nil
+	if usage.CanGrowHistory(32 << 20) {
+		t.Fatal("trusted unknown disk space")
+	}
+	usage.Free = &free
+	usage.Database = 85 << 20
+	usage.Limits.Storage = 90 << 20
+	if usage.CanGrowHistory(32 << 20) {
+		t.Fatal("ignored shared storage budget")
+	}
+}

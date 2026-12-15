@@ -44,6 +44,11 @@ func (r Report) State() string {
 	return "ok"
 }
 
+func (r Report) CanGrowHistory(size int64) bool {
+	return size >= 0 && r.Free != nil && *r.Free-r.held-r.Limits.Reserve >= size &&
+		(r.Limits.Storage == 0 || r.Limits.Storage-r.Files-r.Pending-r.Database >= size)
+}
+
 func (r Report) available() int64 {
 	var left int64 = math.MaxInt64
 	if r.Limits.Storage > 0 {

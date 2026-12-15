@@ -26,16 +26,17 @@ var migrationFiles embed.FS
 var ErrNotFound = errors.New("history: not found")
 
 type Store struct {
-	writerDSN     string
-	path          string
-	receiptWindow atomic.Int64
-	changes       atomic.Int64
-	waitingPages  atomic.Int64
-	dirty         chan struct{}
-	writer        *sql.DB
-	reader        *sql.DB
-	logins        *sqlite3store.SQLite3Store
-	insert        *sql.Stmt
+	writerDSN        string
+	path             string
+	receiptWindow    atomic.Int64
+	compressionAfter atomic.Int64
+	changes          atomic.Int64
+	waitingPages     atomic.Int64
+	dirty            chan struct{}
+	writer           *sql.DB
+	reader           *sql.DB
+	logins           *sqlite3store.SQLite3Store
+	insert           *sql.Stmt
 }
 
 type Reader struct {

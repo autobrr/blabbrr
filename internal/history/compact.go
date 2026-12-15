@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -20,8 +19,8 @@ type CompactTotals struct {
 }
 
 func CompactCopy(ctx context.Context, path, target string, copyFiles func() error, options CompactOptions) (CompactTotals, error) {
-	if options.Days < 1 || options.Days > 36500 || options.Recent < 0 || options.Recent > 1000000 || (!options.All && options.AnnounceSource == nil) {
-		return CompactTotals{}, errors.New("invalid history compression settings")
+	if err := options.validate(); err != nil {
+		return CompactTotals{}, err
 	}
 	var totals CompactTotals
 	err := exportHistory(ctx, path, target, copyFiles, func(ctx context.Context, destination string) error {
@@ -66,19 +65,9 @@ func compact(ctx context.Context, db *sql.DB, options CompactOptions, totals *Co
 	if _, err := db.ExecContext(ctx, "CREATE TEMP TABLE compact_rows (id INTEGER PRIMARY KEY, block INTEGER NOT NULL)"); err != nil {
 		return fmt.Errorf("create compression workspace: %w", err)
 	}
-	var jobs []SealRequest
-	cutoff := time.Now().UTC().AddDate(0, 0, -options.Days)
-	for _, room := range current.Rooms {
-		if !options.All && room.Type != "announce" && (room.Type != "auto" || room.DetectedBy == "") {
-			continue
-		}
-		request := SealRequest{Buffer: room.ID, Cutoff: cutoff, Revision: current.Revision}
-		if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM message_log WHERE buffer_id=? ORDER BY id DESC LIMIT 1 OFFSET ?),0)`, room.ID, options.Recent).Scan(&request.Through); err != nil {
-			return fmt.Errorf("read recent messages: %w", err)
-		}
-		if request.Through > 0 {
-			jobs = append(jobs, request)
-		}
+	jobs, err := options.jobs(ctx, db, current, time.Now())
+	if err != nil {
+		return err
 	}
 	var start domain.MessageID
 	for len(jobs) > 0 {
@@ -133,11 +122,9 @@ func compact(ctx context.Context, db *sql.DB, options CompactOptions, totals *Co
 		if err := shareLabels(ctx, db); err != nil {
 			return err
 		}
-		if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS messages_archived ON message_log (block_id) WHERE block_id IS NOT NULL;
- CREATE INDEX IF NOT EXISTS messages_hot ON message_log (id) WHERE block_id IS NULL;
- CREATE INDEX IF NOT EXISTS messages_hot_rooms ON message_log (buffer_id) WHERE block_id IS NULL;`); err != nil {
-			return fmt.Errorf("index recent history: %w", err)
-		}
+	}
+	if err := indexBlocks(ctx, db); err != nil {
+		return err
 	}
 	if err := indexGroups(ctx, db); err != nil {
 		return err
