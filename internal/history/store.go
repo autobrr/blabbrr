@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/autobrr/autobrr/pkg/sqlite3store"
 	"modernc.org/sqlite"
@@ -25,14 +26,17 @@ var migrationFiles embed.FS
 var ErrNotFound = errors.New("history: not found")
 
 type Store struct {
-	writer    *sql.DB
-	reader    *sql.DB
-	logins    *sqlite3store.SQLite3Store
-	insert    *sql.Stmt
-	indexText *sql.Stmt
+	path          string
+	receiptWindow atomic.Int64
+	writer        *sql.DB
+	reader        *sql.DB
+	logins        *sqlite3store.SQLite3Store
+	insert        *sql.Stmt
+	indexText     *sql.Stmt
 }
 
 type Reader struct {
+	path   string
 	db     *sql.DB
 	window int
 }
@@ -80,7 +84,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, errors.Join(fmt.Errorf("prepare text index: %w", err), reader.Close(), writer.Close())
 	}
 	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{writer: writer, reader: reader, logins: logins, insert: insert, indexText: indexText}, nil
+	return &Store{path: path, writer: writer, reader: reader, logins: logins, insert: insert, indexText: indexText}, nil
 }
 
 func (s *Store) Logins() *sqlite3store.SQLite3Store {
@@ -88,7 +92,7 @@ func (s *Store) Logins() *sqlite3store.SQLite3Store {
 }
 
 func (s *Store) Reader() *Reader {
-	return &Reader{db: s.reader, window: candidateWindow}
+	return &Reader{path: s.path, db: s.reader, window: candidateWindow}
 }
 
 func (s *Store) Close(ctx context.Context) error {

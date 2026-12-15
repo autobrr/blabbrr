@@ -4,6 +4,7 @@ use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 mod conversations;
 mod sidebar;
+mod storage;
 mod transfers;
 
 fn focused_window(size: (f32, f32)) -> Runtime<Window> {

@@ -21,6 +21,9 @@ import {
   gateProblem,
   unavailable,
   createPingEditor,
+  createStorageEditor,
+  storagePanel,
+  type StorageAction,
   checkingDevice,
   deviceAlert,
   isWordList,
@@ -121,6 +124,8 @@ let completed: { room: number; text: string } | undefined
 let problem: string | undefined
 let channel: ReturnType<typeof openChannel> | undefined
 let pings: PingEditor
+let storage: ReturnType<typeof createStorageEditor>
+let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
 let site = ""
 let last: {
@@ -216,6 +221,7 @@ type Input =
   | { op: "retryMembers" }
   | { op: "refreshModes" }
   | { op: "pings"; action: PingAction }
+  | { op: "storage"; action: StorageAction }
   | { op: "tick" | "network" }
   | { op: "visibility"; visible: boolean }
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
@@ -319,6 +325,15 @@ export function input(raw: string) {
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
       composer = createComposer(session)
+      cachedStorage = undefined
+      storage = createStorageEditor({
+        read: () => api.storage(),
+        preview: (change) => api.previewRetention(change),
+        confirm: session.confirmRetention,
+        setType: session.setChannelType,
+        formFailure: session.formFailure,
+      })
+      storage.subscribe(() => { cachedStorage = undefined })
       pings = createPingEditor({
         read: () => api.mentionWords(),
         save: (words) => session.saveMentionWords(words),
@@ -338,6 +353,9 @@ export function input(raw: string) {
       login.catch((error: unknown) => effects.push({ kind: "refused", error: failed(error) }))
       return
     }
+    case "storage":
+      storage.dispatch(event.action)
+      return
     case "pings":
       pings.dispatch(event.action)
       return
@@ -604,7 +622,8 @@ function answer(request: QueryInput) {
       ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
-    return { ...panel, menu, textSetting, account, alerts, example, exceptions, problem: state.preferencesProblem }
+    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
+    return { ...panel, menu, textSetting, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {

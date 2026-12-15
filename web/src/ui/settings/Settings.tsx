@@ -14,6 +14,7 @@ import { Button, DialogClose } from "../primitives"
 import { PreferenceControls } from "./PreferenceControls"
 import { sections, type SettingsSection } from "./sections"
 import { textSize } from "./text"
+import { StorageSettings } from "./StorageSettings"
 import { TextSettings } from "./TextSettings"
 
 type Actions = {
@@ -178,6 +179,8 @@ function SectionBody({ section, editor, onQuiet, onJump, onAddNetwork, onEditNet
       )
     case "networks":
       return <NetworkSettings onAdd={onAddNetwork} onEdit={onEditNetwork} onRemove={onRemoveNetwork} />
+    case "storage":
+      return <StorageSettings />
     case "account":
       return <AccountSettings />
     default:

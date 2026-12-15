@@ -192,8 +192,9 @@ export function messageActions(message: Message, showReply: boolean) {
     unread: !message.self && isConversational(message.kind) ? "Mark as unread" : null,
     link: `?buffer=${message.buffer}&message=${message.id}`,
     context: reply && {
-      to: reply.to, nick: reply.nick, snippet: reply.snippet, certainty: reply.certainty,
-      hint: reply.certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to",
+      to: reply.to, nick: reply.nick, snippet: reply.unavailable ? "Original message unavailable" : reply.snippet, certainty: reply.certainty,
+      unavailable: reply.unavailable,
+      hint: reply.unavailable ? "The original message is no longer available." : reply.certainty === "addressed" ? "Probably a reply to this message. Jump to it." : "Jump to the message this replies to",
     },
   }
 }

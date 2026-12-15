@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
+import { useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
@@ -66,13 +66,15 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const { places, asked, inside } = plan
   const here = scope === null ? "" : placeName(scope, networks)
 
+  const history = buffers.filter(buffer => buffer.historyVersion && (inside === null || inside === buffer.id))
+    .map(buffer => [buffer.id, buffer.historyVersion].join("/")).sort().join(",")
   const search = useInfiniteQuery({
-    queryKey: ["search", asked, inside],
+    queryKey: ["search", asked, inside, history],
     queryFn: ({ pageParam, signal }) => lookups.search(asked, inside, pageParam, signal),
     initialPageParam: null as MessageId | null,
     getNextPageParam: (last) => last.next ?? null,
     enabled: asked !== "",
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => previous?.queryKey[3] === history ? data : undefined,
     staleTime: 5_000,
     retry: false,
   })

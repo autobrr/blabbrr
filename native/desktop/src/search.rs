@@ -10,6 +10,19 @@ impl Form {
 }
 
 impl Window {
+    pub(super) fn search_revision(&self) -> Vec<(u64, u64)> {
+        let local = self.form.get("place") == "here";
+        let mut versions: Vec<_> = self
+            .chat
+            .channels
+            .iter()
+            .filter(|room| !local || Some(room.id) == self.chat.active)
+            .map(|room| (room.id, room.history_version))
+            .collect();
+        versions.sort_unstable();
+        versions
+    }
+
     pub fn search(&mut self, more: bool) {
         self.form.deferred = None;
         if more && (self.form.busy.is_some() || !self.form.data["next"].is_number()) {

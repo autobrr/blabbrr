@@ -1,0 +1,219 @@
+package history
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+const expiryBatchSize = 16
+const maxClockGap = 48 * time.Hour
+
+var ErrClockGap = errors.New("history: automatic expiry paused after a clock change or extended downtime")
+
+type Expiry struct {
+	reader   *Reader
+	revision int64
+	planned  int64
+	until    domain.MessageID
+	limits   retentionLimits
+	after    domain.MessageID
+}
+
+type ExpiryBatch struct {
+	revision int64
+	planned  int64
+	limits   retentionLimits
+	ids      []domain.MessageID
+}
+
+func (r *Reader) Due(ctx context.Context, now time.Time) ([]Expiry, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read due history: %w", err)
+	}
+	defer rollback(tx)
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM history_settings WHERE retention!='{}') OR
+ EXISTS(SELECT 1 FROM networks WHERE retention IS NOT NULL) OR
+ EXISTS(SELECT 1 FROM buffers WHERE retention IS NOT NULL)`).Scan(&active); err != nil {
+		return nil, fmt.Errorf("check retention: %w", err)
+	}
+	if !active {
+		return nil, nil
+	}
+	settings, err := storage(ctx, tx, nil)
+	if err != nil {
+		return nil, err
+	}
+	var last, legacy domain.MessageID
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT max(id) FROM messages),0), legacy_head FROM history_settings`).Scan(&last, &legacy); err != nil {
+		return nil, fmt.Errorf("read expiry boundary: %w", err)
+	}
+	var work []Expiry
+	bounds := make(map[int64]domain.MessageID)
+	for _, room := range settings.Rooms {
+		if room.Effective.Forever() {
+			continue
+		}
+		if clockGap(settings.LastCheck, now) {
+			return nil, ErrClockGap
+		}
+		rule := room.Effective
+		if domain.MessageID(rule.Count) >= last {
+			rule.Count = 0
+		}
+		limits, err := thresholds(ctx, tx, rule, room.ID, now, last)
+		if err != nil {
+			return nil, err
+		}
+		through, after := limits.through, legacy
+		if limits.earlier {
+			after = 0
+		}
+		if limits.cutoff != 0 {
+			upper, ok := bounds[limits.cutoff]
+			if !ok {
+				upper, err = ageBoundary(ctx, tx, limits.cutoff, last)
+				if err != nil {
+					return nil, err
+				}
+				bounds[limits.cutoff] = upper
+			}
+			through = max(through, upper)
+			if limits.earlier {
+				through = last
+			}
+		}
+		work = append(work, Expiry{reader: r, revision: settings.Revision, planned: now.Unix(), until: through, after: after, limits: limits})
+	}
+	return work, nil
+}
+
+func ageBoundary(ctx context.Context, db queryer, cutoff int64, last domain.MessageID) (domain.MessageID, error) {
+	var until domain.MessageID
+	err := db.QueryRowContext(ctx, `WITH due AS (SELECT max(first_id) AS start FROM receipt_windows WHERE started<=?1)
+ SELECT CASE WHEN start IS NULL THEN 0
+ ELSE coalesce((SELECT min(first_id)-1 FROM receipt_windows WHERE first_id>start),?2) END FROM due`, cutoff, last).Scan(&until)
+	if err != nil {
+		return 0, fmt.Errorf("find the last eligible receipt window: %w", err)
+	}
+	return until, nil
+}
+
+func (job *Expiry) Next(ctx context.Context) (ExpiryBatch, bool, error) {
+	if job.after >= job.until {
+		return ExpiryBatch{}, false, nil
+	}
+	args := append(job.limits.args(), job.after, job.until, expiryBatchSize)
+	rows, err := job.reader.db.QueryContext(ctx, `SELECT id FROM messages WHERE buffer_id=?1 AND `+pastLimit+` AND `+canExpire+`
+ AND id>?6 AND id<=?7 ORDER BY id LIMIT ?8`, args...)
+	if err != nil {
+		return ExpiryBatch{}, false, fmt.Errorf("find messages due to expire: %w", err)
+	}
+	ids, err := collect(rows, func(row *sql.Rows) (domain.MessageID, error) {
+		var id domain.MessageID
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil {
+		return ExpiryBatch{}, false, fmt.Errorf("read messages due to expire: %w", err)
+	}
+	if len(ids) == 0 {
+		return ExpiryBatch{}, false, nil
+	}
+	job.after = ids[len(ids)-1]
+	if len(ids) < expiryBatchSize {
+		job.after = job.until
+	}
+	return ExpiryBatch{revision: job.revision, planned: job.planned, limits: job.limits, ids: ids}, true, nil
+}
+
+func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time) (domain.Buffer, int, error) {
+	if len(batch.ids) == 0 || len(batch.ids) > expiryBatchSize {
+		return domain.Buffer{}, 0, ErrRetention
+	}
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("begin expiry: %w", err)
+	}
+	defer rollback(tx)
+	var revision, last int64
+	if err := tx.QueryRowContext(ctx, "SELECT revision,last_check FROM history_settings").Scan(&revision, &last); err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("read retention version: %w", err)
+	}
+	if revision != batch.revision {
+		return domain.Buffer{}, 0, ErrStaleRetention
+	}
+	if clockGap(last, now) || clockGap(batch.planned, now) {
+		return domain.Buffer{}, 0, ErrClockGap
+	}
+	ids, err := json.Marshal(batch.ids)
+	if err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("encode expiry batch: %w", err)
+	}
+	args := append(batch.limits.args(), string(ids))
+	const where = ` WHERE buffer_id=?1 AND ` + pastLimit + ` AND ` + canExpire + ` AND id IN (SELECT value FROM json_each(?6))`
+	if _, err := tx.ExecContext(ctx, `INSERT INTO messages_fts(messages_fts,rowid,text)
+ SELECT 'delete',id,text FROM messages`+where+` AND flags & ? !=0`, append(args, flagConversational)...); err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("remove expired messages from search: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `DELETE FROM messages`+where+` RETURNING id`, args...)
+	if err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("expire messages: %w", err)
+	}
+	var newest domain.MessageID
+	removed, err := collect(rows, func(row *sql.Rows) (domain.MessageID, error) {
+		var id domain.MessageID
+		err := row.Scan(&id)
+		newest = max(newest, id)
+		return id, err
+	})
+	if err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("read expired ids: %w", err)
+	}
+	if len(removed) == 0 {
+		return domain.Buffer{}, 0, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE buffers SET history_version=history_version+1,read_version=read_version+1,
+ expired_through=max(expired_through,?) WHERE id=?`, newest, batch.limits.buffer); err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("advance history version: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE history_settings SET expired=expired+? WHERE id=1`, len(removed)); err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("update expiry totals: %w", err)
+	}
+	buffer, err := loadBuffer(ctx, tx, batch.limits.buffer)
+	if err != nil {
+		return domain.Buffer{}, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Buffer{}, 0, fmt.Errorf("commit expiry: %w", err)
+	}
+	return buffer, len(removed), nil
+}
+
+func (s *Store) FinishExpiry(ctx context.Context, jobs []Expiry, now time.Time) error {
+	var revision int64
+	if len(jobs) == 0 {
+		var last int64
+		if err := s.writer.QueryRowContext(ctx, "SELECT revision,last_check FROM history_settings").Scan(&revision, &last); err != nil {
+			return fmt.Errorf("check idle retention clock: %w", err)
+		}
+		if last == 0 || clockGap(last, now) {
+			return nil
+		}
+	} else {
+		revision = jobs[0].revision
+	}
+	_, err := s.writer.ExecContext(ctx, `UPDATE history_settings SET last_check=?1 WHERE revision=?2 AND last_check<=?1-1800`, now.Unix(), revision)
+	if err != nil {
+		return fmt.Errorf("record expiry check: %w", err)
+	}
+	return nil
+}

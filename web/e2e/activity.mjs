@@ -1789,7 +1789,7 @@ async function jumpActions(url) {
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
-      settings: "chat", notifications: "notifications", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
+      settings: "chat", notifications: "notifications", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
@@ -2707,6 +2707,11 @@ const server = createServer((req, res) => {
     case "/api/buffers/6/read":
       return res.end(JSON.stringify({ buffer: Number(path.split("/")[3]), readUpTo: head, unread: 0, mentions: 0 }))
     case "/api/buffers/3/read": return res.end(JSON.stringify({ buffer: 3, readUpTo: head, unread: 0, mentions: 0 }))
+    case "/api/storage": return res.end(JSON.stringify({
+      revision: 0, default: { days: 0, count: 0, includeEarlier: false },
+      fileBytes: 4096, databaseBytes: 4096, walBytes: 0, reusableBytes: 0,
+      expired: 0, paused: false, lastCheck: 0, networks: [], rooms: [],
+    }))
     case "/api/search": return res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: [], empty: true }))
     case "/api/presets": return res.end(JSON.stringify({
       source: "fixture",
@@ -2831,6 +2836,7 @@ function unreadHistory() {
   return (path, res) => {
     if (path === "/api/buffers/3/messages" && unreadCases[index - 1]?.paged) {
       const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+      if (params.has("around")) assert.equal(params.get("unread"), "1")
       const limit = Number(params.get("limit"))
       const before = Number(params.get("before") ?? log.length + 1) - 1
       const start = params.has("around") ? 0 : params.has("after") ? Number(params.get("after")) : Math.max(0, before - limit)

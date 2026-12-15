@@ -1,0 +1,282 @@
+import type { ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+
+type Port = {
+  read: () => Promise<StorageReport>
+  preview: (change: RetentionChange) => Promise<RetentionPreview>
+  confirm: (confirmation: string) => Promise<StorageReport>
+  setType: (buffer: number, type: ChannelType) => Promise<StorageReport>
+  formFailure: () => (error: unknown) => void
+}
+
+type Scope = { key: string; label: string; rule: Retention | null; parent: Retention | null; source: string; network?: number; room?: StorageReport["rooms"][number] }
+type Mode = "inherit" | "forever" | "limited"
+type Draft = { mode: Mode; days: string; count: string; earlier: boolean }
+type Review = { preview: RetentionPreview; change: RetentionChange }
+type State = {
+  data: StorageReport | null
+  selected: string
+  draft: Draft
+  search: string | null
+  offset: number
+  review: Review | null
+  busy: string | null
+  problem: string | null
+  saved: string | null
+}
+
+export type StorageAction =
+  | { kind: "enter" | "leave" | "choose" | "back" | "earlier" | "review" | "resume" | "confirm" | "next" | "previous" }
+  | { kind: "select" | "search" | "days" | "count"; text: string }
+  | { kind: "mode"; text: Mode }
+  | { kind: "type"; text: ChannelType }
+
+const forever = { days: 0, count: 0, includeEarlier: false }
+const pageSize = 8
+const start: State = {
+  data: null, selected: "default", draft: draftOf(forever), search: null, offset: 0, review: null,
+  busy: null, problem: null, saved: null,
+}
+
+function draftOf(rule: Retention | null): Draft {
+  return {
+    mode: rule === null ? "inherit" : rule.count || rule.days ? "limited" : "forever",
+    days: rule?.days ? String(rule.days) : "",
+    count: rule?.count ? String(rule.count) : "",
+    earlier: rule?.includeEarlier ?? false,
+  }
+}
+
+function scopes(data: StorageReport): Scope[] {
+  const options: Scope[] = [{ key: "default", label: "All networks", rule: data.default, parent: null, source: "Default" }]
+  const parents = new Map(data.networks.map(item => [item.id, item]))
+  for (const network of data.networks) {
+    options.push({ key: `network-${network.id}`, label: network.name, network: network.id, rule: network.rule, parent: data.default, source: "Default" })
+  }
+  for (const room of data.rooms) {
+    const network = parents.get(room.network)
+    if (!network) continue
+    const name = room.kind === "server" ? "Server messages" : room.name
+    options.push({
+      key: `room-${room.id}`, label: name + " · " + network.name, room,
+      rule: room.rule, parent: network.rule ?? data.default, source: network.rule ? network.name : "Default",
+    })
+  }
+  return options
+}
+
+function amount(size: number) {
+  if (size < 1024) return `${size} B`
+  const power = Math.min(4, Math.floor(Math.log2(size) / 10))
+  return (size / 1024 ** power).toFixed(1) + " " + (["B", "KiB", "MiB", "GiB", "TiB"][power] ?? "B")
+}
+
+function describe(rule: Retention) {
+  const limits = []
+  if (rule.days) limits.push(rule.days === 1 ? "1 day" : `${rule.days} days`)
+  if (rule.count) limits.push(rule.count === 1 ? "1 message" : `${rule.count} messages`)
+  return limits.length ? limits.join(" or ") + (limits.length === 2 ? ", whichever comes first" : "") : "Keep forever"
+}
+
+function current(scope: Scope) {
+  if (scope.rule) return describe(scope.rule)
+  return describe(scope.parent ?? forever) + " · From " + scope.source
+}
+
+function limit(input: string, maximum: number) {
+  if (input === "") return 0
+  return /^[0-9]+$/.test(input) && Number(input) > 0 && Number(input) <= maximum ? Number(input) : null
+}
+
+function choice(draft: Draft, scope: Scope): RetentionChange | string {
+  let rule: Retention | null = null
+  if (draft.mode === "forever") rule = forever
+  if (draft.mode === "limited") {
+    const days = limit(draft.days, 36500)
+    const count = limit(draft.count, 1_000_000_000)
+    if (days === null) return "Enter 1 to 36500 days, or leave days empty."
+    if (count === null) return "Enter 1 to 1000000000 messages, or leave messages empty."
+    if (!days && !count) return "Enter a number of days, messages, or both."
+    rule = { days, count, includeEarlier: draft.earlier }
+  }
+  if (scope.room) return { buffer: scope.room.id, rule }
+  if (scope.network) return { network: scope.network, rule }
+  return rule ? { rule } : "Choose how long to keep messages."
+}
+
+function reviewPanel(review: Review, all: Scope[], scope: Scope) {
+  const names = new Map(all.map(scope => [scope.room?.id, scope.label]))
+  const { rooms } = review.preview
+  const lines = rooms.reduce((sum, item) => sum + item.expiring, 0)
+  const bytes = rooms.reduce((sum, item) => sum + item.payloadBytes, 0)
+  const protectedCount = rooms.reduce((sum, item) => sum + item.protected, 0)
+  const affected = rooms.filter(item => item.expiring > 0).sort((a, b) => b.expiring - a.expiring)
+  const { change } = review
+  const resume = "resume" in change
+  const rule = resume ? null : change.rule ?? scope.parent
+  const subject = resume ? "All conversations with limits" : scope.label
+  const policy = rule ? describe(rule) + (!resume && change.rule === null ? " · From " + scope.source : "") : "Resume saved limits"
+  const applies = rule && (rule.days || rule.count)
+    ? rule.includeEarlier ? "Includes imports and pre-upgrade history." : "Excludes imports and pre-upgrade history."
+    : ""
+  const oldest = affected.reduce((earliest, item) => item.oldest ? Math.min(earliest, item.oldest) : earliest, Infinity)
+  const date = Math.abs(oldest) <= 8.64e15 ? new Date(oldest).toISOString().slice(0, 10) : null
+  const oldestKept = date ? " Oldest message kept in the affected conversations is from " + date + " UTC." : ""
+  const count = lines === 1 ? "1 message" : `${lines} messages`
+  const where = affected.length === 1 ? "in 1 conversation" : `across ${affected.length} conversations`
+  return {
+    title: resume ? "Resume automatic cleanup" : "Review retention",
+    expires: lines > 0,
+    policy: [subject, policy, applies].filter(Boolean).join(" · "),
+    summary: lines ? count + " would expire " + where + "." : "No messages would expire now.",
+    detail: lines ? `${amount(bytes)} of message data. ${protectedCount} protected. The database can reuse free space.${oldestKept}` : "",
+    warning: !rule || rule.days || rule.count ? "Limits also apply to future messages. Expired messages cannot be restored from blabbrr."
+      : scope.room ? "This setting stops automatic expiry. It cannot restore messages that already expired."
+      : "Expiry stops only for conversations that inherit this rule. Overrides stay active, and expired messages stay deleted.",
+    examples: affected.slice(0, 5).map(item => (names.get(item.buffer) ?? "Conversation") + ` · ${item.expiring}`),
+    remaining: affected.length === 6 ? "And 1 more conversation" : affected.length > 6 ? `And ${affected.length - 5} more conversations` : null,
+    confirm: resume ? "Resume cleanup" : "Save retention",
+  }
+}
+
+export function storagePanel(state: State) {
+  const { data, draft, review, search, offset } = state
+  const all = data ? scopes(data) : []
+  const scope = all.find(item => item.key === state.selected)
+  const matches = search === null ? [] : all.filter(item => item.label.toLowerCase().includes(search.trim().toLowerCase()))
+  const room = scope?.room
+  const source = room?.detectedBy
+  const picked = draft.mode === "inherit" ? scope?.parent : null
+  return {
+    labels: {
+      messageHistory: "Message history", retention: "Retention", previous: "Previous", next: "Next",
+      auto: "Auto", chat: "Chat", announce: "Announce",
+      change: "Choose network or conversation", find: "Find a network, channel or DM", none: "No conversations match.",
+      keep: "Keep forever", limits: "Set limits", days: "Days", count: "Messages",
+      earlier: "Also expire imports and pre-upgrade history",
+      help: "Leave one field empty to use a single limit. If you set both, the first limit reached wins.",
+      protected: "Bookmarks, mentions and your own messages stay protected.",
+      type: "Channel type", typeHelp: "Changing the type leaves retention and autobrr access unchanged.",
+      paused: "Cleanup paused after a clock change or extended downtime. Check the clock before resuming.",
+      resume: "Review paused cleanup", review: "Review changes", cancel: "Cancel", retry: "Try again",
+    },
+    busy: state.busy, problem: state.problem, saved: state.saved,
+    revision: data?.revision ?? 0,
+    usage: data ? `${amount(data.fileBytes)} database · ${amount(data.walBytes)} write-ahead log · ${amount(data.reusableBytes)} reusable` : null,
+    paused: data?.paused ?? false,
+    picker: search === null ? null : {
+      search, previous: offset > 0, next: offset + pageSize < matches.length,
+      choices: matches.slice(offset, offset + pageSize).map(item => ({ key: item.key, label: item.label, summary: current(item) })),
+    },
+    scope: scope ? {
+      label: scope.label, current: current(scope), inherited: scope.parent ? "Inherit from " + scope.source : null,
+      channel: room?.kind === "channel" ? {
+        type: room.type,
+        auto: source ? "Auto detects announcements using " + source + "." : "Auto treats this channel as chat.",
+      } : null,
+      next: picked ? describe(picked) : null,
+    } : null,
+    draft,
+    review: review && scope ? reviewPanel(review, all, scope) : null,
+  }
+}
+
+export function createStorageEditor(port: Port) {
+  let state = start
+  let turn = 0
+  const listeners = new Set<() => void>()
+  const update = (patch: Partial<State>) => {
+    state = { ...state, ...patch }
+    for (const listener of listeners) listener()
+  }
+  const select = (data: StorageReport, selected: string, saved: string | null = null) => {
+    const all = scopes(data)
+    const scope = all.find(item => item.key === selected) ?? all[0]
+    if (scope) update({ ...start, data, selected: scope.key, draft: draftOf(scope.rule), saved })
+  }
+  const run = async <T>(busy: string, request: () => Promise<T>, apply: (result: T) => void) => {
+    const id = ++turn
+    const failure = port.formFailure()
+    update({ busy, saved: null, problem: null })
+    try {
+      const result = await request()
+      if (turn === id) apply(result)
+    } catch (error) {
+      failure(error)
+      if (turn === id) update({ busy: null, review: null, problem: error instanceof Error ? error.message : "Could not update storage settings." })
+    }
+  }
+  const dispatch = (action: StorageAction) => {
+    if (action.kind === "leave") {
+      turn++
+      update(start)
+      return
+    }
+    if (action.kind === "enter") {
+      update(start)
+      void run("Reading storage", port.read, data => select(data, "default"))
+      return
+    }
+    const { data, draft, selected, review } = state
+    if (!data || state.busy) return
+    const scope = scopes(data).find(item => item.key === selected)
+    if (!scope) return
+    if (action.kind === "back") {
+      update({ search: null, review: null, problem: null })
+      return
+    }
+    if (review) {
+      if (action.kind === "confirm") {
+        void run("Saving retention", () => port.confirm(review.preview.confirmation), result => select(result, selected, "resume" in review.change ? "Cleanup resumed." : "Retention saved."))
+      }
+      return
+    }
+    const edit = (patch: Partial<Draft>) => update({ draft: { ...draft, ...patch }, saved: null, problem: null })
+    switch (action.kind) {
+      case "choose": update({ search: "", offset: 0, saved: null, problem: null }); return
+      case "search": update({ search: action.text, offset: 0 }); return
+      case "previous": update({ offset: Math.max(0, state.offset - pageSize) }); return
+      case "next": update({ offset: state.offset + pageSize }); return
+      case "select": select(data, action.text); return
+      case "type": {
+        const channel = scope.room
+        if (channel?.kind !== "channel" || channel.type === action.text) return
+        void run("Saving channel type", () => port.setType(channel.id, action.text), result => update({ data: result, busy: null, saved: "Channel type saved." }))
+        return
+      }
+      case "mode": if (action.text !== "inherit" || scope.parent) edit({ mode: action.text }); return
+      case "days": edit({ days: action.text }); return
+      case "count": edit({ count: action.text }); return
+      case "earlier": edit({ earlier: !draft.earlier }); return
+      case "review":
+      case "resume": {
+        const resume = action.kind === "resume"
+        const change = resume ? { resume: true as const } : choice(draft, scope)
+        if (typeof change === "string") {
+          update({ problem: change })
+          return
+        }
+        void run("Checking history", () => port.preview(change), preview => {
+          if (preview.revision !== data.revision) {
+            void run("Reading storage", port.read, latest => {
+              select(latest, selected)
+              update({ problem: "Retention changed on another device. Review the current settings and try again." })
+            })
+            return
+          }
+          update({ review: { preview, change }, busy: null })
+        })
+        return
+      }
+      case "confirm": return
+      default: return action.kind satisfies never
+    }
+  }
+  return {
+    get: () => state,
+    dispatch,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+}

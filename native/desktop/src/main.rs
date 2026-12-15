@@ -163,6 +163,7 @@ impl Window {
         let auth = self.chat.auth;
         let previous = self.chat.active;
         let synced = self.chat.synced;
+        let searched = matches!(self.screen, Screen::Search).then(|| self.search_revision());
         let Some(change) = self.chat.apply(input) else {
             return;
         };
@@ -171,6 +172,12 @@ impl Window {
         }
         if self.chat.auth != Auth::Open {
             return;
+        }
+        if matches!(self.screen, Screen::Search)
+            && searched.is_some_and(|version| version != self.search_revision())
+        {
+            self.form.data = serde_json::Value::Null;
+            self.search(false);
         }
         if let Screen::Remove(id) = self.screen
             && !self.chat.networks.iter().any(|network| network.id == id)

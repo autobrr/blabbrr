@@ -78,18 +78,21 @@ type Options struct {
 }
 
 type Bouncer struct {
-	store    *history.Store
-	reader   *history.Reader
-	hub      *hub.Hub
-	log      zerolog.Logger
-	options  Options
-	ops      chan operation
-	stopped  chan struct{}
-	ready    chan struct{}
-	sends    singleflight.Group
-	rule     atomic.Pointer[mentions.Rule]
-	prefs    atomic.Pointer[domain.Preferences]
-	iconWake chan struct{}
+	maintenanceWake chan struct{}
+	retention       []pendingRetention
+	previewSlot     chan struct{}
+	store           *history.Store
+	reader          *history.Reader
+	hub             *hub.Hub
+	log             zerolog.Logger
+	options         Options
+	ops             chan operation
+	stopped         chan struct{}
+	ready           chan struct{}
+	sends           singleflight.Group
+	rule            atomic.Pointer[mentions.Rule]
+	prefs           atomic.Pointer[domain.Preferences]
+	iconWake        chan struct{}
 
 	mu       guard.RWMutex
 	networks map[domain.NetworkID]*network
@@ -112,18 +115,20 @@ type network struct {
 
 func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Options) *Bouncer {
 	return &Bouncer{
-		store:    store,
-		reader:   store.Reader(),
-		hub:      events,
-		log:      log,
-		options:  options,
-		ops:      make(chan operation, operationQueue),
-		stopped:  make(chan struct{}),
-		ready:    make(chan struct{}),
-		iconWake: make(chan struct{}, 1),
-		networks: make(map[domain.NetworkID]*network),
-		sites:    make(map[string]domain.SiteIcon),
-		relays:   make(map[relayKey]relayVerdict),
+		maintenanceWake: make(chan struct{}, 1),
+		previewSlot:     make(chan struct{}, 1),
+		store:           store,
+		reader:          store.Reader(),
+		hub:             events,
+		log:             log,
+		options:         options,
+		ops:             make(chan operation, operationQueue),
+		stopped:         make(chan struct{}),
+		ready:           make(chan struct{}),
+		iconWake:        make(chan struct{}, 1),
+		networks:        make(map[domain.NetworkID]*network),
+		sites:           make(map[string]domain.SiteIcon),
+		relays:          make(map[relayKey]relayVerdict),
 	}
 }
 

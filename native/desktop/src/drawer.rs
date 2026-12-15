@@ -316,8 +316,19 @@ impl Window {
             self.chat.ping(blabbrr_core::PingAction::Leave);
             self.form.fields.remove("ping-input");
         }
+        if self.form.section == Some(layout::Section::Storage) {
+            self.chat
+                .storage(blabbrr_core::storage::StorageAction::Leave);
+            for key in ["storage-search", "storage-days", "storage-count"] {
+                self.form.fields.remove(key);
+            }
+        }
         self.form.account = settings::AccountForm::default();
         self.form.section = section;
+        if section == Some(layout::Section::Storage) {
+            self.chat
+                .storage(blabbrr_core::storage::StorageAction::Enter);
+        }
         if section == Some(layout::Section::Notifications) {
             self.chat.ping(blabbrr_core::PingAction::Enter);
         }

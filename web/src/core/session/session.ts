@@ -100,6 +100,8 @@ export type SessionOptions = {
     | "setConnected"
     | "removeNetwork"
     | "importSoju"
+    | "setChannelType"
+    | "confirmRetention"
     | "saveMentionWords"
     | "changePreferences"
     | "upload"
@@ -161,6 +163,8 @@ export type Session = {
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<void>
   readonly removeNetwork: (network: NetworkId) => Promise<void>
   readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
+  readonly setChannelType: Api["setChannelType"]
+  readonly confirmRetention: Api["confirmRetention"]
   readonly saveMentionWords: (words: readonly string[]) => Promise<readonly string[]>
   readonly changePreferences: (change: PreferencesChange) => void
   readonly dismissNotice: () => void
@@ -516,6 +520,7 @@ export function createSession(options: SessionOptions): Session {
         if (fetch.slot === "window" && fetch.load.kind === "around" && error instanceof ApiError && !error.retryable) {
           const { notification } = state
           if (notification?.buffer === buffer && notification.message === fetch.load.id) cancelNotificationJump()
+          if (error.status === 404) patch({ notice: "This message is no longer available." })
         }
         dispatch(buffer, { type: "pageFailed", fetch })
       },
@@ -698,6 +703,13 @@ export function createSession(options: SessionOptions): Session {
     return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
   }
 
+  const refreshHistory = (was: Buffer | undefined, next: Buffer, head: MessageId) => {
+    if (!was || (next.historyVersion ?? 0) <= (was.historyVersion ?? 0)) return
+    const { notification } = state
+    const mention = notification?.opening && notification.buffer === next.id ? notification.message : undefined
+    dispatch(next.id, { type: "expired", head, through: next.expiredThrough ?? head, mention })
+  }
+
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
     reconcileRead(buffer.id, buffer)
@@ -705,6 +717,7 @@ export function createSession(options: SessionOptions): Session {
       buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, unread: was.unread, mentions: was.mentions }
     }
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
+    refreshHistory(was, buffer, countedUpTo)
     if (was?.mutedUntil || buffer.mutedUntil) refreshQuiet()
     if (opening === buffer.id && !buffer.closed) {
       open(buffer.id)
@@ -760,6 +773,7 @@ export function createSession(options: SessionOptions): Session {
         roster.invalidate()
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
+        const previous = new Map(state.buffers.map(room => [room.id, room]))
         for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
@@ -776,6 +790,7 @@ export function createSession(options: SessionOptions): Session {
         if (!event.resumed) {
           applyGap(event.snapshot.head)
         }
+        for (const buffer of event.snapshot.buffers) refreshHistory(previous.get(buffer.id), buffer, event.snapshot.head)
         if (opening !== null && bufferOf(opening)?.closed === false) {
           open(opening)
         } else if (current?.kind === "query" && !current.closed && bufferOf(current.id)?.closed) {
@@ -1361,6 +1376,8 @@ export function createSession(options: SessionOptions): Session {
       await api.removeNetwork(network)
       if (connection === stream) forget(network)
     },
+    setChannelType: (buffer, type) => api.setChannelType(buffer, type),
+    confirmRetention: (confirmation) => api.confirmRetention(confirmation),
     saveMentionWords: (words) => api.saveMentionWords(words),
     changePreferences: (change) => settle(asked(book, change)),
     async importSoju(login, names) {

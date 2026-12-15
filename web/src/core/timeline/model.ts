@@ -1,4 +1,4 @@
-import { isConversational, type Message, type MessageId, type Page, type QuoteMode } from "@/protocol"
+import { isConversational, type Message, type MessageId, type Page, type PageCursor, type QuoteMode } from "@/protocol"
 
 export const limits = { chunk: 50, chunks: 16, page: 100, tail: 200, instantTail: 40 } as const
 
@@ -28,7 +28,7 @@ export type Pending = {
 
 export type Slot = "window" | "older" | "newer"
 
-export type Cursor = { latest: true } | { around: MessageId } | { before: MessageId } | { after: MessageId }
+export type Cursor = PageCursor
 
 export type Fetch = { readonly slot: Slot; readonly load: Load; readonly cursor: Cursor }
 
@@ -58,6 +58,7 @@ export type TimelineEvent =
   | { type: "pageFailed"; fetch: Fetch }
   | { type: "live"; message: Message }
   | { type: "gap"; head: MessageId }
+  | { type: "expired"; head: MessageId; through: MessageId; mention?: MessageId }
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
   | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
@@ -120,7 +121,8 @@ export function due(timeline: Timeline, seekNewer = false): Fetch[] {
     if (timeline.inflight.window) {
       return []
     }
-    const cursor: Cursor = load.kind === "latest" ? { latest: true } : { around: load.id }
+    const cursor: Cursor = load.kind === "latest" ? { latest: true }
+      : load.unread ? { around: load.id, unread: true } : { around: load.id }
     return [{ slot: "window", load, cursor }]
   }
   if (timeline.status === "failed") {
@@ -164,6 +166,23 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       return event.fetch.load === timeline.load ? applyFailure(timeline, event.fetch.slot) : timeline
     case "live":
       return applyLive(timeline, event.message)
+    case "expired": {
+      const loaded = messagesOf(timeline)
+      const affected = (line: Message) => line.id <= event.through || (line.reply !== undefined && !line.reply.unavailable && line.reply.to <= event.through)
+      if (timeline.status === "ready" && !Object.values(timeline.inflight).some(Boolean) &&
+        !loaded.some(affected) && (timeline.edge.kind === "attached" || !timeline.edge.tail.some(affected))) return timeline
+      const fresh = createTimeline(event.head, timeline.divider)
+      const kept = { ...fresh, pending: timeline.pending.filter((line) => line.status !== "sent") }
+      if (event.mention !== undefined) return { ...kept, load: { kind: "around", id: event.mention }, following: false }
+      if (timeline.following) return kept
+      const { load } = timeline
+      const retained = (line: Message) => line.id > event.through || line.self || line.highlight || line.bookmarked
+      if (load.kind === "around" && (load.unread || load.id > event.through || loaded.some(line => line.id === load.id && retained(line)))) {
+        return { ...kept, load: { ...load }, following: false }
+      }
+      const anchor = loaded.find(retained)?.id
+      return anchor === undefined ? kept : { ...kept, load: { kind: "around", id: anchor }, following: false }
+    }
     case "gap":
       return {
         ...timeline,

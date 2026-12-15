@@ -1,4 +1,10 @@
 import {
+  storageReport,
+  retentionPreview,
+  type StorageReport,
+  type ChannelType,
+  type RetentionChange,
+  type RetentionPreview,
   account,
   buffer as bufferSchema,
   members,
@@ -39,6 +45,7 @@ import {
   type NetworkSettings,
   type NetworkStatus,
   type Page,
+  type PageCursor,
   type Preferences,
   type PreferencesChange,
   type PreviewChoice,
@@ -76,7 +83,7 @@ export class ApiError extends Error {
   }
 }
 
-export type PageCursor = { before: MessageId } | { after: MessageId } | { around: MessageId } | { latest: true }
+export type { PageCursor }
 
 export type SendBody = { text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
 
@@ -151,6 +158,10 @@ export type Api = {
   readonly pushKey: () => Promise<string>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
+  readonly storage: () => Promise<StorageReport>
+  readonly previewRetention: (change: RetentionChange) => Promise<RetentionPreview>
+  readonly confirmRetention: (confirmation: string) => Promise<StorageReport>
+  readonly setChannelType: (buffer: BufferId, type: ChannelType) => Promise<StorageReport>
   readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
@@ -160,7 +171,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "storage" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown): T }
 
@@ -246,6 +257,7 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
     query.set("after", String(cursor.after))
   } else if ("around" in cursor) {
     query.set("around", String(cursor.around))
+    if (cursor.unread) query.set("unread", "1")
   }
   return query.toString()
 }
@@ -298,6 +310,10 @@ export function createApi(options: ApiOptions = {}): Api {
     pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),
+    storage: () => request("GET", "/api/storage", storageReport),
+    previewRetention: (change) => request("POST", "/api/storage/preview", retentionPreview, { body: change, timeoutMs: 610_000 }),
+    confirmRetention: (confirmation) => request("PUT", "/api/storage/retention", storageReport, { body: { confirmation } }),
+    setChannelType: (buffer, type) => request("PUT", `/api/buffers/${buffer}/type`, storageReport, { body: { type } }),
     mentionWords: async (signal) => (await request("GET", "/api/mention-words", mentionWords, { signal })).words,
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
