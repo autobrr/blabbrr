@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -269,4 +270,46 @@ func BenchmarkUnreadAcrossRooms(b *testing.B) {
 			b.Fatalf("got %d rooms with messages, want %d", active, len(batch))
 		}
 	}
+}
+
+func BenchmarkCompactHistory(b *testing.B) {
+	ctx := b.Context()
+	store, rooms := seedBenchStore(b)
+	source := filepath.Join(b.TempDir(), "source.db")
+	if _, err := store.writer.ExecContext(ctx, "UPDATE message_log SET received=?", time.Now().AddDate(0, 0, -30).Unix()); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := store.writer.ExecContext(ctx, "VACUUM INTO ?", source); err != nil {
+		b.Fatal(err)
+	}
+	size := func(file string) float64 {
+		b.Helper()
+		info, err := os.Stat(file)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return float64(info.Size())
+	}
+	original := size(source)
+	target := filepath.Join(b.TempDir(), "copy.db")
+	var packed float64
+	var total CompactTotals
+	for b.Loop() {
+		var err error
+		total, err = CompactCopy(ctx, source, target, func() error { return nil }, CompactOptions{Days: 7, Recent: 2048, All: true})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if total.Messages == 0 || total.Blocks == 0 {
+			b.Fatal("no history was compressed")
+		}
+		packed = size(target)
+		if err := os.Remove(target); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(original/float64(rooms.head), "original-bytes/line")
+	b.ReportMetric(packed/float64(rooms.head), "compact-bytes/line")
+	b.ReportMetric(float64(total.Messages), "compressed-lines")
+	b.ReportMetric(float64(total.Blocks), "blocks")
 }

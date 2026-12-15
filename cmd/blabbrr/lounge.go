@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/lounge"
 )
@@ -54,6 +55,25 @@ func loungeHome(given string) (string, error) {
 func importLounge(ctx context.Context, config settings, request lounge.Request) (lounge.Report, error) {
 	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
 		return lounge.Report{}, fmt.Errorf("create data folder: %w", err)
+	}
+	limits, err := config.spaceLimits()
+	if err != nil {
+		return lounge.Report{}, err
+	}
+	disk, err := capacity.Open(ctx, config.DataDir, limits)
+	if err != nil {
+		return lounge.Report{}, err
+	}
+	request.CheckSpace = func(space history.ImportSpace) error {
+		report, err := disk.Report()
+		if err != nil {
+			return err
+		}
+		database := cmp.Or(space.Database, report.Database+space.Additional)
+		if limits.Storage > 0 && database > limits.Storage-report.Files {
+			return fmt.Errorf("import exceeds --storage-budget: %w", capacity.ErrSpace)
+		}
+		return capacity.Require(config.DataDir, limits.Reserve+space.Additional)
 	}
 	request.Database = filepath.Join(config.DataDir, "snug.db")
 	report, err := lounge.Import(ctx, request)

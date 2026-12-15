@@ -112,7 +112,7 @@ func TestRetentionPreviewUsesLocalReceiptTimeAndProtectsExceptions(t *testing.T)
 	if err := r.store.Bookmark(ctx, messages[4].ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.writer.ExecContext(ctx, "UPDATE messages SET received=NULL WHERE id=?", messages[5].ID); err != nil {
+	if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET received=NULL WHERE id=?", messages[5].ID); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -320,7 +320,7 @@ func TestExpiredHistoryRollsBackItsSearchDeletionOnFailure(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("selection %t (%v)", ok, err)
 	}
-	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER reject_expiry BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'fixture'); END`); err != nil {
+	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER reject_expiry BEFORE DELETE ON message_log BEGIN SELECT RAISE(ABORT, 'fixture'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := r.store.PruneStep(ctx, batch, now); err == nil {
@@ -418,7 +418,7 @@ func TestReceiptWindowsRespectPreciseAgesEvenAfterAClockReversal(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, "UPDATE receipt_windows SET started=?1", now.Unix()/300*300); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.writer.ExecContext(ctx, "UPDATE messages SET received=?1+(id-?2)*10", now.Unix(), items[0].ID); err != nil {
+	if _, err := r.store.writer.ExecContext(ctx, "UPDATE message_log SET received=?1+(id-?2)*10", now.Unix(), items[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	first := now.Add(24 * time.Hour)
@@ -447,7 +447,7 @@ func TestRetentionPreviewCountsAcrossBoundedPages(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()
 	if _, err := r.store.writer.ExecContext(ctx, `WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?1)
-	INSERT INTO messages(buffer_id,ts,kind,nick,nick_folded,text,flags,received)
+	INSERT INTO message_log(buffer_id,ts,kind,nick,nick_folded,text,flags,received)
 	SELECT ?2,?1+100-i,'message','nick','nick','sent',?3,1 FROM seq`, 2*previewBatchSize, r.lounge, flagConversational); err != nil {
 		t.Fatal(err)
 	}

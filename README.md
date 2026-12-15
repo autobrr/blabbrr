@@ -20,6 +20,8 @@ For access from other devices, put blabbrr behind an HTTPS reverse proxy and run
 
 **Keep `data/` and its backups private.** blabbrr stores IRC passwords, channel keys and the push signing key unencrypted in SQLite.
 
+**Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. Compression and expiry are separate choices.
+
 To check for updates, ask your agent to follow [the update-blabbrr skill](.agents/skills/update-blabbrr/SKILL.md). It finds existing servers and Rust desktop apps and asks which to update from `main`, the newest branch or the latest release.
 
 On macOS the desktop app asks for Keychain access again after each update, so choose **Always Allow** to stay signed in. Removing the prompt needs [signing with an Apple developer certificate](https://github.com/autobrr/blabbrr/issues/2).
@@ -67,6 +69,8 @@ Point `--from` at the folder that holds `users` and `logs` (the volume mounted a
 - Turns on-connect NickServ `identify` commands into the network's account login, and `/msg` commands (such as messages to an invite bot) into invite commands.
 - Does not copy other on-connect commands, client certificate logins or proxy settings, and reports them when it finishes.
 
+The storage budget covers the resulting database and uploads. An import also needs temporary disk space for SQLite's write-ahead log. The importer estimates that space before committing, but other programs can still use it. If the importer runs out of space, it rolls back the import. Free up space before trying again.
+
 The importer never changes The Lounge's files, and it skips networks blabbrr already has under the same name so you can run it again without duplicates. Stop The Lounge before you start blabbrr so both clients do not sign in with the same nick.
 
 Import before you add other networks. If blabbrr already has history, Mentions and searches across all networks list the imported messages above it.
@@ -97,11 +101,13 @@ For example, to keep a month of announcements and all your other conversations, 
 
 **Expiry permanently removes messages from the server’s history.** Choosing **Keep forever** stops cleanup where that rule applies. A network or conversation with its own limit keeps that limit. Changing a rule cannot bring back expired messages. Cleanup runs in small batches. After an extended shutdown or a large clock change, check the server clock and review the paused cleanup in Storage. Uploaded files and separate backups have their own lifetimes.
 
-A long search may stop partway through the history. Choose **Search older messages** to continue. Try `from:ivy in:#lounge after:7d` to narrow the search.
+blabbrr rotates the search index as history grows. Each new index covers up to 250,000 message IDs. Rotation keeps earlier conversations searchable and leaves your retention rules alone.
+
+Both clients search recent and compressed messages together. A long search may stop partway through the history. Choose **Search older messages** to continue. Try `from:ivy in:#lounge after:7d` to narrow the search.
 
 ### Leave room for incoming messages
 
-**Storage** shows the database, its write-ahead log, uploads and space the database can reuse. Cleanup frees space inside the database. The file can stay the same size as blabbrr reuses that space. After at least six hours of growth, blabbrr can estimate when uploads might pause. Restarting the server clears those samples.
+**Storage** shows the database, its write-ahead log, uploads and space the database can reuse. Cleanup frees space inside the database. The file may stay the same size until you compact a copy. After at least six hours of growth, blabbrr can estimate when uploads might pause. Restarting the server clears those samples.
 
 You can set a budget in MiB. This example allows 20 GiB for the database and uploads together, limits uploads to 2 GiB in total and leaves at least 256 MiB free on disk when accepting a file.
 
@@ -118,6 +124,29 @@ At a limit, blabbrr pauses new uploads. History can keep growing beyond the budg
 Rotate the server’s own diagnostic logs through your service manager or container runtime. Never rotate, compress or move the open database files (`snug.db`, `snug.db-wal` and `snug.db-shm`).
 
 By default, `--history-sync normal` syncs the journal at checkpoints. A power failure can lose recent commits. For a sync on every commit, use `--history-sync full`. This can delay announcements on slower disks. You can also set `BLABBRR_HISTORY_SYNC`.
+
+### Back up or compress history
+
+Use the same `--data-dir` as the server. Run `./blabbrr storage inspect` for a breakdown of table, index and upload sizes. For large histories, inspect the stopped server or a backup. A long read can keep the live write-ahead log growing.
+
+Stop blabbrr before backing up, verifying or compressing the database. While it is stopped, blabbrr cannot receive IRC messages or forward announcements. Put each copy in a new directory outside the data directory. For a backup, allow at least the size of the database and uploads, plus the free disk reserve. For compaction, allow three times the database size, plus uploads and the reserve, on the destination volume. SQLite can also need space for temporary files.
+
+```sh
+./blabbrr storage backup ../blabbrr-backup
+./blabbrr storage verify --data-dir ../blabbrr-backup
+./blabbrr storage compact ../blabbrr-compact
+./blabbrr storage inspect --data-dir ../blabbrr-compact
+```
+
+**Backup** copies the database and uploads, then checks the copy. **Compact** creates a separate copy that stores older announcement text and formatting in compressed blocks. By default it skips the last seven days and the newest 2,048 messages per conversation. You can search both in the same window and open a result in its original conversation. Use `--all` to include chats and private messages.
+
+Increasing `--days` or `--recent` leaves existing blocks compressed. Start from an uncompressed source if you need a larger uncompressed window. Compare the two directories with `storage inspect` to see how much space you saved.
+
+Each command publishes its destination only after verification. Both leave the original in place. Keep every copy private. After an interrupted shutdown, SQLite can recover committed messages from the write-ahead log when you run a storage command. Keep the database and its journal files together.
+
+To use a verified copy, point the stopped server at the new data directory and start it once. Check an older message and an uploaded file. Only the running copy receives new messages and retention changes. Going back to an older copy can lose new messages and bring expired ones back.
+
+If an older server reports `no such column: filename` after an upgrade, stop it. Restart with the newer binary to keep using the upgraded history. To roll back, run the older binary against a copy of the pre-upgrade backup.
 
 ## Share files
 
@@ -140,6 +169,12 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 | `make parity-timing` | Check pane gestures, phone and desktop scrolling, and viewport changes in Chromium before building Rust |
 | `make rune-check` | Test the desktop and web clients without opening a window |
 | `make precommit` | Run linters, unit tests and client parity checks |
+
+To measure history storage, run this once on 300,000 generated messages. It reports the original and compressed bytes per line, including the indexes. Both copies live in temporary directories.
+
+```sh
+go test ./internal/history -run '^$' -bench '^BenchmarkCompactHistory$' -benchtime=1x -timeout=10m
+```
 
 To test live delivery alongside search and expiry, run this against the local simulator. It uses a temporary database and a TLS client that checks announcement order. The benchmark reports the message count, expired messages and the 99th percentile delivery time. Allow at least five minutes to exercise cleanup and reconnects.
 

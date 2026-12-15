@@ -55,7 +55,7 @@ func TestSearchUsesSelectiveIndexes(t *testing.T) {
 	} {
 		t.Run(check.text, func(t *testing.T) {
 			wanted := search{query: ParseQuery(check.text, time.Now()), limit: 10}
-			plan, err := reader.choosePlan(t.Context(), wanted, newestPossibleID)
+			plan, err := reader.choosePlan(t.Context(), reader.db, wanted, newestPossibleID)
 			if err != nil {
 				t.Fatal(err)
 			}

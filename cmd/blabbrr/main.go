@@ -85,7 +85,7 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
 	root.PersistentFlags().Uint("storage-budget", 0, "pause uploads at this combined history and upload size in MiB, 0 for no limit (BLABBRR_STORAGE_BUDGET)")
 	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit (BLABBRR_UPLOAD_BUDGET)")
-	root.PersistentFlags().Uint("storage-reserve", 64, "free disk space in MiB to leave for history when accepting uploads (BLABBRR_STORAGE_RESERVE)")
+	root.PersistentFlags().Uint("storage-reserve", 64, "free disk space in MiB to leave for history during uploads, backups and imports (BLABBRR_STORAGE_RESERVE)")
 	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
 	_ = config.BindPFlags(root.PersistentFlags())
 	load := func() settings {
@@ -119,7 +119,7 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
 	_ = config.BindPFlags(serve.Flags())
-	root.AddCommand(serve, autobrrCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load))
+	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load))
 	return root
 }
 

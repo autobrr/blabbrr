@@ -17,12 +17,19 @@ var ErrInUse = errors.New("history: another process has the database open")
 const sqliteBusy = 5
 
 type Batch struct {
-	tx       *sql.Tx
-	rows     appender
-	networks []domain.NetworkID
+	tx         *sql.Tx
+	rows       appender
+	networks   []domain.NetworkID
+	conn       *sql.Conn
+	path       string
+	checkSpace func(ImportSpace) error
 }
 
-func Offline(ctx context.Context, path string, fill func(context.Context, *Batch) error) (err error) {
+type ImportSpace struct {
+	Database, Additional int64
+}
+
+func Offline(ctx context.Context, path string, checkSpace func(ImportSpace) error, fill func(context.Context, *Batch) error) (err error) {
 	if err := registerFunctions(); err != nil {
 		return fmt.Errorf("register the search functions: %w", err)
 	}
@@ -34,7 +41,12 @@ func Offline(ctx context.Context, path string, fill func(context.Context, *Batch
 	if err := migrate(ctx, db); err != nil {
 		return inUse(err)
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return inUse(fmt.Errorf("open offline connection: %w", err))
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return inUse(fmt.Errorf("begin offline batch: %w", err))
 	}
@@ -44,24 +56,19 @@ func Offline(ctx context.Context, path string, fill func(context.Context, *Batch
 		return fmt.Errorf("prepare import: %w", err)
 	}
 	defer insert.Close()
-	text, err := tx.PrepareContext(ctx, indexAppended)
-	if err != nil {
-		return fmt.Errorf("prepare text index: %w", err)
-	}
-	defer text.Close()
-	batch := &Batch{tx: tx, rows: appender{tx: tx, message: insert, text: text}}
+	batch := &Batch{tx: tx, rows: appender{tx: tx, message: insert}, conn: conn, path: path, checkSpace: checkSpace}
 	if err := fill(ctx, batch); err != nil {
-		return err
-	}
-	if err := batch.rows.index(ctx); err != nil {
 		return err
 	}
 	for _, network := range batch.networks {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE buffers SET read_upto = coalesce((SELECT max(id) FROM messages WHERE buffer_id = buffers.id), 0)
+			`UPDATE buffers SET read_upto = coalesce((SELECT max(id) FROM message_log WHERE buffer_id = buffers.id), 0)
 			 WHERE network_id = ?`, network); err != nil {
 			return fmt.Errorf("mark network %d read: %w", network, err)
 		}
+	}
+	if err := batch.Flush(ctx); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit offline batch: %w", err)
@@ -129,4 +136,37 @@ func (b *Batch) AddBuffer(ctx context.Context, draft BufferDraft) (domain.Buffer
 func (b *Batch) Append(ctx context.Context, draft Draft) error {
 	_, err := b.rows.add(ctx, draft)
 	return err
+}
+
+func (b *Batch) Flush(ctx context.Context) error {
+	if err := b.rows.index(ctx); err != nil {
+		return err
+	}
+	b.rows.firstText, b.rows.lastText = 0, 0
+	if b.checkSpace == nil {
+		return nil
+	}
+	if _, err := b.tx.ExecContext(ctx, "SAVEPOINT flush_fts; RELEASE flush_fts"); err != nil {
+		return fmt.Errorf("flush pending search terms: %w", err)
+	}
+	var database, pageSize int64
+	if err := b.tx.QueryRowContext(ctx, "SELECT page_count*page_size,page_size FROM pragma_page_count,pragma_page_size").Scan(&database, &pageSize); err != nil {
+		return fmt.Errorf("measure imported history: %w", err)
+	}
+	current, err := fileSize(b.path)
+	if err != nil {
+		return err
+	}
+	var cached int
+	if err := b.conn.Raw(func(raw any) error {
+		var err error
+		cached, _, err = raw.(sqlite.DBStatus).Status(sqlite.DBStatusCacheUsed, false)
+		return err
+	}); err != nil {
+		return fmt.Errorf("measure pending journal writes: %w", err)
+	}
+	const walHeader, frameHeader = 32, 24
+	cachedPages := (int64(cached) + pageSize - 1) / pageSize
+	journal := walHeader + cachedPages*(pageSize+frameHeader)
+	return b.checkSpace(ImportSpace{Database: database, Additional: max(0, database-current) + journal})
 }

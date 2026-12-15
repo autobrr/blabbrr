@@ -2,6 +2,7 @@ package lounge
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 
@@ -48,10 +49,11 @@ type seat struct {
 }
 
 type Request struct {
-	Database string
-	Home     string
-	User     string
-	Progress func(lines int)
+	Database   string
+	Home       string
+	User       string
+	Progress   func(lines int)
+	CheckSpace func(history.ImportSpace) error
 }
 
 func Import(ctx context.Context, request Request) (Report, error) {
@@ -59,12 +61,28 @@ func Import(ctx context.Context, request Request) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	if request.CheckSpace != nil {
+		var estimate int64
+		if source.log != "" {
+			info, err := os.Stat(source.log)
+			if err != nil {
+				return Report{}, err
+			}
+			estimate = info.Size()
+		}
+		if err := request.CheckSpace(history.ImportSpace{Additional: estimate}); err != nil {
+			return Report{}, err
+		}
+	}
 	var report Report
-	err = history.Offline(ctx, request.Database, func(ctx context.Context, batch *history.Batch) error {
+	err = history.Offline(ctx, request.Database, request.CheckSpace, func(ctx context.Context, batch *history.Batch) error {
 		report = Report{User: source.user, HasHistory: source.log != ""}
 		seats, err := place(ctx, batch, source.networks, &report)
-		if err != nil || !report.HasHistory {
+		if err != nil {
 			return err
+		}
+		if !report.HasHistory {
+			return nil
 		}
 		report.Unreadable, err = readLog(ctx, source.log, func(line loggedLine) error {
 			seated, known := seats[line.network]
@@ -80,6 +98,11 @@ func Import(ctx context.Context, request Request) (Report, error) {
 			}
 			report.Networks[seated.index].Lines++
 			report.Lines++
+			if report.Lines%8192 == 0 && request.CheckSpace != nil {
+				if err := batch.Flush(ctx); err != nil {
+					return err
+				}
+			}
 			if request.Progress != nil && report.Lines%progressEvery == 0 {
 				request.Progress(report.Lines)
 			}
