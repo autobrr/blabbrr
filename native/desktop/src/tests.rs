@@ -5501,6 +5501,15 @@ fn jump_while_paging() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs holds a full page of hidden joins until the placeholder appears"]
+fn past_hidden_joins() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("placeholder-0").is_some());
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("msg-1").is_some());
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs holds the message above a reply"]
 fn paging_from_history_notice() {
     check_quoted_page("history-before");

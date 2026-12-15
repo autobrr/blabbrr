@@ -124,6 +124,29 @@ function replyHistory(fail = false) {
   }
 }
 
+function hiddenJoins(channel) {
+  const ready = Promise.withResolvers()
+  const joins = Array.from({ length: 100 }, (_, i) => ({ ...messages[2], id: i + 2 }))
+  const stream = controlledStream([{
+    ...channel, head: 101, preferences: { revision: 1, statusMessages: "hidden" },
+    buffers: [{ ...channel.buffers[0], newest: 101, readUpTo: 101 }],
+  }])
+  return (path, res) => {
+    if (path === "/advance") {
+      ready.resolve()
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/buffers/3/messages") {
+      const before = new URL(res.req.url, "http://127.0.0.1").searchParams.get("before")
+      if (before !== null) assert.equal(before, "2")
+      res.setHeader("Content-Type", "application/json")
+      const page = { head: 101, messages: before ? [messages[0]] : joins, hasOlder: !before, hasNewer: false }
+      void ready.promise.then(() => res.end(JSON.stringify(page)))
+    } else return stream(path, res)
+    return true
+  }
+}
+
 function failingHistory() {
   const held = []
   let released = 0
@@ -3135,6 +3158,16 @@ async function jumpWhilePaging(url) {
   }
 }
 
+async function pastHiddenJoins(url) {
+  const { browser, page } = await openHistory(url, ".skeleton")
+  try {
+    await advance(url)
+    await page.locator('.row[data-row="m1"]').waitFor()
+  } finally {
+    await browser.close()
+  }
+}
+
 async function retries(url) {
   const { browser, page } = await openHistory(url, ".skeleton")
   try {
@@ -3642,6 +3675,7 @@ async function run(test, read, steps, lines = messages, history) {
     BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
   })
   stageStream?.verify?.()
+  stageStream = undefined
 }
 
 server.listen(0, "127.0.0.1")
@@ -3781,6 +3815,7 @@ try {
   await run("transfers::history_selection", historySelection, undefined, messages, replyHistory)
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
+  await run("past_hidden_joins", pastHiddenJoins, () => hiddenJoins(channel))
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
     failure = replyHistory()
     await checkNative("blabbrr-desktop", "tests::" + test, {
