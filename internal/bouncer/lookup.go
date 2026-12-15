@@ -206,11 +206,17 @@ func (b *Bouncer) rename(ctx context.Context, id domain.NetworkID, nick string) 
 }
 
 func (b *Bouncer) away(ctx context.Context, id domain.NetworkID, message string) (string, error) {
-	session, err := b.sessionOf(id)
+	running, err := b.running(id)
 	if err != nil {
 		return "", err
 	}
-	running, err := b.running(id)
+	select {
+	case running.awaySlot <- struct{}{}:
+		defer func() { <-running.awaySlot }()
+	default:
+		return "", fmt.Errorf("%w: Another away change is still under way", ErrRefused)
+	}
+	session, err := b.sessionOf(id)
 	if err != nil {
 		return "", err
 	}

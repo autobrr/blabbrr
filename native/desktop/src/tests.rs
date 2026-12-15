@@ -3,6 +3,7 @@ use blabbrr_core::Link;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 mod conversations;
+mod direct;
 mod sidebar;
 mod storage;
 mod transfers;
@@ -4503,31 +4504,32 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     click(rt, "close");
 }
 
-fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
-    fn discover(rt: &mut Runtime<Window>) {
-        click(rt, "add-network");
-        settled(rt);
-        click(rt, "soju");
-        assert!(rt.state.form.on("tls"));
-        click(rt, "tls");
-        let port = env::var("BLABBRR_SIM_PORT")
-            .unwrap()
-            .parse::<u16>()
-            .unwrap();
-        for (key, value) in [
-            ("address", format!("127.0.0.1:{port}")),
-            ("username", "silt".into()),
-            ("password", "correct horse".into()),
-        ] {
-            click(rt, key);
-            rt.key(Key::Text(value).into());
-            rt.frame(0.016);
-        }
-        click(rt, "discover");
-        settled(rt);
-        assert!(rt.find("password").is_none());
+fn discover_soju(rt: &mut Runtime<Window>) {
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    assert!(rt.state.form.on("tls"));
+    click(rt, "tls");
+    let port = env::var("BLABBRR_SIM_PORT")
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    for (key, value) in [
+        ("address", format!("127.0.0.1:{port}")),
+        ("username", "silt".into()),
+        ("password", "correct horse".into()),
+    ] {
+        click(rt, key);
+        rt.key(Key::Text(value).into());
+        rt.frame(0.016);
     }
-    discover(rt);
+    click(rt, "discover");
+    settled(rt);
+    assert!(rt.find("password").is_none());
+}
+
+fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
+    discover_soju(rt);
     assert_eq!(items(web).len(), 3);
     for (step, key) in [None, Some("soju-Harbor"), Some("soju-Lantern")]
         .into_iter()
@@ -4555,7 +4557,7 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
             .any(|n| n.name == "Lantern" && n.phase == "ready")
     });
     assert!(!rt.state.chat.networks.iter().any(|n| n.name == "Harbor"));
-    discover(rt);
+    discover_soju(rt);
     let elements = rt.elements();
     assert!(
         elements

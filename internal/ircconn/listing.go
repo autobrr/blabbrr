@@ -32,21 +32,25 @@ var (
 )
 
 type BouncerLogin struct {
-	Address  string
-	TLS      bool
-	Username string
-	Password string
+	ChannelNetwork string
+	Address        string
+	TLS            bool
+	Username       string
+	Password       string
 }
 
 type BouncerNetwork struct {
-	ID    string
-	Name  string
-	Host  string
-	Port  int
-	TLS   bool
-	Nick  string
-	State string
-	Error string
+	Username string
+	Realname string
+	Channels *BouncerChannels
+	ID       string
+	Name     string
+	Host     string
+	Port     int
+	TLS      bool
+	Nick     string
+	State    string
+	Error    string
 }
 
 func ListBouncerNetworks(parent context.Context, login BouncerLogin) ([]BouncerNetwork, error) {
@@ -119,6 +123,15 @@ func ListBouncerNetworks(parent context.Context, login BouncerLogin) ([]BouncerN
 	}
 	select {
 	case networks := <-listed:
+		for i, network := range networks {
+			if login.ChannelNetwork != "" && network.ID == login.ChannelNetwork {
+				networks[i].Channels = discoverChannels(ctx, conn, network.Name)
+				if parent.Err() != nil {
+					return nil, context.Cause(parent)
+				}
+				break
+			}
+		}
 		return networks, nil
 	case reason := <-failed:
 		return nil, fmt.Errorf("%w: %s", ErrNotABouncer, reason)
@@ -153,12 +166,13 @@ func networksIn(batch *ircevent.Batch) []BouncerNetwork {
 		attributes := attributesOf(params[2])
 		port, _ := strconv.Atoi(attributes["port"])
 		networks = append(networks, BouncerNetwork{
-			ID:    params[1],
-			Name:  attributes["name"],
-			Host:  attributes["host"],
-			Port:  port,
-			TLS:   attributes["tls"] == "1",
-			Nick:  attributes["nickname"],
+			ID:       params[1],
+			Name:     attributes["name"],
+			Host:     attributes["host"],
+			Port:     port,
+			TLS:      attributes["tls"] == "1",
+			Nick:     attributes["nickname"],
+			Username: attributes["username"], Realname: attributes["realname"],
 			State: attributes["state"],
 			Error: attributes["error"],
 		})

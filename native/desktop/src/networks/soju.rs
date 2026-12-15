@@ -24,7 +24,7 @@ impl Window {
         tx.focus("address", false);
     }
 
-    fn soju_login(&self) -> SojuLogin {
+    pub(super) fn soju_login(&self) -> SojuLogin {
         let form = &self.form;
         SojuLogin {
             address: form.get("address").to_owned(),
@@ -35,6 +35,10 @@ impl Window {
     }
 
     pub(super) fn submit_soju(&mut self, tx: &mut Tx) {
+        if self.form.data["review"].is_object() {
+            self.submit_direct(tx);
+            return;
+        }
         let Some(panel) = self.soju_panel() else {
             return;
         };
@@ -90,6 +94,9 @@ impl Window {
     }
 
     pub(crate) fn soju_drawer(&self, drawer: El, small: bool) -> El {
+        if self.form.data["review"].is_object() {
+            return self.direct_drawer(drawer, small);
+        }
         let Some(panel) = self.soju_panel() else {
             return drawer.child(chrome::close());
         };
@@ -143,7 +150,30 @@ impl Window {
                     if i > 0 {
                         options = options.child(el().w_full().h(1.).fill(edge()));
                     }
-                    options = options.child(self.soju_option(network, rem, busy));
+                    if let Some(id) = network.id.clone()
+                        && !network.move_label.is_empty()
+                    {
+                        let name = network.name.clone();
+                        let link = editor::edit_link(
+                            &format!("move-soju-{id}"),
+                            &network.move_label,
+                            false,
+                            rem,
+                        )
+                        .label(format!("{} · {name}", network.move_label))
+                        .disabled(busy)
+                        .on_press(move |s: &mut Window| {
+                            s.fetch(
+                                Call::ReviewSoju(s.soju_login(), id.clone(), name.clone()),
+                                Self::review_direct,
+                            );
+                        });
+                        options = options
+                            .child(self.soju_option(network, rem, busy))
+                            .child(group().pl(2.55 * rem).pb(0.7 * rem).child(link));
+                    } else {
+                        options = options.child(self.soju_option(network, rem, busy));
+                    }
                 }
                 let back = editor::edit_link("another-login", &another, false, rem)
                     .disabled(busy)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -72,6 +73,16 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 	if len(saved) > 0 && saved[0].Config.Address != address {
 		return nil, fmt.Errorf("the demo data in this folder is for a simulated network at %s: pass --sim-listen %s or another --data-dir", saved[0].Config.Address, saved[0].Config.Address)
 	}
+	direct, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
+		Channels: []simnet.ChannelOptions{{Name: "#beacon"}, {Name: "#berth", Key: "ticket"}, {Name: "#dock"}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := netip.ParseAddrPort(direct.Addr())
+	if err != nil {
+		return nil, err
+	}
 	server, err := simnet.Listen(ctx, address, simnet.Options{
 		Accounts:  map[string]string{nick: demoAccountPass},
 		InviteBot: simnet.InviteBot,
@@ -97,8 +108,8 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		},
 		MotdOnAsk: true,
 		Upstreams: []simnet.Upstream{
-			{Name: "Lantern", Host: "irc.lantern.test", Port: 6697, TLS: true, Nick: nick, State: "connected"},
-			{Name: "Harbor", Host: "irc.harbor.test", Port: 6697, TLS: true, Nick: nick, State: "disconnected"},
+			{Name: "Lantern", Host: endpoint.Addr().String(), Port: int(endpoint.Port()), Nick: nick, State: "connected", Channels: []string{"#beacon [joined]", "#berth [parted, detached]"}},
+			{Name: "Harbor", Host: endpoint.Addr().String(), Port: int(endpoint.Port()), Nick: nick + "H", State: "disconnected", Channels: []string{"#dock [disconnected]"}},
 		},
 	})
 	if err != nil {

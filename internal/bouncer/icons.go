@@ -198,31 +198,33 @@ func (b *Bouncer) placeIcon(ctx context.Context, site string, icon icons.Icon, f
 	return saveErr
 }
 
-type sojuLookup struct {
-	login   SojuLogin
-	missing map[domain.NetworkID]string
+func missingUpstream(config domain.NetworkConfig) (SojuLogin, string, bool) {
+	username, name, soju := sojuBinding(config)
+	if config.Upstream != "" || !soju {
+		return SojuLogin{}, "", false
+	}
+	login := SojuLogin{Address: config.Address, TLS: config.TLS, Username: username, Password: config.Secrets.AccountPassword}
+	return login, strings.ToLower(name), true
 }
 
 func (b *Bouncer) findUpstreams(ctx context.Context) {
-	lookups := map[SojuLogin]*sojuLookup{}
+	lookups := map[SojuLogin]map[domain.NetworkID]string{}
 	b.mu.RLock()
 	for id, running := range b.networks {
-		config := running.config
-		username, name, soju := sojuBinding(config)
-		if config.Upstream != "" || !soju {
+		login, name, missing := missingUpstream(running.config)
+		if !missing {
 			continue
 		}
-		login := SojuLogin{Address: config.Address, TLS: config.TLS, Username: username, Password: config.Secrets.AccountPassword}
 		if lookups[login] == nil {
-			lookups[login] = &sojuLookup{login: login, missing: map[domain.NetworkID]string{}}
+			lookups[login] = make(map[domain.NetworkID]string)
 		}
-		lookups[login].missing[id] = strings.ToLower(name)
+		lookups[login][id] = name
 	}
 	b.mu.RUnlock()
-	for _, lookup := range lookups {
-		found, err := listSoju(ctx, lookup.login)
+	for login, missing := range lookups {
+		found, err := listSoju(ctx, login, "")
 		if err != nil {
-			b.log.Info().Err(err).Str("address", lookup.login.Address).Msg("soju did not say which servers its networks use")
+			b.log.Info().Err(err).Str("address", login.Address).Msg("soju did not say which servers its networks use")
 			continue
 		}
 		hosts := make(map[string]string, len(found))
@@ -230,13 +232,13 @@ func (b *Bouncer) findUpstreams(ctx context.Context) {
 			hosts[strings.ToLower(upstream.Name)] = upstream.Host
 		}
 		if _, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-			for id, name := range lookup.missing {
+			for id, name := range missing {
 				running, err := b.running(id)
 				if err != nil || hosts[name] == "" {
 					continue
 				}
 				config := b.configOf(running)
-				if config.Upstream != "" {
+				if current, network, ok := missingUpstream(config); !ok || current != login || network != name {
 					continue
 				}
 				config.Upstream = hosts[name]

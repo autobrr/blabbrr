@@ -27,6 +27,7 @@ import {
   sendResult,
   setupState,
   sojuImport,
+  sojuReview,
   sojuNetworks,
   uploaded,
   type Account,
@@ -57,6 +58,7 @@ import {
   type SendResult,
   type SetupState,
   type SojuNetwork,
+  type SojuReview,
   type Uploaded,
 } from "@/protocol"
 
@@ -107,6 +109,23 @@ export type NetworkEdit = {
   website: string
 }
 
+export type DirectRequest = {
+  token: string
+  target: number
+  address: string
+  tls: boolean
+  nick: string
+  username: string
+  realname: string
+  account: string
+  accountPassword: string
+  serverPassword: string
+  channels: { name: string; key: string }[]
+  inviteCommands: string[]
+  backedUp: boolean
+  paused: boolean
+}
+
 export type SojuLogin = {
   address: string
   tls: boolean
@@ -154,6 +173,8 @@ export type Api = {
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<NetworkStatus>
   readonly removeNetwork: (network: NetworkId) => Promise<undefined>
   readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
+  readonly reviewSoju: (login: SojuLogin, id: string, name: string) => Promise<SojuReview>
+  readonly moveSoju: (move: DirectRequest) => Promise<NetworkStatus>
   readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<NetworkStatus[]>
   readonly pushKey: () => Promise<string>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
@@ -171,7 +192,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "storage" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "storage" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown): T }
 
@@ -306,6 +327,8 @@ export function createApi(options: ApiOptions = {}): Api {
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
     sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
+    reviewSoju: (login, id, name) => request("POST", "/api/soju/review", sojuReview, { body: { ...sojuCredentials(login), id, name }, timeoutMs: 25_000 }),
+    moveSoju: (move) => request("POST", "/api/soju/move", networkStatus, { body: move, timeoutMs: 75_000 }),
     importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
     pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),

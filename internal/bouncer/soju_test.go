@@ -39,9 +39,9 @@ func TestImportingFromSojuAddsEachPickedNetworkSignedInThroughSoju(t *testing.T)
 		t.Fatal(err)
 	}
 	want := []SojuNetwork{
-		{Name: "BTN", Host: "irc.btn.test:6697", Nick: "pip7", State: "connected", Added: true},
-		{Name: "Libera", Host: "irc.libera.test:6697", Nick: "lib", State: "connected"},
-		{Name: "simnet", Host: "irc.sim.test:6667", State: "disconnected"},
+		{ID: "1", Name: "BTN", Host: "irc.btn.test:6697", Nick: "pip7", State: "connected", Added: true},
+		{ID: "2", Name: "Libera", Host: "irc.libera.test:6697", Nick: "lib", State: "connected"},
+		{ID: "3", Name: "simnet", Host: "irc.sim.test:6667", State: "disconnected"},
 	}
 	if !slices.Equal(found, want) {
 		t.Fatalf("want %+v, got %+v", want, found)

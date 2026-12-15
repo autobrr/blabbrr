@@ -105,6 +105,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const noHover = useMediaQuery("(hover: none)")
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
+  const switchingDirect = useRef(false)
   const showPane = useRef<ShowPane>(null)
   const [subject, setSubject] = useState<NetworkId | null>(null)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
@@ -156,6 +157,10 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toUpperCase()
       if (event.shiftKey && key !== panelKeys.shortcuts) return
+      if (switchingDirect.current) {
+        if (Object.values(panelKeys).some((shortcut) => shortcut === key)) event.preventDefault()
+        return
+      }
       if (key === panelKeys.jump) {
         event.preventDefault()
         setPanel((current) => (current?.kind === "palette" ? null : { kind: "palette" }))
@@ -456,7 +461,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {panel?.kind === "quiet" && <QuietDialog room={panel.room} onClose={close} />}
       <Shortcuts open={panel?.kind === "shortcuts"} onClose={close} />
       <SearchDialog request={panel?.kind === "search" ? panel.request : null} scope={buffer} onClose={close} onJump={jump} />
-      <SetupDialog open={panel?.kind === "setup"} onClose={close} />
+      <SetupDialog open={panel?.kind === "setup"} onClose={close} switching={switchingDirect} />
       {panel?.kind === "conversation" && subjectStatus && (
         <ConversationDialog network={subjectStatus} privateChat={panel.privateChat} onClose={close} />
       )}

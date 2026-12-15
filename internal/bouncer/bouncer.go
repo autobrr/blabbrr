@@ -78,6 +78,8 @@ type Options struct {
 }
 
 type Bouncer struct {
+	moves           []moveReview
+	moving          atomic.Bool
 	ingestStats     ingestion
 	maintenanceWake chan struct{}
 	retention       []pendingRetention
@@ -104,6 +106,7 @@ type Bouncer struct {
 }
 
 type network struct {
+	edit       uint64
 	live       liveNetwork
 	id         domain.NetworkID
 	config     domain.NetworkConfig
@@ -113,6 +116,7 @@ type network struct {
 	status     domain.NetworkStatus
 	buffers    map[string]domain.BufferID
 	site       string
+	awaySlot   chan struct{}
 	away       string
 }
 
@@ -151,10 +155,10 @@ func (b *Bouncer) Run(ctx context.Context) error {
 	if err := b.loadRelays(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
-	close(b.ready)
 	if err := b.startSavedNetworks(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
+	close(b.ready)
 	if source := b.options.Icons; source != nil {
 		go b.fetchIcons(ctx, source)
 		go b.findUpstreams(ctx)
@@ -355,14 +359,19 @@ func (b *Bouncer) planReply(ctx context.Context, target domain.Message, mode Quo
 	return ReplyPlan{Prefix: prefix, Quoted: quoted && strings.Contains(prefix, `"`)}, nil
 }
 
-func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
-	running := &network{
+func newNetwork(saved domain.Network) *network {
+	return &network{
 		id:       saved.ID,
 		config:   saved.Config,
 		position: saved.Position,
 		buffers:  make(map[string]domain.BufferID),
+		awaySlot: make(chan struct{}, 1),
 		status:   domain.NetworkStatus{ID: saved.ID, Name: saved.Config.Name, Phase: domain.PhaseConnecting, Nick: saved.Config.Nick, Muted: saved.Muted},
 	}
+}
+
+func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
+	running := newNetwork(saved)
 	var created []domain.Event
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
@@ -406,7 +415,20 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	config, away := running.config, running.away
 	b.mu.Unlock()
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
+	connection := b.connection(config, channels, away, func(support ircconn.Support) {
+		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
+	})
+	connection.OnceSent = sink.onceSent
+	session := ircconn.Start(ctx, connection, sink)
+	b.mu.Lock()
+	running.session = session
+	b.mu.Unlock()
+	b.settle(running, domain.PhaseConnecting, "")
+}
+
+func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Channel, away string, onSupport func(ircconn.Support)) ircconn.Config {
 	connection := ircconn.Config{
+		Username: config.Username, Realname: config.Realname, RequireSASL: config.FromSoju != "" && config.Account != "" && config.Secrets.AccountPassword != "",
 		Address:         config.Address,
 		TLS:             config.TLS,
 		Nick:            config.Nick,
@@ -415,7 +437,6 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 		ServerPassword:  config.Secrets.ServerPassword,
 		InviteCommands:  config.Secrets.InviteCommands,
 		OnceCommands:    config.Secrets.OnceCommands,
-		OnceSent:        sink.onceSent,
 		Channels:        channels,
 		Ignored:         config.Ignored,
 		Away:            away,
@@ -423,15 +444,9 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	}
 	if _, _, soju := sojuBinding(config); b.options.Autobrr && !soju && config.Upstream == "" {
 		connection.Live = true
-		connection.OnSupport = func(support ircconn.Support) {
-			sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
-		}
+		connection.OnSupport = onSupport
 	}
-	session := ircconn.Start(ctx, connection, sink)
-	b.mu.Lock()
-	running.session = session
-	b.mu.Unlock()
-	b.settle(running, domain.PhaseConnecting, "")
+	return connection
 }
 
 func (b *Bouncer) disconnect(running *network) {

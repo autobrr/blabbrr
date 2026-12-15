@@ -1,0 +1,240 @@
+package bouncer
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+)
+
+type DirectRequest struct {
+	Token           string           `json:"token"`
+	Target          domain.NetworkID `json:"target"`
+	Address         string           `json:"address"`
+	TLS             bool             `json:"tls"`
+	Nick            string           `json:"nick"`
+	Username        string           `json:"username"`
+	Realname        string           `json:"realname"`
+	Account         string           `json:"account"`
+	AccountPassword string           `json:"accountPassword"`
+	ServerPassword  string           `json:"serverPassword"`
+	InviteCommands  []string         `json:"inviteCommands"`
+	Channels        []DirectChannel  `json:"channels"`
+	BackedUp        bool             `json:"backedUp"`
+	Paused          bool             `json:"paused"`
+}
+
+type DirectChannel struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+func (d DirectRequest) config() (domain.NetworkConfig, error) {
+	var zero domain.NetworkConfig
+	if !d.BackedUp || !d.Paused {
+		return zero, fmt.Errorf("%w: back up blabbrr and pause this upstream in soju before switching", ErrInvalid)
+	}
+	c := domain.NetworkConfig{Address: strings.TrimSpace(d.Address), TLS: d.TLS, Nick: strings.TrimSpace(d.Nick), Username: strings.TrimSpace(d.Username), Realname: strings.TrimSpace(d.Realname), Account: strings.TrimSpace(d.Account)}
+	host, port, err := net.SplitHostPort(c.Address)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || portErr != nil || host == "" || number == 0 || strings.ContainsAny(host, " \n\r\t\x00/@") {
+		return zero, fmt.Errorf("%w: enter the IRC server and port", ErrInvalid)
+	}
+	if c.Nick == "" || len(c.Nick) > 128 || strings.ContainsAny(c.Nick, " ,:*?!@\r\n\x00\t") || len(c.Username) > 128 || strings.ContainsAny(c.Username, " :!@\r\n\x00\t") || len(c.Realname) > 256 || strings.ContainsAny(c.Realname, "\r\n\x00") {
+		return zero, fmt.Errorf("%w: check the nick, IRC username and real name", ErrInvalid)
+	}
+	if (c.Account == "") != (d.AccountPassword == "") || strings.ContainsAny(c.Account, " /\r\n\x00\t") || strings.ContainsAny(d.AccountPassword, "\r\n\x00") || strings.ContainsAny(d.ServerPassword, "\r\n\x00") {
+		return zero, fmt.Errorf("%w: enter both the SASL account and its password, or leave both blank", ErrInvalid)
+	}
+	c.Secrets.AccountPassword = d.AccountPassword
+	c.Secrets.ServerPassword = d.ServerPassword
+	if len(d.InviteCommands) > 32 || len(d.Channels) > 1024 {
+		return zero, fmt.Errorf("%w: choose up to 1024 channels and 32 invites", ErrInvalid)
+	}
+	for _, value := range d.InviteCommands {
+		invite := strings.TrimSpace(value)
+		if invite == "" {
+			continue
+		}
+		bot, text, ok := strings.Cut(invite, " ")
+		if !ok || bot == "" || domain.IsChannelName(bot) || strings.ContainsAny(bot, ",$:*?!@\t") || strings.TrimSpace(text) == "" || len(invite) > 490 || strings.ContainsAny(invite, "\r\n\x00") {
+			return zero, fmt.Errorf("%w: an invite needs a bot nick followed by a message", ErrInvalid)
+		}
+		c.Secrets.InviteCommands = append(c.Secrets.InviteCommands, invite)
+	}
+	seen := make(map[string]bool, len(d.Channels))
+	for _, ch := range d.Channels {
+		name := strings.TrimSpace(ch.Name)
+		folded := domain.Fold(name)
+		if !domain.IsChannelName(name) || len(name) < 2 || len(name)+len(ch.Key) > 490 || strings.ContainsAny(name, " ,:\t\r\n\x00\x07") || strings.ContainsAny(ch.Key, " ,\r\n\x00\t") || seen[folded] {
+			return zero, fmt.Errorf("%w: check for missing names, duplicate channels or invalid channel keys", ErrInvalid)
+		}
+		seen[folded] = true
+		c.Channels = append(c.Channels, domain.ChannelConfig{Name: name})
+		if ch.Key != "" {
+			if c.Secrets.ChannelKeys == nil {
+				c.Secrets.ChannelKeys = make(map[string]string)
+			}
+			c.Secrets.ChannelKeys[name] = ch.Key
+		}
+	}
+	return c, nil
+}
+
+func (b *Bouncer) moveStep[T any](ctx context.Context, work func(context.Context) (T, error)) (T, error) {
+	var zero T
+	var result outcome[T]
+	started, done := make(chan struct{}), make(chan struct{})
+	err := b.enqueue(ctx, func(run context.Context) {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		result.value, result.err = work(run)
+		close(done)
+	})
+	if err != nil {
+		return zero, err
+	}
+	select {
+	case <-started:
+		<-done
+		return result.value, result.err
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case <-b.stopped:
+		return zero, ErrStopped
+	}
+}
+
+func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.NetworkStatus, err error) {
+	var zero domain.NetworkStatus
+	config, err := d.config()
+	if err != nil {
+		return zero, err
+	}
+	if !b.moving.CompareAndSwap(false, true) {
+		return zero, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
+	}
+	defer b.moving.Store(false)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
+	saveCtx, cancelSave := context.WithCancelCause(ctx)
+	defer cancelSave(nil)
+	trial := newDirectTrial(config, cancelSave)
+	var previous *network
+	var away string
+	session, err := b.moveStep(ctx, func(run context.Context) (*ircconn.Session, error) {
+		review, old, err := b.reviewedMove(d)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(review.address, config.Address) {
+			return nil, fmt.Errorf("%w: enter the upstream address instead of the soju address", ErrInvalid)
+		}
+		config.FromSoju, config.Name = review.origin, review.destination
+		if old != nil {
+			previous = old
+			b.mu.RLock()
+			config.Name, config.Website, config.Ignored = old.config.Name, old.config.Website, old.config.Ignored
+			away = old.away
+			b.mu.RUnlock()
+		}
+		connection := b.connection(config, channelsOf(config), away, trial.support)
+		return ircconn.Start(run, connection, trial), nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	defer func() {
+		if err != nil {
+			session.Abort()
+		}
+	}()
+	select {
+	case <-trial.done:
+		trial.mu.Lock()
+		err = trial.failed
+		trial.mu.Unlock()
+		if err != nil {
+			return zero, err
+		}
+	case <-b.draining:
+		return zero, ErrStopped
+	case <-ctx.Done():
+		return zero, fmt.Errorf("%w: the direct login or a channel join did not finish in time. Check the server, keys and invites", ErrInvalid)
+	}
+	if previous != nil {
+		select {
+		case previous.awaySlot <- struct{}{}:
+			defer func() { <-previous.awaySlot }()
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-b.draining:
+			return zero, ErrStopped
+		}
+		if previous.away != away {
+			if err := session.Away(ctx, previous.away); err != nil && !errors.Is(err, ircconn.ErrUnanswered) {
+				return zero, fmt.Errorf("%w: could not apply the latest away status to the direct connection", ErrInvalid)
+			}
+		}
+	}
+	return b.moveStep(ctx, func(run context.Context) (domain.NetworkStatus, error) {
+		trial.mu.Lock()
+		defer trial.mu.Unlock()
+		if trial.failed != nil {
+			return zero, trial.failed
+		}
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		_, old, err := b.reviewedMove(d)
+		if err != nil {
+			return zero, err
+		}
+		saved, rooms, err := b.store.SaveDirect(saveCtx, d.Target, config)
+		if err != nil {
+			return zero, cmp.Or(context.Cause(saveCtx), err)
+		}
+		running := old
+		if running == nil {
+			running = newNetwork(saved)
+		} else {
+			b.disconnect(running)
+		}
+		b.mu.Lock()
+		running.session = session
+		running.config = config
+		running.edit++
+		running.generation++
+		b.dressLocked(running)
+		b.networks[saved.ID] = running
+		b.mu.Unlock()
+		b.applyStatus(running, trial.ready)
+		for name, id := range running.buffers {
+			if domain.IsChannelName(name) {
+				b.hub.Publish(domain.MembersChanged{Buffer: id})
+			}
+		}
+		for _, room := range rooms {
+			running.buffers[domain.Fold(room.Name)] = room.ID
+			b.hub.Publish(domain.BufferChanged{Buffer: room})
+		}
+		b.wakeIcons()
+		trial.live = &networkSink{bouncer: b, ctx: run, id: saved.ID, generation: running.generation}
+		go trial.release()
+		return b.statusOf(running), nil
+	})
+}

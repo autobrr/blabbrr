@@ -14,6 +14,7 @@ import (
 
 func reachedDifferently(before, after domain.NetworkConfig) bool {
 	return before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
+		before.Username != after.Username || before.Realname != after.Realname ||
 		before.Secrets.AccountPassword != after.Secrets.AccountPassword || before.Secrets.ServerPassword != after.Secrets.ServerPassword ||
 		!slices.Equal(before.Secrets.InviteCommands, after.Secrets.InviteCommands)
 }
@@ -257,6 +258,7 @@ func (b *Bouncer) save(ctx context.Context, running *network, config domain.Netw
 		return err
 	}
 	b.mu.Lock()
+	running.edit++
 	running.config = config
 	moved := b.dressLocked(running)
 	if moved {

@@ -353,6 +353,34 @@ func appendChannel(channels []domain.ChannelConfig, channel domain.ChannelConfig
 	return append(channels, channel)
 }
 
+func InviteTemplates(name, server string) []string {
+	host := bareHost(server)
+	catalog, err := load()
+	if err != nil || host == "" {
+		return nil
+	}
+	matches := []Preset{}
+	for _, p := range catalog.Presets {
+		if bareHost(p.Address) == host {
+			matches = append(matches, p)
+		}
+	}
+	if len(matches) > 1 {
+		called := folded(name)
+		matches = slices.DeleteFunc(matches, func(p Preset) bool { return called == "" || (called != folded(p.ID) && called != folded(p.Name)) })
+	}
+	if len(matches) != 1 {
+		return nil
+	}
+	var invites []string
+	for _, f := range matches[0].Fields {
+		if (f.Name == FieldInviteCommand || f.Name == FieldAnnounceInvite) && f.Default != "" {
+			invites = append(invites, f.Default)
+		}
+	}
+	return invites
+}
+
 func Website(name, server string) string {
 	host := bareHost(server)
 	catalog, err := load()

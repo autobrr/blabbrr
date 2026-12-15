@@ -1,6 +1,7 @@
 package ircconn
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -77,6 +78,9 @@ func cmpDuration(value, fallback time.Duration) time.Duration {
 }
 
 type Config struct {
+	Username        string
+	Realname        string
+	RequireSASL     bool
 	Address         string
 	TLS             bool
 	Nick            string
@@ -100,28 +104,43 @@ type Support struct {
 	ChanTypes   string
 }
 
+var strictFold = strings.NewReplacer("[", "{", "]", "}", "\\", "|")
+
+func (s Support) Fold(name string) string {
+	switch s.CaseMapping {
+	case "ascii":
+		return strings.ToLower(name)
+	case "strict-rfc1459":
+		return strictFold.Replace(strings.ToLower(name))
+	default:
+		return domain.Fold(name)
+	}
+}
+
 type Line struct {
-	Received time.Time
-	LiveText string
-	Joined   *Support
-	Left     bool
-	Target   string
-	Kind     domain.MessageKind
-	Nick     string
-	Text     string
-	Style    []domain.Span
-	Role     domain.Role
-	Time     time.Time
-	Self     bool
-	Quiet    bool
-	MsgID    string
-	ReplyTo  string
+	Received   time.Time
+	LiveText   string
+	Joined     *Support
+	Left       bool
+	InviteOnly bool
+	Target     string
+	Kind       domain.MessageKind
+	Nick       string
+	Text       string
+	Style      []domain.Span
+	Role       domain.Role
+	Time       time.Time
+	Self       bool
+	Quiet      bool
+	MsgID      string
+	ReplyTo    string
 }
 
 type Status struct {
-	Phase  domain.NetworkPhase
-	Nick   string
-	Detail string
+	Phase   domain.NetworkPhase
+	Nick    string
+	Detail  string
+	Support Support
 }
 
 type Sink interface {
@@ -141,6 +160,7 @@ type Session struct {
 	done    chan struct{}
 
 	mu            guard.Mutex
+	transport     net.Conn
 	channels      []Channel
 	registered    bool
 	roster        *roster.Roster
@@ -183,6 +203,21 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 
 func (s *Session) Stop() {
 	s.cancel()
+	s.waitForStop()
+}
+
+func (s *Session) Abort() {
+	s.cancel()
+	s.mu.Lock()
+	transport := s.transport
+	s.mu.Unlock()
+	if transport != nil {
+		_ = transport.Close()
+	}
+	s.waitForStop()
+}
+
+func (s *Session) waitForStop() {
 	timer := time.NewTimer(s.timing.StopWait)
 	defer timer.Stop()
 	select {
@@ -305,8 +340,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
-		User:          s.config.Nick,
-		RealName:      s.config.Nick,
+		User:          cmp.Or(s.config.Username, s.config.Nick),
+		RealName:      cmp.Or(s.config.Realname, s.config.Nick),
 		Password:      s.config.ServerPassword,
 		UseTLS:        s.config.TLS,
 		TLSConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
@@ -319,12 +354,23 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Debug:         s.config.Debug != nil,
 		Log:           log.New(debug, "", log.LstdFlags),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, address)
+			transport, err := dialer.DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				_ = transport.Close()
+				return nil, err
+			}
+			s.transport = transport
+			return transport, nil
 		},
 	}
 	if s.config.Account != "" && s.config.AccountPassword != "" {
 		conn.UseSASL = true
-		conn.SASLOptional = true
+		conn.SASLOptional = !s.config.RequireSASL
 		conn.SASLLogin = s.config.Account
 		conn.SASLPassword = s.config.AccountPassword
 	}
@@ -373,7 +419,9 @@ func (s *Session) run(ctx context.Context) {
 	backoff := s.timing.InitialBackoff
 	for {
 		s.report(domain.PhaseConnecting, "")
+		stop := context.AfterFunc(ctx, s.conn.Quit)
 		err := s.conn.Connect()
+		stop()
 		if err == nil {
 			break
 		}
@@ -390,11 +438,16 @@ func (s *Session) run(ctx context.Context) {
 	}
 	<-ctx.Done()
 	s.conn.Quit()
+	s.conn.Wait()
 	s.report(domain.PhaseStopped, "")
 }
 
 func (s *Session) report(phase domain.NetworkPhase, detail string) {
-	s.sink.Status(Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail})
+	status := Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail}
+	if phase == domain.PhaseReady || phase == domain.PhaseJoining {
+		status.Support = s.support()
+	}
+	s.sink.Status(status)
 }
 
 func (s *Session) onRegistered() {
@@ -408,6 +461,12 @@ func (s *Session) onRegistered() {
 	s.generation++
 	generation := s.generation
 	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
+	if needsIdentify && s.config.RequireSASL {
+		s.mu.Unlock()
+		s.report(domain.PhaseWaiting, "the server did not confirm SASL sign-in")
+		s.conn.Reconnect()
+		return
+	}
 	if needsIdentify {
 		s.authTimer = time.AfterFunc(s.timing.AuthWait, func() { s.finishAuthentication(generation) })
 	}
@@ -599,7 +658,8 @@ func (s *Session) configured(channel string) (Channel, bool) {
 }
 
 func (s *Session) isSelf(nick string) bool {
-	return domain.Fold(nick) == domain.Fold(s.conn.CurrentNick())
+	mapping := s.support()
+	return mapping.Fold(nick) == mapping.Fold(s.conn.CurrentNick())
 }
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
@@ -709,7 +769,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 		text += " " + Plain(message.Params[2])
 	}
 	line := s.lineFrom(message, domain.KindKick, text)
-	line.Left = s.config.Live && s.isSelf(victim)
+	line.Left = s.isSelf(victim)
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	s.sink.Line(line)
@@ -801,7 +861,9 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
-	s.sink.Line(errorLine(message.Params[1], message.Params[len(message.Params)-1]))
+	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
+	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	s.sink.Line(line)
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
 	}

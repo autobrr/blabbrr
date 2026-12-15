@@ -408,3 +408,23 @@ func TestATrackerOnASharedServerTakesItsIconFromItsOwnWebsite(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectInviteSuggestionsStayWithTheMatchingServer(t *testing.T) {
+	catalog, err := All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range catalog.Presets {
+		if template := p.field(FieldInviteCommand).Default; template != "" {
+			got := InviteTemplates(p.Name, p.Address)
+			if !slices.Contains(got, template) {
+				t.Fatalf("missing invite on %s", p.Name)
+			}
+			if len(InviteTemplates(p.Name, "unrelated.example.invalid:6697")) != 0 {
+				t.Fatal("suggested an invite on an unrelated server")
+			}
+			return
+		}
+	}
+	t.Fatal("no invite template in the embedded catalog")
+}
