@@ -106,8 +106,18 @@ func removePostings(ctx context.Context, tx *sql.Tx, first, last domain.MessageI
 	for _, segment := range segments {
 		sql := segment.sql(`INSERT INTO $index($index,rowid,text)
   SELECT 'delete',id,text FROM message_log ` + where + ` AND flags & ? !=0 AND block_id IS NULL AND id BETWEEN ? AND ?`)
-		if _, err := tx.ExecContext(ctx, sql, append(args, flagConversational, segment.first, segment.last)...); err != nil {
+		result, err := tx.ExecContext(ctx, sql, append(args, flagConversational, segment.first, segment.last)...)
+		if err != nil {
 			return fmt.Errorf("remove search text: %w", err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count removed search entries: %w", err)
+		}
+		if n > 0 && segment.last-segment.first < messagesPerIndex {
+			if _, err := tx.ExecContext(ctx, "UPDATE search_ranges SET discarded=discarded+? WHERE first_id=?", n, segment.first); err != nil {
+				return fmt.Errorf("mark search index for cleanup: %w", err)
+			}
 		}
 	}
 	return nil

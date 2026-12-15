@@ -275,12 +275,12 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 	if len(drafts) == 0 {
 		return nil, nil
 	}
-	if s.compressionAfter.Load() != 0 {
+	if s.maintainAfter.Load() != 0 {
 		begin := time.Now()
-		s.deferCompression(begin.Add(3 * time.Second))
+		s.deferMaintenance(begin.Add(3 * time.Second))
 		defer func() {
 			if time.Since(begin) >= 50*time.Millisecond {
-				s.deferCompression(time.Now().Add(time.Minute))
+				s.deferMaintenance(time.Now().Add(time.Minute))
 			}
 		}()
 	}

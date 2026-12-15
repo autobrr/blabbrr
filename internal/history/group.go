@@ -79,7 +79,9 @@ func groupMayMatch(data []byte, terms []string) bool {
 	return true
 }
 
-func groupFilter(ctx context.Context, db *sql.DB, stripe int64) ([]byte, blockMasks, int, error) {
+var errIndexDeferred = errors.New("deferred compressed search update")
+
+func groupFilter(ctx context.Context, db queryer, stripe int64, ready func() bool) ([]byte, blockMasks, int, error) {
 	masks, err := prepareMasks(ctx, db, stripe)
 	if err != nil {
 		return nil, blockMasks{}, 0, err
@@ -93,6 +95,9 @@ func groupFilter(ctx context.Context, db *sql.DB, stripe int64) ([]byte, blockMa
 	add := func(i int) bool { data[i/8] |= 1 << (i % 8); return true }
 	var total int
 	for rows.Next() {
+		if ready != nil && !ready() {
+			return nil, blockMasks{}, 0, errIndexDeferred
+		}
 		var id int64
 		var raw []byte
 		if err := rows.Scan(&id, &raw); err != nil {
@@ -135,29 +140,44 @@ func indexGroups(ctx context.Context, db *sql.DB) error {
 		}
 		stripe := (last - 1) / blockSpan
 		after = (stripe + 1) * blockSpan
-		summary, masks, n, err := groupFilter(ctx, db, stripe)
+		summary, masks, n, err := groupFilter(ctx, db, stripe, nil)
 		if err != nil {
 			return err
 		}
 		if n >= minGroupMessages {
-			if err := saveGroup(ctx, db, stripe, summary, masks); err != nil {
+			if err := saveGroup(ctx, db, stripe, summary, masks, 0); err != nil {
 				return fmt.Errorf("index compressed group: %w", err)
 			}
 		}
 	}
 }
 
-func saveGroup(ctx context.Context, db *sql.DB, stripe int64, summary []byte, masks blockMasks) error {
+func saveGroup(ctx context.Context, db *sql.DB, stripe int64, summary []byte, masks blockMasks, revision int64) error {
 	e, err := encoder()
 	if err != nil {
 		return err
 	}
-	summary = e.EncodeAll(summary, nil)
+	if len(summary) > 0 {
+		summary = e.EncodeAll(summary, nil)
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer rollback(tx)
+	if revision > 0 {
+		var current int64
+		err = tx.QueryRowContext(ctx, "DELETE FROM history_group_queue WHERE revision=? AND stripe=? RETURNING revision", revision, stripe).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("complete compressed search update: %w", err)
+		}
+		if len(summary) == 0 {
+			return tx.Commit()
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM history_block_filters WHERE stripe=?", stripe); err != nil {
 		return err
 	}
@@ -182,7 +202,7 @@ func verifyGroups(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return fmt.Errorf("read compressed group filter: %w", err)
 		}
-		expected, masks, n, err := groupFilter(ctx, db, stripe)
+		expected, masks, n, err := groupFilter(ctx, db, stripe, nil)
 		if err != nil {
 			return err
 		}

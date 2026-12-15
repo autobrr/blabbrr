@@ -90,44 +90,62 @@ func (o CompactOptions) jobs(ctx context.Context, db *sql.DB, state Storage, now
 	return jobs, nil
 }
 
-func (s *Store) deferCompression(until time.Time) {
+func (s *Store) deferMaintenance(until time.Time) {
 	next := until.UnixMilli()
-	for before := s.compressionAfter.Load(); before != 0 && before < next; before = s.compressionAfter.Load() {
-		if s.compressionAfter.CompareAndSwap(before, next) {
+	for before := s.maintainAfter.Load(); before != 0 && before < next; before = s.maintainAfter.Load() {
+		if s.maintainAfter.CompareAndSwap(before, next) {
 			return
 		}
 	}
 }
 
-func (s *Store) compressionReady() bool {
-	after := s.compressionAfter.Load()
-	return after == 0 || time.Now().UnixMilli() >= after
+func (s *Store) maintenanceReady() bool {
+	after := s.maintainAfter.Load()
+	return (after == 0 || time.Now().UnixMilli() >= after) && s.waitingPages.Load() <= 4096
 }
 
-func (s *Store) CompressWhileIdle(ctx context.Context, options CompactOptions, idle func() bool, failed func(error)) error {
-	if err := options.validate(); err != nil {
-		return err
+func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, idle func() bool, failed func(error)) error {
+	if options != nil {
+		if err := options.validate(); err != nil {
+			return err
+		}
 	}
-	if !s.compressionAfter.CompareAndSwap(0, 1) {
-		return errors.New("background compression is already running")
+	if !s.maintainAfter.CompareAndSwap(0, 1) {
+		return errors.New("history maintenance is already running")
 	}
-	defer s.compressionAfter.Store(0)
+	defer s.maintainAfter.Store(0)
 	tick := time.NewTimer(time.Minute)
 	defer tick.Stop()
 	var jobs []SealRequest
-	var refresh time.Time
+	var refresh, nextIndex time.Time
+	indexes := indexMaintenance{store: s, idle: idle}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case now := <-tick.C:
-			if !s.compressionReady() || s.waitingPages.Load() > 4096 || !idle() {
+			if !s.maintenanceReady() || !idle() {
 				tick.Reset(time.Second)
+				continue
+			}
+			if !now.Before(nextIndex) {
+				nextIndex = now.Add(time.Minute)
+				worked, err := indexes.step(ctx)
+				if err != nil && ctx.Err() == nil {
+					failed(err)
+				}
+				if worked || err != nil {
+					tick.Reset(time.Second)
+					continue
+				}
+			}
+			if options == nil {
+				tick.Reset(time.Minute)
 				continue
 			}
 			if len(jobs) == 0 || !now.Before(refresh) {
 				var err error
-				jobs, err = s.Reader().CompressionJobs(ctx, options, now)
+				jobs, err = s.Reader().CompressionJobs(ctx, *options, now)
 				if err != nil {
 					if ctx.Err() == nil {
 						failed(err)

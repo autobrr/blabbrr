@@ -126,6 +126,9 @@ func compact(ctx context.Context, db *sql.DB, options CompactOptions, totals *Co
 	if err := indexBlocks(ctx, db); err != nil {
 		return err
 	}
+	if _, err := db.ExecContext(ctx, "UPDATE search_ranges SET discarded=0; DELETE FROM history_group_queue"); err != nil {
+		return fmt.Errorf("reset search index cleanup: %w", err)
+	}
 	if err := indexGroups(ctx, db); err != nil {
 		return err
 	}

@@ -59,7 +59,7 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 		return SealResult{}, fmt.Errorf("begin compression: %w", err)
 	}
 	defer rollback(tx)
-	if request.waitForBlock && !s.compressionReady() {
+	if request.waitForBlock && !s.maintenanceReady() {
 		return SealResult{}, ErrSealChanged
 	}
 	var revision int64
