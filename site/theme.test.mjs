@@ -188,3 +188,36 @@ for (const [width, height, system] of [[390, 844, "light"], [1440, 900, "dark"]]
     assert.deepEqual(problems, [])
   })
 }
+
+test("history and autobrr setup links fit beside the other features", async (t) => {
+  const { browser, page, problems } = await openPage(
+    { width: 1280, height: 900 }, { offline: true, reducedMotion: "reduce" },
+    { url, signedIn: false, ready: "#features" },
+  )
+  t.after(() => browser.close())
+  const features = page.locator("#features")
+  const links = await features.locator("a").evaluateAll((anchors) => anchors.map((a) => a.hash))
+  for (const hash of ["#send-live-announcements-to-autobrr", "#manage-message-history", "#back-up-or-compress-history"]) {
+    assert.ok(links.includes(hash), hash)
+  }
+  for (const width of [1280, 761, 760, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    const cards = await features.locator("article").evaluateAll((articles) =>
+      articles.map((article) => {
+        const { x, right, y, bottom } = article.getBoundingClientRect()
+        const title = article.querySelector("h2")
+        const lines = Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight))
+        return { x, right, y, bottom, lines, overflow: article.scrollWidth - article.clientWidth }
+      })
+    )
+    assert.equal(cards.length, 6)
+    assert.equal(new Set(cards.map(({ x }) => x)).size, width > 760 ? 3 : 1)
+    for (const [i, card] of cards.entries()) {
+      assert.ok(card.x >= 0 && card.right <= width && card.overflow <= 1 && card.lines === 1, JSON.stringify({ width, card }))
+      for (const earlier of cards.slice(0, i)) {
+        assert.ok(earlier.bottom <= card.y || earlier.right <= card.x, JSON.stringify({ width, earlier, card }))
+      }
+    }
+  }
+  assert.deepEqual(problems, [])
+})
