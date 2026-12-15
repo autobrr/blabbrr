@@ -428,6 +428,9 @@ pub enum SojuField {
 
 #[derive(Deserialize)]
 pub struct SojuRow {
+    pub id: Option<String>,
+    #[serde(rename = "move")]
+    pub move_label: String,
     pub name: String,
     pub host: String,
     pub checked: bool,
@@ -451,7 +454,54 @@ pub struct TrackerPicker {
     pub choices: Vec<usize>,
 }
 
+#[derive(Deserialize, serde::Serialize)]
+pub struct DirectDraft {
+    pub review: Value,
+    pub fields: std::collections::HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct DirectPanel {
+    pub title: String,
+    pub controls: Vec<DirectControl>,
+    pub previous: String,
+    pub next: String,
+    pub back: String,
+    pub action: String,
+    pub disabled: bool,
+    pub issue: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DirectControl {
+    Input(SetupInput),
+    Check {
+        key: String,
+        label: String,
+        checked: bool,
+    },
+    Choice {
+        key: String,
+        label: String,
+        value: String,
+        checked: bool,
+    },
+    Hint {
+        key: String,
+        text: String,
+    },
+}
+
 impl Chat {
+    pub fn direct_step(&self, draft: &DirectDraft, stage: &str) -> Option<DirectDraft> {
+        self.query(json!({"kind":"directStep","draft":draft,"stage":stage}))
+    }
+
+    pub fn direct_panel(&self, draft: &DirectDraft, working: bool) -> Option<DirectPanel> {
+        self.query(json!({"kind":"directMove","draft":draft,"working":working}))
+    }
+
     pub fn soju_panel(
         &self,
         networks: &Value,

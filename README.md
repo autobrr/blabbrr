@@ -30,7 +30,19 @@ On macOS the desktop app asks for Keychain access again after each update, so ch
 
 Choose **Add a network** in the sidebar. Pick a tracker or enter an IRC server such as `irc.example.net:6697`. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
 
-If you already use soju, **Import from soju** connects through that server. To share announcements with autobrr, use a direct IRC connection.
+If you already use soju, choose **Import from soju** and find your networks. Import the checked networks to keep using soju, or [switch a network to direct IRC](#switch-from-soju-to-direct-irc) to share it with autobrr.
+
+### Switch from soju to direct IRC
+
+You can move one network at a time in the web client or Rune. A switch keeps the chats, bookmarks, read positions and storage rules already in blabbrr. Messages stored only in soju stay there.
+
+1. [Back up blabbrr](#back-up-or-compress-history) and restart the server. In **Add a network**, choose **Import from soju**, sign in and select **Move to direct IRC** under the network. If several connections match, choose which one to replace.
+2. Check the IRC server, port, TLS and nick. The IRC username can differ from the SASL account. Enter the upstream passwords you need. blabbrr doesn’t reuse your soju login.
+3. Review the channels. Check for missing ones if soju couldn’t confirm the whole list. Detached, parted and hidden channels start unchecked. Enter any channel keys and invite commands. An invite is the bot’s nick followed by a space and the message. The bot receives it on every connection.
+4. Pause that upstream in soju to free the nick. You can miss messages while it’s paused. Confirm the backup and pause, then choose **Connect and switch**. blabbrr tries the login and every selected channel before saving the connection.
+5. Check the network and channels. If a check fails, the old connection stays saved. Correct the settings and retry, or resume the network in soju. After a successful switch, leave the old upstream paused to avoid a nick conflict.
+
+blabbrr leaves your soju installation and other networks alone. A failed attempt can still send the invite commands you supplied to the IRC server.
 
 ### Send live announcements to autobrr
 

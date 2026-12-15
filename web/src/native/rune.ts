@@ -91,6 +91,7 @@ import {
   targetMemory,
   trackerPicker,
   importedNetworks,
+  directMove,
   sojuLogin,
   sojuPicker,
   startOfDay,
@@ -284,6 +285,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
+      reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
+      moveSoju: async (draft) => ({ note: directMove.success((await session.submitForm(session.moveSoju(directMove.request(draft)))).name) }),
       importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
       bookmark: (message, saved) => session.bookmark(message, saved),
       markUnread: (buffer, from) => session.markUnread(buffer, from),
@@ -552,6 +555,8 @@ type QueryInput =
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
+  | { kind: "directMove"; draft: directMove.Draft; working: boolean }
+  | { kind: "directStep"; draft: directMove.Draft; stage: string }
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
   | { kind: "trackers"; trackers: Pick<Preset, "id" | "name" | "network">[]; open: boolean; query: string }
   | { kind: "initialSetup"; preset: Preset }
@@ -649,6 +654,8 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
+  if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
+  if (request.kind === "directMove") return directMove.panel(request.draft, request.working)
   if (request.kind === "soju") {
     return request.networks === null
       ? sojuLogin(request.working)

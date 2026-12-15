@@ -118,7 +118,19 @@ export const networkRemoved = z.object({ id })
 export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
 
-export const sojuNetwork = z.object({ name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
+export const sojuNetwork = z.object({ id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
+const sojuRoom = z.object({
+  name: z.string(), state: z.enum(["joined", "parted", "disconnected", "history", "unknown"]),
+  detached: z.boolean(), hidden: z.boolean(), join: z.boolean(),
+})
+
+export const sojuReview = z.object({
+  token: z.string().min(1), name: z.string(), address: z.string(), tls: z.boolean(),
+  nick: z.string(), username: z.string(), realname: z.string(),
+  complete: z.boolean(), templates: z.array(z.string()).default([]),
+  targets: z.array(z.object({ id, name: z.string(), channels: z.array(sojuRoom) })).min(1),
+})
+
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
@@ -344,6 +356,7 @@ export type NetworkMute = z.infer<typeof networkMute>
 export type NetworkPhase = NetworkStatus["phase"]
 export type NetworkId = number
 export type NetworkSettings = z.infer<typeof networkSettings>
+export type SojuReview = z.infer<typeof sojuReview>
 export type SojuNetwork = z.infer<typeof sojuNetwork>
 export type ReadState = z.infer<typeof readState>
 export type Snapshot = z.infer<typeof snapshot>

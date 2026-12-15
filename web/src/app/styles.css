@@ -2500,7 +2500,23 @@
     border-block-start: 1px solid var(--border);
   }
 
+  .soju-choice {
+    display: grid;
+  }
+
+  .soju-choice .soju-move {
+    justify-self: start;
+    margin: 0 0 0.7rem 2.55rem;
+  }
+
+  .direct-hint {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+
   .soju-network {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: grid;
     grid-template-columns: auto 1fr;
     column-gap: 0.75rem;

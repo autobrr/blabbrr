@@ -16,7 +16,7 @@ const fields = [
 export function sojuLogin(working: boolean) {
   return {
     ...header, kind: "login", fields, tls: initialSojuLogin.tls,
-    hint: "blabbrr signs in to each network through soju, so the channels and the history stay in soju.",
+    hint: "Find your networks, then keep using soju or move one network at a time to direct IRC.",
     action: working ? "Asking soju" : "Find networks", disabled: working,
   }
 }
@@ -30,17 +30,17 @@ export function importedNetworks(count: number) {
 }
 
 export function sojuPicker(networks: readonly SojuNetwork[], username: string, skipped: ReadonlySet<string>, working: boolean) {
-  const rows = networks.map(({ name, host, state, added }) => ({
-    name, host, added,
+  const rows = networks.map(({ name, host, state, added, id, direct }) => ({
+    name, host, added, id, move: id && !direct ? "Move to direct IRC" : "",
     checked: added || !skipped.has(name),
-    detail: added ? "Already in blabbrr" : state !== "connected" ? "soju is not connected to it right now" : "",
+    detail: direct ? "Connected directly in blabbrr" : added ? "Already in blabbrr" : state !== "connected" ? "soju is not connected to it right now" : "",
   }))
   const names = rows.filter((row) => row.checked && !row.added).map((row) => row.name)
   const hint = rows.length === 0
     ? "soju has no networks for this user yet."
     : rows.every((row) => row.added)
       ? "blabbrr already has every network that soju has."
-      : `soju has ${countNetworks(rows.length)}. blabbrr signs in to each one you pick as ${username.trim()}/network@blabbrr.`
+      : `Keep using soju by importing the checked networks as ${username.trim()}/network@blabbrr. Or review one to connect directly.`
   return {
     ...header, kind: "picker", rows, names, hint,
     list: "Networks in soju", another: "Use another soju login",

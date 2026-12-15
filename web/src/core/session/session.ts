@@ -100,6 +100,7 @@ export type SessionOptions = {
     | "setConnected"
     | "removeNetwork"
     | "importSoju"
+    | "moveSoju"
     | "setChannelType"
     | "confirmRetention"
     | "saveMentionWords"
@@ -162,6 +163,7 @@ export type Session = {
   readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<void>
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<void>
   readonly removeNetwork: (network: NetworkId) => Promise<void>
+  readonly moveSoju: Api["moveSoju"]
   readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
   readonly setChannelType: Api["setChannelType"]
   readonly confirmRetention: Api["confirmRetention"]
@@ -1380,6 +1382,12 @@ export function createSession(options: SessionOptions): Session {
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),
     saveMentionWords: (words) => api.saveMentionWords(words),
     changePreferences: (change) => settle(asked(book, change)),
+    async moveSoju(move) {
+      const connection = stream
+      const direct = await api.moveSoju(move)
+      if (connection === stream) applyNetwork(direct)
+      return direct
+    },
     async importSoju(login, names) {
       const connection = stream
       const imported = await api.importSoju(login, names)

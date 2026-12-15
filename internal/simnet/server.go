@@ -30,6 +30,7 @@ const (
 )
 
 type ChannelOptions struct {
+	Key         string
 	Name        string
 	Topic       string
 	TopicBy     string
@@ -39,27 +40,31 @@ type ChannelOptions struct {
 }
 
 type Options struct {
-	Accounts   map[string]string
-	InviteBot  string
-	InviteKey  string
-	Channels   []ChannelOptions
-	Upstreams  []Upstream
-	Motd       []string
-	MotdOnAsk  bool
-	Lacks      []string
-	Rewrite    func(text string) string
-	NickLength int
-	ListLimit  int
-	AwayLimit  int
+	Registration func(string, []string)
+	Accounts     map[string]string
+	InviteBot    string
+	InviteKey    string
+	Channels     []ChannelOptions
+	Upstreams    []Upstream
+	Motd         []string
+	MotdOnAsk    bool
+	Lacks        []string
+	Rewrite      func(text string) string
+	NickLength   int
+	ListLimit    int
+	AwayLimit    int
 }
 
 type Upstream struct {
-	Name  string
-	Host  string
-	Port  int
-	TLS   bool
-	Nick  string
-	State string
+	Username string
+	Realname string
+	Channels []string
+	Name     string
+	Host     string
+	Port     int
+	TLS      bool
+	Nick     string
+	State    string
 }
 
 type Heard struct {
@@ -133,6 +138,7 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 	}
 	for _, opts := range options.Channels {
 		ch := newChannel(opts.Name)
+		ch.key = opts.Key
 		ch.topic, ch.topicBy, ch.topicAt, ch.inviteOnly, ch.topicLocked = opts.Topic, opts.TopicBy, time.Now(), opts.InviteOnly, opts.TopicLocked
 		for nick, modes := range opts.Access {
 			ch.access[domain.Fold(nick)] = modes
@@ -424,6 +430,12 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		return Heard{}, nil
 	}
 	params := message.Params
+	if hook := s.options.Registration; hook != nil {
+		switch message.Command {
+		case "USER", "PASS", "AUTHENTICATE", "JOIN", "PRIVMSG":
+			hook(message.Command, params)
+		}
+	}
 	switch message.Command {
 	case "CAP":
 		s.capLocked(c, params)
@@ -463,6 +475,16 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 	case "PRIVMSG", "NOTICE":
 		if c.registered && len(params) > 1 {
+			if len(s.options.Upstreams) > 0 && message.Command == "PRIVMSG" && params[0] == "BouncerServ" {
+				for _, upstream := range s.options.Upstreams {
+					if params[1] == "channel status -network "+strconv.Quote(upstream.Name) {
+						for _, line := range upstream.Channels {
+							s.sendLocked(c, "BouncerServ", "PRIVMSG", c.nick, line)
+						}
+					}
+				}
+				return Heard{}, nil
+			}
 			return s.privmsgLocked(c, message)
 		}
 	case "WHOIS":
@@ -655,6 +677,8 @@ func (u Upstream) attributes() string {
 		"port=" + strconv.Itoa(u.Port),
 		"tls=" + map[bool]string{true: "1", false: "0"}[u.TLS],
 		"nickname=" + ircmsg.EscapeTagValue(u.Nick),
+		"username=" + ircmsg.EscapeTagValue(u.Username),
+		"realname=" + ircmsg.EscapeTagValue(u.Realname),
 		"state=" + ircmsg.EscapeTagValue(u.State),
 	}
 	return strings.Join(pairs, ";")

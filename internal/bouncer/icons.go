@@ -220,7 +220,7 @@ func (b *Bouncer) findUpstreams(ctx context.Context) {
 	}
 	b.mu.RUnlock()
 	for _, lookup := range lookups {
-		found, err := listSoju(ctx, lookup.login)
+		found, err := listSoju(ctx, lookup.login, "")
 		if err != nil {
 			b.log.Info().Err(err).Str("address", lookup.login.Address).Msg("soju did not say which servers its networks use")
 			continue

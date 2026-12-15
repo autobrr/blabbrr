@@ -113,6 +113,8 @@ func New(parts Parts, config Config) http.Handler {
 			private.Get("/events", server.events)
 			private.Post("/uploads", server.upload)
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.previewRetention)
+			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.reviewSoju)
+			private.With(middleware.Timeout(70*time.Second)).Post("/soju/move", server.moveSoju)
 			private.Group(func(bounded chi.Router) {
 				bounded.Use(middleware.Timeout(requestTimeout))
 				bounded.Get("/auth/me", server.me)
@@ -651,6 +653,45 @@ func (s *Server) importSoju(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusCreated, map[string]any{"networks": imported})
+}
+
+func (s *Server) reviewSoju(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		sojuLogin
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	review, err := s.chat.ReviewSoju(r.Context(), body.login(), body.ID, body.Name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		bouncer.SojuReview
+		Templates []string `json:"templates,omitzero"`
+	}{review, presets.InviteTemplates(review.Name, review.Address)})
+}
+
+func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
+	var body bouncer.DirectRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	for _, command := range body.InviteCommands {
+		if len(presets.Placeholders(command)) != 0 {
+			respondError(w, http.StatusBadRequest, "replace the placeholders in the invite command")
+			return
+		}
+	}
+	status, err := s.chat.MoveSoju(r.Context(), body)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, status)
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {

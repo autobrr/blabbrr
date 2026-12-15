@@ -1,6 +1,7 @@
 use super::*;
 mod drag;
 pub(super) use drag::NetworkDrag;
+mod direct;
 mod editor;
 mod picker;
 mod removal;
@@ -662,7 +663,8 @@ impl Window {
                 .children(back.map(|label| {
                     chrome::button("back", label, &chrome::BACK)
                         .size(2.25 * rem, 2.25 * rem)
-                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx))
+                        .disabled(self.switching_direct())
+                        .on_press(Self::setup_back)
                 }))
                 .child(
                     settings::title(name, rem)
@@ -671,7 +673,11 @@ impl Window {
                         .grow(1.)
                         .truncate(),
                 )
-                .child(chrome::close().size(2.25 * rem, 2.25 * rem))
+                .child(
+                    chrome::close()
+                        .disabled(self.switching_direct())
+                        .size(2.25 * rem, 2.25 * rem),
+                )
                 .border_sides(BOTTOM_DIVIDER, edge()),
         )
     }

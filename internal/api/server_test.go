@@ -1010,6 +1010,24 @@ func TestSojuNetworksAreListedAndImportedWithoutTheirPasswordComingBack(t *testi
 	if code != http.StatusBadRequest || !strings.Contains(body, `"soju did not accept that username and password"`) {
 		t.Fatalf("a wrong password answered %d %s, want it said plainly", code, body)
 	}
+	review := maps.Clone(login)
+	review["id"], review["name"] = "1", "Libera"
+	code, body = post("/api/soju/review", review)
+	var preview struct {
+		Token   string `json:"token"`
+		Address string `json:"address"`
+	}
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &preview) != nil || preview.Token == "" || preview.Address != "irc.libera.test:6697" || strings.Contains(body, "hunter2") {
+		t.Fatalf("review %d should contain a destination without a password", code)
+	}
+	code, body = post("/api/soju/move", map[string]any{"token": preview.Token, "target": 0, "address": "127.0.0.1:1", "nick": "reader", "serverPassword": "fresh-pass"})
+	if code != http.StatusBadRequest || !strings.Contains(body, "back up") || strings.Contains(body, "fresh-pass") {
+		t.Fatalf("unconfirmed switch returned %d", code)
+	}
+	code, body = post("/api/soju/move", map[string]any{"token": preview.Token, "inviteCommands": []string{"Bot invite USERNAME fresh-key"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "placeholders") || strings.Contains(body, "fresh-key") {
+		t.Fatalf("unfilled invite returned %d", code)
+	}
 	imported := maps.Clone(login)
 	imported["names"] = []string{"Libera"}
 	code, body = post("/api/soju/imports", imported)

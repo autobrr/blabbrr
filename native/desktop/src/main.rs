@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use blabbrr_core::{Auth, Chat, Event, Message, NetworkDraft, RosterState, SetupDraft, SojuLogin};
+use blabbrr_core::{
+    Auth, Chat, DirectDraft, Event, Message, NetworkDraft, RosterState, SetupDraft, SojuLogin,
+};
 use chrono::Local;
 use rune::{
     App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,

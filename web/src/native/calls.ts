@@ -1,8 +1,9 @@
-import type { networkEditor, networkSetup } from "@/core/presentation"
+import type { directMove, networkEditor, networkSetup } from "@/core/presentation"
 import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
-export type DialogApi = Omit<Api, "editNetwork" | "addNetwork"> & {
+export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju"> & {
+  moveSoju: (draft: directMove.Draft) => Promise<void>
   openConversation: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
   editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
@@ -16,6 +17,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [readonly number[]] ? "Vec<u64>"
   : [T] extends [readonly string[]] ? "Vec<String>"
   : [T] extends [SojuLogin] ? "SojuLogin"
+  : [T] extends [directMove.Draft] ? "DirectDraft"
   : [T] extends [networkSetup.Draft] ? "SetupDraft"
   : [T] extends [networkEditor.Draft] ? "NetworkDraft"
   : "Value"
@@ -47,6 +49,8 @@ export const calls = {
   orderNetworks: ["Order", "Vec<u64>"],
   removeNetwork: ["Remove", "u64"],
   sojuNetworks: ["Soju", "SojuLogin"],
+  reviewSoju: ["ReviewSoju", "SojuLogin", "String", "String"],
+  moveSoju: ["MoveSoju", "DirectDraft"],
   importSoju: ["Import", "SojuLogin", "Vec<String>"],
   changePreferences: ["Preferences", "Value"],
 } satisfies { [K in DialogMethod]: [string, ...Args<Parameters<DialogApi[K]>>] }

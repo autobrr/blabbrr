@@ -336,6 +336,9 @@ type ChannelConfig struct {
 }
 
 type NetworkConfig struct {
+	Username string          `json:"username,omitempty"`
+	Realname string          `json:"realname,omitempty"`
+	FromSoju string          `json:"fromSoju,omitempty"`
 	Name     string          `json:"name"`
 	Address  string          `json:"address"`
 	TLS      bool            `json:"tls"`

@@ -1,6 +1,7 @@
 package ircconn
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -77,6 +78,9 @@ func cmpDuration(value, fallback time.Duration) time.Duration {
 }
 
 type Config struct {
+	Username        string
+	Realname        string
+	RequireSASL     bool
 	Address         string
 	TLS             bool
 	Nick            string
@@ -101,21 +105,22 @@ type Support struct {
 }
 
 type Line struct {
-	Received time.Time
-	LiveText string
-	Joined   *Support
-	Left     bool
-	Target   string
-	Kind     domain.MessageKind
-	Nick     string
-	Text     string
-	Style    []domain.Span
-	Role     domain.Role
-	Time     time.Time
-	Self     bool
-	Quiet    bool
-	MsgID    string
-	ReplyTo  string
+	Received   time.Time
+	LiveText   string
+	Joined     *Support
+	Left       bool
+	InviteOnly bool
+	Target     string
+	Kind       domain.MessageKind
+	Nick       string
+	Text       string
+	Style      []domain.Span
+	Role       domain.Role
+	Time       time.Time
+	Self       bool
+	Quiet      bool
+	MsgID      string
+	ReplyTo    string
 }
 
 type Status struct {
@@ -305,8 +310,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
-		User:          s.config.Nick,
-		RealName:      s.config.Nick,
+		User:          cmp.Or(s.config.Username, s.config.Nick),
+		RealName:      cmp.Or(s.config.Realname, s.config.Nick),
 		Password:      s.config.ServerPassword,
 		UseTLS:        s.config.TLS,
 		TLSConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
@@ -324,7 +329,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	}
 	if s.config.Account != "" && s.config.AccountPassword != "" {
 		conn.UseSASL = true
-		conn.SASLOptional = true
+		conn.SASLOptional = !s.config.RequireSASL
 		conn.SASLLogin = s.config.Account
 		conn.SASLPassword = s.config.AccountPassword
 	}
@@ -373,7 +378,9 @@ func (s *Session) run(ctx context.Context) {
 	backoff := s.timing.InitialBackoff
 	for {
 		s.report(domain.PhaseConnecting, "")
+		stop := context.AfterFunc(ctx, s.conn.Quit)
 		err := s.conn.Connect()
+		stop()
 		if err == nil {
 			break
 		}
@@ -390,6 +397,7 @@ func (s *Session) run(ctx context.Context) {
 	}
 	<-ctx.Done()
 	s.conn.Quit()
+	s.conn.Wait()
 	s.report(domain.PhaseStopped, "")
 }
 
@@ -408,6 +416,12 @@ func (s *Session) onRegistered() {
 	s.generation++
 	generation := s.generation
 	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
+	if needsIdentify && s.config.RequireSASL {
+		s.mu.Unlock()
+		s.report(domain.PhaseWaiting, "the server did not confirm SASL sign-in")
+		s.conn.Reconnect()
+		return
+	}
 	if needsIdentify {
 		s.authTimer = time.AfterFunc(s.timing.AuthWait, func() { s.finishAuthentication(generation) })
 	}
@@ -709,7 +723,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 		text += " " + Plain(message.Params[2])
 	}
 	line := s.lineFrom(message, domain.KindKick, text)
-	line.Left = s.config.Live && s.isSelf(victim)
+	line.Left = s.isSelf(victim)
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	s.sink.Line(line)
@@ -801,7 +815,9 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
-	s.sink.Line(errorLine(message.Params[1], message.Params[len(message.Params)-1]))
+	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
+	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	s.sink.Line(line)
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
 	}

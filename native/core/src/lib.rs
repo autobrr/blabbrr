@@ -8,16 +8,17 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
-    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DeviceState, Edit,
-    GateField, GatePanel, GateProblem, MemberContent, MemberRow, MentionAction, MentionCursor,
-    MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle,
-    ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor,
-    NetworkField, NetworkForm, NetworkInvite, NetworkSection, NickAction, NickCommand, Palette,
-    PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction, PingHit, Placed,
-    PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute,
-    SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand,
-    SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField,
-    SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Trackers, Unavailable,
+    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DeviceState,
+    DirectControl, DirectDraft, DirectPanel, Edit, GateField, GatePanel, GateProblem,
+    MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
+    MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
+    MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm,
+    NetworkInvite, NetworkSection, NickAction, NickCommand, Palette, PaletteGlyph, Pane,
+    PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
+    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
+    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
+    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
+    SojuRow, ThemeMode, TrackerPicker, Trackers, Unavailable,
 };
 pub mod storage;
 mod transport;

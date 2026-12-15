@@ -3,6 +3,7 @@ package bouncer
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -23,27 +24,31 @@ type SojuLogin struct {
 }
 
 type SojuNetwork struct {
-	Name  string `json:"name"`
-	Host  string `json:"host"`
-	Nick  string `json:"nick"`
-	State string `json:"state"`
-	Added bool   `json:"added"`
+	ID     string `json:"id"`
+	Direct bool   `json:"direct,omitzero"`
+	Name   string `json:"name"`
+	Host   string `json:"host"`
+	Nick   string `json:"nick"`
+	State  string `json:"state"`
+	Added  bool   `json:"added"`
 }
 
 func (b *Bouncer) SojuNetworks(ctx context.Context, login SojuLogin) ([]SojuNetwork, error) {
-	found, err := listSoju(ctx, login)
+	found, err := listSoju(ctx, login, "")
 	if err != nil {
 		return nil, err
 	}
 	taken := b.sojuTaken()
 	networks := make([]SojuNetwork, 0, len(found))
 	for _, upstream := range found {
+		moved := taken.moved[sojuOrigin(login, upstream.ID)]
 		networks = append(networks, SojuNetwork{
+			ID: upstream.ID, Direct: moved,
 			Name:  upstream.Name,
 			Host:  hostOf(upstream),
 			Nick:  upstream.Nick,
 			State: upstream.State,
-			Added: taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))],
+			Added: moved || taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))],
 		})
 	}
 	return networks, nil
@@ -53,7 +58,7 @@ func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []strin
 	if len(names) == 0 {
 		return nil, fmt.Errorf("%w: pick at least one network to import", ErrInvalid)
 	}
-	found, err := listSoju(ctx, login)
+	found, err := listSoju(ctx, login, "")
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +73,7 @@ func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []strin
 		if !known {
 			return nil, fmt.Errorf("%w: soju has no network named %q", ErrInvalid, name)
 		}
-		if taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))] {
+		if taken.moved[sojuOrigin(login, upstream.ID)] || taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))] {
 			continue
 		}
 		configs = append(configs, sojuConfig(login, upstream, taken.names))
@@ -84,7 +89,12 @@ func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []strin
 	return statuses, nil
 }
 
+func sojuOrigin(login SojuLogin, network string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(login.Address))+"\x00"+strings.TrimSpace(login.Username)+"\x00"+network)))
+}
+
 type sojuTaken struct {
+	moved    map[string]bool
 	accounts map[string]bool
 	names    map[string]bool
 }
@@ -92,8 +102,11 @@ type sojuTaken struct {
 func (b *Bouncer) sojuTaken() sojuTaken {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	taken := sojuTaken{accounts: make(map[string]bool, len(b.networks)), names: make(map[string]bool, len(b.networks))}
+	taken := sojuTaken{moved: make(map[string]bool), accounts: make(map[string]bool, len(b.networks)), names: make(map[string]bool, len(b.networks))}
 	for _, running := range b.networks {
+		if running.config.FromSoju != "" {
+			taken.moved[running.config.FromSoju] = true
+		}
 		bound, _, _ := strings.Cut(running.config.Account, "@")
 		if strings.Contains(bound, "/") {
 			taken.accounts[strings.ToLower(bound)] = true
@@ -131,7 +144,7 @@ func hostOf(upstream ircconn.BouncerNetwork) string {
 	return net.JoinHostPort(upstream.Host, strconv.Itoa(upstream.Port))
 }
 
-func listSoju(ctx context.Context, login SojuLogin) ([]ircconn.BouncerNetwork, error) {
+func listSoju(ctx context.Context, login SojuLogin, channelNetwork string) ([]ircconn.BouncerNetwork, error) {
 	login.Address, login.Username = strings.TrimSpace(login.Address), strings.TrimSpace(login.Username)
 	if _, port, err := net.SplitHostPort(login.Address); err != nil || port == "" {
 		return nil, fmt.Errorf("%w: write the server as an address and a port, like soju.example.org:6697", ErrInvalid)
@@ -142,7 +155,7 @@ func listSoju(ctx context.Context, login SojuLogin) ([]ircconn.BouncerNetwork, e
 	if login.Password == "" {
 		return nil, fmt.Errorf("%w: soju needs the password of that user", ErrInvalid)
 	}
-	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password})
+	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password})
 	if err == nil {
 		return found, nil
 	}
