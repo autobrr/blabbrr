@@ -106,6 +106,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, uploads.ErrTooLarge) || overLimit:
 		respondError(w, http.StatusRequestEntityTooLarge, tooLarge)
 	case errors.Is(err, os.ErrDeadlineExceeded):
+		_ = r.Body.Close()
 		respondError(w, http.StatusRequestTimeout, "the upload timed out")
 	case errors.Is(err, uploads.ErrEmpty):
 		respondError(w, http.StatusBadRequest, "the file is empty")

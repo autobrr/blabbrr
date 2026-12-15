@@ -33,7 +33,7 @@ func (w immediateReadDeadline) SetReadDeadline(deadline time.Time) error {
 }
 
 func TestStalledBodyReleasesTheUploadBudget(t *testing.T) {
-	const limit = 25 << 20
+	const limit = 2
 	b, err := capacity.Open(t.Context(), t.TempDir(), capacity.Limits{Uploads: limit})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestStalledBodyReleasesTheUploadBudget(t *testing.T) {
 	if response.StatusCode != http.StatusRequestTimeout {
 		t.Fatal(response.Status)
 	}
-	put(t, member, "/api/uploads?name=next", "x")
+	put(t, member, "/api/uploads?name=next", "ok")
 }
 
 func TestBudgetRejectsAnUploadWithoutReadingOrDeletingHistory(t *testing.T) {
