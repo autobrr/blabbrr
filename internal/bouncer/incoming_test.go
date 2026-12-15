@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -358,4 +359,36 @@ func TestFullQueueStopsAcceptingMessagesAndReleasesBlockedSenders(t *testing.T) 
 	if err != nil || got.Text != "before shutdown" {
 		t.Fatalf("queued message: %+v %v", got, err)
 	}
+}
+
+func TestShortBurstsCommitTogetherWithoutDelayingAnIsolatedLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat, sink, _ := queuedChat(t, operationQueue)
+		ctx := t.Context()
+		send := func(s string) {
+			t.Helper()
+			sink.Line(ircconn.Line{Target: "#lounge", Nick: "ivy", Kind: domain.KindMessage, Text: s, Time: time.Now(), Received: time.Now()})
+			synctest.Wait()
+		}
+		check := func(want domain.MessageID) {
+			t.Helper()
+			id, err := chat.reader.Head(ctx)
+			if err != nil || id != want {
+				t.Fatalf("expected %d committed messages, got %d: %v", want, id, err)
+			}
+		}
+		send("first")
+		check(1)
+		for _, text := range []string{"second", "third", "fourth"} {
+			<-time.After(4 * time.Millisecond)
+			send(text)
+			check(1)
+		}
+		<-time.After(5 * time.Millisecond)
+		synctest.Wait()
+		check(4)
+		<-time.After(time.Second)
+		send("after the burst")
+		check(5)
+	})
 }

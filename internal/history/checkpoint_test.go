@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -123,4 +125,51 @@ func TestHistorySyncAppliesToEveryWriterConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestCheckpointCatchesUpWhenTrafficResumesBeforeTheRetryTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := openRooms(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		var worker sync.WaitGroup
+		defer worker.Wait()
+		defer cancel()
+		worker.Go(func() {
+			if err := r.store.Checkpoint(ctx, func(err error) { t.Error(err) }); err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		})
+		r.say(t, line(r.lounge, 0, "sky", "first"))
+		pin, err := r.reader.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rollback(pin)
+		if _, err := appendHead(ctx, pin); err != nil {
+			t.Fatal(err)
+		}
+		pending := func(count int) int64 {
+			t.Helper()
+			drafts := make([]Draft, count)
+			for i := range drafts {
+				drafts[i] = line(r.lounge, i, "ivy", fmt.Sprintf("burst number %d", i))
+			}
+			r.say(t, drafts...)
+			synctest.Wait()
+			stats, err := r.reader.Storage(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return stats.PendingWALPages
+		}
+		if pending(320) == 0 {
+			t.Fatal("reader did not hold the checkpoint")
+		}
+		if err := pin.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if pages := pending(1024); pages != 0 {
+			t.Fatalf("still waiting on %d pages after the reader left and another 1024 lines arrived", pages)
+		}
+	})
 }

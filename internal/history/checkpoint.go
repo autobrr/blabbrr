@@ -37,10 +37,11 @@ func (s *Store) Checkpoint(ctx context.Context, failed func(error)) (err error) 
 		case <-ctx.Done():
 			return nil
 		case <-s.dirty:
-			if retry > 0 {
+			changes := s.changes.Load()
+			if retry > 0 && (s.waitingPages.Load() == 0 || changes < 4*checkpointThreshold) {
 				continue
 			}
-			if s.changes.Load() < checkpointThreshold {
+			if changes < checkpointThreshold {
 				if due == nil {
 					timer.Reset(checkpointDelay)
 					due = timer.C
