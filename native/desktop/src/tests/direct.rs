@@ -66,6 +66,32 @@ fn confirm(rt: &mut Runtime<Window>) {
     }
 }
 
+fn choose_connection(rt: &mut Runtime<Window>, choice: &Value) {
+    open(rt, "move-soju-2");
+    rt.update(|s, _| {
+        s.form.data["review"]["targets"] = choice["targets"].clone();
+        s.form.set("direct-stage", "match");
+        s.form.set("direct-target", "");
+    });
+    rt.frame(0.016);
+    click(rt, "direct-choice-21");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    let elements = rt.elements();
+    compare_radios(
+        &elements,
+        "direct-target",
+        &choice["label"],
+        &choice["selected"],
+    );
+    assert!(named_control(&elements, "direct-choice-22", "radio", &choice["selected"]).focused);
+    assert_eq!(rt.state.form.get("direct-target"), "22");
+    click(rt, "direct-next");
+    assert_eq!(rt.state.form.get("direct-stage"), "login");
+    edit_click(rt, "back");
+    edit_click(rt, "back");
+}
+
 fn save(rt: &mut Runtime<Window>, name: &str) -> u64 {
     click(rt, "direct-next");
     settled(rt);
@@ -96,6 +122,7 @@ fn switch_from_soju() {
     wait_for(rt, |s| s.chat.synced);
     discover_soju(rt);
     stages(rt, &web["picker"]);
+    choose_connection(rt, &web["choice"]);
     open(rt, "move-soju-2");
     replace_input(rt, "direct-password", "temporary");
     edit_click(rt, "back");
@@ -132,8 +159,11 @@ fn switch_from_soju() {
     stages(rt, &web["channels"]);
     confirm(rt);
     stages(rt, &web["review"]);
-    click(rt, "direct-next");
+    rt.click("direct-next");
+    assert!(rt.state.switching_direct());
+    rt.key(Key::Command(',').into());
     wait_for(rt, |s| s.form.busy.is_none());
+    assert_eq!(rt.state.screen, Screen::Soju);
     assert_eq!(rt.state.form.error, web["error"]);
     edit_click(rt, "back");
     edit_click(rt, "direct-keys");

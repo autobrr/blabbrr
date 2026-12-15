@@ -1,8 +1,10 @@
 package bouncer
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"reflect"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -258,6 +261,74 @@ func TestDirectMoveRequiresAnExplicitCurrentBinding(t *testing.T) {
 	}
 }
 
+func TestLateSojuLookupKeepsTheMovedNetworkDirect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	s := startChat(t)
+	if _, _, err := auth.New(s.bouncer.store, auth.Options{}).Create(ctx, auth.Credentials{Username: "tester", Password: "fixture-only"}); err != nil {
+		t.Fatal(err)
+	}
+	var hold atomic.Bool
+	started, resume := make(chan struct{}), make(chan struct{})
+	proxy, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
+		Accounts:  map[string]string{"reader": "for-soju-only"},
+		Upstreams: []simnet.Upstream{{Name: "Example", Host: "irc.example.test", Nick: "tester", Channels: []string{"#open [joined]"}}},
+		Registration: func(command string, _ []string) {
+			if command == "USER" && hold.Swap(false) {
+				close(started)
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := SojuLogin{Address: proxy.Addr(), Username: "reader", Password: "for-soju-only"}
+	for _, name := range []string{"First", "Second"} {
+		_, err := s.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: name, Address: login.Address, Nick: "old", Account: "reader/Example@" + name, Disabled: true, Secrets: domain.NetworkSecrets{AccountPassword: login.Password}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	review, err := s.bouncer.ReviewSoju(ctx, login, "1", "Example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Store(true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.bouncer.findUpstreams(ctx)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("lookup did not start")
+	}
+	d := DirectRequest{Token: review.Token, Target: review.Targets[0].ID, Nick: review.Nick, Address: s.server.Addr(), BackedUp: true, Paused: true, Channels: []DirectChannel{{Name: "#open"}}}
+	if _, err := s.bouncer.MoveSoju(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("lookup did not finish")
+	}
+	if _, err := IssueAutobrrGrant(ctx, s.bouncer.store, "First", []string{"#open"}); err != nil {
+		t.Errorf("the switched connection no longer counts as direct: %v", err)
+	}
+	saved, err := s.bouncer.store.Networks(ctx)
+	if err != nil || !slices.ContainsFunc(saved, func(n domain.Network) bool {
+		return n.ID == review.Targets[1].ID && n.Config.Upstream == "irc.example.test"
+	}) {
+		t.Errorf("the unchanged soju connection missed the lookup: %v", err)
+	}
+}
+
 func TestDirectMoveNeverForwardsTheSojuLoginAndSurvivesAColdStart(t *testing.T) {
 	_, _, login := directFixture(t)
 	var users, joins, unexpected atomic.Int32
@@ -384,6 +455,237 @@ func TestDirectMoveNewNetworkChecksAllChannelKeys(t *testing.T) {
 	}
 }
 
+func TestDirectMoveRespectsTheServersCaseMapping(t *testing.T) {
+	for _, test := range []struct {
+		name, mapping, nick, part, last string
+		failure                         string
+	}{
+		{"another user parts", "ascii", "reader[a]", "reader{a}", "#invite[a]", ""},
+		{"self parts", "ascii", "reader[a]", "READER[a]", "#invite[a]", "membership changed"},
+		{"equivalent user parts", "rfc1459", "reader[a]", "reader{a}", "#invite[a]", "membership changed"},
+		{"different nick", "ascii", "reader{a}", "other", "#invite[a]", "nick is unavailable"},
+		{"different channel", "ascii", "reader[a]", "other", "#invite{a}", "could not join #invite[a]"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+			defer cancel()
+			s, _, login := directFixture(t)
+			server, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Close()
+			go func() {
+				conn, err := server.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				lines := bufio.NewScanner(conn)
+				for lines.Scan() {
+					line := lines.Text()
+					switch {
+					case strings.HasPrefix(line, "QUIT"):
+						return
+					case strings.HasPrefix(line, "CAP LS"):
+						fmt.Fprint(conn, ":server CAP * LS :\r\n")
+					case strings.HasPrefix(line, "CAP REQ "):
+						fmt.Fprintf(conn, ":server CAP * NAK :%s\r\n", strings.TrimPrefix(line, "CAP REQ "))
+					case line == "CAP END":
+						fmt.Fprintf(conn, ":server 001 %[1]s :Welcome\r\n:server 005 %[1]s CASEMAPPING=%[2]s :supported\r\n:server 422 %[1]s :no MOTD\r\n", test.nick, test.mapping)
+					case strings.HasPrefix(line, "JOIN #open"):
+						fmt.Fprintf(conn, ":%s!u@host JOIN #open\r\n", test.nick)
+					case strings.HasPrefix(line, "JOIN #invite"):
+						fmt.Fprintf(conn, ":%s!u@host PART #open\r\n:%s!u@host JOIN %s\r\n", test.part, test.nick, test.last)
+						if test.last != "#invite[a]" {
+							fmt.Fprint(conn, ":server 475 reader[a] #invite[a] :Bad key\r\n")
+						}
+					}
+				}
+			}()
+			d := reviewedDirect(reviewDirect(t, s, login))
+			d.Address, d.Nick, d.Account, d.AccountPassword = server.Addr().String(), "reader[a]", "", ""
+			d.Channels = []DirectChannel{{Name: "#open"}, {Name: "#invite[a]"}}
+			_, err = s.bouncer.MoveSoju(ctx, d)
+			if test.failure == "" && err != nil || test.failure != "" && (!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), test.failure)) {
+				t.Fatalf("switch returned %v, want %q", err, test.failure)
+			}
+		})
+	}
+}
+
+func TestDirectMoveCarriesAwayAndClearsPreviousMembers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	s, _, login := directFixture(t)
+	old, err := s.bouncer.AddNetwork(ctx, domain.NetworkConfig{
+		Name: "Old", Address: login.Address, Nick: "reader", Account: "reader/Example@blabbrr",
+		Channels: []domain.ChannelConfig{{Name: "#previous"}}, Secrets: domain.NetworkSecrets{AccountPassword: login.Password},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := s.bufferNamed(t, "#previous")
+	s.waitFor(t, "a member on the previous network", func(e domain.Event) bool {
+		changed, ok := e.(domain.MembersChanged)
+		return ok && changed.Buffer == previous.ID
+	})
+	if members, err := s.bouncer.Members(ctx, previous.ID); err != nil || len(members) == 0 {
+		t.Fatalf("no members before the switch: %v", err)
+	}
+	busy, resume := make(chan struct{}), make(chan struct{})
+	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Registration: func(command string, _ []string) {
+		if command == "JOIN" {
+			close(busy)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := reviewedDirect(reviewDirect(t, s, login))
+	d.Address, d.Nick, d.Account, d.AccountPassword = server.Addr(), "reader", "", ""
+	d.Channels = []DirectChannel{{Name: "#open"}}
+	result := moveWhileBusy(ctx, s.bouncer, d)
+	select {
+	case <-busy:
+	case <-ctx.Done():
+		t.Fatal("the direct trial never joined")
+	}
+	s.command(t, previous.ID, "/away at lunch")
+	events := s.bouncer.hub.Subscribe(64)
+	defer events.Close()
+	close(resume)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	invalidated := false
+	for len(events.Events()) > 0 {
+		if changed, ok := (<-events.Events()).(domain.MembersChanged); ok && changed.Buffer == previous.ID {
+			invalidated = true
+		}
+	}
+	if members, err := s.bouncer.Members(ctx, previous.ID); err != nil || len(members) != 0 || !invalidated {
+		t.Errorf("members after the switch: %v, invalidated: %t, error: %v", members, invalidated, err)
+	}
+	buffers, err := s.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, buffer := range buffers {
+		if buffer.Network == old.ID && buffer.Kind == domain.BufferServer {
+			s.status = buffer.ID
+		}
+	}
+	if got := s.awayReason(t); got != "at lunch" {
+		t.Fatalf("away reason after switching = %q", got)
+	}
+}
+
+func moveWhileBusy(ctx context.Context, b *Bouncer, d DirectRequest) <-chan error {
+	result := make(chan error, 1)
+	go func() {
+		_, err := b.MoveSoju(ctx, d)
+		select {
+		case result <- err:
+		default:
+		}
+	}()
+	return result
+}
+
+func TestDirectMoveReturnsWhenCancelledInTheQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	s, _, login := directFixture(t)
+	d := reviewedDirect(reviewDirect(t, s, login))
+	busy := make(chan struct{})
+	if err := s.bouncer.enqueue(ctx, func(context.Context) {
+		close(busy)
+		<-ctx.Done()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-busy
+	request, abort := context.WithCancel(ctx)
+	defer abort()
+	result := moveWhileBusy(request, s.bouncer, d)
+	for len(s.bouncer.ops) == 0 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the switch never queued")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	abort()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled while queued: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the cancelled request waited for the worker")
+	}
+	cancel()
+	if snapshot, err := s.bouncer.Snapshot(t.Context()); err != nil || len(snapshot.Networks) != 1 {
+		t.Fatalf("cancelled switch took effect: %v", err)
+	}
+}
+
+func TestDirectMoveReturnsBeforeACommittedReplayDrains(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	_, server, login := directFixture(t)
+	committed, resume := make(chan struct{}), make(chan struct{})
+	b, _, _ := queuedWithOptions(t, 1, Options{Timing: fastTiming, Websites: func(name, address string) string {
+		if name == "Example" {
+			close(committed)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+		return address
+	}})
+	chat := chat{bouncer: b, events: b.hub.Subscribe(64)}
+	defer chat.events.Close()
+	d := reviewedDirect(reviewDirect(t, chat, login))
+	result := moveWhileBusy(ctx, b, d)
+	select {
+	case <-committed:
+	case <-ctx.Done():
+		t.Fatal("the switch never committed")
+	}
+	if err := b.enqueue(ctx, func(context.Context) { <-ctx.Done() }); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the committed switch waited for its held events")
+	}
+	server.Say("tester2", "#open", "after the switch")
+	cancel()
+	joined := false
+	chat.waitFor(t, "a live line after the held joins", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		if ok && line.Message.Kind == domain.KindJoin && line.Message.Self {
+			joined = true
+		}
+		return ok && line.Message.Text == "after the switch"
+	})
+	if !joined {
+		t.Fatal("live lines overtook the held joins")
+	}
+}
+
 func TestDirectMoveCancellationWhileAnInviteIsPending(t *testing.T) {
 	s, server, login := directFixture(t)
 	d := reviewedDirect(reviewDirect(t, s, login))
@@ -391,14 +693,7 @@ func TestDirectMoveCancellationWhileAnInviteIsPending(t *testing.T) {
 	d.InviteCommands = []string{"Gate enter #invite tester wrong-key"}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	result := make(chan error, 1)
-	go func() {
-		_, err := s.bouncer.MoveSoju(ctx, d)
-		select {
-		case result <- err:
-		case <-t.Context().Done():
-		}
-	}()
+	result := moveWhileBusy(ctx, s.bouncer, d)
 	timeout := time.NewTimer(waitLimit)
 	defer timeout.Stop()
 	for !slices.Contains(server.Members("#open"), "tester") {

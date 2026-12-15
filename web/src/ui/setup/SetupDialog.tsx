@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft, X } from "lucide-react"
-import { Fragment, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react"
 
 import type { Preset } from "@/protocol"
 
@@ -24,12 +24,13 @@ function viewTitle(view: View): string {
   }
 }
 
-type Props = { readonly open: boolean; readonly onClose: () => void }
+type Props = { readonly open: boolean; readonly onClose: () => void; readonly switching: Ref<boolean> }
 
-export function SetupDialog({ open, onClose }: Props) {
+export function SetupDialog({ open, onClose, switching }: Props) {
   const [view, setView] = useState<View>({ kind: "catalog" })
   if (!open && view.kind !== "catalog") setView({ kind: "catalog" })
   const saving = view.kind === "soju" && view.state.work.kind === "switching"
+  useImperativeHandle(switching, () => saving, [saving])
   return (
     <Panel open={open} onClose={() => { if (!saving) onClose() }} name="setup" title={trackerPanel.title}>
       <SetupBody onDone={onClose} view={view} setView={setView} saving={saving} />

@@ -78,8 +78,6 @@ func validFeedChannel(name string) bool {
 	return true
 }
 
-var strictFold = strings.NewReplacer("[", "{", "]", "}", "\\", "|")
-
 type feedRules struct {
 	mapping string
 	types   string
@@ -90,12 +88,8 @@ func (r feedRules) key(channel string) string {
 		return ""
 	}
 	switch r.mapping {
-	case "ascii":
-		return strings.ToLower(channel)
-	case "strict-rfc1459":
-		return strictFold.Replace(strings.ToLower(channel))
-	case "rfc1459":
-		return domain.Fold(channel)
+	case "ascii", "strict-rfc1459", "rfc1459":
+		return ircconn.Support{CaseMapping: r.mapping}.Fold(channel)
 	default:
 		return ""
 	}

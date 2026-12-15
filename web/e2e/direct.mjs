@@ -84,6 +84,26 @@ async function open(name) {
     assert(await field(label).evaluate(node => node.hasAttribute("data-masked")))
   }
 }
+async function chooseConnection() {
+  const targets = [{ id: 21, name: "West", channels: [] }, { id: 22, name: "East", channels: [] }]
+  await page.route(origin + "/api/soju/review", async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), targets } })
+  }, { times: 1 })
+  await move("Harbor").click()
+  const choices = dialog.getByRole("radio")
+  await choices.first().waitFor()
+  assert(await button("Review connection").isDisabled())
+  await choices.first().click()
+  await page.keyboard.press("ArrowDown")
+  assert(await choices.last().isChecked())
+  assert(await choices.last().evaluate(node => node === document.activeElement))
+  result.choice = { targets, label: await dialog.locator(".sheet-title").textContent(), selected: targets[1].name }
+  await button("Review connection").click()
+  await dialog.getByText(/Keep the conversations and read positions in East/).waitFor()
+  await button("Back").click()
+  await button("Back to networks").click()
+}
 async function confirm() {
   await button("Review switch").click()
   const switchNow = button("Connect and switch")
@@ -94,6 +114,12 @@ async function confirm() {
   assert(await switchNow.isEnabled())
 }
 async function switchToDirect(name, failed = false) {
+  if (failed) {
+    await page.route(origin + "/api/soju/move", async route => {
+      await page.keyboard.press("Control+k")
+      await route.continue()
+    }, { times: 1 })
+  }
   const reply = page.waitForResponse(response => response.url() === origin + "/api/soju/move")
   await button("Connect and switch").click()
   const response = await reply
@@ -102,6 +128,7 @@ async function switchToDirect(name, failed = false) {
   const value = await response.json()
   assert.equal(response.status(), failed ? 400 : 200)
   if (failed) {
+    assert(await dialog.isVisible(), "Jump to must leave a pending switch open")
     const error = dialog.locator(".form-error[data-shown]")
     await error.waitFor()
     result.error = await error.textContent()
@@ -117,6 +144,7 @@ async function switchToDirect(name, failed = false) {
 try {
   await discover()
   await view("picker")
+  await chooseConnection()
   await open("Harbor")
   await field("SASL password").fill("temporary")
   assert(await button("Choose channels").isDisabled())

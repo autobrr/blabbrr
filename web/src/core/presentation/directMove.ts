@@ -48,6 +48,7 @@ const checked = (fields: Fields, key: string, fallback = false) => (fields[key] 
 const joinKey = (name: string) => "direct-join-" + name
 const channelKey = (name: string) => "direct-key-" + name
 const inviteKey = (i: number) => `direct-invite-${i}`
+const maxInvites = 32
 
 function joining(draft: Draft) {
   const { fields } = draft
@@ -58,7 +59,7 @@ function joining(draft: Draft) {
 
 function invites(fields: Fields) {
   const values: string[] = []
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < maxInvites; i++) {
     const value = fields[inviteKey(i)]?.trim()
     if (value) values.push(value)
   }
@@ -83,7 +84,7 @@ function channelFields(draft: Draft, names: string[], controls: Control[]) {
     controls.push(hint("templates", "Invite examples from the matching tracker. Replace the placeholders before sending.\n" + review.templates.join("\n")))
   }
   let count = 1
-  for (let i = 0; i < 31; i++) if (fields[inviteKey(i)]) count = i + 2
+  for (let i = 0; i < maxInvites; i++) if (fields[inviteKey(i)]) count = Math.min(i + 2, maxInvites)
   for (let i = 0; i < count; i++) {
     controls.push({ ...input(inviteKey(i), `Invite command ${i + 1}`, false, true, "Bot message"),
       hint: i === 0 ? "Optional. blabbrr sends each command after signing in, including on reconnect." : undefined })

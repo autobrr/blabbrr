@@ -104,6 +104,19 @@ type Support struct {
 	ChanTypes   string
 }
 
+var strictFold = strings.NewReplacer("[", "{", "]", "}", "\\", "|")
+
+func (s Support) Fold(name string) string {
+	switch s.CaseMapping {
+	case "ascii":
+		return strings.ToLower(name)
+	case "strict-rfc1459":
+		return strictFold.Replace(strings.ToLower(name))
+	default:
+		return domain.Fold(name)
+	}
+}
+
 type Line struct {
 	Received   time.Time
 	LiveText   string
@@ -124,9 +137,10 @@ type Line struct {
 }
 
 type Status struct {
-	Phase  domain.NetworkPhase
-	Nick   string
-	Detail string
+	Phase   domain.NetworkPhase
+	Nick    string
+	Detail  string
+	Support Support
 }
 
 type Sink interface {
@@ -402,7 +416,11 @@ func (s *Session) run(ctx context.Context) {
 }
 
 func (s *Session) report(phase domain.NetworkPhase, detail string) {
-	s.sink.Status(Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail})
+	status := Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail}
+	if phase == domain.PhaseReady || phase == domain.PhaseJoining {
+		status.Support = s.support()
+	}
+	s.sink.Status(status)
 }
 
 func (s *Session) onRegistered() {
@@ -613,7 +631,8 @@ func (s *Session) configured(channel string) (Channel, bool) {
 }
 
 func (s *Session) isSelf(nick string) bool {
-	return domain.Fold(nick) == domain.Fold(s.conn.CurrentNick())
+	mapping := s.support()
+	return mapping.Fold(nick) == mapping.Fold(s.conn.CurrentNick())
 }
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {

@@ -335,7 +335,7 @@ impl Window {
     }
 
     pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
-        if self.switching_direct() && matches!(screen, Screen::None | Screen::Add) {
+        if self.switching_direct() {
             return;
         }
         if self.screen == Screen::Search && self.form.busy.is_some() {

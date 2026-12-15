@@ -95,6 +95,7 @@ impl Window {
         );
         let rem = self.rem();
         let mut body = stack().key("drawer-top").padding(rem).gap(0.75 * rem);
+        let mut choices = Vec::new();
         for field in panel.controls {
             let item = match field {
                 DirectControl::Input(input) => self.setup_input(input, small, busy),
@@ -118,11 +119,36 @@ impl Window {
                     label,
                     value,
                     checked,
-                } => settings_button(&key, &label, checked, rem)
-                    .disabled(busy)
-                    .on_press(move |s: &mut Window| s.form.set("direct-target", value.clone())),
+                } => {
+                    choices.push(
+                        chrome::radio(&key, &label, checked)
+                            .w_full()
+                            .center_y()
+                            .gap(0.6 * rem)
+                            .cursor(Cursor::Pointer)
+                            .child(self.check_mark(checked).radius(rem))
+                            .child(
+                                body_text(&label, 0.875 * rem, 500., foreground())
+                                    .min_w(0.)
+                                    .wrap(),
+                            )
+                            .disabled(busy)
+                            .on_press(move |s: &mut Window| {
+                                s.form.set("direct-target", value.clone())
+                            }),
+                    );
+                    continue;
+                }
             };
             body = body.child(item);
+        }
+        if !choices.is_empty() {
+            body = body.child(
+                chrome::radios("direct-target", &panel.title)
+                    .w_full()
+                    .focus_follows()
+                    .child(stack().gap(0.75 * rem).children(choices)),
+            );
         }
         if !panel.issue.is_empty() {
             body = body.child(

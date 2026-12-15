@@ -14,7 +14,8 @@ type directTrial struct {
 	mu         guard.Mutex
 	nick       string
 	invites    bool
-	pending    map[string]bool
+	mapping    ircconn.Support
+	pending    map[string]string
 	ready      bool
 	failed     error
 	done       chan struct{}
@@ -25,9 +26,9 @@ type directTrial struct {
 }
 
 func newDirectTrial(config domain.NetworkConfig) *directTrial {
-	trial := &directTrial{nick: config.Nick, invites: len(config.Secrets.InviteCommands) > 0, pending: make(map[string]bool), done: make(chan struct{}), released: make(chan struct{})}
+	trial := &directTrial{nick: config.Nick, invites: len(config.Secrets.InviteCommands) > 0, pending: make(map[string]string), done: make(chan struct{}), released: make(chan struct{})}
 	for _, ch := range config.Channels {
-		trial.pending[domain.Fold(ch.Name)] = true
+		trial.pending[domain.Fold(ch.Name)] = ch.Name
 	}
 	return trial
 }
@@ -67,14 +68,16 @@ func (t *directTrial) accept(hold bool, inspect func() error, deliver func(netwo
 func (t *directTrial) Status(s ircconn.Status) {
 	t.accept(false, func() error {
 		switch s.Phase {
+		case domain.PhaseJoining:
+			t.mapping = s.Support
 		case domain.PhaseReady:
-			if !sameNick(s.Nick, t.nick) {
+			if s.Support.Fold(s.Nick) != s.Support.Fold(t.nick) {
 				return fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)
 			}
 			t.ready = true
 		case domain.PhaseWaiting, domain.PhaseStopped:
 			return fmt.Errorf("%w: could not stay connected to the direct IRC server. Check the server, TLS and login details", ErrInvalid)
-		case domain.PhaseConnecting, domain.PhaseAuthenticating, domain.PhaseJoining:
+		case domain.PhaseConnecting, domain.PhaseAuthenticating:
 		}
 		return nil
 	}, func(live networkSink) { live.Status(s) })
@@ -88,11 +91,13 @@ func (t *directTrial) Line(line ircconn.Line) {
 	awaitInvite := t.invites && line.InviteOnly
 	t.accept(!awaitInvite, func() error {
 		key := domain.Fold(line.Target)
-		if line.Kind == domain.KindError && t.pending[key] && !awaitInvite {
-			return fmt.Errorf("%w: could not join %s. Check the key and invites", ErrInvalid, line.Target)
-		}
-		if line.Self && line.Kind == domain.KindJoin {
-			delete(t.pending, key)
+		if name, ok := t.pending[key]; ok && t.mapping.Fold(name) == t.mapping.Fold(line.Target) {
+			if line.Kind == domain.KindError && !awaitInvite {
+				return fmt.Errorf("%w: could not join %s. Check the key and invites", ErrInvalid, line.Target)
+			}
+			if line.Self && line.Kind == domain.KindJoin {
+				delete(t.pending, key)
+			}
 		}
 		if line.Left || line.Self && (line.Kind == domain.KindNick || line.Kind == domain.KindPart) {
 			return fmt.Errorf("%w: the nick or channel membership changed during the switch", ErrInvalid)

@@ -116,6 +116,7 @@ type network struct {
 	status     domain.NetworkStatus
 	buffers    map[string]domain.BufferID
 	site       string
+	awayMu     guard.Mutex
 	away       string
 }
 

@@ -88,3 +88,17 @@ it("requires a choice for multiple matches and takes channels only from the chos
   const pick = step(login, panel(login, false).previous)
   expect(pick).toEqual(initial(draft.review))
 })
+
+it("keeps the last invite editable when an earlier row is cleared", () => {
+  const draft = step(initial(review), "channels")
+  for (let i = 0; i < 32; i++) draft.fields[`direct-invite-${i}`] = `Bot invite ${i}`
+  draft.fields["direct-invite-30"] = ""
+  draft.fields["direct-invite-31"] = "incomplete"
+  const form = panel(draft, false)
+  expect(form.disabled).toBe(true)
+  const invites = form.controls.filter((c) => c.key.startsWith("direct-invite-"))
+  expect(invites).toHaveLength(32)
+  expect(invites.at(-1)).toMatchObject({ label: "Invite command 32", key: "direct-invite-31" })
+  draft.fields["direct-invite-31"] = ""
+  expect(panel(draft, false).disabled).toBe(false)
+})
