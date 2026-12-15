@@ -59,21 +59,24 @@ func (c chat) reconnect(t *testing.T) domain.NetworkStatus {
 		t.Fatal(err)
 	}
 	c.waitFor(t, "the network to stop", phase(domain.PhaseStopped))
-	poll := time.NewTicker(5 * time.Millisecond)
-	defer poll.Stop()
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
-	for slices.Contains(c.server.Members("#lounge"), settings.Nick) {
-		select {
-		case <-poll.C:
-		case <-deadline.C:
-			t.Fatalf("the network never let go of %s", settings.Nick)
-		}
-	}
+	waitForMemberToLeave(t, c.server, "#lounge", settings.Nick)
 	if _, err := c.bouncer.SetConnected(ctx, network, true); err != nil {
 		t.Fatal(err)
 	}
 	return c.waitFor(t, "the network to be ready again", phase(domain.PhaseReady)).(domain.NetworkChanged).Status
+}
+
+func waitForMemberToLeave(t *testing.T, server *simnet.Server, channel, nick string) {
+	t.Helper()
+	poll := time.Tick(5 * time.Millisecond)
+	deadline := time.After(5 * time.Second)
+	for slices.Contains(server.Members(channel), nick) {
+		select {
+		case <-poll:
+		case <-deadline:
+			t.Fatalf("%s never left %s", nick, channel)
+		}
+	}
 }
 
 func TestWhoisAnswersInTheServerBufferWithoutPingingYou(t *testing.T) {

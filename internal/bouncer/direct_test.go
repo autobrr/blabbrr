@@ -144,28 +144,30 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 		t.Fatal("missing original network")
 		return domain.NetworkConfig{}
 	}
+	server.Hold("occupied")
 	for _, check := range []struct {
-		name   string
-		change func(*DirectRequest)
+		name, reason string
+		change       func(*DirectRequest)
 	}{
-		{"backup", func(d *DirectRequest) { d.BackedUp = false }},
-		{"paused", func(d *DirectRequest) { d.Paused = false }},
-		{"scope", func(d *DirectRequest) { d.Target = 0 }},
-		{"login", func(d *DirectRequest) { d.AccountPassword = "invalid" }},
-		{"missing key", func(d *DirectRequest) { d.Channels[1].Key = "" }},
-		{"missing key despite invite", func(d *DirectRequest) {
+		{"backup", "back up", func(d *DirectRequest) { d.BackedUp = false }},
+		{"paused", "pause", func(d *DirectRequest) { d.Paused = false }},
+		{"scope", "network changed", func(d *DirectRequest) { d.Target = 0 }},
+		{"login", "could not stay connected", func(d *DirectRequest) { d.AccountPassword = "invalid" }},
+		{"occupied nick", "nick is unavailable", func(d *DirectRequest) { d.Nick = "occupied" }},
+		{"missing key", "could not join #locked", func(d *DirectRequest) { d.Channels[1].Key = "" }},
+		{"missing key despite invite", "could not join #locked", func(d *DirectRequest) {
 			d.InviteCommands = []string{"Gate enter #open tester ok-crystal"}
 			d.Channels[1].Key = ""
 		}},
-		{"invite to a channel", func(d *DirectRequest) { d.InviteCommands = []string{"#channel enter #invite tester IRCKEY"} }},
-		{"partially joined", func(d *DirectRequest) { d.Channels[1].Name = "#invite" }},
+		{"invite to a channel", "invite needs a bot nick", func(d *DirectRequest) { d.InviteCommands = []string{"#channel enter #invite tester IRCKEY"} }},
+		{"partially joined", "could not join #invite", func(d *DirectRequest) { d.Channels[1].Name = "#invite" }},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			d := request
 			d.Channels = slices.Clone(d.Channels)
 			check.change(&d)
-			if _, err := s.bouncer.MoveSoju(ctx, d); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "for-soju-only") {
-				t.Fatalf("want a refused move, got %v", err)
+			if _, err := s.bouncer.MoveSoju(ctx, d); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), check.reason) || strings.Contains(err.Error(), "for-soju-only") {
+				t.Fatalf("want a refused move with %q, got %v", check.reason, err)
 			}
 			if !reflect.DeepEqual(old, savedConfig()) {
 				t.Fatal("a failed check changed the saved binding")
@@ -174,10 +176,11 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 			if err != nil || current.Newest != id || current.ReadUpTo != id {
 				t.Fatal("failed attempt wrote to history")
 			}
+			waitForMemberToLeave(t, server, "#open", request.Nick)
 		})
 	}
 	status, err := s.bouncer.MoveSoju(ctx, request)
-	if err != nil || status.ID != saved.ID || status.Name != old.Name || status.Phase != domain.PhaseReady {
+	if err != nil || status.ID != saved.ID || status.Name != old.Name || status.Phase != domain.PhaseReady || status.Nick != request.Nick {
 		t.Fatalf("move %+v: %v", status, err)
 	}
 	direct := savedConfig()
@@ -212,10 +215,12 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 	if err != nil || !closed.Closed {
 		t.Fatal("reopened hidden channel")
 	}
-	for _, on := range []bool{false, true} {
-		if _, err := s.bouncer.SetConnected(ctx, saved.ID, on); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := s.bouncer.SetConnected(ctx, saved.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	waitForMemberToLeave(t, server, "#locked", request.Nick)
+	if _, err := s.bouncer.SetConnected(ctx, saved.ID, true); err != nil {
+		t.Fatal(err)
 	}
 	s.waitFor(t, "reconnected with the direct channel key", func(e domain.Event) bool {
 		line, ok := e.(domain.MessageAppended)
@@ -441,20 +446,21 @@ func TestDirectMoveNeverForwardsTheSojuLoginAndSurvivesAColdStart(t *testing.T) 
 }
 
 func TestDirectMoveNewNetworkChecksAllChannelKeys(t *testing.T) {
-	s, _, login := directFixture(t)
+	s, server, login := directFixture(t)
 	ctx := t.Context()
 	d := reviewedDirect(reviewDirect(t, s, login))
 	missing := d
 	missing.Channels = []DirectChannel{{Name: "#open"}, {Name: "#locked"}}
-	if _, err := s.bouncer.MoveSoju(ctx, missing); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("accepted missing key: %v", err)
+	if _, err := s.bouncer.MoveSoju(ctx, missing); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "could not join #locked") {
+		t.Fatalf("want a refused join to #locked, got %v", err)
 	}
 	snap, err := s.bouncer.Snapshot(ctx)
 	if err != nil || len(snap.Networks) != 1 || len(snap.Buffers) != 2 {
 		t.Fatal("failed trial created a network or a buffer")
 	}
+	waitForMemberToLeave(t, server, "#open", d.Nick)
 	moved, err := s.bouncer.MoveSoju(ctx, d)
-	if err != nil || moved.ID == 0 || moved.Name != "Example" {
+	if err != nil || moved.ID == 0 || moved.Name != "Example" || moved.Nick != d.Nick || !slices.Contains(server.Members("#locked"), d.Nick) {
 		t.Fatalf("create %+v %v", moved, err)
 	}
 	snap, err = s.bouncer.Snapshot(ctx)
