@@ -107,6 +107,8 @@ To add messages to an existing network in the copy, use its exact name with `--i
 - `--overlap match` pairs lines one for one by millisecond, message type, nick, text and IRC message ID. Two identical source lines and one matching saved line leave two lines. Independent messages can look identical.
 - `--overlap keep` keeps both copies of every match. If in doubt, import into a separate network instead.
 
+Saved lines keep their order and original timestamps, even when a server timestamp goes backwards. The importer places each new line before the first saved line with a later timestamp. It also checks for matches farther down the conversation.
+
 Inserting older lines can change later message IDs in the copy. The preview reports how many. blabbrr updates replies and read positions and keeps bookmarks. Reopen connected clients after switching directories. Search across networks follows message IDs, so imported lines can appear before newer conversations.
 
 All supported events are included. Repeat `--skip-events` or list `join,part,quit,nick,mode,topic,kick` separated by commas. Use `activity` for all seven. Messages, actions and notices stay. To fill in skipped events later, import the **same snapshot** into the same network with fewer exclusions. This won’t delete saved lines or change what gets logged in future.

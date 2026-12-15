@@ -62,7 +62,7 @@ func (p *ImportPlan) Write(ctx context.Context, options CopyOptions) (domain.Net
 	}
 	var err error
 	if p.basePath != "" {
-		err = withExclusiveStore(ctx, p.basePath, run)
+		err = withLockedStore(ctx, p.basePath, false, run)
 	} else {
 		err = run(nil)
 	}
