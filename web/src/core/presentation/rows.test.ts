@@ -63,6 +63,21 @@ describe("buildRows", () => {
     expect(shape(buildRows([line(1, { kind: "join" }), line(2, { kind: "topic" })], null, null, "grouped"))).toEqual(["status:1", "event:2"])
   })
 
+  it("preserves Quassel topic announcements and formats changes with a sender", () => {
+    const announcement = 'alpha has changed topic for #room to: "topic"'
+    const translated = "Kein Thema für #room gesetzt."
+    const rows = buildRows([
+      line(1, { kind: "topic", nick: "", text: announcement }),
+      line(2, { kind: "topic", nick: "", text: translated }),
+      line(3, { kind: "topic", nick: "alpha", text: "topic" }),
+    ], null, null, "grouped")
+    expect(rows).toMatchObject([
+      { activity: { kind: "event", text: announcement } },
+      { activity: { kind: "event", text: translated } },
+      { activity: { kind: "event", text: "alpha changed the topic to: topic" } },
+    ])
+  })
+
   it("puts the unread line before the first unseen message and only when the seen side is known", () => {
     expect(shape(buildRows([line(4), line(5), line(6)], line(3), 4, "grouped"))).toEqual(["4L", "unread", "5L", "6"])
     const chunks = [{ key: "page", messages: [line(5), line(6)] }]

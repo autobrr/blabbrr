@@ -161,7 +161,7 @@ function statusLine(message: Message): string {
     case "kick":
       return `${message.nick} kicked ${message.text}`
     case "topic":
-      return `${message.nick} changed the topic to: ${message.text}`
+      return message.nick === "" ? message.text : `${message.nick} changed the topic to: ${message.text}`
     case "error":
       return message.text
     case "message":

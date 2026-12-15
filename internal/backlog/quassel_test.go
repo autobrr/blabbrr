@@ -53,7 +53,7 @@ const quasselTables = `
  (9007199254741040,1711850401000,2,256,0,1,'','nick reason'),
  (9007199254741050,1711850401000,2,8,0,1,'','new'),
  (9007199254741052,1711850401000,2,16,0,1,'','#room +k private-key'),
- (9007199254741054,1711850401000,2,16384,0,1,'','topic'),
+ (9007199254741054,1711850401000,2,16384,0,3,'','alpha has changed topic for #room to: "topic"'),
  (9007199254741056,1711850401000,2,32768,0,3,'','a!u@host#:#b!s@host#:#netsplit'),
  (9007199254741057,1711850401000,2,65536,0,3,'','a!u@host#:#b!s@host#:#netsplit'),
  (9007199254741058,1711850401000,2,8192,0,1,'','unsupported'),
@@ -108,6 +108,9 @@ func checkQuassel(t *testing.T, open func(context.Context, backlog.Selection) (*
 		if r.Kind != kinds[i] || strings.Contains(r.Text, "private-key") || strings.Contains(r.Nick, "!") {
 			t.Errorf("row %d wrong kind, key or sender", i)
 		}
+	}
+	if topic := rows[10]; topic.Nick != "" || topic.Text != `alpha has changed topic for #room to: "topic"` {
+		t.Errorf("topic announcement changed: %+v", topic)
 	}
 	if rows[0].ID != 9007199254741000 || rows[0].Time != 1711850399999 || rows[0].Nick != "me" || rows[0].Role != domain.RoleOwner || !rows[0].Self || len(rows[0].Style) != 1 || rows[0].Text != "hello" ||
 		rows[1].Nick != "alpha" || !rows[1].Highlight || rows[1].Role != domain.RoleOp || rows[1].Text != rows[2].Text || rows[3].Time != 1711850400000 || rows[11].Nick != "a, b" {
