@@ -380,7 +380,17 @@ export const storageReport = z.object({
   default: retention,
   databaseBytes: id,
   reusableBytes: id,
+  ingestion: z.object({
+    failures: id, interruptions: id, queued: id, longestWriteMs: id, longestWaitMs: id,
+  }).optional(),
+  capacity: z.object({
+    limits: z.object({ storage: id, uploads: id, reserve: id }),
+    files: id, database: id, free: id.nullable(), pending: id,
+    growth: z.object({ hours: id, bytes: id, remainingHours: id.optional() }).optional(),
+  }).optional(),
+  pressure: z.enum(["low", "full", "ok", "unknown", "unavailable"]).optional(),
   walBytes: id,
+  pendingWalPages: id.optional(),
   fileBytes: id,
   expired: id,
   lastCheck: id,

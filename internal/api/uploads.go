@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/s0up4200/blabbrr/internal/capacity"
+
 	"github.com/go-chi/chi/v5"
 
 	"github.com/s0up4200/blabbrr/internal/uploads"
@@ -31,13 +33,38 @@ func sizeText(size int64) string {
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	if s.uploads == nil {
+		respondError(w, http.StatusServiceUnavailable, "file sharing is unavailable")
+		return
+	}
 	limit := s.uploads.Limit()
 	tooLarge := "the file is larger than the " + sizeText(limit) + " this server takes"
 	if limit > 0 && r.ContentLength > limit {
 		respondError(w, http.StatusRequestEntityTooLarge, tooLarge)
 		return
 	}
-	saved, err := s.uploads.Save(r.URL.Query().Get("name"), r.Body)
+	var saved uploads.Saved
+	var err error
+	if s.disk != nil && limit > 0 {
+		bytes := r.ContentLength
+		if bytes < 0 {
+			bytes = limit
+		}
+		finish, reserveErr := s.disk.Reserve(bytes)
+		if errors.Is(reserveErr, capacity.ErrSpace) {
+			respondError(w, http.StatusInsufficientStorage, "the server has no room for this upload")
+			return
+		}
+		if reserveErr != nil {
+			respondError(w, http.StatusServiceUnavailable, "uploads are paused while the server checks storage")
+			return
+		}
+		defer func() { finish(saved.Size) }()
+		if bytes < limit {
+			r.Body = http.MaxBytesReader(w, r.Body, bytes)
+		}
+	}
+	saved, err = s.uploads.Save(r.URL.Query().Get("name"), r.Body)
 	switch {
 	case errors.Is(err, uploads.ErrOff):
 		respondError(w, http.StatusForbidden, "uploads are turned off on this server")
@@ -56,6 +83,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {
+	if s.uploads == nil {
+		respondError(w, http.StatusServiceUnavailable, "file sharing is unavailable")
+		return
+	}
 	name, _ := url.PathUnescape(chi.URLParam(r, "name"))
 	file, err := s.uploads.Open(chi.URLParam(r, "token"), name)
 	if err != nil {

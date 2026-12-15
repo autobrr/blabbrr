@@ -12,10 +12,9 @@ import (
 
 const (
 	indexedFragmentRunes = 3
-	searchRefillRounds   = 4
 	maxSearchLimit       = 200
 	candidateWindow      = 64
-	timeWindow           = 2048
+	timeWindow           = 8192
 )
 
 const textIndexFirst = ` FROM messages_fts f CROSS JOIN messages m ON m.id = f.rowid` + replyJoin
@@ -47,6 +46,7 @@ const (
 type search struct {
 	query Query
 	scope domain.BufferID
+	after domain.MessageID
 	limit int
 }
 
@@ -60,35 +60,54 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 	wanted := search{query: query, scope: request.Scope, limit: min(max(request.Limit, 1), maxSearchLimit)}
 	before := request.Before
 	if before <= 0 {
-		before = newestPossibleID
+		head, err := r.Head(ctx)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		before = head + 1
 	}
 	plan, err := r.choosePlan(ctx, wanted, before)
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("search: %w", err)
 	}
-	for range searchRefillRounds {
+	end := time.Now().Add(searchBudget)
+	for round := 0; ; round++ {
+		switch plan {
+		case planTimeIndex:
+			wanted.after = 0
+		case planScan:
+			wanted.after, err = wanted.scanThrough(ctx, r.db, before)
+		case planTextIndex:
+			size := scanWindow
+			if round == 0 {
+				size = max(wanted.limit*2, 128)
+			}
+			wanted.after, err = wanted.indexedThrough(ctx, r.db, before, size)
+		}
+		if err != nil {
+			return SearchResult{}, err
+		}
 		statement, args := wanted.statement(plan, before)
 		batch, err := queryMessages(ctx, r.db, statement, args...)
 		if err != nil {
 			return SearchResult{}, fmt.Errorf("search: %w", err)
 		}
-		for _, message := range batch {
-			if !matchesLiterally(message.Text, query.Terms) {
-				continue
-			}
-			if len(result.Hits) == wanted.limit {
-				result.Next = result.Hits[wanted.limit-1].ID
-				return result, nil
-			}
-			result.Hits = append(result.Hits, message)
-		}
-		if len(batch) <= wanted.limit {
+		remaining := wanted.limit - len(result.Hits)
+		if len(batch) > remaining {
+			result.Hits = append(result.Hits, batch[:remaining]...)
+			result.Next = result.Hits[wanted.limit-1].ID
 			return result, nil
 		}
-		before = batch[len(batch)-1].ID
+		result.Hits = append(result.Hits, batch...)
+		if wanted.after == 0 {
+			return result, nil
+		}
+		before = wanted.after + 1
+		if len(result.Hits) == wanted.limit || round+1 >= maxScanWindows || time.Now().After(end) {
+			result.Next = before
+			return result, nil
+		}
 	}
-	result.Next = before
-	return result, nil
 }
 
 func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.MessageID) (searchPlan, error) {
@@ -105,8 +124,8 @@ func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.Me
 			return planTimeIndex, nil
 		}
 	}
-	indexed, indexedArgs := indexedConditions(wanted.query.needles())
-	if len(indexed) == 0 {
+	indexed := wanted.query.indexedCandidates()
+	if indexed == "" {
 		return planScan, nil
 	}
 	filters, args := wanted.indexConditions()
@@ -117,8 +136,8 @@ func (r *Reader) choosePlan(ctx context.Context, wanted search, before domain.Me
 	var lowest domain.MessageID
 	err := r.db.QueryRowContext(ctx,
 		`SELECT count(*), coalesce(min(rowid), 0) FROM (
-			SELECT f.rowid FROM messages_fts f WHERE `+strings.Join(indexed, ` AND `)+` AND f.rowid < ? ORDER BY f.rowid DESC LIMIT ?)`,
-		append(indexedArgs, before, r.window)...).Scan(&candidates, &lowest)
+			SELECT f.rowid FROM messages_fts f WHERE messages_fts MATCH ? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT ?)`,
+		indexed, before, r.window).Scan(&candidates, &lowest)
 	if err != nil {
 		return 0, fmt.Errorf("probe the text index: %w", err)
 	}
@@ -145,38 +164,29 @@ func (s search) statement(plan searchPlan, before domain.MessageID) (string, []a
 	case planScan, planTimeIndex:
 		where, args := plainConditions(needles)
 		where, args = append(where, filters...), append(args, filterArgs...)
+		if s.after != 0 {
+			where, args = append(where, `m.id > ?`), append(args, s.after)
+		}
+		if plan == planTimeIndex {
+			dates, dateArgs := s.query.timeConditions()
+			ids := `SELECT m.id FROM messages m INDEXED BY messages_time WHERE ` + strings.Join(dates, ` AND `)
+			where = append(where, `m.id IN (`+ids+`)`)
+			args = append(args, dateArgs...)
+		}
 		where, args = append(where, `m.id < ?`), append(args, before, s.limit+1)
 		page := ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY m.id DESC LIMIT ?`
-		if plan == planTimeIndex {
-			ids := `SELECT m.id FROM messages m INDEXED BY messages_time` + page
-			page = ` WHERE m.id IN (` + ids + `) ORDER BY m.id DESC`
-		}
 		return messageSelect + messageFrom + page, args
 	case planTextIndex:
-		where, args := indexedConditions(needles)
-		var unindexed []string
-		for _, term := range needles {
-			if len(indexedFragments(term)) == 0 {
-				unindexed = append(unindexed, term)
-			}
-		}
-		plain, plainArgs := plainConditions(unindexed)
-		where, args = append(where, plain...), append(args, plainArgs...)
+		where, args := plainConditions(needles)
 		where, args = append(where, filters...), append(args, filterArgs...)
+		where, args = append(where, `messages_fts MATCH ?`), append(args, s.query.indexedCandidates())
+		if s.after != 0 {
+			where, args = append(where, `f.rowid > ?`), append(args, s.after)
+		}
 		where, args = append(where, `f.rowid < ?`), append(args, before, s.limit+1)
 		return messageSelect + textIndexFirst + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY f.rowid DESC LIMIT ?`, args
 	}
 	return "", nil
-}
-
-func indexedConditions(terms []string) (where []string, args []any) {
-	for _, term := range terms {
-		for _, fragment := range indexedFragments(term) {
-			where = append(where, `f.text LIKE ?`)
-			args = append(args, "%"+fragment+"%")
-		}
-	}
-	return where, args
 }
 
 func plainConditions(terms []string) (where []string, args []any) {
@@ -260,15 +270,6 @@ func indexedFragments(term string) []string {
 		}
 	}
 	return fragments
-}
-
-func matchesLiterally(text string, terms []string) bool {
-	for _, term := range terms {
-		if strings.ContainsAny(term, "%_") && !strings.Contains(strings.ToLower(text), strings.ToLower(term)) {
-			return false
-		}
-	}
-	return true
 }
 
 func placeholders(count int) string {

@@ -2,7 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { appendSearchFilter, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import { appendSearchFilter, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
@@ -70,7 +70,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     .map(buffer => [buffer.id, buffer.historyVersion].join("/")).sort().join(",")
   const search = useInfiniteQuery({
     queryKey: ["search", asked, inside, history],
-    queryFn: ({ pageParam, signal }) => lookups.search(asked, inside, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => searchPage(pageParam, before => lookups.search(asked, inside, before, signal), () => signal.aborted),
     initialPageParam: null as MessageId | null,
     getNextPageParam: (last) => last.next ?? null,
     enabled: asked !== "",
@@ -121,6 +121,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
       const step = event.shiftKey ? -1 : 1
       choose(searchPlan("", room, where, step).where)
     } else if (selected === undefined) {
+      if (!stale && body.kind === "message" && body.action?.kind === "continue" && (event.key === "Enter" || event.key === "ArrowDown")) {
+        event.preventDefault()
+        void search.fetchNextPage()
+      }
       return
     } else if (event.key === "ArrowDown") {
       event.preventDefault()
@@ -225,12 +229,13 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
             </div>
           </div>
         ) : body.kind === "message" ? (
-          <div className="search-message" role={body.action?.kind === "retry" ? "alert" : undefined}>
+          <div className="search-message" role={body.action?.kind === "retry" ? "alert" : "status"}>
             <p>{body.text}</p>
             {body.action !== undefined && (
-              <Button type="button" variant="outline" onClick={() => {
+              <Button type="button" variant="outline" disabled={stale} onClick={() => {
                 resumeTyping()
                 if (body.action?.kind === "expand") choose("everywhere")
+                else if (body.action?.kind === "continue") void search.fetchNextPage()
                 else void search.refetch()
               }}>
                 {body.action.label}

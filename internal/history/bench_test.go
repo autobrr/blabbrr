@@ -223,3 +223,50 @@ func BenchmarkAnnounceHistory(b *testing.B) {
 	b.ReportMetric(float64(size)/float64(count), "db-bytes/line")
 	b.ReportMetric(float64(count)/b.Elapsed().Seconds(), "lines/s")
 }
+
+func BenchmarkUnreadAcrossRooms(b *testing.B) {
+	ctx := b.Context()
+	store, existing := openBenchStore(b)
+	reader := store.Reader()
+	meta, err := reader.BufferMeta(ctx, existing.announce)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var batch [400]Draft
+	for i := range batch {
+		room, _, err := store.EnsureBuffer(ctx, meta.Network, "#room"+strconv.Itoa(i), domain.BufferChannel, false)
+		if err != nil {
+			b.Fatal(err)
+		}
+		batch[i] = Draft{Buffer: room.ID, Kind: domain.KindMessage, Nick: "bot", Text: "incoming"}
+	}
+	for i := range 256 {
+		for j := range batch {
+			batch[j].Time = 1_750_000_000_000 + domain.UnixMilli(i)
+			batch[j].Highlight = i%32 == 0
+		}
+		if _, err := store.Append(ctx, batch[:]...); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		rooms, err := reader.Buffers(ctx)
+		if err != nil {
+			b.Fatal(err)
+		}
+		var active int
+		for _, room := range rooms {
+			if room.Newest == 0 {
+				continue
+			}
+			if room.Unread != 256 || room.Mentions != 8 {
+				b.Fatalf("%s has %d unread and %d mentions", room.Name, room.Unread, room.Mentions)
+			}
+			active++
+		}
+		if active != len(batch) {
+			b.Fatalf("got %d rooms with messages, want %d", active, len(batch))
+		}
+	}
+}

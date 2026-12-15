@@ -1,4 +1,4 @@
-import type { BufferId, SearchQuery } from "@/protocol"
+import type { BufferId, MessageId, SearchQuery, SearchResult } from "@/protocol"
 
 export type SearchScope = "here" | "everywhere" | "mentions"
 
@@ -49,7 +49,7 @@ export type SearchStatus = {
 
 type SearchBody =
   | { kind: "tips"; text: string }
-  | { kind: "message"; text: string; action?: { kind: "retry" | "expand"; label: string } }
+  | { kind: "message"; text: string; action?: { kind: "retry" | "expand" | "continue"; label: string } }
   | { kind: "hits"; button: string | null }
 
 export const searchKeys = [
@@ -67,6 +67,10 @@ function searchBody(plan: ReturnType<typeof searchPlan>, name: string, status: S
   if (status.failed) return { kind: "message", text: "The search did not finish.", action: { kind: "retry", label: "Search again" } }
   if (status.count === null) return { kind: "message", text: "Searching" }
   if (status.empty) return { kind: "message", text: "Add a word to look for, or a filter such as from:nick." }
+  if (status.count === 0 && status.more) {
+    if (status.loadingMore) return { kind: "message", text: "Searching older messages…" }
+    return { kind: "message", text: "No matches so far.", action: { kind: "continue", label: "Search older messages" } }
+  }
   if (status.count > 0) return { kind: "hits", button: status.more ? (status.loadingMore ? "Loading older results" : "Show older results") : null }
   if (local) return { kind: "message", text: `Nothing matches in ${name}.`, action: { kind: "expand", label: "Search everywhere" } }
   if (plan.where === "mentions") return { kind: "message", text: plan.blank ? "No one has mentioned you yet." : "No mention of you has those words." }
@@ -87,4 +91,20 @@ export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, c
     showPlace: where !== "here",
     body: searchBody(plan, name, status),
   }
+}
+
+export async function searchPage(
+  before: MessageId | null,
+  read: (before: MessageId | null) => Promise<SearchResult>,
+  canceled: () => boolean,
+): Promise<SearchResult> {
+  let page = await read(before)
+  if (before === null) return page
+  let cursor = before
+  while (page.next !== undefined && page.hits.length === 0 && !canceled()) {
+    if (page.next >= cursor) throw new Error("The server returned the same search range again.")
+    cursor = page.next
+    page = await read(cursor)
+  }
+  return page
 }

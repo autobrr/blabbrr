@@ -2907,6 +2907,16 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     ready(rt);
     compare_search(rt, &web["global"]);
     assert_focused(rt, "filter");
+    replace(rt, "Ωζ");
+    ready(rt);
+    compare_search(rt, &web["partial"]);
+    assert!(rt.state.form.data["next"].is_number());
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    ready(rt);
+    assert!(rt.state.form.data["next"].is_null());
+    compare_search(rt, &web["global"]);
+    assert_focused(rt, "filter");
     replace(rt, &format!("docker {cutoff}"));
     ready(rt);
     compare_search(rt, &web["hits"]);

@@ -10,6 +10,9 @@ impl Window {
         if let Some(usage) = &panel.usage {
             info = info.child(note("storage-usage", usage, rem));
         }
+        if let Some(warning) = &panel.warning {
+            info = info.child(feedback("storage-pressure", warning, rem));
+        }
         if let Some(problem) = &panel.problem {
             info = info.child(feedback("storage-error", problem, rem));
         }

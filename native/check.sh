@@ -39,6 +39,12 @@ esac
 if [[ ${BLABBRR_DESKTOP_ONLY:-0} != 1 ]]; then
     (cd web && pnpm exec vitest run --allowOnly=false --reporter=default --reporter=./scripts/lint/parity.mjs)
 fi
+hour=$(date -u +%H)
+if (( 10#$hour >= 6 && 10#$hour < 18 )); then
+    export TZ=UTC
+else
+    export TZ=Etc/GMT-12
+fi
 export BLABBRR_WEB_LAYOUT="${BLABBRR_DEMO_DIR:?}/layout.json"
 node web/e2e/client-parity.mjs > "$BLABBRR_WEB_LAYOUT"
 exec "$@"

@@ -25,8 +25,7 @@ const impact: RetentionPreview = {
   rooms: [{ buffer: 10, effective: year, expiring: 41, protected: 2, payloadBytes: 1536, oldest: 10 }],
 }
 
-async function start() {
-  const data = fixture()
+async function start(data = fixture()) {
   const read = vi.fn(() => Promise.resolve(data))
   const confirm = vi.fn(() => Promise.resolve(data))
   const preview = vi.fn((_: RetentionChange) => Promise.resolve(impact))
@@ -52,6 +51,51 @@ describe("history settings shared by web and Rune", () => {
       else expect(warning).toContain("only for conversations that inherit this rule. Overrides stay active")
       dispatch({ kind: "back" })
     }
+  })
+
+  it("shows recent growth and a time estimate only when the server has enough samples", async () => {
+    const data = fixture()
+    const limits = { storage: 0, uploads: 0, reserve: 0 }
+    const growth = { hours: 24, bytes: 3145728, remainingHours: 19 }
+    const capacity = { limits, files: 4096, database: 4194304, free: 2097152, pending: 0, growth }
+    const { panel } = await start({ ...data, capacity, pendingWalPages: 23 })
+    expect(panel().usage).toContain("23 pages waiting for checkpoint")
+    expect(panel().usage).toContain("3.0 MiB added in 24 hours")
+    expect(panel().usage).toContain("about 19 hours until uploads pause at this rate")
+    expect((await start()).panel().usage).not.toContain("at this rate")
+  })
+
+  it("explains how to restore file sharing when the uploads folder cannot open", async () => {
+    const { panel } = await start({ ...fixture(), pressure: "unavailable" })
+    expect(panel().warning).toContain("Check the uploads folder and restart blabbrr.")
+  })
+
+  it("distinguishes a live feed interruption from a failed history write", async () => {
+    const ingestion = { failures: 0, interruptions: 2, queued: 3, longestWriteMs: 150, longestWaitMs: 58 }
+    const before = await start({ ...fixture(), ingestion })
+    expect(before.panel().warning).toContain("autobrr disconnected unexpectedly 2 times")
+    expect(before.panel().warning).not.toContain("could not save")
+    expect(before.panel().usage).toContain("3 operations queued")
+    expect(before.panel().usage).toContain("longest history write 150 ms")
+    const after = await start({ ...fixture(), ingestion: { ...ingestion, failures: 1, interruptions: 0 }, pressure: "full" })
+    expect(after.panel().warning).toContain("Uploads paused")
+    expect(after.panel().warning).toContain("could not save 1 incoming message")
+    expect(after.panel().warning).not.toContain("autobrr")
+    expect((await start()).panel().warning).toBeNull()
+  })
+
+  it("shows free space and upload pressure without changing the saved rule", async () => {
+    const data = fixture()
+    const limits = { storage: 20480, uploads: 8192, reserve: 1048576 }
+    const capacity = { limits, files: 8192, database: 12288, free: 2097152, pending: 0 }
+    const { panel, confirm, preview } = await start({ ...data, capacity, pressure: "full" })
+    expect(panel().usage).toContain("8.0 KiB of 8.0 KiB uploads")
+    expect(panel().usage).toContain("20.0 KiB of 20.0 KiB server budget")
+    expect(panel().usage).toContain("2.0 MiB free on disk")
+    expect(panel().warning).toContain("Uploads paused")
+    expect(panel().draft.mode).toBe("forever")
+    expect(preview).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it("finds the exact conversation in 400 rooms and keeps channel type separate from retention", async () => {

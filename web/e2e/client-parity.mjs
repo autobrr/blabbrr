@@ -1148,6 +1148,21 @@ async function measureSearch() {
   await panel.locator(".search-message p", { hasText: /^Nothing matches\.$/ }).waitFor()
   const global = await snapshot()
   assert.ok(await input.evaluate((field) => field === document.activeElement), "Keep typing after expanding the search")
+  await input.fill("Ωζ")
+  const older = panel.getByRole("button", { name: "Search older messages" })
+  await older.waitFor()
+  const partial = await snapshot()
+  assert.equal(partial.message, "No matches so far.")
+  assert.equal(partial.button, "Search older messages")
+  assert.equal(partial.firstHit, null)
+  const continued = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith("/api/search") && url.searchParams.get("q") === "Ωζ" && Number(url.searchParams.get("before")) > 0
+  })
+  await input.press("Enter")
+  await continued
+  await panel.locator(".search-message p", { hasText: /^Nothing matches\.$/ }).waitFor()
+  assert(await input.evaluate(field => field === document.activeElement))
   await input.fill(`docker ${cutoff}`)
   await panel.locator(".hit mark").first().waitFor()
   await panel.locator(".more").waitFor()
@@ -1173,7 +1188,7 @@ async function measureSearch() {
   await input.press("Tab")
   await input.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { cutoff, initial, mentions, empty, global, hits, local, failure, fonts }
+  return { cutoff, initial, mentions, empty, global, partial, hits, local, failure, fonts }
 }
 
 async function measurePeople(selector) {

@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/s0up4200/blabbrr/internal/capacity"
+
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -41,13 +43,14 @@ const (
 )
 
 type settings struct {
-	Listen        string
-	DataDir       string
-	BaseURL       string
-	SecureCookies bool
-	PushContact   string
-	PublicURL     string
-	UploadLimit   string
+	Listen                                      string
+	DataDir                                     string
+	BaseURL                                     string
+	SecureCookies                               bool
+	PushContact                                 string
+	PublicURL                                   string
+	UploadLimit                                 string
+	StorageBudget, UploadBudget, StorageReserve string
 }
 
 func main() {
@@ -80,17 +83,23 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
 	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
+	root.PersistentFlags().Uint("storage-budget", 0, "pause uploads at this combined history and upload size in MiB, 0 for no limit (BLABBRR_STORAGE_BUDGET)")
+	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit (BLABBRR_UPLOAD_BUDGET)")
+	root.PersistentFlags().Uint("storage-reserve", 64, "free disk space in MiB to leave for history when accepting uploads (BLABBRR_STORAGE_RESERVE)")
 	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
 	_ = config.BindPFlags(root.PersistentFlags())
 	load := func() settings {
 		return settings{
-			Listen:        config.GetString("listen"),
-			DataDir:       config.GetString("data-dir"),
-			BaseURL:       config.GetString("base-url"),
-			SecureCookies: config.GetBool("secure-cookies"),
-			PushContact:   config.GetString("push-contact"),
-			PublicURL:     config.GetString("public-url"),
-			UploadLimit:   config.GetString("upload-limit"),
+			Listen:         config.GetString("listen"),
+			DataDir:        config.GetString("data-dir"),
+			BaseURL:        config.GetString("base-url"),
+			SecureCookies:  config.GetBool("secure-cookies"),
+			PushContact:    config.GetString("push-contact"),
+			PublicURL:      config.GetString("public-url"),
+			UploadLimit:    config.GetString("upload-limit"),
+			StorageBudget:  config.GetString("storage-budget"),
+			UploadBudget:   config.GetString("upload-budget"),
+			StorageReserve: config.GetString("storage-reserve"),
 		}
 	}
 
@@ -150,13 +159,22 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	}
 	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), limit)
 	if err != nil {
+		log.Warn().Err(err).Msg("file sharing unavailable, check the uploads folder and restart blabbrr")
+	} else {
+		defer func() {
+			if err := files.Close(); err != nil {
+				log.Error().Err(err).Msg("closing the uploads folder failed")
+			}
+		}()
+	}
+	limits, err := config.spaceLimits()
+	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := files.Close(); err != nil {
-			log.Error().Err(err).Msg("closing the uploads folder failed")
-		}
-	}()
+	disk, err := capacity.Open(ctx, config.DataDir, limits)
+	if err != nil {
+		return err
+	}
 	store, err := history.OpenWithSync(ctx, filepath.Join(config.DataDir, "snug.db"), extra.historySync)
 	if err != nil {
 		return err
@@ -192,7 +210,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	parts := api.Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
 	server := &http.Server{
 		Addr:              config.Listen,
-		Handler:           api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies}),
+		Handler:           api.New(parts, api.Config{Storage: disk, Base: base, Public: public, SecureCookies: config.SecureCookies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       3 * time.Minute,
 	}
@@ -205,6 +223,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		})
 	})
 	group.Go(func() error { return chat.Maintain(groupCtx) })
+	group.Go(func() error { return watchSpace(groupCtx, disk, log) })
 	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
 	group.Go(func() error {
 		return notifier.Run(groupCtx, func(ctx context.Context) (push.Feed, error) {

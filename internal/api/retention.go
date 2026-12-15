@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/presets"
@@ -15,10 +16,26 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, struct {
+	reply := struct {
 		history.Storage
 		Ingestion bouncer.Ingestion `json:"ingestion"`
-	}{current, s.chat.Ingestion()})
+		Capacity  *capacity.Report  `json:"capacity,omitempty"`
+		Pressure  string            `json:"pressure,omitempty"`
+	}{Storage: current, Ingestion: s.chat.Ingestion()}
+	if s.disk != nil {
+		report, err := s.disk.Report()
+		if err != nil {
+			s.log.Warn().Err(err).Msg("could not check free storage")
+			reply.Pressure = "unknown"
+		} else {
+			reply.Capacity = &report
+			reply.Pressure = report.State()
+		}
+	}
+	if s.uploads == nil {
+		reply.Pressure = "unavailable"
+	}
+	respond(w, http.StatusOK, reply)
 }
 
 func (s *Server) previewRetention(w http.ResponseWriter, r *http.Request) {

@@ -111,7 +111,7 @@ func TestHistoryIndexesWithBoundValues(t *testing.T) {
 	}
 	checkIndex(t, opened.reader, "messages_mentions", mentionsBefore, flagHighlight, newestPossibleID, 40)
 	for _, index := range []string{"messages_buffer_mentions", "messages_unread"} {
-		checkIndex(t, opened.reader, index, bufferSelect+" WHERE b.id = ?", append(bufferArgs(), opened.lounge)...)
+		checkIndex(t, opened.reader, index, bufferSelect+" WHERE b.id = ?", opened.lounge)
 	}
 }
 

@@ -1102,11 +1102,12 @@ pub enum SearchIcon {
     At,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SearchAction {
     Retry { label: String },
     Expand { label: String },
+    Continue { label: String },
 }
 
 #[derive(Deserialize)]

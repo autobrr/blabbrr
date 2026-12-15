@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/s0up4200/blabbrr/internal/capacity"
+
 	"github.com/alexedwards/scs/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -48,6 +50,7 @@ type Parts struct {
 }
 
 type Config struct {
+	Storage       *capacity.Budget
 	Base          Base
 	Public        Public
 	SecureCookies bool
@@ -55,6 +58,7 @@ type Config struct {
 }
 
 type Server struct {
+	disk      *capacity.Budget
 	chat      *bouncer.Bouncer
 	history   *history.Reader
 	accounts  *auth.Accounts
@@ -79,6 +83,7 @@ func New(parts Parts, config Config) http.Handler {
 	sessions.Cookie.Secure = config.SecureCookies
 	sessions.Cookie.Persist = false
 	server := &Server{
+		disk:      config.Storage,
 		chat:      parts.Chat,
 		history:   parts.History,
 		accounts:  parts.Accounts,

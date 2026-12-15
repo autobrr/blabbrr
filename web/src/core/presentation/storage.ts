@@ -70,6 +70,51 @@ function amount(size: number) {
   return (size / 1024 ** power).toFixed(1) + " " + (["B", "KiB", "MiB", "GiB", "TiB"][power] ?? "B")
 }
 
+function usage(data: StorageReport) {
+  const values = [amount(data.fileBytes) + " database", amount(data.walBytes) + " write-ahead log", amount(data.reusableBytes) + " reusable"]
+  if (data.pendingWalPages) values.push(`${data.pendingWalPages} ${data.pendingWalPages === 1 ? "page" : "pages"} waiting for checkpoint`)
+  const stats = data.ingestion
+  if (stats) {
+    if (stats.queued) values.push(`${stats.queued} ${stats.queued === 1 ? "operation" : "operations"} queued`)
+    if (stats.longestWaitMs >= 100) values.push(`longest queue wait ${stats.longestWaitMs} ms`)
+    if (stats.longestWriteMs >= 100) values.push(`longest history write ${stats.longestWriteMs} ms`)
+  }
+  const disk = data.capacity
+  if (disk) {
+    const cap = disk.limits
+    values.push((cap.uploads ? amount(disk.files) + " of " + amount(cap.uploads) : amount(disk.files)) + " uploads")
+    if (cap.storage) values.push(amount(disk.database + disk.files) + " of " + amount(cap.storage) + " server budget")
+    if (disk.free !== null) values.push(amount(disk.free) + " free on disk")
+    if (disk.free !== null && cap.reserve) values.push(amount(cap.reserve) + " reserved for history")
+    if (disk.pending) values.push(amount(disk.pending) + " pending")
+    if (disk.growth) {
+      const { hours, bytes, remainingHours } = disk.growth
+      values.push(`${amount(bytes)} added in ${hours} hours`)
+      if (remainingHours) {
+        const estimate = remainingHours >= 48 ? Math.round(remainingHours / 24) : remainingHours
+        const unit = remainingHours >= 48 ? "days" : remainingHours === 1 ? "hour" : "hours"
+        values.push(`about ${estimate} ${unit} until uploads pause at this rate`)
+      }
+    }
+  }
+  return values.join(" · ")
+}
+
+function storageWarning(data: StorageReport) {
+  const warnings = []
+  if (data.pressure === "full") warnings.push("Uploads paused. Check free disk space and the server’s storage limits.")
+  if (data.pressure === "low") warnings.push("Storage is running low. Uploads will pause at the limit.")
+  if (data.pressure === "unknown") warnings.push("Cannot check free disk space. Uploads are paused.")
+  if (data.pressure === "unavailable") warnings.push("File sharing is unavailable. Check the uploads folder and restart blabbrr.")
+  const { failures, interruptions } = data.ingestion ?? {}
+  if (failures) warnings.push(`Since startup, the server could not save ${failures} incoming ${failures === 1 ? "message" : "messages"}.`)
+  if (interruptions) {
+    const times = interruptions === 1 ? "once" : `${interruptions} times`
+    warnings.push(`Since startup, autobrr disconnected unexpectedly ${times}. It may have missed announcements.`)
+  }
+  return warnings.join(" ") || null
+}
+
 function describe(rule: Retention) {
   const limits = []
   if (rule.days) limits.push(rule.days === 1 ? "1 day" : `${rule.days} days`)
@@ -161,7 +206,8 @@ export function storagePanel(state: State) {
     },
     busy: state.busy, problem: state.problem, saved: state.saved,
     revision: data?.revision ?? 0,
-    usage: data ? `${amount(data.fileBytes)} database · ${amount(data.walBytes)} write-ahead log · ${amount(data.reusableBytes)} reusable` : null,
+    usage: data ? usage(data) : null,
+    warning: data ? storageWarning(data) : null,
     paused: data?.paused ?? false,
     picker: search === null ? null : {
       search, previous: offset > 0, next: offset + pageSize < matches.length,

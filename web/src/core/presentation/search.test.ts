@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { appendSearchFilter, searchTips, searchPanel, searchPlan, type SearchStatus } from "./search"
+import type { SearchResult } from "@/protocol"
+
+import { appendSearchFilter, searchPage, searchTips, searchPanel, searchPlan, type SearchStatus } from "./search"
 
 const page: SearchStatus = { count: 0, empty: false, more: false, loadingMore: false, failed: false, query: null }
 
@@ -58,10 +60,41 @@ describe("history and mentions", () => {
     expect(plan.inside).toBe(4)
     expect(result({ count: null })).toEqual({ kind: "message", text: "Searching" })
     expect(result({ empty: true })).toEqual({ kind: "message", text: "Add a word to look for, or a filter such as from:nick." })
+    expect(result({ more: true })).toEqual({ kind: "message", text: "No matches so far.", action: { kind: "continue", label: "Search older messages" } })
+    expect(result({ more: true, loadingMore: true })).toEqual({ kind: "message", text: "Searching older messages…" })
     expect(result({})).toMatchObject({ action: { kind: "expand" } })
     expect(result({ failed: true, count: 2 })).toMatchObject({ action: { kind: "retry" } })
     expect(result({ count: 2 })).toEqual({ kind: "hits", button: null })
     expect(result({ count: 2, more: true })).toEqual({ kind: "hits", button: "Show older results" })
     expect(result({ count: 2, more: true, loadingMore: true })).toEqual({ kind: "hits", button: "Loading older results" })
   })
+})
+
+function progress(next?: number): SearchResult {
+  return {
+    hits: [], next, empty: false,
+    query: { terms: ["xx"], words: [], excluded: [], from: [], in: [], mentions: false, hasLink: false },
+  }
+}
+
+it("returns the first progress response while typing and looks through empty pages on request", async () => {
+  const match = progress(1)
+  match.hits.push({ id: 2, buffer: 3, kind: "message", nick: "ivy", text: "xx", ts: 1, self: false, highlight: false })
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce(progress(10)).mockResolvedValueOnce(progress(6))
+    .mockResolvedValueOnce(progress(4)).mockResolvedValueOnce(match)
+  expect((await searchPage(null, read, () => false)).next).toBe(10)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(await searchPage(10, read, () => false)).toBe(match)
+  expect(read.mock.calls).toEqual([[null], [10], [6], [4]])
+})
+
+it("stops at the oldest row, on cancellation and on a cursor that makes no progress", async () => {
+  const read = vi.fn((before: number | null) => Promise.resolve(progress(before !== null && before > 1 ? before - 1 : undefined)))
+  expect(await searchPage(3, read, () => false)).toEqual(progress())
+  expect(read.mock.calls).toEqual([[3], [2], [1]])
+  read.mockClear()
+  expect(await searchPage(30, read, () => read.mock.calls.length >= 2)).toEqual(progress(28))
+  expect(read.mock.calls).toEqual([[30], [29]])
+  await expect(searchPage(4, () => Promise.resolve(progress(4)), () => false)).rejects.toThrow("same search range")
 })
