@@ -99,11 +99,13 @@ func rootCommand() *cobra.Command {
 		Short: "Run the bouncer and the web client",
 		RunE: func(command *cobra.Command, _ []string) error {
 			return run(command.Context(), load(), hooks{
-				icons: icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent)),
+				historySync: config.GetString("history-sync"),
+				icons:       icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent)),
 				autobrr: autobrr.Config{Listen: config.GetString("autobrr-listen"), Cert: config.GetString("autobrr-cert"), Key: config.GetString("autobrr-key")},
 			})
 		},
 	}
+	serve.Flags().String("history-sync", "normal", "sync the history journal at checkpoints (normal) or on each commit (full)")
 	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
@@ -113,6 +115,7 @@ func rootCommand() *cobra.Command {
 }
 
 type hooks struct {
+	historySync string
 	autobrr     autobrr.Config
 	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
 	alongside   func(ctx context.Context)
@@ -154,7 +157,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			log.Error().Err(err).Msg("closing the uploads folder failed")
 		}
 	}()
-	store, err := history.Open(ctx, filepath.Join(config.DataDir, "snug.db"))
+	store, err := history.OpenWithSync(ctx, filepath.Join(config.DataDir, "snug.db"), extra.historySync)
 	if err != nil {
 		return err
 	}
@@ -196,6 +199,11 @@ func run(ctx context.Context, config settings, extra hooks) error {
 
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error { return chat.Run(groupCtx) })
+	group.Go(func() error {
+		return store.Checkpoint(groupCtx, func(err error) {
+			log.Warn().Err(err).Msg("could not checkpoint history")
+		})
+	})
 	group.Go(func() error { return chat.Maintain(groupCtx) })
 	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
 	group.Go(func() error {

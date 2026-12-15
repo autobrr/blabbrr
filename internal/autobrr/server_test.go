@@ -29,6 +29,7 @@ import (
 )
 
 type fixture struct {
+	chat     *bouncer.Bouncer
 	server   *simnet.Server
 	address  string
 	password string
@@ -67,6 +68,7 @@ func start(t testing.TB) fixture {
 	chat := bouncer.New(store, events, log, bouncer.Options{Autobrr: true})
 	group, workers := errgroup.WithContext(ctx)
 	group.Go(func() error { return chat.Run(workers) })
+	group.Go(func() error { return store.Checkpoint(workers, func(err error) { t.Error(err) }) })
 	t.Cleanup(func() {
 		cancel()
 		if err := group.Wait(); err != nil {
@@ -93,7 +95,7 @@ func start(t testing.TB) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := fixture{server: server, address: listener.Addr().String(), password: password, cert: certificate, store: store, events: feed}
+	result := fixture{chat: chat, server: server, address: listener.Addr().String(), password: password, cert: certificate, store: store, events: feed}
 	for range 2 {
 		result.waitFor(t, func(m domain.Message) bool { return m.Kind == domain.KindJoin && m.Self })
 	}
@@ -215,6 +217,9 @@ func TestUpstreamLossClosesAutobrr(t *testing.T) {
 	p.expect(t, " JOIN #feed", " 353 ", " 366 ")
 	f.server.DropConnections()
 	p.closed(t)
+	if stats := f.chat.Ingestion(); stats.Interruptions != 1 || stats.Failures != 0 {
+		t.Fatalf("unreported delivery gap: %+v", stats)
+	}
 }
 
 func TestListenerRequiresExplicitTLSConfiguration(t *testing.T) {

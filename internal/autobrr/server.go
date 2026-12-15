@@ -124,8 +124,9 @@ func serveClient(ctx context.Context, conn net.Conn, chat *bouncer.Bouncer, log 
 		return
 	}
 	log.Info().Msg("autobrr connected")
-	if err := c.follow(ctx, feed); err != nil && ctx.Err() == nil {
-		log.Warn().Msg("autobrr disconnected, new announcements can be missed until it reconnects")
+	if err := c.follow(ctx, feed); err != nil && ctx.Err() == nil && !errors.Is(err, bouncer.ErrAutobrrLogin) {
+		reason := feed.RecordInterruption()
+		log.Warn().Str("reason", reason).Msg("autobrr disconnected, new announcements can be missed until it reconnects")
 	}
 }
 

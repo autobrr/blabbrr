@@ -26,8 +26,12 @@ var migrationFiles embed.FS
 var ErrNotFound = errors.New("history: not found")
 
 type Store struct {
+	writerDSN     string
 	path          string
 	receiptWindow atomic.Int64
+	changes       atomic.Int64
+	waitingPages  atomic.Int64
+	dirty         chan struct{}
 	writer        *sql.DB
 	reader        *sql.DB
 	logins        *sqlite3store.SQLite3Store
@@ -36,9 +40,10 @@ type Store struct {
 }
 
 type Reader struct {
-	path   string
-	db     *sql.DB
-	window int
+	waitingPages *atomic.Int64
+	path         string
+	db           *sql.DB
+	window       int
 }
 
 const wordsFunction = "blabbrr_has_words"
@@ -51,11 +56,22 @@ var registerFunctions = sync.OnceValue(func() error {
 	})
 })
 
-func Open(ctx context.Context, path string) (*Store, error) {
+func Open(ctx context.Context, path string) (*Store, error) { return OpenWithSync(ctx, path, "normal") }
+
+func OpenWithSync(ctx context.Context, path, mode string) (*Store, error) {
+	switch strings.ToLower(mode) {
+	case "", "normal":
+		mode = "NORMAL"
+	case "full":
+		mode = "FULL"
+	default:
+		return nil, errors.New("history sync must be normal or full")
+	}
+	writerDSN := dsn(path, mode)
 	if err := registerFunctions(); err != nil {
 		return nil, fmt.Errorf("register the search functions: %w", err)
 	}
-	writer, err := sql.Open("sqlite", dsn(path, false))
+	writer, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open history writer: %w", err)
 	}
@@ -67,7 +83,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if _, err := writer.ExecContext(ctx, `DELETE FROM sessions WHERE expiry < julianday('now')`); err != nil {
 		return nil, errors.Join(fmt.Errorf("drop the logins that ran out: %w", err), writer.Close())
 	}
-	reader, err := sql.Open("sqlite", dsn(path, true))
+	reader, err := sql.Open("sqlite", dsn(path, ""))
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), writer.Close())
 	}
@@ -84,7 +100,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, errors.Join(fmt.Errorf("prepare text index: %w", err), reader.Close(), writer.Close())
 	}
 	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{path: path, writer: writer, reader: reader, logins: logins, insert: insert, indexText: indexText}, nil
+	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert, indexText: indexText}, nil
 }
 
 func (s *Store) Logins() *sqlite3store.SQLite3Store {
@@ -92,7 +108,7 @@ func (s *Store) Logins() *sqlite3store.SQLite3Store {
 }
 
 func (s *Store) Reader() *Reader {
-	return &Reader{path: s.path, db: s.reader, window: candidateWindow}
+	return &Reader{path: s.path, waitingPages: &s.waitingPages, db: s.reader, window: candidateWindow}
 }
 
 func (s *Store) Close(ctx context.Context) error {
@@ -100,24 +116,38 @@ func (s *Store) Close(ctx context.Context) error {
 	return errors.Join(optimizeErr, s.insert.Close(), s.indexText.Close(), s.reader.Close(), s.writer.Close())
 }
 
-func dsn(path string, readOnly bool) string {
+func openCheckpointer(writerDSN string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", writerDSN)
+	if err != nil {
+		return nil, fmt.Errorf("open history checkpoint connection: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func dsn(path string, mode string) string {
 	pragmas := []string{
 		"busy_timeout(5000)",
 		"foreign_keys(ON)",
-		"mmap_size(268435456)",
+		"mmap_size(33554432)",
 		"cache_size(-16000)",
 	}
 	query := url.Values{}
-	if readOnly {
+	if mode == "" {
 		query.Set("mode", "ro")
 	} else {
-		pragmas = append(pragmas, "journal_mode(WAL)", "synchronous(NORMAL)")
+		pragmas = append(pragmas, "journal_mode(WAL)", "synchronous("+mode+")", "wal_autocheckpoint(8192)")
 		query.Set("_txlock", "immediate")
 	}
 	for _, pragma := range pragmas {
 		query.Add("_pragma", pragma)
 	}
-	return "file:" + path + "?" + query.Encode()
+	absolute, err := filepath.Abs(path)
+	if err == nil {
+		path = absolute
+	}
+	location := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query.Encode()}
+	return location.String()
 }
 
 func openOffline(path string) (*sql.DB, error) {

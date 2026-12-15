@@ -3,7 +3,9 @@ package bouncer
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
@@ -121,6 +123,21 @@ func TestFeedDropsOnStorageFailureOrOverloadWithoutLosingChat(t *testing.T) {
 			}
 			if which == "rollback" {
 				total--
+			}
+			stats := b.Ingestion()
+			var failures int64
+			if which == "rollback" {
+				failures = 1
+			}
+			if stats.Failures != failures {
+				t.Fatalf("ingest report: %+v", stats)
+			}
+			reason := "queue full"
+			if which == "rollback" {
+				reason = "history write failed"
+			}
+			if err := feed.RecordInterruption(); err != "autobrr: "+reason {
+				t.Fatalf("interruption reason %v, want %q", err, reason)
 			}
 			if head != domain.MessageID(total+1) || feed.Err() == nil {
 				t.Fatalf("head=%d, wanted %d and a terminal error, got %v", head, total+1, feed.Err())
@@ -292,4 +309,57 @@ func TestFeedRequiresADirectEnabledNetwork(t *testing.T) {
 	saved.Config.Account = "user/network"
 	saved.Config.Secrets.AccountPassword = "test-only"
 	check(saved)
+}
+
+func TestFeedCatchesUpOnAFreshBurstAfterTheWriterStalls(t *testing.T) {
+	b, sink, password := feedFixture(t)
+	feed := openFeedFixture(t, b, sink, password)
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	if err := feed.Join(ctx, "#lounge"); err != nil {
+		t.Fatal(err)
+	}
+	const burst = 1000
+	for n := range burst {
+		text := strconv.Itoa(n)
+		sink.Line(ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: text, LiveText: text, Received: time.Now(), Time: time.Now()})
+	}
+	if _, err := perform(ctx, b, b.reader.Head); err != nil {
+		t.Fatal(err)
+	}
+	if err := feed.Check(ctx); err != nil {
+		t.Fatalf("fresh burst stopped after %d lines: %v", len(feed.Messages()), err)
+	}
+	for n := range burst {
+		select {
+		case msg := <-feed.Messages():
+			if msg.Text != strconv.Itoa(n) {
+				t.Fatalf("line %d was %q", n, msg.Text)
+			}
+		case <-ctx.Done():
+			t.Fatalf("missing announcement %d", n)
+		}
+	}
+}
+
+func TestFeedDropsAnOldAnnouncementEvenWithAnEmptyQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, sink, password := feedFixture(t)
+		feed := openFeedFixture(t, b, sink, password)
+		ctx := t.Context()
+		if err := feed.Join(ctx, "#lounge"); err != nil {
+			t.Fatal(err)
+		}
+		received := time.Now()
+		select {
+		case <-time.After(MaxAnnounceDelay + time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		sink.Line(ircconn.Line{Target: "#lounge", Nick: "bot", Kind: domain.KindMessage, Text: "late", LiveText: "late", Received: received, Time: time.Now()})
+		head, err := perform(ctx, b, b.reader.Head)
+		if err != nil || head != 2 || len(feed.Messages()) != 0 || feed.RecordInterruption() != "autobrr: announcement too old" {
+			t.Fatalf("head=%d, error=%v, waiting=%d feed=%v", head, err, len(feed.Messages()), feed.Err())
+		}
+	})
 }

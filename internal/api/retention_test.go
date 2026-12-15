@@ -39,7 +39,14 @@ func TestRetentionRequiresConfirmationAndOnlyInvalidatesTheAffectedConversation(
 		}
 		return info
 	}
-	initial := read(client.expect("initial policies", http.MethodGet, "storage", "", http.StatusOK))
+	reply := client.expect("initial policies", http.MethodGet, "storage", "", http.StatusOK)
+	initial := read(reply)
+	var health struct {
+		Ingestion *bouncer.Ingestion `json:"ingestion"`
+	}
+	if err := json.Unmarshal([]byte(reply), &health); err != nil || health.Ingestion == nil || health.Ingestion.Failures != 0 || health.Ingestion.Interruptions != 0 {
+		t.Fatalf("missing health counters: %+v %v", health, err)
+	}
 	var channel domain.BufferID
 	for _, room := range initial.Rooms {
 		if room.Name == "#lounge" {

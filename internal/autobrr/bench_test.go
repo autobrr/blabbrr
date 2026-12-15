@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 func BenchmarkAutobrrDelivery(b *testing.B) {
@@ -66,4 +68,46 @@ func stream(b *testing.B, f fixture, p peer, rate int, samples []time.Duration) 
 		}
 		samples[i] = time.Since(<-sent)
 	}
+}
+
+func BenchmarkAutobrrWithHistory(b *testing.B) {
+	const historySize = 300000
+	f := start(b)
+	for start := 0; start < historySize; start += 128 {
+		end := min(start+128, historySize)
+		for n := start; n < end; n++ {
+			f.server.Say("Bot[", "#feed", fmt.Sprintf("\x0304Release\x0f :: archive.%08d.web.dl.1080p", n))
+		}
+		for n := start; n < end; n++ {
+			f.waitFor(b, func(m domain.Message) bool {
+				if m.Kind != domain.KindMessage {
+					return false
+				}
+				if m.Text != fmt.Sprintf("Release :: archive.%08d.web.dl.1080p", n) {
+					b.Fatalf("expected archive message %d, received %q", n, m.Text)
+				}
+				return true
+			})
+		}
+	}
+	f.events.Close()
+	p := f.connect(b, f.password)
+	p.expect(b, " 001 ", " 005 ", " 376 ")
+	p.send(b, "JOIN #feed")
+	p.expect(b, " JOIN #feed", " 353 ", " 366 ")
+	rates := []int{100, 1000, 2000}
+	worst := make([]time.Duration, len(rates))
+	samples := make([]time.Duration, 6000)
+	for b.Loop() {
+		for i, rate := range rates {
+			batch := samples[:min(6*rate, len(samples))]
+			stream(b, f, p, rate, batch)
+			slices.Sort(batch)
+			worst[i] = max(worst[i], batch[len(batch)*99/100])
+		}
+	}
+	for i, rate := range rates {
+		b.ReportMetric(float64(worst[i].Microseconds()), fmt.Sprintf("p99-%d-per-s-us", rate))
+	}
+	b.ReportMetric(historySize, "history-lines")
 }

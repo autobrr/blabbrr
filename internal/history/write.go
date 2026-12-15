@@ -305,6 +305,7 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit append: %w", err)
 	}
+	s.wrote(len(messages))
 	if changedWindow {
 		s.receiptWindow.CompareAndSwap(-int64(messages[0].ID), window)
 	}

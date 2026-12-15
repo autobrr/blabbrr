@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/presets"
@@ -14,7 +15,10 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, current)
+	respond(w, http.StatusOK, struct {
+		history.Storage
+		Ingestion bouncer.Ingestion `json:"ingestion"`
+	}{current, s.chat.Ingestion()})
 }
 
 func (s *Server) previewRetention(w http.ResponseWriter, r *http.Request) {
