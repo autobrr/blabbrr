@@ -1,7 +1,9 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -113,7 +115,7 @@ func (b *Bouncer) moveStep[T any](ctx context.Context, work func(context.Context
 	}
 }
 
-func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (domain.NetworkStatus, error) {
+func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.NetworkStatus, err error) {
 	var zero domain.NetworkStatus
 	config, err := d.config()
 	if err != nil {
@@ -126,7 +128,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (domain.Network
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	trial := newDirectTrial(config)
+	saveCtx, cancelSave := context.WithCancelCause(ctx)
+	defer cancelSave(nil)
+	trial := newDirectTrial(config, cancelSave)
 	var previous *network
 	var away string
 	session, err := b.moveStep(ctx, func(run context.Context) (*ircconn.Session, error) {
@@ -154,33 +158,40 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (domain.Network
 	if err != nil {
 		return zero, err
 	}
+	defer func() {
+		if err != nil {
+			session.Abort()
+		}
+	}()
 	select {
 	case <-trial.done:
 		trial.mu.Lock()
 		err = trial.failed
 		trial.mu.Unlock()
 		if err != nil {
-			session.Stop()
 			return zero, err
 		}
 	case <-b.draining:
-		session.Stop()
 		return zero, ErrStopped
 	case <-ctx.Done():
-		session.Stop()
 		return zero, fmt.Errorf("%w: the direct login or a channel join did not finish in time. Check the server, keys and invites", ErrInvalid)
 	}
 	if previous != nil {
-		previous.awayMu.Lock()
-		defer previous.awayMu.Unlock()
+		select {
+		case previous.awaySlot <- struct{}{}:
+			defer func() { <-previous.awaySlot }()
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-b.draining:
+			return zero, ErrStopped
+		}
 		if previous.away != away {
-			if err := session.Away(ctx, previous.away); err != nil {
-				session.Stop()
+			if err := session.Away(ctx, previous.away); err != nil && !errors.Is(err, ircconn.ErrUnanswered) {
 				return zero, fmt.Errorf("%w: could not apply the latest away status to the direct connection", ErrInvalid)
 			}
 		}
 	}
-	status, err := b.moveStep(ctx, func(run context.Context) (domain.NetworkStatus, error) {
+	return b.moveStep(ctx, func(run context.Context) (domain.NetworkStatus, error) {
 		trial.mu.Lock()
 		defer trial.mu.Unlock()
 		if trial.failed != nil {
@@ -193,13 +204,13 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (domain.Network
 		if err != nil {
 			return zero, err
 		}
-		saved, rooms, err := b.store.SaveDirect(ctx, d.Target, config)
+		saved, rooms, err := b.store.SaveDirect(saveCtx, d.Target, config)
 		if err != nil {
-			return zero, err
+			return zero, cmp.Or(context.Cause(saveCtx), err)
 		}
 		running := old
 		if running == nil {
-			running = &network{id: saved.ID, buffers: make(map[string]domain.BufferID), position: saved.Position, status: domain.NetworkStatus{ID: saved.ID, Name: config.Name, Muted: saved.Muted}}
+			running = newNetwork(saved)
 		} else {
 			b.disconnect(running)
 		}
@@ -211,7 +222,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (domain.Network
 		b.dressLocked(running)
 		b.networks[saved.ID] = running
 		b.mu.Unlock()
-		b.settle(running, domain.PhaseReady, "")
+		b.applyStatus(running, trial.ready)
 		for name, id := range running.buffers {
 			if domain.IsChannelName(name) {
 				b.hub.Publish(domain.MembersChanged{Buffer: id})
@@ -226,9 +237,4 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (domain.Network
 		go trial.release()
 		return b.statusOf(running), nil
 	})
-	if err != nil {
-		session.Stop()
-		return zero, err
-	}
-	return status, nil
 }

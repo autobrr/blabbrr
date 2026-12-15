@@ -210,10 +210,12 @@ func (b *Bouncer) away(ctx context.Context, id domain.NetworkID, message string)
 	if err != nil {
 		return "", err
 	}
-	if !running.awayMu.TryLock() {
+	select {
+	case running.awaySlot <- struct{}{}:
+		defer func() { <-running.awaySlot }()
+	default:
 		return "", fmt.Errorf("%w: Another away change is still under way", ErrRefused)
 	}
-	defer running.awayMu.Unlock()
 	session, err := b.sessionOf(id)
 	if err != nil {
 		return "", err

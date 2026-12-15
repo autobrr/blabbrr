@@ -116,7 +116,7 @@ type network struct {
 	status     domain.NetworkStatus
 	buffers    map[string]domain.BufferID
 	site       string
-	awayMu     guard.Mutex
+	awaySlot   chan struct{}
 	away       string
 }
 
@@ -359,14 +359,19 @@ func (b *Bouncer) planReply(ctx context.Context, target domain.Message, mode Quo
 	return ReplyPlan{Prefix: prefix, Quoted: quoted && strings.Contains(prefix, `"`)}, nil
 }
 
-func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
-	running := &network{
+func newNetwork(saved domain.Network) *network {
+	return &network{
 		id:       saved.ID,
 		config:   saved.Config,
 		position: saved.Position,
 		buffers:  make(map[string]domain.BufferID),
+		awaySlot: make(chan struct{}, 1),
 		status:   domain.NetworkStatus{ID: saved.ID, Name: saved.Config.Name, Phase: domain.PhaseConnecting, Nick: saved.Config.Nick, Muted: saved.Muted},
 	}
+}
+
+func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
+	running := newNetwork(saved)
 	var created []domain.Event
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)

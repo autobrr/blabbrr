@@ -160,6 +160,7 @@ type Session struct {
 	done    chan struct{}
 
 	mu            guard.Mutex
+	transport     net.Conn
 	channels      []Channel
 	registered    bool
 	roster        *roster.Roster
@@ -202,6 +203,21 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 
 func (s *Session) Stop() {
 	s.cancel()
+	s.waitForStop()
+}
+
+func (s *Session) Abort() {
+	s.cancel()
+	s.mu.Lock()
+	transport := s.transport
+	s.mu.Unlock()
+	if transport != nil {
+		_ = transport.Close()
+	}
+	s.waitForStop()
+}
+
+func (s *Session) waitForStop() {
 	timer := time.NewTimer(s.timing.StopWait)
 	defer timer.Stop()
 	select {
@@ -338,7 +354,18 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Debug:         s.config.Debug != nil,
 		Log:           log.New(debug, "", log.LstdFlags),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, address)
+			transport, err := dialer.DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				_ = transport.Close()
+				return nil, err
+			}
+			s.transport = transport
+			return transport, nil
 		},
 	}
 	if s.config.Account != "" && s.config.AccountPassword != "" {

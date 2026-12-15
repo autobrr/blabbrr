@@ -12,11 +12,12 @@ import (
 
 type directTrial struct {
 	mu         guard.Mutex
+	cancelSave atomic.Pointer[context.CancelCauseFunc]
 	nick       string
 	invites    bool
 	mapping    ircconn.Support
 	pending    map[string]string
-	ready      bool
+	ready      ircconn.Status
 	failed     error
 	done       chan struct{}
 	held       []func(networkSink)
@@ -25,8 +26,9 @@ type directTrial struct {
 	released   chan struct{}
 }
 
-func newDirectTrial(config domain.NetworkConfig) *directTrial {
+func newDirectTrial(config domain.NetworkConfig, cancelSave context.CancelCauseFunc) *directTrial {
 	trial := &directTrial{nick: config.Nick, invites: len(config.Secrets.InviteCommands) > 0, pending: make(map[string]string), done: make(chan struct{}), released: make(chan struct{})}
+	trial.cancelSave.Store(&cancelSave)
 	for _, ch := range config.Channels {
 		trial.pending[domain.Fold(ch.Name)] = ch.Name
 	}
@@ -56,7 +58,7 @@ func (t *directTrial) accept(hold bool, inspect func() error, deliver func(netwo
 			t.held = append(t.held, deliver)
 		}
 	}
-	if t.failed != nil || t.ready && len(t.pending) == 0 {
+	if t.failed != nil || t.ready.Phase == domain.PhaseReady && len(t.pending) == 0 {
 		select {
 		case <-t.done:
 		default:
@@ -65,27 +67,41 @@ func (t *directTrial) accept(hold bool, inspect func() error, deliver func(netwo
 	}
 }
 
+func (t *directTrial) reject(err error, deliver func(networkSink)) {
+	if cancel := t.cancelSave.Load(); cancel != nil {
+		(*cancel)(err)
+	}
+	t.accept(false, func() error { return err }, deliver)
+}
+
 func (t *directTrial) Status(s ircconn.Status) {
+	deliver := func(live networkSink) { live.Status(s) }
+	if s.Phase == domain.PhaseWaiting || s.Phase == domain.PhaseStopped {
+		t.reject(fmt.Errorf("%w: could not stay connected to the direct IRC server. Check the server, TLS and login details", ErrInvalid), deliver)
+		return
+	}
 	t.accept(false, func() error {
-		switch s.Phase {
-		case domain.PhaseJoining:
+		if s.Phase == domain.PhaseJoining {
 			t.mapping = s.Support
-		case domain.PhaseReady:
+		}
+		if s.Phase == domain.PhaseReady {
 			if s.Support.Fold(s.Nick) != s.Support.Fold(t.nick) {
 				return fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)
 			}
-			t.ready = true
-		case domain.PhaseWaiting, domain.PhaseStopped:
-			return fmt.Errorf("%w: could not stay connected to the direct IRC server. Check the server, TLS and login details", ErrInvalid)
-		case domain.PhaseConnecting, domain.PhaseAuthenticating:
+			t.ready = s
 		}
 		return nil
-	}, func(live networkSink) { live.Status(s) })
+	}, deliver)
 }
 
 func (t *directTrial) Line(line ircconn.Line) {
 	if live := t.forwarding.Load(); live != nil {
 		live.Line(line)
+		return
+	}
+	deliver := func(live networkSink) { live.Line(line) }
+	if line.Left || line.Self && (line.Kind == domain.KindNick || line.Kind == domain.KindPart) {
+		t.reject(fmt.Errorf("%w: the nick or channel membership changed during the switch", ErrInvalid), deliver)
 		return
 	}
 	awaitInvite := t.invites && line.InviteOnly
@@ -99,11 +115,8 @@ func (t *directTrial) Line(line ircconn.Line) {
 				delete(t.pending, key)
 			}
 		}
-		if line.Left || line.Self && (line.Kind == domain.KindNick || line.Kind == domain.KindPart) {
-			return fmt.Errorf("%w: the nick or channel membership changed during the switch", ErrInvalid)
-		}
 		return nil
-	}, func(live networkSink) { live.Line(line) })
+	}, deliver)
 }
 
 func (t *directTrial) Members(channel string) {
@@ -119,6 +132,7 @@ func (t *directTrial) support(s ircconn.Support) {
 }
 
 func (t *directTrial) release() {
+	t.cancelSave.Store(nil)
 	for _, deliver := range t.held {
 		deliver(*t.live)
 	}
