@@ -135,6 +135,7 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
             count,
             30.,
             |s: &Window, i| match item(&s.chat, i) {
+                Item::Edge(_, HistoryEdge::Skeleton { .. }) => "history-skeleton".into(),
                 Item::Edge(side, _) => format!("history-{side}").into(),
                 Item::Message(index) => {
                     format!("msg-{}", s.chat.lines[s.chat.rows[index].first].id).into()
