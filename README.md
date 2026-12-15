@@ -69,7 +69,7 @@ Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` aga
 
 ### Move from The Lounge
 
-Stop blabbrr and run the importer for The Lounge.
+For a fresh setup, stop blabbrr and run the importer for The Lounge. To keep your current connections, [copy just the history](#copy-just-the-history).
 
 ```sh
 ./blabbrr import-thelounge --from ~/.thelounge
@@ -86,6 +86,28 @@ The storage budget covers the resulting database and uploads. An import also nee
 The importer never changes The Lounge's files, and it skips networks blabbrr already has under the same name so you can run it again without duplicates. Stop The Lounge before you start blabbrr so both clients do not sign in with the same nick.
 
 Import before you add other networks. If blabbrr already has history, Mentions and searches across all networks list the imported messages above it.
+
+#### Copy just the history
+
+If you already use blabbrr, or The Lounge no longer has settings for a network, use `import-thelounge history`. It reads a **standalone SQLite backup** of one user's `logs/<user>.sqlite3`. It never reads the user's configuration. Existing connections, channel keys and autojoins stay in the copy.
+
+Stop blabbrr and back up its data directory first. Leave it stopped until you switch directories. Use SQLite's backup command to include changes in the WAL. Keep both backups private.
+
+```sh
+sqlite3 -readonly ~/.thelounge/logs/alex.sqlite3 ".backup '../lounge.sqlite3'"
+./blabbrr import-thelounge history --from ../lounge.sqlite3
+```
+
+The first run lists network UUIDs and row counts, then asks you to choose one. Use the UUID from the log even if the network was removed. Preview a merge with the existing network's ID (`--into`) or exact name (`--into-name`). Matching names alone never trigger a merge.
+
+```sh
+./blabbrr import-thelounge history --from ../lounge.sqlite3 --network UUID \
+  --data-dir ./data --into-name Lantern --overlap match --compress
+```
+
+Replace `UUID` with the printed value. To recover a network as a disconnected archive, use `--name "Recovered chats"` in place of `--into-name Lantern`. Use `--empty` in place of `--data-dir ./data` to start from scratch.
+
+Check the counts, then add `--output ../with-lounge` to write and verify a new directory. Unsupported events such as invites and away updates, unreadable messages, rows without a destination and rows from other networks are left out. The [soju import instructions](#copy-saved-history-from-soju) explain the same overlap choices, event filters, resume option and switch to the verified copy.
 
 ### Copy saved history from soju
 

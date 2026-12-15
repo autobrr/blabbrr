@@ -39,10 +39,16 @@ func archiveCommand(load func() settings, format string, open snapshotReader) *c
 			return o.run(cmd.Context(), load(), open, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
+	o.flags(cmd)
 	f := cmd.Flags()
-	f.StringVar(&o.from, "from", "", "standalone SQLite snapshot")
 	f.Int64Var(&o.selection.User, "user", 0, "source user ID (required for multiple users)")
 	f.Int64Var(&o.selection.Network, "network", 0, "source network ID (required for multiple networks)")
+	return cmd
+}
+
+func (o *archiveOptions) flags(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.StringVar(&o.from, "from", "", "standalone SQLite snapshot")
 	f.Int64Var(&o.into, "into", 0, "Blabbrr network ID to match conversations by IRC name in the copy")
 	f.StringVar(&o.importOptions.IntoName, "into-name", "", "use an existing blabbrr network with this exact name in the copy")
 	f.StringVar(&o.importOptions.Name, "name", "", "name for a new disconnected archive network")
@@ -53,7 +59,6 @@ func archiveCommand(load func() settings, format string, open snapshotReader) *c
 	f.StringVar(&o.output, "output", "", "write a verified copy to this new directory. Without this option, only preview")
 	f.BoolVar(&o.resume, "resume", false, "continue an interrupted copy with the same snapshot and options")
 	f.BoolVar(&o.json, "json", false, "print only aggregate counts and an estimated size as JSON")
-	return cmd
 }
 
 func (o archiveOptions) run(ctx context.Context, config settings, open snapshotReader, out, diagnostics io.Writer) (err error) {
@@ -131,6 +136,9 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 
 func printArchiveReport(w io.Writer, r history.ImportReport) {
 	fmt.Fprintf(w, "%d conversations (%d new), %d rows, %d unassigned\n", r.Buffers, r.NewBuffers, r.Scanned, r.Unassigned)
+	if r.OtherNetworks > 0 {
+		fmt.Fprintf(w, "%d rows belong to other networks in the snapshot.\n", r.OtherNetworks)
+	}
 	fmt.Fprintln(w, "Kind          Copy       Skip    Present  Processed    Unsupported")
 	printCounts := func(label string, n history.ImportCounts) {
 		fmt.Fprintf(w, "%-10s %7d %10d %10d %10d %14d\n", label, n.Added, n.Skipped, n.Existing, n.Processed, n.Unsupported)

@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 
+	"github.com/s0up4200/blabbrr/internal/backlog"
 	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/lounge"
@@ -20,6 +23,7 @@ func importLoungeCommand(load func() settings) *cobra.Command {
 	var from, user string
 	command := &cobra.Command{
 		Use:   "import-thelounge",
+		Args:  cobra.NoArgs,
 		Short: "Copy the networks, channels and history of a The Lounge user, while the server is stopped",
 		RunE: func(command *cobra.Command, _ []string) error {
 			home, err := loungeHome(from)
@@ -38,6 +42,34 @@ func importLoungeCommand(load func() settings) *cobra.Command {
 	}
 	command.Flags().StringVar(&from, "from", "", "folder of The Lounge, the one that holds users and logs (THELOUNGE_HOME, or .thelounge in your home folder)")
 	command.Flags().StringVar(&user, "user", "", "The Lounge user to copy (needed when it has more than one)")
+	command.AddCommand(loungeHistoryCommand(load))
+	return command
+}
+
+func loungeHistoryCommand(load func() settings) *cobra.Command {
+	var o archiveOptions
+	var uuid string
+	command := &cobra.Command{
+		Use:   "history",
+		Short: "Preview or copy history from one network in a user's The Lounge SQLite backup",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			open := func(ctx context.Context, path string, _ backlog.Selection) (*backlog.Snapshot, error) {
+				source, err := backlog.OpenLounge(ctx, path, uuid)
+				if choices, ok := errors.AsType[*backlog.LoungeSelectionError](err); ok && !o.json {
+					for _, id := range slices.Sorted(maps.Keys(choices.Networks)) {
+						fmt.Fprintf(cmd.ErrOrStderr(), "--network %q  %s\n", id, counted(choices.Networks[id], "row"))
+					}
+					fmt.Fprintf(cmd.ErrOrStderr(), "%d unassigned rows\n", choices.Unassigned)
+				}
+				return source, err
+			}
+			return o.run(cmd.Context(), load(), open, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		},
+	}
+	o.flags(command)
+	command.Flags().StringVar(&uuid, "network", "", "source network UUID in the log. Omit to see the choices")
+	command.MarkFlagsOneRequired("from")
 	return command
 }
 
@@ -94,6 +126,9 @@ func printLoungeReport(out io.Writer, report lounge.Report) {
 	for _, network := range report.Networks {
 		if network.Skipped != "" {
 			fmt.Fprintf(out, "  %s: skipped, %s\n", network.Name, network.Skipped)
+			if network.Rows > 0 {
+				fmt.Fprintf(out, "    History UUID %q (%s).\n", network.UUID, counted(network.Rows, "row"))
+			}
 			continue
 		}
 		fmt.Fprintf(out, "  %s: %s, %s\n", network.Name, counted(network.Channels, "channel"), counted(network.Lines, "message"))
@@ -103,9 +138,17 @@ func printLoungeReport(out io.Writer, report lounge.Report) {
 	}
 	if !report.HasHistory {
 		fmt.Fprintln(out, "\nThe Lounge has no SQLite history for this user, so the channels start empty.")
+	} else {
+		fmt.Fprintf(out, "\n%d history rows. %d copied, %d skipped, %d unsupported, %d unreadable, %d unassigned.\n", report.Rows, report.Lines, report.Skipped, report.Unsupported, report.Unreadable, report.Unassigned)
+		for _, id := range slices.Sorted(maps.Keys(report.Unmapped)) {
+			fmt.Fprintf(out, "  UUID %q has no network settings (%s).\n", id, counted(report.Unmapped[id], "row"))
+		}
+		if report.Skipped > 0 || len(report.Unmapped) > 0 {
+			fmt.Fprintln(out, "Use import-thelounge history with a standalone log backup to preview these rows and choose their destination.")
+		}
 	}
 	if report.Unreadable > 0 {
-		fmt.Fprintf(out, "\n%s of history could not be read and were left out.\n", counted(report.Unreadable, "line"))
+		fmt.Fprintf(out, "\n%s of history could not be read.\n", counted(report.Unreadable, "line"))
 	}
 	if report.Imported() > 0 {
 		fmt.Fprintln(out, "\nStop The Lounge before you start blabbrr, so the two do not sign in with the same nick.")
