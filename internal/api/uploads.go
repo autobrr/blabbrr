@@ -2,19 +2,25 @@ package api
 
 import (
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
 const (
 	uploadPolicy = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"
 	megabyte     = 1 << 20
+	uploadIdle   = time.Minute
+	uploadRate   = 32_000
 )
 
 type uploadReply struct {
@@ -30,19 +36,78 @@ func sizeText(size int64) string {
 	return strconv.FormatInt(size, 10) + " bytes"
 }
 
+type uploadBody struct {
+	io.Reader
+	controller    *http.ResponseController
+	end, deadline time.Time
+}
+
+func (body *uploadBody) Read(p []byte) (int, error) {
+	if time.Until(body.deadline) < uploadIdle/2 && body.deadline.Before(body.end) {
+		body.deadline = time.Now().Add(uploadIdle)
+		if body.deadline.After(body.end) {
+			body.deadline = body.end
+		}
+		if err := body.controller.SetReadDeadline(body.deadline); err != nil {
+			if !errors.Is(err, http.ErrNotSupported) {
+				return 0, err
+			}
+			body.deadline = body.end
+		}
+	}
+	return body.Reader.Read(p)
+}
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	if s.uploads == nil {
+		respondError(w, http.StatusServiceUnavailable, "file sharing is unavailable")
+		return
+	}
 	limit := s.uploads.Limit()
 	tooLarge := "the file is larger than the " + sizeText(limit) + " this server takes"
 	if limit > 0 && r.ContentLength > limit {
 		respondError(w, http.StatusRequestEntityTooLarge, tooLarge)
 		return
 	}
-	saved, err := s.uploads.Save(r.URL.Query().Get("name"), r.Body)
+	var saved uploads.Saved
+	var err error
+	var body io.Reader = r.Body
+	var track func(*os.File)
+	if s.disk != nil && limit > 0 {
+		bytes := r.ContentLength
+		if bytes == 0 {
+			respondError(w, http.StatusBadRequest, "the file is empty")
+			return
+		}
+		if bytes < 0 {
+			bytes = limit
+		}
+		reservation, reserveErr := s.disk.Reserve(bytes)
+		if errors.Is(reserveErr, capacity.ErrSpace) {
+			respondError(w, http.StatusInsufficientStorage, "the server has no room for this upload")
+			return
+		}
+		if reserveErr != nil {
+			respondError(w, http.StatusServiceUnavailable, "uploads are paused while the server checks storage")
+			return
+		}
+		defer func() { reservation.Finish(saved.Size) }()
+		track = reservation.Track
+		controller := http.NewResponseController(w)
+		defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
+		timeout := max(10*time.Minute, time.Duration((bytes+uploadRate-1)/uploadRate)*time.Second)
+		body = &uploadBody{Reader: http.MaxBytesReader(w, r.Body, bytes), controller: controller, end: time.Now().Add(timeout)}
+	}
+	saved, err = s.uploads.Save(r.URL.Query().Get("name"), body, track)
+	_, overLimit := errors.AsType[*http.MaxBytesError](err)
 	switch {
 	case errors.Is(err, uploads.ErrOff):
 		respondError(w, http.StatusForbidden, "uploads are turned off on this server")
-	case errors.Is(err, uploads.ErrTooLarge):
+	case errors.Is(err, uploads.ErrTooLarge) || overLimit:
 		respondError(w, http.StatusRequestEntityTooLarge, tooLarge)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		_ = r.Body.Close()
+		respondError(w, http.StatusRequestTimeout, "the upload timed out")
 	case errors.Is(err, uploads.ErrEmpty):
 		respondError(w, http.StatusBadRequest, "the file is empty")
 	case err != nil && r.Context().Err() != nil:
@@ -56,6 +121,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {
+	if s.uploads == nil {
+		respondError(w, http.StatusServiceUnavailable, "file sharing is unavailable")
+		return
+	}
 	name, _ := url.PathUnescape(chi.URLParam(r, "name"))
 	file, err := s.uploads.Open(chi.URLParam(r, "token"), name)
 	if err != nil {

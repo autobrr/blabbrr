@@ -78,6 +78,9 @@ impl Window {
         tx.focus("filter", false);
     }
     fn changed(&mut self, tx: &mut Tx) {
+        if self.form.busy.is_some() {
+            self.chat.stop_search();
+        }
         self.form.selected = 0;
         tx.scroll_to_instant("drawer", 0., 0.);
         self.ticket += 1;
@@ -116,6 +119,9 @@ impl Window {
                     if ev.mods.shift { -1 } else { 1 },
                 );
                 self.set_scope(&plan.place, tx);
+            }
+            Key::Enter | Key::Down if results.is_empty() && self.form.data["next"].is_number() => {
+                self.search(true);
             }
             Key::Up | Key::Down if !results.is_empty() => {
                 if ev.key == Key::Down
@@ -207,12 +213,18 @@ impl Window {
                     .gap(0.75 * rem)
                     .child(label(text, rem, 400., dim()).key("search-message").wrap());
                 if let Some(action) = action {
-                    let (retry, button) = match action {
-                        SearchAction::Retry { label } => (true, label),
-                        SearchAction::Expand { label } => (false, label),
+                    let button = match action {
+                        SearchAction::Retry { label }
+                        | SearchAction::Continue { label }
+                        | SearchAction::Expand { label } => label,
                     };
+                    let expand = matches!(action, SearchAction::Expand { .. });
+                    let action = action.clone();
                     let mut item = row()
                         .key("search-action")
+                        .disabled(
+                            self.form.stale_hits() && !matches!(action, SearchAction::Retry { .. }),
+                        )
                         .role("button")
                         .label(button)
                         .focusable(true)
@@ -226,14 +238,14 @@ impl Window {
                         .hover(hover())
                         .child(label(button, 0.875 * rem, 500., foreground()))
                         .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            if retry {
-                                s.search(false);
-                                tx.focus("filter", false);
-                            } else {
+                            if expand {
                                 s.set_scope("everywhere", tx)
+                            } else {
+                                s.search(matches!(action, SearchAction::Continue { .. }));
+                                tx.focus("filter", false);
                             }
                         });
-                    if !retry {
+                    if expand {
                         item = item.child(keycap(Typeface::default(), "Tab", rem));
                     }
                     message = message.child(item);

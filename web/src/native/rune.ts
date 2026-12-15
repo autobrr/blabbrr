@@ -64,6 +64,7 @@ import {
   roomMenu,
   roomMoves,
   searchPlan,
+  searchPage,
   appendMention,
   appendSearchFilter,
   insertMention,
@@ -222,7 +223,7 @@ type Input =
   | { op: "refreshModes" }
   | { op: "pings"; action: PingAction }
   | { op: "storage"; action: StorageAction }
-  | { op: "tick" | "network" }
+  | { op: "tick" | "network" | "stopSearch" }
   | { op: "visibility"; visible: boolean }
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
@@ -244,6 +245,8 @@ function failed(error: unknown): string {
   return error instanceof Error ? error.message : "Request failed"
 }
 
+let searchVersion = 0
+
 async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   try {
     const handlers = {
@@ -257,7 +260,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
       editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
       search: async (text, scope, before) => {
-        const result = await api.search(text, scope, before)
+        const version = ++searchVersion
+        const result = await searchPage(before, cursor => api.search(text, scope, cursor), () => searchVersion !== version)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
         const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
@@ -376,6 +380,9 @@ export function input(raw: string) {
       onShow?.()
       return
     case "network": return onNetworkChange?.()
+    case "stopSearch":
+      searchVersion++
+      return
     case "tick":
       for (const [id, timer] of timers) {
         if (timer.due <= Date.now()) {

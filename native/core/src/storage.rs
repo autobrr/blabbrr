@@ -29,6 +29,7 @@ pub struct StoragePanel {
     pub problem: Option<String>,
     pub saved: Option<String>,
     pub usage: Option<String>,
+    pub warning: Option<String>,
     pub paused: bool,
     pub picker: Option<Picker>,
     pub scope: Option<Scope>,

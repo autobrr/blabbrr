@@ -743,6 +743,9 @@ impl Chat {
             connection.picture(key, done)
         }
     }
+    pub fn stop_search(&mut self) {
+        self.apply(json!({"op":"stopSearch"}));
+    }
     pub fn request(&mut self, id: u64, call: impl Into<Call>) {
         self.apply(call.into().input(id));
     }

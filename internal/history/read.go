@@ -62,18 +62,19 @@ type Page struct {
 
 const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id`
 
-const bufferSelect = `SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
+var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
 	coalesce((SELECT max(id) FROM messages WHERE buffer_id = b.id), 0),
-	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? = ? LIMIT ?)),
-	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & ? != 0 LIMIT ?)),
-	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through` + bufferFrom
+	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d LIMIT %d)),
+	(SELECT count(*) FROM (SELECT 1 FROM messages WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d)),
+	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
+	flagConversational|flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap) + bufferFrom
 
 func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
 	return listBuffers(ctx, r.db, ` ORDER BY b.network_id, b.kind = 'server' DESC, b.folded`)
 }
 
 func listBuffers(ctx context.Context, db queryer, suffix string, args ...any) ([]domain.Buffer, error) {
-	rows, err := db.QueryContext(ctx, bufferSelect+suffix, append(bufferArgs(), args...)...)
+	rows, err := db.QueryContext(ctx, bufferSelect+suffix, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list buffers: %w", err)
 	}
@@ -85,10 +86,6 @@ func listBuffers(ctx context.Context, db queryer, suffix string, args ...any) ([
 		return []domain.Buffer{}, nil
 	}
 	return buffers, nil
-}
-
-func bufferArgs() []any {
-	return []any{flagConversational | flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap}
 }
 
 func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
@@ -271,7 +268,7 @@ func (r *Reader) Mentions(ctx context.Context, before domain.MessageID, limit in
 }
 
 func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buffer, error) {
-	return scanBuffer(db.QueryRowContext(ctx, bufferSelect+` WHERE b.id = ?`, append(bufferArgs(), id)...))
+	return scanBuffer(db.QueryRowContext(ctx, bufferSelect+` WHERE b.id = ?`, id))
 }
 
 func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {

@@ -25,7 +25,11 @@ type holderReply struct {
 }
 
 func (s *Server) holder(holder auth.Holder) holderReply {
-	return holderReply{Username: holder.Username, UploadLimit: s.uploads.Limit()}
+	result := holderReply{Username: holder.Username}
+	if s.uploads != nil {
+		result.UploadLimit = s.uploads.Limit()
+	}
+	return result
 }
 
 func (s *Server) checkSetup(w http.ResponseWriter, r *http.Request) {

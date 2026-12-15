@@ -46,9 +46,19 @@ type Reader struct {
 	window       int
 }
 
-const wordsFunction = "blabbrr_has_words"
+const (
+	wordsFunction   = "blabbrr_has_words"
+	literalFunction = "blabbrr_contains_folded"
+)
 
 var registerFunctions = sync.OnceValue(func() error {
+	if err := sqlite.RegisterDeterministicScalarFunction(literalFunction, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		folded, _ := args[1].(string)
+		return strings.Contains(strings.ToLower(text), folded), nil
+	}); err != nil {
+		return err
+	}
 	return sqlite.RegisterDeterministicScalarFunction(wordsFunction, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		text, _ := args[0].(string)
 		words, _ := args[1].(string)

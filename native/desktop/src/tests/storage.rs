@@ -71,6 +71,14 @@ fn history_settings() {
     let rt = &mut focused_window((1280., 900.));
     wait_for(rt, |s| s.chat.synced);
     open(rt);
+    assert_eq!(panel(rt).warning.as_deref(), web["warning"].as_str());
+    assert!(
+        panel(rt)
+            .usage
+            .as_deref()
+            .is_some_and(|s| s.contains("of 1.0 MiB server budget"))
+    );
+    assert!(rt.find("storage-pressure").is_some());
     for (key, name) in [
         ("storage-choose", "pick"),
         ("storage-forever", "forever"),

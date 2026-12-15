@@ -43,7 +43,7 @@ func kept(t *testing.T, dir string) []string {
 
 func TestASavedFileComesBackUnderItsLink(t *testing.T) {
 	store, dir := open(t, 1<<20)
-	saved, err := store.Save(`C:\Users\silt\Skjermbilde 2026 (1).PNG`, strings.NewReader(png+"rest"))
+	saved, err := store.Save(`C:\Users\silt\Skjermbilde 2026 (1).PNG`, strings.NewReader(png+"rest"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestASavedFileComesBackUnderItsLink(t *testing.T) {
 	if err != nil || string(body) != png+"rest" || file.Type != "image/png" || !file.Inline || file.Modified.IsZero() {
 		t.Fatalf("read %q as %s (inline %t, %v), want the bytes back as a picture", body, file.Type, file.Inline, err)
 	}
-	other, err := store.Save("Skjermbilde 2026 (1).PNG", strings.NewReader(png))
+	other, err := store.Save("Skjermbilde 2026 (1).PNG", strings.NewReader(png), nil)
 	if err != nil || other.Token == saved.Token {
 		t.Fatalf("a second file with the same name got %+v (%v), want its own link", other, err)
 	}
@@ -70,7 +70,7 @@ func TestASavedFileComesBackUnderItsLink(t *testing.T) {
 
 func TestAFileThatIsNotThereIsNotFound(t *testing.T) {
 	store, dir := open(t, 1<<20)
-	saved, err := store.Save("note.txt", strings.NewReader("hello"))
+	saved, err := store.Save("note.txt", strings.NewReader("hello"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestAFileThatIsNotThereIsNotFound(t *testing.T) {
 
 func TestAFileOverTheLimitLeavesNothingBehind(t *testing.T) {
 	store, dir := open(t, 8)
-	if saved, err := store.Save("exact.bin", strings.NewReader("12345678")); err != nil || saved.Size != 8 {
+	if saved, err := store.Save("exact.bin", strings.NewReader("12345678"), nil); err != nil || saved.Size != 8 {
 		t.Fatalf("a file of exactly the limit gave %+v (%v), want it saved", saved, err)
 	}
 	for _, check := range []struct {
@@ -132,7 +132,7 @@ func TestAFileOverTheLimitLeavesNothingBehind(t *testing.T) {
 		{"empty", strings.NewReader(""), ErrEmpty},
 		{"cut off", io.MultiReader(strings.NewReader("123"), failing{}), errCutOff},
 	} {
-		if saved, err := store.Save("big.bin", check.body); !errors.Is(err, check.want) || saved != (Saved{}) {
+		if saved, err := store.Save("big.bin", check.body, nil); !errors.Is(err, check.want) || saved != (Saved{}) {
 			t.Errorf("%s: saved %+v (%v), want %v", check.name, saved, err, check.want)
 		}
 	}
@@ -153,7 +153,7 @@ func TestUploadsCanBeTurnedOffAndOldLinksKeepWorking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := first.Save("note.txt", strings.NewReader("hello"))
+	saved, err := first.Save("note.txt", strings.NewReader("hello"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestUploadsCanBeTurnedOffAndOldLinksKeepWorking(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := off.Save("more.txt", strings.NewReader("hello")); !errors.Is(err, ErrOff) || off.Limit() != 0 {
+		if _, err := off.Save("more.txt", strings.NewReader("hello"), nil); !errors.Is(err, ErrOff) || off.Limit() != 0 {
 			t.Errorf("with the limit %d a save gave %v and the limit reads %d, want uploads off", limit, err, off.Limit())
 		}
 		file, err := off.Open(saved.Token, saved.Name)
@@ -215,7 +215,7 @@ func TestOnlyPicturesSoundVideoAndTextOpenInTheBrowser(t *testing.T) {
 		{"zipped.mov", "PK\x03\x04\x14\x00", "application/octet-stream", false},
 		{"paper.avif", "%PDF-1.7\n", "application/octet-stream", false},
 	} {
-		saved, err := store.Save(check.name, strings.NewReader(check.body))
+		saved, err := store.Save(check.name, strings.NewReader(check.body), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
