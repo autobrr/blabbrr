@@ -37,15 +37,17 @@ async function checkCleanup() {
   const name = "#help"
   const id = (await current()).rooms.find(room => room.name === name).id
   assert.match(process.env.BLABBRR_SIM_PORT, /^\d+$/)
+  const nickChanges = 12000
   const guest = ircVisitor("pastvisitor", "127.0.0.1:" + process.env.BLABBRR_SIM_PORT)
   try {
     await guest.ready
     const present = async expected => page.waitForFunction(async ({ id, expected }) => {
       const result = await fetch("/api/buffers/" + id + "/members")
-      return result.ok && (await result.json()).members.some(member => member.nick === "pastvisitor") === expected
-    }, { id, expected }, { polling: 100 })
+      return result.ok && (await result.json()).members.some(member => member.nick.startsWith("pastvisitor")) === expected
+    }, { id, expected }, { polling: 100, timeout: 30000 })
     guest.send("JOIN " + name)
     await present(true)
+    for (let i = 0; i < nickChanges; i++) guest.send("NICK pastvisitor" + (i % 2))
     guest.send("PART " + name + " :finished")
     await present(false)
   } finally { guest.close() }
@@ -90,7 +92,32 @@ async function checkCleanup() {
   await button(review).click()
   await read("No events to remove")
   assert.equal(await button(remove).count(), 0)
-  return { clean, review, remove }
+  await button("Cancel").click()
+  await join.click()
+  const nick = form.getByRole("checkbox", { name: "Nick changes", exact: true })
+  await nick.click()
+  await button(review).click()
+  await read(`Permanently delete ${nickChanges} events?`)
+  await button(remove).click()
+  const stop = "Stop cleanup"
+  const stopped = "Cleanup stopped. Preview again to finish."
+  await form.getByRole("status").filter({ hasText: /^Removing past events · [1-9]/ }).waitFor()
+  await button(stop).click()
+  await form.getByRole("status").filter({ hasText: stopped }).waitFor()
+  const { cleanup, expired } = await current()
+  assert.equal(cleanup.state, "stopped")
+  assert.equal(cleanup.total, nickChanges)
+  assert.ok(cleanup.removed > 0 && cleanup.removed < cleanup.total)
+  assert.equal(expired, after.expired + cleanup.removed)
+  await read(`${stopped} · ${cleanup.removed} of ${nickChanges} events deleted`)
+  assert.equal(await button(stop).count(), 0)
+  const remaining = nickChanges - cleanup.removed
+  await button(clean).click()
+  await nick.click()
+  await button(review).click()
+  await read(`Permanently delete ${remaining} events?`)
+  await button(remove).waitFor()
+  return { clean, review, remove, stop, stopped, remaining }
 }
 
 async function checkLogging(id) {

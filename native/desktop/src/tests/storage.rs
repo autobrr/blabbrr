@@ -330,4 +330,44 @@ fn past_events(rt: &mut Runtime<Window>, web: &Value) {
     let review = panel(rt).cleanup.unwrap().review.unwrap();
     assert_eq!(review.heading, "No events to remove");
     assert!(review.confirm.is_none() && rt.find("cleanup-confirm").is_none());
+    edit_click(rt, "cleanup-cancel");
+    edit_click(rt, "cleanup-part");
+    edit_click(rt, "cleanup-nick");
+    edit_click(rt, "cleanup-review");
+    ready(rt);
+    let total = web["remaining"].as_u64().unwrap();
+    assert_eq!(
+        panel(rt).cleanup.unwrap().review.unwrap().heading,
+        format!("Permanently delete {total} events?")
+    );
+    edit_click(rt, "cleanup-confirm");
+    wait_until(rt, |rt| {
+        panel(rt)
+            .progress
+            .is_some_and(|p| p.stop.is_some() && !p.detail.starts_with('0'))
+    });
+    named_control(&rt.elements(), "storage-stop", "button", &web["stop"]);
+    edit_click(rt, "storage-stop");
+    wait_until(rt, |rt| {
+        panel(rt)
+            .progress
+            .is_some_and(|p| p.title == web["stopped"])
+    });
+    assert!(rt.find("storage-stop").is_none());
+    let progress = panel(rt).progress.unwrap();
+    let removed: u64 = progress.detail.split_once(' ').unwrap().0.parse().unwrap();
+    assert!(removed > 0 && removed < total);
+    let status = format!("{} · {removed} of {total} events deleted", progress.title);
+    assert!(rt.elements().iter().any(|e| !e.exiting
+        && e.key.as_deref() == Some("storage-progress")
+        && e.text.as_deref() == Some(&status)));
+    edit_click(rt, "storage-clean");
+    edit_click(rt, "cleanup-nick");
+    edit_click(rt, "cleanup-review");
+    ready(rt);
+    assert_eq!(
+        panel(rt).cleanup.unwrap().review.unwrap().heading,
+        format!("Permanently delete {} events?", total - removed)
+    );
+    named_control(&rt.elements(), "cleanup-confirm", "button", &web["remove"]);
 }
