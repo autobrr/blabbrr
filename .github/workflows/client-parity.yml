@@ -10,6 +10,15 @@ on:
         required: false
       MACOS_SIGNING_PASSWORD:
         required: false
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/client-parity.yml"
+      - "native/**"
+      - "web/**"
+      - "!web/**/*.go"
+      - "!**/*.md"
+      - "Makefile"
 
 permissions:
   contents: read
@@ -59,6 +68,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - if: github.ref_type != 'tag'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 11.1.2
@@ -71,13 +84,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core desktop-file-utils
-      - if: github.event_name == 'pull_request'
-        run: make web-deps
+      - if: github.ref_type != 'tag'
+        run: |
+          make web-deps
+          pnpm --dir web exec playwright-core install --with-deps chromium --no-shell
+      - name: Check pane timing, scrolling and viewport changes
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
+        run: make -o web-deps parity-timing
+      - name: Check pane timing and viewport changes in Chromium and WebKit
+        if: runner.os == 'macOS' && github.ref_type != 'tag'
+        run: |
+          pnpm --dir web exec playwright-core install webkit
+          make -o web-deps parity-macos-timing
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: native
           key: ${{ github.ref_type == 'tag' && 'release' || 'test' }}
+      - name: Check shared code, Rune and remaining browser scenarios
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
+        run: make -o web-deps parity-shared rune-remaining
+      - name: Check Rune on macOS
+        if: runner.os == 'macOS' && github.ref_type != 'tag'
+        run: make -o web-deps parity-macos-remaining
       - name: Load the macOS signing certificate
         if: runner.os == 'macOS' && (github.event_name == 'pull_request' || github.ref_type == 'tag')
         env:
