@@ -115,7 +115,7 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 	wanted.hotOnly = separate
 	end := time.Now().Add(searchBudget)
 	for round := 0; ; round++ {
-		var archive blockWindow
+		windowPlan := plan
 		switch plan {
 		case planTimeIndex:
 			wanted.after = 0
@@ -141,25 +141,14 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 			if round == 0 {
 				size = max(wanted.limit*2, 128)
 			}
-			wanted.after, err = wanted.indexedThrough(ctx, tx, before, size)
-			wanted.after = max(wanted.after, wanted.segment.first-1)
-		}
-		if err == nil && separate {
-			archive, err = wanted.blocks(ctx, tx, before, end)
+			windowPlan, wanted.after, err = wanted.indexedWindow(ctx, tx, before, size)
 		}
 		if err != nil {
 			return SearchResult{}, err
 		}
-		statement, args := wanted.statement(plan, before)
-		batch, err := queryMessages(ctx, tx, statement, args...)
+		batch, err := wanted.readWindow(ctx, tx, windowPlan, before, end)
 		if err != nil {
-			return SearchResult{}, fmt.Errorf("search: %w", err)
-		}
-		if separate {
-			batch, err = wanted.withArchived(ctx, tx, before, archive, batch)
-			if err != nil {
-				return SearchResult{}, err
-			}
+			return SearchResult{}, err
 		}
 		remaining := wanted.limit - len(result.Hits)
 		if len(batch) > remaining {
@@ -177,6 +166,23 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 			return result, nil
 		}
 	}
+}
+
+func (s *search) readWindow(ctx context.Context, db queryer, plan searchPlan, before domain.MessageID, end time.Time) ([]domain.Message, error) {
+	var archive blockWindow
+	if s.hotOnly {
+		var err error
+		archive, err = s.blocks(ctx, db, before, end)
+		if err != nil || archive.page != nil {
+			return archive.page, err
+		}
+	}
+	statement, args := s.statement(plan, before)
+	batch, err := queryMessages(ctx, db, statement, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search: %w", err)
+	}
+	return s.withArchived(ctx, db, before, archive, batch)
 }
 
 func (r *Reader) choosePlan(ctx context.Context, db queryer, wanted search, before domain.MessageID) (searchPlan, error) {

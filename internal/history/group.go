@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"strings"
+	"sync"
 )
 
 const (
@@ -52,7 +53,18 @@ func groupPositions(text string, yield func(int) bool) bool {
 	return true
 }
 
-func unpackGroup(data []byte) []byte {
+var groupScratch = sync.Pool{New: func() any { return new([groupBytes + 4]byte) }}
+
+func packedGroupMayMatch(data []byte, terms []string) bool {
+	if len(data) == 0 {
+		return true
+	}
+	buf := groupScratch.Get().(*[groupBytes + 4]byte)
+	defer groupScratch.Put(buf)
+	return groupMayMatch(unpackGroup(data, buf[:0]), terms)
+}
+
+func unpackGroup(data, dst []byte) []byte {
 	if len(data) == 0 || len(data) > groupBytes+1024 {
 		return nil
 	}
@@ -60,7 +72,7 @@ func unpackGroup(data []byte) []byte {
 	if err != nil {
 		return nil
 	}
-	raw, err := d.DecodeAll(data, make([]byte, 0, groupBytes+4))
+	raw, err := d.DecodeAll(data, dst)
 	if err != nil {
 		return nil
 	}
@@ -191,6 +203,7 @@ func saveGroup(ctx context.Context, db *sql.DB, stripe int64, summary []byte, ma
 }
 
 func verifyGroups(ctx context.Context, db *sql.DB) error {
+	var scratch []byte
 	var after int64 = -1
 	for {
 		var stripe int64
@@ -206,7 +219,10 @@ func verifyGroups(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return err
 		}
-		if n == 0 || !bytes.Equal(expected, unpackGroup(summary)) || !bytes.Equal(masks.catalog, catalog) {
+		if scratch == nil {
+			scratch = make([]byte, 0, groupBytes+4)
+		}
+		if n == 0 || !bytes.Equal(expected, unpackGroup(summary, scratch)) || !bytes.Equal(masks.catalog, catalog) {
 			return fmt.Errorf("check compressed group %d: %w", stripe, errBlock)
 		}
 		if err := masks.verify(ctx, db, stripe); err != nil {

@@ -80,11 +80,17 @@ func (q Query) indexedCandidates() string {
 	return strings.Join(trigrams, " AND ")
 }
 
-func (s search) indexedThrough(ctx context.Context, db queryer, before domain.MessageID, size int) (domain.MessageID, error) {
+func (s search) indexedWindow(ctx context.Context, db queryer, before domain.MessageID, size int) (searchPlan, domain.MessageID, error) {
+	if s.hotOnly {
+		latest, err := s.scanThrough(ctx, db, before, 0)
+		if err != nil || latest < s.segment.first {
+			return planScan, latest, err
+		}
+	}
 	var floor domain.MessageID
 	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT f.rowid FROM `+s.segment.name()+` f WHERE `+s.segment.name()+` MATCH ? AND f.rowid<? ORDER BY f.rowid DESC LIMIT 1 OFFSET ?),0)`, s.query.indexedCandidates(), before, size).Scan(&floor)
 	if err != nil {
-		return 0, fmt.Errorf("seek search index window: %w", err)
+		return planTextIndex, 0, fmt.Errorf("seek search index window: %w", err)
 	}
-	return floor, nil
+	return planTextIndex, max(floor, s.segment.first-1), nil
 }

@@ -23,7 +23,8 @@ const (
 )
 
 type blockWindow struct {
-	ids []domain.MessageID
+	ids  []domain.MessageID
+	page []domain.Message
 }
 
 func (s *search) blocks(ctx context.Context, db queryer, before domain.MessageID, end time.Time) (blockWindow, error) {
@@ -45,12 +46,18 @@ func (s *search) blocks(ctx context.Context, db queryer, before domain.MessageID
 	args := []any{s.after, stripe + blockSpan, before}
 	if len(terms) > 0 {
 		var filter, catalog []byte
-		err := db.QueryRowContext(ctx, "SELECT summary,catalog FROM history_block_filters WHERE stripe=?", stripe/blockSpan).Scan(&filter, &catalog)
+		err := db.QueryRowContext(ctx, "SELECT summary FROM history_block_filters WHERE stripe=?", stripe/blockSpan).Scan(&filter)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return blockWindow{}, fmt.Errorf("read history group filter: %w", err)
 		}
-		if !groupMayMatch(unpackGroup(filter), terms) {
+		if !packedGroupMayMatch(filter, terms) {
 			return blockWindow{}, nil
+		}
+		if err == nil {
+			err = db.QueryRowContext(ctx, "SELECT catalog FROM history_block_filters WHERE stripe=?", stripe/blockSpan).Scan(&catalog)
+			if err != nil {
+				return blockWindow{}, fmt.Errorf("read compressed search directory: %w", err)
+			}
 		}
 		candidates, err := candidateBlocks(ctx, db, int64(stripe/blockSpan), catalog, terms, s.query.Words)
 		if err != nil {
@@ -92,7 +99,8 @@ func (s *search) blocks(ctx context.Context, db queryer, before domain.MessageID
 	}
 	defer rows.Close()
 	var window blockWindow
-	seen, decoded := 0, 0
+	seen, decoded, checked := 0, 0, 0
+	probed := false
 	for rows.Next() {
 		var id int64
 		var last domain.MessageID
@@ -125,8 +133,19 @@ func (s *search) blocks(ctx context.Context, db queryer, before domain.MessageID
 			if line.id <= s.after || line.id >= before {
 				continue
 			}
+			checked++
 			if s.query.likelyMatch(line.text, terms) {
 				window.ids = append(window.ids, line.id)
+			}
+		}
+		if !probed && len(window.ids) >= min(s.limit, 8) && len(window.ids)*8 >= checked && last >= before-s.probeSize() {
+			probed = true
+			page, err := s.densePage(ctx, db, before)
+			if err != nil {
+				return blockWindow{}, err
+			}
+			if len(page) > s.limit {
+				return blockWindow{page: page}, nil
 			}
 		}
 		if len(window.ids) > 2*candidateBudget {
@@ -137,6 +156,23 @@ func (s *search) blocks(ctx context.Context, db queryer, before domain.MessageID
 		return blockWindow{}, fmt.Errorf("collect history summaries: %w", err)
 	}
 	return window, nil
+}
+
+func (s search) probeSize() domain.MessageID {
+	return domain.MessageID(min(480, 12*s.limit))
+}
+
+func (s search) densePage(ctx context.Context, db queryer, before domain.MessageID) ([]domain.Message, error) {
+	if before-s.after <= domain.MessageID(s.limit+1) || s.scope != 0 || s.query.Before != 0 || s.query.After != 0 {
+		return nil, nil
+	}
+	if where, _ := s.indexConditions(); len(where) > 0 {
+		return nil, nil
+	}
+	s.after = max(s.after, before-1-s.probeSize())
+	s.hotOnly = false
+	stmt, args := s.statement(planScan, before)
+	return queryMessages(ctx, db, stmt, args...)
 }
 
 func (s search) withArchived(ctx context.Context, db queryer, before domain.MessageID, window blockWindow, hits []domain.Message) ([]domain.Message, error) {
