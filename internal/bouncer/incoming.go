@@ -3,13 +3,19 @@ package bouncer
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
-const burstLimit = 64
+const (
+	burstLimit   = 64
+	drainTimeout = 5 * time.Second
+	burstDelay   = 2 * time.Millisecond
+)
 
 type operation struct {
 	run        func(context.Context)
@@ -18,56 +24,107 @@ type operation struct {
 	line       *ircconn.Line
 }
 
-func (b *Bouncer) process(ctx context.Context) {
-	incoming := context.WithoutCancel(ctx)
+func (b *Bouncer) process(ctx context.Context) error {
+	incoming, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		timer := time.NewTimer(drainTimeout)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			cancel()
+		case <-incoming.Done():
+		}
+	})
+	defer stop()
 	var pending []history.Draft
 	var outbound []delivery
+	timer := time.NewTimer(burstDelay)
+	timer.Stop()
+	defer timer.Stop()
+	var due <-chan time.Time
+	var last time.Time
 	flush := func() {
 		if len(pending) == 0 {
 			return
 		}
+		due = nil
 		b.storeIncoming(incoming, pending, outbound)
 		clear(outbound)
 		outbound = outbound[:0]
 		clear(pending)
 		pending = pending[:0]
 	}
-	defer flush()
+	receive := func(op operation) {
+		if running := b.currentNetwork(op.network, op.generation); running != nil {
+			if !op.line.Received.IsZero() {
+				longest(time.Since(op.line.Received), &b.ingestStats.longestWait)
+			}
+			if op.line.Joined != nil || op.line.Left {
+				flush()
+				running.live.membership(op.line)
+			}
+			draft, err := b.draft(incoming, running, *op.line, 0, flush)
+			if err != nil {
+				running.live.prepare(op.line).finish(err)
+				b.ingestStats.failures.Add(1)
+				b.log.Error().Err(err).Msg("could not prepare an incoming line")
+			} else {
+				pending = append(pending, draft)
+				if b.options.Autobrr {
+					outbound = append(outbound, running.live.prepare(op.line))
+				}
+			}
+		}
+		now := time.Now()
+		quiet := len(b.ops) == 0 && now.Sub(last) >= 2*burstDelay
+		last = now
+		if len(pending) >= burstLimit || quiet {
+			flush()
+		} else if len(pending) > 0 && due == nil {
+			timer.Reset(burstDelay)
+			due = timer.C
+		}
+	}
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			return
+		case <-due:
+			flush()
 		case op := <-b.ops:
 			if op.run != nil {
 				flush()
 				op.run(ctx)
-				continue
-			}
-			if running := b.currentNetwork(op.network, op.generation); running != nil {
-				if op.line.Joined != nil || op.line.Left {
-					flush()
-					running.live.membership(op.line)
-				}
-				draft, err := b.draft(incoming, running, *op.line, 0, flush)
-				if err != nil {
-					running.live.prepare(op.line).finish(err)
-					b.log.Error().Err(err).Str("target", op.line.Target).Msg("could not prepare an incoming line")
-				} else {
-					pending = append(pending, draft)
-					if b.options.Autobrr {
-						outbound = append(outbound, running.live.prepare(op.line))
-					}
-				}
-			}
-			if len(pending) >= burstLimit || len(b.ops) == 0 {
-				flush()
+			} else {
+				receive(op)
 			}
 		}
 	}
+	close(b.draining)
+	b.submitting.Lock()
+	close(b.ops)
+	b.submitting.Unlock()
+	for op := range b.ops {
+		if incoming.Err() != nil {
+			break
+		}
+		if op.line != nil {
+			receive(op)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	if incoming.Err() != nil {
+		return fmt.Errorf("could not finish saving incoming messages before shutdown: %w", context.DeadlineExceeded)
+	}
+	return nil
 }
 
 func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) {
+	started := time.Now()
 	_, err := b.appendLines(ctx, drafts)
+	longest(time.Since(started), &b.ingestStats.longestWrite)
 	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
 		for i := range drafts {
 			var line []delivery
@@ -84,6 +141,7 @@ func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, out
 	if err == nil {
 		return
 	}
+	b.ingestStats.failures.Add(int64(len(drafts)))
 	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
 }
 

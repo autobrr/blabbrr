@@ -18,7 +18,7 @@ import (
 
 const (
 	maxFeedChannels  = 64
-	maxFeedLines     = 256
+	maxFeedLines     = 1024
 	MaxAnnounceDelay = 2 * time.Second
 )
 
@@ -26,7 +26,10 @@ var (
 	ErrAutobrrLogin   = errors.New("autobrr: invalid network password")
 	ErrFeedBusy       = errors.New("autobrr: the network already has a subscriber")
 	errMembershipLost = errors.New("autobrr: upstream membership lost")
-	errSlowFeed       = errors.New("autobrr: delivery fell behind")
+	errFullFeed       = errors.New("autobrr: queue full")
+	errLateFeed       = errors.New("autobrr: announcement too old")
+	errLongFeed       = errors.New("autobrr: announcement too long")
+	errLostWrite      = errors.New("autobrr: history write failed")
 )
 
 func IssueAutobrrGrant(ctx context.Context, store *history.Store, name string, channels []string) (string, error) {
@@ -270,16 +273,20 @@ func (d delivery) finish(err error) {
 		return
 	}
 	if err != nil {
-		d.feed.cancel(errors.New("autobrr: history write failed"))
+		d.feed.cancel(errLostWrite)
 		return
 	}
-	if len(d.line.Nick)+len(d.line.Target)+len(d.line.Text) > 512 || time.Since(d.line.Received) > MaxAnnounceDelay {
-		d.feed.cancel(errSlowFeed)
+	if len(d.line.Nick)+len(d.line.Target)+len(d.line.Text) > 512 {
+		d.feed.cancel(errLongFeed)
+		return
+	}
+	if time.Since(d.line.Received) > MaxAnnounceDelay {
+		d.feed.cancel(errLateFeed)
 		return
 	}
 	select {
 	case d.feed.lines <- d.line:
 	default:
-		d.feed.cancel(errSlowFeed)
+		d.feed.cancel(errFullFeed)
 	}
 }

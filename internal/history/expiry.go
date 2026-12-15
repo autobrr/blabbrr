@@ -195,6 +195,7 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 	if err := tx.Commit(); err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("commit expiry: %w", err)
 	}
+	s.wrote(len(removed))
 	return buffer, len(removed), nil
 }
 

@@ -78,6 +78,7 @@ type Options struct {
 }
 
 type Bouncer struct {
+	ingestStats     ingestion
 	maintenanceWake chan struct{}
 	retention       []pendingRetention
 	previewSlot     chan struct{}
@@ -87,6 +88,8 @@ type Bouncer struct {
 	log             zerolog.Logger
 	options         Options
 	ops             chan operation
+	submitting      guard.RWMutex
+	draining        chan struct{}
 	stopped         chan struct{}
 	ready           chan struct{}
 	sends           singleflight.Group
@@ -123,6 +126,7 @@ func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Opti
 		log:             log,
 		options:         options,
 		ops:             make(chan operation, operationQueue),
+		draining:        make(chan struct{}),
 		stopped:         make(chan struct{}),
 		ready:           make(chan struct{}),
 		iconWake:        make(chan struct{}, 1),
@@ -155,8 +159,7 @@ func (b *Bouncer) Run(ctx context.Context) error {
 		go b.fetchIcons(ctx, source)
 		go b.findUpstreams(ctx)
 	}
-	b.process(ctx)
-	return nil
+	return b.process(ctx)
 }
 
 func (b *Bouncer) startSavedNetworks(ctx context.Context) error {
@@ -482,7 +485,18 @@ func (b *Bouncer) enqueue(ctx context.Context, run func(context.Context)) error 
 }
 
 func (b *Bouncer) queue(ctx context.Context, operation operation) error {
+	b.submitting.RLock()
+	defer b.submitting.RUnlock()
 	select {
+	case <-b.draining:
+		return ErrStopped
+	case <-b.stopped:
+		return ErrStopped
+	default:
+	}
+	select {
+	case <-b.draining:
+		return ErrStopped
 	case b.ops <- operation:
 		return nil
 	case <-ctx.Done():

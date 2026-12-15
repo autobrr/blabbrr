@@ -75,17 +75,18 @@ type RoomRetention struct {
 }
 
 type Storage struct {
-	FileBytes     int64              `json:"fileBytes"`
-	WALBytes      int64              `json:"walBytes"`
-	Paused        bool               `json:"paused"`
-	Revision      int64              `json:"revision"`
-	Default       Retention          `json:"default"`
-	Networks      []NetworkRetention `json:"networks"`
-	Rooms         []RoomRetention    `json:"rooms"`
-	DatabaseBytes int64              `json:"databaseBytes"`
-	ReusableBytes int64              `json:"reusableBytes"`
-	Expired       int64              `json:"expired"`
-	LastCheck     int64              `json:"lastCheck"`
+	PendingWALPages int64              `json:"pendingWalPages,omitempty"`
+	FileBytes       int64              `json:"fileBytes"`
+	WALBytes        int64              `json:"walBytes"`
+	Paused          bool               `json:"paused"`
+	Revision        int64              `json:"revision"`
+	Default         Retention          `json:"default"`
+	Networks        []NetworkRetention `json:"networks"`
+	Rooms           []RoomRetention    `json:"rooms"`
+	DatabaseBytes   int64              `json:"databaseBytes"`
+	ReusableBytes   int64              `json:"reusableBytes"`
+	Expired         int64              `json:"expired"`
+	LastCheck       int64              `json:"lastCheck"`
 }
 
 func (r *Reader) Storage(ctx context.Context, detect func(string, string) string) (Storage, error) {
@@ -103,6 +104,7 @@ func (r *Reader) Storage(ctx context.Context, detect func(string, string) string
 	if err != nil {
 		return Storage{}, err
 	}
+	current.PendingWALPages = r.waitingPages.Load()
 	current.WALBytes, err = fileSize(r.path + "-wal")
 	return current, err
 }

@@ -2,9 +2,11 @@ package bouncer
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -254,5 +256,70 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 	appended, ok := (<-events.Events()).(domain.MessageAppended)
 	if !ok || appended.Message.Text != "after" {
 		t.Fatalf("wrong event %+v", appended)
+	}
+}
+
+func TestShutdownFinishesMessagesAlreadyQueued(t *testing.T) {
+	b, sink, stop := queuedChat(t, operationQueue)
+	entered, release := make(chan struct{}), make(chan struct{})
+	if err := b.enqueue(t.Context(), func(context.Context) { close(entered); <-release }); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	for i := range burstLimit + 9 {
+		sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: strconv.Itoa(i), Time: time.Now()})
+	}
+	stop()
+	close(release)
+	select {
+	case <-b.stopped:
+	case <-time.After(waitLimit):
+		t.Fatal("bouncer did not stop")
+	}
+	head, err := b.reader.Head(t.Context())
+	if err != nil || head != burstLimit+9 {
+		t.Fatalf("after shutdown, got head %d, err %v", head, err)
+	}
+	for i := range burstLimit + 9 {
+		got, err := b.reader.Message(t.Context(), domain.MessageID(i+1))
+		if err != nil || got.Text != strconv.Itoa(i) {
+			t.Fatalf("line %d after shutdown: %+v %v", i, got, err)
+		}
+	}
+}
+
+func TestFullQueueStopsAcceptingMessagesAndReleasesBlockedSenders(t *testing.T) {
+	b, sink, stop := queuedChat(t, 1)
+	busy, release := make(chan struct{}), make(chan struct{})
+	if err := b.enqueue(t.Context(), func(context.Context) { close(busy); <-release }); err != nil {
+		t.Fatal(err)
+	}
+	<-busy
+	sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: "before shutdown", Time: time.Now()})
+	var senders sync.WaitGroup
+	ready := make(chan struct{})
+	for range 64 {
+		senders.Go(func() {
+			<-ready
+			if err := b.queue(t.Context(), operation{run: func(context.Context) { t.Error("ran during shutdown") }}); !errors.Is(err, ErrStopped) {
+				t.Errorf("full queue allowed an event after cancellation: %v", err)
+			}
+		})
+	}
+	close(ready)
+	stop()
+	close(release)
+	senders.Wait()
+	select {
+	case <-b.stopped:
+	case <-time.After(waitLimit):
+		t.Fatal("shutdown stalled with a full queue")
+	}
+	if err := b.enqueue(t.Context(), func(context.Context) { t.Error("ran after shutdown") }); !errors.Is(err, ErrStopped) {
+		t.Fatal(err)
+	}
+	got, err := b.reader.Message(t.Context(), 1)
+	if err != nil || got.Text != "before shutdown" {
+		t.Fatalf("queued message: %+v %v", got, err)
 	}
 }
