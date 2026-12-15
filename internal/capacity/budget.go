@@ -28,6 +28,8 @@ type Report struct {
 	Database int64   `json:"database"`
 	Free     *int64  `json:"free"`
 	Pending  int64   `json:"pending"`
+	held     int64
+	block    int64
 }
 
 func (r Report) State() string {
@@ -36,7 +38,7 @@ func (r Report) State() string {
 	}
 	near := func(value, limit int64) bool { return limit > 0 && value >= limit-limit/10 }
 	if near(r.Files+r.Pending, r.Limits.Uploads) || near(r.Files+r.Pending+r.Database, r.Limits.Storage) ||
-		r.Free != nil && *r.Free-r.Pending <= r.Limits.Reserve+r.Limits.Reserve/2 {
+		r.Free != nil && *r.Free-r.held <= r.Limits.Reserve+r.Limits.Reserve/2 {
 		return "low"
 	}
 	return "ok"
@@ -44,23 +46,27 @@ func (r Report) State() string {
 
 func (r Report) available() int64 {
 	var left int64 = math.MaxInt64
-	if r.Free != nil {
-		left = *r.Free - r.Limits.Reserve
-	}
 	if r.Limits.Storage > 0 {
 		left = min(left, r.Limits.Storage-r.Files-r.Database)
 	}
 	if r.Limits.Uploads > 0 {
 		left = min(left, r.Limits.Uploads-r.Files)
 	}
-	return left - r.Pending
+	left -= r.Pending
+	if r.Free != nil {
+		block := max(1, r.block)
+		blocks := (*r.Free - r.Limits.Reserve - r.held) / block
+		left = min(left, max(0, blocks-1)*block)
+	}
+	return left
 }
 
 type Budget struct {
 	dir              string
 	bounds           Limits
-	free             func(string) (*int64, error)
+	free             func(string) (*int64, int64, error)
 	mu               guard.Mutex
+	active           map[*Reservation]*os.File
 	uploads, pending int64
 	changes          uint64
 	countErr         error
@@ -71,7 +77,7 @@ func Open(ctx context.Context, dir string, limits Limits) (*Budget, error) {
 	if limits.Storage < 0 || limits.Uploads < 0 || limits.Reserve < 0 {
 		return nil, errors.New("storage limits must be nonnegative")
 	}
-	b := &Budget{dir: dir, bounds: limits, free: Free}
+	b := &Budget{dir: dir, bounds: limits, free: diskSpace, active: make(map[*Reservation]*os.File)}
 	if err := b.Refresh(ctx); err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -151,18 +157,25 @@ func (b *Budget) usage() (Report, error) {
 	if b.countErr != nil {
 		return Report{}, b.countErr
 	}
-	free, err := b.free(b.dir)
+	var held int64
+	for reservation, file := range b.active {
+		held += reservation.outstanding(file)
+	}
+	free, block, err := b.free(b.dir)
 	if err != nil {
 		return Report{}, err
 	}
-	if other, err := b.free(filepath.Join(b.dir, "uploads")); err != nil {
+	if other, unit, err := b.free(filepath.Join(b.dir, "uploads")); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return Report{}, err
 		}
-	} else if other != nil && (free == nil || *other < *free) {
-		free = other
+	} else if other != nil {
+		block = unit
+		if free == nil || *other < *free {
+			free = other
+		}
 	}
-	r := Report{Limits: b.bounds, Files: b.uploads, Pending: b.pending, Free: free}
+	r := Report{Limits: b.bounds, Files: b.uploads, Pending: b.pending, Free: free, block: block, held: held}
 	for _, name := range []string{"snug.db", "snug.db-wal", "snug.db-shm"} {
 		info, err := os.Stat(filepath.Join(b.dir, name))
 		if errors.Is(err, os.ErrNotExist) {
@@ -176,25 +189,60 @@ func (b *Budget) usage() (Report, error) {
 	return r, nil
 }
 
-func (b *Budget) Reserve(size int64) (func(int64), error) {
+type Reservation struct {
+	budget *Budget
+	size   int64
+	block  int64
+}
+
+func (r *Reservation) outstanding(file *os.File) int64 {
+	if r.block == 0 {
+		return 0
+	}
+	rounded := (r.size + r.block - 1) / r.block * r.block
+	if file == nil {
+		return rounded + r.block
+	}
+	return max(0, rounded-allocated(file))
+}
+
+func (b *Budget) Reserve(size int64) (*Reservation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := b.usage()
 	if err != nil {
 		return nil, err
 	}
-	if size < 0 || size > r.available() {
+	if size <= 0 || size > r.available() {
 		return nil, ErrSpace
 	}
+	reservation := &Reservation{budget: b, size: size, block: r.block}
+	b.active[reservation] = nil
 	b.pending += size
 	b.changes++
-	return func(written int64) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.pending -= size
-		b.uploads += written
-		b.changes++
-	}, nil
+	return reservation, nil
+}
+
+func (r *Reservation) Track(file *os.File) {
+	b := r.budget
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.active[r] = file
+}
+
+func (r *Reservation) Finish(written int64) {
+	b := r.budget
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.active, r)
+	b.pending -= r.size
+	b.uploads += written
+	b.changes++
+}
+
+func Free(dir string) (*int64, error) {
+	free, _, err := diskSpace(dir)
+	return free, err
 }
 
 func Require(dir string, size int64) error {

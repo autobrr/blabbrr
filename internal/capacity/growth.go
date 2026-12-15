@@ -63,7 +63,7 @@ func (first usageSample) growth(now time.Time, current Report) *Growth {
 		estimate(limit-current.Files-current.Pending, current.Files-first.uploads)
 	}
 	if current.Free != nil {
-		estimate(*current.Free-current.Limits.Reserve-current.Pending, added)
+		estimate(*current.Free-current.Limits.Reserve-current.held, added)
 	}
 	return &g
 }

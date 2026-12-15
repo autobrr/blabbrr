@@ -53,6 +53,12 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const [where, setWhere] = useState<SearchScope>(() => searchPlan("", room, request.scope ?? lastPlace.read()).where)
   const [text, setText] = useState(request.text)
   const [cursor, setCursor] = useState(0)
+  const revision = useRef(0)
+  const edit = (value: string) => {
+    revision.current++
+    setText(value)
+    setCursor(0)
+  }
   const [now] = useState(() => Date.now())
   const listId = useId()
   const hintId = useId()
@@ -70,7 +76,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     .map(buffer => [buffer.id, buffer.historyVersion].join("/")).sort().join(",")
   const search = useInfiniteQuery({
     queryKey: ["search", asked, inside, history],
-    queryFn: ({ pageParam, signal }) => searchPage(pageParam, before => lookups.search(asked, inside, before, signal), () => signal.aborted),
+    queryFn: ({ pageParam, signal }) => {
+      const started = revision.current
+      return searchPage(pageParam, before => lookups.search(asked, inside, before, signal), () => signal.aborted || started !== revision.current)
+    },
     initialPageParam: null as MessageId | null,
     getNextPageParam: (last) => last.next ?? null,
     enabled: asked !== "",
@@ -115,6 +124,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const pick = (hit: Message) => onJump(hit.buffer, hit.id)
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Tab") {
       event.preventDefault()
       event.stopPropagation()
@@ -158,10 +168,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           aria-describedby={hintId}
           aria-activedescendant={selected === undefined ? undefined : `${listId}-${selected.id}`}
           enterKeyHint="search"
-          onChange={(event) => {
-            setText(event.target.value)
-            setCursor(0)
-          }}
+          onChange={(event) => edit(event.target.value)}
           onKeyDown={onKeyDown}
         />
         <DialogClose asChild>
@@ -219,7 +226,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
             <div className="search-filters" style={{ "--tip-width": `${String(layout.searchTipMin)}rem` } as CSSProperties}>
               {searchTips.map((tip) => (
                 <button key={tip.example} type="button" className="search-filter" onClick={() => {
-                  setText(appendSearchFilter(text, tip.example))
+                  edit(appendSearchFilter(text, tip.example))
                   resumeTyping()
                 }}>
                   <code>{tip.example}</code>

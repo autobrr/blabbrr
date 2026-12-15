@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+func TestReserveLeavesSpaceForStagingAndWholeFileBlocks(t *testing.T) {
+	const block = 4096
+	b, err := Open(t.Context(), t.TempDir(), Limits{Reserve: 64 << 20, Uploads: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := b.bounds.Reserve + block
+	b.free = func(string) (*int64, int64, error) { return &free, block, nil }
+	if _, err := b.Reserve(1); !errors.Is(err, ErrSpace) {
+		t.Fatal("one free block cannot fit a file and directory", err)
+	}
+	free += block
+	first, err := b.Reserve(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Reserve(1); !errors.Is(err, ErrSpace) {
+		t.Error("two uploads claimed the same free blocks", err)
+	}
+	first.Finish(1)
+	if _, err := b.Reserve(1); err != nil {
+		t.Fatal("block rounding reduced the logical quota", err)
+	}
+}
+
 func TestBudgetProtectsLiveHistoryAndAccountsForConcurrentUploads(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "uploads"), 0o700); err != nil {
@@ -28,7 +53,7 @@ func TestBudgetProtectsLiveHistoryAndAccountsForConcurrentUploads(t *testing.T) 
 		t.Fatal(err)
 	}
 	free := int64(1000)
-	b.free = func(string) (*int64, error) { return &free, nil }
+	b.free = func(string) (*int64, int64, error) { return &free, 1, nil }
 	usage := func(want string, files, pending int64) {
 		t.Helper()
 		r, err := b.Report()
@@ -53,8 +78,8 @@ func TestBudgetProtectsLiveHistoryAndAccountsForConcurrentUploads(t *testing.T) 
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	a(0)
-	current(7)
+	a.Finish(0)
+	current.Finish(7)
 	usage("ok", 17, 0)
 	free = 15
 	usage("low", 17, 0)
@@ -71,11 +96,11 @@ func TestBudgetProtectsLiveHistoryAndAccountsForConcurrentUploads(t *testing.T) 
 	}
 	usage("full", 0, 0)
 	smallDisk := int64(14)
-	b.free = func(path string) (*int64, error) {
+	b.free = func(path string) (*int64, int64, error) {
 		if filepath.Base(path) == "uploads" {
-			return &smallDisk, nil
+			return &smallDisk, 4096, nil
 		}
-		return new(int64(800)), nil
+		return new(int64(800)), 1, nil
 	}
 	if _, err := b.Reserve(5); !errors.Is(err, ErrSpace) {
 		t.Fatalf("separate uploads volume: %v", err)
@@ -95,7 +120,7 @@ func TestUploadLimitIsAtomic(t *testing.T) {
 	release := make(chan struct{})
 	for range 64 {
 		wg.Go(func() {
-			finish, err := b.Reserve(20)
+			reservation, err := b.Reserve(20)
 			if errors.Is(err, ErrSpace) {
 				return
 			}
@@ -104,7 +129,7 @@ func TestUploadLimitIsAtomic(t *testing.T) {
 				return
 			}
 			<-release
-			finish(20)
+			reservation.Finish(20)
 			saved.Add(20)
 		})
 	}
@@ -143,14 +168,14 @@ func TestGrowthUsesTheFirstBudgetThatWouldFill(t *testing.T) {
 	}
 	start := time.Now()
 	free := int64(1000 * unit)
-	b.free = func(string) (*int64, error) { return &free, nil }
+	b.free = func(string) (*int64, int64, error) { return &free, 4096, nil }
 	for hour := range 7 {
 		if hour > 0 {
-			done, err := b.Reserve(unit)
+			reservation, err := b.Reserve(unit)
 			if err != nil {
 				t.Fatal(err)
 			}
-			done(unit)
+			reservation.Finish(unit)
 		}
 		r, err := b.Sample(start.Add(time.Duration(hour) * time.Hour))
 		if err != nil {
@@ -203,11 +228,11 @@ func TestBudgetStaysClosedUntilUploadsCanBeCounted(t *testing.T) {
 		if err := b.Refresh(ctx); err != nil {
 			t.Fatal(err)
 		}
-		finish, err := b.Reserve(8)
+		reservation, err := b.Reserve(8)
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish(4)
+		reservation.Finish(4)
 		fail()
 		if err := b.Refresh(ctx); err == nil {
 			t.Fatal("missed unreadable uploads")

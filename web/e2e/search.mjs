@@ -142,6 +142,32 @@ await page.keyboard.press("Control+f")
 await panel.waitFor()
 check((await place()) === "lounge", "a look at mentions does not change where search opens")
 check((await panel.locator(".search-keys kbd").count()) === 5, "the keys are listed at the foot")
+const field = panel.getByRole("searchbox")
+const older = panel.getByRole("button", { name: "Search older messages" })
+for (const key of ["Enter", "ArrowDown"]) {
+  const pending = `pending-${key}`
+  const replacement = `replacement-${key}`
+  const requests = []
+  const pattern = `**/api/search?q=${pending}&*`
+  await page.route(pattern, async (route) => {
+    const before = new URL(route.request().url()).searchParams.get("before")
+    requests.push(before)
+    if (before === "2") await field.fill(replacement)
+    const next = before === null ? 2 : before === "2" ? 1 : undefined
+    await route.fulfill({ json: { query: { terms: [pending] }, hits: [], empty: false, next } })
+  })
+  await field.fill(pending)
+  await older.waitFor()
+  const allowed = await field.evaluate((input, key) =>
+    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: true })), key)
+  check(allowed, `${key} stays with the input method while composing`)
+  const replaced = page.waitForRequest(`**/api/search?q=${replacement}&*`)
+  if (allowed) await field.press(key)
+  await replaced
+  await settle()
+  check(requests.length === 2 && requests[1] === "2", `edits stop paging immediately after ${key}`, JSON.stringify(requests))
+  await page.unroute(pattern)
+}
 await page.keyboard.press("Escape")
 
 const phone = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })

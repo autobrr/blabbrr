@@ -84,6 +84,11 @@ describe("history settings shared by web and Rune", () => {
     expect((await start()).panel().warning).toBeNull()
   })
 
+  it("keeps the warning general when file counts or disk space are unknown", async () => {
+    const { panel } = await start({ ...fixture(), pressure: "unknown" })
+    expect(panel().warning).toBe("Cannot check storage usage. Uploads are paused.")
+  })
+
   it("shows free space and upload pressure without changing the saved rule", async () => {
     const data = fixture()
     const limits = { storage: 20480, uploads: 8192, reserve: 1048576 }

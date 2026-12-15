@@ -191,6 +191,11 @@ func (s search) statement(plan searchPlan, before domain.MessageID) (string, []a
 
 func plainConditions(terms []string) (where []string, args []any) {
 	for _, term := range terms {
+		if strings.ContainsAny(term, "%_") {
+			where = append(where, literalFunction+`(m.text, ?)`)
+			args = append(args, strings.ToLower(term))
+			continue
+		}
 		where = append(where, `m.text LIKE ? ESCAPE '\'`)
 		args = append(args, containsLiterally(term))
 	}

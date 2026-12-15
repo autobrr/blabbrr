@@ -104,7 +104,7 @@ function storageWarning(data: StorageReport) {
   const warnings = []
   if (data.pressure === "full") warnings.push("Uploads paused. Check free disk space and the server’s storage limits.")
   if (data.pressure === "low") warnings.push("Storage is running low. Uploads will pause at the limit.")
-  if (data.pressure === "unknown") warnings.push("Cannot check free disk space. Uploads are paused.")
+  if (data.pressure === "unknown") warnings.push("Cannot check storage usage. Uploads are paused.")
   if (data.pressure === "unavailable") warnings.push("File sharing is unavailable. Check the uploads folder and restart blabbrr.")
   const { failures, interruptions } = data.ingestion ?? {}
   if (failures) warnings.push(`Since startup, the server could not save ${failures} incoming ${failures === 1 ? "message" : "messages"}.`)

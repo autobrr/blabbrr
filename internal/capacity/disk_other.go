@@ -2,4 +2,8 @@
 
 package capacity
 
-func Free(string) (*int64, error) { return nil, nil }
+import "os"
+
+func diskSpace(string) (*int64, int64, error) { return nil, 0, nil }
+
+func allocated(*os.File) int64 { return 0 }

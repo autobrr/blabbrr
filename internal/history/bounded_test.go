@@ -10,6 +10,25 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
+func TestSearchKeepsWildcardsLiteralAcrossUnicodeCaseChanges(t *testing.T) {
+	r := openRooms(t)
+	msgs := r.say(t,
+		line(r.lounge, 0, "ivy", "ÉX_abc"),
+		line(r.lounge, 1, "ivy", "ÉX%abc"),
+		line(r.lounge, 2, "ivy", "ÉX-abc"),
+		line(r.lounge, 3, "ivy", "ÉXabc"),
+	)
+	for i, term := range []string{"éx_abc", "éx%abc"} {
+		for _, suffix := range []string{"", " before:2027-01-01"} {
+			q := term + suffix
+			page, err := r.reader.Search(t.Context(), SearchRequest{Text: q, Limit: 1})
+			if err != nil || len(page.Hits) != 1 || page.Hits[0].ID != msgs[i].ID || page.Next != 0 {
+				t.Errorf("search %q got %v, next %d, error %v", q, ids(page.Hits), page.Next, err)
+			}
+		}
+	}
+}
+
 func TestShortSearchMakesProgressThroughEmptyWindows(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()

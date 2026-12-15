@@ -96,7 +96,7 @@ func (s *Store) Close() error { return s.root.Close() }
 
 func (s *Store) Limit() int64 { return s.limit }
 
-func (s *Store) Save(name string, body io.Reader) (Saved, error) {
+func (s *Store) Save(name string, body io.Reader, track func(*os.File)) (Saved, error) {
 	if s.limit == 0 {
 		return Saved{}, ErrOff
 	}
@@ -109,7 +109,7 @@ func (s *Store) Save(name string, body io.Reader) (Saved, error) {
 	if err := s.root.Mkdir(staging, 0o700); err != nil {
 		return Saved{}, fmt.Errorf("uploads: %w", err)
 	}
-	size, err := s.write(path.Join(staging, saved.Name), body)
+	size, err := s.write(path.Join(staging, saved.Name), body, track)
 	if err == nil {
 		err = s.root.Rename(staging, saved.Token)
 	}
@@ -121,10 +121,13 @@ func (s *Store) Save(name string, body io.Reader) (Saved, error) {
 	return saved, nil
 }
 
-func (s *Store) write(name string, body io.Reader) (int64, error) {
+func (s *Store) write(name string, body io.Reader, track func(*os.File)) (int64, error) {
 	file, err := s.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("uploads: %w", err)
+	}
+	if track != nil {
+		track(file)
 	}
 	size, err := io.Copy(file, io.LimitReader(body, s.limit+1))
 	if err == nil {
