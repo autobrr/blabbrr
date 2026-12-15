@@ -333,6 +333,23 @@ func BenchmarkSearchAcrossCompressedRooms(b *testing.B) {
 	}
 }
 
+func BenchmarkSearchAcrossExcludedMessages(b *testing.B) {
+	ctx := b.Context()
+	store, last := seedCompressedRooms(b)
+	reader := store.Reader()
+	b.ReportAllocs()
+	for b.Loop() {
+		req := SearchRequest{Text: "incoming -coming", Limit: 40, Before: last + 1}
+		for req.Before != 0 {
+			page, err := reader.Search(ctx, req)
+			if err != nil || page.Empty || len(page.Hits) != 0 || page.Next >= req.Before {
+				b.Fatalf("search before %d got %d hits, next %d, empty %t: %v", req.Before, len(page.Hits), page.Next, page.Empty, err)
+			}
+			req.Before = page.Next
+		}
+	}
+}
+
 func BenchmarkCompactHistory(b *testing.B) {
 	ctx := b.Context()
 	store, rooms := seedBenchStore(b)
