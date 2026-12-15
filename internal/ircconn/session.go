@@ -681,14 +681,9 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 		return Line{}, false
 	}
 	line := s.lineFrom(message, domain.KindMessage, message.Params[1])
-	if body, isCTCP := strings.CutPrefix(line.Text, ctcpDelimiter); isCTCP {
-		action, isAction := strings.CutPrefix(strings.TrimSuffix(body, ctcpDelimiter), "ACTION ")
-		if !isAction {
-			return Line{}, false
-		}
-		line.Kind, line.Text = domain.KindAction, action
+	if !line.speech() {
+		return Line{}, false
 	}
-	line.Text, line.Style = Styled(line.Text)
 	line.Target = message.Params[0]
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
@@ -877,6 +872,11 @@ func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text
 			line.Time = parsed
 		}
 	}
+	line.readIDs(message)
+	return line
+}
+
+func (line *Line) readIDs(message ircmsg.Message) {
 	if present, value := message.GetTag("msgid"); present {
 		line.MsgID = value
 	}
@@ -886,5 +886,15 @@ func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text
 			break
 		}
 	}
-	return line
+}
+func (line *Line) speech() bool {
+	if body, isCTCP := strings.CutPrefix(line.Text, ctcpDelimiter); isCTCP {
+		action, isAction := strings.CutPrefix(strings.TrimSuffix(body, ctcpDelimiter), "ACTION ")
+		if !isAction {
+			return false
+		}
+		line.Kind, line.Text = domain.KindAction, action
+	}
+	line.Text, line.Style = Styled(line.Text)
+	return true
 }

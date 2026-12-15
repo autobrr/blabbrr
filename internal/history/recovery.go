@@ -105,16 +105,8 @@ func Backup(ctx context.Context, path, target string, copyFiles func() error) er
 
 func exportHistory(ctx context.Context, path, target string, copyFiles func() error, compact func(context.Context, string) error) error {
 	return withExclusiveStore(ctx, path, func(db *sql.DB) error {
-		dest, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return fmt.Errorf("create backup file: %w", err)
-		}
-		if err := dest.Close(); err != nil {
+		if err := copyDatabase(ctx, db, target); err != nil {
 			return err
-		}
-		loc := url.URL{Scheme: "file", Path: filepath.ToSlash(target)}
-		if _, err := db.ExecContext(ctx, "VACUUM INTO ?", loc.String()); err != nil {
-			return fmt.Errorf("copy the database: %w", err)
 		}
 		if compact != nil {
 			if err := compact(ctx, target); err != nil {
@@ -126,6 +118,21 @@ func exportHistory(ctx context.Context, path, target string, copyFiles func() er
 		}
 		return Verify(ctx, target)
 	})
+}
+
+func copyDatabase(ctx context.Context, db *sql.DB, target string) error {
+	dest, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("create backup file: %w", err)
+	}
+	if err := dest.Close(); err != nil {
+		return err
+	}
+	loc := url.URL{Scheme: "file", Path: filepath.ToSlash(target)}
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", loc.String()); err != nil {
+		return fmt.Errorf("copy the database: %w", err)
+	}
+	return nil
 }
 
 func Verify(ctx context.Context, path string) error {

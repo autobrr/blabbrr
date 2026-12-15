@@ -23,6 +23,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/api"
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/autobrr"
+	"github.com/s0up4200/blabbrr/internal/backlog"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -121,7 +122,7 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
 	_ = config.BindPFlags(serve.Flags())
-	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load))
+	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load), archiveCommand(load, "soju", backlog.OpenSoju))
 	return root
 }
 

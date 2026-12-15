@@ -15,6 +15,23 @@ const (
 	messageKind   = `CASE typeof(m.kind) WHEN 'blob' THEN (SELECT name FROM history_names WHERE id=cast(m.kind AS integer)) ELSE m.kind END`
 )
 
+const trackNames = `
+ CREATE TRIGGER count_known_sender AFTER INSERT ON message_log WHEN typeof(NEW.nick_folded)='blob' BEGIN
+  UPDATE history_names SET uses=uses+1 WHERE id=cast(NEW.nick_folded AS integer);
+ END;
+ CREATE TRIGGER replace_known_sender AFTER UPDATE OF nick_folded ON message_log WHEN NEW.nick_folded!=OLD.nick_folded BEGIN
+  UPDATE history_names SET uses=uses+1 WHERE typeof(NEW.nick_folded)='blob' AND id=cast(NEW.nick_folded AS integer);
+  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.nick_folded)='blob' AND id=cast(OLD.nick_folded AS integer);
+  DELETE FROM history_names WHERE id=cast(OLD.nick_folded AS integer) AND uses=0;
+ END;
+ CREATE TRIGGER remove_known_sender AFTER DELETE ON message_log BEGIN
+  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.nick)='blob' AND id=cast(OLD.nick AS integer);
+  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.kind)='blob' AND id=cast(OLD.kind AS integer);
+  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.nick_folded)='blob' AND id=cast(OLD.nick_folded AS integer);
+  DELETE FROM history_names WHERE id IN (cast(OLD.nick AS integer),cast(OLD.kind AS integer),cast(OLD.nick_folded AS integer)) AND uses=0;
+ END;
+`
+
 func shareLabels(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `
  DROP TRIGGER IF EXISTS count_known_sender;
@@ -37,21 +54,7 @@ func shareLabels(ctx context.Context, db *sql.DB) error {
  CREATE INDEX messages_buffer ON message_log(buffer_id);
  CREATE INDEX messages_buffer_nick ON message_log(buffer_id,nick_folded);
  CREATE INDEX messages_nick ON message_log(nick_folded);
- CREATE TRIGGER count_known_sender AFTER INSERT ON message_log WHEN typeof(NEW.nick_folded)='blob' BEGIN
-  UPDATE history_names SET uses=uses+1 WHERE id=cast(NEW.nick_folded AS integer);
- END;
- CREATE TRIGGER replace_known_sender AFTER UPDATE OF nick_folded ON message_log WHEN NEW.nick_folded!=OLD.nick_folded BEGIN
-  UPDATE history_names SET uses=uses+1 WHERE typeof(NEW.nick_folded)='blob' AND id=cast(NEW.nick_folded AS integer);
-  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.nick_folded)='blob' AND id=cast(OLD.nick_folded AS integer);
-  DELETE FROM history_names WHERE id=cast(OLD.nick_folded AS integer) AND uses=0;
- END;
- CREATE TRIGGER remove_known_sender AFTER DELETE ON message_log BEGIN
-  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.nick)='blob' AND id=cast(OLD.nick AS integer);
-  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.kind)='blob' AND id=cast(OLD.kind AS integer);
-  UPDATE history_names SET uses=uses-1 WHERE typeof(OLD.nick_folded)='blob' AND id=cast(OLD.nick_folded AS integer);
-  DELETE FROM history_names WHERE id IN (cast(OLD.nick AS integer),cast(OLD.kind AS integer),cast(OLD.nick_folded AS integer)) AND uses=0;
- END;
-`)
+`+trackNames)
 	if err != nil {
 		return fmt.Errorf("share repeated message labels: %w", err)
 	}
