@@ -221,7 +221,7 @@ func (j *copyJob) importAll(ctx context.Context, src ArchiveSource) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "DROP TABLE import_rooms; DROP TABLE import_moves; UPDATE import_state SET room=-1,committed=0,remapped=0"); err != nil {
+	if _, err := tx.ExecContext(ctx, "DROP TABLE import_rooms; DROP TABLE import_moves; DROP TABLE import_replies; UPDATE import_state SET room=-1,committed=0,remapped=0"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -259,8 +259,10 @@ func (j *copyJob) prepare(ctx context.Context) error {
  DROP TABLE IF EXISTS import_state;
  DROP TABLE IF EXISTS import_rooms;
  DROP TABLE IF EXISTS import_moves;
+ DROP TABLE IF EXISTS import_replies;
  CREATE TABLE import_state(id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, network INTEGER NOT NULL,room INTEGER NOT NULL, committed INTEGER NOT NULL, remapped INTEGER NOT NULL);
  CREATE TABLE import_rooms(position INTEGER PRIMARY KEY,buffer_id INTEGER NOT NULL,first_id INTEGER NOT NULL);
+ CREATE TABLE import_replies(id INTEGER PRIMARY KEY,buffer_id INTEGER NOT NULL,msgid TEXT NOT NULL,lead INTEGER NOT NULL);
  CREATE TABLE import_moves(old_id INTEGER PRIMARY KEY,new_id INTEGER NOT NULL)`); err != nil {
 		return err
 	}

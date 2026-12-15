@@ -1,12 +1,15 @@
 package backlog_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/backlog"
@@ -137,8 +140,8 @@ func TestSojuModeAndTopic(t *testing.T) {
 	err = src.ReadRoom(ctx, src.Archive.Rooms[0], func(line history.ArchiveLine) error {
 		if line.ID >= 9200000010 && line.ID <= 9200000013 {
 			got = append(got, line.Text)
-			if line.Kind == domain.KindTopic && len(line.Style) == 0 {
-				t.Error("lost topic formatting")
+			if line.ID == 9200000013 && (line.Kind != domain.KindTopic || !slices.Equal(line.Style, []domain.Span{{Text: "Important", Bold: true}})) {
+				t.Error("lost the formatted topic")
 			}
 		}
 		return nil
@@ -148,6 +151,101 @@ func TestSojuModeAndTopic(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"+ok [hidden]", "-k [hidden]", "+v visitor", "Important"}) {
 		t.Error("lost mode text or retained a channel key")
+	}
+}
+
+type savedMode history.ArchiveLine
+
+func (m savedMode) ReadRoom(_ context.Context, _ history.ArchiveRoom, yield func(history.ArchiveLine) error) error {
+	return yield(history.ArchiveLine(m))
+}
+
+func TestSojuMatchesModeBeforeRedaction(t *testing.T) {
+	ctx := t.Context()
+	const schema = sojuSchema + `
+ DELETE FROM Message;
+ DELETE FROM MessageTarget WHERE id<>2;
+ INSERT INTO Message VALUES
+ (1,2,'2024-03-31T01:00:00.000Z','@msgid=m :oper MODE #chat +k fixture-a'),
+ (2,2,'2024-03-31T01:00:00.000Z','@msgid=m :oper MODE #chat +k fixture-b');`
+	open := func(schema string) *backlog.Snapshot {
+		t.Helper()
+		s, err := backlog.OpenSoju(ctx, backlogtest.SQLite(t, schema), backlog.Selection{User: 7, Network: 110})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	src := open(schema)
+	saved := savedMode{ID: 1, Time: 1711846800000, Kind: domain.KindMode, Nick: "oper", Text: "+k fixture-a", MsgID: "m"}
+	seed, err := history.PreviewImport(ctx, "", src.Archive, saved, history.ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(t.TempDir(), "saved.db")
+	n, err := seed.Write(ctx, history.CopyOptions{Target: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := history.ImportOptions{Into: n, Overlap: "match"}
+	plan, err := history.PreviewImport(ctx, base, src.Archive, src, opts)
+	if err != nil || plan.Report.Total != (history.ImportCounts{Existing: 1, Added: 1}) {
+		t.Fatalf("expected one match and one distinct key change: %v", err)
+	}
+	target := filepath.Join(t.TempDir(), "copy.db")
+	if _, err := plan.Write(ctx, history.CopyOptions{Target: target}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || bytes.Contains(data, []byte("fixture-b")) {
+		t.Fatal("the copy must hide imported channel keys")
+	}
+	again, err := history.PreviewImport(ctx, target, src.Archive, src, opts)
+	if err != nil || again.Report.Total.Processed != 2 {
+		t.Fatalf("reimport did not recognize the same snapshot: %v", err)
+	}
+	changed := open(strings.NewReplacer("fixture-a", "fixture-c", "fixture-b", "fixture-d").Replace(schema))
+	next, err := history.PreviewImport(ctx, target, changed.Archive, changed, opts)
+	if err != nil || next.Report.Total != (history.ImportCounts{Added: 2}) {
+		t.Fatalf("a distinct key change was mistaken for a prior import: %v", err)
+	}
+}
+
+func TestSojuQueryMentionsAndOutOfOrderReplies(t *testing.T) {
+	ctx := t.Context()
+	file := backlogtest.SQLite(t, sojuSchema+`
+ DELETE FROM Message;
+ INSERT INTO Message VALUES
+ (1,4,'2024-03-31T01:00:00.001Z','@msgid=orig :tester PRIVMSG friend :original'),
+ (2,4,'2024-03-31T01:00:00.000Z','@+reply=orig :friend PRIVMSG tester :hello'),
+ (3,4,'2024-03-31T01:00:00.002Z','@+reply=other :tester PRIVMSG friend :sent'),
+ (4,2,'2024-03-31T01:00:00.003Z','@msgid=other :friend PRIVMSG #chat :hello'),
+ (5,2,'2024-03-31T01:00:00.004Z','@msgid=orig :friend PRIVMSG #chat :hi tester');`)
+	src, err := backlog.OpenSoju(ctx, file, backlog.Selection{User: 7, Network: 110})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	p, err := history.PreviewImport(ctx, "", src.Archive, src, history.ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "copy.db")
+	if _, err := p.Write(ctx, history.CopyOptions{Target: path}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := history.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close(ctx)
+	mentions, err := store.Reader().Mentions(ctx, 0, 10)
+	if err != nil || len(mentions) != 2 || mentions[0].Text != "hello" || mentions[1].Text != "hi tester" {
+		t.Errorf("expected the incoming query and channel mention, got %d (%v)", len(mentions), err)
+	}
+	rows, _, err := store.Reader().Since(ctx, 0, 10)
+	if err != nil || len(rows) != 5 || rows[2].Reply == nil || rows[2].Reply.To != rows[3].ID || rows[2].Reply.Snippet != "original" || rows[4].Reply != nil {
+		t.Fatalf("expected the reply to its later target in the same room: %v", err)
 	}
 }
 

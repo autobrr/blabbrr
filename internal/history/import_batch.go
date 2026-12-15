@@ -59,8 +59,14 @@ func (w *roomWriter) flush(ctx context.Context) error {
 			a.assigned = id
 			m := s.fresh
 			m.Buffer = w.id
-			if _, err := a.add(ctx, m); err != nil {
+			stored, err := a.add(ctx, m)
+			if err != nil {
 				return err
+			}
+			if stored.Reply == nil && m.Reply.ID == 0 && m.Reply.MsgID != "" {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO import_replies VALUES(?,?,?,?)", id, w.id, m.Reply.MsgID, m.Reply.Lead); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -198,23 +204,24 @@ func (j *copyJob) prepareCompression(ctx context.Context) error {
 }
 
 func (j *copyJob) references(ctx context.Context) error {
-	if j.plan.Report.Renumbered == 0 {
-		return nil
+	next := "SELECT coalesce(max(id),0) FROM (SELECT id FROM import_replies WHERE id>? ORDER BY id LIMIT 16384)"
+	if j.plan.Report.Renumbered > 0 {
+		next = "SELECT coalesce(max(id),0) FROM (SELECT id FROM message_log WHERE id>? ORDER BY id LIMIT 16384)"
 	}
 	var after domain.MessageID
 	if err := j.db.QueryRowContext(ctx, "SELECT remapped FROM import_state").Scan(&after); err != nil {
 		return err
 	}
 	for {
-		if err := j.space(0); err != nil {
-			return err
-		}
 		var end domain.MessageID
-		if err := j.db.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM (SELECT id FROM message_log WHERE id>? ORDER BY id LIMIT 16384)", after).Scan(&end); err != nil {
+		if err := j.db.QueryRowContext(ctx, next, after).Scan(&end); err != nil {
 			return err
 		}
 		if end == 0 {
 			break
+		}
+		if err := j.space(0); err != nil {
+			return err
 		}
 		if err := j.remap(ctx, after, end); err != nil {
 			return err
@@ -232,6 +239,13 @@ func (j *copyJob) remap(ctx context.Context, after, end domain.MessageID) error 
 	defer rollback(tx)
 	if _, err := tx.ExecContext(ctx, `UPDATE message_log SET reply_to=(SELECT new_id FROM import_moves WHERE old_id=reply_to)
  WHERE id>? AND id<=? AND reply_to IS NOT NULL AND reply_to IN (SELECT old_id FROM import_moves)`, after, end); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE message_log SET reply_to=resolved.target,reply_kind=?,reply_lead=resolved.lead
+ FROM (SELECT p.id,p.lead,min(m.id) AS target FROM import_replies p
+ JOIN message_log m ON m.buffer_id=p.buffer_id AND m.msgid=p.msgid AND m.id<>p.id
+ WHERE p.id>? AND p.id<=? GROUP BY p.id HAVING count(*)=1) AS resolved
+ WHERE message_log.id=resolved.id`, domain.ReplyTagged, after, end); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE import_state SET remapped=?", end); err != nil {

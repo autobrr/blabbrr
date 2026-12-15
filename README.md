@@ -120,7 +120,9 @@ Repeat the preview with your chosen options and add `--output` to write a new di
   --into-name Lantern --compress --overlap match --skip-events join,part,quit --output ../with-history
 ```
 
-If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs unchanged. On other platforms, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
+Windows supports previews only, so run `--output` on Linux, macOS or BSD.
+
+If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs unchanged. On other platforms that support writing, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
 
 ## Find your conversations
 

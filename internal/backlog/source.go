@@ -145,12 +145,12 @@ func roomKind(name string) domain.BufferKind {
 
 func validText(text string) bool { return len(text) <= 1<<20 && !strings.ContainsAny(text, "\x00\r\n") }
 
-func archiveMode(text string) string {
-	parts := strings.Fields(text)
+func archiveMode(line *history.ArchiveLine) {
+	parts := strings.Fields(line.Text)
 	for i, token := range parts {
 		if (i == 0 || token[0] == '-' || token[0] == '+') && strings.Contains(token, "k") && len(parts) > i+1 {
-			return parts[0] + " [hidden]"
+			line.RedactText(parts[0] + " [hidden]")
+			return
 		}
 	}
-	return text
 }

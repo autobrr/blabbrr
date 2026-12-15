@@ -29,6 +29,12 @@ type ArchiveRoom struct {
 type ArchiveLine struct {
 	ID int64
 	Draft
+	original *[32]byte
+}
+
+func (l *ArchiveLine) RedactText(display string) {
+	l.original = new(sameLine(l.Kind, l.Nick, l.Text, l.MsgID))
+	l.Text = display
 }
 
 type ArchiveSource interface {

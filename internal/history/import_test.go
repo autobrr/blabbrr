@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -159,6 +160,11 @@ func TestRepeatPreviewDoesNotPromiseRemovedEventsStillExist(t *testing.T) {
 func TestImportInterruptedCopy(t *testing.T) {
 	ctx := t.Context()
 	f := archiveRows(5800)
+	f[0].Reply.MsgID = "after-checkpoint"
+	f[1].Reply.MsgID = "ambiguous"
+	f[2].MsgID, f[2].Reply.MsgID = "same", "same"
+	f[2048].MsgID = "after-checkpoint"
+	f[2049].MsgID, f[2050].MsgID = "ambiguous", "ambiguous"
 	a := testArchive()
 	o := ImportOptions{Compress: true}
 	p := previewArchive(t, "", a, f, o)
@@ -212,9 +218,57 @@ func TestImportInterruptedCopy(t *testing.T) {
 	if count != len(f) || compressed < 5700 || live != 0 {
 		t.Fatalf("copy has %d/%d/%d", count, compressed, live)
 	}
+	first, err := s.Reader().Message(ctx, 1)
+	if err != nil || first.Reply == nil || first.Reply.To != 2049 || first.Reply.Certainty != domain.ReplyTagged || first.Reply.Snippet != f[2048].Text {
+		t.Fatalf("reply across checkpoints: %+v %v", first.Reply, err)
+	}
+	for _, id := range []domain.MessageID{2, 3} {
+		if row, err := s.Reader().Message(ctx, id); err != nil || row.Reply != nil {
+			t.Fatalf("resolved an ambiguous or self-referential tag on %d: %v", id, err)
+		}
+	}
 	result, err := s.Reader().Search(ctx, SearchRequest{Text: "history 002048", Limit: 10})
 	if err != nil || len(result.Hits) != 1 || result.Hits[0].Text != f[2048].Text {
 		t.Fatalf("search after resume: %+v %v", result, err)
+	}
+}
+
+func TestImportDisjointHistory(t *testing.T) {
+	a, saved := testArchive(), archiveRows(2)
+	saved[0].MsgID = "saved"
+	saved[1].Reply.MsgID = "saved"
+	a.Rooms[0].ReadThrough = &saved[0].ID
+	base, n := writeArchive(t, previewArchive(t, "", a, saved, ImportOptions{}))
+	archive := archiveRows(2)
+	archive[0].Time -= 100
+	archive[1].Time += 100
+	for _, rows := range []importFixture{archive[:1], archive} {
+		p := previewArchive(t, base, a, rows, ImportOptions{Into: n})
+		if p.Report.Overlap != 0 || p.Report.Renumbered != 2 || p.Check() != nil {
+			t.Errorf("disjoint import of %d rows: %+v", len(rows), p.Report)
+			continue
+		}
+		path, _ := writeArchive(t, p)
+		messages, read := archiveView(t, path, len(rows)+len(saved))
+		if !slices.IsSortedFunc(messages, func(a, b domain.Message) int { return cmp.Compare(a.Time, b.Time) }) ||
+			read != messages[1].ID || messages[2].Reply == nil || messages[2].Reply.To != messages[1].ID {
+			t.Fatalf("lost order, read position or reply in disjoint import of %d rows", len(rows))
+		}
+	}
+}
+
+func TestImportNameOnlyAppliesToNewNetworks(t *testing.T) {
+	a, rows := testArchive(), archiveRows(1)
+	a.Name = strings.Repeat("x", 242)
+	if _, err := PreviewImport(t.Context(), "", a, rows, ImportOptions{}); err == nil {
+		t.Fatal("accepted a default archive name longer than 255 bytes")
+	}
+	base, n := writeArchive(t, previewArchive(t, "", a, rows, ImportOptions{Name: "Short"}))
+	for _, opts := range []ImportOptions{{Into: n}, {IntoName: "Short"}} {
+		p := previewArchive(t, base, a, rows, opts)
+		if p.Name != "Short" || p.Network != n || p.Report.Total.Processed != 1 {
+			t.Fatal("did not select the existing network")
+		}
 	}
 }
 
@@ -254,11 +308,11 @@ func TestImportOverlappingHistory(t *testing.T) {
 	f[3].Text = "newest import"
 	a.Rooms[0].ReadThrough = nil
 	p := previewArchive(t, base, a, f, ImportOptions{Into: n, Compress: true})
-	if p.Report.Overlap != 3 || p.Report.Matches != 1 || p.Report.Renumbered != 80 || p.Report.Total.Added != 3 || p.Check() == nil {
+	if p.Report.Overlap != 2 || p.Report.Matches != 1 || p.Report.Renumbered != 80 || p.Report.Total.Added != 3 || p.Check() == nil {
 		t.Fatalf("preview: %+v", p.Report)
 	}
-	if _, err := p.Write(ctx, CopyOptions{Target: base}); err == nil {
-		t.Fatal("accepted implicit merge")
+	if _, err := p.Write(ctx, CopyOptions{Target: filepath.Join(t.TempDir(), "implicit.db")}); err == nil || !strings.Contains(err.Error(), "--overlap") {
+		t.Fatalf("expected a missing overlap policy error, got %v", err)
 	}
 	keep := previewArchive(t, base, a, f, ImportOptions{Into: n, Overlap: "keep"})
 	if keep.Report.Total.Added != 4 {

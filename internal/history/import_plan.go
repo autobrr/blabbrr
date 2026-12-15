@@ -35,6 +35,7 @@ type roomPlan struct {
 	target   domain.BufferID
 	read     domain.MessageID
 	original int64
+	earliest domain.UnixMilli
 	latest   domain.UnixMilli
 	unread   bool
 	prior    *importReceipt
@@ -71,17 +72,20 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 	if err := archive.validate(); err != nil {
 		return nil, err
 	}
-	p := &ImportPlan{source: src, Network: options.Into, Name: strings.TrimSpace(options.Name), archive: archive, options: options, basePath: path}
+	p := &ImportPlan{source: src, Network: options.Into, archive: archive, options: options, basePath: path}
 	p.Report.ByKind = make(map[domain.MessageKind]ImportCounts)
 	p.Report.Unassigned = archive.Unassigned
 	if path == "" && options.Compress {
 		p.labels = make(importNames)
 	}
-	if p.Name == "" {
-		p.Name = strings.TrimSpace(archive.Name) + " (" + archive.Format + " archive)"
-	}
-	if len(p.Name) > 255 || strings.ContainsAny(p.Name, "\r\n\x00") {
-		return nil, errors.New("choose a shorter archive name without control characters")
+	if options.Into == 0 && options.IntoName == "" {
+		p.Name = strings.TrimSpace(options.Name)
+		if p.Name == "" {
+			p.Name = strings.TrimSpace(archive.Name) + " (" + archive.Format + " archive)"
+		}
+		if len(p.Name) > 255 || strings.ContainsAny(p.Name, "\r\n\x00") {
+			return nil, errors.New("choose a shorter archive name without control characters")
+		}
 	}
 	var db *sql.DB
 	var ledger bool
@@ -168,9 +172,10 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 
 func (r *roomPlan) lookup(ctx context.Context, db *sql.DB, network domain.NetworkID) error {
 	var kind domain.BufferKind
-	err := db.QueryRowContext(ctx, `SELECT b.id,b.kind,b.read_upto,(SELECT count(*) FROM message_log WHERE buffer_id=b.id),EXISTS(SELECT 1 FROM message_log WHERE buffer_id=b.id AND id>b.read_upto),
- coalesce((SELECT max(ts) FROM message_log WHERE buffer_id=b.id),0)
- FROM buffers b WHERE network_id=? AND folded=?`, network, domain.Fold(r.room.Name)).Scan(&r.target, &kind, &r.read, &r.original, &r.unread, &r.latest)
+	err := db.QueryRowContext(ctx, `SELECT b.id,b.kind,b.read_upto,count(m.id),coalesce(max(m.id)>b.read_upto,0),
+ coalesce(min(m.ts),0),coalesce(max(m.ts),0)
+ FROM buffers b LEFT JOIN message_log m ON m.buffer_id=b.id
+ WHERE b.network_id=? AND b.folded=? GROUP BY b.id`, network, domain.Fold(r.room.Name)).Scan(&r.target, &kind, &r.read, &r.original, &r.unread, &r.earliest, &r.latest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -262,6 +267,9 @@ func (d *importDigest) add(row ArchiveLine) error {
 		b = append(b, 0)
 	}
 	d.h.Write(b)
+	if row.original != nil {
+		d.h.Write(row.original[:])
+	}
 	d.buf = b[:0]
 	return nil
 }
@@ -300,7 +308,7 @@ func (p *ImportPlan) jobKey(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	if err := json.MarshalWrite(hasher, []any{"archive-v1", p.archive, p.options, p.Report}, json.Deterministic(true)); err != nil {
+	if err := json.MarshalWrite(hasher, []any{"archive-v2", p.archive, p.options, p.Report}, json.Deterministic(true)); err != nil {
 		return "", err
 	}
 	for _, r := range p.rooms {

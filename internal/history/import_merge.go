@@ -155,7 +155,12 @@ func (s *savedLines) match(ctx context.Context, src *ArchiveLine, move func(save
 		s.page = s.page[1:]
 	}
 	if src != nil && len(s.tie) != 0 {
-		key := sameLine(src.Kind, src.Nick, src.Text, src.MsgID)
+		var key [32]byte
+		if src.original != nil {
+			key = *src.original
+		} else {
+			key = sameLine(src.Kind, src.Nick, src.Text, src.MsgID)
+		}
 		if s.tie[key] != 0 {
 			s.tie[key]--
 			return true, nil
@@ -208,6 +213,7 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 	}
 	var time domain.UnixMilli
 	var last int64
+	shiftRemaining := false
 	err = src.ReadRoom(ctx, r.room, func(line ArchiveLine) error {
 		if err := hash.add(line); err != nil {
 			return err
@@ -236,7 +242,9 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 			return nil
 		}
 		if !reserve && r.original > 0 && line.Time <= r.latest {
-			stats.Overlap++
+			if line.Time >= r.earliest {
+				stats.Overlap++
+			}
 			matched, err := old.match(ctx, &line, shift)
 			if err != nil {
 				return err
@@ -248,10 +256,12 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 					return nil
 				}
 			}
-		} else if !reserve && stats.Overlap > 0 {
+			shiftRemaining = true
+		} else if shiftRemaining {
 			if _, err := old.match(ctx, nil, shift); err != nil {
 				return err
 			}
+			shiftRemaining = false
 		}
 		stats.count(line.Kind, ImportCounts{Added: 1})
 		if err := assign(importStep{fresh: line.Draft}); err != nil {
@@ -273,7 +283,7 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 	if err != nil {
 		return result, err
 	}
-	if stats.Overlap > 0 && result.slots > 0 {
+	if shiftRemaining {
 		if _, err := old.match(ctx, nil, shift); err != nil {
 			return result, err
 		}

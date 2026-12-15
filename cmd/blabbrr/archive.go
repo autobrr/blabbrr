@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/spf13/cobra"
 
@@ -56,6 +57,9 @@ func archiveCommand(load func() settings, format string, open snapshotReader) *c
 }
 
 func (o archiveOptions) run(ctx context.Context, config settings, open snapshotReader, out, diagnostics io.Writer) (err error) {
+	if runtime.GOOS == "windows" && o.output != "" {
+		return errors.New("use --output on Linux, macOS or BSD. Windows supports import previews only")
+	}
 	if o.resume && o.output == "" {
 		return errors.New("pass --output with --resume")
 	}

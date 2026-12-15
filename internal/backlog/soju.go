@@ -90,7 +90,7 @@ func (s *soju) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield fun
 		if when, err := time.Parse(sojuTime, stamp.String); err == nil {
 			line.Time = domain.UnixMilli(when.UnixMilli())
 			if raw.Valid && validText(raw.String) {
-				s.decode(&line, raw.String)
+				s.decode(&line, room.Kind, raw.String)
 			}
 		}
 		if err := yield(line); err != nil {
@@ -100,23 +100,27 @@ func (s *soju) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield fun
 	return rows.Err()
 }
 
-func (s *soju) decode(line *history.ArchiveLine, raw string) {
+func (s *soju) decode(line *history.ArchiveLine, room domain.BufferKind, raw string) {
 	decoded, ok := ircconn.ArchiveLine(raw, s.nick)
 	if !ok {
 		return
 	}
 	line.Kind, line.Nick, line.Self = decoded.Kind, decoded.Nick, decoded.Self
 	line.Style, line.Text = decoded.Style, decoded.Text
-	if line.Kind == domain.KindMode {
-		line.Text = archiveMode(line.Text)
-	}
 	if len(decoded.MsgID) <= 512 && validText(decoded.MsgID) {
 		line.MsgID = decoded.MsgID
+	}
+	if line.Kind == domain.KindMode {
+		archiveMode(line)
 	}
 	if len(decoded.ReplyTo) <= 512 && validText(decoded.ReplyTo) {
 		line.Reply.MsgID = decoded.ReplyTo
 	}
-	if line.Kind.Conversational() && !line.Self && s.nick != "" {
-		_, line.Highlight = mentions.Rule{}.Find(line.Text, s.nick)
+	if line.Kind.Conversational() && !line.Self {
+		if room == domain.BufferQuery {
+			line.Highlight = true
+		} else if s.nick != "" {
+			_, line.Highlight = mentions.Rule{}.Find(line.Text, s.nick)
+		}
 	}
 }

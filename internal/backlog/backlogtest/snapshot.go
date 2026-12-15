@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -11,7 +12,11 @@ import (
 
 func SQLite(t *testing.T, sqlText string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "history #1?.sqlite")
+	name := "history #1?.sqlite"
+	if runtime.GOOS == "windows" {
+		name = "history #1.sqlite"
+	}
+	path := filepath.Join(t.TempDir(), name)
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(path), "temp.sqlite"))
 	if err != nil {
 		t.Fatal(err)
