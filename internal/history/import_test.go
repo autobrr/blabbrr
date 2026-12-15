@@ -361,6 +361,19 @@ func TestImportOverlappingHistory(t *testing.T) {
 	}
 }
 
+func TestImportSkippedEventStopsReadMarkerAfterClockReversal(t *testing.T) {
+	a, rows := testArchive(), archiveRows(2)
+	a.Rooms[0].ReadThrough = new(int64(20))
+	rows[0].ID, rows[0].Kind = 30, domain.KindJoin
+	rows[1].ID = 10
+	base, id := writeArchive(t, previewArchive(t, "", a, rows, ImportOptions{Skip: domain.EventBit(domain.KindJoin)}))
+	filled, _ := writeArchive(t, previewArchive(t, base, a, rows, ImportOptions{Into: id}))
+	messages, read := archiveView(t, filled, 2)
+	if messages[0].Kind != domain.KindJoin || read != 0 {
+		t.Fatalf("refilled join at %d must stay unread, read through %d", messages[0].ID, read)
+	}
+}
+
 func TestImportEventRefill(t *testing.T) {
 	a := testArchive()
 	f := archiveRows(4)

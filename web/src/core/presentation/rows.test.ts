@@ -63,6 +63,34 @@ describe("buildRows", () => {
     expect(shape(buildRows([line(1, { kind: "join" }), line(2, { kind: "topic" })], null, null, "grouped"))).toEqual(["status:1", "event:2"])
   })
 
+  it("uses the new nick once when Quassel records a self rename without the old nick", () => {
+    const rows = buildRows([
+      line(1, { kind: "nick", self: true, nick: "nova", text: "nova" }),
+      line(2, { kind: "nick", self: true, nick: "nova", text: "Nova" }),
+      line(3, { kind: "nick", nick: "alpha", text: "beta" }),
+    ], null, null, "each")
+    expect(rows).toMatchObject([
+      { activity: { text: "You are now known as nova" } },
+      { activity: { text: "nova is now Nova" } },
+      { activity: { text: "alpha is now beta" } },
+    ])
+  })
+
+  it("preserves Quassel topic announcements and formats changes with a sender", () => {
+    const announcement = 'alpha has changed topic for #room to: "topic"'
+    const translated = "Kein Thema für #room gesetzt."
+    const rows = buildRows([
+      line(1, { kind: "topic", nick: "", text: announcement }),
+      line(2, { kind: "topic", nick: "", text: translated }),
+      line(3, { kind: "topic", nick: "alpha", text: "topic" }),
+    ], null, null, "grouped")
+    expect(rows).toMatchObject([
+      { activity: { kind: "event", text: announcement } },
+      { activity: { kind: "event", text: translated } },
+      { activity: { kind: "event", text: "alpha changed the topic to: topic" } },
+    ])
+  })
+
   it("puts the unread line before the first unseen message and only when the seen side is known", () => {
     expect(shape(buildRows([line(4), line(5), line(6)], line(3), 4, "grouped"))).toEqual(["4L", "unread", "5L", "6"])
     const chunks = [{ key: "page", messages: [line(5), line(6)] }]

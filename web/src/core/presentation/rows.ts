@@ -155,13 +155,14 @@ function statusLine(message: Message): string {
     case "quit":
       return message.text === "" ? `${message.nick} quit` : `${message.nick} quit (${message.text})`
     case "nick":
+      if (message.self && message.nick === message.text) return `You are now known as ${message.text}`
       return `${message.nick} is now ${message.text}`
     case "mode":
       return `${message.nick} set ${message.text}`
     case "kick":
       return `${message.nick} kicked ${message.text}`
     case "topic":
-      return `${message.nick} changed the topic to: ${message.text}`
+      return message.nick === "" ? message.text : `${message.nick} changed the topic to: ${message.text}`
     case "error":
       return message.text
     case "message":

@@ -124,6 +124,31 @@ Windows supports previews only, so run `--output` on Linux, macOS or BSD.
 
 If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs unchanged. On other platforms that support writing, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
 
+### Copy saved history from Quassel
+
+Use a standalone backup of `quassel-storage.sqlite` (schema 32) or a private local PostgreSQL copy (schema 31). The command checks the schema in the database. It doesn’t need your Quassel password, connect to Quassel Core or run a SQL dump.
+
+Stop blabbrr and back up its data directory first. Keep both inputs unchanged through verification. Preview one user and network at a time. Omit `--user` and `--network` to see the choices when there’s more than one.
+
+```sh
+./blabbrr import-quassel --from ../quassel-storage.sqlite --empty
+./blabbrr import-quassel --from ../quassel-storage.sqlite --user 3 --network 1 \
+  --data-dir ./data --into-name Lantern --compress --skip-events join,part,quit
+```
+
+For PostgreSQL, point to the directory containing the restored server’s Unix socket. Use a local role with read access to the Quassel tables in `public`. Choose a role that the restored server accepts locally without a password. The command uses your OS username unless you set `--pg-role`. Use `--pg-port` if the socket uses a port other than 5432. The importer takes a read-only, repeatable-read snapshot. Keep the restored database available and unchanged if you need to resume.
+
+```sh
+./blabbrr import-quassel --pg-socket /run/postgresql --pg-database quassel_copy \
+  --user 3 --network 1 --empty --name Archive --compress --skip-events activity --json
+```
+
+Check the totals. Add `--output ../with-history` to write a verified copy. See [the copy and rollback steps](#copy-saved-history-from-soju) for choosing a network, handling overlap, filling in skipped events later and resuming an interrupted job. Neither command changes live logging or sends old announcements to autobrr.
+
+The importer reads status buffers, channels and private chats, including channels you left. It skips groups, unsupported records and lines without a usable sender. The report counts rows without a valid owner separately across the database. It uses Quassel’s last seen message for a new conversation and keeps existing read positions when merging. If the clock moved backward, a few read lines can appear unread to keep unread messages visible.
+
+To check PostgreSQL support locally, put `initdb`, `pg_ctl` and `psql` on your path and run `go test -count=1 -tags postgres ./internal/backlog`. The test creates a temporary cluster with network listening disabled. It uses synthetic data.
+
 ## Find your conversations
 
 Open the network menu to join a channel or start a private chat. You can also right-click a nickname (touch and hold on a phone) and choose **Message**, or type `/query nick` to open a chat without sending anything.
