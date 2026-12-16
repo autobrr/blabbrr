@@ -3,7 +3,7 @@ import { visitLounge } from "./visitor.mjs"
 
 const viewport = process.argv.includes("--phone") ? { width: 390, height: 844 } : { width: 1280, height: 800 }
 const options = process.argv.includes("--phone") ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}
-const pageDelayMs = Number(process.env.BLABBRR_PAGE_DELAY ?? 0)
+const pageDelayMs = Number(process.env.BLABBRR__PAGE_DELAY ?? 0)
 const slowPages = async (context) => {
   await context.route(/\/api\/buffers\/\d+\/messages\?/, async (route) => {
     if (route.request().method() === "GET") {
@@ -57,7 +57,7 @@ const settle = async () => {
 if (viewport.width < 800) {
   await page.click("[aria-label='Show networks and channels']")
 }
-const room = process.env.BLABBRR_ROOM ?? "#lounge"
+const room = process.env.BLABBRR__ROOM ?? "#lounge"
 await page.locator(".room", { hasText: room }).first().click()
 await page.waitForFunction((name) => document.querySelector(".stage-title h1")?.textContent === name, room)
 await page.waitForFunction(() => document.querySelectorAll(".scroller [data-row^='m']").length >= 20, null, { timeout: 15_000 })
@@ -82,7 +82,7 @@ const phase = (name) => page.evaluate((name) => {
   window.blabbrrScrollPhases.push(performance.mark(name))
 }, name)
 
-const trace = process.env.BLABBRR_TRACE
+const trace = process.env.BLABBRR__TRACE
 if (trace !== undefined) {
   await browser.startTracing(page, {
     path: `${trace}-${viewport.width < 800 ? "phone" : "desktop"}.json`,
@@ -90,7 +90,7 @@ if (trace !== undefined) {
   })
 }
 
-const guest = process.env.BLABBRR_SIM ? await visitLounge(page, "scrollGuest") : null
+const guest = process.env.BLABBRR__SIM ? await visitLounge(page, "scrollGuest") : null
 if (guest) {
   await page.exposeFunction("sendWhileReading", () => guest.send("PRIVMSG #lounge :a new line while reading"))
 }
@@ -168,7 +168,7 @@ const wantedBack = 2000
 let upSteps = 0
 await phase("paging back")
 const upStarted = performance.now()
-const pacedPxPerSecond = Number(process.env.BLABBRR_SCROLL_SPEED ?? 0)
+const pacedPxPerSecond = Number(process.env.BLABBRR__SCROLL_SPEED ?? 0)
 for (let back = 0; upSteps < fewestUpSteps || (back <= wantedBack && upSteps < mostUpSteps); upSteps++) {
   if (pacedPxPerSecond > 0) {
     const due = upStarted + (upSteps * step * 1000) / pacedPxPerSecond

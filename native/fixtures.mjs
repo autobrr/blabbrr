@@ -13,7 +13,7 @@ export async function run([program, ...args], env, read) {
 }
 
 const passed = new Set()
-const desktopOnly = process.env.BLABBRR_DESKTOP_ONLY === "1"
+const desktopOnly = process.env.BLABBRR__DESKTOP_ONLY === "1"
 const binaries = new Map()
 
 function testBinary(crate) {
@@ -31,7 +31,7 @@ async function buildBinary(crate) {
   assert.equal(paths.length, 1, "Expected one test binary for " + crate)
   let [binary] = paths
   if (process.platform === "darwin" && crate === "blabbrr-desktop") {
-    await run(["bash", "native/macos.sh", "--package", binary], { BLABBRR_SIGN_IDENTITY: "", BLABBRR_VERSION: "" }, (app) => {
+    await run(["bash", "native/macos.sh", "--package", binary], { BLABBRR__SIGN_IDENTITY: "", BLABBRR__VERSION: "" }, (app) => {
       binary = join(app, "Contents/MacOS/blabbrr")
     })
   }

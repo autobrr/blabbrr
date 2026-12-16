@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"golang.org/x/sync/errgroup"
 
@@ -72,27 +73,29 @@ func execute() int {
 
 func rootCommand() *cobra.Command {
 	config := viper.New()
-	config.SetEnvPrefix("BLABBRR")
-	config.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "__"))
-	config.AutomaticEnv()
-	for _, key := range []string{"listen", "data-dir", "base-url", "secure-cookies", "push-contact"} {
-		_ = config.BindEnv(key, "SNUG_"+strings.ToUpper(strings.ReplaceAll(key, "-", "_")))
+	bind := func(flags *pflag.FlagSet) {
+		flags.VisitAll(func(flag *pflag.Flag) {
+			name := "BLABBRR__" + strings.ToUpper(strings.ReplaceAll(flag.Name, "-", "_"))
+			flag.Usage += " (" + name + ")"
+			_ = config.BindEnv(flag.Name, name)
+			_ = config.BindPFlag(flag.Name, flag)
+		})
 	}
 
 	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", SilenceUsage: true}
 	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
 	root.PersistentFlags().String("data-dir", "data", "folder for the history database")
-	root.PersistentFlags().String("encryption-key-file", "", "file with the keys that encrypt saved credentials; defaults to blabbrr.key in the data folder, which blabbrr generates. A file you name is never generated (BLABBRR_ENCRYPTION_KEY_FILE)")
-	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/ (BLABBRR_BASE_URL)")
+	root.PersistentFlags().String("encryption-key-file", "", "file with the keys that encrypt saved credentials; defaults to blabbrr.key in the data folder, which blabbrr generates. A file you name is never generated")
+	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/")
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
-	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
-	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
-	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited (BLABBRR_STORAGE_BUDGET)")
-	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit (BLABBRR_UPLOAD_BUDGET)")
-	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports (BLABBRR_STORAGE_RESERVE)")
-	root.PersistentFlags().String("history-compression", "all", "compress older history on the server and during import (all, announce or off, BLABBRR_HISTORY_COMPRESSION)")
-	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
-	_ = config.BindPFlags(root.PersistentFlags())
+	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at")
+	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off")
+	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited")
+	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit")
+	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports")
+	root.PersistentFlags().String("history-compression", "all", "compress older history on the server and during import (all, announce or off)")
+	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at")
+	bind(root.PersistentFlags())
 	load := func() settings {
 		return settings{
 			HistoryCompression: config.GetString("history-compression"),
@@ -125,7 +128,7 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
-	_ = config.BindPFlags(serve.Flags())
+	bind(serve.Flags())
 	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load), archiveCommand(load, "soju", backlog.OpenSoju), quasselCommand(load), encryptionCommand(load))
 	return root
 }

@@ -28,8 +28,8 @@ const (
 	libera = "8f6a2d1c-0b7e-4c55-9a43-1d2e3f4a5b6c"
 	gone   = "00000000-1111-2222-3333-444444444444"
 
-	crashHome     = "BLABBRR_LOUNGE_CRASH_HOME"
-	crashDatabase = "BLABBRR_LOUNGE_CRASH_DATABASE"
+	crashHome     = "BLABBRR__LOUNGE_CRASH_HOME"
+	crashDatabase = "BLABBRR__LOUNGE_CRASH_DATABASE"
 )
 
 const soup = `{

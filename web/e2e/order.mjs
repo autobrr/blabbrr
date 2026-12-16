@@ -7,7 +7,7 @@ const check = (ok, label, detail = "") => {
     failures.push(label)
   }
 }
-const shots = process.env.BLABBRR_SHOTS ?? null
+const shots = process.env.BLABBRR__SHOTS ?? null
 const extras = ["127.0.0.2", "127.0.0.3", "127.0.0.4"]
 
 const clearExtras = (page) =>

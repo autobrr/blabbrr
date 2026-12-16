@@ -10,21 +10,21 @@ import { fileURLToPath } from "node:url"
 import { openPage, openSettings, withMessageActions } from "./browser.mjs"
 import { makePhone, readVapid, workerOf } from "./push.mjs"
 
-const ergo = process.env.BLABBRR_ERGO
-const ergoHome = process.env.BLABBRR_ERGO_HOME
-const blabbrr = process.env.BLABBRR_BIN
-const trusted = process.env.BLABBRR_ERGO_CERT
+const ergo = process.env.BLABBRR__ERGO
+const ergoHome = process.env.BLABBRR__ERGO_HOME
+const blabbrr = process.env.BLABBRR__BIN
+const trusted = process.env.BLABBRR__ERGO_CERT
 if ([ergo, ergoHome, blabbrr, trusted].some((value) => value === undefined || value === "")) {
-  console.log("Set BLABBRR_ERGO (the ergo binary), BLABBRR_ERGO_HOME (the folder of its ircd.yaml), BLABBRR_ERGO_CERT (its certificate) and BLABBRR_BIN (the blabbrr binary).")
+  console.log("Set BLABBRR__ERGO (the ergo binary), BLABBRR__ERGO_HOME (the folder of its ircd.yaml), BLABBRR__ERGO_CERT (its certificate) and BLABBRR__BIN (the blabbrr binary).")
   process.exit(2)
 }
 
-const trustedKey = process.env.BLABBRR_ERGO_KEY ?? path.join(path.dirname(trusted), "key.pem")
-const plainPort = Number(process.env.BLABBRR_ERGO_PLAIN ?? 16670)
-const tlsPort = Number(process.env.BLABBRR_ERGO_TLS ?? 16671)
-const webPort = Number(process.env.BLABBRR_WEB_PORT ?? 7480)
-const pushPort = Number(process.env.BLABBRR_PUSH_PORT ?? 16672)
-const floodLines = Number(process.env.BLABBRR_FLOOD ?? 30_000)
+const trustedKey = process.env.BLABBRR__ERGO_KEY ?? path.join(path.dirname(trusted), "key.pem")
+const plainPort = Number(process.env.BLABBRR__ERGO_PLAIN ?? 16670)
+const tlsPort = Number(process.env.BLABBRR__ERGO_TLS ?? 16671)
+const webPort = Number(process.env.BLABBRR__WEB_PORT ?? 7480)
+const pushPort = Number(process.env.BLABBRR__PUSH_PORT ?? 16672)
+const floodLines = Number(process.env.BLABBRR__FLOOD ?? 30_000)
 const account = { nick: "blabbrrtest", password: "correct-horse-battery" }
 const origin = `http://127.0.0.1:${webPort}`
 const pushOrigin = `https://127.0.0.1:${pushPort}`
@@ -211,7 +211,7 @@ const pushService = https.createServer({ cert: readFileSync(trusted), key: readF
   })
 })
 
-const kept = process.env.BLABBRR_KEEP
+const kept = process.env.BLABBRR__KEEP
 const data = kept ?? mkdtempSync(path.join(tmpdir(), "blabbrr-real-"))
 let browser = null
 let chatter = null
@@ -231,7 +231,7 @@ try {
   owner.send("QUIT")
   owner.close()
 
-  const log = process.env.BLABBRR_LOG === undefined ? "ignore" : openSync(process.env.BLABBRR_LOG, "w")
+  const log = process.env.BLABBRR__LOG === undefined ? "ignore" : openSync(process.env.BLABBRR__LOG, "w")
   start(blabbrr, ["serve", "--listen", `127.0.0.1:${webPort}`, "--data-dir", data], { env: { ...process.env, SSL_CERT_FILE: trusted }, stdio: ["ignore", log, log] })
   await until(() => listens(webPort), "blabbrr to listen")
 
@@ -479,8 +479,8 @@ try {
     followed ? `${after.rows} rows; ${traffic}` : `wanted m${last}, page shows ${JSON.stringify(after)}; ${traffic}; ${problems.slice(0, 3).join(" | ")}`,
   )
   if (!followed) {
-    if (process.env.BLABBRR_SHOTS !== undefined) {
-      await page.screenshot({ path: path.join(process.env.BLABBRR_SHOTS, "after-flood.png"), timeout: 10_000 }).catch(() => console.log("the page was too busy for a screenshot"))
+    if (process.env.BLABBRR__SHOTS !== undefined) {
+      await page.screenshot({ path: path.join(process.env.BLABBRR__SHOTS, "after-flood.png"), timeout: 10_000 }).catch(() => console.log("the page was too busy for a screenshot"))
     }
     const waited = Date.now()
     const late = await page
@@ -508,9 +508,9 @@ try {
     member.send(talk(roll, member.nick).wire)
   }, 700)
   const here = path.dirname(fileURLToPath(import.meta.url))
-  for (const args of process.env.BLABBRR_SCROLL === "0" ? [] : [[], ["--phone"]]) {
+  for (const args of process.env.BLABBRR__SCROLL === "0" ? [] : [[], ["--phone"]]) {
     console.log(`-- scroll check on this history${args.length === 0 ? "" : " (phone)"}`)
-    const run = spawn(process.execPath, [path.join(here, "scroll.mjs"), ...args], { stdio: "inherit", env: { ...process.env, BLABBRR_URL: `${origin}/`, BLABBRR_ROOM: "#blabbrr" } })
+    const run = spawn(process.execPath, [path.join(here, "scroll.mjs"), ...args], { stdio: "inherit", env: { ...process.env, BLABBRR__URL: `${origin}/`, BLABBRR__ROOM: "#blabbrr" } })
     children.push(run)
     const [code] = await once(run, "exit")
     check(code === 0, `scrolling back through the history of the real server passes${args.length === 0 ? "" : " on a phone screen"}`, `exit ${code}`)

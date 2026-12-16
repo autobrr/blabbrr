@@ -48,8 +48,8 @@ EOF
         if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
             version=${GITHUB_REF_NAME#v}
         fi
-        export BLABBRR_VERSION=${version%%[-+]*}
-        identity=${BLABBRR_SIGN_IDENTITY:-}
+        export BLABBRR__VERSION=${version%%[-+]*}
+        identity=${BLABBRR__SIGN_IDENTITY:-}
         if [[ ${GITHUB_REF_TYPE:-} == tag && $identity != autobrr ]]; then
             echo "Release builds must be signed by autobrr" >&2
             exit 1
@@ -69,7 +69,7 @@ EOF
             grep -Fxq "Authority=$identity" <<< "$signature"
             grep -Eq '^designated => identifier "org\.autobrr\.blabbrr" and certificate leaf = H"[0-9a-f]{40}"$' <<< "$signature"
         fi
-        test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$BLABBRR_VERSION"
+        test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$BLABBRR__VERSION"
         test -s "$app/Contents/Resources/blabbrr.icns"
         "$app/Contents/MacOS/blabbrr" --font-licenses > "$work/licenses.txt"
         ;;

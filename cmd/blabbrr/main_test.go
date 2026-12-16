@@ -61,21 +61,25 @@ func TestServeRefusesABaseURLThatIsNotAPath(t *testing.T) {
 	}
 }
 
-func TestTheRenamedCLIKeepsTheDataFolderAndPrefersTheNewSetting(t *testing.T) {
-	oldDir, newDir := t.TempDir(), t.TempDir()
+func TestDataDirectoryUsesOnlyTheDoubleUnderscorePrefixAndFlagsWin(t *testing.T) {
 	t.Chdir(t.TempDir())
-	t.Setenv("SNUG_DATA_DIR", oldDir)
-	t.Setenv("BLABBRR_DATA_DIR", "")
+	t.Setenv("SNUG_DATA_DIR", t.TempDir())
+	t.Setenv("BLABBRR_DATA_DIR", t.TempDir())
+	t.Setenv("BLABBRR_SERVICE_HOST", "192.0.2.1")
+	t.Setenv("BLABBRR_SERVICE_PORT", "7478")
+	t.Setenv("BLABBRR_PORT", "tcp://192.0.2.1:7478")
 	create := []string{"create-user", "--username", "owner", "--password", "local test only"}
-	if _, err := runBlabbrr(t, "", create...); err != nil {
-		t.Fatal(err)
+	for _, test := range []struct{ env, dir string }{{"", "data"}, {"custom", "custom"}} {
+		t.Setenv("BLABBRR__DATA_DIR", test.env)
+		if _, err := runBlabbrr(t, "", create...); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runBlabbrr(t, "", append(create, "--data-dir", test.dir)...); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("expected the account in %q, got %v", test.dir, err)
+		}
 	}
-	if _, err := runBlabbrr(t, "", append(create, "--data-dir", oldDir)...); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("the old data folder should already have an account, got %v", err)
-	}
-	t.Setenv("BLABBRR_DATA_DIR", newDir)
-	if _, err := runBlabbrr(t, "", create...); err != nil {
-		t.Fatalf("the new data folder should be empty, got %v", err)
+	if _, err := runBlabbrr(t, "", append(create, "--data-dir", t.TempDir())...); err != nil {
+		t.Fatalf("explicit --data-dir should select an empty directory: %v", err)
 	}
 }
 
@@ -96,8 +100,8 @@ func TestAnUploadLimitThatIsNotAWholeNumberOfMegabytesStopsTheServer(t *testing.
 	if out, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--upload-limit", "-1"); err == nil || !strings.Contains(err.Error(), "upload limit") {
 		t.Fatalf("serve with a negative limit said %q %v, want it to stop and say why", out, err)
 	}
-	t.Setenv("BLABBRR_UPLOAD_LIMIT", "25MB")
+	t.Setenv("BLABBRR__UPLOAD_LIMIT", "25MB")
 	if out, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir()); err == nil || !strings.Contains(err.Error(), `"25MB"`) {
-		t.Fatalf("serve with BLABBRR_UPLOAD_LIMIT=25MB said %q %v, want it to stop and name the value", out, err)
+		t.Fatalf("serve with BLABBRR__UPLOAD_LIMIT=25MB said %q %v, want it to stop and name the value", out, err)
 	}
 }

@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "themes": "node scripts/themes/build.mjs",
-    "e2e": "node e2e/smoke.mjs && node e2e/scroll.mjs && node e2e/scroll.mjs --phone && node e2e/chat.mjs && node e2e/themes.mjs && node e2e/themes.mjs --phone && node e2e/phone.mjs && node e2e/networks.mjs && node e2e/pwa.mjs && BLABBRR_URL=${BLABBRR_URL:-http://127.0.0.1:7478/} vitest run src/native"
+    "e2e": "node e2e/smoke.mjs && node e2e/scroll.mjs && node e2e/scroll.mjs --phone && node e2e/chat.mjs && node e2e/themes.mjs && node e2e/themes.mjs --phone && node e2e/phone.mjs && node e2e/networks.mjs && node e2e/pwa.mjs && BLABBRR__URL=${BLABBRR__URL:-http://127.0.0.1:7478/} vitest run src/native"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

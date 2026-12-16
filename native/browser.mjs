@@ -20,7 +20,7 @@ const files = globSync("**/*.{mjs,js,cjs,ts,mts,cts}", { cwd: "web/e2e" })
 assert.deepEqual(known.sort(), files.sort(), "Register every browser scenario in native/browser.mjs")
 
 const variants = new Map([["scroll", "--phone"], ["themes", "--phone"]])
-if (process.env.BLABBRR_TEST_WEBKIT === "1") variants.set("viewport", "--webkit")
+if (process.env.BLABBRR__TEST_WEBKIT === "1") variants.set("viewport", "--webkit")
 const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--still"], ["members", "--quiet"], ["menus", "--quiet"], ["quotes", "--quiet"], ["runs", "--still"], ["scroll", "--quiet"], ["topics", "--still"]])
 const labels = new Map([["colours", "colour"], ["networks", "network"], ["themes", "theme"]])
 const completed = new Set()

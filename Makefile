@@ -1,4 +1,4 @@
-.PHONY: build web backend demo dev lint lint-go lint-web test test-go test-web test-deadlock test-race bench e2e presets themes precommit
+.PHONY: check-env build web backend demo dev lint lint-go lint-web test test-go test-web test-deadlock test-race bench e2e presets themes precommit
 
 build: web backend
 
@@ -16,6 +16,9 @@ demo: web
 
 dev:
 	cd web && pnpm dev
+
+check-env:
+	@sh .github/check-env.sh
 
 lint: lint-go lint-web
 
@@ -52,7 +55,7 @@ themes:
 	cd web && pnpm themes
 
 .NOTPARALLEL: precommit
-precommit: web-deps lint-go test-go lint-web test-web
+precommit: check-env web-deps lint-go test-go lint-web test-web
 	node --test native/browser-jobs.test.mjs
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
 
@@ -91,7 +94,7 @@ rune-remaining:
 	node native/parity.mjs
 	node native/browser.mjs --remaining
 
-parity-shared: web-deps
+parity-shared: check-env web-deps
 	node --test native/browser-jobs.test.mjs
 	cd web && node scripts/lint/presentation.mjs
 	node native/server.mjs
@@ -111,4 +114,4 @@ macos-gestures:
 
 parity-macos-remaining:
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
-	BLABBRR_DESKTOP_ONLY=1 node native/parity.mjs
+	BLABBRR__DESKTOP_ONLY=1 node native/parity.mjs

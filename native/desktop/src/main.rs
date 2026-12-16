@@ -47,7 +47,7 @@ use picker::PickerKey;
 use serde_json::{Value, json};
 use theme::*;
 
-include!(concat!(env!("BLABBRR_BINDINGS"), "/desktop.rs"));
+include!(concat!(env!("BLABBRR__BINDINGS"), "/desktop.rs"));
 
 #[derive(Default)]
 struct Window {
@@ -820,7 +820,7 @@ fn app() -> App<Window> {
         ..rune::Chrome::DEFAULT
     });
     let handle = app.handle();
-    if !cfg!(test) && env::var_os("BLABBRR_DEMO_PASSWORD").is_none() {
+    if !cfg!(test) && env::var_os("BLABBRR__DEMO_PASSWORD").is_none() {
         account::notifications(handle.clone())
     }
     app.init(move || Window::initialize(handle))

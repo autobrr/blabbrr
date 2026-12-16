@@ -2,7 +2,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     let bindings = env::var("DEP_BLABBRR_CLIENT_BINDINGS").unwrap();
-    println!("cargo::rustc-env=BLABBRR_BINDINGS={bindings}");
+    println!("cargo::rustc-env=BLABBRR__BINDINGS={bindings}");
     let manifest = PathBuf::from(bindings).join("fonts.txt");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo::rerun-if-changed={}", manifest.display());

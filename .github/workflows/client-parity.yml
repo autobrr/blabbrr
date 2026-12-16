@@ -81,8 +81,8 @@ jobs:
       - name: Load the macOS signing certificate
         if: runner.os == 'macOS' && (github.event_name == 'pull_request' || github.ref_type == 'tag')
         env:
-          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
-          MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+          BLABBRR__MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          BLABBRR__MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
         run: bash .github/macos-signing.sh
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         run: bash .github/package-desktop.sh

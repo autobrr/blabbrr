@@ -3,7 +3,7 @@ import test from "node:test"
 
 import { browserJobs } from "./browser-jobs.mjs"
 
-const env = { BLABBRR_DEMO_PORT: "17001", BLABBRR_SIM_PORT: "17002", BLABBRR_BROWSER_JOBS: "2" }
+const env = { BLABBRR__DEMO_PORT: "17001", BLABBRR__SIM_PORT: "17002", BLABBRR__BROWSER_JOBS: "2" }
 
 test("workers use distinct ports and only the original simulator gets deep history", async () => {
   const names = ["small", "chat", "another", "search", "last"]
@@ -13,7 +13,7 @@ test("workers use distinct ports and only the original simulator gets deep histo
   let peak = 0
   await browserJobs(names, deep, async (name, ports) => {
     visits.push(name)
-    if (deep.has(name)) assert.equal(ports.BLABBRR_SIM_PORT, env.BLABBRR_SIM_PORT)
+    if (deep.has(name)) assert.equal(ports.BLABBRR__SIM_PORT, env.BLABBRR__SIM_PORT)
     for (const port of Object.values(ports)) {
       assert(!active.has(port))
       active.add(port)
@@ -38,10 +38,10 @@ test("a failed worker stops new jobs and waits for active simulators", async () 
 
 test("a serial run keeps the specified ports and invalid job counts fail before setup", async () => {
   const calls = []
-  const run = async (_, ports) => calls.push(ports.BLABBRR_SIM_PORT)
-  await browserJobs(["first", "second"], new Set(), run, { ...env, BLABBRR_BROWSER_JOBS: "1" })
+  const run = async (_, ports) => calls.push(ports.BLABBRR__SIM_PORT)
+  await browserJobs(["first", "second"], new Set(), run, { ...env, BLABBRR__BROWSER_JOBS: "1" })
   for (const jobs of ["0", "1.5", "5"]) {
-    await assert.rejects(browserJobs(["bad"], new Set(), run, { ...env, BLABBRR_BROWSER_JOBS: jobs }), /BLABBRR_BROWSER_JOBS/)
+    await assert.rejects(browserJobs(["bad"], new Set(), run, { ...env, BLABBRR__BROWSER_JOBS: jobs }), /BLABBRR__BROWSER_JOBS/)
   }
   assert.deepEqual(calls, ["17002", "17002"])
 })

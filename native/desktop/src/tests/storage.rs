@@ -69,7 +69,7 @@ fn search_notices_expiry_even_when_another_room_disappears() {
 #[ignore = "web/e2e/storage.mjs reviews history on the same simulated network"]
 fn history_settings() {
     let web: Value = serde_json::from_str(
-        &std::fs::read_to_string(env::var("BLABBRR_WEB_LAYOUT").unwrap()).unwrap(),
+        &std::fs::read_to_string(env::var("BLABBRR__WEB_LAYOUT").unwrap()).unwrap(),
     )
     .unwrap();
     let rt = &mut focused_window((1280., 900.));
