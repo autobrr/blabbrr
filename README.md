@@ -328,9 +328,16 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 | --- | --- |
 | `make demo` | Start the web demo at <http://127.0.0.1:7478> |
 | `make rune-demo` | Open the Rune desktop prototype on the simulated network |
-| `make parity-timing` | Check pane gestures, phone and desktop scrolling, and viewport changes in Chromium before building Rust |
+| `make browser SCENARIO=menus` | Run one browser scenario and its variants on a disposable simulator |
+| `make parity-timing` | Check pane gestures, phone and desktop scrolling, viewport changes and chat latency in Chromium |
 | `make rune-check` | Test the desktop and web clients without opening a window |
-| `make precommit` | Run linters, unit tests and client parity checks |
+| `make precommit` | Run linters and Go, web and Rust tests without starting the simulator |
+| `make parity` | Run the full local client checks before a release |
+| `make parity-macos` | Run the macOS checks with Chromium, WebKit and Rune |
+
+For everyday changes, run the tests for the code you touched. Use `make browser SCENARIO=menus` for `web/e2e/menus.mjs`, for example. You can run full parity in the background. Give timing checks an idle machine.
+
+Full parity seeds 250,000 messages once and copies the closed database for each test that needs deep history. Smaller scenarios use 5,000 messages. Each simulator gets a fresh account or starts with account setup. After timing checks, up to two independent browser scenarios run at a time by default. Set `BLABBRR_BROWSER_JOBS=1` for serial browser scenarios on a busy machine or choose up to four workers.
 
 To measure history storage, run this once on 300,000 generated messages. It reports the original and compressed bytes per line, including the indexes. Both copies live in temporary directories.
 

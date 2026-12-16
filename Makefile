@@ -51,7 +51,10 @@ presets:
 themes:
 	cd web && pnpm themes
 
-precommit: lint-go test-go test-web parity
+.NOTPARALLEL: precommit
+precommit: web-deps lint-go test-go lint-web test-web
+	node --test native/browser-jobs.test.mjs
+	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
 
 .PHONY: rune-demo rune-check rune-remaining desktop mac-app web-deps
 .PHONY: parity parity-shared parity-timing parity-macos parity-macos-timing parity-macos-remaining
@@ -68,33 +71,44 @@ rune-demo: backend web-deps
 	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 	bash native/demo.sh cargo run --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop -- $(RUNE_ARGS)
 
-parity-timing: web
+with_history = bash native/demo.sh --with-history $(MAKE) -j1
+parity: parity_checks = parity-shared rune-remaining
+rune-check: parity_checks = rune-remaining
+parity-timing rune-check parity: web
 	$(MAKE) backend
+	$(with_history) -o web-deps browser-timing $(parity_checks)
+
+.PHONY: browser-timing browser
+browser-timing:
 	node native/browser.mjs --timing
+
+browser: web
+	$(MAKE) backend
+	node native/browser.mjs --only "$$SCENARIO"
 
 rune-remaining:
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
 	node native/parity.mjs
 	node native/browser.mjs --remaining
 
-rune-check: parity-timing rune-remaining
-
-parity: parity-timing parity-shared rune-remaining
-
 parity-shared: web-deps
+	node --test native/browser-jobs.test.mjs
 	cd web && node scripts/lint/presentation.mjs
 	node native/server.mjs
 	$(MAKE) lint-web
 	cargo fmt --manifest-path native/Cargo.toml --all --check
 	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 
-parity-macos-timing: web-deps
+parity-macos: parity_checks = parity-macos-remaining
+parity-macos parity-macos-timing: web-deps
 	cd web && pnpm exec vite build
 	$(MAKE) backend
+	$(with_history) macos-gestures $(parity_checks)
+
+.PHONY: macos-gestures
+macos-gestures:
 	node native/browser.mjs --macos-gestures
 
 parity-macos-remaining:
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 	BLABBRR_DESKTOP_ONLY=1 node native/parity.mjs
-
-parity-macos: parity-macos-timing parity-macos-remaining
