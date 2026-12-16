@@ -50,7 +50,7 @@ func TestImportUsesCompressionSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := history.Inspect(t.Context(), filepath.Join(dest, "snug.db"))
+		got, err := history.Inspect(t.Context(), filepath.Join(dest, "blabbrr.db"))
 		if err != nil || got.Packed != test.want {
 			t.Fatalf("env=%q args=%q packed=%d want %d: %v", test.env, test.flags, got.Packed, test.want, err)
 		}

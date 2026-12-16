@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -86,7 +85,12 @@ func withAccounts(ctx context.Context, config settings, use func(context.Context
 	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
 		return fmt.Errorf("create data folder: %w", err)
 	}
-	store, err := history.Open(ctx, filepath.Join(config.DataDir, "snug.db"))
+	db, err := findDatabase(config.DataDir)
+	if err != nil {
+		return err
+	}
+	defer db.close()
+	store, err := history.Open(ctx, db.path)
 	if err != nil {
 		return err
 	}

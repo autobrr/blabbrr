@@ -12,7 +12,7 @@ import (
 
 func TestReserveLeavesSpaceForStagingAndWholeFileBlocks(t *testing.T) {
 	const block = 4096
-	b, err := Open(t.Context(), t.TempDir(), Limits{Reserve: 64 << 20, Uploads: 2})
+	b, err := ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), Limits{Reserve: 64 << 20, Uploads: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,15 +40,15 @@ func TestBudgetProtectsLiveHistoryAndAccountsForConcurrentUploads(t *testing.T) 
 	if err := os.Mkdir(filepath.Join(dir, "uploads"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for f, n := range map[string]int{"snug.db": 20, "snug.db-wal": 8, "snug.db-shm": 2, "uploads/a": 10} {
+	for f, n := range map[string]int{"blabbrr.db": 20, "blabbrr.db-wal": 8, "blabbrr.db-shm": 2, "uploads/a": 10} {
 		if err := os.WriteFile(filepath.Join(dir, f), make([]byte, n), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(filepath.Join(dir, "snug.db"), filepath.Join(dir, "uploads", "external")); err != nil {
+	if err := os.Symlink(filepath.Join(dir, "blabbrr.db"), filepath.Join(dir, "uploads", "external")); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Open(t.Context(), dir, Limits{Storage: 100, Uploads: 80, Reserve: 10})
+	b, err := ForDatabase(t.Context(), filepath.Join(dir, "blabbrr.db"), Limits{Storage: 100, Uploads: 80, Reserve: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +105,13 @@ func TestBudgetProtectsLiveHistoryAndAccountsForConcurrentUploads(t *testing.T) 
 	if _, err := b.Reserve(5); !errors.Is(err, ErrSpace) {
 		t.Fatalf("separate uploads volume: %v", err)
 	}
-	if _, err := Open(t.Context(), dir, Limits{Storage: -1}); err == nil {
+	if _, err := ForDatabase(t.Context(), filepath.Join(dir, "blabbrr.db"), Limits{Storage: -1}); err == nil {
 		t.Fatal("negative budget was accepted")
 	}
 }
 
 func TestUploadLimitIsAtomic(t *testing.T) {
-	b, err := Open(t.Context(), t.TempDir(), Limits{Uploads: 120})
+	b, err := ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), Limits{Uploads: 120})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestBudgetCountsTheConfiguredUploadsRoot(t *testing.T) {
 	if err := os.Symlink(files, filepath.Join(dir, "uploads")); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Open(t.Context(), dir, Limits{Uploads: 90})
+	b, err := ForDatabase(t.Context(), filepath.Join(dir, "blabbrr.db"), Limits{Uploads: 90})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestBudgetCountsTheConfiguredUploadsRoot(t *testing.T) {
 func TestGrowthUsesTheFirstBudgetThatWouldFill(t *testing.T) {
 	const unit = 1 << 20
 	dir := t.TempDir()
-	b, err := Open(t.Context(), dir, Limits{Storage: 100 * unit, Uploads: 10 * unit, Reserve: 4 * unit})
+	b, err := ForDatabase(t.Context(), filepath.Join(dir, "blabbrr.db"), Limits{Storage: 100 * unit, Uploads: 10 * unit, Reserve: 4 * unit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestBudgetStaysClosedUntilUploadsCanBeCounted(t *testing.T) {
 		}
 	}
 	fail()
-	b, err := Open(ctx, dir, Limits{Storage: 4096})
+	b, err := ForDatabase(ctx, filepath.Join(dir, "blabbrr.db"), Limits{Storage: 4096})
 	if err != nil {
 		t.Fatalf("storage accounting prevented startup: %v", err)
 	}

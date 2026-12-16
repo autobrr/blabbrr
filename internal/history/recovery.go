@@ -155,6 +155,19 @@ func withLockedStore(ctx context.Context, path string, enableWAL bool, work func
 	return work(db)
 }
 
+func PrepareRename(ctx context.Context, path string) error {
+	return withLockedStore(ctx, path, false, func(db *sql.DB) error {
+		var busy, frames, written int
+		if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written); err != nil {
+			return inUse(err)
+		}
+		if busy != 0 || frames != written {
+			return ErrInUse
+		}
+		return nil
+	})
+}
+
 func Backup(ctx context.Context, path, target string, copyFiles func() error) error {
 	return exportHistory(ctx, path, target, copyFiles, nil)
 }

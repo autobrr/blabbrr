@@ -22,7 +22,7 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store, err := history.Open(ctx, filepath.Join(data, "snug.db"))
+	store, err := history.Open(ctx, filepath.Join(data, "blabbrr.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

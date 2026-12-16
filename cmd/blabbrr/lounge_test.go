@@ -78,7 +78,7 @@ func TestImportTheLoungeSaysHowToGetUnstuck(t *testing.T) {
 		t.Fatalf("an import of a user that The Lounge lacks gave %v, want a pointer to --user", err)
 	}
 
-	store, err := history.Open(t.Context(), filepath.Join(data, "snug.db"))
+	store, err := history.Open(t.Context(), filepath.Join(data, "blabbrr.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -102,7 +102,13 @@ func importLounge(ctx context.Context, config settings, request lounge.Request) 
 	if err != nil {
 		return lounge.Report{}, err
 	}
-	disk, err := capacity.Open(ctx, config.DataDir, limits)
+	db, err := findDatabase(config.DataDir)
+	if err != nil {
+		return lounge.Report{}, err
+	}
+	defer db.close()
+	request.Database = db.path
+	disk, err := capacity.ForDatabase(ctx, db.path, limits)
 	if err != nil {
 		return lounge.Report{}, err
 	}
@@ -117,7 +123,6 @@ func importLounge(ctx context.Context, config settings, request lounge.Request) 
 		}
 		return capacity.Require(config.DataDir, limits.Reserve+space.Additional)
 	}
-	request.Database = filepath.Join(config.DataDir, "snug.db")
 	report, err := lounge.Import(ctx, request)
 	switch {
 	case errors.Is(err, history.ErrInUse):

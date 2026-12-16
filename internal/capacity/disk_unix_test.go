@@ -7,12 +7,13 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
 func TestPendingUploadCountsOnlyUnallocatedBlocksAgainstFreeSpace(t *testing.T) {
 	const unit = 4096
-	b, err := Open(t.Context(), t.TempDir(), Limits{Reserve: 64 * unit, Uploads: 26 * unit})
+	b, err := ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), Limits{Reserve: 64 * unit, Uploads: 26 * unit})
 	if err != nil {
 		t.Fatal(err)
 	}

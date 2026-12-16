@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -17,11 +16,15 @@ func autobrrCommand(load func() settings) *cobra.Command {
 	root := &cobra.Command{Use: "autobrr", Short: "Manage read-only access to live IRC announcements"}
 	run := func(command *cobra.Command, args []string) error {
 		ctx := command.Context()
-		path := filepath.Join(load().DataDir, "snug.db")
-		if _, err := os.Stat(path); err != nil {
+		db, err := findDatabase(load().DataDir)
+		if err != nil {
+			return err
+		}
+		defer db.close()
+		if _, err := os.Stat(db.path); err != nil {
 			return fmt.Errorf("find the blabbrr database: %w", err)
 		}
-		store, err := history.Open(ctx, path)
+		store, err := history.Open(ctx, db.path)
 		if err != nil {
 			return err
 		}

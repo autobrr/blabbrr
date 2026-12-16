@@ -34,7 +34,7 @@ func (w immediateReadDeadline) SetReadDeadline(deadline time.Time) error {
 
 func TestStalledBodyReleasesTheUploadBudget(t *testing.T) {
 	const limit = 2
-	b, err := capacity.Open(t.Context(), t.TempDir(), capacity.Limits{Uploads: limit})
+	b, err := capacity.ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), capacity.Limits{Uploads: limit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestStalledBodyReleasesTheUploadBudget(t *testing.T) {
 }
 
 func TestBudgetRejectsAnUploadWithoutReadingOrDeletingHistory(t *testing.T) {
-	b, err := capacity.Open(t.Context(), t.TempDir(), capacity.Limits{Uploads: 7})
+	b, err := capacity.ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), capacity.Limits{Uploads: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestBudgetRejectsAnUploadWithoutReadingOrDeletingHistory(t *testing.T) {
 }
 
 func TestOverLimitStreamReleasesItsReservation(t *testing.T) {
-	b, err := capacity.Open(t.Context(), t.TempDir(), capacity.Limits{Uploads: 2})
+	b, err := capacity.ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), capacity.Limits{Uploads: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestOverLimitStreamReleasesItsReservation(t *testing.T) {
 func TestUnavailableUploadCountBlocksUploadsAndKeepsSettingsUsable(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "uploads")
-	b, err := capacity.Open(t.Context(), dir, capacity.Limits{Uploads: 64})
+	b, err := capacity.ForDatabase(t.Context(), filepath.Join(dir, "blabbrr.db"), capacity.Limits{Uploads: 64})
 	if err != nil {
 		t.Fatal(err)
 	}

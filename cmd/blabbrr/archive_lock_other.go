@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-func lockArchive(_ *os.File, resume bool) error {
+func lockDirectory(_ *os.File, resume bool) error {
 	if resume {
 		return errors.New("this platform cannot lock an interrupted import. Choose a new output directory")
 	}

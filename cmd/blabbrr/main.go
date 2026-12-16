@@ -179,11 +179,15 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err != nil {
 		return err
 	}
-	disk, err := capacity.Open(ctx, config.DataDir, limits)
+	path, err := startupDatabase(ctx, config.DataDir)
 	if err != nil {
 		return err
 	}
-	store, err := history.OpenWithSync(ctx, filepath.Join(config.DataDir, "snug.db"), extra.historySync)
+	disk, err := capacity.ForDatabase(ctx, path, limits)
+	if err != nil {
+		return err
+	}
+	store, err := history.OpenWithSync(ctx, path, extra.historySync)
 	if err != nil {
 		return err
 	}

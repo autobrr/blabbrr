@@ -61,7 +61,7 @@ func TestQuasselCLI(t *testing.T) {
 	if err != nil || copied != preview {
 		t.Fatal(copied, err)
 	}
-	if err := history.Verify(t.Context(), filepath.Join(dst, "snug.db")); err != nil {
+	if err := history.Verify(t.Context(), filepath.Join(dst, "blabbrr.db")); err != nil {
 		t.Fatal(err)
 	}
 }
