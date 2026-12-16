@@ -719,7 +719,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	var spoken []string
 	topic := strings.EqualFold(message.Command, "TOPIC") && len(message.Params) > 1 && message.Params[1] != ""
 	if topic || slices.Contains(spokenVerbs, strings.ToUpper(message.Command)) && len(message.Params) > 1 {
-		spoken = strings.Split(message.Params[0], ",")
+		spoken = andPieces(message.Params[0])
 	}
 	for _, target := range spoken {
 		if kept := s.heldFor(target); kept.keyed() {
@@ -825,7 +825,7 @@ func (s *Session) place(line *Line, room string) {
 		switch {
 		case line.Secrecy != domain.SecrecyPlain:
 			line.Target = room
-		case domain.Fold(line.Target) != domain.Fold(room) && !s.heldFor(line.Target).keyed():
+		case domain.Fold(line.Target) != domain.Fold(room) && !s.heldAs(line.Target).keyed():
 			line.Secrecy = ""
 		}
 	}

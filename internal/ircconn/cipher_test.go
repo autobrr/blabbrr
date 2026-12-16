@@ -152,6 +152,10 @@ func TestAKeyedRoomReadsSealedTalkAndMarksWhatItCouldNotKeepSecret(t *testing.T)
 	sink.waitFor(t, "a sealed notice to the voiced members of the channel, kept in the channel", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindNotice && line.Target == "#vault" && line.Text == "voiced notice"
 	}))
+	server.Say("zeph", "+#vault", "voiced in the clear")
+	sink.waitFor(t, "an unencrypted line to the voiced members, in the buffer of that name as before and unmarked", hasLine(func(line ircconn.Line) bool {
+		return line.Target == "+#vault" && line.Text == "voiced in the clear" && line.Secrecy == ""
+	}))
 	server.Say("zeph", "@#vault", "ops in the clear")
 	sink.waitFor(t, "an unencrypted line to the operators, in the private chat with its sender as before, marked there for the key of that chat", hasLine(func(line ircconn.Line) bool {
 		return line.Target == "zeph" && line.Text == "ops in the clear" && line.Secrecy == domain.SecrecyPlain
@@ -312,7 +316,7 @@ func TestEveryWayToNameAKeyedConversationStaysOutOfTheClear(t *testing.T) {
 	if _, err := session.Say(t.Context(), "#pair,#open", "in the clear", ircconn.SayOptions{Key: &paired}); !strings.Contains(fmt.Sprint(err), "Blowfish key is set for #pair,#open") {
 		t.Errorf("a message to a buffer that names several channels and holds a key gave %v, want it refused", err)
 	}
-	for _, raw := range []string{"PRIVMSG +@#vault :in the clear", "NOTICE @mara :in the clear", "TOPIC #vault :in the clear", "topic +@#vault :in the clear"} {
+	for _, raw := range []string{"PRIVMSG +@#vault :in the clear", "NOTICE @mara :in the clear", "TOPIC #vault :in the clear", "topic +@#vault :in the clear", "PRIVMSG #pair,#open :in the clear"} {
 		if refused, ok := errors.AsType[ircconn.RefusedError](session.Quote(t.Context(), raw)); !ok || !strings.Contains(refused.Reason, "Blowfish key is set here") {
 			t.Errorf("%q gave %+v, want it refused", raw, refused)
 		}

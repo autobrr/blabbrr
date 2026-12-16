@@ -901,7 +901,7 @@ func TestAMessageWrittenUnderAKeyThatIsGoneIsRefused(t *testing.T) {
 		started.handler.ServeHTTP(response, request)
 		return response.Code, response.Body.String()
 	}
-	if code, body := send(map[string]any{"text": "written under a key", "clientTag": "sealed-1", "sealed": true}); code == http.StatusOK || !strings.Contains(body, "was removed after this message was written") {
+	if code, body := send(map[string]any{"text": "written under a key", "clientTag": "sealed-1", "sealed": true}); code != http.StatusPreconditionFailed || !strings.Contains(body, "was removed after this message was written") {
 		t.Errorf("a message written under a key that is gone answered %d %s, want it refused", code, body)
 	}
 	if code, body := send(map[string]any{"text": "written in the clear", "clientTag": "plain-1"}); code != http.StatusOK {

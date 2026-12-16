@@ -29,6 +29,7 @@ var (
 	ErrStopped     = errors.New("bouncer: stopped")
 	ErrPartialSend = errors.New("bouncer: only part of the message was sent")
 	ErrRefused     = errors.New("bouncer: the server refused the message")
+	ErrKeyRemoved  = fmt.Errorf("%w", ErrRefused)
 )
 
 const (

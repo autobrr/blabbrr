@@ -24,6 +24,7 @@ export type Pending = {
   readonly quote: QuoteMode
   readonly reply?: PendingReply
   readonly error?: string
+  readonly sealed?: true
 }
 
 export type Slot = "window" | "older" | "newer"
@@ -65,7 +66,7 @@ export type TimelineEvent =
   | { type: "latest" }
   | { type: "divider"; at: MessageId | null }
   | { type: "queued"; pending: Pending }
-  | { type: "sendSettled"; tag: string; status: Exclude<PendingStatus, "sending">; error?: string }
+  | { type: "sendSettled"; tag: string; status: Exclude<PendingStatus, "sending">; error?: string; unsealed?: true }
   | { type: "resend"; tag: string }
   | { type: "discard"; tag: string }
 
@@ -216,7 +217,7 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
     case "queued":
       return { ...timeline, pending: [...timeline.pending, event.pending] }
     case "sendSettled":
-      return mapPending(timeline, event.tag, (pending) => ({ ...pending, status: event.status, error: event.error }))
+      return mapPending(timeline, event.tag, (pending) => ({ ...pending, status: event.status, error: event.error, ...(event.unsealed ? { sealed: undefined } : {}) }))
     case "resend":
       return mapPending(timeline, event.tag, (pending) => ({ ...pending, status: "sending", error: undefined }))
     case "discard":

@@ -129,7 +129,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
 	if request.Sealed {
 		if options.Key = b.keyOf(buffer.Network, buffer.Name); options.Key == nil {
-			return Sent{}, fmt.Errorf("%w: the Blowfish key of %s was removed after this message was written. Send it again to send it unencrypted", ErrRefused, buffer.Name)
+			return Sent{}, fmt.Errorf("%w: the Blowfish key of %s was removed after this message was written. Try again to send it unencrypted", ErrKeyRemoved, buffer.Name)
 		}
 	}
 	text := parsed.text

@@ -930,8 +930,6 @@ export function createSession(options: SessionOptions): Session {
   const failedSend = (buffer: BufferId, tag: string) =>
     state.timelines.get(buffer)?.pending.some((line) => line.tag === tag && line.status === "failed") === true
 
-  const sealing = new Map<string, boolean>()
-
   const transmit = (buffer: BufferId, tag: string, attempt: number) => {
     const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
     const connection = stream
@@ -940,11 +938,9 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     dispatch(buffer, { type: "resend", tag })
-    if (!sealing.has(tag)) sealing.set(tag, bufferOf(buffer)?.cipher !== undefined)
-    const sealed = sealing.get(tag) === true ? { sealed: true as const } : {}
+    const sealed = pending.sealed ? { sealed: true as const } : {}
     api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote, ...sealed }).then(
       (result) => {
-        sealing.delete(tag)
         if (sender !== accountRevision) return
         if (result.partial) patch({ notice: "Only the first lines of that message were sent." })
         const first = result.messages[0]
@@ -966,8 +962,8 @@ export function createSession(options: SessionOptions): Session {
         const retryable = error instanceof ApiError && error.retryable
         const reason = error instanceof Error ? error.message : "The message could not be sent."
         if (!retryable || attempt >= sendAttempts) {
-          if (!retryable) sealing.delete(tag)
-          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
+          const unsealed = error instanceof ApiError && error.status === 412 ? { unsealed: true as const } : {}
+          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason, ...unsealed })
           return
         }
         dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
@@ -1290,6 +1286,7 @@ export function createSession(options: SessionOptions): Session {
         status: "sending",
         quote: draft.quote,
         reply: draft.replyTo,
+        ...(bufferOf(buffer)?.cipher === undefined ? {} : { sealed: true as const }),
       }
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)
@@ -1304,7 +1301,6 @@ export function createSession(options: SessionOptions): Session {
     },
     discard(buffer, tag) {
       if (!failedSend(buffer, tag)) return false
-      sealing.delete(tag)
       dispatch(buffer, { type: "discard", tag })
       return true
     },

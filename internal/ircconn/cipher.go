@@ -261,6 +261,12 @@ func (s *Session) heldFor(target string) held {
 	return s.ciphers.keys[folded]
 }
 
+func (s *Session) heldAs(target string) held {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ciphers.keys[domain.Fold(target)]
+}
+
 func (s *Session) cipherFor(target string) *fish.Cipher {
 	return s.heldFor(target).cipher
 }

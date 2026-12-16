@@ -772,6 +772,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
+	case errors.Is(err, bouncer.ErrKeyRemoved):
+		status = http.StatusPreconditionFailed
 	case errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
