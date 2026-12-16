@@ -41,15 +41,13 @@ impl Window {
     }
 }
 
-fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> El {
-    let mut role = row().key(format!("mention-role-{i}")).w(0.8 * rem).center();
-    if let Some(mark) = hit.mark {
-        role = role.help(mark.title).child(
-            settings::body_text(&mark.symbol, rem, 650., dim()).key(format!("mention-mark-{i}")),
-        );
-    }
+fn option(hit: MentionOption, key: String, i: usize, active: bool, command: bool, rem: f32) -> El {
     let nick = hit.nick;
-    let ink = nick_color(&nick);
+    let ink = if command {
+        foreground()
+    } else {
+        nick_color(&nick)
+    };
     let mut name = label(&nick, rem, 600., ink)
         .key(format!("mention-nick-{i}"))
         .min_w(0.)
@@ -83,8 +81,18 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
         } else {
             Color::TRANSPARENT
         })
-        .cursor(Cursor::Pointer)
-        .child(role)
+        .cursor(Cursor::Pointer);
+    if !command {
+        let mut role = row().key(format!("mention-role-{i}")).w(0.8 * rem).center();
+        if let Some(mark) = hit.mark {
+            role = role.help(mark.title).child(
+                settings::body_text(&mark.symbol, rem, 650., dim())
+                    .key(format!("mention-mark-{i}")),
+            );
+        }
+        item = item.child(role);
+    }
+    item = item
         .child(name)
         .on_pointer_move_local(move |s: &mut Window, _, tx| {
             if s.mentions
@@ -97,6 +105,7 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
             }
             s.mentions.point = Some(MentionPoint {
                 key: key.clone(),
+                keyboard: false,
                 index: i,
             })
         })
@@ -146,6 +155,7 @@ pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> E
                 panel.key.clone(),
                 i,
                 panel.active == Some(i),
+                panel.command,
                 rem,
             ));
         }

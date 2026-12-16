@@ -295,10 +295,24 @@ enum Effect {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperatorPanel {
+    pub title: String,
+    pub name: String,
+    pub name_label: String,
+    pub password_label: String,
+    pub action: String,
+    pub cancel: String,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub operator: Option<OperatorPanel>,
     pub username: Option<String>,
     pub link: Link,
     pub synced: bool,
@@ -899,6 +913,12 @@ impl Chat {
         });
         self.apply(json!({"op":"send","text":text,"reply":target,"quote":quote}))
             .is_some_and(|change| self.running || change.completed.is_some())
+    }
+    pub fn sign_in_operator(&mut self, name: &str, password: &str) {
+        self.apply(json!({"op":"operator","name":name,"password":password}));
+    }
+    pub fn cancel_operator(&mut self) {
+        self.apply(json!({"op":"cancelOperator"}));
     }
     pub fn resume_conversation(&mut self) {
         self.apply(json!({"op":"resume"}));

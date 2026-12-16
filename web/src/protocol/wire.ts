@@ -85,6 +85,8 @@ export const networkStatus = z.object({
   id,
   name: z.string(),
   phase: z.enum(networkPhases),
+  connection: z.string().optional(),
+  operator: z.boolean().optional(),
   nick: z.string(),
   detail: z.string().optional(),
   muted: z.boolean().default(false),

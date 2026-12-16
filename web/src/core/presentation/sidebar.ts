@@ -99,8 +99,10 @@ function phaseTooltip(network: NetworkStatus): string | undefined {
   return status
 }
 
-export function networkLocation(network: NetworkStatus, server: boolean) {
-  return { where: server ? "Server notices and commands" : network.name, note: locationNotes[network.phase] }
+export function networkLocation(network: NetworkStatus, server: boolean, live: boolean) {
+  const title = server ? "Server notices and commands" : network.name
+  const operator = live && network.phase === "ready" && network.operator
+  return { where: operator ? "IRC operator · " + title : title, note: locationNotes[network.phase] }
 }
 
 type SidebarEntry = {

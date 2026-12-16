@@ -43,6 +43,7 @@ type Options struct {
 	Received     func(string)
 	Registration func(string, []string)
 	Accounts     map[string]string
+	Operators    map[string]string
 	InviteBot    string
 	InviteKey    string
 	Channels     []ChannelOptions
@@ -117,6 +118,7 @@ type client struct {
 	nick       string
 	user       bool
 	registered bool
+	operator   bool
 	negotiate  bool
 	caps       map[string]bool
 	account    string
@@ -544,6 +546,13 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.numericLocked(c, "303", strings.Join(online, " "))
 	case "REHASH":
 		s.numericLocked(c, "481", "Permission denied")
+	case "OPER":
+		code, text := "464", "Password incorrect"
+		if c.registered && len(params) == 2 && params[1] != "" && s.options.Operators[params[0]] == params[1] {
+			c.operator = true
+			code, text = "381", "You are now an IRC operator"
+		}
+		s.answerLocked(c, "", ircmsg.MakeMessage(nil, serverName, code, c.nick, text))
 	case "TOPIC":
 		if c.registered && len(params) > 0 {
 			s.topicLocked(c, params)

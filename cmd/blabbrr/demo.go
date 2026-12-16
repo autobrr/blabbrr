@@ -85,6 +85,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 	}
 	server, err := simnet.Listen(ctx, address, simnet.Options{
 		Accounts:  map[string]string{nick: demoAccountPass},
+		Operators: map[string]string{"simop": "simnet operator fixture"},
 		InviteBot: simnet.InviteBot,
 		InviteKey: demoInviteKey,
 		Channels: []simnet.ChannelOptions{

@@ -182,7 +182,7 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Use the conversation menu to pin, move or mute a chat. To pause alerts everywhere, open **Settings → Notifications → Do Not Disturb**.
 - Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
-- Type `/` to see commands. Use ↑ and ↓ to recall recent input in the current conversation.
+- Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 - Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
 ### Send an IRC command
@@ -196,6 +196,20 @@ Server replies follow your [history settings](#manage-message-history). They can
 blabbrr handles built-in commands like `/join` first. It sends other slash commands, including typos and their arguments, to the current network. Keep passwords out of the message box. Forwarded commands stay out of chat and input recall. If the connection drops, blabbrr won’t retry them.
 
 To share an example in chat, type `//motd` to send the literal text `/motd`. Use `/quote VERSION` or `/raw VERSION` to send an explicit IRC line.
+
+### Sign in as an IRC operator
+
+Connect to blabbrr over HTTPS to sign in as an IRC operator. For a local server, you can also use HTTP with a loopback IP address such as `127.0.0.1` or `[::1]`.
+
+If a reverse proxy handles HTTPS, the clients can’t check how the proxy connects to blabbrr. Use loopback on the same host or an authenticated, encrypted tunnel between hosts.
+
+For remote IRC connections, turn on TLS and certificate verification. blabbrr allows plaintext operator sign-in only when its direct peer has a loopback address. If you use a local relay, make sure it uses TLS and verifies the remote IRC server’s certificate.
+
+Type `/oper` on the network you want to manage. Use `/oper alex` to fill in the name. Enter your password only in the masked field. Choose **Sign in** to submit or **Cancel** to close the form without sending anything. blabbrr never saves this password and blocks `OPER` through `/raw` and `/quote`.
+
+When the server confirms, **IRC operator** appears under the conversation name on that network. If the server refuses, the form shows an error. The label disappears when you lose privileges or disconnect. Sign in again after reconnecting. Channel operators (`@nick`) have a separate role.
+
+For example, `/sajoin alex #help` asks the server to move Alex into `#help`. The server decides which commands you can use and what syntax they accept.
 
 ## Manage message history
 

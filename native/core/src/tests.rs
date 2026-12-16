@@ -71,16 +71,41 @@ fn connected() -> Chat {
 }
 
 fn connected_with(initial: Value) -> Chat {
+    connected_at(initial, "http://127.0.0.1/")
+}
+
+fn connected_at(initial: Value, site: &str) -> Chat {
     let mut chat = Chat {
         model: Some(Model::new().unwrap()),
         ..Default::default()
     };
-    chat.input(json!({"op":"start","preferred":3,"site":"http://127.0.0.1/"}));
+    chat.input(json!({"op":"start","preferred":3,"site":site}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
     chat.frame("snapshot", initial);
     assert_eq!(chat.active, Some(3), "{}", chat.problem);
     chat
+}
+
+#[test]
+fn operator_sign_in_does_not_prompt_or_send_over_remote_http() {
+    let mut initial = snapshot(6);
+    initial["networks"][1]["connection"] = json!("fixture");
+    let mut chat = connected_at(initial.clone(), "http://chat.example.invalid/blabbrr/");
+    chat.command(3, "/oper");
+    assert!(chat.operator.is_none());
+    assert!(chat.problem.contains("HTTPS"), "{}", chat.problem);
+    chat.sign_in_operator("simop", "fixture");
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { path, .. } if path.ends_with("/operator")))
+    );
+
+    let mut secure = connected_at(initial, "https://chat.example.invalid/blabbrr/");
+    secure.command(3, "/oper");
+    assert!(secure.operator.is_some(), "{}", secure.problem);
 }
 
 #[test]

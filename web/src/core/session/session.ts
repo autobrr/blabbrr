@@ -1,6 +1,9 @@
 import {
   defaultPreferences,
   isConversational,
+  operatorCommand,
+  operatorHint,
+  operatorName,
   type Buffer,
   type BufferId,
   type Message,
@@ -49,7 +52,19 @@ export type Link = "idle" | StreamStatus
 
 export type Upload = { readonly name: string; readonly index: number; readonly total: number }
 
+type OperatorPrompt = {
+  readonly room: BufferId
+  readonly network: NetworkId
+  readonly networkName: string
+  readonly connection: string
+  readonly name: string
+  readonly awaitingGrant?: boolean
+  readonly busy: boolean
+  readonly error: string | null
+}
+
 export type SessionState = {
+  readonly operatorPrompt: OperatorPrompt | null
   readonly auth: Auth
   readonly username: string | null
   readonly uploadLimit: number
@@ -79,6 +94,8 @@ export type SessionOptions = {
     | "setupState"
     | "setUp"
     | "signIn"
+    | "checkOperatorTransport"
+    | "signInOperator"
     | "signOut"
     | "changePassword"
     | "members"
@@ -148,6 +165,8 @@ export type Session = {
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
   readonly send: (buffer: BufferId, draft: Draft) => void
+  readonly signInOperator: (name: string, password: string) => Promise<void>
+  readonly cancelOperator: () => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
   readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
@@ -179,6 +198,7 @@ export type Session = {
 }
 
 const initial: SessionState = {
+  operatorPrompt: null,
   auth: "checking",
   username: null,
   uploadLimit: 0,
@@ -273,6 +293,12 @@ export function createSession(options: SessionOptions): Session {
   const set = (next: SessionState) => {
     if (next === state) {
       return
+    }
+    const prompt = next.operatorPrompt
+    const network = prompt && next.networks.find((entry) => entry.id === prompt.network)
+    if (prompt && (next.auth !== "open" || next.link !== "live" || next.active !== prompt.room ||
+      network?.phase !== "ready" || network.connection !== prompt.connection || (prompt.awaitingGrant && network.operator))) {
+      next = { ...next, operatorPrompt: null }
     }
     if (next.notification && (next.auth === "locked" || next.auth === "setup")) next = { ...next, notification: null }
     if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
@@ -970,9 +996,52 @@ export function createSession(options: SessionOptions): Session {
     if (state.notification?.opening) patch({ notification: null })
   }
 
+  const signInOperator = async (input: string, password: string) => {
+    const prompt = state.operatorPrompt
+    if (!prompt || prompt.busy) return
+    const invalid = "Enter an operator name without spaces and a password that fit on one IRC line."
+    const name = operatorName(input)
+    if (!name || !password || /[\r\n]/.test(password) || password.includes("\0")) {
+      patch({ operatorPrompt: { ...prompt, error: invalid } })
+      return
+    }
+    const alreadyOperator = state.networks.some((entry) => entry.id === prompt.network && entry.operator)
+    const pending = { ...prompt, name, busy: true, error: null, awaitingGrant: false }
+    patch({ operatorPrompt: pending })
+    try {
+      await api.signInOperator(prompt.network, prompt.connection, name, password)
+      if (state.operatorPrompt === pending) patch({ operatorPrompt: null })
+    } catch (reason) {
+      if (state.operatorPrompt !== pending || refused(reason)) return
+      const status = reason instanceof ApiError ? reason.status : 0
+      const error = status === 400 ? invalid
+        : status === 409 ? "The server rejected IRC operator sign-in."
+        : status === 412 ? "Turn on TLS for this IRC network before signing in as an operator."
+        : status === 429 ? "Wait for the previous sign-in to finish or reconnect."
+        : "The server didn’t confirm IRC operator sign-in."
+      const unanswered = status === 0 || status === 429 || status >= 500
+      patch({ operatorPrompt: { ...pending, busy: false, error, awaitingGrant: !alreadyOperator && unanswered } })
+    }
+  }
+
   const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
     if (line === "") {
+      return
+    }
+    const operator = operatorCommand(text)
+    if (operator) {
+      if (operator.blocked) throw new Error(operatorHint)
+      const room = bufferOf(buffer)
+      const network = state.networks.find((entry) => entry.id === room?.network)
+      if (state.active !== buffer || state.link !== "live" || network?.phase !== "ready" || !network.connection) {
+        throw new Error("Connect to this network before signing in as an IRC operator.")
+      }
+      api.checkOperatorTransport()
+      patch({ operatorPrompt: {
+        room: buffer, network: network.id, networkName: network.name, connection: network.connection,
+        name: operator.name, busy: false, error: null,
+      } })
       return
     }
     const hasMessage = /^\/(?:msg|query|notice) \p{White_Space}*\P{White_Space}+ /iu.test(line)
@@ -1198,6 +1267,10 @@ export function createSession(options: SessionOptions): Session {
     latest,
     retry: (buffer) => dispatch(buffer, { type: "retry" }),
     send(buffer, draft) {
+      if (operatorCommand(draft.text)) {
+        patch({ notice: operatorHint })
+        return
+      }
       const text = draft.text.trim()
       if (text === "") {
         return
@@ -1216,6 +1289,8 @@ export function createSession(options: SessionOptions): Session {
       transmit(buffer, pending.tag, 1)
     },
     command,
+    signInOperator,
+    cancelOperator: () => patch({ operatorPrompt: null }),
     attach,
     resend(buffer, tag) {
       if (failedSend(buffer, tag)) transmit(buffer, tag, 1)

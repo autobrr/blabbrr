@@ -66,6 +66,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
+    checkOperatorTransport: () => undefined,
+    signInOperator: () => Promise.resolve(undefined),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
@@ -152,8 +154,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   }
 }
 
-async function started(log: Message[], snapshot: Partial<Snapshot> = {}): Promise<Rig> {
-  const built = rig(log)
+async function started(log: Message[], snapshot: Partial<Snapshot> = {}, api: Partial<SessionOptions["api"]> = {}): Promise<Rig> {
+  const built = rig(log, api)
   built.session.start()
   await built.flush()
   built.link("live")
@@ -1578,6 +1580,166 @@ describe("session", () => {
       linkPreviews: false,
       neverPreview: [],
     })
+  })
+})
+
+describe("IRC operator sign-in", () => {
+  const connected = { ...network, connection: "first" }
+  const rooms = { networks: [connected], buffers: [buffer(1), buffer(2)] }
+
+  it("keeps the password prompt closed on HTTP without disabling other commands", async () => {
+    const { session, sends } = await started([], rooms, {
+      checkOperatorTransport: () => { throw new ApiError("rejected", "Use HTTPS") },
+    })
+    await expect(session.command(1, "/oper simop")).rejects.toThrow("Use HTTPS")
+    expect(session.getState().operatorPrompt).toBeNull()
+    await session.signInOperator("simop", "fixture")
+    const sending = session.command(1, "/motd")
+    expect(sends.map((request) => request.body.text)).toEqual(["/motd"])
+    sends[0]?.resolve({ messages: [], partial: false })
+    await sending
+  })
+
+  it("uses only the active connection and waits for network status to show privileges", async () => {
+    let count = 0
+    const { session, sends, emit } = await started([], rooms, {
+      signInOperator: (id, connection, name, password) => {
+        count++
+        expect([id, connection, name]).toEqual([1, "first", "simop"])
+        expect(password === "  loopback only  ").toBe(true)
+        return Promise.resolve(undefined)
+      },
+    })
+    await session.command(1, " /OpEr   simop ")
+    expect(session.getState().operatorPrompt).toMatchObject({ name: "simop", network: 1, busy: false })
+    const pending = session.signInOperator(" \u0085simop\u0085 ", "  loopback only  ")
+    expect(session.getState().operatorPrompt?.busy).toBe(true)
+    expect(JSON.stringify(session.getState()).includes("loopback only")).toBe(false)
+    await session.signInOperator("duplicate", "other")
+    await pending
+    expect(count).toBe(1)
+    expect(sends).toHaveLength(0)
+    expect(session.getState().operatorPrompt).toBeNull()
+    expect(session.getState().networks[0]?.operator).toBeUndefined()
+    emit({ type: "network", status: { ...connected, operator: true, revision: 6 } })
+    expect(session.getState().networks[0]?.operator).toBe(true)
+    emit({ type: "network", status: { ...connected, connection: "second", revision: 7 } })
+    expect(session.getState().networks[0]?.operator).toBeUndefined()
+  })
+
+  it("clears an unconfirmed sign-in when the same connection gains privileges", async () => {
+    const other = { ...network, id: 2, connection: "other" }
+    const { session, emit } = await started([], { ...rooms, networks: [connected, other] }, {
+      signInOperator: () => Promise.reject(new ApiError("timeout", "timeout", 504)),
+    })
+    await session.command(1, "/oper simop")
+    await session.signInOperator("simop", "fixture")
+    emit({ type: "network", status: { ...other, operator: true, revision: 6 } })
+    expect(session.getState().operatorPrompt?.error).toContain("didn’t confirm")
+    emit({ type: "network", status: { ...connected, operator: true, revision: 6 } })
+    expect(session.getState().operatorPrompt).toBeNull()
+
+    await session.command(1, "/oper again")
+    emit({ type: "network", status: { ...connected, operator: true, revision: 7 } })
+    expect(session.getState().operatorPrompt?.name).toBe("again")
+    await session.signInOperator("again", "fixture")
+    expect(session.getState().operatorPrompt?.error).toContain("didn’t confirm")
+  })
+
+  it("recognizes a grant that arrives before the timeout reaches the form", async () => {
+    const answer = Promise.withResolvers<undefined>()
+    const { session, emit } = await started([], rooms, { signInOperator: () => answer.promise })
+    await session.command(1, "/oper simop")
+    const pending = session.signInOperator("simop", "fixture")
+    emit({ type: "network", status: { ...connected, operator: true, revision: 6 } })
+    answer.reject(new ApiError("timeout", "timeout"))
+    await pending
+    expect(session.getState().operatorPrompt).toBeNull()
+  })
+
+  it("explains an unprotected connection or an outstanding sign-in without reflecting input", async () => {
+    let status = 412
+    const { session, emit } = await started([], rooms, {
+      signInOperator: () => Promise.reject(new ApiError("rejected", "private", status)),
+    })
+    await session.command(1, "/oper simop")
+    await session.signInOperator("simop", "fixture")
+    expect(session.getState().operatorPrompt?.error).toContain("TLS")
+    status = 429
+    await session.signInOperator("simop", "fixture")
+    expect(session.getState().operatorPrompt?.error).toContain("previous sign-in")
+    expect(JSON.stringify(session.getState())).not.toContain("private")
+    emit({ type: "network", status: { ...connected, operator: true, revision: 6 } })
+    expect(session.getState().operatorPrompt).toBeNull()
+  })
+
+  it("keeps a new form open when an earlier submission gains privileges", async () => {
+    const answer = Promise.withResolvers<undefined>()
+    const { session, emit } = await started([], rooms, { signInOperator: () => answer.promise })
+    await session.command(1, "/oper simop")
+    const first = session.signInOperator("simop", "fixture")
+    session.cancelOperator()
+    await session.command(1, "/oper again")
+    emit({ type: "network", status: { ...connected, operator: true, revision: 6 } })
+    answer.reject(new ApiError("timeout", "timeout", 504))
+    await first
+    expect(session.getState().operatorPrompt).toMatchObject({ name: "again", error: null, busy: false })
+  })
+
+  it("cancels on a room, connection or session change and ignores a late refusal", async () => {
+    let count = 0
+    const refusal = Promise.withResolvers<undefined>()
+    const { session, link, emit } = await started([], rooms, {
+      signInOperator: () => { count++; return refusal.promise },
+    })
+    await session.command(1, "/oper")
+    session.cancelOperator()
+    await session.signInOperator("simop", "discarded")
+    expect(count).toBe(0)
+    await session.command(1, "/oper")
+    session.open(2)
+    expect(session.getState().operatorPrompt).toBeNull()
+    await expect(session.command(1, "/oper")).rejects.toThrow("Connect")
+    await session.command(2, "/oper")
+    emit({ type: "network", status: { ...connected, connection: "second", revision: 6 } })
+    expect(session.getState().operatorPrompt).toBeNull()
+    await session.command(2, "/oper")
+    const first = session.signInOperator("simop", "once")
+    link("reconnecting")
+    expect(session.getState().operatorPrompt).toBeNull()
+    await expect(session.command(2, "/oper")).rejects.toThrow("Connect")
+    link("live")
+    await session.command(2, "/oper")
+    refusal.reject(new ApiError("rejected", "once", 409))
+    await first
+    expect(session.getState().operatorPrompt).toMatchObject({ name: "", error: null, busy: false })
+    expect(count).toBe(1)
+  })
+
+  it("keeps passwords and server diagnostics out of errors and pending sends", async () => {
+    let count = 0
+    const { session, sends } = await started([], rooms, {
+      signInOperator: (_id, _connection, _name, password) => {
+        count++
+        return Promise.reject(new ApiError("timeout", password, count === 1 ? 409 : 504))
+      },
+    })
+    for (const text of ["/oper simop private", "/oper simop\u0085private", " /rAw @x=y :source OpEr simop private", "/QUOTE  OPER simop private"]) {
+      await expect(session.command(1, text)).rejects.toThrow("sign-in form")
+      session.send(1, { text, quote: "auto" })
+    }
+    await session.command(1, "/oper")
+    await session.signInOperator("two words", "private")
+    await session.signInOperator("simop\u0085private", "private")
+    expect(count).toBe(0)
+    await session.signInOperator("simop", "private")
+    expect(session.getState().operatorPrompt?.error).toContain("rejected")
+    await session.signInOperator("simop", "private")
+    expect(session.getState().operatorPrompt?.error).toContain("didn’t confirm")
+    expect(JSON.stringify(session.getState()).includes("private")).toBe(false)
+    expect(session.getState().timelines.get(1)?.pending).toEqual([])
+    expect(sends).toHaveLength(0)
+    expect(count).toBe(2)
   })
 })
 

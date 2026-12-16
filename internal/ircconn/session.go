@@ -3,6 +3,7 @@ package ircconn
 import (
 	"cmp"
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -136,10 +137,12 @@ type Line struct {
 }
 
 type Status struct {
-	Phase   domain.NetworkPhase
-	Nick    string
-	Detail  string
-	Support Support
+	Phase      domain.NetworkPhase
+	Connection string
+	Operator   bool
+	Nick       string
+	Detail     string
+	Support    Support
 }
 
 type Sink interface {
@@ -167,6 +170,9 @@ type Session struct {
 	onceSent      bool
 	authTimer     *time.Timer
 	generation    uint64
+	connection    string
+	operator      bool
+	operReply     chan error
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
@@ -438,6 +444,18 @@ func (s *Session) run(ctx context.Context) {
 
 func (s *Session) report(phase domain.NetworkPhase, detail string) {
 	status := Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail}
+	if phase == domain.PhaseReady {
+		s.mu.Lock()
+		if !s.registered {
+			s.mu.Unlock()
+			return
+		}
+		if s.connection == "" {
+			s.connection = cryptorand.Text()
+		}
+		status.Connection, status.Operator = s.connection, s.operator
+		s.mu.Unlock()
+	}
 	if phase == domain.PhaseReady || phase == domain.PhaseJoining {
 		status.Support = s.support()
 	}
@@ -487,6 +505,8 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 func (s *Session) onDisconnected() {
 	s.mu.Lock()
 	s.registered = false
+	s.connection, s.operator = "", false
+	s.finishOperLocked(ErrOffline)
 	s.caps = nil
 	if s.topics.fallback != nil {
 		close(s.topics.fallback)
@@ -631,6 +651,9 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	if err != nil {
 		return ErrEmpty
+	}
+	if message.Command == "OPER" || IsOperatorLine(line) {
+		return ErrOperatorPrompt
 	}
 	if message.Command == "MOTD" && fallback != nil && time.Now().Before(until) {
 		select {

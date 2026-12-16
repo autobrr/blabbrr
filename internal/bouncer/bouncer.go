@@ -472,6 +472,7 @@ func (b *Bouncer) disconnect(running *network) {
 
 func (b *Bouncer) settle(running *network, phase domain.NetworkPhase, detail string) {
 	b.mu.Lock()
+	running.status.Connection, running.status.Operator = "", false
 	running.status.Phase = phase
 	running.status.Detail = detail
 	running.status.Nick = running.config.Nick
@@ -634,6 +635,7 @@ func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 		running.live.reset()
 	}
 	b.mu.Lock()
+	running.status.Connection, running.status.Operator = status.Connection, status.Operator
 	running.status.Phase = status.Phase
 	running.status.Detail = status.Detail
 	if status.Nick != "" {

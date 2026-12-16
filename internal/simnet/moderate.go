@@ -159,6 +159,10 @@ func (s *Server) inviteLocked(c *client, params []string) {
 
 func (s *Server) modeLocked(c *client, params []string) {
 	if !domain.IsChannelName(params[0]) {
+		if c.operator && domain.Fold(params[0]) == domain.Fold(c.nick) && len(params) == 2 && params[1] == "-o" {
+			c.operator = false
+			s.sendLocked(c, "", "MODE", c.nick, "-o")
+		}
 		return
 	}
 	ch, ok := s.existingLocked(c, params[0])

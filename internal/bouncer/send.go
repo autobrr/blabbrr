@@ -71,6 +71,9 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 			return Sent{}, err
 		}
 		if err := session.Quote(ctx, parsed.text); err != nil {
+			if errors.Is(err, ircconn.ErrOperatorPrompt) {
+				return Sent{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+			}
 			if errors.Is(err, ircconn.ErrTooLong) {
 				return Sent{}, fmt.Errorf("%w: the command is too long for one IRC line", ErrInvalid)
 			}
@@ -212,4 +215,25 @@ func lineTag(clientTag string, index int) string {
 		return clientTag
 	}
 	return clientTag + "#" + strconv.Itoa(index+1)
+}
+
+var (
+	ErrOperatorTLS     = ircconn.ErrOperatorTLS
+	ErrOperatorPending = ircconn.ErrOperatorPending
+)
+
+func (b *Bouncer) SignInOperator(ctx context.Context, id domain.NetworkID, connection, name, password string) error {
+	session, err := b.sessionOf(id)
+	if err != nil {
+		return err
+	}
+	err = session.SignInOperator(ctx, connection, name, password)
+	switch {
+	case errors.Is(err, ircconn.ErrOperatorInput):
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	case errors.Is(err, ircconn.ErrUnanswered):
+		return context.DeadlineExceeded
+	default:
+		return b.offline(err)
+	}
 }
