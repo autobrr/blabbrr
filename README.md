@@ -1,5 +1,8 @@
 # blabbrr
 
+> [!CAUTION]
+> **blabbrr is not ready for production.** Use it at your own risk.
+
 blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
 
 ![The #lounge conversation in blabbrr on desktop](site/screenshots/showcase/chat.png)
