@@ -79,7 +79,7 @@ func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 		{"/join", server, ErrInvalid},
 		{"/part", server, ErrInvalid},
 		{"/quote", server, ErrInvalid},
-		{"/dance", channel, ErrUnknownSlash},
+		{"/", channel, ErrInvalid},
 		{"/notice zeph", channel, ErrInvalid},
 		{"/notice", channel, ErrInvalid},
 		{"/notice zeph,mira hi", channel, ErrInvalid},

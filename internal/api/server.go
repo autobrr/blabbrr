@@ -728,7 +728,7 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, history.ErrCleanup), errors.Is(err, history.ErrLogging), errors.Is(err, history.ErrRetention), errors.Is(err, bouncer.ErrInvalid), errors.Is(err, bouncer.ErrUnknownSlash),
+	case errors.Is(err, history.ErrCleanup), errors.Is(err, history.ErrLogging), errors.Is(err, history.ErrRetention), errors.Is(err, bouncer.ErrInvalid),
 		errors.Is(err, bouncer.ErrNotSendable), errors.Is(err, presets.ErrInvalid), errors.Is(err, push.ErrInvalid),
 		errors.Is(err, auth.ErrInvalid):
 		status = http.StatusBadRequest
@@ -757,7 +757,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	respondError(w, status, publicMessage(err))
 }
 
-var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrUnknownSlash, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
+var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
 
 func publicMessage(err error) string {
 	message := err.Error()

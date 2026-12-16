@@ -2,6 +2,7 @@ package ircconn_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -369,10 +370,63 @@ func TestSessionSendsARawLineAsTyped(t *testing.T) {
 	sink.waitFor(t, "join from the raw line", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindJoin && line.Self && line.Target == "#raw"
 	}))
-	for _, bad := range []string{"", "   ", "PRIVMSG #raw :one\r\nQUIT"} {
+	for _, bad := range []string{"", "   ", "PRIVMSG #raw :one\r\nQUIT", "PING \x00", "PING :" + strings.Repeat("ø", 252) + "!"} {
 		if err := session.Quote(t.Context(), bad); err == nil {
 			t.Errorf("the raw line %q was sent, want a refusal", bad)
 		}
+	}
+	if err := session.Quote(t.Context(), "PING :"+strings.Repeat("ø", 252)); err != nil {
+		t.Errorf("a command fitting the last byte of an IRC line: %v", err)
+	}
+}
+
+type duringSend struct {
+	context.Context
+	once func()
+}
+
+func (c duringSend) Deadline() (time.Time, bool) {
+	c.once()
+	return c.Context.Deadline()
+}
+
+func TestCommandDoesNotCrossAReconnectWhileWaitingForASendSlot(t *testing.T) {
+	var seen atomic.Int32
+	server := startNetwork(t, simnet.Options{Received: func(line string) {
+		if line == "VERSION" {
+			seen.Add(1)
+		}
+	}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	changed := false
+	ctx := duringSend{Context: t.Context(), once: func() {
+		if changed {
+			return
+		}
+		changed = true
+		server.DropConnections()
+		sink.waitFor(t, "server reconnected", func(_ []ircconn.Line, statuses []ircconn.Status) bool {
+			ready := 0
+			for _, status := range statuses {
+				if status.Phase == domain.PhaseReady {
+					ready++
+				}
+			}
+			return ready >= 2
+		})
+	}}
+	if err := session.Quote(ctx, "VERSION"); !changed || !errors.Is(err, ircconn.ErrOffline) {
+		t.Fatalf("connection changed=%v, got %v, want the command refused", changed, err)
+	}
+	if err := session.Quote(t.Context(), "VERSION"); err != nil {
+		t.Fatal(err)
+	}
+	sink.waitFor(t, "a fresh command on the new connection", hasLine(func(l ircconn.Line) bool {
+		return l.Kind == domain.KindNotice && strings.Contains(l.Text, "Simnet-1.0")
+	}))
+	if seen.Load() != 1 {
+		t.Fatalf("got %d versions, want one", seen.Load())
 	}
 }
 

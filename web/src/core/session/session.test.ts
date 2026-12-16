@@ -1106,7 +1106,7 @@ describe("session", () => {
     const answerFirst = await started([], { buffers: [buffer(1), home] })
     answerFirst.session.open(5)
     const joining = answerFirst.session.command(5, " /join #help ")
-    expect(answerFirst.sends[0]?.body).toEqual({ text: "/join #help", clientTag: "tag-1" })
+    expect(answerFirst.sends[0]?.body).toEqual({ text: "/join #help ", clientTag: "tag-1" })
     answerFirst.sends[0]?.resolve({ messages: [], partial: false, opened: 9 })
     await joining
     expect(answerFirst.session.getState().active).toBe(5)
@@ -1134,6 +1134,20 @@ describe("session", () => {
     await expect(refusedCommand).rejects.toThrow("the server buffer takes commands")
     expect(built.session.getState().timelines.get(5)?.pending ?? []).toEqual([])
     await built.session.command(5, "   ")
+    expect(built.sends).toHaveLength(1)
+  })
+
+  it("sends a command once with its original arguments and never queues it for reconnect", async () => {
+    const built = await started([])
+    const line = "/xTest   Target :  two spaces  "
+    const sending = built.session.command(1, line)
+    expect(built.sends[0]?.body).toEqual({ text: line, clientTag: "tag-1" })
+    built.sends[0]?.reject(new Error("Connection lost"))
+    await expect(sending).rejects.toThrow("Connection lost")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    for (const bad of [line + "\r", "\n" + line, line + "\0", line + "\nQUIT"]) {
+      await expect(built.session.command(1, bad)).rejects.toThrow("single line")
+    }
     expect(built.sends).toHaveLength(1)
   })
 

@@ -94,7 +94,6 @@ type Config struct {
 	Ignored         []string
 	Away            string
 	Timing          Timing
-	Debug           io.Writer
 	Live            bool
 	OnSupport       func(Support)
 }
@@ -333,10 +332,6 @@ func (s *Session) onRoster(message ircmsg.Message) {
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	dialer := &net.Dialer{Timeout: s.timing.Timeout}
-	debug := s.config.Debug
-	if debug == nil {
-		debug = io.Discard
-	}
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
@@ -351,8 +346,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		ReconnectFreq: s.timing.ReconnectDelay,
 		QuitMessage:   "blabbrr",
 		Version:       "blabbrr",
-		Debug:         s.config.Debug != nil,
-		Log:           log.New(debug, "", log.LstdFlags),
+		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
 			transport, err := dialer.DialContext(ctx, network, address)
 			if err != nil {
@@ -614,23 +608,33 @@ func (s *Session) Part(name, reason string) {
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.ContainsAny(line, "\r\n") {
+	if strings.TrimSpace(line) == "" || strings.ContainsAny(line, "\r\n\x00") {
 		return ErrEmpty
 	}
 	s.mu.Lock()
-	registered := s.registered
+	registered, generation := s.registered, s.generation
 	s.mu.Unlock()
 	if !registered {
 		return ErrOffline
 	}
+	if len(line)+2 > s.conn.MaxLineLen {
+		return ErrTooLong
+	}
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
-	s.expectRaw(line)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.registered || generation != s.generation {
+		return ErrOffline
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := s.conn.SendRaw(line); err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
+	s.expectRawLocked(line)
 	return nil
 }
 

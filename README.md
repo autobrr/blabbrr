@@ -185,6 +185,14 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Type `/` to see commands. Use ↑ and ↓ to recall recent input in the current conversation.
 - Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
+### Send an IRC command
+
+Type `/motd irc.example` to request a server’s message of the day. Look in **Open server messages** on that network for replies and errors. A cleared message box only means blabbrr sent the command. The IRC server decides whether to accept it.
+
+blabbrr handles built-in commands like `/join` first. It sends other slash commands, including typos and their arguments, to the current network. Keep passwords out of the message box. Forwarded commands stay out of chat and input recall. If the connection drops, blabbrr won’t retry them.
+
+To share an example in chat, type `//motd` to send the literal text `/motd`. Use `/quote VERSION` or `/raw VERSION` to send an explicit IRC line.
+
 ## Manage message history
 
 blabbrr keeps history on your server. It works with a direct IRC connection, even when every client is closed. Importing networks from soju is optional.

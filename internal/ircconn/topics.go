@@ -16,11 +16,12 @@ const (
 )
 
 type topics struct {
-	known    map[string]domain.Topic
-	awaiting map[string]bool
-	motd     []string
-	motdSize int
-	asked    bool
+	known     map[string]domain.Topic
+	awaiting  map[string]bool
+	motd      []string
+	motdSize  int
+	asked     bool
+	requested int
 }
 
 func (s *Session) setTopic(channel string, topic domain.Topic) {
@@ -119,13 +120,26 @@ func (s *Session) onMotdEnd(message ircmsg.Message) {
 	s.mu.Lock()
 	lines := trimBlank(s.topics.motd)
 	s.topics.motd, s.topics.motdSize = nil, 0
+	requested := s.topics.requested > 0
+	if requested {
+		s.topics.requested--
+	}
 	s.mu.Unlock()
 	text, style := styledLines(lines)
 	s.sink.Topic("", domain.Topic{Text: text, Style: style, By: message.Source, At: domain.UnixMilli(time.Now().UnixMilli())})
+	if requested && text != "" {
+		s.sink.Line(Line{Time: time.Now(), Kind: domain.KindNotice, Nick: message.Source, Text: text, Style: style, Quiet: true})
+	}
 }
 
-func (s *Session) onNoMotd(ircmsg.Message) {
+func (s *Session) onNoMotd(message ircmsg.Message) {
 	s.mu.Lock()
+	if s.topics.requested > 0 {
+		s.topics.requested--
+		s.mu.Unlock()
+		s.sink.Line(Line{Time: time.Now(), Kind: domain.KindError, Nick: message.Source, Text: "The server has no message of the day.", Quiet: true})
+		return
+	}
 	asked := s.topics.asked
 	s.topics.asked = true
 	s.mu.Unlock()

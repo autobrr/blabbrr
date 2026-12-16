@@ -67,11 +67,13 @@ export function composerPanel(
     return { kind: "rejoin", note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
   }
   const server = buffer.kind === "server"
+  const command = server || isCommand(text)
+  const delivery = command ? "Commands won’t be retried." : "What you send now goes out when it is back."
   const message = `Message ${buffer.name}`
   return {
     kind: "write",
     server,
-    command: server || isCommand(text),
+    command,
     placeholder: server ? "Type a command, like /join" : message,
     label: server ? `Command for ${name}` : message,
     action: server ? "Run command" : "Send message",
@@ -79,7 +81,7 @@ export function composerPanel(
     disabled: running || text.trim() === "",
     attach: !server && uploads.limit > 0 ? attachment : null,
     note: uploads.progress !== null ? uploadNote(uploads.progress)
-      : phase === "ready" ? null : `${network?.name ?? "The network"} ${waitingPhases[phase]}. What you send now goes out when it is back.`,
+      : phase === "ready" ? null : `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`,
   } as const
 }
 

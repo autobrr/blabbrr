@@ -195,12 +195,32 @@ check(await page.evaluate(() => document.activeElement?.tagName === "TEXTAREA" |
 
 await page.fill(".composer textarea", "/motd irc.example")
 await page.keyboard.press("Enter")
+await page.getByText("Check the server buffer for replies.", { exact: true }).waitFor()
+check(
+  (await page.inputValue(".composer textarea")) === "" && (await page.locator(".row[data-pending]").count()) === 0,
+  "a forwarded command clears the box without posting a pending chat message",
+)
+await page.locator(".sidebar .network-menu").first().click()
+await page.getByRole("menuitem", { name: "Open server messages" }).click()
+await page.locator(".row").filter({ hasText: "Welcome to Simnet" }).last().waitFor()
+check(await page.locator(".row").filter({ hasText: "Welcome to Simnet" }).count() === 1, "the server returns one message of the day")
+await page.fill(".composer textarea", "/xTest   Target :  private example  ")
+await page.keyboard.press("Enter")
+await page.locator(".row").filter({ hasText: "Unknown command" }).last().waitFor()
+check((await page.locator(".row").filter({ hasText: "private example" }).count()) === 0, "the server’s unknown command reply omits the submitted arguments")
+await page.keyboard.press("ArrowUp")
+check((await page.inputValue(".composer textarea")) === "", "a forwarded command stays out of recall")
+await shot("server-replies", page.locator(".stage"))
+await page.click(".room:has-text('#lounge')")
+await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#lounge")
+await page.fill(".composer textarea", "/join")
+await page.keyboard.press("Enter")
 await page.waitForSelector(".composer-refusal", { timeout: 5000 })
 const refusal = await page.locator(".composer-refusal").textContent()
-check(refusal === "blabbrr does not know /motd. To send it to the server as it is, type /quote MOTD irc.example", "a command blabbrr does not know says how to send it anyway", refusal)
+check(refusal === "write /join and a channel", "an invalid built-in still gives its own hint", refusal)
 await shot("send-failed", page.locator(".stage"))
 check(
-  (await page.inputValue(".composer textarea")) === "/motd irc.example" && (await page.locator(".row[data-pending]").count()) === 0,
+  (await page.inputValue(".composer textarea")) === "/join" && (await page.locator(".row[data-pending]").count()) === 0,
   "the refused command stays in the box and never shows as a sent line",
 )
 await page.fill(".composer textarea", "")

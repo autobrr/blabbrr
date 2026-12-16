@@ -77,7 +77,14 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 	if !strings.HasPrefix(text, "/") {
 		return say(buffer, text)
 	}
-	verb, rest, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
+	line := text[1:]
+	verb, rest, _ := strings.Cut(line, " ")
+	if strings.ContainsAny(line, "\r\n\x00") {
+		return command{}, fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
+	}
+	if !validVerb(verb) {
+		return command{}, fmt.Errorf("%w: write a command after / or start with // to send a literal slash", ErrInvalid)
+	}
 	rest = strings.TrimSpace(rest)
 	switch strings.ToLower(verb) {
 	case "me":
@@ -210,10 +217,24 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		if rest == "" {
 			return command{}, fmt.Errorf("%w: write /quote and the line to send", ErrInvalid)
 		}
-		return command{kind: commandQuote, text: rest}, nil
+		return command{kind: commandQuote, text: strings.TrimLeft(line[len(verb):], " ")}, nil
+	case "oper":
+		return command{}, fmt.Errorf("%w: operator sign-in is unavailable. Keep passwords out of the message box", ErrInvalid)
 	}
-	raw := strings.TrimSpace(strings.ToUpper(verb) + " " + rest)
-	return command{}, fmt.Errorf("%w: blabbrr does not know /%s. To send it to the server as it is, type /quote %s", ErrUnknownSlash, verb, raw)
+	return command{kind: commandQuote, text: strings.ToUpper(verb) + line[len(verb):]}, nil
+}
+
+func validVerb(verb string) bool {
+	for i, ch := range verb {
+		if ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' {
+			continue
+		}
+		if i > 0 && (ch >= '0' && ch <= '9' || ch == '-' || ch == '_') {
+			continue
+		}
+		return false
+	}
+	return verb != ""
 }
 
 func modeCommand(buffer domain.Buffer, rest string) (command, error) {

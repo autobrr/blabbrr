@@ -40,6 +40,7 @@ type ChannelOptions struct {
 }
 
 type Options struct {
+	Received     func(string)
 	Registration func(string, []string)
 	Accounts     map[string]string
 	InviteBot    string
@@ -235,7 +236,16 @@ func (s *Server) whoLocked(c *client, params []string) {
 	}
 	fields, token, _ := strings.Cut(strings.TrimPrefix(query, "%"), ",")
 	ch, known := s.channels[domain.Fold(target)]
-	if !known || !strings.HasPrefix(query, "%") {
+	if !strings.HasPrefix(query, "%") {
+		if known {
+			for _, nick := range ch.members {
+				s.numericLocked(c, "352", ch.name, nick, nick+".sim", serverName, nick, "H", "0 "+nick+" of Simnet")
+			}
+		}
+		s.numericLocked(c, "315", target, "End of WHO list")
+		return
+	}
+	if !known {
 		s.numericLocked(c, "315", target, "End of WHO list")
 		return
 	}
@@ -391,6 +401,9 @@ func (s *Server) read(c *client) {
 		if !scanner.Scan() {
 			return
 		}
+		if received := s.options.Received; received != nil {
+			received(scanner.Text())
+		}
 		message, err := ircmsg.ParseLine(scanner.Text())
 		if err != nil {
 			continue
@@ -507,6 +520,22 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		if c.registered {
 			s.motdLocked(c)
 		}
+	case "VERSION":
+		s.numericLocked(c, "351", "Simnet-1.0", serverName, "Local IRC simulator")
+	case "ISON":
+		if len(params) == 0 {
+			s.numericLocked(c, "461", "ISON", "Not enough parameters")
+			break
+		}
+		var online []string
+		for _, name := range params {
+			if s.nickTakenLocked(name, nil) {
+				online = append(online, name)
+			}
+		}
+		s.numericLocked(c, "303", strings.Join(online, " "))
+	case "REHASH":
+		s.numericLocked(c, "481", "Permission denied")
 	case "TOPIC":
 		if c.registered && len(params) > 0 {
 			s.topicLocked(c, params)
@@ -525,6 +554,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 	case "BOUNCER":
 		s.bouncerLocked(c, params)
+	case "QUIT", "PONG", "BATCH", "TAGMSG":
+	default:
+		if c.registered {
+			s.numericLocked(c, "421", message.Command, "Unknown command")
+		}
 	}
 	return Heard{}, nil
 }
