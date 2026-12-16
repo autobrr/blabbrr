@@ -2,6 +2,68 @@ use super::*;
 use blabbrr_core::{HistoryEdge, Pending};
 use rune::{Anim, Beat, Curve, Easing, Sequence, Transition};
 
+#[derive(Default)]
+pub(super) struct Paging {
+    pub visible: std::ops::Range<usize>,
+    first: Option<u64>,
+    version: u64,
+    older: bool,
+    remaining: u8,
+}
+
+impl Paging {
+    pub fn scroll(&mut self, chat: &mut Chat, older: bool) -> bool {
+        self.older = older;
+        self.remaining = 8;
+        self.fetch(chat)
+    }
+
+    pub fn fetch(&mut self, chat: &mut Chat) -> bool {
+        if !chat.full_window || chat.loading || self.remaining == 0 {
+            return false;
+        }
+        let rows = chat.rows.len();
+        let margin = rows.saturating_sub(self.visible.len()) / 3;
+        let approach = if self.older {
+            self.visible.start <= margin.min(14)
+        } else {
+            rows.saturating_sub(self.visible.end) <= margin.min(8)
+        };
+        if rows > 0 && !approach {
+            return false;
+        }
+        self.remaining -= 1;
+        chat.page_history(self.older);
+        chat.loading
+    }
+
+    fn observe(&mut self, chat: &mut Chat, visible: std::ops::Range<usize>) -> bool {
+        let first = chat.lines.first().map(|line| line.id);
+        let moved = self.first == first
+            && self.version == chat.row_version()
+            && visible.start != self.visible.start;
+        let older = visible.start < self.visible.start;
+        self.first = first;
+        self.version = chat.row_version();
+        self.visible = visible;
+        if chat.lines.is_empty() {
+            return false;
+        }
+        if !chat.full_window {
+            return chat.near(
+                self.visible.start < 15,
+                self.visible.end + 8 >= chat.rows.len(),
+            );
+        }
+        chat.near(false, false);
+        if moved {
+            self.scroll(chat, older)
+        } else {
+            self.fetch(chat)
+        }
+    }
+}
+
 const BREATHE: &[Beat] = &[
     Beat::new(0.).opacity(0.35),
     Beat::new(0.9).opacity(1.).easing(Easing::EASE_IN_OUT),
@@ -59,6 +121,7 @@ fn edge_view(edge: &HistoryEdge, side: &str, rem: f32) -> El {
     let HistoryEdge::Error { action, .. } = edge else {
         return bar;
     };
+    let older = side == "before";
     bar.role("alert").child(
         text(action.clone())
             .font(note_style(rem, 650.))
@@ -69,7 +132,7 @@ fn edge_view(edge: &HistoryEdge, side: &str, rem: f32) -> El {
             .label(action.clone())
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .on_press(|s: &mut Window| s.chat.retry_history()),
+            .on_press(move |s: &mut Window| s.chat.retry_history(older)),
     )
 }
 
@@ -156,12 +219,9 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
             let rows = s.chat.rows.len();
             let index = |i: usize| i.saturating_sub(offset).min(rows);
             let visible = index(range.start)..index(range.end);
-            s.media.visible = visible.clone();
+            let loading = s.paging.observe(&mut s.chat, visible);
             s.load_media();
-            if range.is_empty() || s.chat.lines.is_empty() {
-                return false;
-            }
-            s.chat.near(visible.start < 15, visible.end + 8 >= rows)
+            loading
         });
     col()
         .w_full()

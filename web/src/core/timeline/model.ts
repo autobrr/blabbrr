@@ -115,7 +115,11 @@ export function contains(timeline: Timeline, id: MessageId): boolean {
   })
 }
 
-export function due(timeline: Timeline, seekNewer = false): Fetch[] {
+export function wouldTrim({ chunks }: Timeline) {
+  return chunks.length + pageChunks > limits.chunks
+}
+
+export function due(timeline: Timeline, direction?: "older" | "newer"): Fetch[] {
   const { load } = timeline
   if (timeline.status === "loading") {
     if (timeline.inflight.window) {
@@ -129,15 +133,15 @@ export function due(timeline: Timeline, seekNewer = false): Fetch[] {
     return []
   }
   const fetches: Fetch[] = []
-  const tight = timeline.chunks.length + pageChunks > limits.chunks
+  const tight = wouldTrim(timeline)
   const oldest = oldestId(timeline)
   const { edge } = timeline
-  const olderWanted = timeline.want.older && timeline.hasOlder && oldest !== null
-  if (olderWanted && !timeline.inflight.older && !timeline.failed.older && !(tight && (timeline.want.newer || timeline.following))) {
+  const olderWanted = direction ? direction === "older" : timeline.want.older && !(tight && (timeline.want.newer || timeline.following))
+  if (olderWanted && timeline.hasOlder && oldest !== null && !timeline.inflight.older && !timeline.failed.older) {
     fetches.push({ slot: "older", load, cursor: { before: oldest } })
   }
   if (edge.kind === "detached" && !timeline.inflight.newer && !timeline.failed.newer) {
-    const wanted = seekNewer || timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
+    const wanted = direction ? direction === "newer" : timeline.following || (timeline.want.newer && !(tight && timeline.want.older))
     const useful = edge.behind || edge.floor !== null
     if (wanted && useful) {
       fetches.push({ slot: "newer", load, cursor: { after: newestId(timeline) ?? 0 } })

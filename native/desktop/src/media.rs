@@ -15,7 +15,6 @@ pub struct Media {
     inflight: usize,
     cards: HashMap<(u64, String), Value>,
     requests: HashMap<u64, (u64, String)>,
-    pub visible: std::ops::Range<usize>,
 }
 pub(super) fn bunny(size: f32) -> El {
     static MARK: std::sync::LazyLock<Pixels> = std::sync::LazyLock::new(|| {
@@ -150,7 +149,7 @@ impl Window {
         }
         let mut visible = Vec::new();
         if self.allowed_previews() {
-            for index in self.media.visible.clone() {
+            for index in self.paging.visible.clone() {
                 let Some(item) = self.chat.rows.get(index) else {
                     continue;
                 };

@@ -3,14 +3,14 @@ import { use, useCallback, useDeferredValue, useEffect, useEffectEvent, useLayou
 
 import { buildRows, historyPanel, landingRow, layout, scheduleFlashEnd, timelineJumps, type HistoryEdge } from "@/core/presentation"
 import type { TranscriptNames } from "@/core/roster"
-import { limits, rowBlocks, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
+import { limits, rowBlocks, wouldTrim, type Pending, type RowBlock, type Target, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, MessageId, StatusMode } from "@/protocol"
 
 import { ActionMenuArea, messageMenu, NickActions, showFailure, useSession, useSessionState } from "../kit"
 import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
-import { currentSpeed, edgeMargin, scrollSpeed, stillSpeed, type Speed } from "./edge"
+import { currentSpeed, edgeMargin, pageToward, scrollSpeed, stillSpeed, type Direction, type Speed } from "./edge"
 import { scrollMemory, type Anchor } from "./memory"
 import { PendingRow } from "./PendingRow"
 import { copySelection } from "./selection"
@@ -83,6 +83,8 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
   const content = useRef<HTMLDivElement>(null)
   const anchor = useRef<Anchor | null>(null)
   const speed = useRef<Speed>(stillSpeed)
+  const measured = useRef(0)
+  const touch = useRef<{ x: number; y: number } | null>(null)
   const heldJustBefore = useRef(false)
   const shownDetached = useRef(timeline.edge.kind === "detached")
   const [landing, setLanding] = useState<{ target: Target; id: MessageId } | null>(null)
@@ -159,30 +161,45 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
     heldJustBefore.current = true
   }, [capture])
 
-  const report = useCallback(() => {
+  const tight = wouldTrim(timeline)
+  const leavingLatest = tight && !timeline.following && timeline.inflight.older
+  const report = useCallback((direction?: Direction) => {
     const box = scroller.current
     if (box === null || openingLatest) {
       return
     }
     const fromBottom = -box.scrollTop
+    measured.current = box.scrollTop
     const fromTop = box.scrollHeight - box.clientHeight - fromBottom
     const towardOlder = currentSpeed(speed.current, performance.now())
-    session.follow(bufferId, fromBottom < followSlackPx)
-    session.near(bufferId, "older", !partial && fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
-    session.near(bufferId, "newer", !partial && fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
-  }, [session, bufferId, openingLatest, partial])
+    const step = tight && !partial && pageToward(box.clientHeight, fromTop, fromBottom, towardOlder, direction)
+    const follow = !tight || (!shownDetached.current && !leavingLatest && step !== "older")
+    session.follow(bufferId, fromBottom < followSlackPx && follow)
+    const prefetch = !partial && !tight
+    session.near(bufferId, "older", prefetch && fromTop < edgeMargin(box.clientHeight, Math.max(towardOlder, 0)))
+    session.near(bufferId, "newer", prefetch && fromBottom < edgeMargin(box.clientHeight, Math.max(-towardOlder, 0)))
+    if (step) session.pageOnce(bufferId, step)
+  }, [session, bufferId, openingLatest, partial, tight, leavingLatest])
 
   const onScroll = useCallback(() => {
     const box = scroller.current
     const held = anchor.current
-    if (box === null || held === null || Math.abs(box.scrollTop - held.scrollTop) >= 1) {
+    const delta = measured.current - (box?.scrollTop ?? 0)
+    if (box === null || held === null || Math.abs(held.scrollTop - box.scrollTop) >= 1) {
       capture()
     }
     if (box !== null) {
       speed.current = scrollSpeed(speed.current, performance.now(), box.scrollTop)
     }
-    report()
+    report(delta >= 1 ? "older" : delta <= -1 ? "newer" : undefined)
   }, [capture, report])
+
+  const nudge = (dy: number) => {
+    const box = scroller.current
+    if (!box || !tight || dy === 0) return
+    const remaining = dy < 0 ? box.scrollHeight - box.clientHeight + box.scrollTop : -box.scrollTop
+    if (remaining <= 1) report(dy < 0 ? "older" : "newer")
+  }
 
   const recall = useEffectEvent(() => {
     if (!timeline.following) anchor.current ??= scrollMemory.anchor(bufferId)
@@ -270,7 +287,10 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])
 
   const { before, after, settling } = historyPanel(timeline, name)
-  const retry = () => session.retry(bufferId)
+  const retry = (direction: Direction) => {
+    session.retry(bufferId)
+    if (tight) session.pageOnce(bufferId, direction)
+  }
   const { unread, latest } = timelineJumps(timeline, buffer.kind)
 
   const forNick = use(NickActions)
@@ -293,9 +313,43 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
   }
   return (
     <ActionMenuArea className="timeline" actionsFor={actionsFor}>
-      <div ref={scroller} className="scroller" onScroll={onScroll} tabIndex={0} role="log" aria-label={`Messages in ${name}`} aria-live="off">
+      <div
+        ref={scroller}
+        className="scroller"
+        onScroll={onScroll}
+        onWheel={event => {
+          if (!event.ctrlKey && !event.shiftKey && !event.metaKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) nudge(event.deltaY)
+        }}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
+          if (event.key === " ") nudge(event.shiftKey ? -1 : 1)
+          if (["PageUp", "Home", "ArrowUp"].includes(event.key)) nudge(-1)
+          if (["PageDown", "End", "ArrowDown"].includes(event.key)) nudge(1)
+        }}
+        onTouchStart={event => {
+          const point = event.touches[0]
+          touch.current = point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null
+        }}
+        onTouchMove={event => {
+          const point = event.touches[0]
+          const start = touch.current
+          if (!point || event.touches.length !== 1) {
+            touch.current = null
+            return
+          }
+          if (!start) return
+          const dy = start.y - point.clientY
+          if (Math.abs(dy) < 32 || Math.abs(dy) <= Math.abs(start.x - point.clientX)) return
+          touch.current = { x: point.clientX, y: point.clientY }
+          nudge(dy)
+        }}
+        tabIndex={0}
+        role="log"
+        aria-label={`Messages in ${name}`}
+        aria-live="off"
+      >
         <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
-          <Edge edge={before} retry={retry} />
+          <Edge edge={before} retry={() => retry("older")} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
             {shown.map(({ chunk, before, divider, edge }) => (
               <ChunkView
@@ -315,7 +369,7 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
               />
             ))}
           </BeforeCommit>
-          <Edge edge={after} retry={retry} />
+          <Edge edge={after} retry={() => retry("newer")} />
           {timeline.pending.map((pending) => (
             <PendingRow key={pending.tag} pending={pending} nick={nick} onResend={resend} onEdit={onEdit} onDiscard={discard} />
           ))}

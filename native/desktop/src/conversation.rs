@@ -182,6 +182,13 @@ impl Window {
         if self.chat.auth != Auth::Open || self.overlay.is_some() {
             return false;
         }
+        if self.chat.full_window
+            && tx.focused().is_none()
+            && !ev.mods.cmd
+            && matches!(ev.key, Key::PageUp | Key::PageDown)
+        {
+            return self.key(ev, tx);
+        }
         if self.screen == Screen::None
             && ev.mods.alt
             && ev.mods.shift
@@ -244,8 +251,11 @@ impl Window {
                     self.open(rooms[next % rooms.len()], tx);
                 }
             }
-            Key::PageUp => tx.scroll_page("timeline", -1),
-            Key::PageDown => tx.scroll_page("timeline", 1),
+            Key::PageUp | Key::PageDown => {
+                let older = ev.key == Key::PageUp;
+                self.paging.scroll(&mut self.chat, older);
+                tx.scroll_page("timeline", if older { -1 } else { 1 });
+            }
             Key::End if ev.mods.cmd => self.latest(tx),
             _ => return false,
         }

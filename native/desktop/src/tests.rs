@@ -5519,6 +5519,68 @@ fn jump_while_paging() {
     }
 }
 
+fn cross_busy_channel(keys: bool, head: u64) {
+    let latest = format!("msg-{head}");
+    let mut rt = focused_window((1920., 990.));
+    wait_until(&mut rt, |rt| rt.find(&latest).is_some());
+    for older in [true, false] {
+        let reached = |rt: &Runtime<Window>| {
+            if !older {
+                return rt.find(&latest).is_some() && rt.scroll_at_bottom("timeline") == Some(true);
+            }
+            let top = rt.state.timeline_top;
+            rt.state
+                .chat
+                .lines
+                .iter()
+                .take_while(|line| line.id <= 200)
+                .any(|line| {
+                    let id = line.id;
+                    rt.find(&format!("msg-{id}"))
+                        .is_some_and(|(_, y)| y >= top && y < top + rt.state.timeline_height)
+                })
+        };
+        for i in 0..80 {
+            if keys {
+                rt.key(if older { Key::PageUp } else { Key::PageDown }.into());
+            } else {
+                let dy = if older { 470. } else { -470. };
+                rt.wheel_event(rune::WheelEvent::new(0., dy).at(820., 500.));
+            }
+            rt.frame(1. / 60.);
+            rt.frame(if i % 6 == 5 { 0.24 } else { 1. / 60. });
+            wait_for(&mut rt, |s| !s.chat.loading);
+            if reached(&rt) {
+                break;
+            }
+        }
+        assert!(
+            reached(&rt),
+            "Blocked paging through activity, older={older}, rows={}, first={}",
+            rt.state.chat.rows.len(),
+            rt.state.chat.lines[0].id
+        );
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies hidden activity between messages"]
+fn sparse_history() {
+    cross_busy_channel(false, 2100);
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies grouped activity between messages"]
+fn grouped_history() {
+    cross_busy_channel(true, 2100);
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a window with no visible messages"]
+fn empty_history() {
+    cross_busy_channel(false, 1902);
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs holds a full page of hidden joins until the placeholder appears"]
 fn past_hidden_joins() {

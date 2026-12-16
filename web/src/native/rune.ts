@@ -99,7 +99,7 @@ import {
   withSite,
 } from "@/core/presentation"
 import { createSession, type Session, type SessionState } from "@/core/session"
-import { messagesOf, type PendingReply } from "@/core/timeline"
+import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import type { Buffer, ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
 
@@ -237,6 +237,7 @@ type Input =
   | { op: "notification"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
+  | { op: "step"; older: boolean }
   | { op: "read"; following: boolean; attending: boolean }
   | { op: "resume" | "edited" }
   | { op: "send"; text: string; reply: PendingReply | null; quote: QuoteMode }
@@ -422,7 +423,7 @@ export function input(raw: string) {
     case "jump": { session.jump(event.room, event.id, event.unread); return; }
     case "notification": { session.queueNotification(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
-    case "discard": case "latest": case "near": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
+    case "discard": case "latest": case "near": case "step": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
   const state = session.getState()
   const room = state.active
@@ -431,6 +432,10 @@ export function input(raw: string) {
   switch (event.op) {
     case "latest": { session.latest(room); return; }
     case "retry": { session.retry(room); return; }
+    case "step": {
+      session.pageOnce(room, event.older ? "older" : "newer")
+      return
+    }
     case "near":
       if (timeline?.want.older !== event.older) session.near(room, "older", event.older)
       if (timeline?.want.newer !== event.newer) session.near(room, "newer", event.newer)
@@ -516,6 +521,7 @@ export function drain() {
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
       history: historyPanel(timeline, name),
       hasNewer: timeline?.edge.kind === "detached",
+      fullWindow: !!timeline && wouldTrim(timeline),
       following: timeline?.following ?? true,
       nearOlder: timeline?.want.older ?? false, nearNewer: timeline?.want.newer ?? false,
       unseen: timeline?.unseen.count ?? 0,
