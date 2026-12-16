@@ -66,6 +66,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
+    checkOperatorTransport: () => undefined,
     signInOperator: () => Promise.resolve(undefined),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
@@ -1478,6 +1479,19 @@ describe("session", () => {
 describe("IRC operator sign-in", () => {
   const connected = { ...network, connection: "first" }
   const rooms = { networks: [connected], buffers: [buffer(1), buffer(2)] }
+
+  it("keeps the password prompt closed on HTTP without disabling other commands", async () => {
+    const { session, sends } = await started([], rooms, {
+      checkOperatorTransport: () => { throw new ApiError("rejected", "Use HTTPS") },
+    })
+    await expect(session.command(1, "/oper simop")).rejects.toThrow("Use HTTPS")
+    expect(session.getState().operatorPrompt).toBeNull()
+    await session.signInOperator("simop", "fixture")
+    const sending = session.command(1, "/motd")
+    expect(sends.map((request) => request.body.text)).toEqual(["/motd"])
+    sends[0]?.resolve({ messages: [], partial: false })
+    await sending
+  })
 
   it("uses only the active connection and waits for network status to show privileges", async () => {
     let count = 0

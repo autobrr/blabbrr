@@ -199,7 +199,9 @@ To share an example in chat, type `//motd` to send the literal text `/motd`. Use
 
 ### Sign in as an IRC operator
 
-Operator sign-in requires verified TLS between blabbrr and the IRC server. The only exception is a loopback connection to a server on the same host.
+Connect to blabbrr over HTTPS to sign in as an IRC operator. For a local server, you can also use HTTP with a loopback IP address such as `127.0.0.1` or `[::1]`.
+
+For remote IRC connections, turn on TLS and certificate verification. blabbrr allows plaintext operator sign-in only when its direct peer has a loopback address. If you use a local relay, make sure it uses TLS and verifies the remote IRC server’s certificate.
 
 Type `/oper` on the network you want to manage. Use `/oper alex` to fill in the name. Enter your password only in the masked field. Choose **Sign in** to submit or **Cancel** to close the form without sending anything. blabbrr never saves this password and blocks `OPER` through `/raw` and `/quote`.
 

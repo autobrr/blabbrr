@@ -94,6 +94,7 @@ export type SessionOptions = {
     | "setupState"
     | "setUp"
     | "signIn"
+    | "checkOperatorTransport"
     | "signInOperator"
     | "signOut"
     | "changePassword"
@@ -1034,6 +1035,7 @@ export function createSession(options: SessionOptions): Session {
       if (state.active !== buffer || state.link !== "live" || network?.phase !== "ready" || !network.connection) {
         throw new Error("Connect to this network before signing in as an IRC operator.")
       }
+      api.checkOperatorTransport()
       patch({ operatorPrompt: {
         room: buffer, network: network.id, networkName: network.name, connection: network.connection,
         name: operator.name, busy: false, error: null,
