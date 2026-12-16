@@ -602,9 +602,12 @@ func (s *Session) sendOnce() {
 	}
 }
 
-func (s *Session) Remember(channel Channel) bool {
+func (s *Session) Remember(channel Channel, generation uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if generation != 0 && (!s.registered || s.generation != generation) {
+		return false
+	}
 	if index := slices.IndexFunc(s.channels, named(channel.Name)); index >= 0 {
 		s.channels[index] = channel
 	} else {
@@ -614,7 +617,7 @@ func (s *Session) Remember(channel Channel) bool {
 }
 
 func (s *Session) Join(channel Channel) {
-	if s.Remember(channel) {
+	if s.Remember(channel, 0) {
 		_ = s.join(channel)
 	}
 }

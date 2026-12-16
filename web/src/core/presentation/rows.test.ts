@@ -42,10 +42,10 @@ describe("channel references in messages", () => {
   })
 
   it("leaves international sentence punctuation outside channel names and picks the first web preview", () => {
-    const text = "هل #help؟ #room؛ #日本語。 #group！ #c++ https://example.org/a#one https://example.org/b"
+    const text = "هل #help؟ #room؛ #日本語。 #group！ #🦉help\u{11047} #c++ https://example.org/a#one https://example.org/b"
     const body = messageBody(line(1, { text }), false, noNicks)
     expect(body.links).toEqual([
-      ...["#help", "#room", "#日本語", "#group", "#c++"].map(channel => ({ buffer: 1, channel })),
+      ...["#help", "#room", "#日本語", "#group", "#🦉help", "#c++"].map(channel => ({ buffer: 1, channel })),
       "https://example.org/a#one", "https://example.org/b",
     ])
     expect(body.preview).toBe("https://example.org/a#one")

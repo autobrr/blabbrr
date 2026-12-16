@@ -88,6 +88,18 @@ func listBuffers(ctx context.Context, db queryer, suffix string, args ...any) ([
 	return buffers, nil
 }
 
+func (r *Reader) BufferName(ctx context.Context, network domain.NetworkID, name string) (string, error) {
+	var stored string
+	err := r.db.QueryRowContext(ctx, `SELECT name FROM buffers WHERE network_id = ? AND folded = ?`, network, domain.Fold(name)).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load buffer name: %w", err)
+	}
+	return stored, nil
+}
+
 func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	buffer := domain.Buffer{ID: id}
 	err := r.db.QueryRowContext(ctx, `SELECT b.network_id, b.name, b.kind, b.previews, b.closed, b.muted OR n.muted, b.muted_until, b.read_upto`+bufferFrom+` WHERE b.id = ?`, id).

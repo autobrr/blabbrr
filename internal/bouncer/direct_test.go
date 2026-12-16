@@ -540,6 +540,12 @@ func TestDirectMoveRespectsTheServersCaseMapping(t *testing.T) {
 				return ok && change.Status.ID == moved.ID && change.Status.Phase == domain.PhaseReady
 			})
 			published := event.(domain.NetworkChanged).Status
+			if test.mapping == "ascii" {
+				room, err := s.bouncer.joinChannel(ctx, moved.ID, "#invite{a}", "", true)
+				if room != 0 || !errors.Is(err, ErrRefused) {
+					t.Fatalf("distinct channel colliding with #invite[a] opened %d with error %v", room, err)
+				}
+			}
 			saved, err := s.bouncer.NetworkSettings(ctx, moved.ID)
 			if err != nil || moved.Nick != test.nick || published.Nick != test.nick || saved.Nick != d.Nick {
 				t.Fatalf("nick in response %q, event %q, settings %q: %v", moved.Nick, published.Nick, saved.Nick, err)

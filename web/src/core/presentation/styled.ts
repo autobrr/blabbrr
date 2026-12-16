@@ -31,13 +31,14 @@ const pairs: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" }
 function channelName(token: string): string {
   const closers: string[] = []
   let end = 1
-  for (let i = 1; i < token.length; i++) {
-    const char = token.charAt(i)
+  let offset = 1
+  for (const char of token.slice(1)) {
+    offset += char.length
     const close = pairs[char]
     if (close) closers.push(close)
     if (char === closers.at(-1)) closers.pop()
     else if (sentenceEnd.test(char)) continue
-    end = i + 1
+    end = offset
   }
   return token.slice(0, end)
 }

@@ -165,7 +165,7 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 
 func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {
 	var confirmed *ircconn.Session
-	var alreadyJoined bool
+	var generation uint64
 	if follow {
 		if key != "" || len(name) < 2 || !strings.HasPrefix(name, "#") || strings.ContainsAny(name, ",:") {
 			return 0, fmt.Errorf("%w: choose one channel", ErrInvalid)
@@ -174,17 +174,30 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		if err != nil {
 			return 0, err
 		}
-		joined, err, _ := b.follows.Do(fmt.Sprintf("%p/%s", session, domain.Fold(name)), func() (any, error) {
+		target := session.FoldChannel(name)
+		joined, err, _ := b.follows.Do(fmt.Sprintf("%p/%s", session, target), func() (any, error) {
+			if strings.ContainsAny(name, `[]{}\|^~`) {
+				stored, err := b.reader.BufferName(ctx, id, name)
+				if err != nil {
+					return nil, err
+				}
+				if stored != "" && session.FoldChannel(stored) != target {
+					return nil, ircconn.ErrChannelConflict
+				}
+			}
 			return session.Follow(ctx, name)
 		})
 		if err != nil {
+			if errors.Is(err, ircconn.ErrChannelConflict) {
+				return 0, fmt.Errorf("%w: %w", ErrRefused, err)
+			}
 			if errors.Is(err, ircconn.ErrUnanswered) {
 				return 0, fmt.Errorf("%w: %s", ErrRefused, unanswered)
 			}
 			return 0, b.offline(err)
 		}
 		confirmed = session
-		alreadyJoined = joined.(bool)
+		generation = joined.(uint64)
 	}
 
 	return perform(ctx, b, func(ctx context.Context) (domain.BufferID, error) {
@@ -192,17 +205,19 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		if err != nil {
 			return 0, err
 		}
-		if confirmed != nil && running.session != confirmed {
+		if confirmed != nil && (running.session != confirmed || confirmed.Generation() != generation) {
 			return 0, ErrOffline
 		}
 		config := b.configOf(running)
 		index := slices.IndexFunc(config.Channels, sameChannel(name))
-		if confirmed != nil && (alreadyJoined || index >= 0) {
+		if confirmed != nil && index >= 0 {
+			stored := config.Channels[index].Name
+			if confirmed.FoldChannel(stored) != confirmed.FoldChannel(name) {
+				return 0, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+			}
+			name = stored
 			if room, ok := running.buffers[domain.Fold(name)]; ok {
 				return room, nil
-			}
-			if index >= 0 {
-				name = config.Channels[index].Name
 			}
 		}
 		if index < 0 {
@@ -231,7 +246,9 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 		channel := ircconn.Channel{Name: name, Key: config.Secrets.ChannelKeys[name]}
 		if confirmed != nil {
-			confirmed.Remember(channel)
+			if !confirmed.Remember(channel, generation) {
+				return 0, ErrOffline
+			}
 		} else if session, err := b.sessionOf(id); err == nil {
 			session.Join(channel)
 		}

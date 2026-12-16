@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react"
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react"
 
 import type { NickFinder } from "@/core/roster"
 import type { BufferId, Span } from "@/protocol"
@@ -63,17 +63,25 @@ export function messageText(full: string, style: readonly Span[] | undefined, sh
 
 function ChannelLink({ buffer, name, children }: { buffer: BufferId; name: string; children: ReactNode }) {
   const session = useSession()
+  const pending = useRef<number | undefined>(undefined)
+  const cancel = () => window.clearTimeout(pending.current)
+  useEffect(() => cancel, [buffer, name, session])
   return (
     <a
       className="channel-ref"
       role="link"
       tabIndex={0}
-      onClick={() => {
-        if (window.getSelection()?.isCollapsed !== false) session.followChannel(buffer, name)
+      onPointerDown={cancel}
+      onClick={(event) => {
+        if (event.detail > 1 || window.getSelection()?.isCollapsed === false) return
+        const follow = () => session.followChannel(buffer, name)
+        if (event.detail === 0 || ("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")) follow()
+        else pending.current = window.setTimeout(follow, 400)
       }}
       onKeyDown={(event) => {
         if (event.key !== "Enter") return
         event.preventDefault()
+        cancel()
         if (!event.repeat) session.followChannel(buffer, name)
       }}
     >
