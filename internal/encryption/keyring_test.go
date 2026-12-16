@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -179,12 +180,12 @@ func TestFailedKeyWriteAllowsRetry(t *testing.T) {
 }
 
 func TestConcurrentCreatorsReadOneCompleteKey(t *testing.T) {
-	const n = 12
-	results := make(chan string, n)
+	var results [12]string
+	var workers sync.WaitGroup
 	start := make(chan struct{})
 	path := filepath.Join(t.TempDir(), "first.key")
-	for range n {
-		go func() {
+	for i := range results {
+		workers.Go(func() {
 			<-start
 			ring, err := CreateKeyFile(path)
 			if errors.Is(err, fs.ErrExist) {
@@ -192,17 +193,16 @@ func TestConcurrentCreatorsReadOneCompleteKey(t *testing.T) {
 			}
 			if err != nil {
 				t.Error(err)
-				results <- ""
 				return
 			}
-			results <- ring.CurrentKeyID()
-		}()
+			results[i] = ring.CurrentKeyID()
+		})
 	}
 	close(start)
-	first := <-results
-	for i := 1; i < n; i++ {
-		if got := <-results; got == "" || got != first {
-			t.Error("concurrent startup received a different or incomplete key")
+	workers.Wait()
+	for _, id := range results {
+		if id == "" || id != results[0] {
+			t.Fatal("concurrent startup received a different or incomplete key")
 		}
 	}
 }
