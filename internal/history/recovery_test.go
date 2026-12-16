@@ -13,7 +13,7 @@ func TestVerifiedCopyRestoresMixedHistory(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "history.db")
 	target := filepath.Join(t.TempDir(), "snug.db")
-	if err := Offline(ctx, path, nil, func(ctx context.Context, b *Batch) error {
+	if err := Offline(ctx, path, "", nil, func(ctx context.Context, b *Batch) error {
 		network, err := b.AddNetwork(ctx, domain.NetworkConfig{Name: "private-network", Address: "127.0.0.1:1", Disabled: true})
 		if err != nil {
 			return err

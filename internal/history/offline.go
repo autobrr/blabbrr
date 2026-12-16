@@ -3,13 +3,13 @@ package history
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 
 	"modernc.org/sqlite"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/encryption"
 )
 
 var ErrInUse = errors.New("history: another process has the database open")
@@ -19,6 +19,7 @@ const sqliteBusy = 5
 type Batch struct {
 	Compression *CompactOptions
 	tx          *sql.Tx
+	keys        *encryption.Keyring
 	rows        appender
 	networks    []domain.NetworkID
 	conn        *sql.Conn
@@ -30,7 +31,7 @@ type ImportSpace struct {
 	Database, Additional int64
 }
 
-func Offline(ctx context.Context, path string, checkSpace func(ImportSpace) error, fill func(context.Context, *Batch) error) (err error) {
+func Offline(ctx context.Context, path, keyFile string, checkSpace func(ImportSpace) error, fill func(context.Context, *Batch) error) (err error) {
 	if err := registerFunctions(); err != nil {
 		return fmt.Errorf("register the search functions: %w", err)
 	}
@@ -39,7 +40,8 @@ func Offline(ctx context.Context, path string, checkSpace func(ImportSpace) erro
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	if err := migrate(ctx, db); err != nil {
+	setup, err := prepareDatabase(ctx, db, path, keyFile)
+	if err != nil {
 		return inUse(err)
 	}
 	conn, err := db.Conn(ctx)
@@ -57,7 +59,7 @@ func Offline(ctx context.Context, path string, checkSpace func(ImportSpace) erro
 		return fmt.Errorf("prepare import: %w", err)
 	}
 	defer insert.Close()
-	batch := &Batch{tx: tx, rows: appender{tx: tx, message: insert}, conn: conn, path: path, checkSpace: checkSpace}
+	batch := &Batch{tx: tx, keys: setup.ring, rows: appender{tx: tx, message: insert}, conn: conn, path: path, checkSpace: checkSpace}
 	if err := fill(ctx, batch); err != nil {
 		return err
 	}
@@ -105,17 +107,11 @@ func (b *Batch) NetworkNames(ctx context.Context) ([]string, error) {
 }
 
 func (b *Batch) AddNetwork(ctx context.Context, config domain.NetworkConfig) (domain.NetworkID, error) {
-	blob, err := json.Marshal(storedNetwork{Config: config, Secrets: config.Secrets})
+	saved, err := writeNetwork(ctx, b.tx, b.keys, 0, config)
 	if err != nil {
-		return 0, fmt.Errorf("encode network %q: %w", config.Name, err)
+		return 0, err
 	}
-	var id domain.NetworkID
-	err = b.tx.QueryRowContext(ctx,
-		`INSERT INTO networks (name, config, position) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM networks))
-		 RETURNING id`, config.Name, string(blob)).Scan(&id)
-	if err != nil {
-		return 0, fmt.Errorf("add network %q: %w", config.Name, err)
-	}
+	id := saved.ID
 	b.networks = append(b.networks, id)
 	return id, nil
 }

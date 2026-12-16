@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestImportedCommandsAreOpaqueEvenWhenTheyContainReferenceSyntax(t *testing.T) {
+	const command = "Gate enter disposable-whole ${secret:literal}"
+	n := convert(savedNetwork{Host: "irc.example.test", Nick: "ivy", Commands: []string{"/msg " + command}})
+	if len(n.config.Invites) != 1 || n.config.Invites[0].Template != "" {
+		t.Fatal("a command from another client became a readable template")
+	}
+	if lines, problems := n.config.InviteLines(false); !slices.Equal(lines, []string{command}) || len(problems) != 0 {
+		t.Fatal("the saved command would change after importing")
+	}
+}
+
 func TestOnConnectCommandsBecomeSignInAndInvites(t *testing.T) {
 	checks := []struct {
 		name     string
@@ -67,7 +78,7 @@ func TestConvertKeepsTheSASLLoginOverAnIdentifyCommand(t *testing.T) {
 		Name: "Libera", Host: "irc.libera.test", Nick: "soup", SASL: "plain", SASLAccount: "soup", SASLPassword: "sasl-secret",
 		Commands: []string{"/msg NickServ identify other old-secret"},
 	})
-	if converted.config.Account != "soup" || converted.config.Secrets.AccountPassword != "sasl-secret" || len(converted.config.Secrets.InviteCommands) != 0 {
+	if converted.config.Account != "soup" || converted.config.Secrets.AccountPassword != "sasl-secret" || len(converted.config.Invites) != 0 {
 		t.Fatalf("converted = %+v secrets = %+v", converted.config, converted.config.Secrets)
 	}
 }

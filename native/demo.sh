@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+unset BLABBRR_ENCRYPTION_KEY_FILE
 export BLABBRR_DEMO_PORT=${BLABBRR_DEMO_PORT:-7495}
 sim_port=${BLABBRR_SIM_PORT:-16710}
 for port in "$BLABBRR_DEMO_PORT" "$sim_port"; do
@@ -38,8 +39,9 @@ trap 'exit 130' INT TERM
 if [[ ${1:-} == --with-history ]]; then
     shift
     ./blabbrr demo --seed-only --data-dir "$data/history" --sim-listen "127.0.0.1:$sim_port"
-    export BLABBRR_PARITY_HISTORY="$data/history/blabbrr.db"
-    [[ -s $BLABBRR_PARITY_HISTORY && ! -s $BLABBRR_PARITY_HISTORY-wal ]]
+    export BLABBRR_PARITY_HISTORY="$data/history"
+    [[ -s $BLABBRR_PARITY_HISTORY/blabbrr.db && ! -s $BLABBRR_PARITY_HISTORY/blabbrr.db-wal ]]
+    [[ -s $BLABBRR_PARITY_HISTORY/blabbrr.key ]]
     "$@"
     exit 0
 fi
@@ -62,7 +64,7 @@ else
         shift
         seed=5000
     elif [[ -n ${BLABBRR_PARITY_HISTORY:-} ]]; then
-        cp "$BLABBRR_PARITY_HISTORY" "$data/blabbrr.db"
+        cp "$BLABBRR_PARITY_HISTORY"/blabbrr.{db,key} "$data/"
     fi
     printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
 fi

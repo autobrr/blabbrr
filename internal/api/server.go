@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -510,6 +511,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Preset       string            `json:"preset"`
 		Values       map[string]string `json:"values"`
+		Secrets      map[string]string `json:"secrets"`
 		Channels     []string          `json:"channels"`
 		JoinAnnounce bool              `json:"joinAnnounce"`
 		Address      string            `json:"address"`
@@ -529,7 +531,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	if body.TLS != nil {
 		preset.TLS = *body.TLS
 	}
-	config, err := preset.Plan(presets.Setup{Values: body.Values, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
+	config, err := preset.Plan(presets.Setup{Values: body.Values, Secrets: body.Secrets, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -561,16 +563,24 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Address         string   `json:"address"`
-		TLS             bool     `json:"tls"`
-		Nick            string   `json:"nick"`
-		Account         string   `json:"account"`
-		AccountPassword *string  `json:"accountPassword"`
-		ServerPassword  *string  `json:"serverPassword"`
-		InviteCommands  []string `json:"inviteCommands"`
-		Website         string   `json:"website"`
+		Address         string               `json:"address"`
+		TLS             bool                 `json:"tls"`
+		Nick            string               `json:"nick"`
+		Account         string               `json:"account"`
+		AccountPassword *string              `json:"accountPassword"`
+		ServerPassword  *string              `json:"serverPassword"`
+		InviteCommands  jsontext.Value       `json:"inviteCommands"`
+		InviteBase      []string             `json:"inviteBase"`
+		InviteRevision  string               `json:"inviteRevision"`
+		Invites         []bouncer.InviteEdit `json:"invites"`
+		InviteSecrets   map[string]*string   `json:"inviteSecrets"`
+		Website         string               `json:"website"`
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if body.InviteCommands != nil {
+		respondError(w, http.StatusBadRequest, "Please update your client and reopen Edit network. No changes were saved.")
 		return
 	}
 	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
@@ -580,7 +590,10 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		Account:         body.Account,
 		AccountPassword: body.AccountPassword,
 		ServerPassword:  body.ServerPassword,
-		InviteCommands:  body.InviteCommands,
+		InviteBase:      body.InviteBase,
+		InviteRevision:  body.InviteRevision,
+		Invites:         body.Invites,
+		InviteSecrets:   body.InviteSecrets,
 		Website:         body.Website,
 	})
 	if err != nil {

@@ -94,7 +94,9 @@ var custom = Preset{
 }
 
 type Setup struct {
-	Values       map[string]string
+	Values map[string]string
+	// Secrets holds the values that the invite commands name as ${secret:name}.
+	Secrets      map[string]string
 	Channels     []string
 	JoinAnnounce bool
 }
@@ -255,17 +257,40 @@ func (p Preset) Plan(setup Setup) (domain.NetworkConfig, error) {
 		}
 		commands = append(commands, command)
 	}
-	config.Secrets.InviteCommands = commands
-	if once := values[FieldOnceCommand]; once != "" {
-		if strings.ContainsAny(once, "\r\n") || !strings.Contains(once, " ") {
-			return domain.NetworkConfig{}, fmt.Errorf("%w: the link command is the bot's nick, a space and the message", ErrInvalid)
+	for name, value := range setup.Secrets {
+		if !domain.ValidSecretName(name) || strings.ContainsAny(value, "\r\n\x00") {
+			return domain.NetworkConfig{}, fmt.Errorf("%w: check the values of the invite command", ErrInvalid)
 		}
+		config.Secrets.Put(domain.InviteSecretField(name), strings.TrimSpace(value))
+	}
+	for _, command := range commands {
+		if err := addInvite(&config, command, false); err != nil {
+			return domain.NetworkConfig{}, err
+		}
+	}
+	if once := values[FieldOnceCommand]; once != "" {
 		if err := unfilled(p.field(FieldOnceCommand).Default, once); err != nil {
 			return domain.NetworkConfig{}, err
 		}
-		config.Secrets.OnceCommands = []string{once}
+		if err := addInvite(&config, once, true); err != nil {
+			return domain.NetworkConfig{}, err
+		}
 	}
+	config.PruneInvites()
 	return config, nil
+}
+
+func addInvite(config *domain.NetworkConfig, command string, once bool) error {
+	if err := domain.CheckInvite(command); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	for _, name := range domain.SecretReferences(command) {
+		if config.Secrets.InviteSecrets[name] == "" {
+			return fmt.Errorf("%w: the invite command needs a value for %s", ErrInvalid, name)
+		}
+	}
+	config.AddInvite(command, once)
+	return nil
 }
 
 func serverHost(address string) (string, error) {

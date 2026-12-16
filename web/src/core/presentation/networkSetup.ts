@@ -1,5 +1,5 @@
 import type { Preset, PresetField } from "@/protocol"
-import { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue } from "./invite"
+import { inviteDraft, inviteParts, inviteSegments, inviteTemplate, partValue } from "./invite"
 
 export type Draft = {
   preset: Preset
@@ -65,6 +65,7 @@ export function startWhole(draft: Draft, key: string) {
 export function request(draft: Draft) {
   const { preset, fields, joinAnnounce, tls } = draft
   const values: Record<string, string> = {}
+  const secrets: Record<string, string> = {}
   for (const field of preset.fields) {
     const name = field.name
     if (name === announce && !joinAnnounce) continue
@@ -73,11 +74,18 @@ export function request(draft: Draft) {
       if (value !== undefined) values[name] = value
       continue
     }
-    const command = (fields[whole(name)] ?? inviteCommand(segments(field, draft)) ?? "").trim()
-    if (command) values[name] = command
+    const typed = fields[whole(name)]?.trim()
+    if (typed !== undefined) {
+      if (typed) values[name] = typed
+      continue
+    }
+    const filled = inviteTemplate(segments(field, draft))
+    if (!filled) continue
+    values[name] = filled.command.trim()
+    Object.assign(secrets, filled.secrets)
   }
   return {
-    preset: preset.id, values, joinAnnounce, tls,
+    preset: preset.id, values, secrets, joinAnnounce, tls,
     address: fields.address ?? "",
     channels: (fields["setup-channels"] ?? "").split(/[\s,]+/).filter(Boolean),
   }

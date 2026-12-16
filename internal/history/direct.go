@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 
@@ -32,26 +31,23 @@ func (r *Reader) SavedChannels(ctx context.Context, id domain.NetworkID) ([]Save
 }
 
 func (s *Store) SaveDirect(ctx context.Context, id domain.NetworkID, config domain.NetworkConfig) (domain.Network, []domain.Buffer, error) {
-	blob, err := json.Marshal(storedNetwork{Config: config, Secrets: config.Secrets})
-	if err != nil {
-		return domain.Network{}, nil, fmt.Errorf("encode direct network: %w", err)
-	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Network{}, nil, fmt.Errorf("begin connection change: %w", err)
 	}
 	defer rollback(tx)
-	var row *sql.Row
-	if id == 0 {
-		row = tx.QueryRowContext(ctx, `INSERT INTO networks(name,config,position) VALUES(?,?,(SELECT coalesce(max(position),0)+1 FROM networks)) RETURNING id,muted,position`, config.Name, string(blob))
-	} else {
-		row = tx.QueryRowContext(ctx, `UPDATE networks SET config=? WHERE id=? AND name=? RETURNING id,muted,position`, string(blob), id, config.Name)
-	}
-	saved := domain.Network{Config: config}
-	if err := row.Scan(&saved.ID, &saved.Muted, &saved.Position); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	if id != 0 {
+		var name string
+		err := tx.QueryRowContext(ctx, `SELECT name FROM networks WHERE id=?`, id).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && name != config.Name) {
 			return domain.Network{}, nil, ErrNotFound
 		}
+		if err != nil {
+			return domain.Network{}, nil, fmt.Errorf("find the network to switch: %w", err)
+		}
+	}
+	saved, err := writeNetwork(ctx, tx, s.keys, id, config)
+	if err != nil {
 		return domain.Network{}, nil, fmt.Errorf("save direct connection: %w", err)
 	}
 	var changed []domain.Buffer

@@ -9,8 +9,12 @@ import (
 )
 
 func (s *Store) KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (domain.PushKeys, error) {
-	_, err := s.writer.ExecContext(ctx,
-		`INSERT OR IGNORE INTO push_keys (id, private, public) VALUES (1, ?, ?)`, candidate.Private, candidate.Public)
+	sealed, err := s.keys.Seal(pushPrivateScope, candidate.Private)
+	if err != nil {
+		return domain.PushKeys{}, fmt.Errorf("encrypt the push signing key: %w", err)
+	}
+	_, err = s.writer.ExecContext(ctx,
+		`INSERT OR IGNORE INTO push_keys (id, private, public) VALUES (1, ?, ?)`, sealed, candidate.Public)
 	if err != nil {
 		return domain.PushKeys{}, fmt.Errorf("store the push keys: %w", err)
 	}
@@ -18,6 +22,9 @@ func (s *Store) KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (do
 	err = s.writer.QueryRowContext(ctx, `SELECT private, public FROM push_keys WHERE id = 1`).Scan(&kept.Private, &kept.Public)
 	if err != nil {
 		return domain.PushKeys{}, fmt.Errorf("load the push keys: %w", err)
+	}
+	if kept.Private, err = s.keys.Open(pushPrivateScope, kept.Private); err != nil {
+		return domain.PushKeys{Public: kept.Public}, fmt.Errorf("read the push signing key: %w: %w", domain.ErrSecretUnreadable, err)
 	}
 	return kept, nil
 }
@@ -27,14 +34,28 @@ func (s *Store) PushDevices(ctx context.Context) ([]domain.PushDevice, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the push devices: %w", err)
 	}
-	return collect(rows, func(rows *sql.Rows) (domain.PushDevice, error) {
+	devices, err := collect(rows, func(rows *sql.Rows) (domain.PushDevice, error) {
 		var device domain.PushDevice
 		err := rows.Scan(&device.Endpoint, &device.P256dh, &device.Auth)
 		return device, err
 	})
+	if err != nil {
+		return nil, fmt.Errorf("list the push devices: %w", err)
+	}
+	readable := devices[:0]
+	for _, device := range devices {
+		if device.Auth, err = s.keys.Open(pushDeviceScope(device.Endpoint), device.Auth); err == nil {
+			readable = append(readable, device)
+		}
+	}
+	return readable, nil
 }
 
 func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, added domain.UnixMilli, keep int) error {
+	auth, err := s.keys.Seal(pushDeviceScope(device.Endpoint), device.Auth)
+	if err != nil {
+		return fmt.Errorf("encrypt a push device: %w", err)
+	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin saving a push device: %w", err)
@@ -43,7 +64,7 @@ func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, ad
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO push_devices (endpoint, p256dh, auth, added) VALUES (?, ?, ?, ?)
 		 ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, added = excluded.added`,
-		device.Endpoint, device.P256dh, device.Auth, added)
+		device.Endpoint, device.P256dh, auth, added)
 	if err != nil {
 		return fmt.Errorf("save a push device: %w", err)
 	}

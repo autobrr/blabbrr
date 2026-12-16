@@ -19,17 +19,23 @@ func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
 		t.Fatalf("reused an existing directory: %v", err)
 	}
 
-	// Copy only the closed database, just as each simulator does.
-	data, err := os.ReadFile(filepath.Join(dir, databaseName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Each simulator gets a private copy of the closed database and its demo key.
 	copyDir := t.TempDir()
 	root, err := os.OpenRoot(copyDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(root.WriteFile(databaseName, data, 0o600), root.Close()); err != nil {
+	defer root.Close()
+	for _, file := range []string{databaseName, history.KeyFileName} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
 	store, err := history.Open(t.Context(), filepath.Join(copyDir, databaseName))
@@ -44,6 +50,10 @@ func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
 	networks, err := store.Networks(t.Context())
 	if err != nil || len(networks) != 1 || networks[0].Config.Address != address || networks[0].Config.Nick != "silt" {
 		t.Fatalf("unexpected simulator network in copy: %v", err)
+	}
+	secrets := networks[0].Config.Secrets
+	if secrets.AccountPassword != demoAccountPass || secrets.InviteSecrets["irc_key"] != demoInviteKey {
+		t.Fatal("the copied simulator cannot read its own login and invite key")
 	}
 	if head, err := store.Reader().Head(t.Context()); err != nil || head != 51 {
 		t.Fatalf("got head %d, want all 51 messages: %v", head, err)

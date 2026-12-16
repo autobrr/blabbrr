@@ -1,7 +1,9 @@
 package history_test
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -57,6 +59,7 @@ func TestLoungeHistoryMatchesSojuAndLiveOnce(t *testing.T) {
 	if err != nil || len(saved) != 1 || saved[0].Config.Secrets.AccountPassword != config.Secrets.AccountPassword || saved[0].Config.Secrets.ChannelKeys["#Chat"] != "local-key" {
 		t.Fatal("missing initial saved settings")
 	}
+	key := store.KeyFilePath()
 	if err := store.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +111,13 @@ func TestLoungeHistoryMatchesSojuAndLiveOnce(t *testing.T) {
 		if err := history.Verify(ctx, path); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := os.Lstat(history.KeyFile(path, "")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the archive copy included the key file: %v", err)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil || bytes.Contains(content, []byte(config.Secrets.AccountPassword)) || bytes.Contains(content, []byte(config.Secrets.ChannelKeys["#Chat"])) {
+			t.Fatalf("expected a readable archive with encrypted credentials: %v", err)
+		}
 	}
 	copyFrom(soju, 0, history.ImportCounts{Added: 1, Existing: 2})
 	copyFrom(src, domain.AllEvents, history.ImportCounts{Added: 2, Existing: 3, Skipped: 1})
@@ -117,7 +127,13 @@ func TestLoungeHistoryMatchesSojuAndLiveOnce(t *testing.T) {
 	if archiveDigest(t, base) != original {
 		t.Fatal("live input changed")
 	}
-	result, err := history.Open(ctx, path)
+	if unmounted, err := history.Open(ctx, path); !errors.Is(err, history.ErrKeyMissing) {
+		if unmounted != nil {
+			_ = unmounted.Close(ctx)
+		}
+		t.Fatalf("opening the copy without its key returned %v", err)
+	}
+	result, err := history.OpenWith(ctx, path, history.Options{KeyFile: key})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,38 +58,40 @@ func (d Draft) author() string {
 	return d.Nick
 }
 
-type storedNetwork struct {
-	Config  domain.NetworkConfig  `json:"config"`
-	Secrets domain.NetworkSecrets `json:"secrets"`
-}
-
 func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (domain.Network, error) {
-	blob, err := json.Marshal(storedNetwork{Config: config, Secrets: config.Secrets})
+	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.Network{}, fmt.Errorf("encode network %q: %w", config.Name, err)
+		return domain.Network{}, fmt.Errorf("begin saving network %q: %w", config.Name, err)
 	}
-	saved := domain.Network{Config: config}
-	err = s.writer.QueryRowContext(ctx,
-		`INSERT INTO networks (name, config, position) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM networks))
-		 ON CONFLICT (name) DO UPDATE SET config = excluded.config
-		 RETURNING id, muted, position`, config.Name, string(blob)).Scan(&saved.ID, &saved.Muted, &saved.Position)
+	defer rollback(tx)
+	var id domain.NetworkID
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM networks WHERE name = ?`, config.Name).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.Network{}, fmt.Errorf("find network %q: %w", config.Name, err)
+	}
+	saved, err := writeNetwork(ctx, tx, s.keys, id, config)
 	if err != nil {
-		return domain.Network{}, fmt.Errorf("save network %q: %w", config.Name, err)
+		return domain.Network{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Network{}, fmt.Errorf("commit network %q: %w", config.Name, err)
 	}
 	return saved, nil
 }
 
 func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network) error {
-	blob, err := json.Marshal(storedNetwork{Config: network.Config, Secrets: network.Config.Secrets})
+	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("encode network %q: %w", network.Config.Name, err)
+		return fmt.Errorf("begin updating network %q: %w", network.Config.Name, err)
 	}
-	result, err := s.writer.ExecContext(ctx, `UPDATE networks SET name = ?, config = ? WHERE id = ?`, network.Config.Name, string(blob), network.ID)
-	if err != nil {
-		return fmt.Errorf("update network %q: %w", network.Config.Name, err)
+	defer rollback(tx)
+	if network.ID == 0 {
+		return ErrNotFound
 	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
-		return errors.Join(ErrNotFound, err)
+	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit network %q: %w", network.Config.Name, err)
 	}
 	return nil
 }
@@ -238,12 +240,11 @@ func (s *Store) Networks(ctx context.Context) ([]domain.Network, error) {
 		if err := rows.Scan(&id, &blob, &muted, &position); err != nil {
 			return nil, fmt.Errorf("scan network: %w", err)
 		}
-		var stored storedNetwork
-		if err := json.Unmarshal([]byte(blob), &stored); err != nil {
-			return nil, fmt.Errorf("decode network %d: %w", id, err)
+		config, _, err := openNetwork(s.keys, id, blob)
+		if err != nil {
+			return nil, err
 		}
-		stored.Config.Secrets = stored.Secrets
-		networks = append(networks, domain.Network{ID: id, Config: stored.Config, Muted: muted, Position: position})
+		networks = append(networks, domain.Network{ID: id, Config: config, Muted: muted, Position: position})
 	}
 	return networks, rows.Err()
 }

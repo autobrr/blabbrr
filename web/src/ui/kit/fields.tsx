@@ -1,7 +1,7 @@
 import { Eye, EyeOff } from "lucide-react"
 import { useState, type ComponentProps } from "react"
 
-import { Button, Input } from "../primitives"
+import { Button, cn, Input } from "../primitives"
 
 export const noAutofill = {
   autoComplete: "off",
@@ -22,9 +22,18 @@ export function TextInput(props: FieldProps) {
 
 export function SecretInput({ revealable = true, ...props }: FieldProps & { revealable?: boolean }) {
   const [shown, setShown] = useState(false)
+  if (shown && !revealable) setShown(false)
   return (
     <div className="secret-input">
-      <TextInput {...props} data-masked={shown ? undefined : ""} />
+      <TextInput
+        {...props}
+        className={cn(revealable && "pe-11", props.className)}
+        data-masked={shown && revealable ? undefined : ""}
+        onChange={(event) => {
+          if (!event.target.value) setShown(false)
+          props.onChange?.(event)
+        }}
+      />
       {revealable && <Button type="button" variant="ghost" size="icon" aria-label="Show" aria-pressed={shown} aria-controls={props.id} onClick={() => setShown(!shown)}>
         {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
       </Button>}

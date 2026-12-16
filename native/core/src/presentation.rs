@@ -1311,6 +1311,8 @@ impl Chat {
 pub struct NetworkInvite {
     pub key: usize,
     pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 #[derive(serde::Serialize, Deserialize)]
@@ -1324,6 +1326,10 @@ pub struct NetworkDraft {
     pub account_password: Option<String>,
     pub server_password: Option<String>,
     pub invites: Vec<NetworkInvite>,
+    pub invite_base: Vec<String>,
+    pub invite_revision: String,
+    pub secrets: std::collections::HashMap<String, Option<String>>,
+    pub legacy: bool,
 }
 
 #[derive(Deserialize)]
@@ -1353,6 +1359,8 @@ pub struct InviteRow {
     pub key: usize,
     pub label: String,
     pub remove: String,
+    pub masked: bool,
+    pub placeholder: String,
 }
 
 #[derive(Deserialize)]
@@ -1404,6 +1412,9 @@ impl Chat {
             if !value.is_empty() {
                 *value = "*".into();
             }
+        }
+        for value in draft.secrets.values_mut().flatten() {
+            *value = if value.trim().is_empty() { "" } else { "*" }.into();
         }
         self.query(json!({"kind":"networkEditor", "name":name,"settings":settings,"draft":draft,"saving":saving}))
     }

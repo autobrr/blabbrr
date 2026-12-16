@@ -136,6 +136,9 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 				printPlan()
 			}
 			fmt.Fprintf(out, "Verified the copy in %q. Destination network ID %d. Your original data is still in place.\n", o.output, id)
+			if !o.empty {
+				fmt.Fprint(out, keyNote(config, o.output))
+			}
 		}
 	} else if !o.json {
 		if p.Report.Overlap > 0 && o.importOptions.Overlap == "" {
@@ -206,7 +209,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, path string, 
 			return 0, err
 		}
 		original = info.Size()
-		uploads, err = walkUploads(ctx, data, "")
+		uploads, err = walkUploads(ctx, data, "", config.KeyFile)
 		if err != nil {
 			return 0, err
 		}
@@ -283,7 +286,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, path string, 
 		if o.empty {
 			return nil
 		}
-		_, err := walkUploads(ctx, config.DataDir, publish)
+		_, err := walkUploads(ctx, config.DataDir, publish, config.KeyFile)
 		return err
 	}})
 	if err != nil {

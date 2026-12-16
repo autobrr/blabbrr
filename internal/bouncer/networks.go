@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,22 +18,55 @@ func reachedDifferently(before, after domain.NetworkConfig) bool {
 	return before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
 		before.Username != after.Username || before.Realname != after.Realname ||
 		before.Secrets.AccountPassword != after.Secrets.AccountPassword || before.Secrets.ServerPassword != after.Secrets.ServerPassword ||
-		!slices.Equal(before.Secrets.InviteCommands, after.Secrets.InviteCommands)
+		!slices.Equal(before.Invites, after.Invites) || !maps.Equal(before.Secrets.Commands, after.Secrets.Commands) ||
+		!maps.Equal(before.Secrets.InviteSecrets, after.Secrets.InviteSecrets) ||
+		before.Secrets.Readable(domain.SecretAccountPassword) != after.Secrets.Readable(domain.SecretAccountPassword) ||
+		before.Secrets.Readable(domain.SecretServerPassword) != after.Secrets.Readable(domain.SecretServerPassword)
+}
+
+// InviteSetting describes a saved invite command without its secrets. A
+// command with no template is secret as a whole, and only its state is told.
+type InviteSetting struct {
+	ID       string             `json:"id"`
+	Once     bool               `json:"once,omitzero"`
+	Template string             `json:"template,omitempty"`
+	State    domain.SecretState `json:"state"`
+}
+
+// InviteSecretSetting names a value that invite templates use, and the commands that use it.
+type InviteSecretSetting struct {
+	Name   string             `json:"name"`
+	State  domain.SecretState `json:"state"`
+	UsedBy []string           `json:"usedBy"`
 }
 
 type NetworkSettings struct {
-	ID                 domain.NetworkID `json:"id"`
-	Name               string           `json:"name"`
-	Address            string           `json:"address"`
-	TLS                bool             `json:"tls"`
-	Nick               string           `json:"nick"`
-	Account            string           `json:"account"`
-	HasAccountPassword bool             `json:"hasAccountPassword"`
-	HasServerPassword  bool             `json:"hasServerPassword"`
-	InviteCommands     []string         `json:"inviteCommands"`
-	Connected          bool             `json:"connected"`
-	Website            string           `json:"website"`
-	GuessedWebsite     string           `json:"guessedWebsite"`
+	ID                   domain.NetworkID   `json:"id"`
+	Name                 string             `json:"name"`
+	Address              string             `json:"address"`
+	TLS                  bool               `json:"tls"`
+	Nick                 string             `json:"nick"`
+	Account              string             `json:"account"`
+	HasAccountPassword   bool               `json:"hasAccountPassword"`
+	HasServerPassword    bool               `json:"hasServerPassword"`
+	AccountPasswordState domain.SecretState `json:"accountPasswordState"`
+	ServerPasswordState  domain.SecretState `json:"serverPasswordState"`
+	// InviteCommands stays empty. Earlier clients read saved commands from it.
+	InviteCommands []string              `json:"inviteCommands"`
+	InviteRevision string                `json:"inviteRevision,omitzero"`
+	Invites        []InviteSetting       `json:"invites"`
+	InviteSecrets  []InviteSecretSetting `json:"inviteSecrets"`
+	Connected      bool                  `json:"connected"`
+	Website        string                `json:"website"`
+	GuessedWebsite string                `json:"guessedWebsite"`
+}
+
+// InviteEdit is one row of the invite commands after an edit. A row with an
+// ID and no text keeps that saved command as it is. Text replaces it, or adds
+// a command when the row has no ID.
+type InviteEdit struct {
+	ID   string  `json:"id"`
+	Text *string `json:"text"`
 }
 
 type NetworkEdit struct {
@@ -42,9 +76,16 @@ type NetworkEdit struct {
 	Account         string
 	AccountPassword *string
 	ServerPassword  *string
-	InviteCommands  []string
-	Website         string
+	// Invites replaces the invite commands. Nil keeps them, for a client that cannot show them.
+	Invites        []InviteEdit
+	InviteBase     []string
+	InviteRevision string
+	// InviteSecrets replaces the named values, and removes the ones set to nil or to nothing.
+	InviteSecrets map[string]*string
+	Website       string
 }
+
+const maxInvites = 32
 
 func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (NetworkSettings, error) {
 	return perform(ctx, b, func(context.Context) (NetworkSettings, error) {
@@ -53,21 +94,114 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 			return NetworkSettings{}, err
 		}
 		config := b.configOf(running)
-		return NetworkSettings{
-			ID:                 id,
-			Name:               config.Name,
-			Address:            config.Address,
-			TLS:                config.TLS,
-			Nick:               config.Nick,
-			Account:            config.Account,
-			HasAccountPassword: config.Secrets.AccountPassword != "",
-			HasServerPassword:  config.Secrets.ServerPassword != "",
-			InviteCommands:     append([]string{}, config.Secrets.InviteCommands...),
-			Connected:          !config.Disabled,
-			Website:            config.Website,
-			GuessedWebsite:     b.guessSite(config),
-		}, nil
+		settings := NetworkSettings{
+			ID:                   id,
+			Name:                 config.Name,
+			Address:              config.Address,
+			TLS:                  config.TLS,
+			Nick:                 config.Nick,
+			Account:              config.Account,
+			AccountPasswordState: config.Secrets.State(domain.SecretAccountPassword),
+			ServerPasswordState:  config.Secrets.State(domain.SecretServerPassword),
+			InviteCommands:       []string{},
+			InviteRevision:       config.InviteRevision,
+			Invites:              []InviteSetting{},
+			InviteSecrets:        []InviteSecretSetting{},
+			Connected:            !config.Disabled,
+			Website:              config.Website,
+			GuessedWebsite:       b.guessSite(config),
+		}
+		settings.HasAccountPassword = settings.AccountPasswordState != domain.SecretNone
+		settings.HasServerPassword = settings.ServerPasswordState != domain.SecretNone
+		for _, invite := range config.Invites {
+			setting := InviteSetting{ID: invite.ID, Once: invite.Once, Template: invite.Template, State: domain.SecretNone}
+			if invite.Template == "" {
+				setting.State = config.Secrets.State(domain.CommandField(invite.ID))
+			}
+			settings.Invites = append(settings.Invites, setting)
+			for _, name := range domain.SecretReferences(invite.Template) {
+				at := slices.IndexFunc(settings.InviteSecrets, func(secret InviteSecretSetting) bool { return secret.Name == name })
+				if at < 0 {
+					at = len(settings.InviteSecrets)
+					settings.InviteSecrets = append(settings.InviteSecrets, InviteSecretSetting{Name: name, State: config.Secrets.State(domain.InviteSecretField(name))})
+				}
+				settings.InviteSecrets[at].UsedBy = append(settings.InviteSecrets[at].UsedBy, invite.ID)
+			}
+		}
+		return settings, nil
 	})
+}
+
+func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
+	if edit.Invites == nil && edit.InviteBase == nil && len(edit.InviteSecrets) == 0 {
+		return nil
+	}
+	if edit.InviteRevision != config.InviteRevision ||
+		(edit.InviteBase != nil && !slices.EqualFunc(edit.InviteBase, config.Invites, func(id string, invite domain.InviteCommand) bool { return id == invite.ID })) {
+		return fmt.Errorf("%w: invite commands changed. Open Edit network again", ErrInvalid)
+	}
+	before := config.Secrets
+	for name, value := range edit.InviteSecrets {
+		if !domain.ValidSecretName(name) || (value != nil && strings.ContainsAny(*value, "\r\n\x00")) {
+			return fmt.Errorf("%w: name an invite value with lowercase letters, digits and underscores, and keep it on one line", ErrInvalid)
+		}
+		replacement := ""
+		if value != nil {
+			replacement = strings.TrimSpace(*value)
+		}
+		config.Secrets.Replace(domain.InviteSecretField(name), replacement)
+	}
+	if edit.Invites != nil {
+		if len(edit.Invites) > max(maxInvites, len(config.Invites)) {
+			return fmt.Errorf("%w: a network takes up to %d invite commands", ErrInvalid, maxInvites)
+		}
+		before := make(map[string]domain.InviteCommand, len(config.Invites))
+		for _, invite := range config.Invites {
+			before[invite.ID] = invite
+		}
+		config.Invites = nil
+		config.Secrets.Commands = maps.Clone(config.Secrets.Commands)
+		for _, row := range edit.Invites {
+			prior, found := before[row.ID]
+			if row.ID != "" && !found || row.ID == "" && row.Text == nil {
+				return fmt.Errorf("%w: an invite command changed since you opened the settings. Open them again", ErrInvalid)
+			}
+			delete(before, row.ID)
+			if row.Text == nil {
+				config.Invites = append(config.Invites, prior)
+				continue
+			}
+			text := strings.TrimSpace(*row.Text)
+			if text == "" {
+				continue
+			}
+			if err := domain.CheckInvite(text); err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalid, err)
+			}
+			if prior.Template == text {
+				config.Invites = append(config.Invites, prior)
+			} else {
+				config.AddInvite(text, prior.Once)
+			}
+		}
+	}
+	config.PruneInvites()
+	// A replacement can leave all command IDs intact. Never derive an editor
+	// token from the text of a secret.
+	if !maps.Equal(before.InviteSecrets, config.Secrets.InviteSecrets) || !slices.Equal(before.Unreadable, config.Secrets.Unreadable) {
+		config.InviteRevision = rand.Text()
+	}
+	return nil
+}
+
+var errSendingOnce = fmt.Errorf("%w: one-time invites are being sent. Try again in a moment", ErrInvalid)
+
+func (b *Bouncer) editableNetwork(id domain.NetworkID) (*network, error) {
+	running, err := b.running(id)
+	if err == nil && running.sendingOnce {
+		return nil, errSendingOnce
+	}
+	return running, err
 }
 
 func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit NetworkEdit) (domain.NetworkStatus, error) {
@@ -82,17 +216,13 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		}
 		edit.Website = site
 	}
-	invites := make([]string, 0, len(edit.InviteCommands))
-	for _, command := range edit.InviteCommands {
-		if command = strings.TrimSpace(command); command != "" {
-			if strings.ContainsAny(command, "\r\n") || !strings.Contains(command, " ") {
-				return domain.NetworkStatus{}, fmt.Errorf("%w: an invite command is the bot's nick, a space and the message", ErrInvalid)
-			}
-			invites = append(invites, command)
+	for _, password := range []*string{edit.AccountPassword, edit.ServerPassword} {
+		if password != nil && strings.ContainsAny(*password, "\r\n\x00") {
+			return domain.NetworkStatus{}, fmt.Errorf("%w: a password stays on one line", ErrInvalid)
 		}
 	}
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
-		running, err := b.running(id)
+		running, err := b.editableNetwork(id)
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -103,12 +233,14 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 			config.Upstream = ""
 		}
 		if edit.AccountPassword != nil {
-			config.Secrets.AccountPassword = *edit.AccountPassword
+			config.Secrets.Replace(domain.SecretAccountPassword, *edit.AccountPassword)
 		}
 		if edit.ServerPassword != nil {
-			config.Secrets.ServerPassword = *edit.ServerPassword
+			config.Secrets.Replace(domain.SecretServerPassword, *edit.ServerPassword)
 		}
-		config.Secrets.InviteCommands = invites
+		if err := applyInvites(&config, edit); err != nil {
+			return domain.NetworkStatus{}, err
+		}
 		if err := b.save(ctx, running, config); err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -122,7 +254,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 
 func (b *Bouncer) SetConnected(ctx context.Context, id domain.NetworkID, connected bool) (domain.NetworkStatus, error) {
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
-		running, err := b.running(id)
+		running, err := b.editableNetwork(id)
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -146,7 +278,7 @@ func (b *Bouncer) SetConnected(ctx context.Context, id domain.NetworkID, connect
 
 func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-		running, err := b.running(id)
+		running, err := b.editableNetwork(id)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -163,6 +295,20 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 	return err
 }
 
+func (b *Bouncer) checkChannelName(ctx context.Context, id domain.NetworkID, name string, session *ircconn.Session) error {
+	if session == nil || !strings.ContainsAny(name, `[]{}\|^~`) {
+		return nil
+	}
+	stored, err := b.reader.BufferName(ctx, id, name)
+	if err != nil {
+		return err
+	}
+	if stored != "" && session.FoldChannel(stored) != session.FoldChannel(name) {
+		return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+	}
+	return nil
+}
+
 func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {
 	var confirmed *ircconn.Session
 	var generation uint64
@@ -176,20 +322,14 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		}
 		target := session.FoldChannel(name)
 		joined, err, _ := b.follows.Do(fmt.Sprintf("%p/%s", session, target), func() (any, error) {
-			if strings.ContainsAny(name, `[]{}\|^~`) {
-				stored, err := b.reader.BufferName(ctx, id, name)
-				if err != nil {
-					return nil, err
-				}
-				if stored != "" && session.FoldChannel(stored) != target {
-					return nil, ircconn.ErrChannelConflict
-				}
+			if err := b.checkChannelName(ctx, id, name, session); err != nil {
+				return nil, err
 			}
 			return session.Follow(ctx, name)
 		})
 		if err != nil {
 			if errors.Is(err, ircconn.ErrChannelConflict) {
-				return 0, fmt.Errorf("%w: %w", ErrRefused, err)
+				return 0, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
 			}
 			if errors.Is(err, ircconn.ErrUnanswered) {
 				return 0, fmt.Errorf("%w: %s", ErrRefused, unanswered)
@@ -208,27 +348,25 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		if confirmed != nil && (running.session != confirmed || confirmed.Generation() != generation) {
 			return 0, ErrOffline
 		}
+		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+			return 0, err
+		}
 		config := b.configOf(running)
 		index := slices.IndexFunc(config.Channels, sameChannel(name))
-		if confirmed != nil && index >= 0 {
+		if index >= 0 {
 			stored := config.Channels[index].Name
-			if confirmed.FoldChannel(stored) != confirmed.FoldChannel(name) {
+			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
 				return 0, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
 			}
 			name = stored
-			if room, ok := running.buffers[domain.Fold(name)]; ok {
+			if room, ok := running.buffers[domain.Fold(name)]; confirmed != nil && ok {
 				return room, nil
 			}
-		}
-		if index < 0 {
+		} else {
 			config.Channels = append(slices.Clone(config.Channels), domain.ChannelConfig{Name: name})
 		}
-		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
-		if config.Secrets.ChannelKeys == nil {
-			config.Secrets.ChannelKeys = map[string]string{}
-		}
 		if key != "" {
-			config.Secrets.ChannelKeys[name] = key
+			config.Secrets.Replace(domain.ChannelKeyField(name), key)
 		}
 		if err := b.save(ctx, running, config); err != nil {
 			return 0, err
@@ -262,10 +400,19 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		if err != nil {
 			return struct{}{}, err
 		}
+		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+			return struct{}{}, err
+		}
 		config := b.configOf(running)
+		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
+			stored := config.Channels[at].Name
+			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
+				return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+			}
+			name = stored
+		}
 		config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
-		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
-		delete(config.Secrets.ChannelKeys, name)
+		config.Secrets.ForgetChannelKey(name)
 		if err := b.save(ctx, running, config); err != nil {
 			return struct{}{}, err
 		}

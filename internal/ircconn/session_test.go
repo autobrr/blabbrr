@@ -469,8 +469,8 @@ func TestSessionSendsTheOneTimeCommandOnceAfterNickServConfirmsTheLogin(t *testi
 		Nick:            "silt",
 		Account:         "silt",
 		AccountPassword: "hunter2",
-		OnceCommands:    []string{"CableGuy IDENTIFY silt irckey123"},
-		OnceSent:        func() { told.Add(1) },
+		OnceCommands:    []domain.PreparedInvite{{ID: "c1", Command: "CableGuy IDENTIFY silt irckey123"}},
+		OnceSent:        func(ids []string) { told.Add(int32(len(ids))) },
 	})
 	fromBot := noticesFrom("CableGuy")
 	sink.waitFor(t, "the bot's answer to the one-time command", func(lines []ircconn.Line, _ []ircconn.Status) bool { return fromBot(lines) == 1 })
@@ -498,8 +498,8 @@ func TestSessionHoldsTheOneTimeCommandUntilNickServConfirmsALogin(t *testing.T) 
 		Nick:            "silt",
 		Account:         "silt",
 		AccountPassword: "wrong",
-		OnceCommands:    []string{"CableGuy IDENTIFY silt irckey123"},
-		OnceSent:        func() { told.Add(1) },
+		OnceCommands:    []domain.PreparedInvite{{ID: "c1", Command: "CableGuy IDENTIFY silt irckey123"}},
+		OnceSent:        func(ids []string) { told.Add(int32(len(ids))) },
 	})
 	sink.waitFor(t, "joining without a login", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindError && strings.Contains(line.Text, "did not confirm")

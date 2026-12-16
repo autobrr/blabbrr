@@ -493,6 +493,30 @@ fn jump_keeps_the_selected_room_when_a_mention_changes_the_order() {
 }
 
 #[test]
+fn editor_rejects_a_blank_invite_key() {
+    let chat = connected();
+    let settings = json!({
+        "id":1, "name":"Test", "nick":"reader", "address":"127.0.0.1:6667", "tls":false,
+        "account":"", "website":"", "guessedWebsite":"", "connected":true,
+        "hasAccountPassword":false, "hasServerPassword":false,
+        "inviteRevision":"original", "inviteCommands":[], "invites":[{"id":"c1", "state":"none",
+            "template":"Gate join ${secret:irc_key}"}], "inviteSecrets":[]
+    });
+    let mut draft = chat.initial_network(&settings).unwrap();
+    assert_eq!(draft.invite_revision, "original");
+    draft.secrets.insert("irc_key".into(), Some("   ".into()));
+    let form = chat
+        .network_editor("Test", &settings, draft, false)
+        .unwrap()
+        .form
+        .unwrap();
+    assert_eq!(
+        form.invalid.map(|bad| bad.field),
+        Some("secret-irc_key".into())
+    );
+}
+
+#[test]
 fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
     let chat = connected();
     let list = [

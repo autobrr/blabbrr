@@ -14,7 +14,7 @@ func TestOfflineAddsOnlyTheNewConversationsToSearch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "import.db")
 	failed := errors.New("interrupted import")
 	for _, name := range []string{"first", "interrupted", "second"} {
-		err := Offline(ctx, path, nil, func(ctx context.Context, batch *Batch) error {
+		err := Offline(ctx, path, "", nil, func(ctx context.Context, batch *Batch) error {
 			net, err := batch.AddNetwork(ctx, domain.NetworkConfig{Name: name})
 			if err != nil {
 				return err

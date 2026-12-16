@@ -1,11 +1,66 @@
 package ircconn
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ergochat/irc-go/ircmsg"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
+
+func TestOneTimeRetryDoesNotRepeatTheSuccessfulPrefix(t *testing.T) {
+	s := &Session{onceSent: true}
+	var sent, written []string
+	s.config.OnceCommands = []domain.PreparedInvite{{ID: "c1", Command: "Gate first"}, {ID: "c3", Command: "Gate second"}}
+	s.config.OnceSent = func(ids []string) { sent = append(sent, ids...) }
+	s.config.BeginOnce = func() bool { return false }
+	s.sendOnce(func(_, _ string) error { t.Fatal("the old connection wrote a command"); return nil })
+	s.config.BeginOnce = func() bool { return true }
+	first := true
+	write := func(_, text string) error {
+		if text == "second" && first {
+			first = false
+			return ErrOffline
+		}
+		written = append(written, text)
+		return nil
+	}
+	s.sendOnce(write)
+	if s.onceSent || !slices.Equal(sent, []string{"c1"}) {
+		t.Fatal("partial success was lost")
+	}
+	s.onceSent = true
+	s.sendOnce(write)
+	if !s.onceSent || !slices.Equal(sent, []string{"c1", "c3"}) || !slices.Equal(written, []string{"first", "second"}) {
+		t.Fatal("the retry did not send exactly the remaining command")
+	}
+}
+
+func TestDelayedInviteEchoStaysPrivateAfterOtherMessages(t *testing.T) {
+	s := &Session{}
+	s.expectLocked(&awaited{command: "PRIVMSG", target: "Gate", payload: "enter disposable", hidden: true, private: true})
+	s.expectLocked(&awaited{command: "PRIVMSG", target: "other", payload: "ordinary", hidden: true})
+	for _, item := range s.awaited {
+		item.sent = time.Now().Add(-2 * echoMemory)
+	}
+	s.expectLocked(&awaited{command: "PRIVMSG", target: "#chat", payload: "normal"})
+	if len(s.awaited) != 2 || s.claimedLocked("PRIVMSG", "gate", "enter disposable") < 0 {
+		t.Fatal("the next message discarded a pending private invite echo")
+	}
+	if s.claimedLocked("PRIVMSG", "gate", "other") >= 0 {
+		t.Fatal("an unrelated message was hidden")
+	}
+	s.refusedAt("gate")
+	if s.claimedLocked("PRIVMSG", "gate", "enter disposable") < 0 {
+		t.Fatal("an unrelated refusal exposed a late sign-in echo")
+	}
+	s.dropAwaitedLocked()
+	if s.claimedLocked("PRIVMSG", "gate", "enter disposable") >= 0 {
+		t.Fatal("a private expectation carried over to a replacement connection")
+	}
+}
 
 func TestAHiddenCommandTakesOtherWordsForItsEchoOnlyWhileItIsRecent(t *testing.T) {
 	for _, row := range []struct {

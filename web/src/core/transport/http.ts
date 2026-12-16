@@ -99,6 +99,7 @@ export type SendBody = { follow?: true; text: string; clientTag: string; replyTo
 export type NetworkSetup = {
   preset: string
   values: Record<string, string>
+  secrets?: Record<string, string>
   channels: string[]
   joinAnnounce: boolean
   address?: string
@@ -112,7 +113,9 @@ export type NetworkEdit = {
   account: string
   accountPassword?: string
   serverPassword?: string
-  inviteCommands: string[]
+  inviteCommands?: string[]
+  invites?: { id?: string; text?: string }[]
+  inviteSecrets?: Record<string, string | null>
   website: string
 }
 

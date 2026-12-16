@@ -67,6 +67,7 @@ type awaited struct {
 	sent    time.Time
 	waiting bool
 	hidden  bool
+	private bool
 	result  chan receipt
 }
 
@@ -87,7 +88,9 @@ func (s *Session) expect(entry *awaited) *awaited {
 func (s *Session) expectLocked(entry *awaited) {
 	entry.target, entry.sent, entry.waiting = domain.Fold(entry.target), time.Now(), true
 	forgotten := entry.sent.Add(-echoMemory)
-	s.awaited = slices.DeleteFunc(s.awaited, func(old *awaited) bool { return old.sent.Before(forgotten) })
+	// Only the finite set of sign-in messages survives ordinary echo expiry.
+	// Disconnect clears them. Raw commands keep the normal two-minute window.
+	s.awaited = slices.DeleteFunc(s.awaited, func(old *awaited) bool { return !old.private && old.sent.Before(forgotten) })
 	s.awaited = append(s.awaited, entry)
 }
 
@@ -124,6 +127,13 @@ func (s *Session) claim(message ircmsg.Message) bool {
 		return false
 	}
 	entry := s.awaited[index]
+	// A server can rewrite an echo. Hiding that possible answer must not
+	// consume the exact match if the original command arrives later.
+	if entry.private && entry.payload != payload && Plain(entry.payload) != Plain(payload) {
+		entry.waiting = false
+		s.mu.Unlock()
+		return true
+	}
 	s.awaited = slices.Delete(s.awaited, index, index+1)
 	s.mu.Unlock()
 	s.answer(entry, receipt{echo: &message, answered: true})
@@ -169,6 +179,10 @@ func (s *Session) refusedAt(target string) []*awaited {
 		}
 		if entry.result != nil {
 			unsure = append(unsure, entry)
+		}
+		if entry.private {
+			entry.waiting = false
+			return false
 		}
 		return entry.hidden
 	})
@@ -285,7 +299,7 @@ func (s *Session) whisper(target, text string) error {
 	var entries []*awaited
 	if s.negotiated(echoCap) {
 		for each := range strings.SplitSeq(target, ",") {
-			entries = append(entries, s.expect(&awaited{command: "PRIVMSG", target: each, payload: text, hidden: true}))
+			entries = append(entries, s.expect(&awaited{command: "PRIVMSG", target: each, payload: text, hidden: true, private: true}))
 		}
 	}
 	err := s.conn.Privmsg(target, text)

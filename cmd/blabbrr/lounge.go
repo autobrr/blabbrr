@@ -123,6 +123,7 @@ func importLounge(ctx context.Context, config settings, request lounge.Request) 
 		}
 		return capacity.Require(config.DataDir, limits.Reserve+space.Additional)
 	}
+	request.KeyFile = config.KeyFile
 	report, err := lounge.Import(ctx, request)
 	switch {
 	case errors.Is(err, history.ErrInUse):
