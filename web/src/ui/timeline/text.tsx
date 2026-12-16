@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactNode } from "react"
 
 import type { NickFinder } from "@/core/roster"
-import type { Span } from "@/protocol"
+import type { BufferId, Span } from "@/protocol"
 
-import { nickHue } from "../kit"
+import { nickHue, useSession } from "../kit"
 import { shownText, type Look, type Piece, type Shown } from "@/core/presentation"
 
 function channel(hex: string, at: number): number {
@@ -61,6 +61,27 @@ export function messageText(full: string, style: readonly Span[] | undefined, sh
   return messagePieces(shownText(full, style, shown, nicks))
 }
 
+function ChannelLink({ buffer, name, children }: { buffer: BufferId; name: string; children: ReactNode }) {
+  const session = useSession()
+  return (
+    <a
+      className="channel-ref"
+      role="link"
+      tabIndex={0}
+      onClick={() => {
+        if (window.getSelection()?.isCollapsed !== false) session.followChannel(buffer, name)
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return
+        event.preventDefault()
+        if (!event.repeat) session.followChannel(buffer, name)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
 export function messagePieces({ pieces, links }: Shown): ReactNode[] {
   const out: ReactNode[] = []
   let index = 0
@@ -79,11 +100,11 @@ export function messagePieces({ pieces, links }: Shown): ReactNode[] {
     for (let piece = pieces[index]; piece !== undefined && piece.link === first.link; piece = pieces[++index]) {
       inside.push(pieceOf(piece, index))
     }
-    out.push(
-      <a key={`link-${start}`} href={links[first.link]} target="_blank" rel="noreferrer noopener">
-        {inside}
-      </a>,
-    )
+    const target = links[first.link]
+    const key = `link-${start}`
+    out.push(typeof target === "object"
+      ? <ChannelLink key={key} buffer={target.buffer} name={target.channel}>{inside}</ChannelLink>
+      : <a key={key} href={target} target="_blank" rel="noreferrer noopener">{inside}</a>)
   }
   return out
 }

@@ -1,4 +1,4 @@
-import { roles, type Member, type Role } from "@/protocol"
+import { folded, roles, type Member, type Role } from "@/protocol"
 
 export type RoleMark = { readonly symbol: string; readonly title: string; readonly accent: boolean }
 
@@ -27,12 +27,6 @@ const onlyOne = "Members"
 
 export function roleMark(role: Role | undefined): RoleMark | null {
   return role === undefined ? null : facts[role].mark
-}
-
-const equivalents: Readonly<Record<string, string>> = { "[": "{", "]": "}", "\\": "|", "~": "^" }
-
-export function folded(text: string): string {
-  return text.toLowerCase().replace(/[[\]\\~]/g, (char) => equivalents[char] ?? char)
 }
 
 export function sameNick(a: string, b: string): boolean {

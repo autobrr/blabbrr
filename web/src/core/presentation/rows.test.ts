@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 
+import { nickFinder, noNicks } from "@/core/roster"
 import { rowBlocks } from "@/core/timeline"
 import type { Message } from "@/protocol"
 
 import { buildRows, landingRow, messageActions, statusSummary, timelineJumps } from "./rows"
+import { messageBody } from "./styled"
 
 const noon = new Date(2026, 4, 10, 12, 0, 0).getTime()
 
@@ -27,6 +29,31 @@ function shape(rows: ReturnType<typeof buildRows>): string[] {
     }
   })
 }
+
+describe("channel references in messages", () => {
+  it("keeps punctuation, URL fragments and embedded hashes separate", () => {
+    const text = 'Try (#channel_name), #c++,#other! “#café” or ##chat.net… [#Help[EU]]. #. C#help HtTpS://example.org/docs#section.'
+    const body = messageBody(line(1, { text }), false, noNicks)
+    expect(body.links).toEqual([
+      ...["#channel_name", "#c++", "#other", "#café", "##chat.net", "#Help[EU]"].map(channel => ({ buffer: 1, channel })),
+      "HtTpS://example.org/docs#section",
+    ])
+    expect(body.pieces.map(piece => piece.text).join("")).toBe(text)
+  })
+
+  it("keeps one link across styles and nicknames inside a quoted reply", () => {
+    const style = [{ text: "ash: > #bi" }, { text: "rch", bold: true }, { text: "?" }]
+    const reply = { to: 1, nick: "ash", snippet: "hello", certainty: "explicit" as const, body: "> #birch?" }
+    const body = messageBody(line(2, { text: "ash: > #birch?", style, reply }), true, nickFinder(["birch"]))
+    expect(body.quote).toBe(true)
+    expect(body.links).toEqual([{ buffer: 1, channel: "#birch" }])
+    expect(body.pieces).toEqual([
+      { text: "#bi", look: null, link: 0, nick: null },
+      { text: "rch", look: { bold: true }, link: 0, nick: null },
+      { text: "?", look: null, link: -1, nick: null },
+    ])
+  })
+})
 
 describe("buildRows", () => {
   it("returns no rows for no messages", () => {

@@ -1,5 +1,6 @@
 import {
   defaultPreferences,
+  folded,
   isConversational,
   type Buffer,
   type BufferId,
@@ -133,6 +134,7 @@ export type Session = {
   readonly signOut: () => Promise<void>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   readonly open: (buffer: BufferId) => void
+  readonly followChannel: (source: BufferId, channel: string) => void
   readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
@@ -1135,6 +1137,21 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       open(buffer)
+    },
+    followChannel(source, channel) {
+      const room = bufferOf(source)
+      if (!room || !/^#[^\s,:\p{Cc}]+$/u.test(channel)) return
+      const name = folded(channel)
+      const joined = state.buffers.find((entry) =>
+        entry.network === room.network && entry.kind === "channel" && !entry.closed && folded(entry.name) === name)
+      if (joined) {
+        open(joined.id)
+        return
+      }
+      const connection = stream
+      command(source, "/join " + channel).catch((error: unknown) => {
+        if (connection === stream) patch({ notice: error instanceof Error ? error.message : "Could not join " + channel + "." })
+      })
     },
     retryMembers: () => roster.retry(),
     warm,

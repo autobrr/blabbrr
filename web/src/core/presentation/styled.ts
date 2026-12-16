@@ -1,5 +1,5 @@
 import { noNicks, type NickFinder } from "@/core/roster"
-import type { Message, Span } from "@/protocol"
+import type { BufferId, Message, Span } from "@/protocol"
 
 export type Look = Omit<Span, "text">
 
@@ -10,9 +10,11 @@ export type Piece = {
   readonly nick: { readonly name: string; readonly self: boolean } | null
 }
 
+type TextLink = string | { readonly buffer: BufferId; readonly channel: string }
+
 export type Shown = {
   readonly pieces: readonly Piece[]
-  readonly links: readonly string[]
+  readonly links: readonly TextLink[]
 }
 
 const quoteMark = /^>[ \t]+(?=\S)/
@@ -21,20 +23,37 @@ export function quoteCut(text: string): number {
   return quoteMark.exec(text)?.[0].length ?? 0
 }
 
-const linkStart = /(?<=^|\s)https?:\/\//gi
+const linkToken = /(?<=^|\s)https?:\/\/\S*|(?<=^|[\s([{"'“‘<,])#[^\s,:<>\p{Cc}]+/giu
 const trailing = /[.,;:!?)\]}'"]+$/
+const pairs: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" }
+
+function channelName(token: string): string {
+  const closers: string[] = []
+  let end = 1
+  for (let i = 1; i < token.length; i++) {
+    const char = token.charAt(i)
+    const close = pairs[char]
+    if (close) closers.push(close)
+    if (char === closers.at(-1)) closers.pop()
+    else if (".;!?)]}'\"”’…。！？、，".includes(char)) continue
+    end = i + 1
+  }
+  return token.slice(0, end)
+}
 
 type Range = { readonly from: number; readonly to: number }
 
-function linksIn(text: string): Array<Range & { readonly href: string }> {
-  const found: Array<Range & { readonly href: string }> = []
-  for (const match of text.matchAll(linkStart)) {
+function linksIn(text: string, buffer?: BufferId) {
+  const found: Array<Range & { readonly target: TextLink }> = []
+  for (const match of text.matchAll(linkToken)) {
     const from = match.index
-    const end = text.slice(from).search(/\s/)
-    const token = end < 0 ? text.slice(from) : text.slice(from, from + end)
-    const href = token.slice(0, token.length - (trailing.exec(token)?.[0].length ?? 0))
-    if (URL.canParse(href)) {
-      found.push({ from, to: from + href.length, href })
+    if (match[0].startsWith("#")) {
+      if (buffer === undefined) continue
+      const channel = channelName(match[0])
+      if (channel.length > 1) found.push({ from, to: from + channel.length, target: { buffer, channel } })
+    } else {
+      const url = match[0].replace(trailing, "")
+      if (URL.canParse(url)) found.push({ from, to: from + url.length, target: url })
     }
   }
   return found
@@ -43,7 +62,7 @@ function linksIn(text: string): Array<Range & { readonly href: string }> {
 export function messageBody(message: Message, showReply: boolean, nicks: NickFinder) {
   const said = shownOf(message, showReply)
   const cut = quoteCut(said)
-  return { quote: cut > 0, ...shownText(message.text, message.style, said.slice(cut), nicks) }
+  return { quote: cut > 0, ...shownText(message.text, message.style, said.slice(cut), nicks, message.buffer) }
 }
 
 function coloured(look: Look | null): boolean {
@@ -75,8 +94,8 @@ function boundary(range: Range | undefined, start: number) {
   return range.from > start ? range.from : range.to
 }
 
-export function shownText(full: string, style: readonly Span[] | undefined, shown: string = full, nicks: NickFinder = noNicks): Shown {
-  const links = linksIn(shown)
+export function shownText(full: string, style: readonly Span[] | undefined, shown: string = full, nicks: NickFinder = noNicks, buffer?: BufferId): Shown {
+  const links = linksIn(shown, buffer)
   const looks = style && full.endsWith(shown) ? looksIn(full, style, full.length - shown.length) : []
   const hits = nicks(shown)
   let link = 0
@@ -95,17 +114,17 @@ export function shownText(full: string, style: readonly Span[] | undefined, show
     while ((links[link]?.to ?? Infinity) <= start) link++
     const styleRange = looks[span]
     const name = names[nick]
-    const url = links[link]
-    const end = Math.min(shown.length, boundary(styleRange, start), boundary(name, start), boundary(url, start))
+    const target = links[link]
+    const end = Math.min(shown.length, boundary(styleRange, start), boundary(name, start), boundary(target, start))
     const look = styleRange && styleRange.from <= start ? styleRange.look : null
     pieces.push({
       text: shown.slice(start, end), look,
-      link: url && url.from <= start ? link : -1,
+      link: target && target.from <= start ? link : -1,
       nick: name && name.from <= start && !coloured(look) ? { name: name.nick, self: name.self } : null,
     })
     start = end
   }
-  return { pieces, links: links.map((link) => link.href) }
+  return { pieces, links: links.map((link) => link.target) }
 }
 
 export function shownOf(message: Message, showReply: boolean): string {
