@@ -107,7 +107,7 @@ pub struct Topic {
     pub edit: Option<String>,
     pub motd: bool,
     pub pieces: Vec<Piece>,
-    pub links: Vec<String>,
+    pub links: Vec<TextLink>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -422,8 +422,31 @@ pub struct Row {
     pub relay: Option<RelayAction>,
     pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
-    pub links: Vec<String>,
+    pub links: Vec<TextLink>,
+    pub preview: Option<String>,
     pub quote: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum TextLink {
+    Url(String),
+    Channel { buffer: u64, channel: String },
+}
+
+impl TextLink {
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            Self::Url(url) => Some(url),
+            Self::Channel { .. } => None,
+        }
+    }
+}
+
+impl Row {
+    pub fn urls(&self) -> impl Iterator<Item = &str> {
+        self.links.iter().filter_map(TextLink::url)
+    }
 }
 
 #[derive(Deserialize)]
@@ -800,6 +823,9 @@ impl Chat {
     }
     pub fn open(&mut self, id: u64) {
         self.apply(json!({"op":"open","room":id}));
+    }
+    pub fn follow_channel(&mut self, room: u64, channel: &str) {
+        self.apply(json!({"op":"followChannel","room":room,"channel":channel}));
     }
     pub fn jump(&mut self, id: u64, target: Option<u64>) {
         self.apply(if let Some(target) = target {

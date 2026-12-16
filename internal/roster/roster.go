@@ -18,6 +18,7 @@ type Event struct {
 }
 
 type Seat struct {
+	Name   string
 	Joined bool
 	Me     domain.Role
 	Them   Person
@@ -189,7 +190,7 @@ func (r *Roster) Seat(name, me, them string) Seat {
 	if found == nil {
 		return Seat{}
 	}
-	seat := Seat{Joined: true}
+	seat := Seat{Name: found.name, Joined: true}
 	if mine := found.members[domain.Fold(me)]; mine != nil {
 		seat.Me = r.roleOf(mine.ranks)
 	}

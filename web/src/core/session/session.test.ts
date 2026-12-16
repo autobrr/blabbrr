@@ -1151,6 +1151,65 @@ describe("session", () => {
     expect(loaded).toContain(9)
   })
 
+  it("asks the message network to resolve even an open channel and waits for confirmation", async () => {
+    const { session, sends, flush } = await started([], {
+      networks: [network, { ...network, id: 2 }],
+      buffers: [buffer(1, { name: "#ος" }), buffer(2, { kind: "query", network: 2, name: "fox" }),
+        buffer(3, { network: 2, name: "#ος" }), buffer(4, { network: 2, name: "#οσ" })],
+    })
+    session.open(2)
+    session.followChannel(2, "#ΟΣ")
+    expect(session.getState().active).toBe(2)
+    expect(sends).toMatchObject([{ buffer: 2, body: { text: "/join #ΟΣ", follow: true } }])
+    sends[0]?.resolve({ messages: [], partial: false, opened: 4 })
+    await flush()
+    expect(session.getState().active).toBe(4)
+  })
+
+  it("retries a refused join even when the channel has an open transcript", async () => {
+    const { session, sends, flush } = await started([], { buffers: [buffer(1), buffer(2, { name: "#full" })] })
+    session.open(1)
+    session.followChannel(1, "#full")
+    sends[0]?.reject(new ApiError("rejected", "Cannot join channel (+l)", 409))
+    await flush()
+    expect(session.getState()).toMatchObject({ active: 1, notice: "Cannot join channel (+l)" })
+    session.followChannel(1, "#full")
+    expect(sends).toHaveLength(2)
+    sends[1]?.resolve({ messages: [], partial: false, opened: 2 })
+    await flush()
+    expect(session.getState().active).toBe(2)
+  })
+
+  it("rejoins a closed room on the source network and waits for it to open", async () => {
+    const target = buffer(3, { name: "#help", network: 2 })
+    const { session, sends, flush, emit } = await started([], {
+      networks: [network, { ...network, id: 2 }],
+      buffers: [buffer(1, { name: "#help" }), buffer(2, { network: 2 }), { ...target, closed: true }],
+    })
+    session.open(2)
+    session.followChannel(2, "#help")
+    expect(sends).toMatchObject([{ buffer: 2, body: { text: "/join #help" } }])
+    sends[0]?.resolve({ messages: [], partial: false, opened: 3 })
+    await flush()
+    expect(session.getState().active).toBe(2)
+    emit({ type: "buffer", buffer: target })
+    expect(session.getState().active).toBe(3)
+  })
+
+  it("shows a refused channel join in the original conversation and ignores invalid targets", async () => {
+    const { session, sends, flush } = await started([])
+    session.open(1)
+    session.followChannel(99, "#missing")
+    for (const invalid of ["#", "#two,#rooms", "#secret key", "#room\n/quit", "https://example.org/#help"]) {
+      session.followChannel(1, invalid)
+    }
+    session.followChannel(1, "#locked")
+    expect(sends).toMatchObject([{ buffer: 1, body: { text: "/join #locked" } }])
+    sends[0]?.reject(new ApiError("rejected", "Invite only", 400))
+    await flush()
+    expect(session.getState()).toMatchObject({ active: 1, notice: "Invite only" })
+  })
+
   it("switches to a channel joined from the server buffer, whether the answer or the stream comes first", async () => {
     const home = buffer(5, { kind: "server", name: "Simnet" })
     const answerFirst = await started([], { buffers: [buffer(1), home] })

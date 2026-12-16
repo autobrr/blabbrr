@@ -82,6 +82,10 @@
     --msg-link-thickness: 1px;
     --msg-link-hover: 2px;
     --msg-link-offset: 0.15em;
+    --msg-channel-alpha: 14%;
+    --msg-channel-hover: 23%;
+    --msg-channel-weight: 550;
+    --msg-channel-pad: 2px;
     --msg-menu-outset: 0.5rem;
     --msg-edge-gap: 0.75rem;
     --msg-edge-pad: 18px;
@@ -1443,14 +1447,32 @@
   }
 
   :is(.text, .topic-full) a {
+    cursor: pointer;
     color: var(--accent-ink);
+  }
+
+  :is(.text, .topic-full) a[href] {
     text-decoration: underline;
     text-decoration-thickness: var(--msg-link-thickness);
     text-underline-offset: var(--msg-link-offset);
   }
 
-  :is(.text, .topic-full) a:hover {
+  :is(.text, .topic-full) a[href]:hover {
     text-decoration-thickness: var(--msg-link-hover);
+  }
+
+  .text .channel-ref {
+    font-weight: var(--msg-channel-weight);
+    background: color-mix(in oklab, var(--accent-ink) var(--msg-channel-alpha), transparent);
+    border-radius: 0.2em;
+    padding-inline: var(--msg-channel-pad);
+    margin-inline: calc(-1 * var(--msg-channel-pad));
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  .text .channel-ref:hover {
+    background: color-mix(in oklab, var(--accent-ink) var(--msg-channel-hover), transparent);
   }
 
   .irc[data-bg] {

@@ -150,6 +150,7 @@ export type Session = {
   readonly signOut: () => Promise<void>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   readonly open: (buffer: BufferId) => void
+  readonly followChannel: (source: BufferId, channel: string) => void
   readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
@@ -1023,7 +1024,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const command = async (buffer: BufferId, text: string) => {
+  const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
     if (line === "") {
       return
@@ -1050,7 +1051,7 @@ export function createSession(options: SessionOptions): Session {
     opening = null
     let result
     try {
-      result = await api.send(buffer, { text: line, clientTag: newTag() })
+      result = await api.send(buffer, { text: line, clientTag: newTag(), follow })
     } catch (error) {
       if (connection === stream && refused(error)) {
         throw new Error("Sign in again to send this.", { cause: error })
@@ -1204,6 +1205,13 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       open(buffer)
+    },
+    followChannel(source, channel) {
+      if (!bufferOf(source) || !/^#[^\s,:\p{Cc}]+$/u.test(channel)) return
+      const connection = stream
+      command(source, "/join " + channel, true).catch((error: unknown) => {
+        if (connection === stream) patch({ notice: error instanceof Error ? error.message : "Could not join " + channel + "." })
+      })
     },
     retryMembers: () => roster.retry(),
     warm,
