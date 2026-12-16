@@ -189,6 +189,11 @@ func TestInvalidCommandsNeverReachIRC(t *testing.T) {
 		"/msg #lounge fixture-value\x00\nsecond", "/msg \u00a0 ze\nph fixture-value",
 		"/MoTD fixture-value " + strings.Repeat("ø", 250),
 		"/oPeR fixture-value", "/OPER account fixture-value", "/msg fixture-value", "/NiCk fixture-value two",
+		"/raw OPER account fixture-value", "/QuOtE   oPeR account :fixture-value",
+		"/quote @label=example :reader Oper account fixture-value", "/raw :reader    OPER account fixture-value",
+		"/raw \tOPER\taccount fixture-value", "  /oper account fixture-value",
+		"\t/oper\taccount fixture-value", "  /quote OPER account fixture-value",
+		"\u00a0/raw @label=foo :reader oper account fixture-value",
 	} {
 		sent, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: line, ClientTag: "invalid-" + strconv.Itoa(i)})
 		if !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "fixture-value") || len(sent.Messages) != 0 {

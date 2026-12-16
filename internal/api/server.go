@@ -153,6 +153,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Get("/networks/{network}", server.networkSettings)
 				bounded.Put("/networks/{network}", server.editNetwork)
 				bounded.Put("/networks/{network}/connected", server.setConnected)
+				bounded.Post("/networks/{network}/operator", server.signInOperator)
 				bounded.Put("/networks/{network}/muted", server.muteNetwork)
 				bounded.Get("/networks/{network}/icon", server.networkIcon)
 				bounded.Delete("/networks/{network}", server.removeNetwork)
@@ -586,6 +587,26 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func (s *Server) signInOperator(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	var body struct {
+		Connection string `json:"connection"`
+		Name       string `json:"name"`
+		Password   string `json:"password"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.chat.SignInOperator(r.Context(), id, body.Connection, body.Name, body.Password); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) setConnected(w http.ResponseWriter, r *http.Request) {

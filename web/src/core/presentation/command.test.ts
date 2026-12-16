@@ -30,10 +30,25 @@ it("suggests the network commands and only offers a bare whois in a private chat
   for (const verb of ["/nick", "/whois", "/away", "/back", "/ignore", "/unignore", "/list", "/notice"]) {
     expect(commandSuggestions(verb, "server").map(([name]) => name)).toEqual([verb])
   }
-  expect(commandSuggestions("/Who", "channel")).toEqual([["/whois", "nick"]])
-  expect(commandSuggestions("/Who", "query")).toEqual([["/whois", "[nick]"]])
+  expect(commandSuggestions("/Whois", "channel")[0]?.[1]).toBe("nick")
+  expect(commandSuggestions("/Whois", "query")[0]?.[1]).toBe("[nick]")
   expect(recallable("/whois Zeph_", "channel")).toBe(true)
   expect(recallable("/notice NickServ identify test", "server")).toBe(false)
+})
+
+it("lists server commands without requiring privileges or changing recall", () => {
+  const general = "who whowas motd version time links admin ison".split(" ")
+  const admin = "oper sajoin sapart samode kill wallops globops rehash stats trace kline unkline gline ungline zline unzline".split(" ")
+  for (const room of ["channel", "query", "server"]) {
+    for (const verb of [...general, ...admin]) {
+      const match = commandSuggestions("/" + verb.toUpperCase(), room).find(([name]) => name === "/" + verb)
+      expect(match?.[1]).toBeTruthy()
+      expect(match?.[2]).toBeTruthy()
+      if (admin.includes(verb)) expect(match?.[2]).toMatch(/IRC operator/)
+      expect(recallable("/" + verb + " test", room)).toBe(false)
+    }
+  }
+  expect(commandSuggestions("/kline", "server")[0]?.[2]).toContain("varies by server")
 })
 
 describe("isCommand", () => {

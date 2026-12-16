@@ -1,5 +1,5 @@
 import { messagesOf, type Draft, type PendingReply, type Timeline } from "@/core/timeline"
-import { isConversational, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { isConversational, operatorCommand, operatorHint, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
 
 import { isCommand, recallable } from "./command"
 import { attachment, uploadNote, type UploadProgress } from "./upload"
@@ -81,7 +81,8 @@ export function composerPanel(
     disabled: running || text.trim() === "",
     attach: !server && uploads.limit > 0 ? attachment : null,
     note: uploads.progress !== null ? uploadNote(uploads.progress)
-      : phase === "ready" ? null : `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`,
+      : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`
+      : operatorCommand(text) ? operatorHint : null,
   } as const
 }
 
@@ -113,7 +114,7 @@ export function createComposer(port: ComposerPort) {
 
   function recall(room: BufferId, text: string, direction: -1 | 1) {
     const recent = history.get(room)
-    if (!recent || /[\r\n]/.test(text) || state(room).running) return null
+    if (!recent || /[\r\n]/.test(text) || operatorCommand(text) || state(room).running) return null
     if (recent.lines[recent.position] !== text) recent.position = recent.lines.length
     const next = recent.position + direction
     if (next < 0 || next > recent.lines.length) return null

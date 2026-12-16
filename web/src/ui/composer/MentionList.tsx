@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from "react"
 
-import type { MentionPanel } from "@/core/presentation"
+import { mentionNote, type MentionPanel } from "@/core/presentation"
 
 import { nickHue } from "../kit"
 
@@ -13,6 +13,7 @@ type Props = {
 }
 
 export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
+  const note = mentionNote(mentions, active)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" })
@@ -46,7 +47,7 @@ export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
           })}
         </div>
       )}
-      {mentions.note && <p className="mentions-note" role={mentions.options.length ? undefined : "status"}>{mentions.note}</p>}
+      {note && <p className="mentions-note" role="status">{note}</p>}
     </div>
   )
 }

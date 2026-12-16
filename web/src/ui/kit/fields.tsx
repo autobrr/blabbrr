@@ -20,14 +20,14 @@ export function TextInput(props: FieldProps) {
   return <Input {...noAutofill} {...props} type="text" />
 }
 
-export function SecretInput(props: FieldProps) {
+export function SecretInput({ revealable = true, ...props }: FieldProps & { revealable?: boolean }) {
   const [shown, setShown] = useState(false)
   return (
     <div className="secret-input">
       <TextInput {...props} data-masked={shown ? undefined : ""} />
-      <Button type="button" variant="ghost" size="icon" aria-label="Show" aria-pressed={shown} aria-controls={props.id} onClick={() => setShown(!shown)}>
+      {revealable && <Button type="button" variant="ghost" size="icon" aria-label="Show" aria-pressed={shown} aria-controls={props.id} onClick={() => setShown(!shown)}>
         {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-      </Button>
+      </Button>}
     </div>
   )
 }

@@ -25,6 +25,68 @@ impl Window {
         }
     }
 
+    pub fn focus_operator(&self, tx: &mut Tx) {
+        let field = if self.form.get("operator-name").trim().is_empty() {
+            "operator-name"
+        } else {
+            "operator-password"
+        };
+        tx.focus(field, false);
+    }
+
+    fn submit_operator(&mut self, tx: &mut Tx) {
+        if self.chat.operator.as_ref().is_none_or(|form| form.busy) {
+            return;
+        }
+        let password = self
+            .form
+            .fields
+            .remove("operator-password")
+            .unwrap_or_default();
+        self.chat
+            .sign_in_operator(self.form.get("operator-name"), &password.text);
+        if self.chat.operator.as_ref().is_some_and(|form| !form.busy) {
+            self.focus_operator(tx);
+        }
+    }
+
+    pub fn operator_drawer(&self, drawer: El, small: bool) -> El {
+        let Some(form) = &self.chat.operator else {
+            return drawer;
+        };
+        let rem = self.rem();
+        let drawer = self.network_header(drawer, "operator-header", &form.title, small, None);
+        let field = |key: &'static str, name: &str, secret: bool| {
+            let input = self
+                .form_input(key, name, small)
+                .disabled(form.busy)
+                .on_submit(Self::submit_operator);
+            labeled_input(key, name, if secret { input.secure() } else { input }, rem)
+        };
+        let mut fields = stack()
+            .key("drawer-top")
+            .padding(rem)
+            .gap(0.75 * rem)
+            .child(field("operator-name", &form.name_label, false))
+            .child(field("operator-password", &form.password_label, true));
+        if let Some(error) = &form.error {
+            fields = fields.child(feedback("operator-error", error, rem));
+        }
+        let actions = group()
+            .gap(0.5 * rem)
+            .justify_end()
+            .child(
+                settings_button("operator-cancel", &form.cancel, false, rem)
+                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx)),
+            )
+            .child(
+                settings_button("operator-submit", &form.action, true, rem)
+                    .disabled(form.busy)
+                    .on_press(Self::submit_operator),
+            );
+        self.network_form(drawer, fields, actions, "operator", small)
+    }
+
     pub fn conversation_drawer(
         &self,
         drawer: El,
@@ -40,22 +102,15 @@ impl Window {
         let rem = self.rem();
         let drawer = self.network_header(drawer, "conversation-header", &form.title, small, None);
         let field = |key: &'static str, name: &str, placeholder: &str, secret: bool| {
-            stack()
-                .gap(0.25 * rem)
-                .child(
-                    label(name, 0.875 * rem, 500., foreground())
-                        .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
-                        .on_press(move |_: &mut Window, tx: &mut Tx| tx.focus(key, false))
-                        .tab_index(-1),
-                )
-                .child(self.network_input(
-                    key,
-                    name,
-                    placeholder,
-                    secret,
-                    self.form.busy.is_some(),
-                    small,
-                ))
+            let input = self.network_input(
+                key,
+                name,
+                placeholder,
+                secret,
+                self.form.busy.is_some(),
+                small,
+            );
+            labeled_input(key, name, input, rem)
         };
         let mut fields = stack()
             .key("drawer-top")
@@ -78,4 +133,16 @@ impl Window {
             .on_press(Self::submit_conversation);
         self.network_form(drawer, fields, save, "conversation", small)
     }
+}
+
+fn labeled_input(key: &'static str, name: &str, input: El, rem: f32) -> El {
+    stack()
+        .gap(0.25 * rem)
+        .child(
+            label(name, 0.875 * rem, 500., foreground())
+                .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
+                .on_press(move |_: &mut Window, tx: &mut Tx| tx.focus(key, false))
+                .tab_index(-1),
+        )
+        .child(input)
 }

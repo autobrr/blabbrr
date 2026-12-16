@@ -60,6 +60,7 @@ import {
   unreadTarget,
   quietPanel,
   conversationForm,
+  operatorPanel,
   nickActions,
   roomMenu,
   roomMoves,
@@ -81,6 +82,7 @@ import {
   previewExceptions,
   canLoadPreviews,
   activeMention,
+  mentionNote,
   steerMention,
   type MentionPoint,
   type ModerationDraft,
@@ -101,7 +103,7 @@ import {
 import { createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, type PendingReply } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import type { Buffer, ChatNotification, Moderation, NetworkSettings, Preset, QuoteMode, SojuNetwork } from "@/protocol"
+import { guardDraft, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -217,6 +219,8 @@ const api = createApi({
 type Input =
   | { op: "start"; preferred: number | null; site: string }
   | { op: "authenticate"; login: SignIn }
+  | { op: "operator"; name: string; password: string }
+  | { op: "cancelOperator" }
   | { op: "restoreSends"; sends: ReturnType<Session["interruptedSends"]> }
   | { op: "channel"; room: number | null }
   | { op: "changeMode"; room: number; slot: channelSettings.Slot; action: Moderation }
@@ -356,6 +360,8 @@ export function input(raw: string) {
       return
     }
     case "restoreSends": { session.restoreSends(event.sends); return; }
+    case "operator": void session.signInOperator(event.name, event.password); return
+    case "cancelOperator": session.cancelOperator(); return
     case "authenticate": {
       const mode = session.getState().auth
       if (mode !== "locked" && mode !== "setup") return
@@ -510,6 +516,7 @@ export function drain() {
     target: landing, flash,
     view: state !== previous ? {
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
+      operator: state.operatorPrompt && operatorPanel(state.operatorPrompt),
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
@@ -572,6 +579,7 @@ type QueryInput =
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
+  | { kind: "guardDraft"; text: string }
   | { kind: "recall"; text: string; direction: 1 | -1 }
   | { kind: "mentionStart"; text: string; caret: number }
   | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
@@ -727,6 +735,7 @@ function answer(request: QueryInput) {
     const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
     return message ? draftReply(message) : null
   }
+  if (request.kind === "guardDraft") return guardDraft(request.text)
   if (request.kind === "recall") {
     const text = composer.recall(room.id, request.text, request.direction)
     if (text !== null) composer.edited(room.id, true)
@@ -762,7 +771,8 @@ function answer(request: QueryInput) {
   const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading")
   if (!panel) return null
   const selected = activeMention(panel, request.point)
-  return request.key === null ? { ...panel, active: selected < 0 ? null : selected } : steerMention(panel, selected, request.key, request.plain)
+  return request.key === null ? { ...panel, active: selected < 0 ? null : selected, note: mentionNote(panel, selected) }
+    : steerMention(panel, selected, request.key, request.plain, request.point)
 }
 
 export function query(raw: string) {

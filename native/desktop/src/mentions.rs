@@ -97,6 +97,7 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, rem: f32) -> 
             }
             s.mentions.point = Some(MentionPoint {
                 key: key.clone(),
+                keyboard: false,
                 index: i,
             })
         })

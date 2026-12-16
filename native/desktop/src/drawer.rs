@@ -17,6 +17,7 @@ pub enum Screen {
     Add,
     Setup,
     Soju,
+    Operator,
     Network(u64),
     Remove(u64),
     Conversation {
@@ -61,7 +62,7 @@ impl Screen {
             Self::Message(_) => "Message",
             Self::Preview(_) => "Link preview",
             Self::Leave(_) => "Leave conversation?",
-            Self::Soju | Self::Remove(_) | Self::None => "",
+            Self::Operator | Self::Soju | Self::Remove(_) | Self::None => "",
         }
     }
 }
@@ -338,6 +339,9 @@ impl Window {
         if self.switching_direct() {
             return;
         }
+        if self.screen == Screen::Operator && self.chat.operator.is_some() {
+            self.chat.cancel_operator();
+        }
         if self.screen == Screen::Search && self.form.busy.is_some() {
             self.chat.stop_search();
         }
@@ -415,6 +419,12 @@ impl Window {
                     },
                     false,
                 )
+            }
+            Screen::Operator => {
+                if let Some(prompt) = &self.chat.operator {
+                    self.form.set("operator-name", &prompt.name);
+                    self.focus_operator(tx);
+                }
             }
             Screen::Conversation { .. } => tx.focus("conversation-name", false),
             Screen::Topic(_) => tx.focus("close", false),
@@ -572,7 +582,7 @@ impl Window {
             Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
-            Screen::Conversation { .. } => Some(layout::CONVERSATION),
+            Screen::Operator | Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
             Screen::Modes(_) => Some(layout::CHANNEL),
             _ => None,
@@ -610,7 +620,11 @@ impl Window {
         } else {
             None
         };
-        let title = if let Some(editor) = &editor {
+        let title = if let Some(prompt) = &self.chat.operator
+            && self.screen == Screen::Operator
+        {
+            &prompt.title
+        } else if let Some(editor) = &editor {
             &editor.title
         } else if matches!(self.screen, Screen::Modes(_))
             && !self.form.get("channel-title").is_empty()
@@ -643,6 +657,10 @@ impl Window {
                 backdrop
             };
             return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
+        }
+        if self.screen == Screen::Operator {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.operator_drawer(drawer, small));
         }
         if let Screen::Conversation {
             network,

@@ -177,6 +177,7 @@ export type Api = {
   readonly addNetwork: (setup: NetworkSetup) => Promise<NetworkStatus>
   readonly networkSettings: (network: NetworkId, signal?: AbortSignal) => Promise<NetworkSettings>
   readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<NetworkStatus>
+  readonly signInOperator: (network: NetworkId, connection: string, name: string, password: string) => Promise<undefined>
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<NetworkStatus>
   readonly removeNetwork: (network: NetworkId) => Promise<undefined>
   readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
@@ -211,7 +212,7 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
@@ -227,6 +228,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
         method,
         signal,
         credentials: "same-origin",
+        redirect: options.sensitive ? "error" : undefined,
         ...(options.file === undefined ? {
           headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -252,7 +254,8 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
 async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
   const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
   if (status < 200 || status >= 300) {
-    throw new ApiError(failureFor(status), errorText(payload) ?? `The server answered ${status}.`, status)
+    const message = options.sensitive ? null : errorText(payload)
+    throw new ApiError(failureFor(status), message ?? `The server answered ${status}.`, status)
   }
   try {
     return parser.parse(payload)
@@ -327,6 +330,9 @@ export function createApi(options: ApiOptions = {}): Api {
     addNetwork: (setup) => request("POST", "/api/networks", networkStatus, { body: setup }),
     networkSettings: (network, signal) => request("GET", `/api/networks/${network}`, networkSettings, { signal }),
     editNetwork: (network, edit) => request("PUT", `/api/networks/${network}`, networkStatus, { body: edit }),
+    signInOperator: (network, connection, name, password) => request("POST", `/api/networks/${network}/operator`, nothing, {
+      body: { connection, name, password }, timeoutMs: sendTimeoutMs, sensitive: true,
+    }),
     setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
     muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted: true, minutes } }),
     muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted } }),
