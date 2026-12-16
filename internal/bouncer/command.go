@@ -3,6 +3,7 @@ package bouncer
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -29,6 +30,10 @@ const (
 	commandList
 	commandOpenQuery
 	commandCloseQuery
+	commandSetKey
+	commandDropKey
+	commandExchangeKey
+	commandSealedTopic
 )
 
 type command struct {
@@ -38,6 +43,7 @@ type command struct {
 	key    string
 	opens  bool
 	action moderation.Action
+	cipher domain.CipherKey
 }
 
 var listVerbs = map[string]moderation.Kind{"ban": moderation.Ban, "unban": moderation.Unban, "quiet": moderation.Quiet, "unquiet": moderation.Unquiet}
@@ -93,7 +99,7 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 	if strings.ContainsRune(line, '\x00') || strings.ContainsAny(singleLine, "\r\n") {
 		return command{}, fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
 	}
-	if !validVerb(verb) {
+	if name != sealedTopicVerb && !validVerb(verb) {
 		return command{}, fmt.Errorf("%w: write a command after / or start with // to send a literal slash", ErrInvalid)
 	}
 	switch name {
@@ -230,8 +236,78 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		return command{kind: commandQuote, text: strings.TrimLeft(line[len(verb):], " ")}, nil
 	case "oper":
 		return command{}, fmt.Errorf("%w: operator sign-in is unavailable. Keep passwords out of the message box", ErrInvalid)
+	case "setkey":
+		return setKeyCommand(buffer, strings.Trim(line[len(verb):], " "))
+	case "delkey":
+		target, err := keyTarget(buffer, rest, "/delkey")
+		return command{kind: commandDropKey, target: target}, err
+	case "keyx", "keyexchange":
+		nick := cmp.Or(rest, buffer.Name)
+		if rest == "" && buffer.Kind != domain.BufferQuery || !validKeyTarget(nick) || domain.IsChannelName(nick) {
+			return command{}, fmt.Errorf("%w: write /keyx and one nickname", ErrInvalid)
+		}
+		return command{kind: commandExchangeKey, target: nick}, nil
+	case sealedTopicVerb:
+		if rest == "" || buffer.Kind != domain.BufferChannel {
+			return command{}, fmt.Errorf("%w: write /topic+ and the new topic, in a channel", ErrInvalid)
+		}
+		return command{kind: commandSealedTopic, target: buffer.Name, text: rest}, nil
+	}
+	if slices.ContainsFunc(keyVerbParts, func(part string) bool { return strings.Contains(name, part) }) ||
+		slices.ContainsFunc(keyVerbStarts, func(near string) bool { return strings.HasPrefix(name, near) }) {
+		return command{}, fmt.Errorf("%w: Blowfish keys are set with /setkey, removed with /delkey and exchanged with /keyx", ErrInvalid)
 	}
 	return command{kind: commandQuote, text: strings.ToUpper(verb) + line[len(verb):]}, nil
+}
+
+const (
+	sealedTopicVerb  = "topic+"
+	maxChannelLength = 200
+)
+
+var (
+	keyVerbParts  = []string{"key", "inipw"}
+	keyVerbStarts = []string{"setk", "delk", "blow"}
+	cipherModes   = []domain.CipherMode{domain.CipherCBC, domain.CipherECB}
+)
+
+func validKeyTarget(target string) bool {
+	if domain.IsChannelName(target) {
+		return len(target) <= maxChannelLength && !strings.ContainsAny(target, " ,\a\r\n\x00\t")
+	}
+	return target != "" && len(target) <= maxNickLength && !strings.ContainsAny(target, " ,*?!@:\r\n\x00\t")
+}
+
+func keyTarget(buffer domain.Buffer, target, usage string) (string, error) {
+	if buffer.Kind != domain.BufferServer && (target == "" || domain.Fold(target) == domain.Fold(buffer.Name)) {
+		return buffer.Name, nil
+	}
+	if !validKeyTarget(target) {
+		return "", fmt.Errorf("%w: write %s and one channel or nickname", ErrInvalid, usage)
+	}
+	return target, nil
+}
+
+func setKeyCommand(buffer domain.Buffer, rest string) (command, error) {
+	named, secret, both := strings.Cut(rest, " ")
+	if !both || slices.ContainsFunc(cipherModes, func(mode domain.CipherMode) bool { return strings.EqualFold(named, string(mode)+":") }) {
+		named, secret, both = "", rest, false
+	}
+	target, err := keyTarget(buffer, named, "/setkey")
+	if !both && domain.IsChannelName(secret) {
+		err = ErrInvalid
+	}
+	secret = strings.Trim(secret, " ")
+	key := domain.CipherKey{Secret: secret, Mode: domain.CipherECB}
+	for _, mode := range cipherModes {
+		if len(secret) > len(mode) && secret[len(mode)] == ':' && strings.EqualFold(secret[:len(mode)], string(mode)) {
+			key = domain.CipherKey{Secret: strings.Trim(secret[len(mode)+1:], " "), Mode: mode}
+		}
+	}
+	if err != nil || key.Secret == "" {
+		return command{}, fmt.Errorf("%w: write /setkey, a channel or nickname if it is not this one, then the key. Start the key with cbc: for CBC mode", ErrInvalid)
+	}
+	return command{kind: commandSetKey, target: target, cipher: key}, nil
 }
 
 func validVerb(verb string) bool {

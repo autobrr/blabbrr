@@ -42,6 +42,7 @@ impl Window {
                 self.load_media();
             }
             RoomCommand::Settings => self.show(Screen::Modes(id), tx),
+            RoomCommand::Blowfish => self.show(Screen::Blowfish(id), tx),
             RoomCommand::Close => {
                 self.chat.command(id, "/close");
             }
@@ -384,6 +385,14 @@ impl Window {
                     }
                 }
                 if let Some(menu) = self.chat.room_menu(id) {
+                    if let Some(entry) = menu
+                        .groups
+                        .iter()
+                        .flatten()
+                        .find(|entry| entry.command == RoomCommand::Blowfish)
+                    {
+                        body = body.child(nav("blowfish", &entry.label, Screen::Blowfish(id)));
+                    }
                     body = body.child(
                         action("mute", &menu.mute.label)
                             .on_press(move |s: &mut Window| s.mute_room(&menu.mute)),

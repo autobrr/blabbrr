@@ -5,7 +5,7 @@ import type { Message, MessageId } from "@/protocol"
 
 import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, RoleSymbol, useSession } from "../kit"
 import { LinkPreview } from "../previews"
-import { createCopyFeedback, layout, messageActions, type messageBody, messageLabels, sameMessageLayout, type MessageLayout } from "@/core/presentation"
+import { createCopyFeedback, layout, messageActions, type messageBody, messageLabels, sameMessageLayout, secrecyTag, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
 type Props = MessageLayout & {
@@ -33,6 +33,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   const visit = visited ? undefined : () => setVisited("row")
   const { context: reply, replyLabel } = messageActions(message, showReply)
   const link = body.links[0] ?? null
+  const secrecy = secrecyTag(message)
   const actions = controls && (
     <div className="row-actions">
       <button type="button" tabIndex={noHover ? 0 : -1} aria-label={replyLabel} title={messageLabels.reply} onClick={() => onReply(message)}>
@@ -95,6 +96,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           </button>
         )}
         <p className="text">
+          {secrecy !== null && <span className="secrecy" title={secrecy.hint}>{secrecy.label}</span>}
           {message.kind === "action" && (
             <span className="action-nick">
               <RoleSymbol role={message.role} />

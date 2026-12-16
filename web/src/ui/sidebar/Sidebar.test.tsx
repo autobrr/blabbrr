@@ -44,7 +44,7 @@ it("updates a room badge without rebuilding other rooms and refreshes controls w
         <Sidebar
           onPick={ignore} onLeave={ignore} onJump={ignore} onSearch={ignore} onMentions={ignore}
           onQuiet={ignore} onConversation={ignore} onAddNetwork={ignore} onEditNetwork={ignore}
-          onRemoveNetwork={ignore} onChannelSettings={ignore} onAppearance={ignore} onSettings={ignore}
+          onRemoveNetwork={ignore} onChannelSettings={ignore} onBlowfish={ignore} onAppearance={ignore} onSettings={ignore}
         />
       </TooltipProvider>,
     ))

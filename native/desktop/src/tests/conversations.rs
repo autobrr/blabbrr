@@ -143,6 +143,69 @@ fn everyday_chat() {
     wait_for(rt, |s| {
         s.chat.active == Some(query) && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
     });
+    let key_mark = |s: &Window| s.chat.channel().and_then(|c| c.key_mark.clone());
+    let placeholder = |rt: &Runtime<Window>| {
+        let blabbrr_core::ComposerBody::Write { placeholder, .. } =
+            rt.state.chat.composer("", None).unwrap().body
+        else {
+            panic!("an open private chat takes messages");
+        };
+        placeholder
+    };
+    room_menu(rt, query);
+    click(rt, "room-action-Blowfish");
+    assert_eq!(rt.state.screen, Screen::Blowfish(query));
+    compare_widths(rt, &web, "blowfish");
+    assert!(rt.find("blowfish-exchange").is_some());
+    click(rt, "save-blowfish");
+    assert_eq!(rt.state.screen, Screen::Blowfish(query));
+    click(rt, "blowfish-key");
+    rt.key(Key::Text("ecb:harbour light".into()).into());
+    rt.frame(0.016);
+    let typed = rt.state.form.get("blowfish-key").to_owned();
+    assert_eq!(typed, "ecb:harbour light");
+    assert_eq!(
+        rt.state.chat.blowfish(query, &typed, "", "").unwrap().mode,
+        "ecb"
+    );
+    assert!(!rt.state.form.fields["blowfish-key"].is_revealed());
+    click(rt, "blowfish-mode-ecb");
+    assert_eq!(rt.state.form.get("blowfish-mode"), "");
+    assert_eq!(rt.state.form.get("blowfish-key"), "ecb:harbour light");
+    click(rt, "blowfish-mode-cbc");
+    assert_eq!(rt.state.form.get("blowfish-key"), "cbc:harbour light");
+    click(rt, "blowfish-mode-ecb");
+    assert_eq!(rt.state.form.get("blowfish-key"), "ecb:harbour light");
+    rt.state.form.busy = Some((0, Completion::Then(Window::finish)));
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Blowfish(query));
+    rt.state.form.busy = None;
+    click(rt, "blowfish-key");
+    rt.key(Key::Enter.into());
+    settled(rt);
+    wait_for(rt, |s| {
+        s.screen == Screen::None && key_mark(s).as_deref() == Some("Blowfish key saved, ECB mode")
+    });
+    assert!(rt.find("stage-key").is_some());
+    assert!(rt.find(&format!("room-{query}-key")).is_some());
+    assert_eq!(json!(placeholder(rt)), web["conversations"]["keyed"]);
+    for key in [Key::Command('k'), Key::Text("blowfish".into()), Key::Enter] {
+        rt.key(key.into());
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.screen, Screen::Blowfish(query));
+    assert_eq!(rt.state.form.get("blowfish-key"), "");
+    assert_eq!(
+        json!(rt.state.chat.blowfish(query, "", "", "").unwrap().status),
+        web["conversations"]["saved"]
+    );
+    click(rt, "blowfish-remove");
+    settled(rt);
+    wait_for(rt, |s| s.screen == Screen::None && key_mark(s).is_none());
+    assert!(rt.find("stage-key").is_none());
+    assert!(rt.find(&format!("room-{query}-key")).is_none());
+    assert_eq!(placeholder(rt), "Message CopperComet");
     click(rt, "composer");
     rt.key(Key::Text("/qu".into()).into());
     rt.frame(0.016);

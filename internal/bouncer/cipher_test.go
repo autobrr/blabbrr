@@ -1,0 +1,544 @@
+package bouncer
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/fish"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/hub"
+	"github.com/s0up4200/blabbrr/internal/moderation"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+const roomSecret = "s3cr3t-Key!"
+
+var roomKey = domain.CipherKey{Secret: roomSecret, Mode: domain.CipherCBC}
+
+func overhear(server *simnet.Server) <-chan simnet.Heard {
+	heard := make(chan simnet.Heard, 256)
+	server.OnHeard(func(said simnet.Heard) {
+		select {
+		case heard <- said:
+		default:
+		}
+	})
+	return heard
+}
+
+func nextHeard(t *testing.T, heard <-chan simnet.Heard, what string) simnet.Heard {
+	t.Helper()
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	select {
+	case said := <-heard:
+		return said
+	case <-deadline.C:
+		t.Fatalf("timed out waiting for %s on the wire", what)
+		return simnet.Heard{}
+	}
+}
+
+func cipherFor(t *testing.T, key domain.CipherKey) *fish.Cipher {
+	t.Helper()
+	cipher, err := fish.New(key.Secret, key.Mode == domain.CipherCBC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cipher
+}
+
+func sealedWith(t *testing.T, key domain.CipherKey, text string) string {
+	t.Helper()
+	sealed, err := cipherFor(t, key).Seal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}
+
+func openedWith(t *testing.T, key domain.CipherKey, text string) string {
+	t.Helper()
+	opened, err := cipherFor(t, key).Open(text)
+	if err != nil {
+		t.Fatalf("%q does not open with the key: %v", text, err)
+	}
+	return opened
+}
+
+func (c chat) waitForLine(t *testing.T, what string, buffer domain.BufferID, match func(domain.Message) bool) domain.Message {
+	t.Helper()
+	event := c.waitFor(t, what, func(event domain.Event) bool {
+		appended, ok := event.(domain.MessageAppended)
+		return ok && appended.Message.Buffer == buffer && match(appended.Message)
+	})
+	return event.(domain.MessageAppended).Message
+}
+
+func (c chat) waitForCipher(t *testing.T, what string, buffer domain.BufferID, mode domain.CipherMode) {
+	t.Helper()
+	c.waitFor(t, what, func(event domain.Event) bool {
+		changed, ok := event.(domain.BufferChanged)
+		return ok && changed.Buffer.ID == buffer && changed.Buffer.Cipher == mode
+	})
+}
+
+func TestTheComposerUnderstandsTheBlowfishCommandsOfOtherClients(t *testing.T) {
+	channel := domain.Buffer{Name: "#lounge", Kind: domain.BufferChannel}
+	server := domain.Buffer{Name: domain.ServerBufferName, Kind: domain.BufferServer}
+	private := domain.Buffer{Name: "mira", Kind: domain.BufferQuery}
+	ecb := func(secret string) domain.CipherKey { return domain.CipherKey{Secret: secret, Mode: domain.CipherECB} }
+	cbc := func(secret string) domain.CipherKey { return domain.CipherKey{Secret: secret, Mode: domain.CipherCBC} }
+	for _, check := range []struct {
+		text   string
+		buffer domain.Buffer
+		want   command
+	}{
+		{"/setkey hunter2", channel, command{kind: commandSetKey, target: "#lounge", cipher: ecb("hunter2")}},
+		{"/setkey cbc:hunter2", private, command{kind: commandSetKey, target: "mira", cipher: cbc("hunter2")}},
+		{"/SETKEY CBC:Hunter2", channel, command{kind: commandSetKey, target: "#lounge", cipher: cbc("Hunter2")}},
+		{"/setkey ecb:cbc:hunter2", channel, command{kind: commandSetKey, target: "#lounge", cipher: ecb("cbc:hunter2")}},
+		{"/setkey #help cbc:two  words", server, command{kind: commandSetKey, target: "#help", cipher: cbc("two  words")}},
+		{"/setkey zeph hunter2", channel, command{kind: commandSetKey, target: "zeph", cipher: ecb("hunter2")}},
+		{"/setkey #help #hash", channel, command{kind: commandSetKey, target: "#help", cipher: ecb("#hash")}},
+		{"/setkey #what?! cbc:hunter2", server, command{kind: commandSetKey, target: "#what?!", cipher: cbc("hunter2")}},
+		{"/setkey #LOUNGE cbc:hunter2", channel, command{kind: commandSetKey, target: "#lounge", cipher: cbc("hunter2")}},
+		{"/setkey #lounge cbc: hunter2 ", channel, command{kind: commandSetKey, target: "#lounge", cipher: cbc("hunter2")}},
+		{"/setkey #lounge ECB:  two words", channel, command{kind: commandSetKey, target: "#lounge", cipher: ecb("two words")}},
+		{"/setkey cbc: hunter2", channel, command{kind: commandSetKey, target: "#lounge", cipher: cbc("hunter2")}},
+		{"/setkey ECB:  two words", private, command{kind: commandSetKey, target: "mira", cipher: ecb("two words")}},
+		{"/setkey  hunter2\u0085 ", channel, command{kind: commandSetKey, target: "#lounge", cipher: ecb("hunter2\u0085")}},
+		{"/delkey #what?!", server, command{kind: commandDropKey, target: "#what?!"}},
+		{"/delkey", private, command{kind: commandDropKey, target: "mira"}},
+		{"/delkey #help", server, command{kind: commandDropKey, target: "#help"}},
+		{"/keyx", private, command{kind: commandExchangeKey, target: "mira"}},
+		{"/keyx zeph", channel, command{kind: commandExchangeKey, target: "zeph"}},
+		{"/KeyExchange zeph", server, command{kind: commandExchangeKey, target: "zeph"}},
+		{"/topic+ the  plan", channel, command{kind: commandSealedTopic, target: "#lounge", text: "the  plan"}},
+	} {
+		got, err := parseCommand(check.text, check.buffer)
+		if err != nil || got != check.want {
+			t.Errorf("%q in %s gave %+v (%v), want %+v", check.text, check.buffer.Name, got, err, check.want)
+		}
+	}
+	for _, check := range []struct {
+		text   string
+		buffer domain.Buffer
+	}{
+		{"/setkey", channel}, {"/setkey hunter2", server}, {"/setkey cbc:", channel}, {"/setkey cbc: hunter2", server}, {"/setkey #help", channel}, {"/setkey #a,#b hunter2", channel},
+		{"/setkey zeph!x@y hunter2", channel}, {"/setkey one\ntwo", channel}, {"/delkey", server}, {"/delkey two nicks", channel},
+		{"/keyx", channel}, {"/keyx", server}, {"/keyx #lounge", channel}, {"/keyx zeph mira", private},
+		{"/topic+", channel}, {"/topic+ the plan", private}, {"/topic+ the plan", server},
+		{"/blow hunter2", channel}, {"/blowkey #lounge hunter2", channel}, {"/setkye #lounge hunter2", channel}, {"/SetKeys hunter2", channel},
+		{"/delkye #lounge", channel}, {"/keyxchange zeph", channel}, {"/setkey #" + strings.Repeat("c", 200) + " hunter2", channel},
+		{"/sekey #lounge hunter2", channel}, {"/key hunter2", channel}, {"/FishKey hunter2", private}, {"/setky hunter2", channel},
+		{"/setinipw hunter2", channel}, {"/unsetinipw", channel},
+	} {
+		if got, err := parseCommand(check.text, check.buffer); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%q in %s gave %+v (%v), want a refusal that says what to type", check.text, check.buffer.Name, got, err)
+		}
+	}
+}
+
+func TestABlowfishKeyKeepsARoomUnreadableOnTheNetwork(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	heard := overhear(started.server)
+	started.server.Join("zeph", "#lounge")
+
+	if set := started.command(t, started.lounge, "/setkey cbc:"+roomSecret); set.Note != "" || len(set.Messages) != 0 {
+		t.Fatalf("/setkey in the room itself answered %+v, want only the line in the room", set)
+	}
+	started.waitForLine(t, "the line about the saved key", started.lounge, func(message domain.Message) bool {
+		return message.Kind == domain.KindError && strings.HasPrefix(message.Text, "Blowfish key saved (CBC).")
+	})
+	started.waitForCipher(t, "the room shown as keyed", started.lounge, domain.CipherCBC)
+
+	said := started.command(t, started.lounge, "the plan holds")
+	if len(said.Messages) != 1 || said.Messages[0].Text != "the plan holds" || said.Messages[0].Secrecy != "" {
+		t.Fatalf("stored %+v, want the words as typed", said.Messages)
+	}
+	if line := nextHeard(t, heard, "the message"); line.Target != "#lounge" || !strings.HasPrefix(line.Text, "+OK *") || openedWith(t, roomKey, line.Text) != "the plan holds" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+	started.command(t, started.lounge, "/me bows")
+	line := nextHeard(t, heard, "the action")
+	if inner, wrapped := strings.CutPrefix(strings.TrimSuffix(line.Text, "\x01"), "\x01ACTION "); !wrapped || openedWith(t, roomKey, inner) != "bows" {
+		t.Fatalf("the wire carried the action %+v", line)
+	}
+	started.command(t, started.status, "/msg #lounge from the server buffer")
+	if line = nextHeard(t, heard, "the /msg"); openedWith(t, roomKey, line.Text) != "from the server buffer" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+	started.command(t, started.status, "/notice #lounge careful")
+	if line = nextHeard(t, heard, "the notice"); line.Command != "NOTICE" || openedWith(t, roomKey, line.Text) != "careful" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+
+	for index, raw := range []string{"/quote PRIVMSG #lounge :readable by all", "/privmsg #lounge readable", "/raw NOTICE zeph,#Lounge :readable"} {
+		_, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: raw, ClientTag: "raw-" + strconv.Itoa(index)})
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "Blowfish key") {
+			t.Errorf("%q gave %v, want a refusal that names the key", raw, err)
+		}
+	}
+	started.command(t, started.lounge, "marker")
+	if line = nextHeard(t, heard, "the next line on the wire"); openedWith(t, roomKey, line.Text) != "marker" {
+		t.Fatalf("a refused raw line reached the wire: %+v", line)
+	}
+
+	started.server.Say("zeph", "#lounge", sealedWith(t, roomKey, "copy that"))
+	started.server.Say("zeph", "#lounge", "in the clear")
+	foreign := sealedWith(t, domain.CipherKey{Secret: "another key", Mode: domain.CipherECB}, "not for this room")
+	started.server.Say("zeph", "#lounge", foreign)
+	started.waitForLine(t, "a sealed line, stored as its words", started.lounge, func(message domain.Message) bool {
+		return message.Text == "copy that" && message.Secrecy == ""
+	})
+	started.waitForLine(t, "an unencrypted line, stored with that fact", started.lounge, func(message domain.Message) bool {
+		return message.Text == "in the clear" && message.Secrecy == domain.SecrecyPlain
+	})
+	started.waitForLine(t, "a line under another key, stored as it came", started.lounge, func(message domain.Message) bool {
+		return message.Text == foreign && message.Secrecy == domain.SecrecySealed
+	})
+	page, err := started.reader.Page(ctx, started.lounge, history.Latest(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks := map[string]domain.Secrecy{}
+	for _, message := range page.Messages {
+		marks[message.Text] = message.Secrecy
+	}
+	if marks["copy that"] != "" || marks["in the clear"] != domain.SecrecyPlain || marks[foreign] != domain.SecrecySealed || marks["the plan holds"] != "" {
+		t.Fatalf("the history reads %+v", marks)
+	}
+
+	started.server.DropConnections()
+	started.waitFor(t, "the reconnect", func(event domain.Event) bool {
+		changed, ok := event.(domain.NetworkChanged)
+		return ok && changed.Status.Phase == domain.PhaseReady
+	})
+	started.waitFor(t, "the join after the reconnect", ownLine(domain.KindJoin, started.lounge))
+	started.command(t, started.lounge, "after the reconnect")
+	if line = nextHeard(t, heard, "a line after the reconnect"); openedWith(t, roomKey, line.Text) != "after the reconnect" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+	settings, err := started.bouncer.NetworkSettings(ctx, started.bufferNamed(t, "#lounge").Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := started.bouncer.EditNetwork(ctx, settings.ID, NetworkEdit{Address: settings.Address, Nick: "renamed"}); err != nil {
+		t.Fatal(err)
+	}
+	started.waitFor(t, "ready under the new nick", func(event domain.Event) bool {
+		changed, ok := event.(domain.NetworkChanged)
+		return ok && changed.Status.Phase == domain.PhaseReady && changed.Status.Nick == "renamed"
+	})
+	started.waitFor(t, "the join under the new nick", ownLine(domain.KindJoin, started.lounge))
+	started.command(t, started.lounge, "on a new connection")
+	if line = nextHeard(t, heard, "a line on the new connection"); openedWith(t, roomKey, line.Text) != "on a new connection" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+
+	snapshot, err := started.bouncer.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shown := range []any{snapshot, settings, page, said} {
+		encoded, err := json.Marshal(shown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(encoded), roomSecret) {
+			t.Fatalf("the key is in what a device reads: %s", encoded)
+		}
+	}
+	if encoded, err := json.Marshal(started.bufferNamed(t, "#lounge")); err != nil || !strings.Contains(string(encoded), `"cipher":"cbc"`) {
+		t.Fatalf("the room reads %s (%v), want its mode and nothing else about the key", encoded, err)
+	}
+	if found, err := started.reader.Search(ctx, history.SearchRequest{Text: "s3cr3t", Limit: 5}); err != nil || len(found.Hits) != 0 {
+		t.Fatalf("a search for the key found %d lines (%v), want none", len(found.Hits), err)
+	}
+
+	if removed := started.command(t, started.status, "/delkey #lounge"); removed.Note != "Blowfish key removed for #lounge." {
+		t.Fatalf("/delkey from the server buffer answered %+v", removed)
+	}
+	started.waitForLine(t, "the line about the removed key", started.lounge, func(message domain.Message) bool {
+		return message.Kind == domain.KindError && strings.HasPrefix(message.Text, "Blowfish key removed.")
+	})
+	started.waitForCipher(t, "the room shown without a key", started.lounge, "")
+	started.command(t, started.lounge, "readable again")
+	if line = nextHeard(t, heard, "a line after /delkey"); line.Text != "readable again" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+	if again := started.command(t, started.lounge, "/delkey"); again.Note != "No Blowfish key is saved for #lounge." {
+		t.Fatalf("a second /delkey answered %+v", again)
+	}
+}
+
+func TestABlowfishKeyForARoomThatIsNotOpenWaitsForIt(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	heard := overhear(started.server)
+	if set := started.command(t, started.status, "/setkey #vault ecb:blowfish"); set.Note != "Blowfish key saved for #vault (ECB)." {
+		t.Fatalf("/setkey for a channel that is not open answered %+v", set)
+	}
+	buffers, err := started.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, buffer := range buffers {
+		if buffer.Name == "#vault" {
+			t.Fatalf("saving a key opened %+v", buffer)
+		}
+	}
+	started.command(t, started.status, "/join #vault")
+	vault := started.bufferNamed(t, "#vault")
+	if vault.Cipher != domain.CipherECB {
+		t.Fatalf("the joined channel reads %+v, want the key that was saved for it", vault)
+	}
+	started.waitFor(t, "own join of #vault", ownLine(domain.KindJoin, vault.ID))
+	started.command(t, vault.ID, "hello world")
+	if line := nextHeard(t, heard, "the first line in the channel"); line.Text != "+OK XkRX.1q1Am41qp/L1/F80.K." {
+		t.Fatalf("the wire carried %+v, want what other clients send for these words under this key", line)
+	}
+	for index, bad := range []string{"/setkey ecb:" + strings.Repeat("k", fish.MaxKey+1), "/setkey", "/blow hunter2", "/setkey my secret key"} {
+		if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: vault.ID, Text: bad, ClientTag: "bad-" + strconv.Itoa(index)}); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "client tag") {
+			t.Errorf("%q gave %v, want a refusal", bad, err)
+		}
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: vault.ID, Text: "/setkey cbc:" + strings.Repeat("k", fish.MaxKey+8), ClientTag: "long-key"}); err != nil {
+		t.Fatal(err)
+	}
+	started.waitForLine(t, "word that the long key was cut", vault.ID, func(message domain.Message) bool {
+		return message.Kind == domain.KindError && strings.HasSuffix(message.Text, "encrypted now. Only the first 56 bytes of the key are used.")
+	})
+	started.waitForCipher(t, "the channel under the longer key", vault.ID, domain.CipherCBC)
+}
+
+func TestBlowfishKeysAreBackAfterARestart(t *testing.T) {
+	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	heard := overhear(server)
+	path := filepath.Join(t.TempDir(), "chat.db")
+	for pass := range 2 {
+		if !t.Run([]string{"before", "after"}[pass], func(t *testing.T) {
+			ctx := t.Context()
+			store, err := history.Open(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+					t.Error(err)
+				}
+			}()
+			started := chat{bouncer: New(store, hub.New(), zerolog.Nop(), Options{Timing: fastTiming}), server: server, reader: store.Reader()}
+			run, stop := context.WithCancel(ctx)
+			go func() {
+				if err := started.bouncer.Run(run); err != nil {
+					t.Error(err)
+				}
+			}()
+			defer func() { stop(); <-started.bouncer.stopped }()
+			if _, started.events, err = started.bouncer.Watch(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer started.events.Close()
+			if pass == 0 {
+				if _, err := started.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: "simnet", Address: server.Addr(), Nick: "reader", Channels: []domain.ChannelConfig{{Name: "#lounge"}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			started.waitFor(t, "own join of #lounge", func(event domain.Event) bool {
+				appended, ok := event.(domain.MessageAppended)
+				return ok && appended.Message.Self && appended.Message.Kind == domain.KindJoin
+			})
+			lounge := started.bufferNamed(t, "#lounge")
+			if pass == 0 {
+				started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+				return
+			}
+			if lounge.Cipher != domain.CipherCBC {
+				t.Fatalf("the room reads %+v after the restart, want it keyed", lounge)
+			}
+			started.command(t, lounge.ID, "still sealed")
+			if line := nextHeard(t, heard, "a line after the restart"); openedWith(t, roomKey, line.Text) != "still sealed" {
+				t.Fatalf("the wire carried %+v", line)
+			}
+		}) {
+			return
+		}
+	}
+}
+
+func TestAKeyExchangeFromTheComposerEndsInAKeyedPrivateChat(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	started.server.Hold("zeph")
+	heard := overhear(started.server)
+	if asked := started.command(t, started.status, "/keyx zeph"); !strings.HasPrefix(asked.Note, "Asked zeph for a Blowfish key exchange.") {
+		t.Fatalf("/keyx from the server buffer answered %+v", asked)
+	}
+	offer, ok := fish.ParseHandshake(nextHeard(t, heard, "the offer").Text)
+	if !ok || offer.Answer {
+		t.Fatalf("the wire carried %+v, want an offer", offer)
+	}
+	theirs, secret, err := fish.Answer(offer.Public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started.server.Notice("zeph", "reader", fish.Handshake{Public: theirs.Public(), CBC: true, Answer: true}.String())
+	started.waitFor(t, "the line about the exchanged key", func(event domain.Event) bool {
+		appended, ok := event.(domain.MessageAppended)
+		return ok && appended.Message.Kind == domain.KindError && strings.HasPrefix(appended.Message.Text, "Exchanged a Blowfish key with zeph (CBC).")
+	})
+	zeph := started.bufferNamed(t, "zeph")
+	if zeph.Cipher != domain.CipherCBC {
+		t.Fatalf("the private chat reads %+v, want it keyed", zeph)
+	}
+	key := domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+	if kept, err := started.bouncer.store.CipherKeys(ctx, zeph.Network); err != nil || kept["zeph"] != key {
+		t.Fatalf("the store keeps %d keys (%v), want the exchanged one for zeph", len(kept), err)
+	}
+	started.command(t, zeph.ID, "can you read this")
+	if line := nextHeard(t, heard, "the first private line"); line.Command != "PRIVMSG" || openedWith(t, key, line.Text) != "can you read this" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+	started.server.Say("zeph", "reader", sealedWith(t, key, "yes"))
+	started.waitForLine(t, "the answer under the exchanged key", zeph.ID, func(message domain.Message) bool { return message.Text == "yes" && message.Secrecy == "" })
+	page, err := started.reader.Page(ctx, zeph.ID, history.Latest(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range page.Messages {
+		if strings.Contains(message.Text, "DH1080") || strings.Contains(message.Text, secret) {
+			t.Fatalf("the exchange itself is in the history: %+v", message)
+		}
+	}
+	started.command(t, started.lounge, "/setkey zeph ecb:two words")
+	started.waitForCipher(t, "the private chat under a typed key with a space", zeph.ID, domain.CipherECB)
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/setkey mira ecb:two words", ClientTag: "spaced-stranger"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a key with a space for someone without a private chat gave %v, want a refusal", err)
+	}
+	if kept, err := started.bouncer.store.CipherKeys(ctx, zeph.Network); err != nil || len(kept) != 1 {
+		t.Fatalf("the store keeps %d keys (%v), want only the one for zeph", len(kept), err)
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/keyx", ClientTag: "keyx-nobody"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("/keyx in a channel gave %v, want a refusal", err)
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/keyx reader", ClientTag: "keyx-self"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("/keyx with the own nick gave %v, want a refusal", err)
+	}
+}
+
+func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
+	var raw []string
+	received := make(chan string, 256)
+	started := startChatOn(t, simnet.Options{Received: func(line string) {
+		select {
+		case received <- line:
+		default:
+		}
+	}})
+	ctx := t.Context()
+	topicOnWire := func(what string) string {
+		t.Helper()
+		deadline := time.NewTimer(waitLimit)
+		defer deadline.Stop()
+		for {
+			select {
+			case line := <-received:
+				raw = append(raw, line)
+				if text, found := strings.CutPrefix(line, "TOPIC #lounge :"); found {
+					return text
+				}
+			case <-deadline.C:
+				t.Fatalf("timed out waiting for %s; the server received %q", what, raw)
+			}
+		}
+	}
+	topicShown := func(what, want string) {
+		t.Helper()
+		started.waitFor(t, what, func(event domain.Event) bool {
+			changed, ok := event.(domain.BufferChanged)
+			return ok && changed.Buffer.ID == started.lounge && changed.Buffer.Topic.Text == want
+		})
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/topic+ the plan", ClientTag: "topic-early"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "save a Blowfish key") {
+		t.Fatalf("/topic+ without a key gave %v, want word that a key comes first", err)
+	}
+	sealed := sealedWith(t, roomKey, "set before the key")
+	started.server.SetTopic("zeph", "#lounge", sealed)
+	topicShown("the sealed topic, unread", sealed)
+	started.command(t, started.lounge, "/setkey cbc:"+roomSecret)
+	topicShown("the topic that was already there, read with the new key", "set before the key")
+
+	started.command(t, started.lounge, "/topic stays secret")
+	if text := topicOnWire("the topic that replaces a sealed one"); !strings.HasPrefix(text, "+OK *") || openedWith(t, roomKey, text) != "stays secret" {
+		t.Fatalf("/topic over a sealed topic put %q on the wire, want it sealed like the one before", text)
+	}
+	topicShown("the replaced topic, read", "stays secret")
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "edited in settings"}); err != nil || !moderated.Confirmed {
+		t.Fatalf("the topic from channel settings gave %+v, %v", moderated, err)
+	}
+	if text := topicOnWire("the topic from channel settings"); !strings.HasPrefix(text, "+OK *") || openedWith(t, roomKey, text) != "edited in settings" {
+		t.Fatalf("channel settings put %q on the wire over a sealed topic", text)
+	}
+	topicShown("the topic from channel settings, read", "edited in settings")
+	for text, reason := range map[string]string{"two\nlines": "one line", strings.Repeat("long ", 50): "at most 208 bytes"} {
+		if _, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: text}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("%q over a sealed topic gave %v, want a refusal that says %q", text, err, reason)
+		}
+	}
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "   "}); err != nil || !moderated.Confirmed {
+		t.Fatalf("clearing a sealed topic gave %+v, %v", moderated, err)
+	}
+	if text := topicOnWire("the cleared topic"); text != "" {
+		t.Fatalf("clearing a sealed topic put %q on the wire, want no topic", text)
+	}
+	topicShown("no topic", "")
+	started.command(t, started.lounge, "/topic plain after clearing")
+	if text := topicOnWire("the topic after clearing"); text != "plain after clearing" {
+		t.Fatalf("/topic after a cleared topic put %q on the wire, want the words as typed", text)
+	}
+
+	started.server.SetTopic("zeph", "#lounge", "open again")
+	topicShown("a plain topic from someone else", "open again")
+	started.command(t, started.lounge, "/topic stays readable")
+	if text := topicOnWire("the plain topic"); text != "stays readable" {
+		t.Fatalf("/topic put %q on the wire, want the words as typed", text)
+	}
+	topicShown("the plain topic", "stays readable")
+	started.command(t, started.lounge, "/topic+ the plan")
+	if text := topicOnWire("the sealed topic"); !strings.HasPrefix(text, "+OK *") || openedWith(t, roomKey, text) != "the plan" {
+		t.Fatalf("/topic+ put %q on the wire", text)
+	}
+	topicShown("the sealed topic, read", "the plan")
+	started.command(t, started.lounge, "/delkey")
+	topicShown("the sealed topic once the key is gone", "the plan")
+	started.command(t, started.lounge, "/topic no key left")
+	if text := topicOnWire("the topic without a key"); text != "no key left" {
+		t.Fatalf("/topic without a key put %q on the wire", text)
+	}
+	topicShown("the topic without a key", "no key left")
+	started.command(t, started.lounge, "/setkey cbc:"+roomSecret)
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/topic+ " + strings.Repeat("long ", 60), ClientTag: "topic-long"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "at most 208 bytes") {
+		t.Fatalf("a sealed topic longer than the network takes gave %v, want word of how long it can be", err)
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/topic+ " + strings.Repeat("k", 208), ClientTag: "topic-fits"}); err != nil {
+		t.Fatal(err)
+	}
+	if text := topicOnWire("the longest sealed topic"); len(text) > 300 || openedWith(t, roomKey, text) != strings.Repeat("k", 208) {
+		t.Fatalf("the longest sealed topic put %d characters on the wire", len(text))
+	}
+}

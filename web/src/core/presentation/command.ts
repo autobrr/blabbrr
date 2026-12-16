@@ -52,6 +52,7 @@ const commands: readonly [name: string, usage: string, scope?: "channel" | "quer
   ["/part", "[#channel] [reason]"],
   ["/invite", "nick [#channel]"],
   ["/topic", "new topic", "channel"],
+  ["/topic+", "new topic, encrypted", "channel"],
   ["/mode", "[#channel] modes"],
   ["/kick", "nick [reason]", "channel"],
   ["/ban", "nick or mask", "channel"],
@@ -63,6 +64,9 @@ const commands: readonly [name: string, usage: string, scope?: "channel" | "quer
   ["/devoice", "nick", "channel"],
   ["/op", "nick", "channel"],
   ["/deop", "nick", "channel"],
+  ["/setkey", "[nick or #channel] [cbc:]key"],
+  ["/delkey", "[nick or #channel]"],
+  ["/keyx", "[nick]"],
   ["/quote", "raw IRC line"],
   ["/raw", "raw IRC line"],
   ["/leave", "[#channel] [reason]"],
@@ -80,7 +84,7 @@ export function recallable(text: string, room: string) {
   if (!line || /[\r\n]/.test(text)) return false
   if (room === "query" && /^(?:identify|register|ghost|recover|release|regain|login|auth|set\s+password)\s/i.test(line)) return false
   if (!line.startsWith("/") || line.startsWith("//")) return true
-  return /^\/(?:me|part|leave|invite|topic|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close|nick|whois|away|back|ignore|unignore|list)(?:\s|$)/i.test(line)
+  return /^\/(?:me|part|leave|invite|topic\+?|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close|nick|whois|away|back|ignore|unignore|list)(?:\s|$)/i.test(line)
     || /^\/(?:join|j|query)\s+\S+$/i.test(line)
 }
 

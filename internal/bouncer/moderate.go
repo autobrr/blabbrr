@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -82,7 +84,14 @@ func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channe
 	if err != nil {
 		return Moderated{}, err
 	}
-	err = b.offline(session.Moderate(ctx, channel, action))
+	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" && session.TopicSealed(channel) {
+		return b.sealTopic(ctx, network, channel, action.Text)
+	}
+	return b.enact(ctx, session, network, channel, action)
+}
+
+func (b *Bouncer) enact(ctx context.Context, session *ircconn.Session, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
+	err := b.offline(session.Moderate(ctx, channel, action))
 	if errors.Is(err, moderation.ErrNoAnswer) {
 		return Moderated{Note: moderation.Sentence(err)}, nil
 	}

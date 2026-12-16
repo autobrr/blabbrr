@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"strconv"
 	"strings"
@@ -133,6 +134,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 	trial := newDirectTrial(config, cancelSave)
 	var previous *network
 	var away string
+	var keys map[string]domain.CipherKey
 	session, err := b.moveStep(ctx, func(run context.Context) (*ircconn.Session, error) {
 		review, old, err := b.reviewedMove(d)
 		if err != nil {
@@ -149,10 +151,10 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 			previous = old
 			b.mu.RLock()
 			config.Name, config.Website, config.Ignored = old.config.Name, old.config.Website, old.config.Ignored
-			away = old.away
+			away, keys = old.away, maps.Clone(old.keys)
 			b.mu.RUnlock()
 		}
-		connection := b.connection(config, channelsOf(config), away, trial.support)
+		connection := b.connection(config, channelsOf(config), away, keys, trial.support)
 		return ircconn.Start(run, connection, trial), nil
 	})
 	if err != nil {
@@ -221,7 +223,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		running.generation++
 		b.dressLocked(running)
 		b.networks[saved.ID] = running
+		held := maps.Clone(running.keys)
 		b.mu.Unlock()
+		session.SetKeys(held)
 		b.applyStatus(running, trial.ready)
 		for name, id := range running.buffers {
 			if domain.IsChannelName(name) {

@@ -35,6 +35,9 @@ func (s *Session) setTopic(channel string, topic domain.Topic) {
 	}
 	s.topics.known[domain.Fold(channel)] = topic
 	delete(s.topics.awaiting, domain.Fold(channel))
+	if topic.Text == "" {
+		delete(s.ciphers.topics, domain.Fold(channel))
+	}
 	s.mu.Unlock()
 	s.sink.Topic(channel, topic)
 }
@@ -52,7 +55,7 @@ func (s *Session) onTopicReply(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return
 	}
-	text, style := Styled(message.Params[2])
+	text, style := Styled(s.topicText(message.Params[1], message.Params[2]))
 	s.setTopic(message.Params[1], domain.Topic{Text: text, Style: style})
 }
 

@@ -403,17 +403,24 @@ pub fn header(s: &Window, sides: layout::SidePanels) -> El {
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Topic(room), tx)),
         );
     }
-    head = head.child(
-        title
-            .child(
-                name.key("details")
-                    .label("Conversation details")
-                    .role("button")
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Room(room), tx)),
-            )
-            .child(subtitle),
+    let mut place = row().min_w(0.).center_y().gap(0.4 * rem).child(
+        name.key("details")
+            .label("Conversation details")
+            .role("button")
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Room(room), tx)),
     );
+    if let Some(mark) = &c.key_mark {
+        place = place.child(
+            icon(room_icon(blabbrr_core::RoomCommand::Blowfish), 15.)
+                .key("stage-key")
+                .label(mark)
+                .help(mark)
+                .color(dim())
+                .shrink_by(0.),
+        );
+    }
+    head = head.child(title.child(place).child(subtitle));
     if sides.people != Placement::Absent {
         let button = &s.chat.roster.button;
         let title = if sides.people == Placement::Dock {

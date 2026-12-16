@@ -30,6 +30,7 @@ pub enum Screen {
         placement: Placement,
     },
     Modes(u64),
+    Blowfish(u64),
     Message(u64),
     Preview(u64),
     Leave(u64),
@@ -58,6 +59,7 @@ impl Screen {
             Self::Topic(_) => "Topic",
             Self::Members { .. } => "Members",
             Self::Modes(_) => "Channel settings",
+            Self::Blowfish(_) => "Blowfish key",
             Self::Message(_) => "Message",
             Self::Preview(_) => "Link preview",
             Self::Leave(_) => "Leave conversation?",
@@ -335,7 +337,7 @@ impl Window {
     }
 
     pub fn show(&mut self, screen: Screen, tx: &mut Tx) {
-        if self.switching_direct() {
+        if self.switching_direct() || self.form.busy.is_some() && self.blowfish_title().is_some() {
             return;
         }
         if self.screen == Screen::Search && self.form.busy.is_some() {
@@ -417,6 +419,7 @@ impl Window {
                 )
             }
             Screen::Conversation { .. } => tx.focus("conversation-name", false),
+            Screen::Blowfish(_) => tx.focus("blowfish-key", false),
             Screen::Topic(_) => tx.focus("close", false),
             Screen::Modes(id) => {
                 self.chat.watch_channel(Some(id));
@@ -573,6 +576,7 @@ impl Window {
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
+            Screen::Blowfish(_) => Some(layout::BLOWFISH),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
             Screen::Modes(_) => Some(layout::CHANNEL),
             _ => None,
@@ -610,8 +614,11 @@ impl Window {
         } else {
             None
         };
+        let blowfish = self.blowfish_title();
         let title = if let Some(editor) = &editor {
             &editor.title
+        } else if let Some(title) = &blowfish {
+            title
         } else if matches!(self.screen, Screen::Modes(_))
             && !self.form.get("channel-title").is_empty()
         {
@@ -651,6 +658,10 @@ impl Window {
         {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
             return backdrop.child(self.conversation_drawer(drawer, network, private_chat, small));
+        }
+        if let Screen::Blowfish(room) = self.screen {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.blowfish_drawer(drawer, room, small));
         }
         if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };

@@ -1,12 +1,12 @@
-import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
+import { AtSign, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { blowfishMark, closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, takesBlowfish, unavailable } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
 import { Gate } from "../account"
-import { ChannelSettings } from "../channel"
+import { BlowfishKey, ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
 import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
@@ -38,6 +38,7 @@ type Panel =
   | { readonly kind: "members" }
   | { readonly kind: "topic"; readonly buffer: BufferId }
   | { readonly kind: "channel"; readonly buffer: BufferId }
+  | { readonly kind: "blowfish"; readonly buffer: BufferId }
   | null
 
 const noticeToast = "session-notice"
@@ -106,6 +107,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const touch = !useMediaQuery("(hover: hover) and (pointer: fine)")
   const [panel, setPanel] = useState<Panel>(null)
   const switchingDirect = useRef(false)
+  const savingKey = useRef(false)
   const showPane = useRef<ShowPane>(null)
   const [subject, setSubject] = useState<NetworkId | null>(null)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
@@ -157,7 +159,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toUpperCase()
       if (event.shiftKey && key !== panelKeys.shortcuts) return
-      if (switchingDirect.current) {
+      if (switchingDirect.current || savingKey.current) {
         if (Object.values(panelKeys).some((shortcut) => shortcut === key)) event.preventDefault()
         return
       }
@@ -261,6 +263,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     setPanel({ kind: "quiet", room })
   }, [])
   const roomSettings = useCallback((id: BufferId) => setPanel({ kind: "channel", buffer: id }), [])
+  const roomKey = useCallback((id: BufferId) => setPanel({ kind: "blowfish", buffer: id }), [])
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
   const sidebar = (
     <Sidebar
@@ -285,11 +288,13 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         setPanel({ kind: "remove" })
       }}
       onChannelSettings={roomSettings}
+      onBlowfish={roomKey}
       onAppearance={() => setPanel({ kind: "appearance" })}
       onSettings={() => openSettings(null)}
     />
   )
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
+  const openBlowfish = buffer !== null && takesBlowfish(buffer) ? () => setPanel({ kind: "blowfish", buffer: buffer.id }) : null
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const moderation = useModeration(buffer, name, members.byAccount)
@@ -352,7 +357,14 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
           </IconAction>
         )}
         <div className="stage-title">
-          <h1>{name}</h1>
+          <h1>
+            <span className="stage-name">{name}</span>
+            {buffer?.cipher !== undefined && (
+              <span className="stage-key" role="img" aria-label={blowfishMark(buffer.cipher)} title={blowfishMark(buffer.cipher)}>
+                <KeyRound size={15} aria-hidden />
+              </span>
+            )}
+          </h1>
           {network !== null && location !== null && (
             <p data-phase={network.phase}>
               <span className="stage-where">
@@ -456,6 +468,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         onAppearance={() => setPanel({ kind: "appearance" })}
         onSettings={openSettings}
         onChannelSettings={channelSettings}
+        onBlowfish={openBlowfish}
         docking={sides.docking && { ...sides.docking, toggle: docked.toggle }}
       />
       {panel?.kind === "quiet" && <QuietDialog room={panel.room} onClose={close} />}
@@ -485,6 +498,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         }}
       />
       <ChannelSettings buffer={panel?.kind === "channel" ? panel.buffer : null} onClose={close} />
+      <BlowfishKey buffer={panel?.kind === "blowfish" ? panel.buffer : null} onClose={close} saving={savingKey} />
       <MembersPanel returnTarget={drafts.takeFocus} {...memberProps} open={sides.people === "Sheet" && panel?.kind === "members"} onClose={close} />
       {moderation.dialog}
     </div>

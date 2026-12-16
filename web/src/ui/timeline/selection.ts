@@ -3,7 +3,7 @@ import type { ClipboardEvent } from "react"
 import { copyTranscript, type TranscriptLine } from "@/core/presentation"
 
 function field(parent: Element, row: Element): keyof TranscriptLine | undefined {
-  if (parent.closest(".sr-only")) return
+  if (parent.closest(".sr-only, .secrecy")) return
   if (parent.closest(".text, .row-event > .body, .row-event li")) return "body"
   if (parent.closest(".reply-nick")) return "replyNick"
   if (parent.closest(".reply-snippet")) return "replyText"
@@ -20,7 +20,7 @@ export function copySelection(event: ClipboardEvent<HTMLElement>) {
   const range = selection.getRangeAt(0)
   const root = range.commonAncestorContainer
   if (!(root instanceof Element) || !event.currentTarget.contains(root)) return
-  if (root.closest(".text") && !root.querySelector(".sr-only")) return
+  if (root.closest(".text") && !root.querySelector(".sr-only, .secrecy")) return
 
   const lines: TranscriptLine[] = []
   let last: Element | null = null

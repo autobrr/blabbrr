@@ -18,7 +18,7 @@ Open <http://127.0.0.1:7478> and sign in. Each server supports one account. If y
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
 
-**Keep `data/` and its backups private.** blabbrr stores IRC passwords, channel keys and the push signing key unencrypted in SQLite.
+**Keep `data/` and its backups private.** blabbrr stores IRC passwords, channel keys, Blowfish keys and the push signing key unencrypted in SQLite.
 
 **Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. The server now [compresses older messages](#compress-older-messages-in-the-background) automatically. Your retention settings stay the same.
 
@@ -196,6 +196,28 @@ Server replies follow your [history settings](#manage-message-history). They can
 blabbrr handles built-in commands like `/join` first. It sends other slash commands, including typos and their arguments, to the current network. Keep passwords out of the message box. Forwarded commands stay out of chat and input recall. If the connection drops, blabbrr won’t retry them.
 
 To share an example in chat, type `//motd` to send the literal text `/motd`. Use `/quote VERSION` or `/raw VERSION` to send an explicit IRC line.
+
+### Encrypt a conversation with Blowfish
+
+Some channels and private chats use Blowfish (FiSH) with a key that everyone in the conversation knows. Open the conversation menu and choose **Blowfish key**, or find it in **Jump to**. Enter the key and choose **Save key**. A key icon next to the name shows that a key is saved.
+
+From then on blabbrr encrypts what you send there and decrypts what arrives. A line marked **not encrypted** arrived as plain text. A line marked **not decrypted** is encrypted and no saved key opens it.
+
+Current clients use CBC mode. Choose ECB if the others cannot read what you send. In a private chat, **Exchange a key** asks the other client to agree on a key (DH1080). It cannot prove who is on the other side.
+
+The same works from the message box:
+
+- `/setkey cbc:secret` saves a key for the current conversation. Without `cbc:` the key uses ECB mode, as in other clients. `/setkey #channel cbc:secret` names the conversation. Name it whenever the key has spaces, because the first word is read as the conversation.
+- `/delkey` removes the key.
+- `/keyx nick` starts a key exchange.
+- `/topic+ text` sets an encrypted topic. Changing an encrypted topic with `/topic` or in the channel settings keeps it encrypted. Other topics stay readable.
+
+Blowfish hides messages from the IRC network, not from your blabbrr server, which stores the keys and the decrypted history.
+
+- A saved key is not shown again. Enter it again to change its mode.
+- A key for a private chat belongs to that nickname and does not follow a nick change.
+- History copied from soju, Quassel or The Lounge stays as it was saved.
+- A message to part of a channel, such as `/msg @#channel`, is refused while the channel has a key.
 
 ## Manage message history
 

@@ -4,6 +4,7 @@ export { appearance, appearanceKeys, matchingThemes, resolveTarget, themeModes, 
 export { memberButton, placeName, topicFormat, topicSettings, motdHint } from "./topic"
 export * as channelSettings from "./channelSettings"
 export { channelTitle, topicEditor, topicText } from "./channel"
+export { blowfishForm, blowfishMark, blowfishTitle, secrecyTag, takesBlowfish, type BlowfishStep, type CipherMode } from "./blowfish"
 export { closePrivateChat, conversationForm, isCommand, nickActions, type NickCommand } from "./command"
 export { sameDay, startOfDay, relativeDay, dateFormats, calendar, type DateFormat } from "./day"
 export { stageBanner, stageContent } from "./stage"

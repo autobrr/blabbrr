@@ -21,7 +21,7 @@ impl Window {
             && let Some(form) = self.conversation_form(network, private_chat)
             && let Some(command) = form.command
         {
-            self.fetch(Call::OpenConversation(form.server, command), Self::finish);
+            self.fetch(Call::RunCommand(form.server, command), Self::finish);
         }
     }
 

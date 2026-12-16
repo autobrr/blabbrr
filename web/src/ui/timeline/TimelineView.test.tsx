@@ -1,4 +1,4 @@
-import { act, Profiler, StrictMode } from "react"
+import { act, type ClipboardEvent, Profiler, StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 
@@ -7,6 +7,7 @@ import { createTimeline, limits, reduce, type Timeline } from "@/core/timeline"
 import type { Buffer, Message } from "@/protocol"
 import type * as Context from "../kit"
 import { ChunkView } from "./ChunkView"
+import { copySelection } from "./selection"
 import { TimelineView } from "./TimelineView"
 
 const noNicks = { index: new Map<string, string>(), self: "" }
@@ -398,6 +399,59 @@ it("keeps the unread observer and scroll report stable through unrelated renders
     expect(disconnect).not.toHaveBeenCalled()
     show({ ...timeline, divider: null })
     expect(disconnect).toHaveBeenCalledTimes(1)
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it("copies a marked line without its mark when the selection starts on the mark", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(host)
+  try {
+    act(() => root.render(
+      <ChunkView
+        chunk={{ key: "first", messages: [{ ...message(1), secrecy: "plain" }] }} previous={null} divider={null} flash={null} noHover={false}
+        now={100_000} statusMode="grouped" onReply={vi.fn()} onJump={vi.fn()} nicks={noNicks}
+      />,
+    ))
+    const text = host.querySelector(".row .text")
+    if (!text?.lastChild) throw new Error("The line has no text")
+    const range = document.createRange()
+    range.setStart(text, 0)
+    range.setEnd(text.lastChild, 4)
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    const setData = vi.fn()
+    const preventDefault = vi.fn()
+    copySelection({ defaultPrevented: false, currentTarget: host, clipboardData: { setData }, preventDefault } as unknown as ClipboardEvent<HTMLElement>)
+    expect(setData.mock.calls).toEqual([["text/plain", "hell"]])
+    expect(preventDefault).toHaveBeenCalledOnce()
+  } finally {
+    window.getSelection()?.removeAllRanges()
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("marks a line that arrived unencrypted or could not be decrypted, ahead of its text", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const messages: Message[] = [message(1), { ...message(2), secrecy: "plain" }, { ...message(3), kind: "action", secrecy: "sealed" }]
+  try {
+    act(() => root.render(
+      <ChunkView
+        chunk={{ key: "first", messages }} previous={null} divider={null} flash={null} noHover={false}
+        now={100_000} statusMode="grouped" onReply={vi.fn()} onJump={vi.fn()} nicks={noNicks}
+      />,
+    ))
+    const texts = [...host.querySelectorAll(".row .text")]
+    expect(texts.map((text) => text.querySelector(".secrecy")?.textContent)).toEqual([undefined, "not encrypted", "not decrypted"])
+    expect(texts[1]?.firstElementChild?.className).toBe("secrecy")
+    expect(texts[2]?.firstElementChild?.getAttribute("title")).toBe("This is encrypted and no saved Blowfish key opens it.")
   } finally {
     act(() => root.unmount())
     vi.unstubAllGlobals()

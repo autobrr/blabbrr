@@ -20,6 +20,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/fish"
 	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/roster"
 )
@@ -53,6 +54,7 @@ type Timing struct {
 	StopWait       time.Duration
 	AnswerWait     time.Duration
 	EchoWait       time.Duration
+	ExchangeWait   time.Duration
 }
 
 func (t Timing) withDefaults() Timing {
@@ -67,6 +69,7 @@ func (t Timing) withDefaults() Timing {
 		StopWait:       cmpDuration(t.StopWait, 3*time.Second),
 		AnswerWait:     cmpDuration(t.AnswerWait, 8*time.Second),
 		EchoWait:       cmpDuration(t.EchoWait, 5*time.Second),
+		ExchangeWait:   cmpDuration(t.ExchangeWait, 2*time.Minute),
 	}
 }
 
@@ -92,6 +95,7 @@ type Config struct {
 	OnceSent        func()
 	Channels        []Channel
 	Ignored         []string
+	Keys            map[string]domain.CipherKey
 	Away            string
 	Timing          Timing
 	Live            bool
@@ -133,6 +137,8 @@ type Line struct {
 	Quiet      bool
 	MsgID      string
 	ReplyTo    string
+	Secrecy    domain.Secrecy
+	Key        *domain.CipherKey
 }
 
 type Status struct {
@@ -174,6 +180,7 @@ type Session struct {
 	awaited       []*awaited
 	inquiries     []*inquiry
 	ignored       []string
+	ciphers       ciphers
 	away          string
 	listed        time.Time
 	renaming      bool
@@ -192,6 +199,7 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		done:     make(chan struct{}),
 		channels: slices.Clone(config.Channels),
 		roster:   roster.New(),
+		ciphers:  newCiphers(config.Keys),
 		away:     config.Away,
 	}
 	session.SetIgnored(config.Ignored)
@@ -229,6 +237,7 @@ type SayOptions struct {
 	Action     bool
 	Notice     bool
 	ReplyMsgID string
+	Key        *domain.CipherKey
 	Sent       func(Line) error
 }
 
@@ -242,10 +251,19 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	if !s.online() {
 		return nil, ErrOffline
 	}
+	cipher, err := s.sendCipher(target, options.Key)
+	if err != nil {
+		return nil, err
+	}
 	action := options.Action
 	limit := s.conn.MaxMessageLength(target)
 	if action {
 		limit -= actionOverhead
+	}
+	if cipher != nil {
+		if limit = cipher.Fits(limit); limit == 0 {
+			return nil, ErrTooLong
+		}
 	}
 	var tags map[string]string
 	if s.negotiated(tagsCap) && options.ReplyMsgID != "" {
@@ -257,6 +275,9 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	}
 	if len(pieces) > maxLinesPerSay {
 		return nil, ErrTooLong
+	}
+	if cipher != nil && slices.ContainsFunc(pieces, func(piece string) bool { return !fish.Sealable(piece) }) {
+		return nil, unsealable(target)
 	}
 	kind, command := domain.KindMessage, "PRIVMSG"
 	switch {
@@ -271,9 +292,17 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if err := s.limiter.Wait(ctx); err != nil {
 			return lines, fmt.Errorf("wait for send slot: %w", err)
 		}
+		if cipher == nil && s.cipherFor(target) != nil {
+			return lines, ErrKeyChanged
+		}
 		payload := piece
+		if cipher != nil {
+			if payload, err = cipher.Seal(piece); err != nil {
+				return lines, err
+			}
+		}
 		if action {
-			payload = actionPrefix + piece + ctcpDelimiter
+			payload = actionPrefix + payload + ctcpDelimiter
 		}
 		got, err := s.transmit(ctx, command, target, payload, tags, patience)
 		if err != nil {
@@ -289,8 +318,12 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		line.Text, line.Style = Styled(piece)
 		if got.echo != nil {
 			if confirmed, readable := s.spoken(*got.echo); readable {
-				line = confirmed
-				line.Self, line.Kind = true, kind
+				if cipher == nil || confirmed.Secrecy == "" {
+					confirmed.Self, confirmed.Kind, confirmed.Secrecy = true, kind, ""
+					line = confirmed
+				} else {
+					line.Time, line.MsgID = confirmed.Time, confirmed.MsgID
+				}
 			}
 		}
 		if options.Sent != nil {
@@ -492,6 +525,7 @@ func (s *Session) onDisconnected() {
 		close(s.topics.fallback)
 	}
 	s.topics = topics{}
+	s.dropExchangesLocked()
 	s.generation++
 	s.authenticated = false
 	if s.authTimer != nil {
@@ -629,6 +663,13 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if err != nil {
 		return ErrEmpty
 	}
+	if slices.Contains(spokenVerbs, strings.ToUpper(message.Command)) && len(message.Params) > 1 {
+		for target := range strings.SplitSeq(message.Params[0], ",") {
+			if s.cipherFor(target) != nil {
+				return keyedRefusal(target)
+			}
+		}
+	}
 	if message.Command == "MOTD" && fallback != nil && time.Now().Before(until) {
 		select {
 		case <-fallback:
@@ -690,9 +731,11 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
-		if s.config.Live && !line.Self && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") && !strings.Contains(message.Params[1], ctcpDelimiter) {
-			line.LiveText = message.Params[1]
-			line.Received = received
+		if s.config.Live && !line.Self && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") {
+			if live := s.unsealed(message.Params[0], message.Params[1]); !strings.Contains(live, ctcpDelimiter) {
+				line.LiveText = live
+				line.Received = received
+			}
 		}
 		s.sink.Line(line)
 	}
@@ -703,12 +746,12 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 		return Line{}, false
 	}
 	line := s.lineFrom(message, domain.KindMessage, message.Params[1])
-	if !line.speech() {
-		return Line{}, false
-	}
 	line.Target = message.Params[0]
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
+	}
+	if !line.speech(s.cipherFor(s.keyedBy(message, line))) {
+		return Line{}, false
 	}
 	line.Role = s.roster.Role(line.Target, line.Nick)
 	return line, true
@@ -719,7 +762,10 @@ func (s *Session) onNotice(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
-	line.Text, line.Style = Styled(line.Text)
+	if !line.Self && s.isSelf(message.Params[0]) && s.onHandshake(line.Nick, line.Text) {
+		return
+	}
+	line.Text, line.Style = Styled(line.open(s.cipherFor(s.keyedBy(message, line)), line.Text))
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
 		line.Role = s.roster.Role(line.Target, line.Nick)
@@ -839,7 +885,7 @@ func (s *Session) onTopic(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindTopic, message.Params[1])
-	line.Text, line.Style = Styled(line.Text)
+	line.Text, line.Style = Styled(s.topicText(message.Params[0], line.Text))
 	line.Target = message.Params[0]
 	s.sink.Line(line)
 	s.setTopic(line.Target, domain.Topic{Text: line.Text, Style: line.Style, By: line.Nick, At: domain.UnixMilli(line.Time.UnixMilli())})
@@ -909,14 +955,21 @@ func (line *Line) readIDs(message ircmsg.Message) {
 		}
 	}
 }
-func (line *Line) speech() bool {
-	if body, isCTCP := strings.CutPrefix(line.Text, ctcpDelimiter); isCTCP {
+func (line *Line) speech(cipher *fish.Cipher) bool {
+	text, wrapped := line.Text, strings.HasPrefix(line.Text, ctcpDelimiter)
+	if !wrapped {
+		text = line.open(cipher, text)
+	}
+	if body, isCTCP := strings.CutPrefix(text, ctcpDelimiter); isCTCP {
 		action, isAction := strings.CutPrefix(strings.TrimSuffix(body, ctcpDelimiter), "ACTION ")
 		if !isAction {
 			return false
 		}
-		line.Kind, line.Text = domain.KindAction, action
+		line.Kind, text = domain.KindAction, action
+		if wrapped {
+			text = line.open(cipher, text)
+		}
 	}
-	line.Text, line.Style = Styled(line.Text)
+	line.Text, line.Style = Styled(text)
 	return true
 }

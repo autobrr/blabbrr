@@ -51,6 +51,7 @@ export const message = z.object({
   style: z.array(span).optional().catch(undefined),
   role: role.optional().catch(undefined),
   via: z.string().optional(),
+  secrecy: z.enum(["plain", "sealed"]).optional().catch(undefined),
 })
 
 export const topic = z.object({
@@ -79,6 +80,7 @@ export const buffer = z.object({
   mentions: z.number().int(),
   topic: topic.optional().catch(undefined),
   previews: z.enum(["on", "off"]).optional().catch(undefined),
+  cipher: z.enum(["cbc", "ecb"]).optional().catch(undefined),
 })
 
 export const networkStatus = z.object({

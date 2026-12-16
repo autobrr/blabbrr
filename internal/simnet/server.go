@@ -55,6 +55,7 @@ type Options struct {
 	NickLength   int
 	ListLimit    int
 	AwayLimit    int
+	StatusMsg    string
 }
 
 type Upstream struct {
@@ -347,8 +348,8 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stamp := s.stampLocked(tags)
-	if domain.IsChannelName(target) {
-		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
+	if room := strings.TrimLeft(target, s.options.StatusMsg); domain.IsChannelName(room) {
+		if ch := s.channelLocked(room); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
 		}
 		return
@@ -740,7 +741,11 @@ func (s *Server) registerLocked(c *client) {
 	}
 	c.registered = true
 	s.numericLocked(c, "001", "Welcome to Simnet "+c.nick)
-	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING=rfc1459", "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	supported := []string{c.nick, "CASEMAPPING=rfc1459", "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=(" + roleModes + ")" + roleSymbols, "CHANMODES=" + listModes + ",k,l," + flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX"}
+	if s.options.StatusMsg != "" {
+		supported = append(supported, "STATUSMSG="+s.options.StatusMsg)
+	}
+	s.sendLocked(c, "", "005", append(supported, "are supported by this server")...)
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return

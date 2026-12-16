@@ -1,4 +1,5 @@
 import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
+import { blowfishLabel, takesBlowfish } from "./blowfish"
 import { closePrivateChat } from "./command"
 import { groupNetworks } from "./groups"
 import { choiceFor, previewsShown } from "./previews"
@@ -18,7 +19,7 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
   return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
 }
 
-export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close"
+export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "blowfish" | "leave" | "close"
 
 export function roomMoves(buffer: Buffer, peers: readonly Buffer[], index: number) {
   const neighbor = (offset: number) => {
@@ -36,7 +37,7 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
     notice: shown ? `Links in ${buffer.name} stay plain now` : `Links in ${buffer.name} show a preview now`,
   }
   const item = (command: RoomCommand, label: string) => ({
-    command, label, destructive: command === "leave", opensDialog: command === "settings" || command === "pause",
+    command, label, destructive: command === "leave", opensDialog: command === "settings" || command === "blowfish" || command === "pause",
   })
   const groups = [
     [
@@ -50,7 +51,10 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
       ...(up !== undefined ? [item("up", "Move up")] : []),
       ...(down !== undefined ? [item("down", "Move down")] : []),
     ],
-    buffer.kind === "channel" && !buffer.closed ? [item("settings", "Channel settings")] : [],
+    takesBlowfish(buffer) ? [
+      ...(buffer.kind === "channel" ? [item("settings", "Channel settings")] : []),
+      item("blowfish", blowfishLabel),
+    ] : [],
     buffer.kind === "query" && !buffer.closed ? [item("close", closePrivateChat)] : [],
     buffer.kind === "channel" ? [item("leave", `Leave ${buffer.name}`)] : [],
   ].filter((group) => group.length > 0)

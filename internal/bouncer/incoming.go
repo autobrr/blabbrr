@@ -77,6 +77,10 @@ func (b *Bouncer) process(ctx context.Context) error {
 				flush()
 				running.live.membership(op.line)
 			}
+			if op.line.Key != nil {
+				flush()
+				b.keepKey(incoming, running, op.line.Target, *op.line.Key)
+			}
 			draft, err := b.draft(incoming, running, *op.line, 0, flush)
 			if err != nil {
 				running.live.prepare(op.line).finish(err)
@@ -206,6 +210,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Reply:     reply,
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,
+		Secrecy:   line.Secrecy,
 	}, nil
 }
 

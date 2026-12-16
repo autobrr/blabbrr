@@ -1139,7 +1139,7 @@ async function unreadBadges(url) {
     }
     await room.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Mute for…", "Show link previews", "Pin conversation", "Move up", "Close private chat"])
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Mute for…", "Show link previews", "Pin conversation", "Move up", "Blowfish key", "Close private chat"])
     return { styles, actions }
   } finally {
     await browser.close()
@@ -1312,7 +1312,7 @@ async function copySelection(url) {
           window.getSelection().removeAllRanges()
           const point = (id, offset) => {
             const row = document.querySelector('[data-row="m' + id + '"]')
-            const text = id === 80 ? row.querySelector(".via").previousSibling : row.querySelector(".text").firstChild
+            const text = id === 80 ? row.querySelector(".via").previousSibling : row.querySelector(".text")[id === 81 ? "lastChild" : "firstChild"]
             const range = document.createRange()
             range.setStart(text, offset)
             range.collapse(true)
@@ -1320,6 +1320,10 @@ async function copySelection(url) {
             return { x: rect.left + (offset === 0 ? 1 : 0), y: rect.top + rect.height / 2 }
           }
           if (mode === "author") return { down: point(80, 1), up: point(80, 3) }
+          if (mode === "tagged") {
+            const tag = document.querySelector('[data-row="m81"] .secrecy').getBoundingClientRect()
+            return { down: point(81, 4), up: { x: tag.left + 1, y: tag.top + tag.height / 2 } }
+          }
           const from = point(79, mode === "selection" ? 0 : 2)
           const to = point(mode === "single" ? 79 : 84, mode === "selection" ? 7 : 4)
           return mode === "partial" ? { down: to, up: from } : { down: from, up: to }
@@ -1331,13 +1335,14 @@ async function copySelection(url) {
         const expected = await page.evaluate((mode) => {
           const author = mode === "author"
           const single = mode === "single"
+          const tagged = mode === "tagged"
           const row = (id) => document.querySelector(`[data-row="m${id}"]`)
-          const start = author ? row(80).querySelector(".via").previousSibling : row(79).querySelector(".text").firstChild
-          const end = single || author ? start : row(84).querySelector(".text").lastChild
-          const from = author ? 1 : mode === "selection" ? 0 : 2
+          const start = author ? row(80).querySelector(".via").previousSibling : tagged ? row(81).querySelector(".text").lastChild : row(79).querySelector(".text").firstChild
+          const end = single || author || tagged ? start : row(84).querySelector(".text").lastChild
+          const from = author ? 1 : mode === "selection" || tagged ? 0 : 2
           const to = author ? 3 : mode === "selection" ? end.length : 4
           const sel = window.getSelection()
-          const backward = mode === "partial"
+          const backward = mode === "partial" || tagged
           if (sel.anchorNode !== (backward ? end : start) || sel.focusNode !== (backward ? start : end) ||
               sel.anchorOffset !== (backward ? to : from) || sel.focusOffset !== (backward ? from : to)) {
             throw new Error("Drag missed the expected endpoints for " + mode)
@@ -1348,6 +1353,7 @@ async function copySelection(url) {
           }, { once: true })
           if (author) return "in"
           if (single) return "ne"
+          if (tagged) return "Line"
           const time = row(80).querySelector("time").innerText
           return [
             start.textContent.slice(from), time + "\t@pine via bridge\t🦀 海 hello", "Line 81",
@@ -1367,6 +1373,7 @@ async function copySelection(url) {
       const partial = await copy("partial")
       const single = await copy("single")
       const author = await copy("author")
+      const tagged = await copy("tagged")
       const field = page.locator(".composer textarea")
       await field.fill("Draft selection")
       await field.press("ControlOrMeta+a")
@@ -1374,7 +1381,7 @@ async function copySelection(url) {
       assert.equal(draft, "Draft selection")
       await field.fill("")
       await field.blur()
-      results.push({ width, scheme, ink, draft, selection, partial, single, author })
+      results.push({ width, scheme, ink, draft, selection, partial, single, author, tagged })
     }
     return results
   } finally {
@@ -1876,7 +1883,7 @@ async function jumpActions(url) {
     const rows = page.locator("[cmdk-item]")
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
-      search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
+      search: "search", mentions: "search", history: "search", modes: "channel", blowfish: "blowfish", add: "setup", appearance: "appearance",
       settings: "chat", notifications: "notifications", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
@@ -3821,7 +3828,7 @@ try {
   roster = Array.from({ length: 16 }, (_, i) => ({ nick: "guest" + i }))
   const excerpt = messages.map((m) => m.id < 79 ? m : { ...m, nick: "elm" })
   Object.assign(excerpt[79], { nick: "pine", role: "op", via: "bridge", text: "🦀 海 hello" })
-  Object.assign(excerpt[80], { nick: "pine", role: "op", via: "bridge" })
+  Object.assign(excerpt[80], { nick: "pine", role: "op", via: "bridge", secrecy: "plain" })
   Object.assign(excerpt[81], { nick: "oak", role: "voice", kind: "action", text: "waves" })
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
   const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -116,6 +117,7 @@ type network struct {
 	position   int
 	status     domain.NetworkStatus
 	buffers    map[string]domain.BufferID
+	keys       map[string]domain.CipherKey
 	site       string
 	awaySlot   chan struct{}
 	away       string
@@ -372,6 +374,7 @@ func newNetwork(saved domain.Network) *network {
 		config:   saved.Config,
 		position: saved.Position,
 		buffers:  make(map[string]domain.BufferID),
+		keys:     make(map[string]domain.CipherKey),
 		awaySlot: make(chan struct{}, 1),
 		status:   domain.NetworkStatus{ID: saved.ID, Name: saved.Config.Name, Phase: domain.PhaseConnecting, Nick: saved.Config.Nick, Muted: saved.Muted},
 	}
@@ -379,6 +382,11 @@ func newNetwork(saved domain.Network) *network {
 
 func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
 	running := newNetwork(saved)
+	keys, err := b.store.CipherKeys(ctx, saved.ID)
+	if err != nil {
+		return err
+	}
+	running.keys = keys
 	var created []domain.Event
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
@@ -419,10 +427,10 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	b.mu.Lock()
 	running.generation++
 	generation := running.generation
-	config, away := running.config, running.away
+	config, away, keys := running.config, running.away, maps.Clone(running.keys)
 	b.mu.Unlock()
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
-	connection := b.connection(config, channels, away, func(support ircconn.Support) {
+	connection := b.connection(config, channels, away, keys, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
 	connection.OnceSent = sink.onceSent
@@ -433,7 +441,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	b.settle(running, domain.PhaseConnecting, "")
 }
 
-func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Channel, away string, onSupport func(ircconn.Support)) ircconn.Config {
+func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Channel, away string, keys map[string]domain.CipherKey, onSupport func(ircconn.Support)) ircconn.Config {
 	connection := ircconn.Config{
 		Username: config.Username, Realname: config.Realname, RequireSASL: config.FromSoju != "" && config.Account != "" && config.Secrets.AccountPassword != "",
 		Address:         config.Address,
@@ -446,6 +454,7 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 		OnceCommands:    config.Secrets.OnceCommands,
 		Channels:        channels,
 		Ignored:         config.Ignored,
+		Keys:            keys,
 		Away:            away,
 		Timing:          b.options.Timing,
 	}

@@ -10,6 +10,7 @@ export function paletteGroups(
   active: number | null,
   text: string,
   channel: boolean,
+  keyable: boolean,
   docking: Docking | null,
 ) {
   const rooms = placesFor(score, buffers, networks, active, text).map(({ buffer, network, title, value }) => ({
@@ -22,7 +23,7 @@ export function paletteGroups(
     muted: buffer.muted,
     badge: roomBadge(buffer),
   }))
-  const commands = actions(score, text, channel, docking).map(item => ({ ...item, glyph: item.key }))
+  const commands = actions(score, text, channel, keyable, docking).map(item => ({ ...item, glyph: item.key }))
   return [
     { heading: "Go to", items: rooms },
     { heading: "Do", items: commands },

@@ -282,13 +282,17 @@ func refuses(message ircmsg.Message) bool {
 }
 
 func (s *Session) whisper(target, text string) error {
+	text, err := s.sealedFor(target, text)
+	if err != nil {
+		return err
+	}
 	var entries []*awaited
 	if s.negotiated(echoCap) {
 		for each := range strings.SplitSeq(target, ",") {
 			entries = append(entries, s.expect(&awaited{command: "PRIVMSG", target: each, payload: text, hidden: true}))
 		}
 	}
-	err := s.conn.Privmsg(target, text)
+	err = s.conn.Privmsg(target, text)
 	if err != nil {
 		s.unexpect(entries...)
 	}

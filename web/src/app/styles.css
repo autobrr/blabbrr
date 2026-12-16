@@ -109,6 +109,7 @@
     --msg-quote-rule: 24%;
     --msg-quote-start: 0.2em;
     --msg-mono: 0.92em;
+    --msg-tag: 0.8em;
     --msg-dim: 72%;
     --msg-light-ink: 0.46;
     --msg-dark-ink: 0.72;
@@ -1100,13 +1101,25 @@
   }
 
   .stage-title h1 {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
     font-variation-settings: "CASL" 1;
     font-weight: 750;
     font-size: 1.125rem;
     line-height: 1.2;
+  }
+
+  .stage-name {
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .stage-key {
+    flex: none;
+    color: var(--quiet-ink);
   }
 
   .stage-title p {
@@ -1354,6 +1367,19 @@
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--quiet-ink);
+  }
+
+  .secrecy {
+    margin-inline-end: 0.4rem;
+    padding: 0.05rem 0.3rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+    font-size: var(--msg-tag);
+    font-weight: 500;
+    font-style: normal;
+    color: var(--quiet-ink);
+    white-space: nowrap;
+    user-select: none;
   }
 
   .nick-ref {
@@ -3252,6 +3278,18 @@
   .channel-actions {
     display: flex;
     justify-content: flex-end;
+  }
+
+  .blowfish-more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+  }
+
+  .blowfish-more small {
+    flex-basis: 100%;
+    color: var(--quiet-ink);
   }
 
   .channel-switches {

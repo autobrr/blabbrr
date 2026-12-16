@@ -109,6 +109,18 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandIgnore, commandUnignore:
 		note, err := b.ignore(ctx, buffer.Network, parsed.target, parsed.kind == commandIgnore)
 		return Sent{Note: note}, err
+	case commandSetKey:
+		note, err := b.setKey(ctx, buffer, parsed.target, parsed.cipher)
+		return Sent{Note: note}, err
+	case commandDropKey:
+		note, err := b.dropKey(ctx, buffer, parsed.target)
+		return Sent{Note: note}, err
+	case commandExchangeKey:
+		note, err := b.exchangeKey(ctx, buffer, parsed.target)
+		return Sent{Note: note}, err
+	case commandSealedTopic:
+		moderated, err := b.sealTopic(ctx, buffer.Network, parsed.target, parsed.text)
+		return Sent{Note: moderated.Note}, err
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
@@ -152,6 +164,8 @@ func (b *Bouncer) offline(err error) error {
 		return fmt.Errorf("%w: %s", ErrRefused, refused.Reason)
 	}
 	switch {
+	case errors.Is(err, ircconn.ErrKeyChanged):
+		return fmt.Errorf("%w: the Blowfish key of this conversation just changed. Send it again", ErrRefused)
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
 	case errors.Is(err, ircconn.ErrEmpty):
@@ -165,6 +179,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	if err != nil {
 		return nil, err
 	}
+	options.Key = b.keyOf(id, target)
 	var (
 		stored   []domain.Message
 		storeErr error

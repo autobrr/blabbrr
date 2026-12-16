@@ -18,6 +18,8 @@ const (
 	flagLink
 	flagConversational
 	flagBookmark
+	flagPlain
+	flagSealed
 )
 
 const (
@@ -49,6 +51,7 @@ type Draft struct {
 	Reply     ReplyTarget
 	Speaker   string
 	Cut       int
+	Secrecy   domain.Secrecy
 }
 
 func (d Draft) author() string {
@@ -400,6 +403,7 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		Reply:     reply,
 		Style:     draft.Style,
 		Role:      draft.Role,
+		Secrecy:   secrecyOf(draftFlags(draft)),
 	}.Relayed(speaker, cut), nil
 }
 
@@ -538,8 +542,24 @@ func draftFlags(draft Draft) int {
 		if strings.Contains(draft.Text, "https://") || strings.Contains(draft.Text, "http://") {
 			flags |= flagLink
 		}
+		switch draft.Secrecy {
+		case domain.SecrecyPlain:
+			flags |= flagPlain
+		case domain.SecrecySealed:
+			flags |= flagSealed
+		}
 	}
 	return flags
+}
+
+func secrecyOf(flags int) domain.Secrecy {
+	switch {
+	case flags&flagSealed != 0:
+		return domain.SecrecySealed
+	case flags&flagPlain != 0:
+		return domain.SecrecyPlain
+	}
+	return ""
 }
 
 func relayedBy(draft Draft) (string, int) {

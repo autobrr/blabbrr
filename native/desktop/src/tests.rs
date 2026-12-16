@@ -3336,7 +3336,7 @@ fn compare_irc(
         let ink = conversation::body_ink(message, row.quote);
         let author =
             (message.kind == "action").then_some((message.nick.as_str(), row.mark.as_ref()));
-        let line = conversation::inline(&row.pieces, &row.links, author, size, ink);
+        let line = conversation::inline(None, &row.pieces, &row.links, author, size, ink);
         assert_eq!(line.body, sample["text"]);
         let runs: Vec<_> = row
             .pieces
@@ -4819,6 +4819,53 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
             .iter()
             .any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("card-")))
     );
+}
+
+#[test]
+fn secrecy_tag_leads_the_line() {
+    theme::use_theme(&json!({"theme": "meridian", "light": false}), true, None);
+    let piece = |text: &str, link| blabbrr_core::Piece {
+        text: text.into(),
+        nick: None,
+        look: None,
+        link,
+    };
+    let pieces = [piece("hello ", -1), piece("https://simnet.test", 0)];
+    let links = ["https://simnet.test".to_owned()];
+    let mark = blabbrr_core::RoleMark {
+        symbol: "@".into(),
+        title: "Operator".into(),
+        accent: false,
+    };
+    let ink = theme::foreground();
+    let author = Some(("zeph", Some(&mark)));
+    let line = conversation::inline(Some("not encrypted"), &pieces, &links, author, 16., ink);
+    assert_eq!(
+        line.body,
+        "\u{a0}not encrypted  @zeph hello https://simnet.test"
+    );
+    assert_eq!(&line.body[line.tag.clone()], "not encrypted");
+    assert_eq!(&line.body[line.lead..], "@zeph hello https://simnet.test");
+    let covered: Vec<_> = line
+        .spans
+        .iter()
+        .map(|span| &line.body[span.start as usize..span.end as usize])
+        .collect();
+    assert_eq!(
+        covered,
+        [
+            "not encrypted",
+            "@",
+            "zeph ",
+            "hello ",
+            "https://simnet.test"
+        ]
+    );
+    assert_eq!(line.spans[1].start as usize, line.lead);
+    assert_eq!(line.links.len(), 1);
+    let plain = conversation::inline(None, &pieces, &links, None, 16., ink);
+    assert_eq!(plain.body, "hello https://simnet.test");
+    assert_eq!((plain.lead, plain.tag.is_empty()), (0, true));
 }
 
 #[test]
@@ -7329,6 +7376,7 @@ fn role_marks() {
                     .unwrap();
                 let size = action.text_style.as_ref().unwrap().size;
                 let line = conversation::inline(
+                    None,
                     &item.pieces,
                     &item.links,
                     Some((nick, item.mark.as_ref())),
@@ -8127,6 +8175,26 @@ fn copy_selection() {
             }
             assert_eq!(copy_selected(&mut rt), case[name], "{name} at {width}");
         }
+        let lead = "\u{a0}not encrypted  ".len();
+        let down = text_point(&rt, "text-81", lead + 4);
+        let up = text_point(&rt, "text-81", 0);
+        rt.pointer_down(down.0, down.1);
+        rt.pointer_move(up.0, up.1);
+        rt.pointer_up(up.0, up.1);
+        rt.frame(0.016);
+        assert!(rt.selection().unwrap().backward());
+        assert_eq!(copy_selected(&mut rt), case["tagged"], "tagged at {width}");
+        let heard: Vec<String> = rt
+            .accessibility_tree()
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
+            .filter(|text| text.contains("Line 81"))
+            .collect();
+        assert!(
+            !heard.is_empty() && heard.iter().all(|text| text == "not encrypted Line 81"),
+            "spoken line at {width}: {heard:?}"
+        );
     }
 }
 
@@ -9363,6 +9431,7 @@ fn jump_actions() {
                 assert_eq!(scope.label.as_deref(), Some(current), "{key}");
             }
             "modes" => assert_eq!(rt.state.screen, Screen::Modes(3)),
+            "blowfish" => assert_eq!(rt.state.screen, Screen::Blowfish(3)),
             "add" => assert_eq!(rt.state.screen, Screen::Add),
             "appearance" => assert_eq!(rt.state.screen, Screen::Themes),
             "channels" | "people" => {

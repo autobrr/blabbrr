@@ -66,7 +66,8 @@ var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.mut
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
 	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d LIMIT %d)),
 	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d)),
-	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
+	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through,
+	coalesce((SELECT mode FROM cipher_keys WHERE network_id = b.network_id AND folded = b.folded), '')`,
 	flagConversational|flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap) + bufferFrom
 
 func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
@@ -273,9 +274,9 @@ func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buf
 
 func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
-	var kind, topicStyle, previews string
+	var kind, topicStyle, previews, cipher string
 	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
-		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough)
+		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough, &cipher)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
 	}
@@ -285,6 +286,7 @@ func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	buffer.Muted = buffer.Muted || buffer.MutedUntil > domain.UnixMilli(time.Now().UnixMilli())
 	buffer.Kind = domain.BufferKind(kind)
 	buffer.Previews = domain.PreviewChoice(previews)
+	buffer.Cipher = domain.CipherMode(cipher)
 	if topicStyle != "" && json.Unmarshal([]byte(topicStyle), &buffer.Topic.Style) != nil {
 		buffer.Topic.Style = nil
 	}
@@ -352,6 +354,7 @@ func (pending *pagePayloads) scan(rows *sql.Rows, index int) (domain.Message, er
 	message.Self = flags&flagSelf != 0
 	message.Highlight = flags&flagHighlight != 0
 	message.Bookmarked = flags&flagBookmark != 0
+	message.Secrecy = secrecyOf(flags)
 	if replyTo != 0 {
 		message.Reply = &domain.Reply{
 			To: replyTo, Unavailable: replyMissing, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),

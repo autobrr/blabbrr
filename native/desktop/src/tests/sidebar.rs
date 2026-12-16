@@ -26,8 +26,14 @@ fn direct_names() {
         let chat = &rt.state.chat;
         assert!(chat.roster.members().is_empty());
         let row = chat.rows.last().unwrap();
-        let line =
-            conversation::inline(&row.pieces, &row.links, None, rt.state.rem(), foreground());
+        let line = conversation::inline(
+            None,
+            &row.pieces,
+            &row.links,
+            None,
+            rt.state.rem(),
+            foreground(),
+        );
         let pieces: Vec<_> = line
             .spans
             .iter()
