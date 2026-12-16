@@ -1,6 +1,5 @@
 import {
   defaultPreferences,
-  folded,
   isConversational,
   type Buffer,
   type BufferId,
@@ -971,7 +970,7 @@ export function createSession(options: SessionOptions): Session {
     if (state.notification?.opening) patch({ notification: null })
   }
 
-  const command = async (buffer: BufferId, text: string) => {
+  const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
     if (line === "") {
       return
@@ -983,7 +982,7 @@ export function createSession(options: SessionOptions): Session {
     opening = null
     let result
     try {
-      result = await api.send(buffer, { text: line, clientTag: newTag() })
+      result = await api.send(buffer, { text: line, clientTag: newTag(), follow })
     } catch (error) {
       if (connection === stream && refused(error)) {
         throw new Error("Sign in again to send this.", { cause: error })
@@ -1139,17 +1138,9 @@ export function createSession(options: SessionOptions): Session {
       open(buffer)
     },
     followChannel(source, channel) {
-      const room = bufferOf(source)
-      if (!room || !/^#[^\s,:\p{Cc}]+$/u.test(channel)) return
-      const name = folded(channel)
-      const joined = state.buffers.find((entry) =>
-        entry.network === room.network && entry.kind === "channel" && !entry.closed && folded(entry.name) === name)
-      if (joined) {
-        open(joined.id)
-        return
-      }
+      if (!bufferOf(source) || !/^#[^\s,:\p{Cc}]+$/u.test(channel)) return
       const connection = stream
-      command(source, "/join " + channel).catch((error: unknown) => {
+      command(source, "/join " + channel, true).catch((error: unknown) => {
         if (connection === stream) patch({ notice: error instanceof Error ? error.message : "Could not join " + channel + "." })
       })
     },

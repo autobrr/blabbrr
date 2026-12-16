@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -162,14 +163,49 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 	return err
 }
 
-func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string) (domain.BufferID, error) {
+func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {
+	var confirmed *ircconn.Session
+	var alreadyJoined bool
+	if follow {
+		if key != "" || len(name) < 2 || !strings.HasPrefix(name, "#") || strings.ContainsAny(name, ",:") {
+			return 0, fmt.Errorf("%w: choose one channel", ErrInvalid)
+		}
+		session, err := b.sessionOf(id)
+		if err != nil {
+			return 0, err
+		}
+		joined, err, _ := b.follows.Do(fmt.Sprintf("%p/%s", session, domain.Fold(name)), func() (any, error) {
+			return session.Follow(ctx, name)
+		})
+		if err != nil {
+			if errors.Is(err, ircconn.ErrUnanswered) {
+				return 0, fmt.Errorf("%w: %s", ErrRefused, unanswered)
+			}
+			return 0, b.offline(err)
+		}
+		confirmed = session
+		alreadyJoined = joined.(bool)
+	}
+
 	return perform(ctx, b, func(ctx context.Context) (domain.BufferID, error) {
 		running, err := b.running(id)
 		if err != nil {
 			return 0, err
 		}
+		if confirmed != nil && running.session != confirmed {
+			return 0, ErrOffline
+		}
 		config := b.configOf(running)
-		if !slices.ContainsFunc(config.Channels, sameChannel(name)) {
+		index := slices.IndexFunc(config.Channels, sameChannel(name))
+		if confirmed != nil && (alreadyJoined || index >= 0) {
+			if room, ok := running.buffers[domain.Fold(name)]; ok {
+				return room, nil
+			}
+			if index >= 0 {
+				name = config.Channels[index].Name
+			}
+		}
+		if index < 0 {
 			config.Channels = append(slices.Clone(config.Channels), domain.ChannelConfig{Name: name})
 		}
 		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
@@ -193,8 +229,11 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 			}
 		}
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
-		if session, err := b.sessionOf(id); err == nil {
-			session.Join(ircconn.Channel{Name: name, Key: config.Secrets.ChannelKeys[name]})
+		channel := ircconn.Channel{Name: name, Key: config.Secrets.ChannelKeys[name]}
+		if confirmed != nil {
+			confirmed.Remember(channel)
+		} else if session, err := b.sessionOf(id); err == nil {
+			session.Join(channel)
 		}
 		return buffer.ID, nil
 	})

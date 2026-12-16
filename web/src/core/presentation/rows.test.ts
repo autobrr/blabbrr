@@ -41,6 +41,17 @@ describe("channel references in messages", () => {
     expect(body.pieces.map(piece => piece.text).join("")).toBe(text)
   })
 
+  it("leaves international sentence punctuation outside channel names and picks the first web preview", () => {
+    const text = "هل #help؟ #room؛ #日本語。 #group！ #c++ https://example.org/a#one https://example.org/b"
+    const body = messageBody(line(1, { text }), false, noNicks)
+    expect(body.links).toEqual([
+      ...["#help", "#room", "#日本語", "#group", "#c++"].map(channel => ({ buffer: 1, channel })),
+      "https://example.org/a#one", "https://example.org/b",
+    ])
+    expect(body.preview).toBe("https://example.org/a#one")
+    expect(body.pieces.map(piece => piece.text).join("")).toBe(text)
+  })
+
   it("keeps one link across styles and nicknames inside a quoted reply", () => {
     const style = [{ text: "ash: > #bi" }, { text: "rch", bold: true }, { text: "?" }]
     const reply = { to: 1, nick: "ash", snippet: "hello", certainty: "explicit" as const, body: "> #birch?" }

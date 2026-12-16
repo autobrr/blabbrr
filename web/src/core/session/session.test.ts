@@ -1149,31 +1149,33 @@ describe("session", () => {
     expect(loaded).toContain(9)
   })
 
-  it("follows a channel on the message network using IRC names without joining again", async () => {
-    const { session, sends } = await started([], {
+  it("asks the message network to resolve even an open channel and waits for confirmation", async () => {
+    const { session, sends, flush } = await started([], {
       networks: [network, { ...network, id: 2 }],
-      buffers: [buffer(1, { name: "#Help[EU]" }), buffer(2, { kind: "query", network: 2, name: "fox" }),
-        buffer(3, { network: 2, name: "#Help[EU]" })],
+      buffers: [buffer(1, { name: "#ος" }), buffer(2, { kind: "query", network: 2, name: "fox" }),
+        buffer(3, { network: 2, name: "#ος" }), buffer(4, { network: 2, name: "#οσ" })],
     })
-    session.open(1)
-    session.followChannel(2, "#help{eu}")
-    expect(session.getState().active).toBe(3)
-    session.followChannel(3, "#HELP[EU]")
-    expect(sends).toHaveLength(0)
+    session.open(2)
+    session.followChannel(2, "#ΟΣ")
+    expect(session.getState().active).toBe(2)
+    expect(sends).toMatchObject([{ buffer: 2, body: { text: "/join #ΟΣ", follow: true } }])
+    sends[0]?.resolve({ messages: [], partial: false, opened: 4 })
+    await flush()
+    expect(session.getState().active).toBe(4)
   })
 
-  it.each([
-    { name: "#İ", same: "#i", distinct: "#i\u0307" },
-    { name: "#ΑΣ", same: "#ασ", distinct: "#ας" },
-  ])("matches $name using the server's simple lowercase mapping", async ({ name, same, distinct }) => {
-    const { session, sends } = await started([], { buffers: [buffer(1), buffer(2, { name })] })
+  it("retries a refused join even when the channel has an open transcript", async () => {
+    const { session, sends, flush } = await started([], { buffers: [buffer(1), buffer(2, { name: "#full" })] })
     session.open(1)
-    session.followChannel(1, distinct)
-    expect(sends).toMatchObject([{ buffer: 1, body: { text: "/join " + distinct } }])
-    expect(session.getState().active).toBe(1)
-    session.followChannel(1, same)
+    session.followChannel(1, "#full")
+    sends[0]?.reject(new ApiError("rejected", "Cannot join channel (+l)", 409))
+    await flush()
+    expect(session.getState()).toMatchObject({ active: 1, notice: "Cannot join channel (+l)" })
+    session.followChannel(1, "#full")
+    expect(sends).toHaveLength(2)
+    sends[1]?.resolve({ messages: [], partial: false, opened: 2 })
+    await flush()
     expect(session.getState().active).toBe(2)
-    expect(sends).toHaveLength(1)
   })
 
   it("rejoins a closed room on the source network and waits for it to open", async () => {

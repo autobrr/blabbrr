@@ -1,5 +1,5 @@
-import { folded, type Buffer, type Member } from "@/protocol"
-import { sameNick } from "./roster"
+import type { Buffer, Member } from "@/protocol"
+import { folded, sameNick } from "./roster"
 
 export type NickHit = { readonly from: number; readonly to: number; readonly nick: string; readonly self: boolean }
 

@@ -58,7 +58,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandCloseQuery:
 		return Sent{}, b.closeQuery(ctx, buffer)
 	case commandJoin:
-		opened, err := b.joinChannel(ctx, buffer.Network, parsed.target, parsed.key)
+		opened, err := b.joinChannel(ctx, buffer.Network, parsed.target, parsed.key, request.Follow)
 		return Sent{Opened: opened}, err
 	case commandPart:
 		return Sent{}, b.partChannel(ctx, buffer.Network, parsed.target, parsed.text)

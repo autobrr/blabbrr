@@ -409,6 +409,7 @@ pub struct Row {
     pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
     pub links: Vec<TextLink>,
+    pub preview: Option<String>,
     pub quote: bool,
 }
 

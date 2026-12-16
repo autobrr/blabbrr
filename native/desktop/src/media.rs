@@ -154,8 +154,7 @@ impl Window {
                     continue;
                 };
                 let m = &self.chat.lines[item.first];
-                let preview = item.urls().next();
-                if let Some(url) = preview {
+                if let Some(url) = item.preview.as_deref() {
                     let key = (m.buffer, url.to_owned());
                     if let Some(v) = self.media.cards.get(&key) {
                         if let Some(token) = v["picture"]["token"].as_str() {
@@ -204,7 +203,7 @@ impl Window {
         self.version += 1;
     }
     pub fn card(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> Option<El> {
-        let url = item.urls().next()?;
+        let url = item.preview.as_deref()?;
         let room = m.buffer;
         let id = m.id;
         let v = self.media.cards.get(&(room, url.to_owned()))?;

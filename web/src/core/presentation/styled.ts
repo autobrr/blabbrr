@@ -25,6 +25,7 @@ export function quoteCut(text: string): number {
 
 const linkToken = /(?<=^|\s)https?:\/\/\S*|(?<=^|[\s([{"'“‘<,])#[^\s,:<>\p{Cc}]+/giu
 const trailing = /[.,;:!?)\]}'"]+$/
+const sentenceEnd = /[\p{Sentence_Terminal}\p{Pe}\p{Pf}.,;'"…、，؛،；：]/u
 const pairs: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" }
 
 function channelName(token: string): string {
@@ -35,7 +36,7 @@ function channelName(token: string): string {
     const close = pairs[char]
     if (close) closers.push(close)
     if (char === closers.at(-1)) closers.pop()
-    else if (".;!?)]}'\"”’…。！？、，".includes(char)) continue
+    else if (sentenceEnd.test(char)) continue
     end = i + 1
   }
   return token.slice(0, end)
@@ -62,7 +63,9 @@ function linksIn(text: string, buffer?: BufferId) {
 export function messageBody(message: Message, showReply: boolean, nicks: NickFinder) {
   const said = shownOf(message, showReply)
   const cut = quoteCut(said)
-  return { quote: cut > 0, ...shownText(message.text, message.style, said.slice(cut), nicks, message.buffer) }
+  const body = shownText(message.text, message.style, said.slice(cut), nicks, message.buffer)
+  const preview = body.links.find(target => typeof target === "string")
+  return { quote: cut > 0, ...body, preview }
 }
 
 function coloured(look: Look | null): boolean {

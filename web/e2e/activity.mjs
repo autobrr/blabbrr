@@ -739,11 +739,15 @@ function channelStream() {
       let body = ""
       res.req.on("data", chunk => { body += chunk })
       res.req.on("end", () => {
-        const { text } = JSON.parse(body)
+        const { text, follow } = JSON.parse(body)
+        assert.equal(follow, true)
         commands.push(text)
         if (text === "/join #locked") {
           res.writeHead(400)
           return res.end('{"error":"Invite only"}')
+        }
+        if (text === "/join #COFFEE") {
+          return res.end(JSON.stringify({ messages: [], partial: false, opened: 4 }))
         }
         assert.equal(text, "/join #support")
         stream.emit("buffer", room(7, "#support"))
@@ -758,7 +762,7 @@ function channelStream() {
     } else return stream(path, res)
     return true
   }
-  return Object.assign(receive, { verify: () => assert.deepEqual(commands, ["/join #locked", "/join #support"]) })
+  return Object.assign(receive, { verify: () => assert.deepEqual(commands, ["/join #locked", "/join #COFFEE", "/join #support"]) })
 }
 
 async function channelLinks(url) {
