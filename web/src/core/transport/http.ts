@@ -94,11 +94,12 @@ export class ApiError extends Error {
 
 export type { PageCursor }
 
-export type SendBody = { text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
+export type SendBody = { follow?: true; text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
 
 export type NetworkSetup = {
   preset: string
   values: Record<string, string>
+  secrets?: Record<string, string>
   channels: string[]
   joinAnnounce: boolean
   address?: string
@@ -112,7 +113,9 @@ export type NetworkEdit = {
   account: string
   accountPassword?: string
   serverPassword?: string
-  inviteCommands: string[]
+  inviteCommands?: string[]
+  invites?: { id?: string; text?: string }[]
+  inviteSecrets?: Record<string, string | null>
   website: string
 }
 
@@ -177,6 +180,8 @@ export type Api = {
   readonly addNetwork: (setup: NetworkSetup) => Promise<NetworkStatus>
   readonly networkSettings: (network: NetworkId, signal?: AbortSignal) => Promise<NetworkSettings>
   readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<NetworkStatus>
+  readonly checkOperatorTransport: () => void
+  readonly signInOperator: (network: NetworkId, connection: string, name: string, password: string) => Promise<undefined>
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<NetworkStatus>
   readonly removeNetwork: (network: NetworkId) => Promise<undefined>
   readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
@@ -211,7 +216,7 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
@@ -227,6 +232,8 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
         method,
         signal,
         credentials: "same-origin",
+        mode: options.sensitive ? "same-origin" : undefined,
+        redirect: options.sensitive ? "error" : undefined,
         ...(options.file === undefined ? {
           headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -252,7 +259,8 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
 async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
   const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
   if (status < 200 || status >= 300) {
-    throw new ApiError(failureFor(status), errorText(payload) ?? `The server answered ${status}.`, status)
+    const message = options.sensitive ? null : errorText(payload)
+    throw new ApiError(failureFor(status), message ?? `The server answered ${status}.`, status)
   }
   try {
     return parser.parse(payload)
@@ -297,6 +305,16 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
 export function createApi(options: ApiOptions = {}): Api {
   const exchange = options.exchange ?? browserExchange(options)
   const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
+  const checkOperatorTransport = () => {
+    let site = options.site?.()
+    if (!options.exchange) {
+      const path = (options.root ?? "") + "/api"
+      site = URL.canParse(path, site) ? new URL(path, site).origin : ""
+    }
+    if (site?.startsWith("https://")) return
+    if (site && /^http:\/\/(?:127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/|$)/.test(site)) return
+    throw new ApiError("rejected", "Connect to blabbrr over HTTPS before signing in as an IRC operator.")
+  }
   return {
     me: () => request("GET", "/api/auth/me", account),
     setupState: () => request("GET", "/api/auth/check-setup", setupState),
@@ -327,6 +345,13 @@ export function createApi(options: ApiOptions = {}): Api {
     addNetwork: (setup) => request("POST", "/api/networks", networkStatus, { body: setup }),
     networkSettings: (network, signal) => request("GET", `/api/networks/${network}`, networkSettings, { signal }),
     editNetwork: (network, edit) => request("PUT", `/api/networks/${network}`, networkStatus, { body: edit }),
+    checkOperatorTransport,
+    signInOperator: async (network, connection, name, password) => {
+      checkOperatorTransport()
+      return request("POST", `/api/networks/${network}/operator`, nothing, {
+        body: { connection, name, password }, timeoutMs: sendTimeoutMs, sensitive: true,
+      })
+    },
     setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
     muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted: true, minutes } }),
     muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted } }),

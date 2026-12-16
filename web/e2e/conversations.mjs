@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, openPage, openSettings, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, openPage, openSettings, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
@@ -72,7 +72,7 @@ async function touchMenus(url) {
 async function measure(name, panel) {
   for (const width of [1040, 640, 639, 390, 320, 1280]) {
     await page.setViewportSize({ width, height: 800 })
-    const drawer = width < 640 && (name === "conversation" || name === "private" || name === "blowfish")
+    const drawer = width < 640 && (name === "conversation" || name === "private" || name === "blowfish" || name === "operator")
     const frame = panel.and(page.locator(`[data-slot="${drawer ? "drawer" : "dialog"}-content"][data-state="open"]`))
     await frame.evaluate(async (node) => {
       await new Promise(requestAnimationFrame)
@@ -81,6 +81,151 @@ async function measure(name, panel) {
     dialogs[name + width] = await frame.boundingBox()
     assert.equal(await frame.evaluate((node) => node.scrollWidth <= node.clientWidth), true, name + width)
   }
+}
+
+async function operatorSignIn() {
+  const composer = page.locator(".composer textarea")
+  const choices = page.getByRole("listbox", { name: "Commands" })
+  const note = page.locator(".mentions-note")
+  const form = page.getByRole("dialog", { name: /· Operator sign-in$/ })
+  const name = form.getByLabel("Operator name", { exact: true })
+  const password = form.getByLabel("Password", { exact: true })
+  const caption = page.locator(".stage-where")
+  const fixture = "simnet operator fixture"
+  const failed = "rejected operator fixture"
+  const containsSecret = text => text.includes(fixture) || text.includes(failed)
+  const enter = async text => {
+    await composer.fill(text)
+    await composer.press("Enter")
+  }
+
+  await options.click()
+  await page.getByRole("menuitem", { name: "Open server messages" }).click()
+  await page.locator(".stage-title h1", { hasText: "Simnet" }).waitFor()
+  await composer.fill("/wHo")
+  await choices.waitFor()
+  const commands = await choices.locator(".mention-nick").allTextContents()
+  assert.deepEqual(commands, ["/who", "/whois", "/whowas"])
+  const commandStyles = await choices.locator(".mention-nick").evaluateAll(nodes =>
+    nodes.map(node => ({ ink: getComputedStyle(node).color, left: node.getBoundingClientRect().left })))
+  assert.equal(new Set(commandStyles.map(style => style.ink)).size, 1)
+  const noteLeft = await note.evaluate(node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft))
+  assert.ok(commandStyles.every(style => Math.abs(style.left - noteLeft) <= 1))
+  const who = await note.textContent()
+  assert.match(who, /matching users/)
+  await composer.press("ArrowDown")
+  await composer.press("Enter")
+  assert.equal(await composer.inputValue(), "/whois ")
+  await composer.fill("/kLi")
+  const kline = await note.textContent()
+  assert.match(kline, /IRC operator.*varies by server/)
+  await composer.press("Tab")
+  assert.equal(await composer.inputValue(), "/kline ")
+  const forwarded = page.waitForRequest(request => request.url().endsWith("/messages") && request.method() === "POST")
+  await enter("/mo")
+  assert.equal((await forwarded).postDataJSON().text, "/mo")
+  await page.locator(".row", { hasText: "Unknown command" }).first().waitFor()
+
+  const address = "127.0.0.1:" + process.env.BLABBRR_SIM_PORT
+  assert.match(address, /^127\.0\.0\.1:\d+$/)
+  const added = await page.request.post(origin + "/api/networks", { headers: writeHeaders, maxRedirects: 0,
+    data: { preset: "custom", values: { nick: "chime" }, channels: ["#op-proof"], joinAnnounce: false, address, tls: false } })
+  assert.equal(added.status(), 201)
+  const { id } = await added.json()
+  const path = origin + "/api/networks/" + id
+  const room = page.locator(".sidebar .room", { hasText: "#op-proof" }).first()
+  await room.click()
+  await page.locator(".stage-title [data-phase=ready]").waitFor()
+
+  let leaked = false
+  let attempts = 0
+  page.on("request", request => {
+    if (request.url() === path + "/operator" && request.method() === "POST") {
+      const body = request.postDataJSON()
+      attempts++
+      leaked ||= body.name !== "simop" || !body.connection || body.password !== (attempts === 1 ? failed : fixture)
+    } else if (containsSecret(request.postData() ?? "")) leaked = true
+  })
+  for (const prefix of ["/oper simop ", "/raw @test=value :source oPeR simop "]) {
+    await composer.fill(prefix + fixture)
+    assert.ok(!containsSecret(await composer.inputValue()))
+  }
+  await enter("/oper")
+  await form.waitFor()
+  assert.equal(await name.evaluate(input => input === document.activeElement), true)
+  await measure("operator", form)
+  for (const width of [320, 390, 639]) {
+    const box = dialogs["operator" + width]
+    assert.ok(box.height < 400 && Math.abs(box.y + box.height - 800) <= 1, JSON.stringify(box))
+  }
+  const submit = form.getByRole("button", { name: "Sign in", exact: true })
+  assert.ok(await submit.isDisabled())
+  await name.fill("simop")
+  assert.ok(await submit.isDisabled())
+  await password.fill(fixture)
+  assert.ok(await submit.isEnabled())
+  assert.ok(await password.evaluate(input => input.autocomplete === "off" &&
+    getComputedStyle(input).getPropertyValue("-webkit-text-security") === "disc"))
+  await form.getByRole("button", { name: "Cancel" }).click()
+  await form.waitFor({ state: "hidden" })
+  await enter("/oPeR simop")
+  await form.waitFor()
+  assert.equal(await name.inputValue(), "simop")
+  assert.ok(await password.evaluate(input => input === document.activeElement && !input.value))
+  await password.fill(fixture)
+  await page.keyboard.press("Escape")
+  await form.waitFor({ state: "hidden" })
+  assert.equal(attempts, 0)
+  assert.equal(await composer.inputValue(), "")
+
+  const signIn = async secret => {
+    await password.fill(secret)
+    const result = page.waitForResponse(response => response.url() === path + "/operator")
+    await password.press("Enter")
+    return (await result).status()
+  }
+  await enter("/oper simop")
+  const logged = problems.length
+  assert.equal(await signIn(failed), 409)
+  await form.getByRole("alert").filter({ hasText: "rejected" }).waitFor()
+  assert.ok(!await password.inputValue())
+  assert.ok(await submit.isDisabled())
+  assert.ok(await form.locator(".sheet-body").getByRole("alert").isVisible())
+  const rejection = await form.getByRole("alert").textContent()
+  assert.ok(!containsSecret(rejection))
+  assert.doesNotMatch(await caption.textContent(), /IRC operator/)
+  const conflict = problems.findIndex((problem, index) => index >= logged && /^error: Failed to load resource: .*409/.test(problem))
+  if (conflict >= 0) problems.splice(conflict, 1)
+  assert.equal(await signIn(fixture), 204)
+  await form.waitFor({ state: "hidden" })
+  await caption.filter({ hasText: "IRC operator" }).waitFor()
+  const status = await caption.textContent()
+  await composer.press("ArrowUp")
+  assert.equal(await composer.inputValue(), "")
+  await page.click(".room:has-text('#lounge')")
+  assert.doesNotMatch(await caption.textContent(), /IRC operator/)
+  await room.click()
+  await caption.filter({ hasText: "IRC operator" }).waitFor()
+  await enter("/quote MODE chime -o")
+  await caption.filter({ hasText: "IRC operator" }).waitFor({ state: "hidden" })
+  await enter("/oper simop")
+  assert.equal(await signIn(fixture), 204)
+  await caption.filter({ hasText: "IRC operator" }).waitFor()
+  await enter("/oper")
+  await password.fill(fixture)
+  for (const connected of [false, true]) {
+    const response = await page.request.put(path + "/connected", { headers: writeHeaders, maxRedirects: 0, data: { connected } })
+    assert.ok(response.ok())
+    await page.locator(`.stage-title [data-phase=${connected ? "ready" : "stopped"}]`).waitFor()
+    await form.waitFor({ state: "hidden" })
+    assert.doesNotMatch(await caption.textContent(), /IRC operator/)
+  }
+  assert.equal(attempts, 3)
+  assert.ok(!leaked && !problems.some(containsSecret))
+  assert.ok(!containsSecret(await page.locator("body").innerText()))
+  assert.ok(!await page.evaluate(keys => keys.some(key => JSON.stringify(localStorage).includes(key)), [fixture, failed]))
+  assert.equal(await composer.inputValue(), "")
+  return { commands, who, kline, rejection, status }
 }
 
 try {
@@ -107,8 +252,14 @@ try {
   await options.click()
   await join.click()
   await measure("conversation", form)
-  await form.getByLabel("Channel key (optional)").fill("masked")
-  assert.equal(await form.getByLabel("Channel key (optional)").evaluate((field) => getComputedStyle(field).webkitTextSecurity), "disc")
+  const channelKey = form.getByLabel("Channel key (optional)")
+  const showKey = form.getByRole("button", { name: "Show", exact: true })
+  await showKey.click()
+  await channelKey.fill("visible")
+  assert.equal(await channelKey.evaluate((field) => field.hasAttribute("data-masked")), false)
+  await channelKey.clear()
+  await channelKey.fill("masked")
+  assert.equal(await channelKey.evaluate((field) => getComputedStyle(field).webkitTextSecurity), "disc")
   await page.keyboard.press("Escape")
   await form.waitFor({ state: "hidden" })
   await page.keyboard.press("Control+k")
@@ -331,6 +482,8 @@ try {
   await line.and(page.locator("[data-flash]")).waitFor()
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   await touchMenus(link.href)
+  conversations.operator = await operatorSignIn()
+  assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   console.log(JSON.stringify({ conversations, dialogs }))
 } finally {
   await browser.close()

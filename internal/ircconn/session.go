@@ -3,6 +3,7 @@ package ircconn
 import (
 	"cmp"
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -93,8 +94,10 @@ type Config struct {
 	AccountPassword string
 	ServerPassword  string
 	InviteCommands  []string
-	OnceCommands    []string
-	OnceSent        func()
+	OnceCommands    []domain.PreparedInvite
+	Problems        []string
+	BeginOnce       func() bool
+	OnceSent        func([]string)
 	Channels        []Channel
 	Ignored         []string
 	Keys            map[string]domain.CipherKey
@@ -144,10 +147,12 @@ type Line struct {
 }
 
 type Status struct {
-	Phase   domain.NetworkPhase
-	Nick    string
-	Detail  string
-	Support Support
+	Phase      domain.NetworkPhase
+	Connection string
+	Operator   bool
+	Nick       string
+	Detail     string
+	Support    Support
 }
 
 type Sink interface {
@@ -173,8 +178,12 @@ type Session struct {
 	roster        *roster.Roster
 	authenticated bool
 	onceSent      bool
+	onceNext      int
 	authTimer     *time.Timer
 	generation    uint64
+	connection    string
+	operator      bool
+	operReply     chan error
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
@@ -478,6 +487,18 @@ func (s *Session) run(ctx context.Context) {
 
 func (s *Session) report(phase domain.NetworkPhase, detail string) {
 	status := Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail}
+	if phase == domain.PhaseReady {
+		s.mu.Lock()
+		if !s.registered {
+			s.mu.Unlock()
+			return
+		}
+		if s.connection == "" {
+			s.connection = cryptorand.Text()
+		}
+		status.Connection, status.Operator = s.connection, s.operator
+		s.mu.Unlock()
+	}
 	if phase == domain.PhaseReady || phase == domain.PhaseJoining {
 		status.Support = s.support()
 	}
@@ -527,6 +548,8 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 func (s *Session) onDisconnected() {
 	s.mu.Lock()
 	s.registered = false
+	s.connection, s.operator = "", false
+	s.finishOperLocked(ErrOffline)
 	s.caps = nil
 	if s.topics.fallback != nil {
 		close(s.topics.fallback)
@@ -564,7 +587,7 @@ func (s *Session) markAuthenticated() {
 	case pending:
 		s.joinChannels()
 	case late:
-		s.sendOnce()
+		s.sendOnce(s.whisper)
 	}
 }
 
@@ -583,6 +606,9 @@ func (s *Session) finishAuthentication(generation uint64) {
 
 func (s *Session) joinChannels() {
 	s.report(domain.PhaseJoining, "")
+	for _, problem := range s.config.Problems {
+		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
+	}
 	for _, command := range s.config.InviteCommands {
 		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
 		if found && bot != "" {
@@ -595,45 +621,56 @@ func (s *Session) joinChannels() {
 	channels := slices.Clone(s.channels)
 	s.mu.Unlock()
 	if once {
-		s.sendOnce()
+		s.sendOnce(s.whisper)
 	}
 	for _, channel := range channels {
-		s.join(channel)
+		_ = s.join(channel)
 	}
 	if len(channels) == 0 {
 		s.report(domain.PhaseReady, "")
 	}
 }
 
-func (s *Session) sendOnce() {
-	for _, command := range s.config.OnceCommands {
-		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
-		if !found || bot == "" {
-			continue
+// Both authentication paths claim the batch under s.mu before calling this.
+// On reconnect, retry only the suffix that never left this connection.
+func (s *Session) sendOnce(write func(string, string) error) {
+	if s.config.BeginOnce != nil && !s.config.BeginOnce() {
+		return
+	}
+	var sent []string
+	for _, invite := range s.config.OnceCommands[s.onceNext:] {
+		bot, message, found := strings.Cut(invite.Command, " ")
+		if !found || bot == "" || write(bot, message) != nil {
+			break
 		}
-		if err := s.whisper(bot, message); err != nil {
-			s.mu.Lock()
-			s.onceSent = false
-			s.mu.Unlock()
-			return
-		}
+		sent = append(sent, invite.ID)
 	}
 	if s.config.OnceSent != nil {
-		s.config.OnceSent()
+		s.config.OnceSent(sent)
 	}
+	s.mu.Lock()
+	s.onceNext += len(sent)
+	s.onceSent = s.onceNext == len(s.config.OnceCommands)
+	s.mu.Unlock()
 }
 
-func (s *Session) Join(channel Channel) {
+func (s *Session) Remember(channel Channel, generation uint64) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation != 0 && (!s.registered || s.generation != generation) {
+		return false
+	}
 	if index := slices.IndexFunc(s.channels, named(channel.Name)); index >= 0 {
 		s.channels[index] = channel
 	} else {
 		s.channels = append(s.channels, channel)
 	}
-	registered := s.registered
-	s.mu.Unlock()
-	if registered {
-		s.join(channel)
+	return s.registered
+}
+
+func (s *Session) Join(channel Channel) {
+	if s.Remember(channel, 0) {
+		_ = s.join(channel)
 	}
 }
 
@@ -669,6 +706,9 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	if err != nil {
 		return ErrEmpty
+	}
+	if message.Command == "OPER" || IsOperatorLine(line) {
+		return ErrOperatorPrompt
 	}
 	var spoken []string
 	if slices.Contains(spokenVerbs, strings.ToUpper(message.Command)) && len(message.Params) > 1 {
@@ -717,12 +757,11 @@ func named(name string) func(Channel) bool {
 	return func(channel Channel) bool { return domain.Fold(channel.Name) == folded }
 }
 
-func (s *Session) join(channel Channel) {
+func (s *Session) join(channel Channel) error {
 	if channel.Key != "" {
-		_ = s.conn.Send("JOIN", channel.Name, channel.Key)
-		return
+		return s.conn.Send("JOIN", channel.Name, channel.Key)
 	}
-	_ = s.conn.Join(channel.Name)
+	return s.conn.Join(channel.Name)
 }
 
 func (s *Session) configured(channel string) (Channel, bool) {
@@ -911,7 +950,7 @@ func (s *Session) onInvite(message ircmsg.Message) {
 		return
 	}
 	if channel, ok := s.configured(message.Params[1]); ok {
-		s.join(channel)
+		_ = s.join(channel)
 	}
 }
 

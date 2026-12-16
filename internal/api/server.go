@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -153,6 +154,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Get("/networks/{network}", server.networkSettings)
 				bounded.Put("/networks/{network}", server.editNetwork)
 				bounded.Put("/networks/{network}/connected", server.setConnected)
+				bounded.Post("/networks/{network}/operator", server.signInOperator)
 				bounded.Put("/networks/{network}/muted", server.muteNetwork)
 				bounded.Get("/networks/{network}/icon", server.networkIcon)
 				bounded.Delete("/networks/{network}", server.removeNetwork)
@@ -222,6 +224,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text      string            `json:"text"`
 		ClientTag string            `json:"clientTag"`
+		Follow    bool              `json:"follow"`
 		ReplyTo   domain.MessageID  `json:"replyTo"`
 		Quote     bouncer.QuoteMode `json:"quote"`
 	}
@@ -229,7 +232,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sent, err := s.chat.Send(r.Context(), bouncer.SendRequest{
-		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, ReplyTo: body.ReplyTo, Quote: body.Quote,
+		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote,
 	})
 	partial := errors.Is(err, bouncer.ErrPartialSend)
 	if err != nil && !partial {
@@ -508,6 +511,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Preset       string            `json:"preset"`
 		Values       map[string]string `json:"values"`
+		Secrets      map[string]string `json:"secrets"`
 		Channels     []string          `json:"channels"`
 		JoinAnnounce bool              `json:"joinAnnounce"`
 		Address      string            `json:"address"`
@@ -527,7 +531,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	if body.TLS != nil {
 		preset.TLS = *body.TLS
 	}
-	config, err := preset.Plan(presets.Setup{Values: body.Values, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
+	config, err := preset.Plan(presets.Setup{Values: body.Values, Secrets: body.Secrets, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -559,16 +563,24 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Address         string   `json:"address"`
-		TLS             bool     `json:"tls"`
-		Nick            string   `json:"nick"`
-		Account         string   `json:"account"`
-		AccountPassword *string  `json:"accountPassword"`
-		ServerPassword  *string  `json:"serverPassword"`
-		InviteCommands  []string `json:"inviteCommands"`
-		Website         string   `json:"website"`
+		Address         string               `json:"address"`
+		TLS             bool                 `json:"tls"`
+		Nick            string               `json:"nick"`
+		Account         string               `json:"account"`
+		AccountPassword *string              `json:"accountPassword"`
+		ServerPassword  *string              `json:"serverPassword"`
+		InviteCommands  jsontext.Value       `json:"inviteCommands"`
+		InviteBase      []string             `json:"inviteBase"`
+		InviteRevision  string               `json:"inviteRevision"`
+		Invites         []bouncer.InviteEdit `json:"invites"`
+		InviteSecrets   map[string]*string   `json:"inviteSecrets"`
+		Website         string               `json:"website"`
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if body.InviteCommands != nil {
+		respondError(w, http.StatusBadRequest, "Please update your client and reopen Edit network. No changes were saved.")
 		return
 	}
 	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
@@ -578,7 +590,10 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		Account:         body.Account,
 		AccountPassword: body.AccountPassword,
 		ServerPassword:  body.ServerPassword,
-		InviteCommands:  body.InviteCommands,
+		InviteBase:      body.InviteBase,
+		InviteRevision:  body.InviteRevision,
+		Invites:         body.Invites,
+		InviteSecrets:   body.InviteSecrets,
 		Website:         body.Website,
 	})
 	if err != nil {
@@ -586,6 +601,26 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func (s *Server) signInOperator(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.NetworkID](w, r, "network")
+	if !ok {
+		return
+	}
+	var body struct {
+		Connection string `json:"connection"`
+		Name       string `json:"name"`
+		Password   string `json:"password"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.chat.SignInOperator(r.Context(), id, body.Connection, body.Name, body.Password); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) setConnected(w http.ResponseWriter, r *http.Request) {
@@ -740,7 +775,9 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired
-	case errors.Is(err, auth.ErrThrottled):
+	case errors.Is(err, bouncer.ErrOperatorTLS):
+		status = http.StatusPreconditionFailed
+	case errors.Is(err, auth.ErrThrottled), errors.Is(err, bouncer.ErrOperatorPending):
 		status = http.StatusTooManyRequests
 	case errors.Is(err, history.ErrNotFound):
 		status = http.StatusNotFound

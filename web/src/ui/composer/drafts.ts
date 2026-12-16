@@ -2,7 +2,7 @@ import { createRef, useCallback, useSyncExternalStore } from "react"
 
 import { appendMention, createComposer, insertLink } from "@/core/presentation"
 import type { PendingReply } from "@/core/timeline"
-import type { Attachment, BufferId, QuoteMode } from "@/protocol"
+import { guardDraft, type Attachment, type BufferId, type QuoteMode } from "@/protocol"
 
 export type DraftState = { readonly text: string; readonly replyTo: PendingReply | null; readonly quote: QuoteMode }
 
@@ -45,6 +45,10 @@ export function createDrafts(port: Port) {
 
   function change(buffer: BufferId, patch: Partial<DraftState>, recalling = false) {
     commands.edited(buffer, recalling)
+    if (patch.text) {
+      const replacement = guardDraft(patch.text)
+      if (replacement !== null) patch = { ...patch, text: replacement }
+    }
     if (patch === blank) drafts.delete(buffer)
     else drafts.set(buffer, { ...read(buffer), ...patch })
     listeners.forEach((listener) => listener())

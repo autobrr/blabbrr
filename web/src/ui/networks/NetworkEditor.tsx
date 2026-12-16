@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { Plus, X } from "lucide-react"
+import { Plus, Undo2, X } from "lucide-react"
 import { useId, useState } from "react"
 
 import { networkEditor } from "@/core/presentation"
@@ -51,6 +51,21 @@ function EditorBody({ network, onDone }: { network: NetworkId; onDone: () => voi
   return <EditForm settings={settings.data} onDone={onDone} />
 }
 
+function InviteInput({ masked, ...props }: { masked: boolean } & React.ComponentProps<typeof TextInput>) {
+  return masked ? <SecretInput {...props} revealable={!!props.value} /> : <TextInput {...props} />
+}
+
+const named = "secret-"
+
+function secretValue(draft: networkEditor.Draft, key: string): string {
+  return (key.startsWith(named) ? networkEditor.namedSecret(draft, key.slice(named.length)) : draft[key as "accountPassword" | "serverPassword"]) ?? ""
+}
+
+function setSecret(draft: networkEditor.Draft, key: string, value: string | null): networkEditor.Draft {
+  if (!key.startsWith(named)) return { ...draft, [key]: value }
+  return { ...draft, secrets: { ...draft.secrets, [key.slice(named.length)]: value } }
+}
+
 type Saving = { readonly kind: "idle" } | { readonly kind: "saving" } | { readonly kind: "failed"; readonly reason: string }
 
 function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () => void }) {
@@ -64,7 +79,11 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
   const update = (patch: Partial<networkEditor.Draft>) => setDraft({ ...draft, ...patch })
 
   const submit = async () => {
-    if (saving || panel.invalid) return
+    if (saving) return
+    if (panel.invalid) {
+      setState({ kind: "failed", reason: panel.invalid.reason })
+      return
+    }
     setState({ kind: "saving" })
     try {
       await session.submitForm(session.editNetwork(settings.id, networkEditor.change(draft)))
@@ -99,8 +118,10 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
                 <small>{field.hint}</small>
                 {field.rows.map((row, i) => (
                   <div key={row.key} className="invite-row">
-                    <SecretInput
+                    <InviteInput
+                      masked={row.masked}
                       aria-label={row.label}
+                      placeholder={row.placeholder}
                       value={invites[i]?.value ?? ""}
                       onChange={(event) => update({ invites: invites.map((item) => item.key === row.key ? { ...item, value: event.target.value } : item) })}
                     />
@@ -119,30 +140,37 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
               </fieldset>
             )
           case "text":
-          case "secret":
+          case "secret": {
+            const value = field.kind === "secret" ? secretValue(draft, field.key) : draft[field.key]
             return (
-              <div key={key} className="form-field">
+              <div key={key} className={key.startsWith(named) ? "form-field invite-key" : "form-field"}>
                 <Label htmlFor={id}>{label}</Label>
                 {field.kind === "secret" ? (
-                  <SecretInput
-                    id={id} value={draft[field.key] ?? ""} disabled={field.disabled} placeholder={field.placeholder}
-                    onChange={(event) => update({ [field.key]: event.target.value })}
-                  />
+                  <div className="secret-row">
+                    <SecretInput
+                      id={id} value={value} revealable={!!value} disabled={field.disabled} placeholder={field.placeholder}
+                      onChange={(event) => setDraft(setSecret(draft, field.key, event.target.value))}
+                    />
+                    {field.toggle && (
+                      <Button
+                        type="button" variant="ghost" size="icon" aria-label={field.toggle} title={field.toggle}
+                        onClick={() => setDraft(setSecret(draft, field.key, field.disabled ? "" : null))}
+                      >
+                        {field.disabled ? <Undo2 aria-hidden /> : <X aria-hidden />}
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   <TextInput
-                    id={id} value={draft[field.key]} required={field.required} inputMode={key === "website" ? "url" : undefined}
+                    id={id} value={value} required={field.required} inputMode={key === "website" ? "url" : undefined}
                     placeholder={"placeholder" in field ? field.placeholder : undefined}
                     onChange={(event) => update({ [field.key]: event.target.value })}
                   />
                 )}
                 {"hint" in field && field.hint !== undefined && <small>{field.hint}</small>}
-                {field.kind === "secret" && field.toggle && (
-                  <Button type="button" variant="link" className="h-auto justify-self-start p-0 font-normal" onClick={() => update({ [field.key]: field.disabled ? "" : null })}>
-                    {field.toggle}
-                  </Button>
-                )}
               </div>
             )
+          }
         }
       })}
     </SheetForm>

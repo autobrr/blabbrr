@@ -16,7 +16,8 @@ func autobrrCommand(load func() settings) *cobra.Command {
 	root := &cobra.Command{Use: "autobrr", Short: "Manage read-only access to live IRC announcements"}
 	run := func(command *cobra.Command, args []string) error {
 		ctx := command.Context()
-		db, err := findDatabase(load().DataDir)
+		config := load()
+		db, err := findDatabase(config.DataDir)
 		if err != nil {
 			return err
 		}
@@ -24,7 +25,7 @@ func autobrrCommand(load func() settings) *cobra.Command {
 		if _, err := os.Stat(db.path); err != nil {
 			return fmt.Errorf("find the blabbrr database: %w", err)
 		}
-		store, err := history.Open(ctx, db.path)
+		store, err := history.OpenWith(ctx, db.path, history.Options{KeyFile: config.KeyFile})
 		if err != nil {
 			return err
 		}

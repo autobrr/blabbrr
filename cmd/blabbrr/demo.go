@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -32,6 +35,7 @@ func demoCommand(load func() settings) *cobra.Command {
 	var (
 		nick      string
 		seed      int
+		seedOnly  bool
 		talkEvery time.Duration
 		still     bool
 		simListen string
@@ -43,6 +47,9 @@ func demoCommand(load func() settings) *cobra.Command {
 			config := load()
 			if config.DataDir == "data" {
 				config.DataDir = "demo-data-PROTOTYPE-wipe-me"
+			}
+			if seedOnly {
+				return createDemoHistory(command.Context(), config.DataDir, simListen, nick, seed)
 			}
 			var server *simnet.Server
 			return run(command.Context(), config, hooks{
@@ -58,6 +65,7 @@ func demoCommand(load func() settings) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&nick, "nick", "silt", "your nick on the simulated network")
+	command.Flags().BoolVar(&seedOnly, "seed-only", false, "write a fresh history to a new data directory without starting the simulator")
 	command.Flags().IntVar(&seed, "seed", 250_000, "messages of history to generate on the first run")
 	command.Flags().DurationVar(&talkEvery, "talk-every", 1500*time.Millisecond, "pause between simulated lines")
 	command.Flags().BoolVar(&still, "still", false, "keep the simulated members silent, so the only new lines are your own")
@@ -85,6 +93,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 	}
 	server, err := simnet.Listen(ctx, address, simnet.Options{
 		Accounts:  map[string]string{nick: demoAccountPass},
+		Operators: map[string]string{"simop": "simnet operator fixture"},
 		InviteBot: simnet.InviteBot,
 		InviteKey: demoInviteKey,
 		Channels: []simnet.ChannelOptions{
@@ -119,12 +128,35 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 	if len(saved) > 0 {
 		return server, nil
 	}
+	started := time.Now()
+	if err := seedDemo(ctx, store, address, nick, seed); err != nil {
+		return nil, err
+	}
+	log.Info().Int("messages", seed).Dur("took", time.Since(started)).Msg("demo history seeded")
+	return server, nil
+}
+
+func createDemoHistory(ctx context.Context, dir, address, nick string, seed int) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return fmt.Errorf("create new demo directory: %w", err)
+	}
+	store, err := history.Open(ctx, filepath.Join(dir, databaseName))
+	if err != nil {
+		return err
+	}
+	return errors.Join(seedDemo(ctx, store, address, nick, seed), store.Close(context.WithoutCancel(ctx)))
+}
+
+func seedDemo(ctx context.Context, store *history.Store, address, nick string, seed int) error {
+	if seed < 1 {
+		return errors.New("demo history needs at least one message")
+	}
 	channels := []domain.ChannelConfig{
 		{Name: simnet.LoungeChannel},
 		{Name: simnet.HelpChannel},
 		{Name: simnet.AnnounceChannel, Muted: true},
 	}
-	network, err := store.SaveNetwork(ctx, domain.NetworkConfig{
+	config := domain.NetworkConfig{
 		Name:     demoNetworkName,
 		Address:  address,
 		Nick:     nick,
@@ -132,26 +164,23 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		Channels: channels,
 		Secrets: domain.NetworkSecrets{
 			AccountPassword: demoAccountPass,
-			InviteCommands:  []string{fmt.Sprintf("%s enter %s %s %s", simnet.InviteBot, simnet.LoungeChannel, nick, demoInviteKey)},
+			InviteSecrets:   map[string]string{"irc_key": demoInviteKey},
 		},
-	})
+	}
+	config.AddInvite(fmt.Sprintf("%s enter %s %s %s", simnet.InviteBot, simnet.LoungeChannel, nick, domain.SecretReference("irc_key")), false)
+	network, err := store.SaveNetwork(ctx, config)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	byName := make(map[string]domain.BufferID, len(channels))
 	for _, channel := range channels {
 		buffer, _, err := store.EnsureBuffer(ctx, network.ID, channel.Name, domain.BufferChannel, channel.Muted)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		byName[channel.Name] = buffer.ID
 	}
-	started := time.Now()
-	if err := seedHistory(ctx, store, byName, nick, seed); err != nil {
-		return nil, err
-	}
-	log.Info().Int("messages", seed).Dur("took", time.Since(started)).Msg("demo history seeded")
-	return server, nil
+	return seedHistory(ctx, store, byName, nick, seed)
 }
 
 func seedHistory(ctx context.Context, store *history.Store, byName map[string]domain.BufferID, nick string, total int) error {

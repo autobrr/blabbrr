@@ -58,6 +58,7 @@ type seat struct {
 type Request struct {
 	Compression *history.CompactOptions
 	Database    string
+	KeyFile     string
 	Home        string
 	User        string
 	Progress    func(lines int)
@@ -83,7 +84,7 @@ func Import(ctx context.Context, request Request) (Report, error) {
 		}
 	}
 	var report Report
-	err = history.Offline(ctx, request.Database, request.CheckSpace, func(ctx context.Context, batch *history.Batch) error {
+	err = history.Offline(ctx, request.Database, request.KeyFile, request.CheckSpace, func(ctx context.Context, batch *history.Batch) error {
 		batch.Compression = request.Compression
 		report = Report{User: source.user, HasHistory: source.log != ""}
 		seats, err := place(ctx, batch, source.networks, &report)

@@ -71,16 +71,41 @@ fn connected() -> Chat {
 }
 
 fn connected_with(initial: Value) -> Chat {
+    connected_at(initial, "http://127.0.0.1/")
+}
+
+fn connected_at(initial: Value, site: &str) -> Chat {
     let mut chat = Chat {
         model: Some(Model::new().unwrap()),
         ..Default::default()
     };
-    chat.input(json!({"op":"start","preferred":3,"site":"http://127.0.0.1/"}));
+    chat.input(json!({"op":"start","preferred":3,"site":site}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
     chat.frame("snapshot", initial);
     assert_eq!(chat.active, Some(3), "{}", chat.problem);
     chat
+}
+
+#[test]
+fn operator_sign_in_does_not_prompt_or_send_over_remote_http() {
+    let mut initial = snapshot(6);
+    initial["networks"][1]["connection"] = json!("fixture");
+    let mut chat = connected_at(initial.clone(), "http://chat.example.invalid/blabbrr/");
+    chat.command(3, "/oper");
+    assert!(chat.operator.is_none());
+    assert!(chat.problem.contains("HTTPS"), "{}", chat.problem);
+    chat.sign_in_operator("simop", "fixture");
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { path, .. } if path.ends_with("/operator")))
+    );
+
+    let mut secure = connected_at(initial, "https://chat.example.invalid/blabbrr/");
+    secure.command(3, "/oper");
+    assert!(secure.operator.is_some(), "{}", secure.problem);
 }
 
 #[test]
@@ -342,7 +367,8 @@ fn activity_stops_at_a_new_day_and_replies_keep_styled_links() {
     assert_eq!(reply.to, 1);
     assert_eq!(reply.snippet, "question");
     assert_eq!(reply.hint, "Jump to the message this replies to");
-    assert_eq!(row.links, ["https://example.org/a"]);
+    assert!(matches!(row.links.as_slice(), [TextLink::Url(url)] if url == "https://example.org/a"));
+    assert_eq!(row.preview.as_deref(), Some("https://example.org/a"));
     assert_eq!(row.pieces[0].text, "see ");
     assert!(row.pieces[0].look.as_ref().unwrap().bold);
 }
@@ -464,6 +490,30 @@ fn jump_keeps_the_selected_room_when_a_mention_changes_the_order() {
         assert_eq!(selected.key, choice.key);
     }
     assert_eq!(after.selected("missing"), 0);
+}
+
+#[test]
+fn editor_rejects_a_blank_invite_key() {
+    let chat = connected();
+    let settings = json!({
+        "id":1, "name":"Test", "nick":"reader", "address":"127.0.0.1:6667", "tls":false,
+        "account":"", "website":"", "guessedWebsite":"", "connected":true,
+        "hasAccountPassword":false, "hasServerPassword":false,
+        "inviteRevision":"original", "inviteCommands":[], "invites":[{"id":"c1", "state":"none",
+            "template":"Gate join ${secret:irc_key}"}], "inviteSecrets":[]
+    });
+    let mut draft = chat.initial_network(&settings).unwrap();
+    assert_eq!(draft.invite_revision, "original");
+    draft.secrets.insert("irc_key".into(), Some("   ".into()));
+    let form = chat
+        .network_editor("Test", &settings, draft, false)
+        .unwrap()
+        .form
+        .unwrap();
+    assert_eq!(
+        form.invalid.map(|bad| bad.field),
+        Some("secret-irc_key".into())
+    );
 }
 
 #[test]

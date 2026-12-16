@@ -34,12 +34,13 @@ func (s *Store) GrantAutobrr(ctx context.Context, grant AutobrrGrant, verifier [
 	if err != nil {
 		return fmt.Errorf("look up the network for autobrr: %w", err)
 	}
-	var stored storedNetwork
-	if err := json.Unmarshal([]byte(blob), &stored); err != nil {
+	stored, _, err := openNetwork(s.keys, grant.Network, blob)
+	if err != nil {
 		return fmt.Errorf("decode the network for autobrr: %w", err)
 	}
-	stored.Config.Secrets = stored.Secrets
-	if !reflect.DeepEqual(stored.Config, expected) {
+	same := stored.Secrets.Equal(expected.Secrets)
+	stored.Secrets, expected.Secrets = domain.NetworkSecrets{}, domain.NetworkSecrets{}
+	if !same || !reflect.DeepEqual(stored, expected) {
 		return errors.New("the network changed while issuing the grant, try again")
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO autobrr_grants (network_id,verifier,channels) VALUES (?,?,?)

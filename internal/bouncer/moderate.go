@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -121,19 +120,15 @@ func (b *Bouncer) rememberKey(ctx context.Context, network domain.NetworkID, cha
 		}
 		config := b.configOf(running)
 		at := slices.IndexFunc(config.Channels, sameChannel(channel))
-		if at < 0 || config.Secrets.ChannelKeys[config.Channels[at].Name] == key {
+		if at < 0 {
 			return struct{}{}, nil
 		}
 		name := config.Channels[at].Name
-		config.Secrets.ChannelKeys = maps.Clone(config.Secrets.ChannelKeys)
-		if config.Secrets.ChannelKeys == nil {
-			config.Secrets.ChannelKeys = map[string]string{}
+		field := domain.ChannelKeyField(name)
+		if config.Secrets.Readable(field) && config.Secrets.ChannelKeys[name] == key {
+			return struct{}{}, nil
 		}
-		if key == "" {
-			delete(config.Secrets.ChannelKeys, name)
-		} else {
-			config.Secrets.ChannelKeys[name] = key
-		}
+		config.Secrets.Replace(field, key)
 		return struct{}{}, b.save(ctx, running, config)
 	})
 	return err

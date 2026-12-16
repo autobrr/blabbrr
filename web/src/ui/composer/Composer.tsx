@@ -134,7 +134,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
   const steerMentions = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (!listing) return false
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-    const action = steerMention(listing, selected, event.key, plain)
+    const action = steerMention(listing, selected, event.key, plain, pointed)
     if (!action) return false
     switch (action.kind) {
       case "dismiss": setDismissed(action.start); break
@@ -312,6 +312,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
             void drafts.attach(buffer.id, files)
           }}
           onChange={(event) => {
+            setPointed(null)
             completion.current = null
             setCaret(event.target.selectionStart)
             if (mentionAt(event.target.value, event.target.selectionStart) === null) {

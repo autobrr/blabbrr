@@ -32,7 +32,6 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
   const controls = noHover || visited !== null
   const visit = visited ? undefined : () => setVisited("row")
   const { context: reply, replyLabel } = messageActions(message, showReply)
-  const link = body.links[0] ?? null
   const secrecy = secrecyTag(message)
   const actions = controls && (
     <div className="row-actions">
@@ -105,7 +104,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           )}
           {messagePieces(body)}
         </p>
-        {link !== null && <LinkPreview buffer={message.buffer} link={link} />}
+        {body.preview !== undefined && <LinkPreview buffer={message.buffer} link={body.preview} />}
       </div>
       {actions}
     </article>

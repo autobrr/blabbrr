@@ -1,5 +1,5 @@
 import { messagesOf, type Draft, type PendingReply, type Timeline } from "@/core/timeline"
-import { isConversational, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { isConversational, operatorCommand, operatorHint, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
 
 import { isCommand, recallable } from "./command"
 import { attachment, uploadNote, type UploadProgress } from "./upload"
@@ -67,7 +67,8 @@ export function composerPanel(
     return { kind: "rejoin", note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
   }
   const server = buffer.kind === "server"
-  const command = server || isCommand(text)
+  const operator = operatorCommand(text)
+  const command = server || isCommand(text) || operator !== null
   const delivery = command ? "Commands won’t be retried." : "What you send now goes out when it is back."
   const message = `Message ${buffer.name}${buffer.cipher === undefined ? "" : " with Blowfish"}`
   return {
@@ -81,7 +82,8 @@ export function composerPanel(
     disabled: running || text.trim() === "",
     attach: !server && uploads.limit > 0 ? attachment : null,
     note: uploads.progress !== null ? uploadNote(uploads.progress)
-      : phase === "ready" ? null : `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`,
+      : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`
+      : operator ? operatorHint : null,
   } as const
 }
 
@@ -101,7 +103,7 @@ export function createComposer(port: ComposerPort) {
   type Recent = { lines: string[]; position: number; draft: string }
   const history = new Map<BufferId, Recent>()
   function remember(buffer: Buffer, text: string) {
-    if (!recallable(text, buffer.kind)) return
+    if (operatorCommand(text) || !recallable(text, buffer.kind)) return
     const room = buffer.id
     const recent = history.get(room) ?? { lines: [], position: 0, draft: "" }
     if (text !== recent.lines.at(-1)) recent.lines.push(text)
@@ -113,7 +115,7 @@ export function createComposer(port: ComposerPort) {
 
   function recall(room: BufferId, text: string, direction: -1 | 1) {
     const recent = history.get(room)
-    if (!recent || /[\r\n]/.test(text) || state(room).running) return null
+    if (!recent || /[\r\n]/.test(text) || operatorCommand(text) || state(room).running) return null
     if (recent.lines[recent.position] !== text) recent.position = recent.lines.length
     const next = recent.position + direction
     if (next < 0 || next > recent.lines.length) return null

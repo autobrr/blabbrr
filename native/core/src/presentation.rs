@@ -128,6 +128,12 @@ impl Chat {
     ) -> Option<Edit> {
         self.query(json!({"kind":"complete","text":text,"caret":text[..pos].encode_utf16().count(),"nick":nick,"previous":previous}))
     }
+    pub fn guard_draft(&self, text: &str) -> Option<String> {
+        if !text.trim_start().starts_with('/') {
+            return None;
+        }
+        self.query(json!({"kind":"guardDraft","text":text}))
+    }
     pub fn draft_reply(&self, id: u64) -> Option<PendingReply> {
         self.query(json!({"kind":"draftReply","id":id}))
     }
@@ -145,6 +151,7 @@ pub struct MentionCursor {
 #[derive(Deserialize, serde::Serialize)]
 pub struct MentionPoint {
     pub key: String,
+    pub keyboard: bool,
     pub index: usize,
 }
 
@@ -159,6 +166,7 @@ pub enum MentionAction {
 #[derive(Deserialize)]
 pub struct MentionPanel {
     pub key: String,
+    pub command: bool,
     pub label: String,
     pub active: Option<usize>,
     pub options: Vec<MentionOption>,
@@ -1342,6 +1350,8 @@ impl Chat {
 pub struct NetworkInvite {
     pub key: usize,
     pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 #[derive(serde::Serialize, Deserialize)]
@@ -1355,6 +1365,10 @@ pub struct NetworkDraft {
     pub account_password: Option<String>,
     pub server_password: Option<String>,
     pub invites: Vec<NetworkInvite>,
+    pub invite_base: Vec<String>,
+    pub invite_revision: String,
+    pub secrets: std::collections::HashMap<String, Option<String>>,
+    pub legacy: bool,
 }
 
 #[derive(Deserialize)]
@@ -1384,6 +1398,8 @@ pub struct InviteRow {
     pub key: usize,
     pub label: String,
     pub remove: String,
+    pub masked: bool,
+    pub placeholder: String,
 }
 
 #[derive(Deserialize)]
@@ -1435,6 +1451,9 @@ impl Chat {
             if !value.is_empty() {
                 *value = "*".into();
             }
+        }
+        for value in draft.secrets.values_mut().flatten() {
+            *value = if value.trim().is_empty() { "" } else { "*" }.into();
         }
         self.query(json!({"kind":"networkEditor", "name":name,"settings":settings,"draft":draft,"saving":saving}))
     }

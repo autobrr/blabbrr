@@ -1,6 +1,7 @@
 package lounge
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -292,6 +293,17 @@ func TestImportCopiesNetworksChannelsAndHistory(t *testing.T) {
 	if report.User != "soup" || !report.HasHistory || report.Imported() != 2 || report.Lines != 16 || report.Unreadable != 1 {
 		t.Fatalf("report = %+v", report)
 	}
+	for _, file := range []string{database, database + "-wal"} {
+		stored, err := os.ReadFile(file)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		for _, credential := range []string{"sasl-secret", "nick-secret", "server-pass", "open-sesame", "door-key"} {
+			if bytes.Contains(stored, []byte(credential)) {
+				t.Fatalf("%s holds the imported credential %q in the clear", filepath.Base(file), credential)
+			}
+		}
+	}
 	if got := report.Networks[0]; got.Name != "Libera" || got.Channels != 2 || got.Lines != 16 ||
 		len(got.Notes) != 1 || !strings.Contains(got.Notes[0], "/mode") || strings.Contains(got.Notes[0], "+x") {
 		t.Fatalf("Libera report = %+v", got)
@@ -309,12 +321,12 @@ func TestImportCopiesNetworksChannelsAndHistory(t *testing.T) {
 	if got := liberaConfig.Secrets.ChannelKeys; len(got) != 1 || got["#vault"] != "open-sesame" {
 		t.Fatalf("Libera channel keys = %v", got)
 	}
-	if got, want := liberaConfig.Secrets.InviteCommands, []string{"Gatekeeper !invite soup door-key"}; !slices.Equal(got, want) {
-		t.Fatalf("Libera invite commands = %q, want %q", got, want)
+	if got, _ := liberaConfig.InviteLines(false); !slices.Equal(got, []string{"Gatekeeper !invite soup door-key"}) {
+		t.Fatalf("Libera invite commands = %q, want the Gatekeeper invite", got)
 	}
 	harbor := after.network("Harbor").Config
 	if harbor.Address != "irc.harbor.test:6667" || harbor.TLS || !harbor.Disabled || harbor.Account != "soupy" ||
-		harbor.Secrets.AccountPassword != "nick-secret" || harbor.Secrets.ServerPassword != "server-pass" || len(harbor.Secrets.InviteCommands) != 0 {
+		harbor.Secrets.AccountPassword != "nick-secret" || harbor.Secrets.ServerPassword != "server-pass" || len(harbor.Invites) != 0 {
 		t.Fatalf("Harbor config = %+v secrets = %+v", harbor, harbor.Secrets)
 	}
 
@@ -485,7 +497,7 @@ func TestImportKeepsNetworksThatBlabbrrAlreadyHas(t *testing.T) {
 	source.log("soup", currentSchema, conversation()...)
 	database := filepath.Join(t.TempDir(), "snug.db")
 	mine := domain.NetworkConfig{Name: "libera", Address: "irc.mine.test:6697", Nick: "mine"}
-	err := history.Offline(t.Context(), database, nil, func(ctx context.Context, batch *history.Batch) error {
+	err := history.Offline(t.Context(), database, "", nil, func(ctx context.Context, batch *history.Batch) error {
 		_, err := batch.AddNetwork(ctx, mine)
 		return err
 	})

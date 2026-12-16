@@ -258,7 +258,7 @@ impl Window {
                 ));
             }
         }
-        for (i, url) in row.links.iter().enumerate() {
+        for (i, url) in row.urls().enumerate() {
             let link = url.to_owned();
             body = body.child(
                 action(&format!("preview-{i}"), "View link")

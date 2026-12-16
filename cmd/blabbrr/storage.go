@@ -34,7 +34,7 @@ func storageCommand(load func() settings) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Verified the new copy. Compressed %d messages in %d blocks. Your original history is still in place.\n%s\n", totals.Messages, totals.Blocks, window)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Verified the new copy. Compressed %d messages in %d blocks. Your original history is still in place.\n%s\n%s", totals.Messages, totals.Blocks, window, keyNote(load(), args[0]))
 			return err
 		},
 	}
@@ -67,7 +67,7 @@ func storageCommand(load func() settings) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			uploads, err := walkUploads(cmd.Context(), dir, "")
+			uploads, err := walkUploads(cmd.Context(), dir, "", load().KeyFile)
 			if err != nil {
 				return err
 			}
@@ -89,7 +89,7 @@ Compression indexes  %s
 			if err := copyData(cmd.Context(), load(), args[0], 1, history.Backup); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Copied uploads and verified the backup database.")
+			_, err := fmt.Fprint(cmd.OutOrStdout(), "Copied uploads and verified the backup database.\n", keyNote(load(), args[0]))
 			return err
 		}},
 		&cobra.Command{Use: "verify", Short: "Check the stopped server's database and search indexes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -170,7 +170,7 @@ func copyData(ctx context.Context, config settings, target string, copies int64,
 		if err := capacity.Require(staging, usage.Files+limits.Reserve); err != nil {
 			return err
 		}
-		_, err := walkUploads(ctx, src, staging)
+		_, err := walkUploads(ctx, src, staging, config.KeyFile)
 		return err
 	}); err != nil {
 		return err
@@ -194,7 +194,7 @@ func copyData(ctx context.Context, config settings, target string, copies int64,
 	return os.Rename(staging, dst)
 }
 
-func walkUploads(ctx context.Context, source, target string) (int64, error) {
+func walkUploads(ctx context.Context, source, target, keyFile string) (int64, error) {
 	path := filepath.Join(source, "uploads")
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -211,6 +211,20 @@ func walkUploads(ctx context.Context, source, target string) (int64, error) {
 		return 0, err
 	}
 	defer root.Close()
+	var keys []fs.FileInfo
+	for _, file := range []string{filepath.Join(source, history.KeyFileName), keyFile} {
+		if file == "" {
+			continue
+		}
+		stat, err := os.Stat(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("check whether the encryption key is in uploads: %w", err)
+		}
+		keys = append(keys, stat)
+	}
 	var total int64
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -232,6 +246,11 @@ func walkUploads(ctx context.Context, source, target string) (int64, error) {
 		}
 		if !info.Mode().IsRegular() {
 			return errors.New("found a link or special file in uploads")
+		}
+		for _, key := range keys {
+			if os.SameFile(info, key) {
+				return errors.New("the encryption key is in uploads. Move it outside uploads and update --encryption-key-file before copying")
+			}
 		}
 		total += info.Size()
 		if target == "" {

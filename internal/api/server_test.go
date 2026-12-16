@@ -111,8 +111,14 @@ func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {
 
 func startRig(t *testing.T, config Config) rig {
 	t.Helper()
+	return startRigOn(t, config, simnet.Options{}, zerolog.Nop())
+}
+
+func startRigOn(t *testing.T, config Config, network simnet.Options, log zerolog.Logger) rig {
+	t.Helper()
 	ctx := t.Context()
-	irc, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
+	irc, err := simnet.Listen(ctx, "127.0.0.1:0", network)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +131,7 @@ func startRig(t *testing.T, config Config) rig {
 			t.Error(err)
 		}
 	})
-	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Timing: fastTiming})
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {
@@ -144,6 +150,7 @@ func startRig(t *testing.T, config Config) rig {
 		"themes/nord.css": {Data: []byte(`[data-theme="nord"] {}`)},
 	}
 	parts := newParts(t, store, chat, site)
+	parts.Log = log
 	raw := New(parts, config)
 	return rig{notifier: parts.Notifier, handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
 }
@@ -821,8 +828,45 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `"hasAccountPassword":true`) || strings.Contains(body, "hunter2") {
 		t.Fatalf("the settings answered %d %s, want them without the password itself", code, body)
 	}
-	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"renamed","inviteCommands":[]}`); code != http.StatusOK || !strings.Contains(body, `"nick":"renamed"`) {
+	invites := `{"address":"` + started.irc.Addr() + `","nick":"reader","invites":[{"text":"Gate enter #chat reader ${secret:irc_key}"},{"text":"Gate unlock disposable-whole"}],"inviteSecrets":{"irc_key":"disposable-key"}}`
+	if code, body = call(http.MethodPut, path, invites); code != http.StatusOK || strings.Contains(body, "disposable-") {
+		t.Fatalf("saving invite commands answered %d %s, want the status without a saved value", code, body)
+	}
+	code, body = call(http.MethodGet, path, "")
+	if code != http.StatusOK || strings.Contains(body, "disposable-") || !strings.Contains(body, `"inviteCommands":[]`) ||
+		!strings.Contains(body, `"template":"Gate enter #chat reader ${secret:irc_key}"`) || !strings.Contains(body, `"inviteSecrets":[{"name":"irc_key","state":"saved","usedBy":["c1"]}]`) ||
+		!strings.Contains(body, `{"id":"c2","state":"saved"}`) {
+		t.Fatalf("the settings answered %d %s, want the template, the name of its value and a saved whole command, and no value", code, body)
+	}
+	var read struct {
+		InviteRevision string `json:"inviteRevision"`
+	}
+	if err := json.Unmarshal([]byte(body), &read); err != nil || read.InviteRevision == "" {
+		t.Fatal("the editor did not get the new invite revision")
+	}
+	if code, _ = call(http.MethodPut, path, invites); code != http.StatusBadRequest {
+		t.Errorf("a stale key replacement answered %d, want the whole edit rejected", code)
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"reader","inviteRevision":"`+read.InviteRevision+`","invites":[{"id":"c1","text":"Gate enter\nQUIT ${secret:irc_key}"}],"inviteSecrets":{"irc_key":"disposable-next"}}`); code != http.StatusBadRequest || strings.Contains(body, "disposable-") {
+		t.Fatalf("a command over two lines answered %d %s, want a refusal that repeats no value", code, body)
+	}
+	if code, _ = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"stale","inviteRevision":"`+read.InviteRevision+`","inviteBase":[],"invites":[]}`); code != http.StatusBadRequest {
+		t.Fatalf("outdated invite list answered %d, want the whole edit rejected", code)
+	}
+	for _, commands := range []string{`[]`, `["Gate enter disposable-legacy"]`} {
+		change := `{"address":"` + started.irc.Addr() + `","nick":"ignored","inviteCommands":` + commands + `}`
+		if code, body = call(http.MethodPut, path, change); code != http.StatusBadRequest || !strings.Contains(body, "update") || strings.Contains(body, "disposable-") {
+			t.Errorf("a legacy edit answered %d, want an explicit update request without command contents", code)
+		}
+	}
+	if code, body = call(http.MethodGet, path, ""); code != http.StatusOK || !strings.Contains(body, `"nick":"reader"`) {
+		t.Fatal("a refused edit also changed the nick")
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"renamed"}`); code != http.StatusOK || !strings.Contains(body, `"nick":"renamed"`) {
 		t.Fatalf("the edit answered %d %s, want the new nick", code, body)
+	}
+	if code, body = call(http.MethodGet, path, ""); code != http.StatusOK || !strings.Contains(body, `"id":"c1"`) || !strings.Contains(body, `{"id":"c2","state":"saved"}`) {
+		t.Fatalf("after an edit from an earlier client the settings answered %d %s, want the invite commands it could not show kept", code, body)
 	}
 	if code, body = call(http.MethodPut, path, `{"address":"","nick":"renamed"}`); code != http.StatusBadRequest {
 		t.Errorf("an edit without a server answered %d %s, want 400", code, body)

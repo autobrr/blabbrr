@@ -18,6 +18,8 @@ import (
 
 	"github.com/autobrr/autobrr/pkg/sqlite3store"
 	"modernc.org/sqlite"
+
+	"github.com/s0up4200/blabbrr/internal/encryption"
 )
 
 //go:embed migrations/*.sql
@@ -37,6 +39,18 @@ type Store struct {
 	reader        *sql.DB
 	logins        *sqlite3store.SQLite3Store
 	insert        *sql.Stmt
+	keys          *encryption.Keyring
+	keyFile       string
+	credentials   KeyReport
+}
+
+// Options tune how a store opens.
+type Options struct {
+	// Sync is normal or full.
+	Sync string
+	// KeyFile is the encryption key file. Empty means blabbrr.key beside the
+	// database, created on first use. A named file is never created.
+	KeyFile string
 }
 
 type Reader struct {
@@ -72,6 +86,11 @@ var registerFunctions = sync.OnceValue(func() error {
 func Open(ctx context.Context, path string) (*Store, error) { return OpenWithSync(ctx, path, "normal") }
 
 func OpenWithSync(ctx context.Context, path, mode string) (*Store, error) {
+	return OpenWith(ctx, path, Options{Sync: mode})
+}
+
+func OpenWith(ctx context.Context, path string, options Options) (*Store, error) {
+	mode := options.Sync
 	switch strings.ToLower(mode) {
 	case "", "normal":
 		mode = "NORMAL"
@@ -88,9 +107,15 @@ func OpenWithSync(ctx context.Context, path, mode string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrateWriter(ctx, path, writer); err != nil {
+	setup, err := prepareWriter(ctx, path, writer, options.KeyFile)
+	if err != nil {
 		return nil, errors.Join(err, writer.Close())
 	}
+	credentials, err := reseal(ctx, writer, setup.ring)
+	if err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	credentials.Generated = setup.generated
 	if _, err := writer.ExecContext(ctx, `DELETE FROM sessions WHERE expiry < julianday('now')`); err != nil {
 		return nil, errors.Join(fmt.Errorf("drop the logins that ran out: %w", err), writer.Close())
 	}
@@ -106,8 +131,15 @@ func OpenWithSync(ctx context.Context, path, mode string) (*Store, error) {
 		return nil, errors.Join(fmt.Errorf("prepare append: %w", err), reader.Close(), writer.Close())
 	}
 	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert}, nil
+	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert, keys: setup.ring, keyFile: setup.file, credentials: credentials}, nil
 }
+
+// KeyFilePath names the encryption key file this store reads.
+func (s *Store) KeyFilePath() string { return s.keyFile }
+
+// Credentials reports what the startup pass found: the values it moved to
+// the current key, the ones no key opens and the keys nothing uses any more.
+func (s *Store) Credentials() KeyReport { return s.credentials }
 
 func (s *Store) Logins() *sqlite3store.SQLite3Store {
 	return s.logins
@@ -187,22 +219,31 @@ func openLocked(path string, enableWAL bool) (*sql.DB, error) {
 	return db, nil
 }
 
-func migrateWriter(ctx context.Context, path string, writer *sql.DB) (err error) {
+func prepareWriter(ctx context.Context, path string, writer *sql.DB, keyFile string) (_ keySetup, err error) {
 	var version int
 	if err := writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return inUse(fmt.Errorf("read history format: %w", err))
+		return keySetup{}, inUse(fmt.Errorf("read history format: %w", err))
 	}
-	if version >= 2 {
-		return migrate(ctx, writer)
+	if version == 3 {
+		pending, err := plaintextLeft(ctx, writer)
+		if err != nil {
+			return keySetup{}, inUse(err)
+		}
+		if !pending {
+			return prepareDatabase(ctx, writer, path, keyFile)
+		}
+	} else if version > 3 {
+		return prepareDatabase(ctx, writer, path, keyFile)
 	}
 	writer.SetMaxIdleConns(0)
 	defer writer.SetMaxIdleConns(1)
 	exclusive, err := openOffline(path)
 	if err != nil {
-		return err
+		return keySetup{}, err
 	}
 	defer func() { err = errors.Join(err, exclusive.Close()) }()
-	return inUse(migrate(ctx, exclusive))
+	setup, err := prepareDatabase(ctx, exclusive, path, keyFile)
+	return setup, inUse(err)
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -237,7 +278,7 @@ func applyMigration(ctx context.Context, db *sql.DB, name string) error {
 	switch version {
 	case 0:
 		column = "filename"
-	case 1, 2:
+	case 1, 2, 3:
 		column = "script"
 	default:
 		return fmt.Errorf("history format %d requires a newer version of blabbrr", version)

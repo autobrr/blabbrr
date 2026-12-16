@@ -1133,8 +1133,9 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
             .map(|p| &p.text)
             .collect();
         assert_eq!(json!(bold), expected["bold"]);
-        assert_eq!(json!(topic.links), expected["links"]);
-        for link in &topic.links {
+        let links: Vec<_> = topic.links.iter().map(|link| link.url().unwrap()).collect();
+        assert_eq!(json!(links), expected["links"]);
+        for link in links {
             rt.find_by_role("link", link).expect("topic link");
         }
         compare_dialog(rt, expected, "dialog");
@@ -1972,8 +1973,12 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         assert_eq!(expected["secret"], secret);
         if secret {
             assert!(find(&key).text.is_none());
-            let show = coords.remove(&format!("edit-show-{i}")).unwrap();
-            coords.insert(format!("show-{key}"), show);
+            assert!(rt.find(&format!("show-{key}")).is_none());
+            if let Some(toggle) = coords.remove(&format!("edit-toggle-{i}")) {
+                coords.insert(format!("clear-{key}"), toggle);
+            } else {
+                assert!(rt.find(&format!("clear-{key}")).is_none());
+            }
         }
         let rect = coords.remove(&format!("edit-input-{i}")).unwrap();
         coords.insert(key, rect);
@@ -1982,7 +1987,14 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     assert_eq!(i, items(&web["fields"]).len());
     assert_eq!(find("panel-title").text.as_deref(), web["title"].as_str());
     assert_eq!(find("tls").label.as_deref(), web["tls"].as_str());
-    assert!(find("invite-0").text.is_none());
+    assert_eq!(web["inviteMasked"], false);
+    assert_eq!(find("invite-0").text.as_deref(), web["invite"].as_str());
+    assert!(
+        web["invite"]
+            .as_str()
+            .unwrap()
+            .contains("${secret:irc_key}")
+    );
     compare_boxes(rt, &elements, &boxes, width);
     let action = |rt: &Runtime<Window>, key: &str| {
         assert!(
@@ -2015,6 +2027,7 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     );
     click(rt, "clear-accountPassword");
     assert!(rt.state.form.get("accountPassword").is_empty());
+    assert!(rt.find("show-accountPassword").is_none());
     assert!(
         rt.elements()
             .iter()
@@ -2029,8 +2042,26 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     action(rt, "save");
     edit_click(rt, "add-invite");
     edit_click(rt, "invite-1");
-    rt.paste("bot join a|b");
+    rt.paste("bot join ${secret:pid}");
     rt.frame(0.016);
+    let secure = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key) && e.text.is_none())
+    };
+    assert!(secure(rt, "secret-pid"));
+    let named = rt.state.network_editor(id).unwrap().form.unwrap().fields;
+    assert!(named.iter().any(|field| matches!(
+        field,
+        blabbrr_core::NetworkField::Secret { key, label, toggle: None, .. }
+            if key == "secret-pid" && label == "Passkey (PID)"
+    )));
+    assert_eq!(web["named"]["masked"], true);
+    assert_eq!(web["named"]["placeholder"], "");
+    rt.update(|s, _| s.form.set("invite-1", "bot join a|b"));
+    rt.frame(0.016);
+    assert!(rt.find("secret-pid").is_none());
+    assert!(secure(rt, "invite-1"));
     action(rt, "reconnect");
     edit_click(rt, "remove-invite-1");
     action(rt, "save");
@@ -4505,8 +4536,34 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     rt.frame(0.016);
     save(rt);
     open(rt);
-    assert_eq!(rt.state.form.get("invite-0"), "bot join a|b");
+    assert_eq!(rt.state.form.get("invite-0"), "");
+    assert_eq!(rt.state.form.data["invites"][0]["state"], "saved");
+    assert!(!rt.state.form.data.to_string().contains("a|b"));
     assert!(rt.find("invite-1").is_none());
+    edit_click(rt, "add-invite");
+    edit_click(rt, "invite-1");
+    rt.paste("bot enter ${secret:irc_key}");
+    rt.frame(0.016);
+    click(rt, "save-network");
+    rt.frame(0.016);
+    assert!(rt.state.form.error.contains("IRC key"));
+    edit_click(rt, "secret-irc_key");
+    rt.paste("disposable-irc-key");
+    rt.frame(0.016);
+    assert!(rt.state.form.fields["secret-irc_key"].is_secure());
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.get("invite-1"), "bot enter ${secret:irc_key}");
+    assert_eq!(rt.state.form.get("secret-irc_key"), "");
+    assert_eq!(rt.state.form.data["inviteSecrets"][0]["state"], "saved");
+    assert!(!rt.state.form.data.to_string().contains("disposable"));
+    assert!(rt.find("clear-secret-irc_key").is_some());
+    edit_click(rt, "clear-secret-irc_key");
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.data["inviteSecrets"][0]["state"], "none");
+    assert_eq!(rt.state.form.data["invites"][0]["state"], "saved");
+    edit_click(rt, "remove-invite-1");
     assert_eq!(rt.state.form.get("serverPassword"), "");
     assert!(rt.find("clear-serverPassword").is_some());
     edit_click(rt, "remove-invite-0");
@@ -4831,7 +4888,9 @@ fn secrecy_tag_leads_the_line() {
         link,
     };
     let pieces = [piece("hello ", -1), piece("https://simnet.test", 0)];
-    let links = ["https://simnet.test".to_owned()];
+    let links = [blabbrr_core::TextLink::Url(
+        "https://simnet.test".to_owned(),
+    )];
     let mark = blabbrr_core::RoleMark {
         symbol: "@".into(),
         title: "Operator".into(),
@@ -9057,6 +9116,82 @@ fn swatch_styles() {
             "Appearance corners at {width}: {corners:?}"
         );
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs follows channel references on two networks"]
+fn channel_links() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("card-82").is_some());
+    rt.settle_all();
+    rt.frame(0.016);
+    let labels: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.role == "link" && e.path.contains("#link-"))
+        .map(|e| e.label)
+        .collect();
+    assert_eq!(json!(labels), web["labels"]);
+    let [x, y, w, h] = rt.find_by_role("link", "#support").unwrap().rect;
+    let (cx, cy) = (x + w / 2., y + h / 2.);
+    for state in ["rest", "hover"] {
+        if state == "hover" {
+            rt.pointer_move(cx, cy);
+            rt.frame(0.016);
+        }
+        let fill = Color::from_oklab(serde_json::from_value(web[state]["fill"].clone()).unwrap())
+            .premul_srgb(1.);
+        assert!(
+            rt.instances().iter().any(|paint| {
+                let [l, t, width, height] = paint.rect;
+                l < cx
+                    && l + width > cx
+                    && t < cy
+                    && t + height > cy
+                    && paint
+                        .fill
+                        .iter()
+                        .zip(fill)
+                        .all(|(a, b)| (a - b).abs() < 0.003)
+            }),
+            "channel background at {state}"
+        );
+    }
+    replace_input(&mut rt, "composer", "still writing");
+    let (x, y) = text_point(&rt, "text-83", 5);
+    let (end, _) = text_point(&rt, "text-83", 11);
+    rt.pointer_down(x, y);
+    for step in 1..=6 {
+        rt.pointer_move(x + (end - x) * step as f32 / 6., y);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(end, y);
+    rt.frame(0.016);
+    assert!(
+        rt.selection().is_some(),
+        "drag inside #support selects text"
+    );
+    assert_eq!(copy_selected(&mut rt), web["copied"]);
+    rt.update(|_, tx| tx.focus("text-83", true));
+    rt.frame(0.016);
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert!(rt.find_by_role("link", "#locked").unwrap().focus_visible);
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("session-toast").is_some());
+    assert_eq!(rt.state.chat.session_notice.as_deref(), Some("Invite only"));
+    let [x, y, w, h] = rt.find_by_role("link", "#COFFEE").unwrap().rect;
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_up(x + w / 2., y + h / 2.);
+    wait_for(&mut rt, |s| s.chat.active == Some(4) && !s.chat.loading);
+    visit_room(&mut rt, 3);
+    assert_eq!(rt.state.draft.text, "still writing");
+    rt.update(|_, tx| tx.focus("text-83", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| s.chat.active == Some(7));
+    assert!(rt.take_url_requests().is_empty());
 }
 
 #[test]

@@ -6,6 +6,23 @@ describe("slash commands", () => {
   const panelFor = (text: string, kind: "channel" | "server" | "query" = "channel") =>
     mentionPanel({ kind, name: "test" }, mentionAt(text, text.length), [], [], "", false)
 
+  it("sends a typed verb on Enter even when the catalog contains a longer match", () => {
+    for (const text of ["/mo", "/wHo", "/op", "/oper", "/j", "/k", "/qu"]) {
+      const panel = panelFor(text)!
+      expect(steerMention(panel, 0, "Enter", true)).toBeNull()
+      expect(steerMention(panel, 0, "Tab", true)).toEqual({ kind: "pick", nick: panel.options[0]?.nick })
+    }
+  })
+
+  it("uses Enter to accept a command only after keyboard navigation", () => {
+    const panel = panelFor("/wHo", "server")!
+    const point = steerMention(panel, 0, "ArrowDown", true)
+    if (point?.kind !== "point") throw new Error("Missing command selection")
+    expect(steerMention(panel, 1, "Enter", true, point)).toEqual({ kind: "pick", nick: "/whois" })
+    expect(steerMention(panel, 1, "Enter", true, { key: panel.key, index: 1 })).toBeNull()
+    expect(steerMention(panelFor("/w")!, 1, "Enter", true, point)).toBeNull()
+  })
+
   it("only completes the first word and keeps literal slashes and exact commands sendable", () => {
     for (const text of ["//", "//jo", "hey /jo", "/jo room", "/me waves", "https://", "/other", "/join ", "/jo\n"]) {
       expect(panelFor(text)).toBeNull()
@@ -149,8 +166,8 @@ describe("mention picker", () => {
     const last = panel.options.length - 1
     expect(activeMention(panel, { key, index: 10 })).toBe(last)
     expect(activeMention(panel, { key: "0:m", index: last })).toBe(0)
-    expect(steerMention(panel, 0, "ArrowUp", true)).toEqual({ kind: "point", key, index: last })
-    expect(steerMention(panel, last, "ArrowDown", true)).toEqual({ kind: "point", key, index: 0 })
+    expect(steerMention(panel, 0, "ArrowUp", true)).toEqual({ kind: "point", key, keyboard: true, index: last })
+    expect(steerMention(panel, last, "ArrowDown", true)).toEqual({ kind: "point", key, keyboard: true, index: 0 })
     for (const input of ["Tab", "Enter"]) {
       expect(steerMention(panel, 0, input, true)).toEqual({ kind: "pick", nick: "mira" })
       expect(steerMention(panel, 0, input, false)).toBeNull()

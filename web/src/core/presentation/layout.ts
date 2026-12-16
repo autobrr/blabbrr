@@ -127,6 +127,7 @@ export const panels = {
   quiet: { width: 26, height: 24, drawer: false },
   shortcuts: { width: 32, height: 36, drawer: false },
   conversation: { width: 28, height: null, drawer: true },
+  operator: { width: 28, height: null, drawer: true },
   setup: { width: 34, height: null, drawer: true },
   channel: { width: 44, height: null, drawer: true },
   blowfish: { width: 28, height: null, drawer: true },

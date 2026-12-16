@@ -114,7 +114,7 @@ it("says in the message box that a keyed room is encrypted", () => {
 })
 
 it("suggests the key commands and never brings a typed key back", () => {
-  expect(commandSuggestions("/setk", "channel")).toEqual([["/setkey", "[nick or #channel] [cbc:]key"]])
+  expect(commandSuggestions("/setk", "channel")).toEqual([["/setkey", "[nick or #channel] [cbc:]key", "Save a Blowfish key for a conversation."]])
   expect(commandSuggestions("/key", "server").map(([name]) => name)).toEqual(["/keyx"])
   expect(commandSuggestions("/topic", "channel").map(([name]) => name)).toEqual(["/topic", "/topic+"])
   expect(commandSuggestions("/topic", "query")).toEqual([])

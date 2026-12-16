@@ -108,7 +108,7 @@ pub struct Topic {
     pub edit: Option<String>,
     pub motd: bool,
     pub pieces: Vec<Piece>,
-    pub links: Vec<String>,
+    pub links: Vec<TextLink>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -296,10 +296,24 @@ enum Effect {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperatorPanel {
+    pub title: String,
+    pub name: String,
+    pub name_label: String,
+    pub password_label: String,
+    pub action: String,
+    pub cancel: String,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub operator: Option<OperatorPanel>,
     pub username: Option<String>,
     pub link: Link,
     pub synced: bool,
@@ -410,8 +424,31 @@ pub struct Row {
     pub secrecy: Option<SecrecyTag>,
     pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
-    pub links: Vec<String>,
+    pub links: Vec<TextLink>,
+    pub preview: Option<String>,
     pub quote: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum TextLink {
+    Url(String),
+    Channel { buffer: u64, channel: String },
+}
+
+impl TextLink {
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            Self::Url(url) => Some(url),
+            Self::Channel { .. } => None,
+        }
+    }
+}
+
+impl Row {
+    pub fn urls(&self) -> impl Iterator<Item = &str> {
+        self.links.iter().filter_map(TextLink::url)
+    }
 }
 
 #[derive(Deserialize)]
@@ -795,6 +832,9 @@ impl Chat {
     pub fn open(&mut self, id: u64) {
         self.apply(json!({"op":"open","room":id}));
     }
+    pub fn follow_channel(&mut self, room: u64, channel: &str) {
+        self.apply(json!({"op":"followChannel","room":room,"channel":channel}));
+    }
     pub fn jump(&mut self, id: u64, target: Option<u64>) {
         self.apply(if let Some(target) = target {
             json!({"op":"jump","room":id,"id":target})
@@ -881,6 +921,12 @@ impl Chat {
         });
         self.apply(json!({"op":"send","text":text,"reply":target,"quote":quote}))
             .is_some_and(|change| self.running || change.completed.is_some())
+    }
+    pub fn sign_in_operator(&mut self, name: &str, password: &str) {
+        self.apply(json!({"op":"operator","name":name,"password":password}));
+    }
+    pub fn cancel_operator(&mut self) {
+        self.apply(json!({"op":"cancelOperator"}));
     }
     pub fn resume_conversation(&mut self) {
         self.apply(json!({"op":"resume"}));

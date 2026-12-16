@@ -1,4 +1,5 @@
 use super::*;
+use blabbrr_core::TextLink;
 
 pub(super) fn body_ink(m: &Message, quote: bool) -> Color {
     if m.kind == "action" || m.kind == "notice" {
@@ -305,7 +306,7 @@ pub(super) struct Inline {
 pub(super) fn inline(
     tag: Option<&str>,
     pieces: &[blabbrr_core::Piece],
-    links: &[String],
+    links: &[TextLink],
     author: Option<(&str, Option<&RoleMark>)>,
     size: f32,
     ink: Color,
@@ -366,7 +367,13 @@ pub(super) fn inline(
             span.mono = look.mono;
             span.size = look.mono.then_some(layout::MSGMONO * size);
             span.weight = look.bold.then_some(700.);
-            if link.is_some() && span.bg.is_none() {
+            if matches!(link, Some(TextLink::Channel { .. })) {
+                span.weight.get_or_insert(layout::MSGCHANNELWEIGHT);
+                if span.bg.is_none() {
+                    span.bg = Some(blue().alpha(layout::MSGCHANNELALPHA));
+                    span.bg_pad = layout::MSGCHANNELPAD;
+                }
+            } else if link.is_some() && span.bg.is_none() {
                 span.bg = Some(Color::TRANSPARENT);
                 span.bg_pad = 4.;
             }
@@ -471,7 +478,7 @@ impl Window {
         &self,
         source: LinkSource,
         pieces: &[blabbrr_core::Piece],
-        links: &[String],
+        links: &[TextLink],
         lead: Lead<'_>,
         font: TextStyle,
         ink: Color,
@@ -500,14 +507,18 @@ impl Window {
         }
         for anchor in line.links {
             let i = anchor.index;
-            let hovered = self.hovered_link == Some((source, i));
-            let decoration = anchor.line(font, hovered);
-            let link = rune::Link::new(anchor.bytes, i.to_string()).href(links[i].as_str());
-            text = text
-                .text_decoration(decoration)
-                .link(self.focus_link(link, source, i));
+            let link = match &links[i] {
+                TextLink::Url(url) => {
+                    let hovered = self.hovered_link == Some((source, i));
+                    text = text.text_decoration(anchor.line(font, hovered));
+                    rune::Link::new(anchor.bytes, i.to_string()).href(url.as_str())
+                }
+                TextLink::Channel { .. } => rune::Link::new(anchor.bytes, i.to_string())
+                    .hover(rune::LinkPaint::new().bg(blue().alpha(layout::MSGCHANNELHOVER))),
+            };
+            text = text.link(self.focus_link(link, source, i));
         }
-        let urls = links.to_vec();
+        let targets = links.to_vec();
         let scroller = if source == LinkSource::Topic {
             "topic-body"
         } else {
@@ -515,8 +526,18 @@ impl Window {
         };
         Self::link_keys(text, source, scroller)
             .on_link(move |s: &mut Window, id, tx| {
-                if let Some(url) = id.parse::<usize>().ok().and_then(|i| urls.get(i)) {
-                    open_web_link(s, url, tx);
+                let Some(target) = id.parse::<usize>().ok().and_then(|i| targets.get(i)) else {
+                    return;
+                };
+                match target {
+                    TextLink::Url(url) => open_web_link(s, url, tx),
+                    TextLink::Channel { buffer, channel } => {
+                        let previous = s.chat.active;
+                        s.chat.follow_channel(*buffer, channel);
+                        if previous != s.chat.active {
+                            s.switch(previous, tx);
+                        }
+                    }
                 }
             })
             .on_link_hover(move |s: &mut Window, id, _, _| {

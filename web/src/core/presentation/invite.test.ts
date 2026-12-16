@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { inviteCommand, inviteDraft, inviteParts, inviteSegments, partValue } from "./invite"
+import { inviteCommand, inviteDraft, inviteParts, inviteSegments, inviteTemplate, partValue, secretLabel, secretReferences, validSecretName } from "./invite"
 
 const parts = inviteParts(["USERNAME", "IRCKEY"])
 const typed = (values: Record<string, string>) => (part: (typeof parts)[number]) => partValue(part, values, "silt")
@@ -18,7 +18,7 @@ describe("an invite command split into the parts a person fills in", () => {
   })
 
   it("hides a part it does not know, since it may be a key", () => {
-    expect(inviteParts(["RSSKEY"])).toEqual([{ token: "RSSKEY", label: "RSSKEY", secret: true, fromNick: false }])
+    expect(inviteParts(["RSSKEY"])).toEqual([{ token: "RSSKEY", name: "key_rsskey", label: "RSSKEY", secret: true, fromNick: false }])
   })
 
   it("starts the site username from the nick, until the person types their own", () => {
@@ -37,6 +37,16 @@ describe("an invite command split into the parts a person fills in", () => {
   it("builds no command while a part is missing, so the bot never gets the word IRCKEY", () => {
     expect(inviteCommand(inviteSegments("Millie announce IRCKEY", parts, typed({})))).toBeNull()
     expect(inviteCommand(inviteSegments("Millie announce IRCKEY", parts, typed({ IRCKEY: "   " })))).toBeNull()
+  })
+
+  it("saves the keys apart from the command, under the names the server fills in", () => {
+    const segments = inviteSegments("Drone enter #red-announce USERNAME IRCKEY", parts, typed({ IRCKEY: "abc123" }))
+    expect(inviteTemplate(segments)).toEqual({ command: "Drone enter #red-announce silt ${secret:irc_key}", secrets: { irc_key: "abc123" } })
+    expect(inviteTemplate(inviteSegments("Millie announce IRCKEY", parts, typed({})))).toBeNull()
+    expect(secretReferences("bot ${secret:irc_key} ${secret:pid} ${secret:irc_key}")).toEqual(["irc_key", "pid"])
+    expect(["irc_key", "Key", "1st", ""].map(validSecretName)).toEqual([true, false, false, false])
+    expect([secretLabel("irc_key"), secretLabel("username"), secretLabel("other")]).toEqual(["IRC key", "username", "other"])
+    for (const part of inviteParts(["IRCKEY", "INVITEKEY", "PASSKEY", "PID", "RSS-KEY"])) expect(validSecretName(part.name)).toBe(true)
   })
 
   it("marks each part in the template so the preview can show where it goes", () => {

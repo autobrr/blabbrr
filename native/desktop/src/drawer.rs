@@ -17,6 +17,7 @@ pub enum Screen {
     Add,
     Setup,
     Soju,
+    Operator,
     Network(u64),
     Remove(u64),
     Conversation {
@@ -63,7 +64,7 @@ impl Screen {
             Self::Message(_) => "Message",
             Self::Preview(_) => "Link preview",
             Self::Leave(_) => "Leave conversation?",
-            Self::Soju | Self::Remove(_) | Self::None => "",
+            Self::Operator | Self::Soju | Self::Remove(_) | Self::None => "",
         }
     }
 }
@@ -126,6 +127,8 @@ pub struct Form {
     pub trackers: blabbrr_core::Trackers,
     pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
+    pub invite_base: Vec<String>,
+    pub invite_revision: String,
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
     pub account: settings::AccountForm,
@@ -340,6 +343,9 @@ impl Window {
         if self.switching_direct() || self.form.busy.is_some() && self.blowfish_title().is_some() {
             return;
         }
+        if self.screen == Screen::Operator && self.chat.operator.is_some() {
+            self.chat.cancel_operator();
+        }
         if self.screen == Screen::Search && self.form.busy.is_some() {
             self.chat.stop_search();
         }
@@ -417,6 +423,12 @@ impl Window {
                     },
                     false,
                 )
+            }
+            Screen::Operator => {
+                if let Some(prompt) = &self.chat.operator {
+                    self.form.set("operator-name", &prompt.name);
+                    self.focus_operator(tx);
+                }
             }
             Screen::Conversation { .. } => tx.focus("conversation-name", false),
             Screen::Blowfish(_) => tx.focus("blowfish-key", false),
@@ -575,6 +587,7 @@ impl Window {
             Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Operator => Some(layout::OPERATOR),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Blowfish(_) => Some(layout::BLOWFISH),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
@@ -615,7 +628,11 @@ impl Window {
             None
         };
         let blowfish = self.blowfish_title();
-        let title = if let Some(editor) = &editor {
+        let title = if let Some(prompt) = &self.chat.operator
+            && self.screen == Screen::Operator
+        {
+            &prompt.title
+        } else if let Some(editor) = &editor {
             &editor.title
         } else if let Some(title) = &blowfish {
             title
@@ -650,6 +667,14 @@ impl Window {
                 backdrop
             };
             return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
+        }
+        if self.screen == Screen::Operator {
+            let backdrop = if small {
+                backdrop.justify_end()
+            } else {
+                backdrop
+            };
+            return backdrop.child(self.operator_drawer(drawer.max_h(h), small));
         }
         if let Screen::Conversation {
             network,

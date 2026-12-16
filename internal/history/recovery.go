@@ -117,7 +117,7 @@ func checkFormat(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read history format: %w", err)
 	}
-	if version < 0 || version > 2 {
+	if version < 0 || version > 3 {
 		return fmt.Errorf("history format %d requires a newer version of blabbrr", version)
 	}
 	var tables int
@@ -157,15 +157,19 @@ func withLockedStore(ctx context.Context, path string, enableWAL bool, work func
 
 func PrepareRename(ctx context.Context, path string) error {
 	return withLockedStore(ctx, path, false, func(db *sql.DB) error {
-		var busy, frames, written int
-		if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written); err != nil {
-			return inUse(err)
-		}
-		if busy != 0 || frames != written {
-			return ErrInUse
-		}
-		return nil
+		return truncateJournal(ctx, db)
 	})
+}
+
+func truncateJournal(ctx context.Context, db queryer) error {
+	var busy, frames, written int
+	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written); err != nil {
+		return inUse(err)
+	}
+	if busy != 0 || frames != written {
+		return ErrInUse
+	}
+	return nil
 }
 
 func Backup(ctx context.Context, path, target string, copyFiles func() error) error {

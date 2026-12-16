@@ -92,3 +92,34 @@ it("puts an uploaded link at the caret of the room on screen and at the end of a
   expect(carets).toHaveLength(2)
   rewatch()
 })
+
+it("keeps inline operator credentials out of drafts and recalled input", () => {
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
+  for (const [command, kept] of [
+    ["/oper simop private", "/oper simop "],
+    ["\uFEFF/oper simop private", "/oper simop "],
+    ["/oper simop\u0085private", "/oper simop "],
+    ["\u0085/quote @tag=x :s oPeR\u0085simop\u0085private", "/oper simop "],
+    ["//oper simop\u0085private", "//oper simop\u0085private"],
+    ["/OPERWALL simop\u0085private", "/OPERWALL simop\u0085private"],
+    ["/RAW OPER simop private", "/oper simop "],
+    [" /quote @tag=value :prefix oPeR simop private", "/oper simop "],
+    ["//oper is a command", "//oper is a command"],
+    ["/operator sample", "/operator sample"],
+  ] as const) {
+    drafts.change(1, { text: command })
+    expect(drafts.read(1).text).toBe(kept)
+  }
+})
+
+it("lets longer raw verbs pass through while typing and drops each inline password character", () => {
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
+  const type = (text: string) => {
+    drafts.change(1, { text: "" })
+    for (const character of text) drafts.change(1, { text: drafts.read(1).text + character })
+    return drafts.read(1).text
+  }
+  expect(type("/raw OPERWALL :notice")).toBe("/raw OPERWALL :notice")
+  expect(type("/quote @tag=x :s oPeR simop sample")).toBe("/oper simop ")
+  expect(type("/oper simop sample")).toBe("/oper simop ")
+})

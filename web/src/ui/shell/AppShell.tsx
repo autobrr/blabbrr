@@ -10,7 +10,7 @@ import { BlowfishKey, ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
 import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
-import { ConversationDialog, NetworkEditor, RemoveNetwork } from "../networks"
+import { ConversationDialog, NetworkEditor, OperatorDialog, RemoveNetwork } from "../networks"
 import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { Button, toast, Toaster } from "../primitives"
@@ -146,7 +146,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     showPane.current?.("chat")
     session.jump(next.room, next.after, true)
   }, [session])
-  const chatting = panel === null
+  const operator = useSessionState((state) => state.operatorPrompt)
+  const live = useSessionState((state) => state.link === "live")
+  const chatting = panel === null && operator === null
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -159,7 +161,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toUpperCase()
       if (event.shiftKey && key !== panelKeys.shortcuts) return
-      if (switchingDirect.current || savingKey.current) {
+      if (operator || switchingDirect.current || savingKey.current) {
         if (Object.values(panelKeys).some((shortcut) => shortcut === key)) event.preventDefault()
         return
       }
@@ -179,7 +181,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [chatting, moveUnread, openSearch, searching])
+  }, [chatting, moveUnread, openSearch, operator, searching])
 
   useEffect(() => {
     if (notice === null) {
@@ -295,7 +297,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   )
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
   const openBlowfish = buffer !== null && takesBlowfish(buffer) ? () => setPanel({ kind: "blowfish", buffer: buffer.id }) : null
-  const location = network === null ? null : networkLocation(network, buffer?.kind === "server")
+  const location = network === null ? null : networkLocation(network, buffer?.kind === "server", live)
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const moderation = useModeration(buffer, name, members.byAccount)
   const followNotification = useEffectEvent(() => {
@@ -478,6 +480,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {panel?.kind === "conversation" && subjectStatus && (
         <ConversationDialog network={subjectStatus} privateChat={panel.privateChat} onClose={close} />
       )}
+      {operator && <OperatorDialog prompt={operator} />}
       <NetworkEditor open={panel?.kind === "edit" && subjectStatus !== null} network={subject} name={subjectStatus?.name ?? ""} onClose={close} />
       <RemoveNetwork open={panel?.kind === "remove" && subjectStatus !== null} network={subjectStatus} onClose={close} />
       <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />

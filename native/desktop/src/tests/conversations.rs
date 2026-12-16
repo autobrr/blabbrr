@@ -408,4 +408,173 @@ fn everyday_chat() {
     wait_for(rt, |s| s.chat.active == Some(to));
     click(rt, &format!("room-{query}"));
     wait_for(rt, |s| s.chat.active == Some(query));
+    operator_sign_in(rt, &web, network, room);
+}
+
+fn operator_sign_in(rt: &mut Runtime<Window>, web: &Value, first: u64, lounge: u64) {
+    const PASSWORD: &str = "simnet operator fixture";
+    const WRONG: &str = "rejected operator fixture";
+    let safe = |text: &str| !text.contains(PASSWORD) && !text.contains(WRONG);
+    let status = |s: &Window| s.chat.sidebar.caption.starts_with("IRC operator");
+    let expected = &web["conversations"]["operator"];
+    let command = |rt: &mut Runtime<Window>, text: &str| {
+        replace_input(rt, "composer", text);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+    };
+
+    click(rt, &format!("manage-{first}-trigger"));
+    click(rt, "network-action-Server");
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.kind == "server") && !s.chat.loading
+    });
+    replace_input(rt, "composer", "/wHo");
+    let panel = rt.state.suggestions().unwrap();
+    assert_eq!(
+        json!(
+            panel
+                .options
+                .iter()
+                .map(|hit| &hit.nick)
+                .collect::<Vec<_>>()
+        ),
+        expected["commands"]
+    );
+    assert_eq!(json!(panel.note), expected["who"]);
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "/whois ");
+    replace_input(rt, "composer", "/kLi");
+    assert_eq!(
+        json!(rt.state.suggestions().unwrap().note),
+        expected["kline"]
+    );
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "/kline ");
+    let previous = rt.state.chat.channel().unwrap().newest;
+    command(rt, "/mo");
+    wait_for(rt, |s| {
+        s.draft.text.is_empty()
+            && s.chat
+                .lines
+                .iter()
+                .any(|m| m.id > previous && m.text.contains("Unknown command"))
+    });
+
+    let room = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|room| room.name == "#op-proof")
+        .unwrap()
+        .id;
+    click(rt, &format!("room-{room}"));
+    wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    let network = rt.state.chat.network().unwrap().id;
+    assert_ne!(network, first);
+    for prefix in ["/oper simop ", "/raw @test=value :source oPeR simop "] {
+        replace_input(rt, "composer", &format!("{prefix}{PASSWORD}"));
+        assert!(safe(&rt.state.draft.text));
+    }
+    command(rt, "/oper");
+    assert_eq!(rt.state.screen, Screen::Operator);
+    assert_focused(rt, "operator-name");
+    compare_widths(rt, web, "operator");
+    let disabled = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("operator-submit") && !e.exiting)
+            .unwrap()
+            .disabled
+    };
+    assert!(disabled(rt));
+    replace_input(rt, "operator-name", "simop");
+    assert!(disabled(rt));
+    replace_input(rt, "operator-password", PASSWORD);
+    assert!(!disabled(rt));
+    let input = &rt.state.form.fields["operator-password"];
+    assert!(input.is_secure() && !input.is_revealed());
+    click(rt, "operator-cancel");
+    assert_eq!(rt.state.screen, Screen::None);
+    assert!(rt.state.form.get("operator-password").is_empty());
+    assert!(!status(&rt.state));
+    command(rt, "/oPeR simop");
+    assert_eq!(rt.state.form.get("operator-name"), "simop");
+    assert_focused(rt, "operator-password");
+    assert!(rt.state.form.get("operator-password").is_empty());
+    replace_input(rt, "operator-password", PASSWORD);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+    assert!(rt.state.form.get("operator-password").is_empty() && rt.state.draft.text.is_empty());
+
+    let submit = |rt: &mut Runtime<Window>, password: &str| {
+        replace_input(rt, "operator-password", password);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        assert!(rt.state.form.get("operator-password").is_empty());
+    };
+    command(rt, "/oper simop");
+    submit(rt, WRONG);
+    wait_for(rt, |s| {
+        s.chat
+            .operator
+            .as_ref()
+            .is_some_and(|form| form.error.is_some())
+    });
+    let reason = rt
+        .state
+        .chat
+        .operator
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap();
+    assert!(safe(reason));
+    assert_eq!(Some(reason), expected["rejection"].as_str());
+    assert!(!status(&rt.state));
+    assert_focused(rt, "operator-password");
+    submit(rt, PASSWORD);
+    wait_for(rt, |s| s.screen == Screen::None && status(s));
+    assert_eq!(json!(rt.state.chat.sidebar.caption), expected["status"]);
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    assert!(rt.state.draft.text.is_empty());
+    click(rt, &format!("room-{lounge}"));
+    wait_for(rt, |s| s.chat.active == Some(lounge));
+    assert!(!status(&rt.state));
+    click(rt, &format!("room-{room}"));
+    wait_for(rt, |s| s.chat.active == Some(room) && status(s));
+    command(rt, "/quote MODE chime -o");
+    wait_for(rt, |s| !status(s) && s.draft.text.is_empty());
+    command(rt, "/oper simop");
+    submit(rt, PASSWORD);
+    wait_for(rt, |s| s.screen == Screen::None && status(s));
+    command(rt, "/oper");
+    replace_input(rt, "operator-password", PASSWORD);
+    for (connected, phase) in [(false, "stopped"), (true, "ready")] {
+        rt.update(|s, _| {
+            s.ticket += 1;
+            s.chat.request(s.ticket, Call::Connect(network, connected));
+        });
+        wait_for(rt, |s| s.chat.network().is_some_and(|n| n.phase == phase));
+        assert_eq!(rt.state.screen, Screen::None);
+        assert!(!status(&rt.state));
+        assert!(rt.state.form.get("operator-password").is_empty());
+    }
+    assert!(rt.state.draft.text.is_empty());
+    assert!(
+        rt.state
+            .drafts
+            .values()
+            .all(|(draft, _, _)| safe(&draft.text))
+    );
+    assert!(
+        safe(&rt.state.chat.problem) && rt.state.chat.lines.iter().all(|line| safe(&line.text))
+    );
 }

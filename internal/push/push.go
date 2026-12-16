@@ -91,6 +91,10 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		return nil, fmt.Errorf("make the push keys: %w", err)
 	}
 	keys, err := store.KeepPushKeys(ctx, domain.PushKeys{Private: private, Public: public})
+	if errors.Is(err, domain.ErrSecretUnreadable) {
+		log.Error().Err(err).Msg("web push is off until the encryption key that protects the push signing key is back in the key file")
+		keys, err = domain.PushKeys{Public: keys.Public}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +142,9 @@ func (n *Notifier) PublicKey() string {
 }
 
 func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error {
+	if n.keys.Private == "" {
+		return fmt.Errorf("%w: notifications are off on this server until its encryption key is restored", ErrInvalid)
+	}
 	if err := check(device); err != nil {
 		return err
 	}
@@ -273,6 +280,9 @@ func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 	}
 	note := describe(message, buffer)
 	n.announce(note)
+	if n.keys.Private == "" {
+		return
+	}
 	devices, err := n.store.PushDevices(ctx)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not load the devices to notify")

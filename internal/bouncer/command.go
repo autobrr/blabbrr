@@ -76,7 +76,19 @@ const (
 
 var secretVerbs = []string{"identify", "register", "ghost", "recover", "release", "regain", "login", "auth"}
 
+func operatorInput(text string) bool {
+	text = strings.TrimSpace(text)
+	for verb := range strings.FieldsSeq(text) {
+		return strings.EqualFold(verb, "/oper") ||
+			(strings.EqualFold(verb, "/raw") || strings.EqualFold(verb, "/quote")) && ircconn.IsOperatorLine(text[len(verb):])
+	}
+	return false
+}
+
 func parseCommand(text string, buffer domain.Buffer) (command, error) {
+	if operatorInput(text) {
+		return command{}, fmt.Errorf("%w: %w", ErrInvalid, ircconn.ErrOperatorPrompt)
+	}
 	if literal, escaped := strings.CutPrefix(text, "//"); escaped {
 		return say(buffer, "/"+literal)
 	}
@@ -234,8 +246,6 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 			return command{}, fmt.Errorf("%w: write /quote and the line to send", ErrInvalid)
 		}
 		return command{kind: commandQuote, text: strings.TrimLeft(line[len(verb):], " ")}, nil
-	case "oper":
-		return command{}, fmt.Errorf("%w: operator sign-in is unavailable. Keep passwords out of the message box", ErrInvalid)
 	case "setkey":
 		return setKeyCommand(buffer, strings.Trim(line[len(verb):], " "))
 	case "delkey":

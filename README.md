@@ -1,5 +1,8 @@
 # blabbrr
 
+> [!CAUTION]
+> **blabbrr is not ready for production.** Use it at your own risk.
+
 blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
 
 ![The #lounge conversation in blabbrr on desktop](site/screenshots/showcase/chat.png)
@@ -18,7 +21,7 @@ Open <http://127.0.0.1:7478> and sign in. Each server supports one account. If y
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
 
-**Keep `data/` and its backups private.** blabbrr stores IRC passwords, channel keys, Blowfish keys and the push signing key unencrypted in SQLite.
+**Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
 
 **Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. The server now [compresses older messages](#compress-older-messages-in-the-background) automatically. Your retention settings stay the same.
 
@@ -122,7 +125,7 @@ The direct IRC switch keeps history already in blabbrr. If older messages are st
 ./blabbrr import-soju --from ../soju.db --user 1 --network 3 --data-dir ./data --into-name Lantern
 ```
 
-By default, the copy gets a separate, disconnected network. Use `--name` to name it. Use `--empty` instead of `--data-dir` to start with a blank directory. The importer leaves the soju login, passwords and join settings behind. **Keep the backup, working files and output private.** A copy of an existing blabbrr directory includes its accounts, saved credentials and uploads.
+By default, the copy gets a separate, disconnected network. Use `--name` to name it. Use `--empty` instead of `--data-dir` to start with a blank directory. The importer leaves the soju login, passwords and join settings behind. **Keep the backup, working files and output private.** A copy of an existing blabbrr directory includes its accounts, uploads and encrypted credentials, without the key file.
 
 To add messages to an existing network in the copy, use its exact name with `--into-name` or its blabbrr ID with `--into`. Check the counts first. blabbrr matches conversations by IRC name. If the time ranges overlap, choose how to handle possible duplicates.
 
@@ -146,7 +149,7 @@ Repeat the preview with your chosen options and add `--output` to write a new di
 
 Windows supports previews only, so run `--output` on Linux, macOS or BSD.
 
-If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs and the compression setting unchanged. A resumed copy uses the cutoff from the first run. On other platforms that support writing, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
+If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs and the compression setting unchanged. A resumed copy uses the cutoff from the first run. On other platforms that support writing, restart with a new output directory. After verification, point blabbrr at the finished directory. For a copy of an existing installation, point `--encryption-key-file` at the matching key file or restore `blabbrr.key` into the new directory first. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
 
 ### Copy saved history from Quassel
 
@@ -182,7 +185,7 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Use the conversation menu to pin, move or mute a chat. To pause alerts everywhere, open **Settings → Notifications → Do Not Disturb**.
 - Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
-- Type `/` to see commands. Use ↑ and ↓ to recall recent input in the current conversation.
+- Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 - Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
 ### Send an IRC command
@@ -218,6 +221,20 @@ Blowfish hides messages from the IRC network, not from your blabbrr server, whic
 - A key for a private chat belongs to that nickname and does not follow a nick change.
 - History copied from soju, Quassel or The Lounge stays as it was saved.
 - A message to part of a channel, such as `/msg @#channel`, is refused while the channel has a key.
+
+### Sign in as an IRC operator
+
+Connect to blabbrr over HTTPS to sign in as an IRC operator. For a local server, you can also use HTTP with a loopback IP address such as `127.0.0.1` or `[::1]`.
+
+If a reverse proxy handles HTTPS, the clients can’t check how the proxy connects to blabbrr. Use loopback on the same host or an authenticated, encrypted tunnel between hosts.
+
+For remote IRC connections, turn on TLS and certificate verification. blabbrr allows plaintext operator sign-in only when its direct peer has a loopback address. If you use a local relay, make sure it uses TLS and verifies the remote IRC server’s certificate.
+
+Type `/oper` on the network you want to manage. Use `/oper alex` to fill in the name. Enter your password only in the masked field. Choose **Sign in** to submit or **Cancel** to close the form without sending anything. blabbrr never saves this password and blocks `OPER` through `/raw` and `/quote`.
+
+When the server confirms, **IRC operator** appears under the conversation name on that network. If the server refuses, the form shows an error. The label disappears when you lose privileges or disconnect. Sign in again after reconnecting. Channel operators (`@nick`) have a separate role.
+
+For example, `/sajoin alex #help` asks the server to move Alex into `#help`. The server decides which commands you can use and what syntax they accept.
 
 ## Manage message history
 
@@ -292,9 +309,85 @@ Increasing `--days` or `--recent` leaves existing blocks compressed. Start from 
 
 Each command publishes its destination only after verification. Both leave the original in place. Keep every copy private. After an interrupted shutdown, SQLite can recover committed messages from the write-ahead log when you run a storage command. Keep the database and its journal files together.
 
-To use a verified copy, point the stopped server at the new data directory and start it once. Check an older message and an uploaded file. Only the running copy receives new messages and retention changes. Going back to an older copy can lose new messages and bring expired ones back.
+To use a verified copy, point the stopped server at the new data directory and start it once. The copy has no key file, so pass `--encryption-key-file` or copy `blabbrr.key` into it first. Check an older message and an uploaded file. Only the running copy receives new messages and retention changes. Going back to an older copy can lose new messages and bring expired ones back.
 
 If an older server reports `no such column: filename` after an upgrade, stop it. Restart with the newer binary to keep using the upgraded history. To roll back, run the older binary against a copy of the pre-upgrade backup.
+
+### Protect saved credentials
+
+blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
+
+The key is a file. On first start blabbrr writes `blabbrr.key` to the data folder, readable by its owner alone. The key has nothing to do with your blabbrr password, and changing that password leaves it alone.
+
+Stop older servers and back up your data before upgrading. Keep backups made before encryption private. They can still contain readable credentials. If the upgrade stops partway through, close any other readers and restart blabbrr to finish it before compacting or importing history. You can still run `storage backup` first.
+
+Old database pages and journals may still contain previously deleted credentials. For a clean copy, run `storage backup` after upgrading.
+
+After upgrading, reload the web client and update Rune before editing a network. The server rejects the old invite format so an edit cannot silently leave a command running. In **Edit network**, a pending one-time command appears alongside recurring invites until blabbrr sends it. You can replace or remove it there. A shared key lists every command that uses it.
+
+Keep the key outside `uploads/`. The copy commands stop if they find the configured key or the default key among your uploads.
+
+What the encryption protects depends on where the key is.
+
+- After the upgrade, `storage backup` builds a new database from the live rows. It leaves out unused pages and the key file. Keep a separate copy of the key.
+- A copy of the whole data folder holds the database and the default key together. Anyone who gets it can read the credentials.
+- Someone who controls the running host can read the key file and the server's memory. Encryption at rest does not help there.
+
+To keep the key apart from the data, point `--encryption-key-file` or `BLABBRR_ENCRYPTION_KEY_FILE` at a Docker or Kubernetes secret. blabbrr never generates a key at a configured path, so a missing secret stops startup instead of losing credentials. The server only reads a configured file, so a read-only mount works.
+
+```sh
+./blabbrr encryption generate-key --output blabbrr.key
+./blabbrr serve --encryption-key-file /run/secrets/blabbrr.key
+```
+
+`encryption generate-key --output` writes a key file with mode 0600 and fails when the file exists. Without `--output` it prints one key. Each key is a line of 32 random bytes in base64, and `openssl rand -base64 32` makes one too. The first key seals new values. Keys below it only open values sealed before a rotation. blabbrr warns at startup when others can read the file or someone besides its owner can write it.
+
+```yaml
+services:
+  blabbrr:
+    environment:
+      BLABBRR_ENCRYPTION_KEY_FILE: /run/secrets/blabbrr_key
+    secrets: [blabbrr_key]
+secrets:
+  blabbrr_key:
+    file: ./blabbrr.key
+```
+
+**Back up the key file, and keep that backup away from the database backups.** To restore, put a database copy and the key file it was made with on the same machine, then start blabbrr with `--encryption-key-file`, or with the key copied into the data folder as `blabbrr.key`. Check a restored copy before you rely on it.
+
+```sh
+./blabbrr encryption check --data-dir ../blabbrr-backup --encryption-key-file ./data/blabbrr.key
+```
+
+`encryption check` opens every saved value of a stopped server and lists the keys the database uses. It names each value it cannot read, and exits with an error if there is one. The server logs the same at every start.
+
+#### Rotate the key
+
+Stop the server, then rotate.
+
+```sh
+./blabbrr encryption rotate-key
+```
+
+The command checks that it can read every credential before changing the key file. If it stops here, run `./blabbrr encryption check` and restore any missing keys. Once the check passes, blabbrr adds a new key at the top of the file, then re-encrypts the credentials in one database transaction. The old keys stay in the file. Database backups taken before the rotation need them, so keep a copy of the key file for as long as you keep those backups, stored apart from them. An unused key in the log applies only to that database. Before removing it, run `encryption check --data-dir` against every database and restored backup that shares the key file. Keep the key if any copy still needs it.
+
+For a symbolic link, point `rotate-key` at the actual file. When the key file is a read-only secret, run `./blabbrr encryption generate-key`, put the new key on the first line of the secret with the old key below it, and restart. blabbrr re-encrypts everything on start.
+
+Rotation leaves autobrr grants and push subscriptions as they are. Changing a network's account or server password still revokes its grant.
+
+#### A missing or lost key
+
+blabbrr never replaces a key by itself. If the database holds encrypted values and the key file is gone, the server refuses to start and names the file. Put the file back or point `--encryption-key-file` at it.
+
+If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands and their values. Enter them again to replace them. Other settings, messages and uploads are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
+
+A value encrypted for one network does not open if someone moves it to another row, so a tampered database shows the same unreadable state.
+
+#### Upgrading from a version that stored credentials in the clear
+
+The first start with this version encrypts the existing credentials in one transaction. An interrupted upgrade starts over on the next start. Networks, channels, invite commands, autobrr grants and push subscriptions keep working, and each old invite command is kept secret as a whole. Older blabbrr versions cannot open the upgraded database.
+
+During the upgrade, blabbrr asks SQLite to overwrite the space freed by the credential updates and empty the write-ahead log. The upgrade does not rewrite your message history or erase older copies of the files. **Treat backups, snapshots and exports made before the upgrade as containing readable credentials.** This includes copies made while the server was stopped, even if the new copy is named `blabbrr.db`. A filesystem or SSD can also keep old blocks until it reuses them. If an old copy may have leaked, change those IRC passwords and keys at the network or tracker.
 
 ### Compress older messages in the background
 
@@ -336,9 +429,16 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 | --- | --- |
 | `make demo` | Start the web demo at <http://127.0.0.1:7478> |
 | `make rune-demo` | Open the Rune desktop prototype on the simulated network |
-| `make parity-timing` | Check pane gestures, phone and desktop scrolling, and viewport changes in Chromium before building Rust |
+| `make browser SCENARIO=menus` | Run one browser scenario and its variants on a disposable simulator |
+| `make parity-timing` | Check pane gestures, phone and desktop scrolling, viewport changes and chat latency in Chromium |
 | `make rune-check` | Test the desktop and web clients without opening a window |
-| `make precommit` | Run linters, unit tests and client parity checks |
+| `make precommit` | Run linters and Go, web and Rust tests without starting the simulator |
+| `make parity` | Run the full local client checks before a release |
+| `make parity-macos` | Run the macOS checks with Chromium, WebKit and Rune |
+
+For everyday changes, run the tests for the code you touched. Use `make browser SCENARIO=menus` for `web/e2e/menus.mjs`, for example. You can run full parity in the background. Give timing checks an idle machine.
+
+Full parity seeds 250,000 messages once and copies the closed database for each test that needs deep history. Smaller scenarios use 5,000 messages. Each simulator gets a fresh account or starts with account setup. After timing checks, up to two independent browser scenarios run at a time by default. Set `BLABBRR_BROWSER_JOBS=1` for serial browser scenarios on a busy machine or choose up to four workers.
 
 To measure history storage, run this once on 300,000 generated messages. It reports the original and compressed bytes per line, including the indexes. Both copies live in temporary directories.
 

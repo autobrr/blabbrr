@@ -165,6 +165,7 @@ impl Window {
         };
         let auth = self.chat.auth;
         let previous = self.chat.active;
+        let signing_in_operator = self.chat.operator.as_ref().is_some_and(|form| form.busy);
         let synced = self.chat.synced;
         let searched = matches!(self.screen, Screen::Search).then(|| self.search_revision());
         let Some(change) = self.chat.apply(input) else {
@@ -175,6 +176,15 @@ impl Window {
         }
         if self.chat.auth != Auth::Open {
             return;
+        }
+        if self.screen == Screen::Operator {
+            if let Some(form) = &self.chat.operator {
+                if signing_in_operator && !form.busy {
+                    self.focus_operator(tx);
+                }
+            } else {
+                self.show(Screen::None, tx);
+            }
         }
         if matches!(self.screen, Screen::Search)
             && searched.is_some_and(|version| version != self.search_revision())
@@ -346,7 +356,11 @@ impl Window {
             self.quote = QuoteMode::Auto;
             self.latest(tx);
         }
-        tx.focus("composer", false);
+        if self.chat.operator.is_some() {
+            self.show(Screen::Operator, tx);
+        } else {
+            tx.focus("composer", false);
+        }
     }
 }
 fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {

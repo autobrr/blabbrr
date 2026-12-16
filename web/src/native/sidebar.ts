@@ -4,9 +4,9 @@ import type { SessionState } from "@/core/session"
 
 import { topicFor } from "./topic"
 
-type State = Pick<SessionState, "active" | "networks" | "buffers" | "preferences" | "savedPreferences" | "pendingPreviews">
+type State = Pick<SessionState, "link" | "active" | "networks" | "buffers" | "preferences" | "savedPreferences" | "pendingPreviews">
 
-function sidebar({ active, networks, buffers, preferences }: State) {
+function sidebar({ link, active, networks, buffers, preferences }: State) {
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
   const indexOf = ({ buffer }: NetworkSection["rooms"][number]) => indices.get(buffer.id)
@@ -16,7 +16,7 @@ function sidebar({ active, networks, buffers, preferences }: State) {
   const room = buffers.find((entry) => entry.id === active)
   const network = networks.find((entry) => entry.id === room?.network)
   const place = room ? placeName(room, networks) : "blabbrr"
-  const location = network && networkLocation(network, room?.kind === "server")
+  const location = network && networkLocation(network, room?.kind === "server", link === "live")
   return {
     pinned: groups.pinned.map(indexOf), direct: groups.direct.map(indexOf),
     pinnedBadge: groups.pinnedBadge, directBadge: groups.directBadge, networksBadge: groups.networksBadge,
@@ -52,7 +52,7 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
       state.savedPreferences.linkPreviews !== previous.savedPreferences.linkPreviews ||
       state.pendingPreviews !== previous.pendingPreviews) return full()
 
-  let regroup = newDay || networks !== previous.networks || active !== previous.active ||
+  let regroup = newDay || state.link !== previous.link || networks !== previous.networks || active !== previous.active ||
     preferences.gatherMuted !== previous.preferences.gatherMuted
   const changed = new Set<NetworkId>()
   const edits = []
