@@ -301,6 +301,9 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	patience := s.timing.EchoWait
 	marks := statusPrefixes(s.conn.ISupport())
 	sameKey := func() bool {
+		if strings.Contains(target, ",") {
+			return !s.keyedAnyLocked(target, marks)
+		}
 		now := s.ciphers.keys[domain.Fold(s.unprefixedLocked(target, marks))].key
 		return now == was || options.Key != nil && now == *options.Key
 	}
@@ -711,12 +714,13 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 		return ErrOperatorPrompt
 	}
 	var spoken []string
-	if slices.Contains(spokenVerbs, strings.ToUpper(message.Command)) && len(message.Params) > 1 {
+	topic := strings.EqualFold(message.Command, "TOPIC") && len(message.Params) > 1 && message.Params[1] != ""
+	if topic || slices.Contains(spokenVerbs, strings.ToUpper(message.Command)) && len(message.Params) > 1 {
 		spoken = strings.Split(message.Params[0], ",")
 	}
 	for _, target := range spoken {
-		if s.heldFor(target).keyed() {
-			return keyedRefusal(target)
+		if kept := s.heldFor(target); kept.keyed() {
+			return rawRefusal(s.unprefixed(target), kept, topic)
 		}
 	}
 	if message.Command == "MOTD" && fallback != nil && time.Now().Before(until) {
@@ -741,8 +745,9 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 		return err
 	}
 	for _, target := range spoken {
-		if s.ciphers.keys[domain.Fold(s.unprefixedLocked(target, marks))].keyed() {
-			return keyedRefusal(target)
+		bare := s.unprefixedLocked(target, marks)
+		if kept := s.ciphers.keys[domain.Fold(bare)]; kept.keyed() {
+			return rawRefusal(bare, kept, topic)
 		}
 	}
 	if err := s.conn.SendRaw(line); err != nil {
@@ -804,7 +809,12 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
 	}
-	if !line.speech(s.cipherFor(s.keyedBy(message, line))) {
+	room := s.keyedBy(message, line)
+	kept := s.heldFor(room)
+	if domain.IsChannelName(room) && kept.keyed() {
+		line.Target = room
+	}
+	if !line.speech(kept) {
 		return Line{}, false
 	}
 	line.Role = s.roster.Role(line.Target, line.Nick)
@@ -816,12 +826,20 @@ func (s *Session) onNotice(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
-	if !line.Self && s.isSelf(message.Params[0]) && s.onHandshake(line.Nick, line.Text) {
-		return
+	if !line.Self && s.isSelf(message.Params[0]) {
+		if message.HasTag("batch") && s.missedHandshake(line.Nick, line.Text) || !message.HasTag("batch") && s.onHandshake(line.Nick, line.Text) {
+			return
+		}
 	}
-	line.Text, line.Style = Styled(line.open(s.cipherFor(s.keyedBy(message, line)), line.Text))
-	if domain.IsChannelName(message.Params[0]) {
+	room := s.keyedBy(message, line)
+	kept := s.heldFor(room)
+	line.Text, line.Style = Styled(line.open(kept, line.Text))
+	switch {
+	case domain.IsChannelName(message.Params[0]):
 		line.Target = message.Params[0]
+		line.Role = s.roster.Role(line.Target, line.Nick)
+	case domain.IsChannelName(room) && kept.keyed():
+		line.Target = room
 		line.Role = s.roster.Role(line.Target, line.Nick)
 	}
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
@@ -1009,10 +1027,10 @@ func (line *Line) readIDs(message ircmsg.Message) {
 		}
 	}
 }
-func (line *Line) speech(cipher *fish.Cipher) bool {
+func (line *Line) speech(kept held) bool {
 	text, wrapped := line.Text, strings.HasPrefix(line.Text, ctcpDelimiter)
 	if !wrapped {
-		text = line.open(cipher, text)
+		text = line.open(kept, text)
 	}
 	if body, isCTCP := strings.CutPrefix(text, ctcpDelimiter); isCTCP {
 		action, isAction := strings.CutPrefix(strings.TrimSuffix(body, ctcpDelimiter), "ACTION ")
@@ -1021,7 +1039,7 @@ func (line *Line) speech(cipher *fish.Cipher) bool {
 		}
 		line.Kind, text = domain.KindAction, action
 		if wrapped {
-			text = line.open(cipher, text)
+			text = line.open(kept, text)
 		}
 	}
 	line.Text, line.Style = Styled(text)

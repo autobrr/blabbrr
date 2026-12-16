@@ -882,6 +882,33 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 	}
 }
 
+func TestAMessageWrittenUnderAKeyThatIsGoneIsRefused(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	buffers, err := started.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lounge := buffers[slices.IndexFunc(buffers, func(buffer domain.Buffer) bool { return buffer.Name == "#lounge" })]
+	send := func(fields map[string]any) (int, string) {
+		body, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/buffers/"+strconv.FormatInt(int64(lounge.ID), 10)+"/messages", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		started.handler.ServeHTTP(response, request)
+		return response.Code, response.Body.String()
+	}
+	if code, body := send(map[string]any{"text": "written under a key", "clientTag": "sealed-1", "sealed": true}); code == http.StatusOK || !strings.Contains(body, "was removed after this message was written") {
+		t.Errorf("a message written under a key that is gone answered %d %s, want it refused", code, body)
+	}
+	if code, body := send(map[string]any{"text": "written in the clear", "clientTag": "plain-1"}); code != http.StatusOK {
+		t.Errorf("a message written without a key answered %d %s", code, body)
+	}
+}
+
 func TestTheServerBufferTakesCommandsAndSaysPlainlyWhatItCannotDo(t *testing.T) {
 	started := startRig(t, Config{})
 	started.joinLounge(t)

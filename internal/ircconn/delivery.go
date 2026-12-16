@@ -304,7 +304,8 @@ func refuses(message ircmsg.Message) bool {
 }
 
 func (s *Session) whisper(target, text string) error {
-	text, err := s.sealedFor(target, text)
+	marks := statusPrefixes(s.conn.ISupport())
+	text, keys, err := s.sealedFor(target, text)
 	if err != nil {
 		return err
 	}
@@ -314,7 +315,12 @@ func (s *Session) whisper(target, text string) error {
 			entries = append(entries, s.expect(&awaited{command: "PRIVMSG", target: each, payload: text, hidden: true, private: true}))
 		}
 	}
-	err = s.conn.Privmsg(target, text)
+	s.mu.Lock()
+	err = ErrKeyChanged
+	if s.sameKeysLocked(target, marks, keys) {
+		err = s.conn.Privmsg(target, text)
+	}
+	s.mu.Unlock()
 	if err != nil {
 		s.unexpect(entries...)
 	}

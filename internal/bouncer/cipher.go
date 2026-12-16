@@ -51,8 +51,19 @@ func (b *Bouncer) applyKey(ctx context.Context, running *network, target string,
 	return false
 }
 
+func (b *Bouncer) openRoom(ctx context.Context, running *network, target string) (domain.BufferID, bool) {
+	if id, open := running.buffers[domain.Fold(target)]; open {
+		return id, true
+	}
+	id, open, err := b.reader.OpenBuffer(ctx, running.id, target)
+	if err != nil {
+		b.log.Error().Err(err).Str("target", target).Msg("could not look up a conversation for its Blowfish key")
+	}
+	return id, open
+}
+
 func (b *Bouncer) showKey(ctx context.Context, running *network, target string) {
-	id, open := running.buffers[domain.Fold(target)]
+	id, open := b.openRoom(ctx, running, target)
 	if !open {
 		return
 	}
@@ -62,7 +73,7 @@ func (b *Bouncer) showKey(ctx context.Context, running *network, target string) 
 }
 
 func (b *Bouncer) keyChanged(ctx context.Context, running *network, from domain.Buffer, target, here, elsewhere string) (string, error) {
-	if _, open := running.buffers[domain.Fold(target)]; !open {
+	if _, open := b.openRoom(ctx, running, target); !open {
 		return elsewhere, nil
 	}
 	line := ircconn.Line{Target: target, Kind: domain.KindError, Text: here, Time: time.Now()}
@@ -87,7 +98,7 @@ func (b *Bouncer) setKey(ctx context.Context, from domain.Buffer, target string,
 		if err != nil {
 			return "", err
 		}
-		if _, open := running.buffers[domain.Fold(target)]; !open && !domain.IsChannelName(target) && strings.Contains(key.Secret, " ") {
+		if _, open := b.openRoom(ctx, running, target); !open && !domain.IsChannelName(target) && strings.Contains(key.Secret, " ") {
 			return "", fmt.Errorf("%w: no private chat with %s is open. Put the channel or nickname before a key that has spaces", ErrInvalid, target)
 		}
 		if err := b.store.SaveCipherKey(ctx, running.id, target, key); err != nil {

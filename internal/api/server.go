@@ -227,12 +227,13 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		Follow    bool              `json:"follow"`
 		ReplyTo   domain.MessageID  `json:"replyTo"`
 		Quote     bouncer.QuoteMode `json:"quote"`
+		Sealed    bool              `json:"sealed"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	sent, err := s.chat.Send(r.Context(), bouncer.SendRequest{
-		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote,
+		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote, Sealed: body.Sealed,
 	})
 	partial := errors.Is(err, bouncer.ErrPartialSend)
 	if err != nil && !partial {

@@ -2,6 +2,7 @@ package history
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,6 +100,62 @@ func TestALineRemembersHowItArrivedInAKeyedRoom(t *testing.T) {
 	}
 }
 
+func TestBlowfishKeysSavedBeforeTheyWereEncryptedAreEncryptedOnTheNextStart(t *testing.T) {
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	db, err := openWriter(dsn(path, "NORMAL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := fs.ReadFile(migrationFiles, "migrations/029_cipher_keys.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	column := "script"
+	if version == 0 {
+		column = "filename"
+	}
+	if _, err := db.ExecContext(ctx, string(script)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO migrations(`+column+`) VALUES('028_cipher_keys.sql');
+INSERT INTO cipher_keys(network_id, folded, secret, mode, exchanged) VALUES(1, '#chat', 'disposable-blowfish', 'cbc', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t, path, Options{})
+	keys, err := store.CipherKeys(ctx, 1)
+	if err != nil || keys["#chat"] != (domain.CipherKey{Secret: "disposable-blowfish", Mode: domain.CipherCBC}) {
+		t.Fatalf("a key saved before keys were encrypted reads %+v (%v)", keys, err)
+	}
+	if report := store.Credentials(); len(report.Unreadable) != 0 {
+		t.Fatalf("the start reports %q unreadable", report.Unreadable)
+	}
+	closeStore(t, store)
+	if found := leaked(t, path); len(found) != 0 {
+		t.Fatalf("after the start the files still hold %q", found)
+	}
+	store = openStore(t, path, Options{})
+	if _, err := store.writer.ExecContext(ctx, `UPDATE cipher_keys SET secret = 'disposable-again'`); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+	store = openStore(t, path, Options{})
+	if keys, err := store.CipherKeys(ctx, 1); err != nil || keys["#chat"].Secret != "disposable-again" {
+		t.Fatalf("the only key left in the clear reads %+v (%v)", keys, err)
+	}
+	closeStore(t, store)
+	if found := leaked(t, path); len(found) != 0 {
+		t.Fatalf("a key left in the clear next to encrypted credentials stayed readable as %q", found)
+	}
+}
+
 func TestBlowfishKeysAreEncryptedLikeTheOtherCredentials(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "snug.db")
@@ -170,6 +227,12 @@ func TestBlowfishKeysAreEncryptedLikeTheOtherCredentials(t *testing.T) {
 	keys, err = restored.CipherKeys(ctx, saved.ID)
 	if err != nil || len(keys) != 2 || keys["#chat"] != again || keys["zeph"] != exchanged {
 		t.Fatalf("with both key files the keys read %+v (%v), want the one saved meanwhile and the one that waited", keys, err)
+	}
+	if _, err := restored.writer.ExecContext(ctx, `UPDATE cipher_keys SET secret = '' WHERE folded = 'zeph'`); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := restored.CipherKeys(ctx, saved.ID); err != nil || keys["zeph"] != (domain.CipherKey{Mode: domain.CipherECB, Exchanged: true, Unreadable: true}) {
+		t.Fatalf("an empty stored key reads %+v (%v), want it unreadable", keys["zeph"], err)
 	}
 	if _, err := restored.writer.ExecContext(ctx, `DROP TABLE cipher_keys`); err != nil {
 		t.Fatal(err)

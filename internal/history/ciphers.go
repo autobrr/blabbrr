@@ -22,13 +22,17 @@ type storedCipher struct {
 	secret  string
 }
 
-func storedCiphers(ctx context.Context, db queryer) ([]storedCipher, error) {
+func hasCiphers(ctx context.Context, db queryer) (bool, error) {
 	var known bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cipher_keys')`).Scan(&known); err != nil {
-		return nil, fmt.Errorf("look for the Blowfish keys: %w", err)
+		return false, fmt.Errorf("look for the Blowfish keys: %w", err)
 	}
-	if !known {
-		return nil, nil
+	return known, nil
+}
+
+func storedCiphers(ctx context.Context, db queryer) ([]storedCipher, error) {
+	if known, err := hasCiphers(ctx, db); err != nil || !known {
+		return nil, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT c.network_id, n.name, c.folded, c.secret FROM cipher_keys c JOIN networks n ON n.id = c.network_id ORDER BY c.network_id, c.folded`)
 	if err != nil {
@@ -63,7 +67,7 @@ func (s *Store) CipherKeys(ctx context.Context, network domain.NetworkID) (map[s
 	keys := make(map[string]domain.CipherKey, len(found))
 	for _, each := range found {
 		secret, err := s.keys.Open(cipherScope(network, each.folded), each.key.Secret)
-		each.key.Secret, each.key.Unreadable = secret, err != nil
+		each.key.Secret, each.key.Unreadable = secret, err != nil || secret == ""
 		keys[each.folded] = each.key
 	}
 	return keys, nil

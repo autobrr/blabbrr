@@ -101,6 +101,18 @@ func (r *Reader) BufferName(ctx context.Context, network domain.NetworkID, name 
 	return stored, nil
 }
 
+func (r *Reader) OpenBuffer(ctx context.Context, network domain.NetworkID, name string) (domain.BufferID, bool, error) {
+	var id domain.BufferID
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM buffers WHERE network_id = ? AND folded = ? AND NOT closed`, network, domain.Fold(name)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("look up the conversation %s: %w", name, err)
+	}
+	return id, true, nil
+}
+
 func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	buffer := domain.Buffer{ID: id}
 	err := r.db.QueryRowContext(ctx, `SELECT b.network_id, b.name, b.kind, b.previews, b.closed, b.muted OR n.muted, b.muted_until, b.read_upto`+bufferFrom+` WHERE b.id = ?`, id).

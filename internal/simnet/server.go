@@ -325,6 +325,25 @@ func (s *Server) Notice(nick, target, text string) {
 	s.deliver(nick, "NOTICE", target, text, nil)
 }
 
+func (s *Server) ReplayNotices(nick, target string, texts ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recipient := s.clientLocked(target)
+	if recipient == nil {
+		return
+	}
+	batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+	s.taggedLocked(recipient, nil, "BATCH", "+"+batch, "chathistory", nick)
+	for _, text := range texts {
+		message := s.stampLocked(nil).message(recipient, nick, "NOTICE", target, text)
+		message.SetTag("batch", batch)
+		if line, err := message.Line(); err == nil {
+			s.rawLocked(recipient, strings.TrimRight(line, "\r\n"))
+		}
+	}
+	s.taggedLocked(recipient, nil, "BATCH", "-"+batch)
+}
+
 func (s *Server) Away(nick, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

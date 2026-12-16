@@ -62,11 +62,11 @@ var spokenVerbs = []string{"PRIVMSG", "NOTICE", "CPRIVMSG", "CNOTICE", "WALLCHOP
 func newCiphers(keys map[string]domain.CipherKey) ciphers {
 	kept := ciphers{keys: make(map[string]held, len(keys)), topics: make(map[string]string), asking: make(map[string]*exchange), answers: rate.NewLimiter(rate.Every(2*time.Second), 3)}
 	for target, key := range keys {
-		if key.Unreadable {
-			kept.keys[domain.Fold(target)] = held{key: key}
-		} else if cipher, err := cipherOf(key); err == nil {
-			kept.keys[domain.Fold(target)] = held{key: key, cipher: cipher}
+		cipher, err := cipherOf(key)
+		if key.Unreadable || err != nil {
+			key.Unreadable, cipher = true, nil
 		}
+		kept.keys[domain.Fold(target)] = held{key: key, cipher: cipher}
 	}
 	return kept
 }
@@ -183,10 +183,24 @@ func (s *Session) unprefixed(target string) string {
 }
 
 func (s *Session) unprefixedLocked(target, marks string) string {
-	for len(target) > 1 && !s.ciphers.keys[domain.Fold(target)].keyed() && strings.IndexByte(marks, target[0]) >= 0 && domain.IsChannelName(target[1:]) {
-		target = target[1:]
+	for len(target) > 1 && !s.ciphers.keys[domain.Fold(target)].keyed() && strings.IndexByte(marks, target[0]) >= 0 {
+		rest := target[1:]
+		bare := strings.TrimLeft(rest, marks)
+		if !domain.IsChannelName(rest) && !domain.IsChannelName(bare) && !s.ciphers.keys[domain.Fold(bare)].keyed() {
+			break
+		}
+		target = rest
 	}
 	return target
+}
+
+func (s *Session) keyedAnyLocked(target, marks string) bool {
+	for each := range strings.SplitSeq(target, ",") {
+		if s.ciphers.keys[domain.Fold(s.unprefixedLocked(each, marks))].keyed() {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) TopicLen() int {
@@ -206,17 +220,31 @@ func (s *Session) cipherFor(target string) *fish.Cipher {
 }
 
 func (s *Session) sendCipher(target string, given *domain.CipherKey) (*fish.Cipher, domain.CipherKey, error) {
-	kept := s.heldFor(target)
+	if strings.Contains(target, ",") {
+		for each := range strings.SplitSeq(target, ",") {
+			bare := s.unprefixed(each)
+			switch kept := s.heldFor(each); {
+			case kept.key.Unreadable:
+				return nil, domain.CipherKey{}, unreadable(bare)
+			case kept.keyed():
+				return nil, domain.CipherKey{}, RefusedError{Target: target, Reason: "A Blowfish key is set for " + bare + ". A message to several targets at once cannot be encrypted from here."}
+			}
+		}
+		return nil, domain.CipherKey{}, nil
+	}
+	kept, bare := s.heldFor(target), s.unprefixed(target)
 	switch {
 	case kept.key.Unreadable || given != nil && given.Unreadable:
-		return nil, kept.key, unreadable(target)
-	case given != nil && (!kept.key.Exchanged || kept.key == *given):
+		return nil, kept.key, unreadable(bare)
+	case given != nil && (kept.key == *given || !kept.keyed()):
 		cipher, err := cipherOf(*given)
 		return cipher, kept.key, err
 	case given == nil && kept.cipher == nil:
 		return nil, kept.key, nil
-	case given == nil && s.unprefixed(target) != target:
-		return nil, kept.key, RefusedError{Target: target, Reason: "A Blowfish key is set for " + s.unprefixed(target) + ". A message to only part of the channel cannot be encrypted from here."}
+	case given == nil && bare != target && domain.IsChannelName(bare):
+		return nil, kept.key, RefusedError{Target: target, Reason: "A Blowfish key is set for " + bare + ". A message to only part of the channel cannot be encrypted from here."}
+	case given == nil && bare != target:
+		return nil, kept.key, RefusedError{Target: target, Reason: "A Blowfish key is set for " + bare + ". A message to " + target + " cannot be encrypted from here."}
 	}
 	return nil, kept.key, ErrKeyChanged
 }
@@ -231,28 +259,42 @@ func (s *Session) keyedBy(message ircmsg.Message, line Line) string {
 	return line.Nick
 }
 
-func (s *Session) sealedFor(target, text string) (string, error) {
+func (s *Session) sealedFor(target, text string) (string, []domain.CipherKey, error) {
+	var keys []domain.CipherKey
 	for each := range strings.SplitSeq(target, ",") {
 		kept := s.heldFor(each)
+		keys = append(keys, kept.key)
 		if kept.key.Unreadable {
-			return "", unreadable(each)
+			return "", nil, unreadable(s.unprefixed(each))
 		}
 		cipher := kept.cipher
 		if cipher == nil {
 			continue
 		}
 		if each != target {
-			return "", keyedRefusal(each)
+			return "", nil, keyedRefusal(each)
 		}
 		if cipher.Fits(s.conn.MaxMessageLength(target)) < len(text) {
-			return "", ErrTooLong
+			return "", nil, ErrTooLong
 		}
 		if !fish.Sealable(text) {
-			return "", unsealable(target)
+			return "", nil, unsealable(target)
 		}
-		return cipher.Seal(text)
+		sealed, err := cipher.Seal(text)
+		return sealed, keys, err
 	}
-	return text, nil
+	return text, keys, nil
+}
+
+func (s *Session) sameKeysLocked(target, marks string, keys []domain.CipherKey) bool {
+	index := 0
+	for each := range strings.SplitSeq(target, ",") {
+		if index >= len(keys) || s.ciphers.keys[domain.Fold(s.unprefixedLocked(each, marks))].key != keys[index] {
+			return false
+		}
+		index++
+	}
+	return index == len(keys)
 }
 
 func (s *Session) unsealed(target, text string) string {
@@ -267,19 +309,40 @@ func (s *Session) unsealed(target, text string) string {
 	return text
 }
 
-func (line *Line) open(cipher *fish.Cipher, text string) string {
+func (line *Line) open(kept held, text string) string {
 	switch {
 	case fish.Sealed(text):
-		if cipher != nil {
-			if opened, err := cipher.Open(text); err == nil {
+		if kept.cipher != nil {
+			if opened, err := kept.cipher.Open(text); err == nil {
 				return opened
 			}
 		}
 		line.Secrecy = domain.SecrecySealed
-	case cipher != nil:
+	case kept.keyed():
 		line.Secrecy = domain.SecrecyPlain
 	}
 	return text
+}
+
+func rawRefusal(target string, kept held, topic bool) RefusedError {
+	switch {
+	case kept.key.Unreadable:
+		return unreadable(target)
+	case topic:
+		return RefusedError{Target: target, Reason: "A Blowfish key is set here, so a raw TOPIC would go out unencrypted. Use /topic or /topic+."}
+	}
+	return keyedRefusal(target)
+}
+
+func (s *Session) missedHandshake(nick, text string) bool {
+	shake, ok := fish.ParseHandshake(text)
+	if !ok {
+		return false
+	}
+	if !shake.Answer {
+		s.sink.Line(exchangeLine(nick, nick+" asked for a Blowfish key exchange while blabbrr was away. /keyx "+nick+" starts one."))
+	}
+	return true
 }
 
 func unsealable(target string) RefusedError {
@@ -320,7 +383,7 @@ func (s *Session) ExchangeKey(ctx context.Context, nick string) error {
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
-	switch err := s.offer(nick, false); {
+	switch err := s.offer(nick); {
 	case errors.Is(err, errAsking):
 		return RefusedError{Target: nick, Reason: "A key exchange with " + nick + " is still waiting for an answer. It ends on its own if none comes, or now with /delkey " + nick + ", which also removes a saved key."}
 	case err != nil:
@@ -330,23 +393,34 @@ func (s *Session) ExchangeKey(ctx context.Context, nick string) error {
 	return nil
 }
 
-func (s *Session) offer(nick string, again bool) error {
+func (s *Session) offer(nick string) error {
 	offer, err := fish.NewExchange()
 	if err != nil {
 		return err
 	}
-	folded := domain.Fold(nick)
-	asking := &exchange{nick: nick, offer: offer, since: time.Now(), again: again}
 	s.mu.Lock()
-	if s.ciphers.asking[folded] != nil {
-		s.mu.Unlock()
-		return errAsking
+	asking, err := s.askLocked(nick, offer, false)
+	s.mu.Unlock()
+	if err != nil {
+		return err
 	}
+	return s.ask(asking)
+}
+
+func (s *Session) askLocked(nick string, offer *fish.Exchange, again bool) (*exchange, error) {
+	folded := domain.Fold(nick)
+	if s.ciphers.asking[folded] != nil {
+		return nil, errAsking
+	}
+	asking := &exchange{nick: nick, offer: offer, since: time.Now(), again: again}
 	asking.timer = time.AfterFunc(s.timing.ExchangeWait, func() { s.expire(folded, asking) })
 	s.ciphers.asking[folded] = asking
-	s.mu.Unlock()
-	if err := s.hush(nick, fish.Handshake{Public: offer.Public(), CBC: true}.String()); err != nil {
-		s.forgetExchange(folded, asking)
+	return asking, nil
+}
+
+func (s *Session) ask(asking *exchange) error {
+	if err := s.hush(asking.nick, fish.Handshake{Public: asking.offer.Public(), CBC: true}.String()); err != nil {
+		s.forgetExchange(domain.Fold(asking.nick), asking)
 		return err
 	}
 	return nil
@@ -483,15 +557,22 @@ func (s *Session) finishExchange(folded string, asking *exchange, shake fish.Han
 		s.exchanged(asking.nick, secret, shake.CBC, func() bool { return !asking.given && s.forgetLocked(folded, asking) })
 		return
 	}
+	var next *fish.Exchange
+	if err == nil && !asking.again {
+		next, _ = fish.NewExchange()
+	}
 	s.mu.Lock()
 	gone := asking.given || !s.forgetLocked(folded, asking)
-	s.mu.Unlock()
-	if gone {
-		return
+	var retry *exchange
+	if !gone && next != nil {
+		retry, _ = s.askLocked(asking.nick, next, true)
 	}
-	if err != nil {
+	s.mu.Unlock()
+	switch {
+	case gone:
+	case err != nil:
 		s.sink.Line(exchangeLine(asking.nick, asking.nick+" sent a key that cannot be used. No Blowfish key was exchanged."))
-	} else if asking.again || s.offer(asking.nick, true) != nil {
+	case retry == nil || s.ask(retry) != nil:
 		s.sink.Line(exchangeLine(asking.nick, "The key exchange with "+asking.nick+" did not end in a key both sides share. /keyx "+asking.nick+" starts it again."))
 	}
 }

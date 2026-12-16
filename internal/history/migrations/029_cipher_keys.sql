@@ -1,4 +1,4 @@
-CREATE TABLE cipher_keys (
+CREATE TABLE IF NOT EXISTS cipher_keys (
     network_id INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
     folded     TEXT    NOT NULL,
     secret     TEXT    NOT NULL,

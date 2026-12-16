@@ -95,6 +95,27 @@ func (c chat) waitForCipher(t *testing.T, what string, buffer domain.BufferID, m
 	})
 }
 
+func TestAMessageWrittenUnderAKeyIsNotSentInTheClearOnceTheKeyIsGone(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	heard := overhear(started.server)
+	lounge := started.bufferNamed(t, "#lounge")
+	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+	started.command(t, lounge.ID, "/delkey")
+	for _, text := range []string{"written under the key", "/me wrote under the key"} {
+		if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: text, ClientTag: "sealed-" + strconv.Itoa(len(text)), Sealed: true}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the Blowfish key of #lounge was removed after this message was written") {
+			t.Fatalf("%q written under a key that is gone gave %v, want it refused", text, err)
+		}
+	}
+	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: "under the key again", ClientTag: "sealed-again", Sealed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if line := nextHeard(t, heard, "the line under the key again"); openedWith(t, roomKey, line.Text) != "under the key again" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+}
+
 func TestTheComposerUnderstandsTheBlowfishCommandsOfOtherClients(t *testing.T) {
 	channel := domain.Buffer{Name: "#lounge", Kind: domain.BufferChannel}
 	server := domain.Buffer{Name: domain.ServerBufferName, Kind: domain.BufferServer}
@@ -498,6 +519,12 @@ func TestBlowfishKeysAreBackAfterARestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if pass == 2 {
+				started.waitFor(t, "a line about the key that cannot be read", func(event domain.Event) bool {
+					appended, ok := event.(domain.MessageAppended)
+					return ok && appended.Message.Kind == domain.KindError && strings.Contains(appended.Message.Text, "cannot read the Blowfish key saved for #lounge with the current encryption key. Nothing is sent there until you save the key again or remove it with /delkey #lounge.")
+				})
+			}
 			started.waitFor(t, "own join of #lounge", func(event domain.Event) bool {
 				appended, ok := event.(domain.MessageAppended)
 				return ok && appended.Message.Self && appended.Message.Kind == domain.KindJoin
@@ -505,10 +532,20 @@ func TestBlowfishKeysAreBackAfterARestart(t *testing.T) {
 			lounge := started.bufferNamed(t, "#lounge")
 			if pass == 0 {
 				started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+				chat := started.command(t, lounge.ID, "/query zeph").Opened
+				started.command(t, chat, "/setkey zeph two words")
+				started.waitForCipher(t, "the key of the open private chat", chat, domain.CipherECB)
 				return
 			}
 			if lounge.Cipher != domain.CipherCBC {
 				t.Fatalf("the room reads %+v after the restart, want it keyed", lounge)
+			}
+			if pass == 1 {
+				chat := started.bufferNamed(t, "zeph")
+				started.command(t, lounge.ID, "/setkey zeph cbc:three more words")
+				started.waitForCipher(t, "the new key of a private chat that was open before the restart", chat.ID, domain.CipherCBC)
+				started.command(t, lounge.ID, "/delkey zeph")
+				started.waitForCipher(t, "the key removed from a private chat that was open before the restart", chat.ID, "")
 			}
 			if pass == 2 {
 				for _, text := range []string{"would be in the clear", "/me would be in the clear", "/topic+ would be sealed"} {

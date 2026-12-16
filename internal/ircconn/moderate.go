@@ -8,6 +8,7 @@ import (
 
 	"github.com/ergochat/irc-go/ircmsg"
 
+	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -24,8 +25,20 @@ func (s *Session) Moderate(ctx context.Context, channel string, action moderatio
 	if err != nil {
 		return err
 	}
+	var allowed func() bool
+	if action.Kind == moderation.Topic {
+		folded := domain.Fold(channel)
+		s.mu.Lock()
+		was := s.ciphers.keys[folded].key
+		_, sealed := s.ciphers.topics[folded]
+		s.mu.Unlock()
+		allowed = func() bool {
+			_, still := s.ciphers.topics[folded]
+			return s.ciphers.keys[folded].key == was && still == sealed
+		}
+	}
 	for _, step := range steps {
-		if err := s.perform(ctx, step); err != nil {
+		if err := s.perform(ctx, step, allowed); err != nil {
 			return err
 		}
 	}
@@ -114,7 +127,7 @@ func (s *Session) seat(channel, nick string) moderation.Seat {
 	return moderation.Seat{Channel: channel, Joined: seat.Joined, Me: seat.Me, Them: them}
 }
 
-func (s *Session) perform(ctx context.Context, step moderation.Step) error {
+func (s *Session) perform(ctx context.Context, step moderation.Step, allowed func() bool) error {
 	pending := &waiter{step: step, answer: make(chan error, 1)}
 	s.mu.Lock()
 	s.waiters = append(s.waiters, pending)
@@ -123,7 +136,14 @@ func (s *Session) perform(ctx context.Context, step moderation.Step) error {
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
-	if err := s.conn.Send(step.Command, step.Params...); err != nil {
+	s.mu.Lock()
+	if allowed != nil && !allowed() {
+		s.mu.Unlock()
+		return ErrKeyChanged
+	}
+	err := s.conn.Send(step.Command, step.Params...)
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
 	timer := time.NewTimer(s.timing.AnswerWait)

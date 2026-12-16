@@ -56,6 +56,7 @@ type SendRequest struct {
 	ClientTag string
 	ReplyTo   domain.MessageID
 	Quote     QuoteMode
+	Sealed    bool
 }
 
 type ReplyPlan struct {
@@ -458,6 +459,11 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 	for _, channel := range config.Channels {
 		if field := domain.ChannelKeyField(channel.Name); !config.Secrets.Readable(field) {
 			problems = append(problems, "blabbrr cannot read "+field.Describe()+" with the current encryption key. Join the channel with its key again to save it.")
+		}
+	}
+	for _, target := range slices.Sorted(maps.Keys(keys)) {
+		if keys[target].Unreadable {
+			problems = append(problems, "blabbrr cannot read the Blowfish key saved for "+target+" with the current encryption key. Nothing is sent there until you save the key again or remove it with /delkey "+target+".")
 		}
 	}
 	connection := ircconn.Config{

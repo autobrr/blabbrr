@@ -747,6 +747,25 @@ describe("session", () => {
     expect(built.session.getState().timelines.get(1)?.pending).toHaveLength(0)
   })
 
+  it("keeps a message written under a Blowfish key from being retried in the clear", async () => {
+    const built = await started([], { buffers: [buffer(1, { cipher: "cbc" }), buffer(2)] })
+    built.session.send(1, { text: "under the key", quote: "auto" })
+    expect(built.sends[0]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+    built.sends[0]?.reject(new ApiError("offline", "offline"))
+    await built.flush()
+    built.emit({ type: "buffer", buffer: buffer(1) })
+    await built.flush()
+    built.runTimers()
+    expect(built.sends[1]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+    built.sends[1]?.reject(new ApiError("rejected", "the key was removed", 409))
+    await built.flush()
+    built.session.resend(1, "tag-1")
+    expect(built.sends[2]?.body.clientTag).toBe("tag-1")
+    expect(built.sends[2]?.body.sealed).toBeUndefined()
+    built.session.send(2, { text: "never under a key", quote: "auto" })
+    expect(built.sends[3]?.body.sealed).toBeUndefined()
+  })
+
   it("gives up after a bounded number of attempts", async () => {
     const built = await started([])
     built.session.send(1, { text: "anyone", quote: "never" })

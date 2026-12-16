@@ -49,7 +49,7 @@ func ArchiveLine(raw, nick string) (Line, bool) {
 	line.Self = line.Nick != "" && domain.Fold(line.Nick) == domain.Fold(nick)
 	line.readIDs(msg)
 	if kind == domain.KindMessage {
-		ok := line.speech(nil)
+		ok := line.speech(held{})
 		return line, ok
 	}
 	if kind == domain.KindNotice || kind == domain.KindTopic {

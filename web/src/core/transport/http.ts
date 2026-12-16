@@ -94,7 +94,7 @@ export class ApiError extends Error {
 
 export type { PageCursor }
 
-export type SendBody = { follow?: true; text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
+export type SendBody = { follow?: true; text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode; sealed?: true }
 
 export type NetworkSetup = {
   preset: string

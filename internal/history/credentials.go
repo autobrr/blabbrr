@@ -440,6 +440,22 @@ func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) er
 			return fmt.Errorf("encrypt a push subscription: %w", err)
 		}
 	}
+	ciphers, err := storedCiphers(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, each := range ciphers {
+		if _, sealed := encryption.SealedKeyID(each.secret); sealed || each.secret == "" {
+			continue
+		}
+		value, err := keys.Seal(cipherScope(each.network, each.folded), each.secret)
+		if err != nil {
+			return fmt.Errorf("encrypt a Blowfish key: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE cipher_keys SET secret = ? WHERE network_id = ? AND folded = ?`, value, each.network, each.folded); err != nil {
+			return fmt.Errorf("encrypt a Blowfish key: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO migrations(script) VALUES(?)", pendingCredentialCheckpoint); err != nil {
 		return fmt.Errorf("record the pending journal cleanup: %w", err)
 	}
@@ -456,12 +472,23 @@ func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) er
 }
 
 func plaintextLeft(ctx context.Context, db queryer) (bool, error) {
-	var pending bool
-	err := db.QueryRowContext(ctx, `SELECT
+	ciphers, err := hasCiphers(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	query := `SELECT
  EXISTS(SELECT 1 FROM networks WHERE json_type(config, '$.secrets') IS NOT NULL)
  OR EXISTS(SELECT 1 FROM push_keys WHERE private != '' AND private NOT LIKE ?)
  OR EXISTS(SELECT 1 FROM push_devices WHERE auth != '' AND auth NOT LIKE ?)
- OR EXISTS(SELECT 1 FROM migrations WHERE script=?)`, encryption.Prefix+"%", encryption.Prefix+"%", pendingCredentialCheckpoint).Scan(&pending)
+ OR EXISTS(SELECT 1 FROM migrations WHERE script=?)`
+	args := []any{encryption.Prefix + "%", encryption.Prefix + "%", pendingCredentialCheckpoint}
+	if ciphers {
+		query += `
+ OR EXISTS(SELECT 1 FROM cipher_keys WHERE secret != '' AND secret NOT LIKE ?)`
+		args = append(args, encryption.Prefix+"%")
+	}
+	var pending bool
+	err = db.QueryRowContext(ctx, query, args...).Scan(&pending)
 	if err != nil {
 		return false, fmt.Errorf("look for credentials saved by an earlier version: %w", err)
 	}

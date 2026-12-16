@@ -930,6 +930,8 @@ export function createSession(options: SessionOptions): Session {
   const failedSend = (buffer: BufferId, tag: string) =>
     state.timelines.get(buffer)?.pending.some((line) => line.tag === tag && line.status === "failed") === true
 
+  const sealing = new Map<string, boolean>()
+
   const transmit = (buffer: BufferId, tag: string, attempt: number) => {
     const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
     const connection = stream
@@ -938,8 +940,11 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     dispatch(buffer, { type: "resend", tag })
-    api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote }).then(
+    if (!sealing.has(tag)) sealing.set(tag, bufferOf(buffer)?.cipher !== undefined)
+    const sealed = sealing.get(tag) === true ? { sealed: true as const } : {}
+    api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote, ...sealed }).then(
       (result) => {
+        sealing.delete(tag)
         if (sender !== accountRevision) return
         if (result.partial) patch({ notice: "Only the first lines of that message were sent." })
         const first = result.messages[0]
@@ -1293,10 +1298,13 @@ export function createSession(options: SessionOptions): Session {
     cancelOperator: () => patch({ operatorPrompt: null }),
     attach,
     resend(buffer, tag) {
-      if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
+      if (!failedSend(buffer, tag)) return
+      sealing.delete(tag)
+      transmit(buffer, tag, 1)
     },
     discard(buffer, tag) {
       if (!failedSend(buffer, tag)) return false
+      sealing.delete(tag)
       dispatch(buffer, { type: "discard", tag })
       return true
     },
