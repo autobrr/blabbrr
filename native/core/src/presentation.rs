@@ -166,6 +166,7 @@ pub enum MentionAction {
 #[derive(Deserialize)]
 pub struct MentionPanel {
     pub key: String,
+    pub command: bool,
     pub label: String,
     pub active: Option<usize>,
     pub options: Vec<MentionOption>,

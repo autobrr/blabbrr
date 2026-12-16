@@ -37,7 +37,7 @@ export function nickActions(nick: string): { command: NickCommand; label: string
 
 export function operatorPanel(prompt: { networkName: string; name: string; busy: boolean; error: string | null }) {
   return {
-    title: `IRC operator sign-in on ${prompt.networkName}`,
+    title: `${prompt.networkName} · Operator sign-in`,
     name: prompt.name,
     nameLabel: "Operator name",
     passwordLabel: "Password",

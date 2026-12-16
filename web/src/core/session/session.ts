@@ -3,6 +3,7 @@ import {
   isConversational,
   operatorCommand,
   operatorHint,
+  operatorName,
   type Buffer,
   type BufferId,
   type Message,
@@ -57,6 +58,7 @@ type OperatorPrompt = {
   readonly networkName: string
   readonly connection: string
   readonly name: string
+  readonly awaitingGrant?: boolean
   readonly busy: boolean
   readonly error: string | null
 }
@@ -290,8 +292,9 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     const prompt = next.operatorPrompt
+    const network = prompt && next.networks.find((entry) => entry.id === prompt.network)
     if (prompt && (next.auth !== "open" || next.link !== "live" || next.active !== prompt.room ||
-      !next.networks.some((entry) => entry.id === prompt.network && entry.phase === "ready" && entry.connection === prompt.connection))) {
+      network?.phase !== "ready" || network.connection !== prompt.connection || (prompt.awaitingGrant && network.operator))) {
       next = { ...next, operatorPrompt: null }
     }
     if (next.notification && (next.auth === "locked" || next.auth === "setup")) next = { ...next, notification: null }
@@ -990,16 +993,17 @@ export function createSession(options: SessionOptions): Session {
     if (state.notification?.opening) patch({ notification: null })
   }
 
-  const signInOperator = async (name: string, password: string) => {
+  const signInOperator = async (input: string, password: string) => {
     const prompt = state.operatorPrompt
     if (!prompt || prompt.busy) return
     const invalid = "Enter an operator name without spaces and a password that fit on one IRC line."
-    name = name.trim()
-    if (!name || name.startsWith(":") || /\s/.test(name) || !password || /[\r\n]/.test(password) || name.includes("\0") || password.includes("\0")) {
+    const name = operatorName(input)
+    if (!name || !password || /[\r\n]/.test(password) || password.includes("\0")) {
       patch({ operatorPrompt: { ...prompt, error: invalid } })
       return
     }
-    const pending = { ...prompt, name, busy: true, error: null }
+    const alreadyOperator = state.networks.some((entry) => entry.id === prompt.network && entry.operator)
+    const pending = { ...prompt, name, busy: true, error: null, awaitingGrant: false }
     patch({ operatorPrompt: pending })
     try {
       await api.signInOperator(prompt.network, prompt.connection, name, password)
@@ -1007,9 +1011,13 @@ export function createSession(options: SessionOptions): Session {
     } catch (reason) {
       if (state.operatorPrompt !== pending || refused(reason)) return
       const status = reason instanceof ApiError ? reason.status : 0
-      const error = status === 409 ? "The server rejected IRC operator sign-in."
-        : status === 400 ? invalid : "The server didn’t confirm IRC operator sign-in."
-      patch({ operatorPrompt: { ...pending, busy: false, error } })
+      const error = status === 400 ? invalid
+        : status === 409 ? "The server rejected IRC operator sign-in."
+        : status === 412 ? "Turn on TLS for this IRC network before signing in as an operator."
+        : status === 429 ? "Wait for the previous sign-in to finish or reconnect."
+        : "The server didn’t confirm IRC operator sign-in."
+      const unanswered = status === 0 || status === 429 || status >= 500
+      patch({ operatorPrompt: { ...pending, busy: false, error, awaitingGrant: !alreadyOperator && unanswered } })
     }
   }
 

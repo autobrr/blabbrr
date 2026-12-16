@@ -421,8 +421,18 @@ fn operator_sign_in(rt: &mut Runtime<Window>, web: &Value, first: u64, lounge: u
     assert_eq!(rt.state.screen, Screen::Operator);
     assert_focused(rt, "operator-name");
     compare_widths(rt, web, "operator");
+    let disabled = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("operator-submit") && !e.exiting)
+            .unwrap()
+            .disabled
+    };
+    assert!(disabled(rt));
     replace_input(rt, "operator-name", "simop");
+    assert!(disabled(rt));
     replace_input(rt, "operator-password", PASSWORD);
+    assert!(!disabled(rt));
     let input = &rt.state.form.fields["operator-password"];
     assert!(input.is_secure() && !input.is_revealed());
     click(rt, "operator-cancel");

@@ -67,7 +67,8 @@ export function composerPanel(
     return { kind: "rejoin", note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
   }
   const server = buffer.kind === "server"
-  const command = server || isCommand(text)
+  const operator = operatorCommand(text)
+  const command = server || isCommand(text) || operator !== null
   const delivery = command ? "Commands won’t be retried." : "What you send now goes out when it is back."
   const message = `Message ${buffer.name}`
   return {
@@ -82,7 +83,7 @@ export function composerPanel(
     attach: !server && uploads.limit > 0 ? attachment : null,
     note: uploads.progress !== null ? uploadNote(uploads.progress)
       : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`
-      : operatorCommand(text) ? operatorHint : null,
+      : operator ? operatorHint : null,
   } as const
 }
 
@@ -102,7 +103,7 @@ export function createComposer(port: ComposerPort) {
   type Recent = { lines: string[]; position: number; draft: string }
   const history = new Map<BufferId, Recent>()
   function remember(buffer: Buffer, text: string) {
-    if (!recallable(text, buffer.kind)) return
+    if (operatorCommand(text) || !recallable(text, buffer.kind)) return
     const room = buffer.id
     const recent = history.get(room) ?? { lines: [], position: 0, draft: "" }
     if (text !== recent.lines.at(-1)) recent.lines.push(text)

@@ -3,6 +3,7 @@ package ircconn
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"time"
 	"unicode"
@@ -13,8 +14,10 @@ import (
 )
 
 var (
-	ErrOperatorPrompt = errors.New("use /oper and enter the password in the sign-in form")
-	ErrOperatorInput  = errors.New("enter an operator name without spaces and a password that fit on one IRC line")
+	ErrOperatorPrompt  = errors.New("use /oper and enter the password in the sign-in form")
+	ErrOperatorInput   = errors.New("enter an operator name without spaces and a password that fit on one IRC line")
+	ErrOperatorTLS     = errors.New("enable TLS on this IRC network before signing in as an operator")
+	ErrOperatorPending = errors.New("an operator sign-in is already in progress")
 )
 
 func IsOperatorLine(line string) bool {
@@ -24,6 +27,17 @@ func IsOperatorLine(line string) bool {
 		}
 	}
 	return false
+}
+
+func (s *Session) operatorTransportAllowed() bool {
+	if s.transport == nil {
+		return false
+	}
+	peer, ok := s.transport.RemoteAddr().(*net.TCPAddr)
+	if !ok || peer == nil || peer.IP.To16() == nil {
+		return false
+	}
+	return peer.IP.IsLoopback() || s.conn.UseTLS && s.conn.TLSConfig != nil && !s.conn.TLSConfig.InsecureSkipVerify
 }
 
 func (s *Session) SignInOperator(ctx context.Context, connection, name, password string) error {
@@ -41,7 +55,11 @@ func (s *Session) SignInOperator(ctx context.Context, connection, name, password
 	}
 	if s.operReply != nil {
 		s.mu.Unlock()
-		return RefusedError{Target: "OPER", Reason: "An operator sign-in is already in progress."}
+		return ErrOperatorPending
+	}
+	if !s.operatorTransportAllowed() {
+		s.mu.Unlock()
+		return ErrOperatorTLS
 	}
 	if err := s.conn.Send("OPER", name, password); err != nil {
 		s.mu.Unlock()
@@ -54,13 +72,6 @@ func (s *Session) SignInOperator(ctx context.Context, connection, name, password
 	s.operReply = reply
 	s.mu.Unlock()
 
-	defer func() {
-		s.mu.Lock()
-		if s.operReply == reply {
-			s.operReply = nil
-		}
-		s.mu.Unlock()
-	}()
 	select {
 	case err := <-reply:
 		return err
@@ -143,7 +154,7 @@ func (s *Session) operatorReply(m ircmsg.Message) bool {
 	}
 	changed := s.operator != granted && s.connection != ""
 	s.operator = granted
-	if granted {
+	if m.Command == "381" {
 		s.finishOperLocked(nil)
 	}
 	s.mu.Unlock()

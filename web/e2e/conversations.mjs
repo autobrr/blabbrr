@@ -87,7 +87,7 @@ async function operatorSignIn() {
   const composer = page.locator(".composer textarea")
   const choices = page.getByRole("listbox", { name: "Commands" })
   const note = page.locator(".mentions-note")
-  const form = page.getByRole("dialog", { name: /IRC operator sign-in/ })
+  const form = page.getByRole("dialog", { name: /· Operator sign-in$/ })
   const name = form.getByLabel("Operator name", { exact: true })
   const password = form.getByLabel("Password", { exact: true })
   const caption = page.locator(".stage-where")
@@ -106,6 +106,11 @@ async function operatorSignIn() {
   await choices.waitFor()
   const commands = await choices.locator(".mention-nick").allTextContents()
   assert.deepEqual(commands, ["/who", "/whois", "/whowas"])
+  const commandStyles = await choices.locator(".mention-nick").evaluateAll(nodes =>
+    nodes.map(node => ({ ink: getComputedStyle(node).color, left: node.getBoundingClientRect().left })))
+  assert.equal(new Set(commandStyles.map(style => style.ink)).size, 1)
+  const noteLeft = await note.evaluate(node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft))
+  assert.ok(commandStyles.every(style => Math.abs(style.left - noteLeft) <= 1))
   const who = await note.textContent()
   assert.match(who, /matching users/)
   await composer.press("ArrowDown")
@@ -149,8 +154,16 @@ async function operatorSignIn() {
   await form.waitFor()
   assert.equal(await name.evaluate(input => input === document.activeElement), true)
   await measure("operator", form)
+  for (const width of [320, 390, 639]) {
+    const box = dialogs["operator" + width]
+    assert.ok(box.height < 400 && Math.abs(box.y + box.height - 800) <= 1, JSON.stringify(box))
+  }
+  const submit = form.getByRole("button", { name: "Sign in", exact: true })
+  assert.ok(await submit.isDisabled())
   await name.fill("simop")
+  assert.ok(await submit.isDisabled())
   await password.fill(fixture)
+  assert.ok(await submit.isEnabled())
   assert.ok(await password.evaluate(input => input.autocomplete === "off" &&
     getComputedStyle(input).getPropertyValue("-webkit-text-security") === "disc"))
   await form.getByRole("button", { name: "Cancel" }).click()
@@ -176,6 +189,8 @@ async function operatorSignIn() {
   assert.equal(await signIn(failed), 409)
   await form.getByRole("alert").filter({ hasText: "rejected" }).waitFor()
   assert.ok(!await password.inputValue())
+  assert.ok(await submit.isDisabled())
+  assert.ok(await form.locator(".sheet-body").getByRole("alert").isVisible())
   const rejection = await form.getByRole("alert").textContent()
   assert.ok(!containsSecret(rejection))
   assert.doesNotMatch(await caption.textContent(), /IRC operator/)

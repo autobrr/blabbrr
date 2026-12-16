@@ -97,6 +97,11 @@ it("keeps inline operator credentials out of drafts and recalled input", () => {
   const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
   for (const [command, kept] of [
     ["/oper simop private", "/oper simop "],
+    ["\uFEFF/oper simop private", "/oper simop "],
+    ["/oper simop\u0085private", "/oper simop "],
+    ["\u0085/quote @tag=x :s oPeR\u0085simop\u0085private", "/oper simop "],
+    ["//oper simop\u0085private", "//oper simop\u0085private"],
+    ["/OPERWALL simop\u0085private", "/OPERWALL simop\u0085private"],
     ["/RAW OPER simop private", "/oper simop "],
     [" /quote @tag=value :prefix oPeR simop private", "/oper simop "],
     ["//oper is a command", "//oper is a command"],

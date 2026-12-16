@@ -3738,10 +3738,14 @@
   }
 }
 
-[data-slot="drawer-content"][data-panel="setup"]:not(:has(> .sheet-form)) {
+[data-slot="drawer-content"][data-panel="setup"]:not(:has(> .sheet-form)),
+[data-slot="drawer-content"][data-panel="operator"] {
   inset-block: auto calc(100% - var(--visible-height, 100dvh) - var(--visible-top, 0px));
   block-size: auto;
   max-block-size: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top) - 0.75rem);
+}
+
+[data-slot="drawer-content"][data-panel="setup"]:not(:has(> .sheet-form)) {
   overflow-y: auto;
 }
 

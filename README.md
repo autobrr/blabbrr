@@ -199,6 +199,8 @@ To share an example in chat, type `//motd` to send the literal text `/motd`. Use
 
 ### Sign in as an IRC operator
 
+Operator sign-in requires verified TLS between blabbrr and the IRC server. The only exception is a loopback connection to a server on the same host.
+
 Type `/oper` on the network you want to manage. Use `/oper alex` to fill in the name. Enter your password only in the masked field. Choose **Sign in** to submit or **Cancel** to close the form without sending anything. blabbrr never saves this password and blocks `OPER` through `/raw` and `/quote`.
 
 When the server confirms, **IRC operator** appears under the conversation name on that network. If the server refuses, the form shows an error. The label disappears when you lose privileges or disconnect. Sign in again after reconnecting. Channel operators (`@nick`) have a separate role.

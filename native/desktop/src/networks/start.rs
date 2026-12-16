@@ -34,8 +34,14 @@ impl Window {
         tx.focus(field, false);
     }
 
+    fn operator_ready(&self) -> bool {
+        self.chat.operator.as_ref().is_some_and(|form| !form.busy)
+            && !self.form.get("operator-name").trim().is_empty()
+            && !self.form.get("operator-password").is_empty()
+    }
+
     fn submit_operator(&mut self, tx: &mut Tx) {
-        if self.chat.operator.as_ref().is_none_or(|form| form.busy) {
+        if !self.operator_ready() {
             return;
         }
         let password = self
@@ -81,7 +87,7 @@ impl Window {
             )
             .child(
                 settings_button("operator-submit", &form.action, true, rem)
-                    .disabled(form.busy)
+                    .disabled(!self.operator_ready())
                     .on_press(Self::submit_operator),
             );
         self.network_form(drawer, fields, actions, "operator", small)

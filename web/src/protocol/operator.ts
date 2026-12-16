@@ -1,9 +1,18 @@
 export const operatorHint = "Use /oper and enter the password in the sign-in form."
 
+function fields(text: string) {
+  return text.match(/\P{White_Space}+/gu) ?? []
+}
+
+export function operatorName(text: string) {
+  const [name, extra] = fields(text)
+  return name && !extra && !name.startsWith(":") && !name.includes("\0") ? name : null
+}
+
 export function operatorCommand(text: string) {
-  const line = text.trim()
+  const line = text.replace(/^[\p{White_Space}\uFEFF]+/u, "")
   if (!line.startsWith("/") || line.startsWith("//")) return null
-  const [verb, ...args] = line.split(/\s+/)
+  const [verb, ...args] = fields(line)
   const raw = /^\/(?:raw|quote)$/i.test(verb ?? "")
   let start = 0
   if (raw) {

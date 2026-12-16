@@ -134,7 +134,7 @@ export function mentionPanel(
       nick, activity, hint, mark: null,
       highlight: { before: "", text: nick.slice(0, stem.length), after: nick.slice(stem.length) },
     }))
-    return options.length ? { start, key: stem.toLowerCase(), label: "Commands", options, note: null } : null
+    return options.length ? { start, key: stem.toLowerCase(), command: true, label: "Commands", options, note: null } : null
   }
   if (room.kind === "server") return null
   const people = room.kind === "query" ? [{ nick: room.name }] : members ?? speakers.map((nick) => ({ nick }))
@@ -151,7 +151,7 @@ export function mentionPanel(
   } else if (rest > 0) {
     note = `${rest} ${rest === 1 ? "more nick matches" : "more nicks match"}. Type more letters to narrow it down.`
   }
-  return { start, key: `${start}:${stem}`, label: "People to mention", options, note }
+  return { start, key: `${start}:${stem}`, command: false, label: "People to mention", options, note }
 }
 
 export type MentionPanel = NonNullable<ReturnType<typeof mentionPanel>>

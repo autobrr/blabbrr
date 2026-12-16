@@ -1,6 +1,7 @@
 package ircconn_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -63,14 +64,71 @@ func TestOperatorStatusFollowsOurUserModesOnly(t *testing.T) {
 	sink.waitFor(t, "user mode reply", hasLine(func(l ircconn.Line) bool { return l.Text == "+i" }))
 }
 
+func TestOperatorSignInWaitsForLateReplies(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, next string
+		stop, result      error
+	}{
+		{"late refusal after timeout", "incorrect", "loopback-only", ircconn.ErrUnanswered, nil},
+		{"late success after cancellation", "loopback-only", "incorrect", context.Canceled, ircconn.ErrRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var sent atomic.Int32
+			server := startNetwork(t, simnet.Options{
+				Operators:   map[string]string{"simop": "loopback-only"},
+				MotdReplies: map[string][]string{"modes": {":sim.test 221 reader +io"}},
+				Received: func(line string) {
+					if strings.HasPrefix(line, "OPER ") && sent.Add(1) == 1 && errors.Is(tc.stop, context.Canceled) {
+						cancel()
+					}
+				},
+			})
+			server.HoldAnswers()
+			session, sink := startSession(t, server, ircconn.Config{Nick: "reader"})
+			var connection string
+			sink.waitFor(t, "ready", func(_ []ircconn.Line, statuses []ircconn.Status) bool {
+				if len(statuses) > 0 {
+					connection = statuses[len(statuses)-1].Connection
+				}
+				return connection != ""
+			})
+			if err := session.SignInOperator(ctx, connection, "simop", tc.first); !errors.Is(err, tc.stop) {
+				t.Fatalf("first request returned %v, want %v", err, tc.stop)
+			}
+			if errors.Is(tc.stop, context.Canceled) {
+				if err := session.Quote(t.Context(), "MOTD modes"); err != nil {
+					t.Fatal(err)
+				}
+				sink.waitFor(t, "user mode before sign-in reply", hasLine(func(l ircconn.Line) bool { return l.Text == "+io" }))
+			}
+			if err := session.SignInOperator(t.Context(), connection, "simop", tc.next); !errors.Is(err, ircconn.ErrOperatorPending) || sent.Load() != 1 {
+				t.Fatalf("retry before the first reply returned %v after %d requests, want a local refusal after one", err, sent.Load())
+			}
+			server.ReleaseAnswers()
+			if err := session.Quote(t.Context(), "VERSION"); err != nil {
+				t.Fatal(err)
+			}
+			sink.waitFor(t, "reply after the late answer", hasLine(func(l ircconn.Line) bool { return strings.Contains(l.Text, "Simnet-1.0") }))
+			if err := session.SignInOperator(t.Context(), connection, "simop", tc.next); !errors.Is(err, tc.result) || sent.Load() != 2 {
+				t.Fatalf("retry after the first reply returned %v, want %v after two requests", err, tc.result)
+			}
+			sink.waitFor(t, "the one successful sign-in", func(_ []ircconn.Line, statuses []ircconn.Status) bool {
+				return statuses[len(statuses)-1].Operator
+			})
+		})
+	}
+}
+
 func TestOperatorSignInNeverRetriesOrCrossesAReconnect(t *testing.T) {
 	var sent atomic.Int32
-	secondRequest := make(chan struct{})
+	firstRequest := make(chan struct{})
 	server := startNetwork(t, simnet.Options{
 		Operators: map[string]string{"simop": "loopback-only"},
 		Received: func(line string) {
-			if strings.HasPrefix(line, "OPER ") && sent.Add(1) == 2 {
-				close(secondRequest)
+			if strings.HasPrefix(line, "OPER ") && sent.Add(1) == 1 {
+				close(firstRequest)
 			}
 		},
 	})
@@ -89,9 +147,6 @@ func TestOperatorSignInNeverRetriesOrCrossesAReconnect(t *testing.T) {
 		return current
 	}
 	first := connection("")
-	if err := session.SignInOperator(t.Context(), first, "simop", "loopback-only"); !errors.Is(err, ircconn.ErrUnanswered) {
-		t.Fatal("wanted a timeout without confirmation")
-	}
 	result := make(chan error, 1)
 	go func() {
 		select {
@@ -100,11 +155,11 @@ func TestOperatorSignInNeverRetriesOrCrossesAReconnect(t *testing.T) {
 		}
 	}()
 	select {
-	case <-secondRequest:
+	case <-firstRequest:
 	case <-time.After(waitLimit):
 		t.Fatal("operator request not sent")
 	}
-	if err := session.SignInOperator(t.Context(), first, "simop", "loopback-only"); !errors.Is(err, ircconn.ErrRefused) {
+	if err := session.SignInOperator(t.Context(), first, "simop", "loopback-only"); !errors.Is(err, ircconn.ErrOperatorPending) {
 		t.Fatal("concurrent sign-in was not refused")
 	}
 	server.DropConnections()
@@ -133,7 +188,7 @@ func TestOperatorSignInNeverRetriesOrCrossesAReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink.waitFor(t, "new connection responds", hasLine(func(l ircconn.Line) bool { return strings.Contains(l.Text, "Simnet-1.0") }))
-	if sent.Load() != 2 {
+	if sent.Load() != 1 {
 		t.Fatal("a sign-in was retried")
 	}
 }

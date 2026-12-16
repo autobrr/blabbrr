@@ -761,7 +761,9 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired
-	case errors.Is(err, auth.ErrThrottled):
+	case errors.Is(err, bouncer.ErrOperatorTLS):
+		status = http.StatusPreconditionFailed
+	case errors.Is(err, auth.ErrThrottled), errors.Is(err, bouncer.ErrOperatorPending):
 		status = http.StatusTooManyRequests
 	case errors.Is(err, history.ErrNotFound):
 		status = http.StatusNotFound

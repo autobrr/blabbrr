@@ -112,7 +112,7 @@ func TestOperatorSignInOnlyReachesTheConfirmedConnection(t *testing.T) {
 	}
 	expect(request(second.ID, first.Connection, "simop", password), http.StatusServiceUnavailable)
 	expect(request(first.ID, "", "simop", password), http.StatusServiceUnavailable)
-	for _, name := range []string{"", "a b", ":invalid", "a\x00b", "a\r\nb"} {
+	for _, name := range []string{"", "a b", "a\u0085b", ":invalid", "a\x00b", "a\r\nb"} {
 		expect(request(first.ID, first.Connection, name, password), http.StatusBadRequest)
 	}
 	for _, pass := range []string{"", marker + "\nQUIT", marker + "\r", marker + "\x00", marker + strings.Repeat("ø", 256)} {
@@ -129,6 +129,7 @@ func TestOperatorSignInOnlyReachesTheConfirmedConnection(t *testing.T) {
 		}
 	}()
 	expectLine("first OPER simop :" + password)
+	expect(request(first.ID, first.Connection, "simop", marker), http.StatusTooManyRequests)
 	if pending, err := started.chat.Snapshot(ctx); err != nil || pending.Networks[0].Operator || pending.Networks[1].Operator {
 		t.Fatal("sending credentials must not grant privileges")
 	}

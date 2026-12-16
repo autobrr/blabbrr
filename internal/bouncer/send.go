@@ -217,6 +217,11 @@ func lineTag(clientTag string, index int) string {
 	return clientTag + "#" + strconv.Itoa(index+1)
 }
 
+var (
+	ErrOperatorTLS     = ircconn.ErrOperatorTLS
+	ErrOperatorPending = ircconn.ErrOperatorPending
+)
+
 func (b *Bouncer) SignInOperator(ctx context.Context, id domain.NetworkID, connection, name, password string) error {
 	session, err := b.sessionOf(id)
 	if err != nil {

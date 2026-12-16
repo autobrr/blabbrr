@@ -112,6 +112,8 @@ it("recalls local input in order and restores unfinished text without replaying 
   const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
   const send = (text: string) => composer.submit(first, null, { text, quote: "auto" }, () => {})
   for (const line of ["hello", "hello", "/join #blue", "/join #blue pass", "/msg service pass", "/MODE +k pass", "/quote PASS pass", "/query nick pass", "/XTest private", "/oper name"]) await send(line)
+  await send("\u0085/oper simop")
+  expect(command).toHaveBeenLastCalledWith(1, "\u0085/oper simop")
   command.mockRejectedValueOnce(new Error("refused"))
   await send("/join #red")
   expect(composer.recall(2, "", -1)).toBeNull()

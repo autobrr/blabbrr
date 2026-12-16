@@ -582,7 +582,8 @@ impl Window {
             Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
-            Screen::Operator | Screen::Conversation { .. } => Some(layout::CONVERSATION),
+            Screen::Operator => Some(layout::OPERATOR),
+            Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
             Screen::Modes(_) => Some(layout::CHANNEL),
             _ => None,
@@ -659,8 +660,12 @@ impl Window {
             return backdrop.child(self.tracker_drawer(drawer.max_h(h), width, w, small));
         }
         if self.screen == Screen::Operator {
-            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
-            return backdrop.child(self.operator_drawer(drawer, small));
+            let backdrop = if small {
+                backdrop.justify_end()
+            } else {
+                backdrop
+            };
+            return backdrop.child(self.operator_drawer(drawer.max_h(h), small));
         }
         if let Screen::Conversation {
             network,
