@@ -1162,6 +1162,20 @@ describe("session", () => {
     expect(sends).toHaveLength(0)
   })
 
+  it.each([
+    { name: "#İ", same: "#i", distinct: "#i\u0307" },
+    { name: "#ΑΣ", same: "#ασ", distinct: "#ας" },
+  ])("matches $name using the server's simple lowercase mapping", async ({ name, same, distinct }) => {
+    const { session, sends } = await started([], { buffers: [buffer(1), buffer(2, { name })] })
+    session.open(1)
+    session.followChannel(1, distinct)
+    expect(sends).toMatchObject([{ buffer: 1, body: { text: "/join " + distinct } }])
+    expect(session.getState().active).toBe(1)
+    session.followChannel(1, same)
+    expect(session.getState().active).toBe(2)
+    expect(sends).toHaveLength(1)
+  })
+
   it("rejoins a closed room on the source network and waits for it to open", async () => {
     const target = buffer(3, { name: "#help", network: 2 })
     const { session, sends, flush, emit } = await started([], {

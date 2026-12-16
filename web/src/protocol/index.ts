@@ -1,7 +1,7 @@
 export * from "./wire"
 
-const equivalents: Readonly<Record<string, string>> = { "[": "{", "]": "}", "\\": "|", "~": "^" }
+const equivalents: Readonly<Record<string, string>> = { "[": "{", "]": "}", "\\": "|", "~": "^", "İ": "i", "Σ": "σ" }
 
 export function folded(text: string): string {
-  return text.toLowerCase().replace(/[[\]\\~]/g, (char) => equivalents[char] ?? char)
+  return text.replace(/[[\]\\~İΣ]/g, (char) => equivalents[char] ?? char).toLowerCase()
 }
