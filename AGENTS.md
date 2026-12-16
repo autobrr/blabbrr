@@ -32,7 +32,7 @@ The server and both clients share one glossary and one set of architecture decis
 
 ## Client parity
 
-Run parity from the repository root with Node, pnpm, Go, Rust and Chromium installed. Set `BLABBRR_CHROMIUM` if Chromium is outside the paths in `web/e2e/browser.mjs`. The Linux and macOS suites run against a disposable local IRC simulator. Keep tests on that simulator or on local fixtures.
+Run parity from the repository root with Node, pnpm, Go, Rust and Chromium installed. Set `BLABBRR__CHROMIUM` if Chromium is outside the paths in `web/e2e/browser.mjs`. The Linux and macOS suites run against a disposable local IRC simulator. Keep tests on that simulator or on local fixtures.
 
 Cargo builds the TypeScript client into the Rust binary. Rune draws the desktop UI. The browser and operating system supply their own storage, transport, focus, clipboard and notification adapters.
 

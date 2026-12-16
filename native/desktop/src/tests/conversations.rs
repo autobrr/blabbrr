@@ -13,7 +13,7 @@ fn compare_widths(rt: &mut Runtime<Window>, web: &Value, name: &str) {
 #[ignore = "web/e2e/conversations.mjs opens chats and measures the conversation controls"]
 fn everyday_chat() {
     let web: Value = serde_json::from_str(
-        &std::fs::read_to_string(env::var("BLABBRR_WEB_LAYOUT").unwrap()).unwrap(),
+        &std::fs::read_to_string(env::var("BLABBRR__WEB_LAYOUT").unwrap()).unwrap(),
     )
     .unwrap();
     let rt = &mut focused_window((1280., 800.));
@@ -312,7 +312,7 @@ fn everyday_chat() {
     let write = rt.take_copy_request().unwrap();
     let link = format!(
         "{}/?buffer={help}&message={id}",
-        env::var("BLABBRR_URL").unwrap().trim_end_matches('/')
+        env::var("BLABBRR__URL").unwrap().trim_end_matches('/')
     );
     assert_eq!(write.content().text(), link);
     assert!(rt.complete_copy(write.id().unwrap(), Ok(())));

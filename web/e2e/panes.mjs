@@ -92,7 +92,7 @@ const live = await page.locator(".scroller").evaluate(box => ({
 }))
 check(live.rows > 0 && live.bottom === 0, "pane timing starts at the newest messages in a populated chat", JSON.stringify(live))
 
-const rate = Number(process.env.BLABBRR_PANE_CPU ?? 1)
+const rate = Number(process.env.BLABBRR__PANE_CPU ?? 1)
 const slide = async (tap) => {
   if (rate !== 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate })
   await page.evaluate(() => {

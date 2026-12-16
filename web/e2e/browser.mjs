@@ -4,15 +4,15 @@ import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 
 const candidates = [
-  process.env.BLABBRR_CHROMIUM,
+  process.env.BLABBRR__CHROMIUM,
   chromium.executablePath(),
   "/usr/bin/chromium",
   "/usr/bin/google-chrome",
 ].filter((candidate) => candidate !== undefined && candidate !== "")
 
-export const baseUrl = process.env.BLABBRR_URL ?? "http://127.0.0.1:7478/"
+export const baseUrl = process.env.BLABBRR__URL ?? "http://127.0.0.1:7478/"
 
-export const owner = { username: process.env.BLABBRR_E2E_USER ?? "e2e", password: process.env.BLABBRR_E2E_PASSWORD ?? "correct horse battery" }
+export const owner = { username: process.env.BLABBRR__E2E_USER ?? "e2e", password: process.env.BLABBRR__E2E_PASSWORD ?? "correct horse battery" }
 
 export const writeHeaders = { "Content-Type": "application/json", "X-Requested-With": "blabbrr-e2e" }
 
@@ -42,14 +42,14 @@ export async function signIn(context, url = baseUrl) {
   const route = setupRequired ? "api/auth/setup" : "api/auth/login"
   const answer = await context.request.post(new URL(route, site).href, { maxRedirects: 0, headers: writeHeaders, data: { ...owner, rememberMe: true } })
   if (!answer.ok()) {
-    throw new Error(`${route} answered ${answer.status()} ${await answer.text()}; set BLABBRR_E2E_USER and BLABBRR_E2E_PASSWORD to this blabbrr's account`)
+    throw new Error(`${route} answered ${answer.status()} ${await answer.text()}; set BLABBRR__E2E_USER and BLABBRR__E2E_PASSWORD to this blabbrr's account`)
   }
 }
 
 export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, signedIn = true, engine = chromium } = {}) {
-  const executablePath = engine === chromium ? candidates.find((candidate) => existsSync(candidate)) : process.env.BLABBRR_WEBKIT ?? engine.executablePath()
+  const executablePath = engine === chromium ? candidates.find((candidate) => existsSync(candidate)) : process.env.BLABBRR__WEBKIT ?? engine.executablePath()
   if (executablePath === undefined) {
-    throw new Error("no Chromium found: set BLABBRR_CHROMIUM to a Chromium or Chrome binary")
+    throw new Error("no Chromium found: set BLABBRR__CHROMIUM to a Chromium or Chrome binary")
   }
   const args = engine === chromium && options.serviceWorkers === "allow" ? ["--disable-features=NativeNotifications"] : []
   const browser = await engine.launch({ executablePath, args })

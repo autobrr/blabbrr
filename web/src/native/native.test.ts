@@ -7,8 +7,8 @@ import { messagesOf, type Timeline } from "@/core/timeline"
 import { createClient } from "./client"
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}
-const root = env.BLABBRR_URL?.replace(/\/$/, "")
-const owner = { username: env.BLABBRR_E2E_USER ?? "e2e", password: env.BLABBRR_E2E_PASSWORD ?? "correct horse battery" }
+const root = env.BLABBRR__URL?.replace(/\/$/, "")
+const owner = { username: env.BLABBRR__E2E_USER ?? "e2e", password: env.BLABBRR__E2E_PASSWORD ?? "correct horse battery" }
 
 function cookieJar(fetcher: typeof fetch): typeof fetch {
   const jar = new Map<string, string>()
@@ -41,7 +41,7 @@ async function until<T>(test: () => T | null | undefined | false, label: string,
   }
 }
 
-describe.skipIf(root === undefined)("a client with no browser, against the blabbrr at BLABBRR_URL", () => {
+describe.skipIf(root === undefined)("a client with no browser, against the blabbrr at BLABBRR__URL", () => {
   it("opens a channel, sends, hears live lines and jumps back in history with the same session as the web app", async () => {
     expect("document" in globalThis).toBe(false)
     const { api, session } = createClient({

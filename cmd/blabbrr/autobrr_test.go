@@ -76,9 +76,9 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 }
 
 func TestAutobrrListenerRejectsIncompleteSettings(t *testing.T) {
-	t.Setenv("BLABBRR_AUTOBRR_LISTEN", "127.0.0.1:0")
-	t.Setenv("BLABBRR_AUTOBRR_CERT", "")
-	t.Setenv("BLABBRR_AUTOBRR_KEY", "")
+	t.Setenv("BLABBRR__AUTOBRR_LISTEN", "127.0.0.1:0")
+	t.Setenv("BLABBRR__AUTOBRR_CERT", "")
+	t.Setenv("BLABBRR__AUTOBRR_KEY", "")
 	_, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0")
 	if err == nil || !strings.Contains(err.Error(), "autobrr-cert") {
 		t.Fatalf("missing certificate accepted: %v", err)

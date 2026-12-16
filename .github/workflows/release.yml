@@ -8,6 +8,7 @@ on:
       - ".github/workflows/release.yml"
       - ".github/workflows/client-parity.yml"
       - ".github/check-install.sh"
+      - ".github/check-env.sh"
       - ".github/package-desktop.sh"
       - ".github/macos-signing.sh"
       - ".goreleaser.yaml"
@@ -46,6 +47,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: make check-env
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -85,7 +87,7 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-install.sh .github/package-desktop.sh .github/macos-signing.sh native/macos.sh
+          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/package-desktop.sh .github/macos-signing.sh native/macos.sh
           sh .github/check-install.sh
       - name: Verify desktop checksums
         if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'

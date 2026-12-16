@@ -20,9 +20,9 @@ const room = async () => (await current()).rooms.find(room => room.name === "#lo
 const read = async text => form.getByText(text, { exact: true }).first().waitFor()
 const names = { pick: "Choose network or conversation", limited: "Set limits", forever: "Keep forever", review: "Review changes", save: "Save retention" }
 const capture = async name => {
-  if (process.env.BLABBRR_STORAGE_SHOTS) {
+  if (process.env.BLABBRR__STORAGE_SHOTS) {
     await page.evaluate(() => document.fonts.ready)
-    await panel.screenshot({path: process.env.BLABBRR_STORAGE_SHOTS + "/" + name + ".png", animations: "disabled" })
+    await panel.screenshot({path: process.env.BLABBRR__STORAGE_SHOTS + "/" + name + ".png", animations: "disabled" })
   }
 }
 async function selectRoom(name = "#lounge") {
@@ -36,9 +36,9 @@ async function selectRoom(name = "#lounge") {
 async function checkCleanup() {
   const name = "#help"
   const id = (await current()).rooms.find(room => room.name === name).id
-  assert.match(process.env.BLABBRR_SIM_PORT, /^\d+$/)
+  assert.match(process.env.BLABBRR__SIM_PORT, /^\d+$/)
   const nickChanges = 12000
-  const guest = ircVisitor("pastvisitor", "127.0.0.1:" + process.env.BLABBRR_SIM_PORT)
+  const guest = ircVisitor("pastvisitor", "127.0.0.1:" + process.env.BLABBRR__SIM_PORT)
   try {
     await guest.ready
     const present = async expected => page.waitForFunction(async ({ id, expected }) => {
@@ -220,7 +220,7 @@ try {
   await read("All networks")
   assert.equal(await button(names.forever).getAttribute("aria-pressed"), "true")
   const storage = await current()
-  assert.equal(storage.capacity.limits.storage, 1048576, "Run the Storage fixture with BLABBRR_STORAGE_BUDGET=1")
+  assert.equal(storage.capacity.limits.storage, 1048576, "Run the Storage fixture with BLABBRR__STORAGE_BUDGET=1")
   assert.equal(storage.pressure, "full")
   const warning = await form.getByRole("status").filter({ hasText: "Uploads paused" }).innerText()
   assert.match(warning, /storage limits/)

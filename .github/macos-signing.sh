@@ -14,12 +14,12 @@ trap 'rm -rf "$work"' EXIT
 bundle="$work/identity.p12"
 if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
     identity=autobrr
-    if [[ -z ${MACOS_SIGNING_P12:-} || -z ${MACOS_SIGNING_PASSWORD:-} ]]; then
+    if [[ -z ${BLABBRR__MACOS_SIGNING_P12:-} || -z ${BLABBRR__MACOS_SIGNING_PASSWORD:-} ]]; then
         echo "The release environment has no macOS signing certificate" >&2
         exit 1
     fi
-    base64 --decode <<< "$MACOS_SIGNING_P12" > "$bundle"
-    bundle_password=$MACOS_SIGNING_PASSWORD
+    base64 --decode <<< "$BLABBRR__MACOS_SIGNING_P12" > "$bundle"
+    bundle_password=$BLABBRR__MACOS_SIGNING_PASSWORD
 else
     identity="blabbrr test build"
     bundle_password=$(/usr/bin/openssl rand -hex 24)
@@ -37,9 +37,9 @@ extendedKeyUsage = critical,codeSigning
 EOF
     /usr/bin/openssl req -x509 -newkey rsa:3072 -nodes -days 2 -config "$work/certificate.cnf" \
         -keyout "$work/key.pem" -out "$work/certificate.pem" 2>/dev/null
-    BUNDLE_PASSWORD=$bundle_password /usr/bin/openssl pkcs12 -export -name "$identity" \
+    BLABBRR__BUNDLE_PASSWORD=$bundle_password /usr/bin/openssl pkcs12 -export -name "$identity" \
         -inkey "$work/key.pem" -in "$work/certificate.pem" -out "$bundle" \
-        -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -passout env:BUNDLE_PASSWORD
+        -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -passout env:BLABBRR__BUNDLE_PASSWORD
 fi
 
 keychain_password=$(/usr/bin/openssl rand -hex 24)
@@ -58,4 +58,4 @@ if ! grep -Fq "\"$identity\"" <<< "$identities"; then
     echo "The signing keychain has no identity named $identity" >&2
     exit 1
 fi
-echo "BLABBRR_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+echo "BLABBRR__SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"

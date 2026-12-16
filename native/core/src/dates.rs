@@ -202,7 +202,7 @@ fn matches_intl() {
         "Missing or duplicate calendar date"
     );
     let samples: Vec<(String, DateFormat, String, String)> =
-        serde_json::from_str(&std::env::var("BLABBRR_DATES").unwrap()).unwrap();
+        serde_json::from_str(&std::env::var("BLABBRR__DATES").unwrap()).unwrap();
     assert!(!samples.is_empty());
     assert_eq!(
         samples.len(),
