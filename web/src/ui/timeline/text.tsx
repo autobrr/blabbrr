@@ -73,10 +73,15 @@ function ChannelLink({ buffer, name, children }: { buffer: BufferId; name: strin
       tabIndex={0}
       onPointerDown={cancel}
       onClick={(event) => {
-        if (event.detail > 1 || window.getSelection()?.isCollapsed === false) return
-        const follow = () => session.followChannel(buffer, name)
-        if (event.detail === 0 || ("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")) follow()
-        else pending.current = window.setTimeout(follow, 400)
+        const selecting = () => window.getSelection()?.isCollapsed === false
+        if (event.detail > 1 || selecting()) return
+        if (event.detail === 0 || ("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")) {
+          session.followChannel(buffer, name)
+          return
+        }
+        pending.current = window.setTimeout(() => {
+          if (!selecting()) session.followChannel(buffer, name)
+        }, 400)
       }}
       onKeyDown={(event) => {
         if (event.key !== "Enter") return

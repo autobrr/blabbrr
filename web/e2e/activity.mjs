@@ -781,6 +781,10 @@ async function channelLinks(url) {
     assert(rest.fill[3] > 0 && hover.fill[3] > rest.fill[3])
     const field = page.locator(".composer textarea")
     await field.fill("still writing")
+    await page.clock.install()
+    await link("#locked").click()
+    await link("#locked").evaluate(node => window.getSelection().selectAllChildren(node))
+    await page.clock.fastForward(500)
     await link("#locked").dblclick()
     assert.equal(await page.evaluate(() => window.getSelection().toString()), "locked")
     const [start, end] = await support.evaluate(node => [1, 7].map(offset => {
