@@ -75,13 +75,10 @@ func (d DirectRequest) config() (domain.NetworkConfig, error) {
 			return zero, fmt.Errorf("%w: an invite needs a bot nick followed by a message", ErrInvalid)
 		}
 		if added := c.AddInvite(invite, false); !c.Sendable(added) {
-			return zero, fmt.Errorf("%w: enter every value the invite commands need", ErrInvalid)
+			return zero, fmt.Errorf("%w: fill in every invite value and keep the command within one IRC line", ErrInvalid)
 		}
 	}
 	c.PruneInvites()
-	if _, problems := c.InviteLines(false); len(problems) > 0 {
-		return zero, fmt.Errorf("%w: an invite needs a bot nick followed by a message that fits in one IRC line", ErrInvalid)
-	}
 	seen := make(map[string]bool, len(d.Channels))
 	for _, ch := range d.Channels {
 		name := strings.TrimSpace(ch.Name)

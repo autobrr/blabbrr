@@ -579,7 +579,11 @@ func TestAOneTimeCommandIsForgottenOnceItWentOut(t *testing.T) {
 		Name: "linked", Address: server.Addr(), Nick: "linker", Account: "linker",
 		Secrets: domain.NetworkSecrets{AccountPassword: "hunter2", InviteSecrets: map[string]string{"irc_key": "k3y"}},
 	}
-	linked.AddInvite("CableGuy IDENTIFY linker ${secret:irc_key}", true)
+	large := strings.Repeat("ø", 245)
+	linked.Secrets.InviteSecrets["other"] = large
+	overlong := linked.AddInvite("CableGuy link ${secret:other}", true)
+	sent := linked.AddInvite("CableGuy IDENTIFY linker ${secret:irc_key}", true)
+	malformed := linked.AddPrivateInvite("MissingMessage", true)
 	added, err := started.bouncer.AddNetwork(ctx, linked)
 	if err != nil {
 		t.Fatal(err)
@@ -595,11 +599,18 @@ func TestAOneTimeCommandIsForgottenOnceItWentOut(t *testing.T) {
 			t.Fatal(err)
 		}
 		index := slices.IndexFunc(networks, func(network domain.Network) bool { return network.ID == added.ID })
-		if index >= 0 && len(networks[index].Config.Invites) == 0 && len(networks[index].Config.Secrets.InviteSecrets) == 0 && networks[index].Config.Secrets.AccountPassword == "hunter2" {
+		if index >= 0 && !slices.Contains(networks[index].Config.Invites, sent) {
+			got := networks[index].Config
+			if !slices.Equal(got.Invites, []domain.InviteCommand{overlong, malformed}) || got.Secrets.InviteSecrets["other"] != large || got.Secrets.Commands[malformed.ID] != "MissingMessage" {
+				t.Fatal("sending the valid one-time command removed a rejected command or its saved value")
+			}
+			if len(got.Secrets.InviteSecrets) != 1 || got.Secrets.AccountPassword != "hunter2" {
+				t.Fatal("wanted only the unused key of the sent command removed")
+			}
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the saved networks are %+v, want network %d with the one-time command gone and the rest kept", networks, added.ID)
+			t.Fatalf("network %d kept the one-time command that went out", added.ID)
 		}
 		select {
 		case <-ctx.Done():

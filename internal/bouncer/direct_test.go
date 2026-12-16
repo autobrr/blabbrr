@@ -162,6 +162,13 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 			d.Channels[1].Key = ""
 		}},
 		{"invite to a channel", "invite needs a bot nick", func(d *DirectRequest) { d.InviteCommands = []string{"#channel enter #invite tester IRCKEY"} }},
+		{"missing invite value", "every", func(d *DirectRequest) {
+			d.InviteCommands = []string{"Gate link ${secret:missing}"}
+		}},
+		{"expanded invite too long", "one IRC line", func(d *DirectRequest) {
+			d.InviteCommands = []string{"Gate link ${secret:large}"}
+			d.InviteSecrets = map[string]string{"large": strings.Repeat("ø", 245)}
+		}},
 		{"partially joined", "could not join #invite", func(d *DirectRequest) { d.Channels[1].Name = "#invite" }},
 	} {
 		t.Run(check.name, func(t *testing.T) {

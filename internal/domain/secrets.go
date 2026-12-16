@@ -247,29 +247,33 @@ const maxInviteLength = 490
 // missing or unreadable value is left out whole, and named in the problems,
 // so that no partial message reaches a bot.
 func (c NetworkConfig) InviteLines(once bool) (lines, problems []string) {
-	position := 0
-	for _, invite := range c.Invites {
-		position++
+	for i, invite := range c.Invites {
 		if invite.Once != once {
 			continue
 		}
-		command, problem := c.resolve(invite)
-		if problem == "" {
-			command = strings.TrimSpace(command)
-			bot, text, found := strings.Cut(command, " ")
-			switch {
-			case !found || bot == "" || strings.TrimSpace(text) == "":
-				problem = "it needs the bot's nick, a space and the message"
-			case strings.ContainsAny(command, "\r\n\x00") || len(command) > maxInviteLength:
-				problem = "it does not fit in one IRC message"
-			default:
-				lines = append(lines, command)
-				continue
-			}
+		command, problem := c.inviteLine(invite)
+		if problem != "" {
+			problems = append(problems, "Invite command "+strconv.Itoa(i+1)+" was not sent: "+problem+". Open Edit network to fix it.")
+			continue
 		}
-		problems = append(problems, "Invite command "+strconv.Itoa(position)+" was not sent: "+problem+". Open Edit network to fix it.")
+		lines = append(lines, command)
 	}
 	return lines, problems
+}
+
+func (c NetworkConfig) inviteLine(invite InviteCommand) (command, problem string) {
+	command, problem = c.resolve(invite)
+	if problem != "" {
+		return "", problem
+	}
+	command = strings.TrimSpace(command)
+	if _, text, found := strings.Cut(command, " "); !found || strings.TrimSpace(text) == "" {
+		return "", "it needs the bot's nick, a space and the message"
+	}
+	if strings.ContainsAny(command, "\r\n\x00") || len(command) > maxInviteLength {
+		return "", "it does not fit in one IRC message"
+	}
+	return command, ""
 }
 
 func (c NetworkConfig) resolve(invite InviteCommand) (command, problem string) {
@@ -301,9 +305,9 @@ func (c NetworkConfig) resolve(invite InviteCommand) (command, problem string) {
 	return command, ""
 }
 
-// Sendable reports whether every value an invite command needs is there to read.
+// Sendable reports whether InviteLines includes this command.
 func (c NetworkConfig) Sendable(invite InviteCommand) bool {
-	_, problem := c.resolve(invite)
+	_, problem := c.inviteLine(invite)
 	return problem == ""
 }
 
