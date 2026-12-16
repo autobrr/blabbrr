@@ -294,6 +294,10 @@ blabbrr has to sign in to IRC while your clients are offline, so it keeps creden
 
 The key is a file. On first start blabbrr writes `blabbrr.key` to the data folder, readable by its owner alone. The key has nothing to do with your blabbrr password, and changing that password leaves it alone.
 
+Stop older servers and back up your data before upgrading. Keep backups made before encryption private. They can still contain readable credentials. If the upgrade stops partway through, close any other readers and restart blabbrr to finish it before compacting or importing history. You can still run `storage backup` first.
+
+Keep the key outside `uploads/`. The copy commands stop if they find the configured key or the default key among your uploads.
+
 What the encryption protects depends on where the key is.
 
 - Once the upgrade finishes, a copy of `blabbrr.db` alone keeps saved credentials encrypted. Backups, compacted databases and archive copies leave out the key file. Keep a separate copy of the key.

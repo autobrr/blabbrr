@@ -163,8 +163,5 @@ func logCredentials(log zerolog.Logger, store *history.Store) {
 // encryption key, and how to run blabbrr from the copy.
 func keyNote(config settings, copied string) string {
 	keyFile := history.KeyFile(filepath.Join(config.DataDir, databaseName), config.KeyFile)
-	if _, err := encryption.LoadKeyFile(keyFile); err != nil {
-		return ""
-	}
-	return fmt.Sprintf("The encryption key %s is not part of the copy, so the copy alone does not reveal saved credentials. To run blabbrr from %q, start it with --encryption-key-file pointing at the key, or put a copy of the key in that directory.\n", keyFile, copied)
+	return fmt.Sprintf("The encryption key %s is not part of the copy. If the original database contains encrypted credentials, keep the matching key separately. To use it with %q, pass --encryption-key-file or put it there as blabbrr.key. Copies made before the first encryption upgrade can still contain readable credentials.\n", keyFile, copied)
 }

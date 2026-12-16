@@ -194,7 +194,7 @@ func convert(saved savedNetwork) network {
 		converted.config.Secrets.AccountPassword = ran.password
 	}
 	for _, invite := range ran.invites {
-		converted.config.AddInvite(invite, false)
+		converted.config.AddPrivateInvite(invite, false)
 	}
 
 	for _, channel := range saved.Channels {

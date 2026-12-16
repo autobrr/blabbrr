@@ -184,6 +184,129 @@ func TestAnUpgradeEncryptsSavedCredentialsAndKeepsThemWorking(t *testing.T) {
 	checkTracker(t, openStore(t, path, Options{}))
 }
 
+func TestCredentialUpgradeWaitsForTheOldServerToClose(t *testing.T) {
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	db, err := openWriter(dsn(path, "NORMAL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("previous format %d: %v", version, err)
+	}
+	store, err := Open(ctx, path)
+	if store != nil {
+		closeStore(t, store)
+	}
+	if !errors.Is(err, ErrInUse) {
+		t.Fatalf("opening with an earlier writer still active returned %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("the running server now sees format %d: %v", version, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkTracker(t, openStore(t, path, Options{}))
+}
+
+func TestMissingKeyMountDoesNotUpgradePlaintextHistory(t *testing.T) {
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	missing := filepath.Join(t.TempDir(), "not-mounted.key")
+	store, err := OpenWith(ctx, path, Options{KeyFile: missing})
+	if store != nil {
+		closeStore(t, store)
+	}
+	if !errors.Is(err, ErrKeyMissing) {
+		t.Fatalf("missing mount returned %v", err)
+	}
+	db, err := openReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("the failed startup changed the format to %d: %v", version, err)
+	}
+}
+
+func TestCredentialUpgradeWaitsForPreviousJournalReaders(t *testing.T) {
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	db, err := openWriter(dsn(path, "NORMAL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := openReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	tx, err := reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(tx)
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM networks").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("before upgrade, found %d networks: %v", count, err)
+	}
+	store, err := Open(ctx, path)
+	if store != nil {
+		closeStore(t, store)
+	}
+	if !errors.Is(err, ErrInUse) {
+		t.Fatalf("the old copy is still readable through a snapshot, upgrade returned %v", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := openStore(t, path, Options{})
+	checkTracker(t, restarted)
+	if files := leaked(t, path); len(files) != 0 {
+		t.Fatalf("after restarting, fixture values remain in %v", files)
+	}
+}
+
+func TestCredentialUpgradeCannotBeBypassedByOfflineCopies(t *testing.T) {
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	db, err := openWriter(dsn(path, "NORMAL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PreviewImport(ctx, path, testArchive(), archiveRows(1), ImportOptions{}); err == nil || !strings.Contains(err.Error(), "encrypt") {
+		t.Errorf("archive import with an unfinished upgrade returned %v", err)
+	}
+	dest := filepath.Join(t.TempDir(), "compact.db")
+	if _, err := CompactCopy(ctx, path, dest, func() error { return nil }, CompactOptions{All: true, Days: 7}); err == nil || !strings.Contains(err.Error(), "encrypt") {
+		t.Errorf("compact with an unfinished upgrade returned %v", err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	if err := Backup(ctx, path, backup, func() error { return nil }); err != nil {
+		t.Fatalf("an owner must be able to back up the original before upgrading: %v", err)
+	}
+	store := openStore(t, backup, Options{})
+	checkTracker(t, store)
+	if len(leaked(t, path)) == 0 || len(leaked(t, backup)) != 0 {
+		t.Fatal("only the restored copy should have been upgraded")
+	}
+}
+
 func TestAnInterruptedUpgradeStartsOver(t *testing.T) {
 	ctx := t.Context()
 	path := openPlaintextHistory(t)

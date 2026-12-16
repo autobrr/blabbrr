@@ -200,20 +200,29 @@ func CheckInvite(command string) error {
 // cannot tell which of its words are keys.
 func (c *NetworkConfig) AddInvite(command string, once bool) InviteCommand {
 	command = strings.TrimSpace(command)
+	if len(SecretReferences(command)) == 0 {
+		return c.AddPrivateInvite(command, once)
+	}
+	invite := InviteCommand{ID: c.nextInviteID(), Once: once, Template: command}
+	c.Invites = append(slices.Clone(c.Invites), invite)
+	return invite
+}
+
+func (c *NetworkConfig) AddPrivateInvite(command string, once bool) InviteCommand {
+	invite := InviteCommand{ID: c.nextInviteID(), Once: once}
+	c.Secrets.Replace(CommandField(invite.ID), command)
+	c.Invites = append(slices.Clone(c.Invites), invite)
+	return invite
+}
+
+func (c NetworkConfig) nextInviteID() string {
 	highest := 0
 	for _, each := range c.Invites {
 		if number, err := strconv.Atoi(strings.TrimPrefix(each.ID, "c")); err == nil {
 			highest = max(highest, number)
 		}
 	}
-	invite := InviteCommand{ID: "c" + strconv.Itoa(highest+1), Once: once}
-	if len(SecretReferences(command)) > 0 {
-		invite.Template = command
-	} else {
-		c.Secrets.Replace(CommandField(invite.ID), command)
-	}
-	c.Invites = append(slices.Clone(c.Invites), invite)
-	return invite
+	return "c" + strconv.Itoa(highest+1)
 }
 
 const maxInviteLength = 490

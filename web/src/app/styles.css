@@ -2646,18 +2646,21 @@
     gap: 0.5rem;
   }
 
-  .invite-row {
+  .invite-row,
+  .secret-row {
     display: flex;
     gap: 0.25rem;
   }
 
-  .invite-row .secret-input {
-    flex: 1;
-    min-inline-size: 0;
+  .invite-key {
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: calc(0.75rem - 1px);
   }
 
-  .secret-input input {
-    padding-inline-end: 2.75rem;
+  .invite-row .secret-input,
+  .secret-row .secret-input {
+    flex: 1;
+    min-inline-size: 0;
   }
 
   .secret-input input[data-masked] {

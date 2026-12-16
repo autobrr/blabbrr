@@ -118,6 +118,9 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 		if format != 3 {
 			return nil, errors.New("open the data directory once with this version of blabbrr before importing")
 		}
+		if err := sealedOnly(ctx, db); err != nil {
+			return nil, err
+		}
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='history_imports' AND type='table')").Scan(&ledger); err != nil {
 			return nil, err
 		}

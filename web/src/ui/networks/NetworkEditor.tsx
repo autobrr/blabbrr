@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { Plus, X } from "lucide-react"
+import { Plus, Undo2, X } from "lucide-react"
 import { useId, useState } from "react"
 
 import { networkEditor } from "@/core/presentation"
@@ -52,7 +52,7 @@ function EditorBody({ network, onDone }: { network: NetworkId; onDone: () => voi
 }
 
 function InviteInput({ masked, ...props }: { masked: boolean } & React.ComponentProps<typeof TextInput>) {
-  return masked ? <SecretInput {...props} /> : <TextInput {...props} />
+  return masked ? <SecretInput {...props} revealable={!!props.value} /> : <TextInput {...props} />
 }
 
 const named = "secret-"
@@ -140,30 +140,37 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
               </fieldset>
             )
           case "text":
-          case "secret":
+          case "secret": {
+            const value = field.kind === "secret" ? secretValue(draft, field.key) : draft[field.key]
             return (
-              <div key={key} className="form-field">
+              <div key={key} className={key.startsWith(named) ? "form-field invite-key" : "form-field"}>
                 <Label htmlFor={id}>{label}</Label>
                 {field.kind === "secret" ? (
-                  <SecretInput
-                    id={id} value={secretValue(draft, field.key)} disabled={field.disabled} placeholder={field.placeholder}
-                    onChange={(event) => setDraft(setSecret(draft, field.key, event.target.value))}
-                  />
+                  <div className="secret-row">
+                    <SecretInput
+                      id={id} value={value} revealable={!!value} disabled={field.disabled} placeholder={field.placeholder}
+                      onChange={(event) => setDraft(setSecret(draft, field.key, event.target.value))}
+                    />
+                    {field.toggle && (
+                      <Button
+                        type="button" variant="ghost" size="icon" aria-label={field.toggle} title={field.toggle}
+                        onClick={() => setDraft(setSecret(draft, field.key, field.disabled ? "" : null))}
+                      >
+                        {field.disabled ? <Undo2 aria-hidden /> : <X aria-hidden />}
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   <TextInput
-                    id={id} value={draft[field.key]} required={field.required} inputMode={key === "website" ? "url" : undefined}
+                    id={id} value={value} required={field.required} inputMode={key === "website" ? "url" : undefined}
                     placeholder={"placeholder" in field ? field.placeholder : undefined}
                     onChange={(event) => update({ [field.key]: event.target.value })}
                   />
                 )}
                 {"hint" in field && field.hint !== undefined && <small>{field.hint}</small>}
-                {field.kind === "secret" && field.toggle && (
-                  <Button type="button" variant="link" className="h-auto justify-self-start p-0 font-normal" onClick={() => setDraft(setSecret(draft, field.key, field.disabled ? "" : null))}>
-                    {field.toggle}
-                  </Button>
-                )}
               </div>
             )
+          }
         }
       })}
     </SheetForm>

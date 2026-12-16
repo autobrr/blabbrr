@@ -203,7 +203,7 @@ check(
 await reopen()
 const firstCommand = editor.getByLabel("Invite command 1", { exact: true })
 check((await firstCommand.inputValue()) === template && !(await firstCommand.evaluate((field) => field.hasAttribute("data-masked"))), "the saved template is shown as it was written")
-check((await ircKey.inputValue()) === "" && (await ircKey.getAttribute("placeholder")) === "Saved. Type a new one to change it.", "the saved key shows as saved, without its value", await ircKey.getAttribute("placeholder"))
+check((await ircKey.inputValue()) === "" && (await ircKey.getAttribute("placeholder")) === "Saved. Type to replace.", "the saved key shows as saved, without its value", await ircKey.getAttribute("placeholder"))
 await editor.getByRole("button", { name: "Add an invite command" }).click()
 await editor.getByLabel("Invite command 2", { exact: true }).fill("Gatekeeper hello disposable-whole-command")
 const whole = await saveInvites()
@@ -215,14 +215,50 @@ check(
 )
 await reopen()
 const hidden = editor.getByLabel("Invite command 2", { exact: true })
-check((await hidden.inputValue()) === "" && (await hidden.getAttribute("placeholder")) === "Saved and hidden. Type a new command to replace it.", "the hidden command comes back as a saved row with no text", await hidden.getAttribute("placeholder"))
+check((await hidden.inputValue()) === "" && (await hidden.getAttribute("placeholder")) === "Saved. Type to replace.", "the hidden command comes back as a saved row with no text", await hidden.getAttribute("placeholder"))
+const desktopSize = page.viewportSize()
+await page.setViewportSize({ width: 320, height: 844 })
+await settled(page, "[data-panel='edit-network']")
+for (const field of [hidden, ircKey]) {
+  const fits = await field.evaluate((input) => {
+    const style = getComputedStyle(input)
+    const right = parseFloat(style.paddingInlineEnd)
+    const available = input.getBoundingClientRect().width - parseFloat(style.paddingInlineStart) - right - 2 * input.clientLeft
+    const hint = getComputedStyle(input, "::placeholder")
+    const context = document.createElement("canvas").getContext("2d")
+    context.font = [hint.fontWeight, hint.fontSize, hint.fontFamily].join(" ")
+    const show = input.closest(".secret-input").querySelector("button")
+    return !show && context.measureText(input.placeholder).width <= available
+  })
+  check(fits, "the saved hint fits on a narrow phone without offering to reveal the saved value", await field.getAttribute("placeholder"))
+  const reveal = field.locator("..").getByRole("button", { name: "Show" })
+  await field.fill("replacement")
+  check(await field.evaluate((input) => input.hasAttribute("data-masked") &&
+    parseFloat(getComputedStyle(input).paddingInlineEnd) >= input.nextElementSibling.offsetWidth), "the typed replacement starts masked and fits beside Show")
+  await reveal.click()
+  check(!(await field.evaluate(input => input.hasAttribute("data-masked"))), "Show works on the replacement")
+  await field.fill("")
+  check(await reveal.count() === 0, "clearing the replacement hides Show")
+  await field.fill("another")
+  check(await field.evaluate(input => input.hasAttribute("data-masked")), "a second replacement starts masked")
+  await field.fill("")
+}
+const removeKey = editor.getByRole("button", { name: "Remove saved IRC key" })
+const keyBox = await ircKey.boundingBox()
+const removeBox = await removeKey.boundingBox()
+check(Math.abs(keyBox.y - removeBox.y) < 1 && keyBox.x + keyBox.width <= removeBox.x, "Remove sits beside its saved key")
+await page.setViewportSize(desktopSize)
+await settled(page, "[data-panel='edit-network']")
 check((await editor.locator("button[type='submit']").textContent()) === "Save", "nothing changed, so saving would not reconnect")
 if (shots !== null) {
   await ircKey.scrollIntoViewIfNeeded()
   await editor.screenshot({ path: `${shots}/invite-saved.png` })
 }
-await ircKey.locator("xpath=ancestor::div[contains(@class,'form-field')]").getByRole("button", { name: "Remove the saved one" }).click()
+await removeKey.click()
 check(await ircKey.isDisabled(), "removing the saved key is an explicit choice")
+await editor.getByRole("button", { name: "Keep saved IRC key" }).click()
+check(!await ircKey.isDisabled() && !await ircKey.inputValue(), "Undo keeps the saved key hidden")
+await removeKey.click()
 const removed = await saveInvites()
 check(
   removed.body?.inviteSecrets[0]?.state === "none" && removed.body.invites.length === 2 && removed.body.invites[1].state === "saved",

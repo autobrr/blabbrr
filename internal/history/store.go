@@ -107,21 +107,15 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := migrateWriter(ctx, path, writer); err != nil {
-		return nil, errors.Join(err, writer.Close())
-	}
-	keys, keyFile, generated, err := loadKeyring(ctx, writer, path, options.KeyFile)
+	setup, err := prepareWriter(ctx, path, writer, options.KeyFile)
 	if err != nil {
 		return nil, errors.Join(err, writer.Close())
 	}
-	if err := sealPlaintext(ctx, writer, keys); err != nil {
-		return nil, errors.Join(err, writer.Close())
-	}
-	credentials, err := reseal(ctx, writer, keys)
+	credentials, err := reseal(ctx, writer, setup.ring)
 	if err != nil {
 		return nil, errors.Join(err, writer.Close())
 	}
-	credentials.Generated = generated
+	credentials.Generated = setup.generated
 	if _, err := writer.ExecContext(ctx, `DELETE FROM sessions WHERE expiry < julianday('now')`); err != nil {
 		return nil, errors.Join(fmt.Errorf("drop the logins that ran out: %w", err), writer.Close())
 	}
@@ -137,7 +131,7 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 		return nil, errors.Join(fmt.Errorf("prepare append: %w", err), reader.Close(), writer.Close())
 	}
 	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert, keys: keys, keyFile: keyFile, credentials: credentials}, nil
+	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert, keys: setup.ring, keyFile: setup.file, credentials: credentials}, nil
 }
 
 // KeyFilePath names the encryption key file this store reads.
@@ -225,22 +219,23 @@ func openLocked(path string, enableWAL bool) (*sql.DB, error) {
 	return db, nil
 }
 
-func migrateWriter(ctx context.Context, path string, writer *sql.DB) (err error) {
+func prepareWriter(ctx context.Context, path string, writer *sql.DB, keyFile string) (_ keySetup, err error) {
 	var version int
 	if err := writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return inUse(fmt.Errorf("read history format: %w", err))
+		return keySetup{}, inUse(fmt.Errorf("read history format: %w", err))
 	}
-	if version >= 2 {
-		return migrate(ctx, writer)
+	if version >= 3 {
+		return prepareDatabase(ctx, writer, path, keyFile)
 	}
 	writer.SetMaxIdleConns(0)
 	defer writer.SetMaxIdleConns(1)
 	exclusive, err := openOffline(path)
 	if err != nil {
-		return err
+		return keySetup{}, err
 	}
 	defer func() { err = errors.Join(err, exclusive.Close()) }()
-	return inUse(migrate(ctx, exclusive))
+	setup, err := prepareDatabase(ctx, exclusive, path, keyFile)
+	return setup, inUse(err)
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

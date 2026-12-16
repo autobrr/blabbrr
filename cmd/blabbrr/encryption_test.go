@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,31 @@ func TestTheKeyCommandsRotateBackUpAndRestoreWithAKeyOutsideTheData(t *testing.T
 	}
 	if out, err := runBlabbrr(t, "", "encryption", "check", "--data-dir", backup, "--encryption-key-file", newest); err != nil {
 		t.Fatalf("after a start with both keys the backup said %q %v, want the new key to open it", out, err)
+	}
+}
+
+func TestStorageCopiesLeaveTheKeyOutEvenWhenItIsInUploads(t *testing.T) {
+	dir, store := recoveryStore(t)
+	if err := store.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	uploads := filepath.Join(dir, "uploads")
+	if err := os.Mkdir(uploads, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(uploads, "mounted.key")
+	if err := os.Rename(filepath.Join(dir, history.KeyFileName), key); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"backup", "compact"} {
+		target := filepath.Join(t.TempDir(), "copy")
+		_, err := runBlabbrr(t, "", "storage", action, target, "--data-dir", dir, "--encryption-key-file", key)
+		if err == nil || !strings.Contains(err.Error(), "key") {
+			t.Errorf("%s must stop when the configured key is in uploads, got %v", action, err)
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s published a copy with the key file", action)
+		}
 	}
 }
 

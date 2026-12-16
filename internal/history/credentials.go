@@ -66,56 +66,68 @@ func (l legacySecrets) into(config *domain.NetworkConfig) {
 		config.Secrets.Put(domain.ChannelKeyField(channel), key)
 	}
 	for _, command := range l.InviteCommands {
-		config.Secrets.Put(domain.CommandField(plainInvite(config, false)), command)
+		config.AddPrivateInvite(command, false)
 	}
 	for _, command := range l.OnceCommands {
-		config.Secrets.Put(domain.CommandField(plainInvite(config, true)), command)
+		config.AddPrivateInvite(command, true)
 	}
-}
-
-func plainInvite(config *domain.NetworkConfig, once bool) string {
-	id := "c" + strconv.Itoa(len(config.Invites)+1)
-	config.Invites = append(config.Invites, domain.InviteCommand{ID: id, Once: once})
-	return id
 }
 
 func networkScope(id domain.NetworkID, field domain.SecretField) encryption.Scope {
 	return encryption.Scope{Table: "networks", Column: "config.sealed." + string(field), Row: strconv.FormatInt(int64(id), 10)}
 }
 
-// loadKeyring reads the key file of a database, and generates it when it is
-// missing from the default path. A configured path is never generated: it
-// says where the key is, so a missing file is a broken mount and not a first
-// start. The default file is not generated either when the database already
-// holds sealed values, because a new key would stand in for a lost one.
-func loadKeyring(ctx context.Context, db queryer, database, configured string) (ring *encryption.Keyring, path string, generated bool, err error) {
-	path = KeyFile(database, configured)
+type keySetup struct {
+	file      string
+	ring      *encryption.Keyring
+	generated bool
+}
+
+func prepareDatabase(ctx context.Context, db *sql.DB, database, configured string) (keySetup, error) {
+	path := KeyFile(database, configured)
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	ring, err = encryption.LoadKeyFile(path)
-	switch {
-	case err == nil:
-		return ring, path, false, nil
-	case !errors.Is(err, encryption.ErrKeyFileNotFound):
-		return nil, path, false, err
-	case configured != "":
-		return nil, path, false, fmt.Errorf("%w: --encryption-key-file is set but the file does not exist. Only the default key file is generated: %w", ErrKeyMissing, err)
+	ring, err := encryption.LoadKeyFile(path)
+	if err != nil {
+		if !errors.Is(err, encryption.ErrKeyFileNotFound) {
+			return keySetup{}, err
+		}
+		if configured != "" {
+			return keySetup{}, fmt.Errorf("%w: --encryption-key-file is set but the file does not exist. Only the default key file is generated: %w", ErrKeyMissing, err)
+		}
 	}
+	if err := migrate(ctx, db); err != nil {
+		return keySetup{}, err
+	}
+	setup := keySetup{file: path, ring: ring}
+	if ring == nil {
+		setup.ring, setup.generated, err = initializeKey(ctx, db, path)
+		if err != nil {
+			return keySetup{}, err
+		}
+	}
+	if err := sealPlaintext(ctx, db, setup.ring); err != nil {
+		return keySetup{}, err
+	}
+	return setup, nil
+}
+
+func initializeKey(ctx context.Context, db queryer, path string) (*encryption.Keyring, bool, error) {
 	used, err := keysInUse(ctx, db)
 	if err != nil {
-		return nil, path, false, err
+		return nil, false, err
 	}
 	if len(used) > 0 {
-		return nil, path, false, fmt.Errorf("%w: credentials are sealed with key %s and %s is gone. Restore the key file, or point --encryption-key-file at it. If the key is lost, write a new one with blabbrr encryption generate-key --output %s and enter the credentials again",
+		return nil, false, fmt.Errorf("%w: credentials are sealed with key %s and %s is gone. Restore the key file, or point --encryption-key-file at it. If the key is lost, write a new one with blabbrr encryption generate-key --output %s and enter the credentials again",
 			ErrKeyMissing, used[0], path, path)
 	}
-	ring, err = encryption.CreateKeyFile(path)
+	ring, err := encryption.CreateKeyFile(path)
 	if errors.Is(err, fs.ErrExist) {
 		ring, err = encryption.LoadKeyFile(path)
-		return ring, path, false, err
+		return ring, false, err
 	}
-	return ring, path, err == nil, err
+	return ring, err == nil, err
 }
 
 func keysInUse(ctx context.Context, db queryer) ([]string, error) {
@@ -336,10 +348,8 @@ func writeNetwork(ctx context.Context, tx executor, keys *encryption.Keyring, id
 	return saved, nil
 }
 
-// sealPlaintext encrypts the credentials that an earlier version stored in
-// the clear. It runs in one transaction, so an interrupted upgrade starts
-// over, and it overwrites the freed pages so that the old text does not stay
-// in the database file or its journal.
+const pendingCredentialCheckpoint = "pending-credential-checkpoint"
+
 func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -414,11 +424,17 @@ func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) er
 			return fmt.Errorf("encrypt a push subscription: %w", err)
 		}
 	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO migrations(script) VALUES(?)", pendingCredentialCheckpoint); err != nil {
+		return fmt.Errorf("record the pending journal cleanup: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit the encrypted credentials: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	if err := truncateJournal(ctx, conn); err != nil {
 		return fmt.Errorf("clear the journal after encrypting saved credentials: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "DELETE FROM migrations WHERE script=?", pendingCredentialCheckpoint); err != nil {
+		return fmt.Errorf("finish clearing the previous credentials: %w", err)
 	}
 	return nil
 }
@@ -428,7 +444,8 @@ func plaintextLeft(ctx context.Context, db queryer) (bool, error) {
 	err := db.QueryRowContext(ctx, `SELECT
  EXISTS(SELECT 1 FROM networks WHERE json_type(config, '$.secrets') IS NOT NULL)
  OR EXISTS(SELECT 1 FROM push_keys WHERE private != '' AND private NOT LIKE ?)
- OR EXISTS(SELECT 1 FROM push_devices WHERE auth != '' AND auth NOT LIKE ?)`, encryption.Prefix+"%", encryption.Prefix+"%").Scan(&pending)
+ OR EXISTS(SELECT 1 FROM push_devices WHERE auth != '' AND auth NOT LIKE ?)
+ OR EXISTS(SELECT 1 FROM migrations WHERE script=?)`, encryption.Prefix+"%", encryption.Prefix+"%", pendingCredentialCheckpoint).Scan(&pending)
 	if err != nil {
 		return false, fmt.Errorf("look for credentials saved by an earlier version: %w", err)
 	}

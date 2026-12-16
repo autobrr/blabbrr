@@ -152,6 +152,40 @@ func TestInviteTemplatesShareASecretThatOnlyTheBotSees(t *testing.T) {
 	}
 }
 
+func TestInsertingAnInvitePreservesTheHiddenCommandAndItsIdentity(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	id := started.bufferNamed(t, "#lounge").Network
+	if _, err := started.bouncer.SetConnected(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	edit := NetworkEdit{Address: started.server.Addr(), Nick: "reader", Invites: []InviteEdit{{Text: new("Gate saved disposable-original")}}}
+	if _, err := started.bouncer.EditNetwork(ctx, id, edit); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := started.bouncer.NetworkSettings(ctx, id)
+	if err != nil || len(saved.Invites) != 1 {
+		t.Fatalf("read saved command: %v", err)
+	}
+	keep := InviteEdit{ID: saved.Invites[0].ID}
+	edit.Invites = []InviteEdit{{Text: new("Gate first disposable-new")}, keep}
+	if _, err := started.bouncer.EditNetwork(ctx, id, edit); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := started.bouncer.NetworkSettings(ctx, id)
+	if err != nil || len(settings.Invites) != 2 || settings.Invites[0].ID == keep.ID || settings.Invites[1].ID != keep.ID {
+		t.Fatalf("wanted independent commands and a stable ID for the retained one: %v", err)
+	}
+	networks, err := started.bouncer.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Gate first disposable-new", "Gate saved disposable-original"}
+	if lines, problems := networks[0].Config.InviteLines(false); !slices.Equal(lines, want) || len(problems) != 0 {
+		t.Fatal("the commands would be sent with different content or in the wrong order")
+	}
+}
+
 func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 	ctx := t.Context()
 	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Accounts: map[string]string{"reader": "disposable-account"}, Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})

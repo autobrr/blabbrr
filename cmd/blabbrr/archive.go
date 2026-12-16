@@ -209,7 +209,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, path string, 
 			return 0, err
 		}
 		original = info.Size()
-		uploads, err = walkUploads(ctx, data, "")
+		uploads, err = walkUploads(ctx, data, "", config.KeyFile)
 		if err != nil {
 			return 0, err
 		}
@@ -286,7 +286,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, path string, 
 		if o.empty {
 			return nil
 		}
-		_, err := walkUploads(ctx, config.DataDir, publish)
+		_, err := walkUploads(ctx, config.DataDir, publish, config.KeyFile)
 		return err
 	}})
 	if err != nil {

@@ -40,14 +40,8 @@ func Offline(ctx context.Context, path, keyFile string, checkSpace func(ImportSp
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	if err := migrate(ctx, db); err != nil {
-		return inUse(err)
-	}
-	keys, _, _, err := loadKeyring(ctx, db, path, keyFile)
+	setup, err := prepareDatabase(ctx, db, path, keyFile)
 	if err != nil {
-		return inUse(err)
-	}
-	if err := sealPlaintext(ctx, db, keys); err != nil {
 		return inUse(err)
 	}
 	conn, err := db.Conn(ctx)
@@ -65,7 +59,7 @@ func Offline(ctx context.Context, path, keyFile string, checkSpace func(ImportSp
 		return fmt.Errorf("prepare import: %w", err)
 	}
 	defer insert.Close()
-	batch := &Batch{tx: tx, keys: keys, rows: appender{tx: tx, message: insert}, conn: conn, path: path, checkSpace: checkSpace}
+	batch := &Batch{tx: tx, keys: setup.ring, rows: appender{tx: tx, message: insert}, conn: conn, path: path, checkSpace: checkSpace}
 	if err := fill(ctx, batch); err != nil {
 		return err
 	}

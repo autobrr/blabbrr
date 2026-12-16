@@ -83,15 +83,15 @@ export function change(draft: Draft): Change {
   }
 }
 
-const savedHint = "Saved. Type a new one to change it."
-const unreadableHint = "blabbrr cannot read the saved one. Type it again."
+const savedHint = "Saved. Type to replace."
+const unreadableHint = "Unreadable. Retype it."
 
 function secret(key: string, label: string, state: State, value: string | null, hint?: string) {
   const removed = value === null
   return {
     kind: "secret", key, label, hint, disabled: removed,
     placeholder: removed ? "Removed when you save" : state === "unreadable" ? unreadableHint : state === "saved" ? savedHint : "",
-    toggle: state === "none" ? null : removed ? "Keep the saved one" : "Remove the saved one",
+    toggle: state === "none" ? null : `${removed ? "Keep" : "Remove"} saved ${key.startsWith(secretKey) ? label : label.toLowerCase()}`,
   } as const
 }
 
@@ -128,7 +128,7 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
     return {
       key: row.key, label: `Invite command ${index + 1}`, remove: `Remove invite command ${index + 1}`,
       masked: before?.template === undefined,
-      placeholder: !whole ? "" : before.state === "unreadable" ? "blabbrr cannot read this command. Type it again." : "Saved and hidden. Type a new command to replace it.",
+      placeholder: !whole ? "" : before.state === "unreadable" ? unreadableHint : savedHint,
     }
   })
   const fields = [

@@ -29,10 +29,10 @@ describe("editing a network", () => {
     expect(view).toMatchObject({ action: "Save", invalid: null })
     expect(rows(view).map(({ masked, placeholder }) => [masked, placeholder])).toEqual([
       [false, ""],
-      [true, "Saved and hidden. Type a new command to replace it."],
-      [true, "blabbrr cannot read this command. Type it again."],
+      [true, "Saved. Type to replace."],
+      [true, "Unreadable. Retype it."],
     ])
-    expect(secrets(view)[0]?.placeholder).toBe("blabbrr cannot read the saved one. Type it again.")
+    expect(secrets(view)[0]?.placeholder).toBe("Unreadable. Retype it.")
   })
 
   it("replaces, removes and adds commands, and reconnects for each", () => {
@@ -51,14 +51,14 @@ describe("editing a network", () => {
   it("asks for each key a command names, and keeps, replaces or removes a saved one", () => {
     const draft = initial(current)
     const key = () => secrets(panel(current, draft, false)).find((field) => field.key === "secret-irc_key")!
-    expect(key()).toMatchObject({ label: "IRC key", placeholder: "Saved. Type a new one to change it.", toggle: "Remove the saved one", disabled: false })
+    expect(key()).toMatchObject({ label: "IRC key", placeholder: "Saved. Type to replace.", toggle: "Remove saved IRC key", disabled: false })
     expect(key().hint).toContain("${secret:irc_key} in invite command 1.")
     draft.secrets.irc_key = " fixture "
     expect(change(draft).inviteSecrets).toEqual({ irc_key: " fixture " })
     expect(panel(current, draft, false).action).toBe("Save and reconnect")
     draft.secrets.irc_key = null
     expect(change(draft).inviteSecrets).toEqual({ irc_key: null })
-    expect(key()).toMatchObject({ placeholder: "Removed when you save", toggle: "Keep the saved one", disabled: true })
+    expect(key()).toMatchObject({ placeholder: "Removed when you save", toggle: "Keep saved IRC key", disabled: true })
     draft.secrets.irc_key = ""
     expect(change(draft).inviteSecrets).toEqual({})
     expect(panel(current, draft, false).action).toBe("Save")

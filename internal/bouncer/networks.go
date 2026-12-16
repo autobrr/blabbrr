@@ -152,14 +152,15 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 				kept = append(kept, invite)
 			}
 		}
-		config.Invites = kept
+		seen := make(map[string]bool, len(edit.Invites))
 		for _, row := range edit.Invites {
 			at := slices.IndexFunc(before, func(invite domain.InviteCommand) bool { return invite.ID == row.ID && !invite.Once })
+			if row.ID != "" && (at < 0 || seen[row.ID]) || row.ID == "" && row.Text == nil {
+				return fmt.Errorf("%w: an invite command changed since you opened the settings. Open them again", ErrInvalid)
+			}
+			seen[row.ID] = true
 			if row.Text == nil {
-				if at < 0 || slices.ContainsFunc(config.Invites, func(invite domain.InviteCommand) bool { return invite.ID == row.ID }) {
-					return fmt.Errorf("%w: an invite command changed since you opened the settings. Open them again", ErrInvalid)
-				}
-				config.Invites = append(config.Invites, before[at])
+				kept = append(kept, before[at])
 				continue
 			}
 			text := strings.TrimSpace(*row.Text)
@@ -170,11 +171,12 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 				return fmt.Errorf("%w: %w", ErrInvalid, err)
 			}
 			if at >= 0 && before[at].Template != "" && before[at].Template == text {
-				config.Invites = append(config.Invites, before[at])
+				kept = append(kept, before[at])
 				continue
 			}
-			config.AddInvite(text, false)
+			kept = append(kept, config.AddInvite(text, false))
 		}
+		config.Invites = kept
 	}
 	config.PruneInvites()
 	return nil

@@ -43,6 +43,9 @@ func compact(ctx context.Context, db *sql.DB, options CompactOptions, totals *Co
 	if err := migrate(ctx, db); err != nil {
 		return err
 	}
+	if err := sealedOnly(ctx, db); err != nil {
+		return err
+	}
 	if err := verifyIndexes(ctx, db); err != nil {
 		return err
 	}

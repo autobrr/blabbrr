@@ -209,6 +209,19 @@ impl Window {
             return input;
         }
         input = input.secure();
+        if matches!(self.screen, Screen::Network(_)) {
+            let field = key.to_owned();
+            input = input.on_input_change(move |s: &mut Window, _| {
+                if let Some(value) = s.form.fields.get_mut(&field)
+                    && value.text.is_empty()
+                {
+                    value.set_revealed(false);
+                }
+            });
+            if self.form.get(key).is_empty() {
+                return col().min_w(0.).grow(1.).child(input);
+            }
+        }
         let field = key.to_owned();
         let icon = if revealed {
             &chrome::EYE_OFF
@@ -346,20 +359,31 @@ impl Window {
                         .on_press(move |_: &mut Window, tx: &mut Tx| {
                             tx.focus(target.clone(), false)
                         }),
-                )
-                .child(self.network_input(&key, &name, &placeholder, secret, disabled, small));
-            if let Some(help) = help {
-                group_box = group_box.child(help_text(&help, rem))
+                );
+            if key.starts_with("secret-") {
+                group_box = group_box
+                    .pl(0.75 * rem)
+                    .border_sides([0., 0., 0., 1.], edge());
             }
+            let mut field = self.network_input(&key, &name, &placeholder, secret, disabled, small);
             if let Some(toggle) = toggle {
-                group_box = group_box.child(group().child(
-                    edit_link(&format!("clear-{key}"), &toggle, false, rem).on_press(
-                        move |s: &mut Window| {
+                let icon = if disabled {
+                    &chrome::REPLY
+                } else {
+                    &chrome::CLOSE
+                };
+                field = group().gap(0.25 * rem).child(field).child(
+                    chrome::button(&format!("clear-{key}"), &toggle, icon)
+                        .size(2.25 * rem, 2.25 * rem)
+                        .on_press(move |s: &mut Window| {
                             s.form.fields.remove(&key);
                             s.form.flip(&format!("clear-{key}"));
-                        },
-                    ),
-                ));
+                        }),
+                );
+            }
+            group_box = group_box.child(field);
+            if let Some(help) = help {
+                group_box = group_box.child(help_text(&help, rem))
             }
             body = body.child(group_box);
             index += 1;

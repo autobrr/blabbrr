@@ -1972,8 +1972,12 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         assert_eq!(expected["secret"], secret);
         if secret {
             assert!(find(&key).text.is_none());
-            let show = coords.remove(&format!("edit-show-{i}")).unwrap();
-            coords.insert(format!("show-{key}"), show);
+            assert!(rt.find(&format!("show-{key}")).is_none());
+            if let Some(toggle) = coords.remove(&format!("edit-toggle-{i}")) {
+                coords.insert(format!("clear-{key}"), toggle);
+            } else {
+                assert!(rt.find(&format!("clear-{key}")).is_none());
+            }
         }
         let rect = coords.remove(&format!("edit-input-{i}")).unwrap();
         coords.insert(key, rect);
@@ -2022,6 +2026,7 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     );
     click(rt, "clear-accountPassword");
     assert!(rt.state.form.get("accountPassword").is_empty());
+    assert!(rt.find("show-accountPassword").is_none());
     assert!(
         rt.elements()
             .iter()
