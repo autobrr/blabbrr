@@ -40,7 +40,7 @@ func TestImportUsesCompressionSettings(t *testing.T) {
 		{"off", []string{"--history-compression=all"}, 256}, {"", []string{"--history-compression=off"}, 0},
 		{"", []string{"--compress"}, 256},
 	} {
-		t.Setenv("BLABBRR_HISTORY_COMPRESSION", test.env)
+		t.Setenv("BLABBRR__HISTORY_COMPRESSION", test.env)
 		dest := filepath.Join(t.TempDir(), "history")
 		_, err := archiveCLI(t, append([]string{"--from", file, "--empty", "--output", dest}, test.flags...)...)
 		if runtime.GOOS == "windows" {

@@ -1,6 +1,6 @@
 import { activeWorker, openPage, owner } from "./browser.mjs"
 
-const site = process.env.BLABBRR_ACCOUNT_URL ?? "http://127.0.0.1:7481/irc/blabbrr/"
+const site = process.env.BLABBRR__ACCOUNT_URL ?? "http://127.0.0.1:7481/irc/blabbrr/"
 const base = new URL(site).pathname
 let failed = false
 const check = (ok, label, detail = "") => {

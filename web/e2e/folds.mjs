@@ -13,7 +13,7 @@ const check = (ok, label, detail = "") => {
 const { browser, context, page, problems } = await openPage()
 
 let guest
-if (process.env.BLABBRR_SIM) {
+if (process.env.BLABBRR__SIM) {
   await page.click(".room:has-text('#lounge')")
   guest = await visitLounge(page, "foldsGuest")
 }

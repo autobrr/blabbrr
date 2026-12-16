@@ -1,7 +1,7 @@
 use super::*;
 use rune::{Icon, icon};
 
-include!(concat!(env!("BLABBRR_BINDINGS"), "/icons.rs"));
+include!(concat!(env!("BLABBRR__BINDINGS"), "/icons.rs"));
 
 pub fn button(key: &str, title: &str, glyph: &'static Icon) -> El {
     row()

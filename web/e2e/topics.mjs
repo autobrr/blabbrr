@@ -7,7 +7,7 @@ const check = (ok, label, detail = "") => {
     failures.push(label)
   }
 }
-const shots = process.env.BLABBRR_SHOTS ?? null
+const shots = process.env.BLABBRR__SHOTS ?? null
 const shot = async (page, name) => {
   if (shots !== null) {
     await page.screenshot({ path: `${shots}/topics-${name}.png` })

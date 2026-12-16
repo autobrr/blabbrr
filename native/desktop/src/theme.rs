@@ -1,5 +1,5 @@
 use super::*;
-include!(concat!(env!("BLABBRR_BINDINGS"), "/fonts.rs"));
+include!(concat!(env!("BLABBRR__BINDINGS"), "/fonts.rs"));
 use std::{cell::Cell, sync::OnceLock};
 
 #[derive(Clone, Copy, Default)]

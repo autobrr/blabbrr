@@ -1100,7 +1100,7 @@ fn check_session_storage(writable: bool) {
         }
     }
 
-    let server = std::env::var("BLABBRR_URL").unwrap();
+    let server = std::env::var("BLABBRR__URL").unwrap();
     assert!(server.starts_with("http://127.0.0.1:"));
     let store = Arc::new(Keyring {
         writable,
@@ -1144,7 +1144,7 @@ fn check_session_storage(writable: bool) {
             assert!(store.writes.lock().unwrap().is_empty());
             chat.authenticate(
                 "demo",
-                &std::env::var("BLABBRR_DEMO_PASSWORD").unwrap(),
+                &std::env::var("BLABBRR__DEMO_PASSWORD").unwrap(),
                 "",
                 Some(store.clone()),
             )

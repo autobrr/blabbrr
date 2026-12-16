@@ -50,8 +50,8 @@ impl Window {
             handle: Some(handle),
             ..Default::default()
         };
-        if let Ok(password) = env::var("BLABBRR_DEMO_PASSWORD") {
-            let port = env::var("BLABBRR_DEMO_PORT")
+        if let Ok(password) = env::var("BLABBRR__DEMO_PASSWORD") {
+            let port = env::var("BLABBRR__DEMO_PORT")
                 .ok()
                 .and_then(|v| v.parse::<u16>().ok())
                 .unwrap_or(7495);

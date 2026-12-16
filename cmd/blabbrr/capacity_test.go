@@ -24,7 +24,7 @@ func TestBudgetFlagsAndEnvironment(t *testing.T) {
 	if err != nil || got != (capacity.Limits{Uploads: 8192 * megabyte, Reserve: 128 * megabyte}) {
 		t.Fatalf("limits %+v %v", got, err)
 	}
-	t.Setenv("BLABBRR_STORAGE_BUDGET", "abc")
+	t.Setenv("BLABBRR__STORAGE_BUDGET", "abc")
 	root := rootCommand()
 	root.SetArgs([]string{"serve", "--data-dir", t.TempDir(), "--listen", "invalid"})
 	if err := root.ExecuteContext(t.Context()); err == nil || err.Error() != "--storage-budget must be a nonnegative whole number of MiB" {

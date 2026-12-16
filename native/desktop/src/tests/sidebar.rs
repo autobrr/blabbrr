@@ -3,7 +3,7 @@ use super::*;
 #[test]
 #[ignore = "web/e2e/activity.mjs renames an open DM"]
 fn direct_names() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     rt.state.settings["theme"] = json!("meridian");
     rt.state.settings["light"] = json!(false);
@@ -122,7 +122,7 @@ fn compare_badge(rt: &mut Runtime<Window>, key: &str, expected: &Value) {
 #[test]
 #[ignore = "web/e2e/activity.mjs delivers unread and highlighted private messages"]
 fn unread_badges() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let cases = [
@@ -203,7 +203,7 @@ fn unread_badges() {
 #[test]
 #[ignore = "web/e2e/activity.mjs drags through a folded network and the muted group"]
 fn scroll_headers() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("muted-networks").is_some() && !rt.state.chat.lines.is_empty()
@@ -318,7 +318,7 @@ fn scroll_headers() {
 #[test]
 #[ignore = "web/e2e/activity.mjs checks problem dots across all network phases"]
 fn network_problem_dots() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.state.chat.networks.len() == 6 && rt.find("sidebar-phase-2").is_some()

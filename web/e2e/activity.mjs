@@ -3150,7 +3150,7 @@ async function measure(url) {
         const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
         return dates.map((date) => [locale, style, date, formatter.format(Date.parse(date))])
       })), { styles: dateFormats, ...calendar })
-    await checkNative("blabbrr-core", "dates::matches_intl", { BLABBRR_DATES: JSON.stringify(samples) })
+    await checkNative("blabbrr-core", "dates::matches_intl", { BLABBRR__DATES: JSON.stringify(samples) })
     return { unread, marker, latest, views }
   } finally {
     await browser.close()
@@ -3846,7 +3846,7 @@ async function run(test, read, steps, lines = messages, history) {
   failure = history?.()
   if (relay) relay = relayHistory()
   await checkNative("blabbrr-desktop", "tests::" + test, {
-    BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
+    BLABBRR__DEMO_PORT: String(port), BLABBRR__DEMO_PASSWORD: "", BLABBRR__ACTIVITY: JSON.stringify(layout),
   })
   stageStream?.verify?.()
   stageStream = undefined
@@ -3997,7 +3997,7 @@ try {
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
     failure = replyHistory()
     await checkNative("blabbrr-desktop", "tests::" + test, {
-      BLABBRR_DEMO_PORT: String(server.address().port), BLABBRR_DEMO_PASSWORD: "",
+      BLABBRR__DEMO_PORT: String(server.address().port), BLABBRR__DEMO_PASSWORD: "",
     })
   }
 } finally {

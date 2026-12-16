@@ -3,10 +3,10 @@ import assert from "node:assert/strict"
 import { baseUrl, openPage } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
-assert.equal(origin, "http://127.0.0.1:" + process.env.BLABBRR_DEMO_PORT)
-assert(process.env.BLABBRR_DEMO_DIR)
-assert.match(process.env.BLABBRR_SIM_PORT, /^\d+$/)
-const address = "127.0.0.1:" + process.env.BLABBRR_SIM_PORT
+assert.equal(origin, "http://127.0.0.1:" + process.env.BLABBRR__DEMO_PORT)
+assert(process.env.BLABBRR__DEMO_DIR)
+assert.match(process.env.BLABBRR__SIM_PORT, /^\d+$/)
+const address = "127.0.0.1:" + process.env.BLABBRR__SIM_PORT
 const { browser, page, problems } = await openPage({ width: 1280, height: 900 }, { reducedMotion: "reduce" }, {
   async prepare(context) {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
@@ -66,8 +66,8 @@ async function view(step) {
     })
     assert(!layout.overflow, "overflow on " + step + " at " + width)
     layouts.push({ width, ...layout })
-    if (process.env.BLABBRR_DIRECT_SHOTS && (width === 390 || (width === 1280 && layouts.length === 1))) {
-      await dialog.screenshot({ path: [process.env.BLABBRR_DIRECT_SHOTS, step + "-" + width + ".png"].join("/"), animations: "disabled" })
+    if (process.env.BLABBRR__DIRECT_SHOTS && (width === 390 || (width === 1280 && layouts.length === 1))) {
+      await dialog.screenshot({ path: [process.env.BLABBRR__DIRECT_SHOTS, step + "-" + width + ".png"].join("/"), animations: "disabled" })
     }
   }
   result[step] = layouts.slice(0, -1)
