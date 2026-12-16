@@ -70,13 +70,19 @@ func TestStorageBackupIsPrivateAndIncludesUploads(t *testing.T) {
 	if _, err := run("backup", dst); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "snug.db")); err != nil {
+		t.Fatalf("backup moved the source: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blabbrr.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("backup published in the source directory: %v", err)
+	}
 	if _, err := run("backup", dst); err == nil {
 		t.Fatal("overwrote a backup")
 	}
 	if _, err := runBlabbrr(t, "", "storage", "verify", "--data-dir", dst); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"", "snug.db", upload} {
+	for _, name := range []string{"", "blabbrr.db", upload} {
 		info, err := os.Stat(filepath.Join(dst, name))
 		if err != nil || info.Mode().Perm()&0077 != 0 {
 			t.Fatalf("private copy of %q: %v %v", name, info, err)
@@ -99,7 +105,7 @@ func TestStorageRecoveryRefusesEmptyAndPartialCopies(t *testing.T) {
 			t.Fatalf("%s created an empty database", action)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "snug.db")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "blabbrr.db")); !os.IsNotExist(err) {
 		t.Fatalf("expected no database: %v", err)
 	}
 	source, s := recoveryStore(t)
@@ -175,7 +181,7 @@ func TestBackupDoesNotPublishOrReplaceAnUnfinishedDirectory(t *testing.T) {
 			}
 			parent := t.TempDir()
 			target := filepath.Join(parent, "copy")
-			incoming := filepath.Join(target, "snug.db")
+			incoming := filepath.Join(target, "blabbrr.db")
 			err := copyData(ctx, settings{DataDir: dir}, target, 1, func(_ context.Context, _, copyPath string, copyFiles func() error) error {
 				if _, err := os.Lstat(target); !os.IsNotExist(err) {
 					t.Error("exposed destination before verification")

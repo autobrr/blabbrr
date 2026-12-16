@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,30 @@ import (
 	"github.com/s0up4200/blabbrr/internal/backlog"
 	"github.com/s0up4200/blabbrr/internal/history"
 )
+
+func TestServerWaitsForLegacyCopiesBeforeRenaming(t *testing.T) {
+	dir, s := recoveryStore(t)
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stopped := errors.New("stop before writing the backup")
+	err := copyData(t.Context(), settings{DataDir: dir}, filepath.Join(t.TempDir(), "backup"), 1,
+		func(_ context.Context, source, _ string, _ func() error) error {
+			if _, err := startHistory(t, dir); err == nil {
+				t.Fatal("renamed the database during a legacy copy")
+			}
+			if _, err := os.Stat(source); err != nil {
+				t.Fatal(err)
+			}
+			return stopped
+		})
+	if !errors.Is(err, stopped) {
+		t.Fatal(err)
+	}
+	if _, err := startHistory(t, dir); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestArchiveResumeAfterInterruptedVerification(t *testing.T) {
 	ctx := t.Context()
@@ -48,7 +73,7 @@ func TestArchiveResumeAfterInterruptedVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer handle.Close()
-	if err := lockArchive(handle, true); err != nil {
+	if err := lockDirectory(handle, true); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--empty", "--compress", "--from", file, "--output", dest, "--resume", "--json"}
@@ -67,7 +92,7 @@ func TestArchiveResumeAfterInterruptedVerification(t *testing.T) {
 	if _, err := archiveCLI(t, args...); err != nil {
 		t.Fatal(err)
 	}
-	if err := history.Verify(ctx, filepath.Join(dest, "snug.db")); err != nil {
+	if err := history.Verify(ctx, filepath.Join(dest, "blabbrr.db")); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{base, filepath.Join(dest, "uploads")} {

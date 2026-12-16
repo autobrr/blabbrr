@@ -243,11 +243,15 @@ At a limit, blabbrr pauses new uploads. Background compression needs 32 MiB of h
 
 Live history can keep growing beyond the budget. A budget never deletes messages or files. If writes fail, free space and check **Storage** for missed messages or interrupted feeds. The counters cover the time since startup. An interrupted feed can miss announcements even when the messages reached history.
 
-Rotate the server’s own diagnostic logs through your service manager or container runtime. Never rotate, compress or move the open database files (`snug.db`, `snug.db-wal` and `snug.db-shm`).
+Rotate the server’s own diagnostic logs through your service manager or container runtime. Never rotate, compress or move the open database files (`blabbrr.db`, `blabbrr.db-wal` and `blabbrr.db-shm`).
 
 By default, `--history-sync normal` syncs the journal at checkpoints. A power failure can lose recent commits. For a sync on every commit, use `--history-sync full`. This can delay announcements on slower disks. You can also set `BLABBRR_HISTORY_SYNC`.
 
 ### Back up or compress history
+
+The server now uses `blabbrr.db`. On the first start with `snug.db`, it saves any committed writes from the journal before renaming the database. Leave the journal files beside the database. The storage commands can inspect and back up the old name before you start the server. New backups, compacted copies and imported archives use `blabbrr.db`.
+
+If both names exist, blabbrr stops. Keep a backup of the entire directory. Inspect each database with its own journal files in a separate directory and choose which copy to use. Check any backup scripts or volume mounts that name the old file.
 
 Use the same `--data-dir` as the server. Run `./blabbrr storage inspect` for a breakdown of table, index and upload sizes. For large histories, inspect the stopped server or a backup. A long read can keep the live write-ahead log growing.
 

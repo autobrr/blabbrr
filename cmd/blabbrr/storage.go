@@ -44,7 +44,12 @@ func storageCommand(load func() settings) *cobra.Command {
 	compact.Flags().IntVar(&options.Recent, "recent", history.DefaultRecentMessages, "skip the newest N messages per conversation")
 	root.AddCommand(compact,
 		&cobra.Command{Use: "progress", Short: "Check background compression without scanning message text or uploads", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-			indexes, blocks, err := history.CompressionProgress(cmd.Context(), filepath.Join(load().DataDir, "snug.db"))
+			db, err := findDatabase(load().DataDir)
+			if err != nil {
+				return err
+			}
+			defer db.close()
+			indexes, blocks, err := history.CompressionProgress(cmd.Context(), db.path)
 			if err != nil {
 				return err
 			}
@@ -53,7 +58,12 @@ func storageCommand(load func() settings) *cobra.Command {
 		}},
 		&cobra.Command{Use: "inspect", Short: "Count database, search index and upload bytes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			dir := load().DataDir
-			usage, err := history.Inspect(cmd.Context(), filepath.Join(dir, "snug.db"))
+			db, err := findDatabase(dir)
+			if err != nil {
+				return err
+			}
+			defer db.close()
+			usage, err := history.Inspect(cmd.Context(), db.path)
 			if err != nil {
 				return err
 			}
@@ -83,10 +93,15 @@ Compression indexes  %s
 			return err
 		}},
 		&cobra.Command{Use: "verify", Short: "Check the stopped server's database and search indexes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := history.Verify(cmd.Context(), filepath.Join(load().DataDir, "snug.db")); err != nil {
+			db, err := findDatabase(load().DataDir)
+			if err != nil {
 				return err
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Database and search checks passed.")
+			defer db.close()
+			if err := history.Verify(cmd.Context(), db.path); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Database and search checks passed.")
 			return err
 		}},
 	)
@@ -119,7 +134,12 @@ func copyData(ctx context.Context, config settings, target string, copies int64,
 	if err != nil {
 		return err
 	}
-	disk, err := capacity.Open(ctx, src, limits)
+	source, err := findDatabase(src)
+	if err != nil {
+		return err
+	}
+	defer source.close()
+	disk, err := capacity.ForDatabase(ctx, source.path, limits)
 	if err != nil {
 		return err
 	}
@@ -145,8 +165,8 @@ func copyData(ctx context.Context, config settings, target string, copies int64,
 			err = errors.Join(err, os.RemoveAll(staging))
 		}
 	}()
-	temp := filepath.Join(staging, "snug.db")
-	if err := write(ctx, filepath.Join(src, "snug.db"), temp, func() error {
+	temp := filepath.Join(staging, databaseName)
+	if err := write(ctx, source.path, temp, func() error {
 		if err := capacity.Require(staging, usage.Files+limits.Reserve); err != nil {
 			return err
 		}

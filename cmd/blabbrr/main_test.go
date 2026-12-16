@@ -40,7 +40,7 @@ func TestTheAccountCommandsCreateTheOneAccountAndResetItsPassword(t *testing.T) 
 	if _, err := runBlabbrr(t, "", "change-password", "--data-dir", data, "--username", "silt", "--new-password", "short"); err == nil {
 		t.Fatal("change-password took a password shorter than 8 characters")
 	}
-	store, err := history.Open(t.Context(), filepath.Join(data, "snug.db"))
+	store, err := history.Open(t.Context(), filepath.Join(data, "blabbrr.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

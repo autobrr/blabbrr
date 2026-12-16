@@ -117,7 +117,7 @@ func TestArchiveCLI(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(dest, "uploads", "first")); err != nil || string(got) != "original" {
 		t.Fatal("uploads missing")
 	}
-	copyFile := filepath.Join(dest, "snug.db")
+	copyFile := filepath.Join(dest, "blabbrr.db")
 	if data, err := os.ReadFile(copyFile); err != nil || bytes.Contains(data, []byte("not-copied")) {
 		t.Fatal("copied a soju password")
 	}
@@ -151,7 +151,7 @@ func TestArchiveCLI(t *testing.T) {
 	if report.Total.Added != 3 || report.Total.Processed != 1 {
 		t.Fatalf("unexpected second import %s", out)
 	}
-	if err := history.Verify(ctx, filepath.Join(again, "snug.db")); err != nil {
+	if err := history.Verify(ctx, filepath.Join(again, "blabbrr.db")); err != nil {
 		t.Fatal(err)
 	}
 }

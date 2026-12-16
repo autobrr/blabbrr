@@ -68,6 +68,7 @@ func (r Report) available() int64 {
 
 type Budget struct {
 	dir              string
+	database         string
 	bounds           Limits
 	free             func(string) (*int64, int64, error)
 	mu               guard.Mutex
@@ -78,11 +79,11 @@ type Budget struct {
 	history          []usageSample
 }
 
-func Open(ctx context.Context, dir string, limits Limits) (*Budget, error) {
+func ForDatabase(ctx context.Context, path string, limits Limits) (*Budget, error) {
 	if limits.Storage < 0 || limits.Uploads < 0 || limits.Reserve < 0 {
 		return nil, errors.New("storage limits must be nonnegative")
 	}
-	b := &Budget{dir: dir, bounds: limits, free: diskSpace, active: make(map[*Reservation]*os.File)}
+	b := &Budget{dir: filepath.Dir(path), database: path, bounds: limits, free: diskSpace, active: make(map[*Reservation]*os.File)}
 	if err := b.Refresh(ctx); err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -181,8 +182,8 @@ func (b *Budget) usage() (Report, error) {
 		}
 	}
 	r := Report{Limits: b.bounds, Files: b.uploads, Pending: b.pending, Free: free, block: block, held: held}
-	for _, name := range []string{"snug.db", "snug.db-wal", "snug.db-shm"} {
-		info, err := os.Stat(filepath.Join(b.dir, name))
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		info, err := os.Stat(b.database + suffix)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

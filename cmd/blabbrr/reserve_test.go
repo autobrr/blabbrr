@@ -35,7 +35,7 @@ func TestLoungeImportChecksFreeSpaceBeforeOpeningHistory(t *testing.T) {
 	if !errors.Is(err, capacity.ErrSpace) {
 		t.Errorf("import used the storage reserve: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(data, "snug.db")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(data, "blabbrr.db")); !os.IsNotExist(err) {
 		t.Errorf("import changed the data folder before checking free space: %v", err)
 	}
 }

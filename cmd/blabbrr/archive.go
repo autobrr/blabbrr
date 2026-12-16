@@ -97,14 +97,18 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 		return err
 	}
 	defer func() { err = errors.Join(err, source.Close()) }()
-	var path string
+	var db databaseFile
 	if !o.empty {
-		path = filepath.Join(config.DataDir, "snug.db")
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		db, err = findDatabase(config.DataDir)
+		if err != nil {
+			return err
+		}
+		defer db.close()
+		if _, err := os.Lstat(db.path); errors.Is(err, os.ErrNotExist) {
 			return errors.New("set --data-dir to an existing blabbrr directory or use --empty to start a new one")
 		}
 	}
-	p, err := history.PreviewImport(ctx, path, source.Archive, source, o.importOptions)
+	p, err := history.PreviewImport(ctx, db.path, source.Archive, source, o.importOptions)
 	if err != nil {
 		return err
 	}
@@ -123,7 +127,7 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 		if err := p.Check(); err != nil {
 			return err
 		}
-		id, err := o.copy(ctx, config, p)
+		id, err := o.copy(ctx, config, db.path, p)
 		if err != nil {
 			return err
 		}
@@ -167,7 +171,7 @@ func printArchiveReport(w io.Writer, r history.ImportReport) {
 	fmt.Fprintf(w, "Estimated additional history space %d bytes, plus a copy of the database, uploads and working space.\n", r.Estimate)
 }
 
-func (o archiveOptions) copy(ctx context.Context, config settings, p *history.ImportPlan) (domain.NetworkID, error) {
+func (o archiveOptions) copy(ctx context.Context, config settings, path string, p *history.ImportPlan) (domain.NetworkID, error) {
 	dest, err := filepath.Abs(o.output)
 	if err != nil {
 		return 0, err
@@ -197,7 +201,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, p *history.Im
 		if relative, err := filepath.Rel(data, dest); err != nil || filepath.IsLocal(relative) {
 			return 0, errors.New("choose an output directory outside --data-dir")
 		}
-		info, err := os.Stat(filepath.Join(data, "snug.db"))
+		info, err := os.Stat(path)
 		if err != nil {
 			return 0, err
 		}
@@ -228,7 +232,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, p *history.Im
 		return 0, err
 	}
 	defer handle.Close()
-	if err := lockArchive(handle, o.resume); err != nil {
+	if err := lockDirectory(handle, o.resume); err != nil {
 		return 0, err
 	}
 	if o.resume {
@@ -298,7 +302,7 @@ func (o archiveOptions) copy(ctx context.Context, config settings, p *history.Im
 	if err := errors.Join(db.Sync(), db.Close()); err != nil {
 		return 0, err
 	}
-	if err := os.Link(file, filepath.Join(publish, "snug.db")); err != nil {
+	if err := os.Link(file, filepath.Join(publish, databaseName)); err != nil {
 		return 0, err
 	}
 	if err := os.Rename(publish, dest); err != nil {

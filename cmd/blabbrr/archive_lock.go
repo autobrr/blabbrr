@@ -8,9 +8,9 @@ import (
 	"syscall"
 )
 
-func lockArchive(dir *os.File, _ bool) error {
+func lockDirectory(dir *os.File, _ bool) error {
 	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("cannot lock the staging directory. Check for another import: %w", err)
+		return fmt.Errorf("cannot lock the directory. Check for another process: %w", err)
 	}
 	return nil
 }
