@@ -22,7 +22,6 @@ elif [[ ${1:-} == --still ]]; then
     shift
     demo+=(--still)
 fi
-export BLABBRR_URL="http://$address$base"
 cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/blabbrr
 mkdir -p "$cache"
 data=$(mktemp -d "$cache/rune-demo.XXXXXXXX")
@@ -36,6 +35,16 @@ trap '
 ' EXIT
 trap 'exit 130' INT TERM
 
+if [[ ${1:-} == --with-history ]]; then
+    shift
+    ./blabbrr demo --seed-only --data-dir "$data/history" --sim-listen "127.0.0.1:$sim_port"
+    export BLABBRR_PARITY_HISTORY="$data/history/blabbrr.db"
+    [[ -s $BLABBRR_PARITY_HISTORY && ! -s $BLABBRR_PARITY_HISTORY-wal ]]
+    "$@"
+    exit 0
+fi
+
+export BLABBRR_URL="http://$address$base"
 if curl --noproxy '*' -s --max-time 1 "${BLABBRR_URL}api/auth/check-setup" >/dev/null; then
     echo "Port $BLABBRR_DEMO_PORT is in use. Set BLABBRR_DEMO_PORT to a free port." >&2
     exit 1
@@ -52,6 +61,8 @@ else
     if [[ ${1:-} == --small ]]; then
         shift
         seed=5000
+    elif [[ -n ${BLABBRR_PARITY_HISTORY:-} ]]; then
+        cp "$BLABBRR_PARITY_HISTORY" "$data/blabbrr.db"
     fi
     printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
 fi

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict"
 import { globSync } from "node:fs"
 
+import { browserJobs } from "./browser-jobs.mjs"
 import { run } from "./fixtures.mjs"
 
 const paired = ["activity", "client-parity", "conversations", "direct", "gate", "storage"]
 const helpers = ["browser", "notices", "preview-cards", "push", "visitor"]
 const external = ["real-server"]
-const timing = ["panes", "scroll", "viewport"]
+// Chat also measures the time from Enter to the first painted message.
+const timing = ["panes", "scroll", "viewport", "chat"]
 const remaining = [
-  "account", "channel", "chat", "clicks", "colours", "docks", "folds", "interface", "marks", "members",
+  "account", "channel", "clicks", "colours", "docks", "folds", "interface", "marks", "members",
   "menus", "moderation", "networks", "nicks", "order", "phone", "picker", "pings", "previews",
   "pwa", "quotes", "relays", "runs", "search", "settings", "sidebar", "smoke", "themes", "topics",
 ]
@@ -19,19 +21,22 @@ assert.deepEqual(known.sort(), files.sort(), "Register every browser scenario in
 
 const variants = new Map([["scroll", "--phone"], ["themes", "--phone"]])
 if (process.env.BLABBRR_TEST_WEBKIT === "1") variants.set("viewport", "--webkit")
-const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--still"], ["members", "--quiet"], ["menus", "--quiet"], ["quotes", "--quiet"], ["runs", "--still"], ["scroll", "--quiet"]])
+const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--still"], ["members", "--quiet"], ["menus", "--quiet"], ["quotes", "--quiet"], ["runs", "--still"], ["scroll", "--quiet"], ["topics", "--still"]])
 const labels = new Map([["colours", "colour"], ["networks", "network"], ["themes", "theme"]])
 const completed = new Set()
 
-async function check(name, variant) {
+const large = new Set(["panes", "scroll", "chat", "search"])
+
+async function check(name, variant, env = {}) {
   const id = [name, variant].filter(Boolean).join(" ")
   const demo = ["bash", "native/demo.sh"]
   if (options.has(name)) demo.push(options.get(name))
+  if (!large.has(name) && name !== "account") demo.push("--small")
   const command = [...demo, "bash", "native/check.sh", "browser", name]
   if (variant) command.push(variant)
   const receipts = []
   console.log("Running " + id)
-  await run(command, {}, line => {
+  await run(command, env, line => {
     console.log(line)
     if (line.endsWith(" check passed")) receipts.push(line)
   })
@@ -41,20 +46,29 @@ async function check(name, variant) {
   completed.add(id)
 }
 
+async function scenario(name, env) {
+  if (variants.has(name)) await check(name, variants.get(name), env)
+  await check(name, undefined, env)
+}
+
 const [mode, ...extra] = process.argv.slice(2)
-assert.deepEqual(extra, [])
-if (mode === "--macos-gestures") {
+if (mode === "--only") {
+  assert(extra.length === 1 && suites.includes(extra[0]), "Choose a browser scenario: " + suites.join(", "))
+  await scenario(extra[0])
+} else if (mode === "--macos-gestures") {
+  assert.deepEqual(extra, [])
   await check("panes")
   await check("viewport")
   await check("viewport", "--webkit")
   assert.deepEqual(completed, new Set(["panes", "viewport", "viewport --webkit"]))
 } else {
+  assert.deepEqual(extra, [])
   assert.ok(mode === undefined || mode === "--timing" || mode === "--remaining", "Unknown browser suite: " + mode)
   const selected = mode === "--timing" ? timing : mode === "--remaining" ? remaining : suites
-  for (const name of selected) {
-    if (variants.has(name)) await check(name, variants.get(name))
-    await check(name)
+  if (mode !== "--remaining") {
+    for (const name of timing) await scenario(name)
   }
+  if (mode !== "--timing") await browserJobs(remaining, large, scenario)
   const expected = new Set(selected)
   for (const [name, flag] of variants) {
     assert.ok(suites.includes(name), "Unknown browser variant: " + name)
