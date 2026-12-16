@@ -44,6 +44,7 @@ const (
 )
 
 type settings struct {
+	HistoryCompression                          string
 	Listen                                      string
 	DataDir                                     string
 	BaseURL                                     string
@@ -84,23 +85,25 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
 	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
-	root.PersistentFlags().Uint("storage-budget", 0, "pause uploads at this combined history and upload size in MiB, 0 for no limit (BLABBRR_STORAGE_BUDGET)")
+	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited (BLABBRR_STORAGE_BUDGET)")
 	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit (BLABBRR_UPLOAD_BUDGET)")
-	root.PersistentFlags().Uint("storage-reserve", 64, "free disk space in MiB to leave for history during uploads, backups and imports (BLABBRR_STORAGE_RESERVE)")
+	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports (BLABBRR_STORAGE_RESERVE)")
+	root.PersistentFlags().String("history-compression", "all", "compress older history on the server and during import (all, announce or off, BLABBRR_HISTORY_COMPRESSION)")
 	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
 	_ = config.BindPFlags(root.PersistentFlags())
 	load := func() settings {
 		return settings{
-			Listen:         config.GetString("listen"),
-			DataDir:        config.GetString("data-dir"),
-			BaseURL:        config.GetString("base-url"),
-			SecureCookies:  config.GetBool("secure-cookies"),
-			PushContact:    config.GetString("push-contact"),
-			PublicURL:      config.GetString("public-url"),
-			UploadLimit:    config.GetString("upload-limit"),
-			StorageBudget:  config.GetString("storage-budget"),
-			UploadBudget:   config.GetString("upload-budget"),
-			StorageReserve: config.GetString("storage-reserve"),
+			HistoryCompression: config.GetString("history-compression"),
+			Listen:             config.GetString("listen"),
+			DataDir:            config.GetString("data-dir"),
+			BaseURL:            config.GetString("base-url"),
+			SecureCookies:      config.GetBool("secure-cookies"),
+			PushContact:        config.GetString("push-contact"),
+			PublicURL:          config.GetString("public-url"),
+			UploadLimit:        config.GetString("upload-limit"),
+			StorageBudget:      config.GetString("storage-budget"),
+			UploadBudget:       config.GetString("upload-budget"),
+			StorageReserve:     config.GetString("storage-reserve"),
 		}
 	}
 
@@ -110,13 +113,11 @@ func rootCommand() *cobra.Command {
 		RunE: func(command *cobra.Command, _ []string) error {
 			return run(command.Context(), load(), hooks{
 				historySync: config.GetString("history-sync"),
-				compression: config.GetString("history-compression"),
 				icons:       icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent)),
 				autobrr: autobrr.Config{Listen: config.GetString("autobrr-listen"), Cert: config.GetString("autobrr-cert"), Key: config.GetString("autobrr-key")},
 			})
 		},
 	}
-	serve.Flags().String("history-compression", "off", "compress older history in the background (off, announce or all)")
 	serve.Flags().String("history-sync", "normal", "sync the history journal at checkpoints (normal) or on each commit (full)")
 	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
@@ -128,7 +129,6 @@ func rootCommand() *cobra.Command {
 
 type hooks struct {
 	historySync string
-	compression string
 	autobrr     autobrr.Config
 	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
 	alongside   func(ctx context.Context)
@@ -146,7 +146,7 @@ func uploadLimit(megabytes string) (int64, error) {
 
 func run(ctx context.Context, config settings, extra hooks) error {
 	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.TimeOnly}).With().Timestamp().Logger()
-	compression, err := compressionOptions(extra.compression)
+	compression, err := compressionOptions(config.HistoryCompression)
 	if err != nil {
 		return err
 	}
@@ -194,18 +194,19 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			log.Error().Err(err).Msg("closing the history database failed")
 		}
 	}()
+	var paused bool
 	haveSpace := func() bool {
 		report, err := disk.Report()
-		return err == nil && report.CanGrowHistory(32<<20)
-	}
-	if compression != nil {
-		if !haveSpace() {
-			log.Warn().Msg("background compression disabled until restart, check the free disk reserve and storage budget")
-			compression = nil
-		} else if err := store.PrepareCompression(ctx); err != nil {
-			log.Warn().Err(err).Msg("background compression disabled until restart")
-			compression = nil
+		ready := err == nil && report.CanGrowHistory(32<<20)
+		if ready == paused {
+			if ready {
+				log.Info().Msg("free space available, resuming history maintenance")
+			} else {
+				log.Warn().Msg("history maintenance paused, check free space and the storage budget")
+			}
+			paused = !ready
 		}
+		return ready
 	}
 	dist, err := web.Dist()
 	if err != nil {

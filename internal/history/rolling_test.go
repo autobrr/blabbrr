@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,7 +24,7 @@ func TestContinuousCompressionLeavesRecentMessagesAndFollowsChannelType(t *testi
 		t.Fatal(err)
 	}
 	options := CompactOptions{Days: 7, Recent: 64, AnnounceSource: func(string, string) string { return "example" }}
-	if err := r.store.PrepareCompression(ctx); err != nil {
+	if _, err := r.store.prepareCompression(ctx); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := r.reader.CompressionJobs(ctx, options, time.Now())
@@ -61,8 +60,15 @@ func TestContinuousCompressionLeavesRecentMessagesAndFollowsChannelType(t *testi
 		t.Fatal(err)
 	}
 	for _, item := range totals {
-		if result, err := r.store.Seal(ctx, item); err != nil || result.Next != 0 {
-			t.Fatalf("compressed across age boundary: %+v %v", result, err)
+		result, err := r.store.Seal(ctx, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Buffer == r.lounge && result.Records != 255 {
+			t.Fatalf("older messages behind the recent arrival %+v", result)
+		}
+		if item.Buffer == r.help && result.Next != 0 {
+			t.Fatalf("compressed the recent tail: %+v", result)
 		}
 	}
 	if err := verifyIndexes(ctx, r.store.writer); err != nil {
@@ -77,7 +83,7 @@ func TestWaitForALargerGroupWhenAQuietRoomAges(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()
 	options := CompactOptions{Days: 7, Recent: 1, All: true}
-	if err := r.store.PrepareCompression(ctx); err != nil {
+	if _, err := r.store.prepareCompression(ctx); err != nil {
 		t.Fatal(err)
 	}
 	add := func(start, n int) {
@@ -136,7 +142,7 @@ func TestContinuousCompressionDefersToLiveTrafficAndRechecksSettings(t *testing.
 		r := openRooms(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, 512)...)
@@ -189,7 +195,7 @@ func TestContinuousCompressionWaitsForAPauseBetweenBursts(t *testing.T) {
 		r := openRooms(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, 320)...)
@@ -230,7 +236,7 @@ func TestPreparingCompressionPublishesAllIndexesTogether(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, "CREATE TABLE messages_hot (unrelated TEXT)"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.PrepareCompression(ctx); err == nil {
+	if _, err := r.store.prepareCompression(ctx); err == nil {
 		t.Fatal("did not detect a name collision")
 	}
 	count := func(want int) {
@@ -245,27 +251,10 @@ func TestPreparingCompressionPublishesAllIndexesTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		count(3)
-	}
-}
-
-func TestAutomaticCompressionRequiresPreparationBeforeAHeavyIndexBuild(t *testing.T) {
-	r := openRooms(t)
-	ctx := t.Context()
-	if _, err := r.store.writer.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<=?1)
- INSERT INTO message_log(buffer_id,ts,kind,nick,nick_folded,text,flags)
- SELECT ?2,i,'part','p','p','',0 FROM n`, messagesPerIndex, r.help); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.store.PrepareCompression(ctx); err == nil || !strings.Contains(err.Error(), "storage compact") {
-		t.Fatalf("large history preparation %v", err)
-	}
-	appended := r.say(t, line(r.help, 1, "p", "still working"))
-	if len(appended) != 1 || appended[0].ID != messagesPerIndex+2 {
-		t.Fatal("unable to append with deferred compression")
 	}
 }
 
@@ -273,7 +262,7 @@ func TestCompressionProgressDuringSteadyTraffic(t *testing.T) {
 	testCompressionWithClock(t, func(t *testing.T) {
 		r := openRooms(t)
 		ctx := t.Context()
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, 1280)...)
@@ -320,7 +309,7 @@ func TestSearchCleanupProgressDuringSteadyTraffic(t *testing.T) {
 	testCompressionWithClock(t, func(t *testing.T) {
 		r := openRooms(t)
 		ctx := t.Context()
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, 4096)...)

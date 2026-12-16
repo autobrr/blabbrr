@@ -143,6 +143,40 @@ func minute(count int) int64 {
 	return time.Date(2025, 3, 9, 18, 0, 0, 0, time.UTC).Add(time.Duration(count) * time.Minute).UnixMilli()
 }
 
+func TestFreshImportProtectsRecentLinesAndPreservesSearch(t *testing.T) {
+	source := newHome(t, map[string]string{"soup": soup})
+	rows := make([]row, 4608)
+	for i := range rows {
+		rows[i] = row{libera, fmt.Sprintf("#room%d", i%2), minute(i), "message", fmt.Sprintf(`{"from":{"nick":"reader"},"text":"Test announcement in archive %d","self":false}`, i)}
+	}
+	source.log("soup", currentSchema, rows...)
+	options := &history.CompactOptions{Days: 7, Recent: 2048, AnnounceSource: func(_ string, room string) string {
+		if room == "#room0" {
+			return "fixture"
+		}
+		return ""
+	}}
+	for _, want := range []int64{0, 256, 512} {
+		name := filepath.Join(t.TempDir(), "history.db")
+		request := Request{Database: name, Home: source.dir}
+		if want > 0 {
+			options.All = want == 512
+			request.Compression = options
+		}
+		report, err := Import(t.Context(), request)
+		if err != nil || report.Lines != len(rows) {
+			t.Fatalf("imported %d: %v", report.Lines, err)
+		}
+		if err := history.Verify(t.Context(), name); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := history.Inspect(t.Context(), name)
+		if err != nil || stats.Packed != want {
+			t.Fatalf("expected %d, got %+v: %v", want, stats, err)
+		}
+	}
+}
+
 func BenchmarkImport(b *testing.B) {
 	source := newHome(b, map[string]string{"soup": soup})
 	rows := make([]row, 120_000)

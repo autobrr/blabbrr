@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -100,9 +101,10 @@ func (s *savedLines) load(ctx context.Context, after domain.MessageID, at *domai
 }
 
 type importStep struct {
-	slot  domain.MessageID
-	old   savedLine
-	fresh Draft
+	position int64
+	slot     domain.MessageID
+	old      savedLine
+	fresh    Draft
 }
 
 func (s importStep) bytes() int {
@@ -111,6 +113,13 @@ func (s importStep) bytes() int {
 
 func (s importStep) payload() int {
 	return len(s.old.text) + len(s.fresh.Text) + len(s.fresh.Style)*40 + len(s.old.nick) + len(s.fresh.Nick) + len(s.old.msgid) + len(s.fresh.MsgID)
+}
+
+func (s *importStep) oldEnough(cutoff time.Time) bool {
+	if s.old.id != 0 {
+		return oldEnough(s.old.at, s.old.received, s.old.live, cutoff)
+	}
+	return oldEnough(s.fresh.Time, 0, false, cutoff)
 }
 
 func (s importStep) estimate(compress bool) int64 {
@@ -230,11 +239,23 @@ func (p *ImportPlan) scan(ctx context.Context, db *sql.DB, src ArchiveSource, r 
 		}
 		defer old.byTime.Close()
 	}
+	var position int64
+	var adjustments [DefaultRecentMessages]int64
 	assign := func(step importStep) error {
 		result.slots++
 		step.slot = result.slots
-		stats.Estimate += step.estimate(p.options.Compress)
+		position++
+		step.position = position
+		stats.Estimate += step.estimate(false)
 		if emit == nil {
+			if r.compress && !r.filling() {
+				tail := &adjustments[(position-1)%DefaultRecentMessages]
+				p.Report.Estimate += *tail
+				*tail = 0
+				if step.oldEnough(p.cutoff) {
+					*tail = step.estimate(true) - step.estimate(false)
+				}
+			}
 			if p.labels != nil {
 				p.labels.count(step.fresh)
 			}

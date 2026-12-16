@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -21,7 +22,10 @@ type SealRequest struct {
 	Through         domain.MessageID
 	Cutoff          time.Time
 	Revision        int64
+	after           *domain.MessageID
 	waitForBlock    bool
+	incremental     bool
+	recent          int
 	requireAnnounce func(string, string) string
 }
 
@@ -29,6 +33,7 @@ type SealResult struct {
 	Next        domain.MessageID
 	Records     int
 	Raw, Stored int
+	skipped     bool
 }
 
 type blockSource struct {
@@ -39,6 +44,7 @@ type blockSource struct {
 	oldest, newest domain.UnixMilli
 	through        domain.MessageID
 	boundary       bool
+	skipped        bool
 }
 
 func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, error) {
@@ -46,7 +52,13 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 	if err != nil || source.through == 0 {
 		return SealResult{}, err
 	}
-	if request.waitForBlock && !source.boundary && len(source.lines) < maxBlockRows/2 {
+	if request.waitForBlock && source.skipped && len(source.lines) == 0 {
+		return SealResult{Next: source.through, skipped: true}, nil
+	}
+	if request.waitForBlock && !source.boundary && len(source.lines) < maxBlockRows/2 && source.used < maxBlockSize/2 {
+		if source.skipped {
+			return SealResult{Next: source.lines[0].id - 1, skipped: true}, nil
+		}
 		return SealResult{}, nil
 	}
 	var block compressedBlock
@@ -61,8 +73,17 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 		return SealResult{}, fmt.Errorf("begin compression: %w", err)
 	}
 	defer rollback(tx)
-	if request.waitForBlock && !s.maintenanceReady() {
-		return SealResult{}, ErrSealChanged
+	if request.waitForBlock {
+		if !s.maintenanceReady() {
+			return SealResult{}, ErrSealChanged
+		}
+		through, err := recentBoundary(ctx, tx, request.Buffer, request.recent)
+		if err != nil {
+			return SealResult{}, err
+		}
+		if through < request.Through {
+			return SealResult{}, ErrSealChanged
+		}
 	}
 	var revision int64
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM history_settings").Scan(&revision); err != nil {
@@ -91,10 +112,10 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 	if err != nil {
 		return SealResult{}, err
 	}
-	if source.through != current.through || source.oldest != current.oldest || source.newest != current.newest || !slices.Equal(source.lines, current.lines) {
+	if source.skipped != current.skipped || source.through != current.through || source.oldest != current.oldest || source.newest != current.newest || !slices.Equal(source.lines, current.lines) {
 		return SealResult{}, ErrSealChanged
 	}
-	result := SealResult{Next: source.through}
+	result := SealResult{Next: source.through, skipped: source.skipped || request.after != nil}
 	if block.storageSize() < block.raw {
 		if err := installBlock(ctx, tx, request.Buffer, current, block, true); err != nil {
 			return SealResult{}, err
@@ -103,8 +124,10 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 		result.Raw = block.raw
 		result.Stored = block.storageSize()
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE buffers SET sealed_through=? WHERE id=?", result.Next, request.Buffer); err != nil {
-		return SealResult{}, fmt.Errorf("record compression progress: %w", err)
+	if !result.skipped {
+		if _, err := tx.ExecContext(ctx, "UPDATE buffers SET sealed_through=? WHERE id=?", result.Next, request.Buffer); err != nil {
+			return SealResult{}, fmt.Errorf("record compression progress: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return SealResult{}, fmt.Errorf("commit compressed messages: %w", err)
@@ -113,10 +136,22 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 	return result, nil
 }
 
+func oldEnough(ts domain.UnixMilli, received int64, live bool, cutoff time.Time) bool {
+	if live {
+		return received < cutoff.Unix()
+	}
+	return int64(ts) < cutoff.UnixMilli()
+}
+
 func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSource, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id,ts,coalesce(received,ts/1000),text,coalesce(style,''),received IS NOT NULL,flags & ?4=0 AND client_tag IS NULL, flags & ?5!=0 FROM message_log
- WHERE buffer_id=?1 AND id>(SELECT sealed_through FROM buffers WHERE id=?1) AND id<=?2 AND block_id IS NULL ORDER BY id LIMIT ?3`,
-		request.Buffer, request.Through, maxBlockRows, protectedFlags, flagLink)
+	const columns = `SELECT m.id,m.ts,coalesce(m.received,m.ts/1000),m.text,coalesce(m.style,''),m.received IS NOT NULL,m.flags & ?4=0 AND m.client_tag IS NULL,m.flags & ?5!=0 `
+	const limits = ` WHERE p.buffer_id=?1 AND p.id>coalesce(?6,(SELECT sealed_through FROM buffers WHERE id=?1)) AND p.id<=?2 AND m.block_id IS NULL ORDER BY p.id LIMIT ?3`
+	query := columns + "FROM message_log m" + strings.ReplaceAll(limits, "p.", "m.")
+	if request.incremental {
+		query = columns + "FROM messages_plain p CROSS JOIN message_log m ON m.id=p.id" + limits
+	}
+	rows, err := db.QueryContext(ctx, query,
+		request.Buffer, request.Through, maxBlockRows, protectedFlags, flagLink, request.after)
 	if err != nil {
 		return blockSource{}, fmt.Errorf("read compressible records: %w", err)
 	}
@@ -131,7 +166,15 @@ func readBlock(ctx context.Context, db queryer, request SealRequest) (blockSourc
 		if err := rows.Scan(&line.id, &ts, &received, &line.text, &line.style, &live, &eligible, &link); err != nil {
 			return blockSource{}, fmt.Errorf("read message payload: %w", err)
 		}
-		if received >= request.Cutoff.Unix() {
+		if !oldEnough(ts, received, live, request.Cutoff) {
+			if request.after != nil || request.waitForBlock {
+				if len(result.lines) == 0 {
+					result.skipped = true
+					result.through = line.id
+					continue
+				}
+				result.boundary = true
+			}
 			break
 		}
 		if !result.appendLine(request.Buffer, line, ts, received, live, eligible, link) {
@@ -180,9 +223,13 @@ func installBlock(ctx context.Context, tx *sql.Tx, room domain.BufferID, source 
 		return fmt.Errorf("encode block IDs: %w", err)
 	}
 	first, last := ids[0], ids[len(ids)-1]
+	key, err := availableBlockKey(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("find reusable block key: %w", err)
+	}
 	var id int64
-	if err := tx.QueryRowContext(ctx, `INSERT INTO history_blocks(buffer_id,first_id,last_id,min_ts,max_ts,records,raw_bytes,summary,data)
- VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, room, first, last, source.oldest, source.newest, len(ids), block.raw, block.filter, block.data).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, `INSERT INTO history_blocks(id,buffer_id,first_id,last_id,min_ts,max_ts,records,raw_bytes,summary,data)
+ VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id`, key, room, first, last, source.oldest, source.newest, len(ids), block.raw, block.filter, block.data).Scan(&id); err != nil {
 		return fmt.Errorf("install history block: %w", err)
 	}
 	counts, err := source.counts.encode()
@@ -240,7 +287,7 @@ func forgetBlockLines(ctx context.Context, tx *sql.Tx, id int64, removed []domai
 	}
 	last := lines[len(lines)-1].id
 	if _, err := tx.ExecContext(ctx, `UPDATE history_blocks SET first_id=?1,last_id=?2,records=?3,raw_bytes=?4,summary=?5,data=?6,
- (min_ts,max_ts)=(SELECT min(ts),max(ts) FROM message_log WHERE block_id=?7) WHERE id=?7`, lines[0].id, last, len(lines), b.raw, b.filter, b.data, id); err != nil {
+ (min_ts,max_ts)=(SELECT min(ts),max(ts) FROM message_log WHERE buffer_id=history_blocks.buffer_id AND id BETWEEN ?1 AND ?2 AND block_id=?7) WHERE id=?7`, lines[0].id, last, len(lines), b.raw, b.filter, b.data, id); err != nil {
 		return fmt.Errorf("repack history block: %w", err)
 	}
 	return nil

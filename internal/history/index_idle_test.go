@@ -15,7 +15,7 @@ func TestQuietServerRebuildsTheCompressedIndexAfterTheLastBlockChanges(t *testin
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		const old = 8192
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, old)...)
@@ -68,7 +68,7 @@ func TestChangedBlocksRejectStaleSearchDirectories(t *testing.T) {
 		r := openRooms(t)
 		ctx := t.Context()
 		const initial = 8192
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, initial)...)

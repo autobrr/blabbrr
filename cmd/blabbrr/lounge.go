@@ -21,6 +21,7 @@ import (
 
 func importLoungeCommand(load func() settings) *cobra.Command {
 	var from, user string
+	var compress bool
 	command := &cobra.Command{
 		Use:   "import-thelounge",
 		Args:  cobra.NoArgs,
@@ -30,7 +31,15 @@ func importLoungeCommand(load func() settings) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			report, err := importLounge(command.Context(), load(), lounge.Request{Home: home, User: user, Progress: func(lines int) {
+			config := load()
+			policy, err := compressionOptions(config.HistoryCompression)
+			if err != nil {
+				return err
+			}
+			if !compress {
+				policy = nil
+			}
+			report, err := importLounge(command.Context(), config, lounge.Request{Home: home, User: user, Compression: policy, Progress: func(lines int) {
 				fmt.Fprintf(command.ErrOrStderr(), "%d messages copied so far\n", lines)
 			}})
 			if err != nil {
@@ -40,6 +49,7 @@ func importLoungeCommand(load func() settings) *cobra.Command {
 			return nil
 		},
 	}
+	command.Flags().BoolVar(&compress, "compress", true, "use the history compression setting while copying (pass --compress=false to skip)")
 	command.Flags().StringVar(&from, "from", "", "folder of The Lounge, the one that holds users and logs (THELOUNGE_HOME, or .thelounge in your home folder)")
 	command.Flags().StringVar(&user, "user", "", "The Lounge user to copy (needed when it has more than one)")
 	command.AddCommand(loungeHistoryCommand(load))

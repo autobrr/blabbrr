@@ -6,25 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
-)
 
-func (s *Store) PrepareCompression(ctx context.Context) error {
-	var ready bool
-	if err := s.reader.QueryRowContext(ctx, "SELECT count(*)=3 FROM sqlite_schema WHERE type='index' AND name IN ('messages_hot','messages_hot_rooms','messages_archived')").Scan(&ready); err != nil {
-		return fmt.Errorf("check compression indexes: %w", err)
-	}
-	if ready {
-		return nil
-	}
-	var large bool
-	if err := s.reader.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM message_log LIMIT 1 OFFSET ?)", messagesPerIndex).Scan(&large); err != nil {
-		return fmt.Errorf("check initial compression size: %w", err)
-	}
-	if large {
-		return errors.New("run storage compact and switch to the verified copy before enabling background compression on a large database")
-	}
-	return indexBlocks(ctx, s.writer)
-}
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
 
 func indexBlocks(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -32,13 +16,30 @@ func indexBlocks(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("start compression indexing: %w", err)
 	}
 	defer rollback(tx)
-	_, err = tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS messages_archived ON message_log (block_id) WHERE block_id IS NOT NULL;
+	if err := createCompressionIndexes(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func createCompressionIndexes(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS messages_archived ON message_log (block_id) WHERE block_id IS NOT NULL;
  CREATE INDEX IF NOT EXISTS messages_hot ON message_log (id) WHERE block_id IS NULL;
  CREATE INDEX IF NOT EXISTS messages_hot_rooms ON message_log (buffer_id) WHERE block_id IS NULL;`)
 	if err != nil {
 		return fmt.Errorf("index recent history: %w", err)
 	}
-	return tx.Commit()
+	p, err := compressionStatus(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if p.incremental {
+		_, err = tx.ExecContext(ctx, "DROP TRIGGER plain_insert; DROP TRIGGER plain_update; DROP TRIGGER plain_delete; DROP TABLE messages_plain; DROP TABLE history_preparation")
+		if err != nil {
+			return fmt.Errorf("retire compression workspace: %w", err)
+		}
+	}
+	return nil
 }
 
 func (o CompactOptions) validate() error {
@@ -56,9 +57,15 @@ func (r *Reader) CompressionJobs(ctx context.Context, options CompactOptions, no
 	if err != nil || state.Paused || state.PendingWALPages > maxPendingPages {
 		return nil, err
 	}
+	indexes, err := compressionStatus(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
 	jobs, err := options.jobs(ctx, r.db, state, now)
 	for i := range jobs {
 		jobs[i].waitForBlock = true
+		jobs[i].incremental = indexes.usePlainIndex()
+		jobs[i].recent = options.Recent
 		if !options.All {
 			jobs[i].requireAnnounce = options.AnnounceSource
 		}
@@ -78,10 +85,10 @@ func (o CompactOptions) jobs(ctx context.Context, db *sql.DB, state Storage, now
 			continue
 		}
 		request := SealRequest{Buffer: room.ID, Revision: state.Revision, Cutoff: cutoff}
-		if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM message_log
-   WHERE buffer_id=?1 AND id>(SELECT sealed_through FROM buffers WHERE id=?1)
-   ORDER BY id DESC LIMIT 1 OFFSET ?2),0)`, room.ID, o.Recent).Scan(&request.Through); err != nil {
-			return nil, fmt.Errorf("read recent messages: %w", err)
+		var err error
+		request.Through, err = recentBoundary(ctx, db, room.ID, o.Recent)
+		if err != nil {
+			return nil, err
 		}
 		if request.Through > 0 {
 			jobs = append(jobs, request)
@@ -132,6 +139,7 @@ func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, 
 	defer tick.Stop()
 	var jobs []SealRequest
 	var refresh, nextIndex time.Time
+	prepared := false
 	nextUnderLoad := time.Now().Add(2 * time.Minute)
 	indexes := indexMaintenance{store: s, idle: idle}
 	for {
@@ -140,13 +148,43 @@ func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, 
 			return nil
 		case now := <-tick.C:
 			recent := s.maintainAfter.Load() > now.Add(-maxTrafficDelay).UnixMilli()
-			if !s.maintenanceReady() || recent && now.Before(nextUnderLoad) {
+			preparing := options != nil && !prepared
+			if !s.maintenanceReady() || !preparing && recent && now.Before(nextUnderLoad) {
+				if preparing {
+					tick.Reset(messageDelay)
+					continue
+				}
 				tick.Reset(time.Second + messageDelay)
 				continue
 			}
 			if !idle() {
 				tick.Reset(time.Second)
 				continue
+			}
+			if preparing {
+				started := time.Now()
+				var err error
+				prepared, err = s.prepareCompression(ctx)
+				if err != nil {
+					if ctx.Err() == nil {
+						failed(err)
+					}
+					prepared = false
+					tick.Reset(time.Minute)
+					continue
+				}
+				if !prepared {
+					delay := max(25*time.Millisecond, 8*time.Since(started))
+					if recent {
+						delay = max(delay, messageDelay)
+					}
+					tick.Reset(delay)
+					continue
+				}
+				if recent && now.Before(nextUnderLoad) {
+					tick.Reset(time.Second + messageDelay)
+					continue
+				}
 			}
 			nextUnderLoad = now.Add(maintenanceInterval)
 			if !now.Before(nextIndex) {
@@ -166,7 +204,9 @@ func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, 
 			}
 			if len(jobs) == 0 || !now.Before(refresh) {
 				var err error
+				pending := jobs
 				jobs, err = s.Reader().CompressionJobs(ctx, *options, now)
+				jobs = resumeCompressionJobs(pending, jobs)
 				if err != nil {
 					if ctx.Err() == nil {
 						failed(err)
@@ -193,6 +233,9 @@ func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, 
 				continue
 			}
 			if result.Next > 0 && result.Next < job.Through {
+				if result.skipped {
+					job.after = &result.Next
+				}
 				jobs = append(jobs, job)
 			}
 			delay := max(250*time.Millisecond, 8*time.Since(started))
@@ -202,4 +245,40 @@ func (s *Store) MaintainWhileIdle(ctx context.Context, options *CompactOptions, 
 			tick.Reset(delay)
 		}
 	}
+}
+
+func resumeCompressionJobs(pending, fresh []SealRequest) []SealRequest {
+	if len(pending) == 0 || len(fresh) == 0 {
+		return fresh
+	}
+	positions := make(map[domain.BufferID]int, len(fresh))
+	for i, job := range fresh {
+		positions[job.Buffer] = i
+	}
+	queue := make([]SealRequest, 0, len(fresh))
+	for _, prev := range pending {
+		if i, ok := positions[prev.Buffer]; ok {
+			job := fresh[i]
+			if prev.Revision == job.Revision {
+				job.after = prev.after
+			}
+			queue = append(queue, job)
+			delete(positions, prev.Buffer)
+		}
+	}
+	for _, job := range fresh {
+		if _, ok := positions[job.Buffer]; ok {
+			queue = append(queue, job)
+		}
+	}
+	return queue
+}
+
+func recentBoundary(ctx context.Context, db queryer, room domain.BufferID, recent int) (domain.MessageID, error) {
+	var through domain.MessageID
+	if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM message_log
+   WHERE buffer_id=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2),0)`, room, recent).Scan(&through); err != nil {
+		return 0, fmt.Errorf("read recent messages: %w", err)
+	}
+	return through, nil
 }

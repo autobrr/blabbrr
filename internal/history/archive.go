@@ -44,12 +44,13 @@ type ArchiveSource interface {
 }
 
 type ImportOptions struct {
-	Into     domain.NetworkID
-	IntoName string
-	Name     string
-	Overlap  string
-	Skip     domain.Events
-	Compress bool
+	Into           domain.NetworkID
+	IntoName       string
+	Name           string
+	Overlap        string
+	Skip           domain.Events
+	Compress       bool
+	AnnounceSource func(string, string) string `json:"-"`
 }
 
 func (o ImportOptions) validate() error {

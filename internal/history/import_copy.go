@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -21,6 +22,7 @@ type CopyOptions struct {
 }
 
 type copyJob struct {
+	cutoff    time.Time
 	plan      *ImportPlan
 	options   CopyOptions
 	base, db  *sql.DB
@@ -153,13 +155,16 @@ func (j *copyJob) space(bytes int64) error {
 
 func (j *copyJob) importAll(ctx context.Context, src ArchiveSource) error {
 	var key string
-	err := j.db.QueryRowContext(ctx, "SELECT signature,network,room,committed FROM import_state WHERE id=1").Scan(&key, &j.network, &j.room, &j.committed)
+	var cutoff, estimate int64
+	err := j.db.QueryRowContext(ctx, "SELECT signature,network,room,committed,cutoff,estimate FROM import_state WHERE id=1").Scan(&key, &j.network, &j.room, &j.committed, &cutoff, &estimate)
 	if err != nil {
 		return fmt.Errorf("read the import checkpoint: %w", err)
 	}
 	if key != j.plan.key {
 		return errors.New("the snapshot, original data or options changed. Resume with the same input or use a new output directory")
 	}
+	j.cutoff = time.UnixMilli(cutoff).UTC()
+	j.plan.Report.Estimate = estimate
 	if j.room == -1 {
 		return j.reconcile(ctx)
 	}
@@ -260,7 +265,7 @@ func (j *copyJob) prepare(ctx context.Context) error {
  DROP TABLE IF EXISTS import_rooms;
  DROP TABLE IF EXISTS import_moves;
  DROP TABLE IF EXISTS import_replies;
- CREATE TABLE import_state(id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, network INTEGER NOT NULL,room INTEGER NOT NULL, committed INTEGER NOT NULL, remapped INTEGER NOT NULL);
+ CREATE TABLE import_state(id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, network INTEGER NOT NULL,room INTEGER NOT NULL, committed INTEGER NOT NULL, remapped INTEGER NOT NULL,cutoff INTEGER NOT NULL, estimate INTEGER NOT NULL);
  CREATE TABLE import_rooms(position INTEGER PRIMARY KEY,buffer_id INTEGER NOT NULL,first_id INTEGER NOT NULL);
  CREATE TABLE import_replies(id INTEGER PRIMARY KEY,buffer_id INTEGER NOT NULL,msgid TEXT NOT NULL,lead INTEGER NOT NULL);
  CREATE TABLE import_moves(old_id INTEGER PRIMARY KEY,new_id INTEGER NOT NULL)`); err != nil {
@@ -314,7 +319,7 @@ func (j *copyJob) prepare(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO import_state VALUES(1,?,?,0,0,0)", j.plan.key, j.network); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO import_state VALUES(1,?,?,0,0,0,?,?)", j.plan.key, j.network, j.plan.cutoff.UnixMilli(), j.plan.Report.Estimate); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM sqlite_sequence WHERE name='message_log'"); err != nil {
@@ -362,6 +367,11 @@ func (w *roomWriter) write(ctx context.Context, src ArchiveSource) error {
 	}
 	if err := w.flush(ctx); err != nil {
 		return err
+	}
+	if w.room.compress && w.room.original > 0 && result.stats.Total.Added > 0 {
+		if err := w.packSaved(ctx); err != nil {
+			return err
+		}
 	}
 	tx, err := j.db.BeginTx(ctx, nil)
 	if err != nil {

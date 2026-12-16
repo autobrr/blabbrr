@@ -17,6 +17,11 @@ import (
 
 func snapshotFile(t *testing.T) string {
 	t.Helper()
+	return snapshotWithMessages(t, "")
+}
+
+func snapshotWithMessages(t *testing.T, extra string) string {
+	t.Helper()
 	return backlogtest.SQLite(t, `
  CREATE TABLE User (id INTEGER PRIMARY KEY, username TEXT, nick TEXT,password TEXT);
  CREATE TABLE Network (id INTEGER PRIMARY KEY,user INTEGER,name TEXT,nick TEXT,pass TEXT);
@@ -32,7 +37,7 @@ func snapshotFile(t *testing.T) string {
  (102,1,'2024-01-03T08:03:00.010Z',':quiet PART #private-channel :bye'),
  (103,1,'2024-01-03T08:03:00.010Z',':quiet QUIT :bye'),
  (104,1,'2024-01-03T08:03:00.010Z',':quiet ACCOUNT account');
- `)
+ `+extra)
 }
 
 func archiveCLI(t *testing.T, args ...string) (string, error) {

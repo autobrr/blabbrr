@@ -54,7 +54,7 @@ func (o *archiveOptions) flags(cmd *cobra.Command) {
 	f.StringVar(&o.importOptions.Name, "name", "", "name for a new disconnected archive network")
 	f.StringVar(&o.importOptions.Overlap, "overlap", "", "overlapping messages: match repeated occurrences one for one, or keep every occurrence")
 	f.StringArrayVar(&o.skip, "skip-events", nil, "skip join, part, quit, nick, kick, mode or topic. Repeat or separate with commas. Use activity for all seven")
-	f.BoolVar(&o.importOptions.Compress, "compress", false, "compress imported history while copying")
+	f.BoolVar(&o.importOptions.Compress, "compress", true, "use the history compression setting while copying (pass --compress=false to skip)")
 	f.BoolVar(&o.empty, "empty", false, "start with an empty database instead of copying --data-dir")
 	f.StringVar(&o.output, "output", "", "write a verified copy to this new directory. Without this option, only preview")
 	f.BoolVar(&o.resume, "resume", false, "continue an interrupted copy with the same snapshot and options")
@@ -73,6 +73,14 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 	}
 	if o.selection.User < 0 || o.selection.Network < 0 {
 		return errors.New("source IDs must be positive")
+	}
+	compression, err := compressionOptions(config.HistoryCompression)
+	if err != nil {
+		return err
+	}
+	o.importOptions.Compress = o.importOptions.Compress && compression != nil
+	if o.importOptions.Compress && !compression.All {
+		o.importOptions.AnnounceSource = compression.AnnounceSource
 	}
 	o.importOptions.Into = domain.NetworkID(o.into)
 	o.importOptions.Skip, err = domain.ParseEvents(o.skip)
@@ -100,13 +108,16 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 	if err != nil {
 		return err
 	}
-	if !o.json {
+	printPlan := func() {
 		if p.Network == 0 {
 			fmt.Fprintf(out, "New disconnected network %q\n", p.Name)
 		} else {
 			fmt.Fprintf(out, "Destination network %d %q\n", p.Network, p.Name)
 		}
 		printArchiveReport(out, p.Report)
+	}
+	if !o.json && !o.resume {
+		printPlan()
 	}
 	if o.output != "" {
 		if err := p.Check(); err != nil {
@@ -117,6 +128,9 @@ func (o archiveOptions) run(ctx context.Context, config settings, open snapshotR
 			return err
 		}
 		if !o.json {
+			if o.resume {
+				printPlan()
+			}
 			fmt.Fprintf(out, "Verified the copy in %q. Destination network ID %d. Your original data is still in place.\n", o.output, id)
 		}
 	} else if !o.json {

@@ -16,7 +16,7 @@ func TestQuietServerReclaimsOldSearchEntries(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		const old = 8192
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, old)...)
@@ -165,7 +165,7 @@ func TestSearchCleanupRevisitsAFormerlyBusyRange(t *testing.T) {
 		ctx := t.Context()
 		const initial = 4096
 		const following = 9216
-		if err := r.store.PrepareCompression(ctx); err != nil {
+		if _, err := r.store.prepareCompression(ctx); err != nil {
 			t.Fatal(err)
 		}
 		r.say(t, archiveFixture(t, r.help, 0, initial+following)...)

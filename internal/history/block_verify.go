@@ -18,11 +18,15 @@ type blockHeader struct {
 }
 
 func verifyBlocks(ctx context.Context, db *sql.DB) error {
+	if err := verifyBlockKeys(ctx, db); err != nil {
+		return err
+	}
 	var missing bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM message_log
  WHERE (block_id IS NULL)!=(text IS NOT NULL) OR (block_id IS NULL)!=(original_bytes IS NULL)
  OR (block_id IS NOT NULL AND style IS NOT NULL))
- OR EXISTS(SELECT 1 FROM history_blocks WHERE id<=0)`).Scan(&missing); err != nil {
+ OR EXISTS(SELECT 1 FROM history_blocks WHERE id<=0)
+ OR (SELECT count(*) FROM message_log WHERE block_id IS NOT NULL) != (SELECT coalesce(sum(records),0) FROM history_blocks)`).Scan(&missing); err != nil {
 		return fmt.Errorf("check payload locations: %w", err)
 	}
 	if missing {
@@ -55,7 +59,7 @@ func verifyBlocks(ctx context.Context, db *sql.DB) error {
 }
 
 func (h blockHeader) checkRows(ctx context.Context, db *sql.DB, lines []blockLine, stored []byte) error {
-	rows, err := db.QueryContext(ctx, `SELECT id,buffer_id,ts,original_bytes,coalesce(received,ts/1000),received IS NOT NULL,flags & ?1=0 AND client_tag IS NULL, flags & ?3!=0 FROM message_log WHERE block_id=?2 ORDER BY id`, protectedFlags, h.id, flagLink)
+	rows, err := db.QueryContext(ctx, `SELECT id,buffer_id,ts,original_bytes,coalesce(received,ts/1000),received IS NOT NULL,flags & ?1=0 AND client_tag IS NULL, flags & ?3!=0 FROM message_log WHERE buffer_id=?4 AND id BETWEEN ?5 AND ?6 AND block_id=?2 ORDER BY id`, protectedFlags, h.id, flagLink, h.room, h.first, h.last)
 	if err != nil {
 		return fmt.Errorf("find compressed messages: %w", err)
 	}

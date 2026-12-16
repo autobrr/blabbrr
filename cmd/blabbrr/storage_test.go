@@ -24,6 +24,22 @@ func recoveryStore(t *testing.T) (string, *history.Store) {
 	return dir, s
 }
 
+func TestStorageReportsProgressWhileServing(t *testing.T) {
+	dir, s := recoveryStore(t)
+	defer func() {
+		if err := s.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := os.WriteFile(filepath.Join(dir, "uploads"), []byte("no directory walk"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runBlabbrr(t, "", "storage", "progress", "--data-dir", dir)
+	if err != nil || !strings.Contains(output, "Compression indexes: not prepared") || !strings.Contains(output, "Compressed blocks: 0") {
+		t.Fatalf("progress %q: %v", output, err)
+	}
+}
+
 func TestStorageBackupIsPrivateAndIncludesUploads(t *testing.T) {
 	dir, s := recoveryStore(t)
 	ctx := t.Context()
@@ -39,7 +55,7 @@ func TestStorageBackupIsPrivateAndIncludesUploads(t *testing.T) {
 		return runBlabbrr(t, "", append([]string{"storage", command, "--data-dir", dir}, args...)...)
 	}
 	inspect, err := run("inspect")
-	if err != nil || !strings.Contains(inspect, "Search indexes") || !strings.Contains(inspect, "Uploads") || strings.Contains(inspect, "private") {
+	if err != nil || !strings.Contains(inspect, "Search indexes") || !strings.Contains(inspect, "Uploads") || !strings.Contains(inspect, "Compression indexes") || strings.Contains(inspect, "private") {
 		t.Fatalf("inspect %q %v", inspect, err)
 	}
 	if _, err := run("backup", dst); err == nil {

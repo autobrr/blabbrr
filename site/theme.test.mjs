@@ -203,7 +203,7 @@ test("history and autobrr setup links fit beside the other features", async (t) 
     "#copy-saved-history-from-quassel",
     "#send-live-announcements-to-autobrr",
     "#manage-message-history",
-    "#back-up-or-compress-history",
+    "#compress-older-messages-in-the-background",
   ]) {
     assert.ok(links.includes(hash), hash)
   }

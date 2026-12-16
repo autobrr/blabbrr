@@ -40,9 +40,17 @@ func storageCommand(load func() settings) *cobra.Command {
 	}
 	compact.Long = compact.Short + ".\n\n" + window
 	compact.Flags().BoolVar(&options.All, "all", false, "include chats and direct messages")
-	compact.Flags().IntVar(&options.Days, "days", 7, "skip messages from the last N days")
-	compact.Flags().IntVar(&options.Recent, "recent", 2048, "skip the newest N messages per conversation")
+	compact.Flags().IntVar(&options.Days, "days", history.DefaultCompressionDays, "skip messages from the last N days")
+	compact.Flags().IntVar(&options.Recent, "recent", history.DefaultRecentMessages, "skip the newest N messages per conversation")
 	root.AddCommand(compact,
+		&cobra.Command{Use: "progress", Short: "Check background compression without scanning message text or uploads", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+			indexes, blocks, err := history.CompressionProgress(cmd.Context(), filepath.Join(load().DataDir, "snug.db"))
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Compression indexes: %s\nCompressed blocks: %d\n", indexes, blocks)
+			return err
+		}},
 		&cobra.Command{Use: "inspect", Short: "Count database, search index and upload bytes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			dir := load().DataDir
 			usage, err := history.Inspect(cmd.Context(), filepath.Join(dir, "snug.db"))
@@ -62,7 +70,9 @@ Other indexes    %12d bytes
 Other tables     %12d bytes
 Reusable pages   %12d bytes
 Uploads          %12d bytes
-`, usage.Database, usage.WAL, usage.Messages, usage.Blocks, usage.Search, usage.Indexes, usage.Other, usage.Reusable, uploads)
+Compressed       %12d messages
+Compression indexes  %s
+`, usage.Database, usage.WAL, usage.Messages, usage.Blocks, usage.Search, usage.Indexes, usage.Other, usage.Reusable, uploads, usage.Packed, usage.Compression)
 			return err
 		}},
 		&cobra.Command{Use: "backup DIRECTORY", Short: "Copy the stopped server's database and uploads into a new directory", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {

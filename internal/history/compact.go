@@ -9,6 +9,11 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
+const (
+	DefaultCompressionDays = 7
+	DefaultRecentMessages  = 2048
+)
+
 type CompactOptions struct {
 	All            bool
 	Days, Recent   int
@@ -68,6 +73,9 @@ func compact(ctx context.Context, db *sql.DB, options CompactOptions, totals *Co
 	jobs, err := options.jobs(ctx, db, current, time.Now())
 	if err != nil {
 		return err
+	}
+	for i := range jobs {
+		jobs[i].after = new(domain.MessageID)
 	}
 	var start domain.MessageID
 	for len(jobs) > 0 {
@@ -167,9 +175,7 @@ func compactBatch(ctx context.Context, db *sql.DB, request SealRequest, totals *
 				totals.Blocks++
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE buffers SET sealed_through=? WHERE id=?", source.through, request.Buffer); err != nil {
-			return false, fmt.Errorf("advance compression position: %w", err)
-		}
+		*request.after = source.through
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("write compressed copy: %w", err)

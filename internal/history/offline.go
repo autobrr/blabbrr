@@ -17,12 +17,13 @@ var ErrInUse = errors.New("history: another process has the database open")
 const sqliteBusy = 5
 
 type Batch struct {
-	tx         *sql.Tx
-	rows       appender
-	networks   []domain.NetworkID
-	conn       *sql.Conn
-	path       string
-	checkSpace func(ImportSpace) error
+	Compression *CompactOptions
+	tx          *sql.Tx
+	rows        appender
+	networks    []domain.NetworkID
+	conn        *sql.Conn
+	path        string
+	checkSpace  func(ImportSpace) error
 }
 
 type ImportSpace struct {
@@ -69,6 +70,11 @@ func Offline(ctx context.Context, path string, checkSpace func(ImportSpace) erro
 	}
 	if err := batch.Flush(ctx); err != nil {
 		return err
+	}
+	if batch.Compression != nil && len(batch.networks) > 0 {
+		if err := batch.packNewNetworks(ctx); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit offline batch: %w", err)
