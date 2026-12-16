@@ -192,6 +192,74 @@ func TestSavingAKeyReadsTheTopicThatWasAlreadyThere(t *testing.T) {
 	}
 }
 
+func TestAKeyThatCannotBeReadKeepsTheConversationFromGoingOutInTheClear(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	server.Join("zeph", "#vault")
+	server.Hold("mara")
+	locked := map[string]domain.CipherKey{"#vault": {Mode: domain.CipherCBC, Unreadable: true}, "Mara": {Mode: domain.CipherECB, Exchanged: true, Unreadable: true}}
+	heard := tap(server)
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: locked, Channels: []ircconn.Channel{{Name: "#vault"}}, InviteCommands: []string{"mara open sesame"}})
+	sink.waitFor(t, "join", hasLine(func(line ircconn.Line) bool { return line.Kind == domain.KindJoin && line.Self }))
+	vault := locked["#vault"]
+	for _, attempt := range []struct {
+		target string
+		say    func() error
+	}{
+		{"#vault", func() error {
+			_, err := session.Say(t.Context(), "#vault", "in the clear", ircconn.SayOptions{})
+			return err
+		}},
+		{"#vault", func() error {
+			_, err := session.Say(t.Context(), "#vault", "in the clear", ircconn.SayOptions{Key: &vault, Action: true})
+			return err
+		}},
+		{"@#vault", func() error {
+			_, err := session.Say(t.Context(), "@#vault", "in the clear", ircconn.SayOptions{Notice: true})
+			return err
+		}},
+		{"mara", func() error {
+			_, err := session.Say(t.Context(), "MARA", "in the clear", ircconn.SayOptions{})
+			return err
+		}},
+	} {
+		if refused, ok := errors.AsType[ircconn.RefusedError](attempt.say()); !ok || !strings.Contains(refused.Reason, "cannot read the Blowfish key") {
+			t.Errorf("a send to %s gave %+v, want a refusal that names the unreadable key", attempt.target, refused)
+		}
+	}
+	for _, raw := range []string{"PRIVMSG #vault :in the clear", "NOTICE mara,zeph :in the clear"} {
+		if refused, ok := errors.AsType[ircconn.RefusedError](session.Quote(t.Context(), raw)); !ok || !strings.Contains(refused.Reason, "Blowfish key") {
+			t.Errorf("%q gave %+v, want it refused", raw, refused)
+		}
+	}
+	if _, err := session.Say(t.Context(), "zeph", "marker", ircconn.SayOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if line := heard.next(t, "the first line on the wire", func(simnet.Heard) bool { return true }); line.Target != "zeph" || line.Text != "marker" {
+		t.Fatalf("the wire carried %+v before the marker", line)
+	}
+	server.Say("zeph", "#vault", sealed(t, vaultKey, "unreadable here"))
+	server.Say("zeph", "#vault", "readable anywhere")
+	sink.waitFor(t, "both lines from zeph", hasLine(said("readable anywhere")))
+	for _, line := range sink.settled(t, session) {
+		if line.Target == "#vault" && line.Nick == "zeph" && strings.HasPrefix(line.Text, "+OK ") && line.Secrecy != domain.SecrecySealed {
+			t.Fatalf("an encrypted line arrived unmarked: %+v", line)
+		}
+	}
+	if sealed, err := session.TopicSealed("#vault"); err != nil || sealed {
+		t.Fatalf("the topic of a channel whose key cannot be read: sealed %t, %v", sealed, err)
+	}
+	if err := session.SetKey("#vault", vaultKey); err != nil {
+		t.Fatal(err)
+	}
+	again := vaultKey
+	if _, err := session.Say(t.Context(), "#vault", "under the key saved again", ircconn.SayOptions{Key: &again}); err != nil {
+		t.Fatalf("a send after the key was saved again: %v", err)
+	}
+	if line := heard.next(t, "the line under the key saved again", to("#vault")); opened(t, vaultKey, line.Text) != "under the key saved again" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+}
+
 func TestSayingInAKeyedRoomPutsOnlyCiphertextOnTheWire(t *testing.T) {
 	for _, kind := range []network{modern, echoOnly, ackOnly, plain} {
 		t.Run(kind.name, func(t *testing.T) {

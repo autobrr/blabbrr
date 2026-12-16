@@ -29,6 +29,8 @@ type held struct {
 	cipher *fish.Cipher
 }
 
+func (h held) keyed() bool { return h.cipher != nil || h.key.Unreadable }
+
 type exchange struct {
 	nick  string
 	offer *fish.Exchange
@@ -60,7 +62,9 @@ var spokenVerbs = []string{"PRIVMSG", "NOTICE", "CPRIVMSG", "CNOTICE", "WALLCHOP
 func newCiphers(keys map[string]domain.CipherKey) ciphers {
 	kept := ciphers{keys: make(map[string]held, len(keys)), topics: make(map[string]string), asking: make(map[string]*exchange), answers: rate.NewLimiter(rate.Every(2*time.Second), 3)}
 	for target, key := range keys {
-		if cipher, err := cipherOf(key); err == nil {
+		if key.Unreadable {
+			kept.keys[domain.Fold(target)] = held{key: key}
+		} else if cipher, err := cipherOf(key); err == nil {
 			kept.keys[domain.Fold(target)] = held{key: key, cipher: cipher}
 		}
 	}
@@ -128,7 +132,7 @@ func (s *Session) TopicSealed(channel string) (bool, error) {
 	switch _, known := s.topics.known[folded]; {
 	case !s.registered:
 		return false, ErrOffline
-	case s.ciphers.keys[folded].cipher == nil:
+	case !s.ciphers.keys[folded].keyed():
 		return false, nil
 	case !known:
 		return false, ErrTopicUnknown
@@ -179,7 +183,7 @@ func (s *Session) unprefixed(target string) string {
 }
 
 func (s *Session) unprefixedLocked(target, marks string) string {
-	for len(target) > 1 && s.ciphers.keys[domain.Fold(target)].cipher == nil && strings.IndexByte(marks, target[0]) >= 0 && domain.IsChannelName(target[1:]) {
+	for len(target) > 1 && !s.ciphers.keys[domain.Fold(target)].keyed() && strings.IndexByte(marks, target[0]) >= 0 && domain.IsChannelName(target[1:]) {
 		target = target[1:]
 	}
 	return target
@@ -204,6 +208,8 @@ func (s *Session) cipherFor(target string) *fish.Cipher {
 func (s *Session) sendCipher(target string, given *domain.CipherKey) (*fish.Cipher, domain.CipherKey, error) {
 	kept := s.heldFor(target)
 	switch {
+	case kept.key.Unreadable || given != nil && given.Unreadable:
+		return nil, kept.key, unreadable(target)
 	case given != nil && (!kept.key.Exchanged || kept.key == *given):
 		cipher, err := cipherOf(*given)
 		return cipher, kept.key, err
@@ -227,7 +233,11 @@ func (s *Session) keyedBy(message ircmsg.Message, line Line) string {
 
 func (s *Session) sealedFor(target, text string) (string, error) {
 	for each := range strings.SplitSeq(target, ",") {
-		cipher := s.cipherFor(each)
+		kept := s.heldFor(each)
+		if kept.key.Unreadable {
+			return "", unreadable(each)
+		}
+		cipher := kept.cipher
 		if cipher == nil {
 			continue
 		}
@@ -274,6 +284,10 @@ func (line *Line) open(cipher *fish.Cipher, text string) string {
 
 func unsealable(target string) RefusedError {
 	return RefusedError{Target: target, Reason: "Text with control characters cannot be encrypted."}
+}
+
+func unreadable(target string) RefusedError {
+	return RefusedError{Target: target, Reason: "blabbrr cannot read the Blowfish key saved for " + target + " with the current encryption key. Save the key again, or remove it with /delkey " + target + "."}
 }
 
 func keyedRefusal(target string) RefusedError {

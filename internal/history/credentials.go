@@ -187,6 +187,13 @@ func sealedValues(ctx context.Context, db queryer) ([]sealedValue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the push devices: %w", err)
 	}
+	ciphers, err := storedCiphers(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for _, each := range ciphers {
+		values = append(values, sealedValue{owner: each.owner + ": the Blowfish key of " + each.folded, scope: cipherScope(each.network, each.folded), value: each.secret})
+	}
 	return append(values, devices...), nil
 }
 
@@ -699,6 +706,22 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE push_devices SET auth = ? WHERE endpoint = ?`, next, device.Endpoint); err != nil {
 			return 0, fmt.Errorf("encrypt a push subscription again: %w", err)
+		}
+	}
+	ciphers, err := storedCiphers(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	for _, each := range ciphers {
+		next, err := fresh(cipherScope(each.network, each.folded), each.secret)
+		if err != nil {
+			return 0, fmt.Errorf("re-encrypt a Blowfish key: %w", err)
+		}
+		if next == each.secret {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE cipher_keys SET secret = ? WHERE network_id = ? AND folded = ?`, next, each.network, each.folded); err != nil {
+			return 0, fmt.Errorf("encrypt a Blowfish key again: %w", err)
 		}
 	}
 	return changed, nil

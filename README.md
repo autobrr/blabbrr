@@ -21,7 +21,7 @@ Open <http://127.0.0.1:7478> and sign in. Each server supports one account. If y
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
 
-**Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
+**Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands, Blowfish keys and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
 
 **Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. The server now [compresses older messages](#compress-older-messages-in-the-background) automatically. Your retention settings stay the same.
 
@@ -215,9 +215,10 @@ The same works from the message box:
 - `/keyx nick` starts a key exchange. `/setkey` or `/delkey` for that nick ends an exchange that still waits for its answer.
 - `/topic+ text` sets an encrypted topic and needs a saved key. While the key is saved, changing an encrypted topic with `/topic` or in the channel settings keeps it encrypted. Other topics stay readable, and clearing a topic sends no encrypted text.
 
-Blowfish hides messages from the IRC network, not from your blabbrr server, which stores the keys and the decrypted history. A channel you [share with autobrr](#send-live-announcements-to-autobrr) reaches autobrr decrypted once its key is saved.
+Blowfish hides messages from the IRC network, not from your blabbrr server, which can read the keys and stores the decrypted history. A channel you [share with autobrr](#send-live-announcements-to-autobrr) reaches autobrr decrypted once its key is saved.
 
 - A saved key is not shown again. Enter it again to change its mode.
+- Blowfish keys are encrypted like the other [saved credentials](#protect-saved-credentials). If a key no longer opens with the current key file, blabbrr sends nothing to that conversation until you save the key again or remove it.
 - A key for a private chat belongs to that nickname and does not follow a nick change.
 - History copied from soju, Quassel or The Lounge stays as it was saved.
 - A message to part of a channel, such as `/msg @#channel`, is refused while the channel has a key.
@@ -315,7 +316,7 @@ If an older server reports `no such column: filename` after an upgrade, stop it.
 
 ### Protect saved credentials
 
-blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
+blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, Blowfish keys, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
 
 The key is a file. On first start blabbrr writes `blabbrr.key` to the data folder, readable by its owner alone. The key has nothing to do with your blabbrr password, and changing that password leaves it alone.
 
@@ -379,7 +380,7 @@ Rotation leaves autobrr grants and push subscriptions as they are. Changing a ne
 
 blabbrr never replaces a key by itself. If the database holds encrypted values and the key file is gone, the server refuses to start and names the file. Put the file back or point `--encryption-key-file` at it.
 
-If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands and their values. Enter them again to replace them. Other settings, messages and uploads are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
+If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands and their values. Enter them again to replace them. A conversation whose Blowfish key cannot be read sends nothing until you save that key again. Other settings, messages and uploads are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
 
 A value encrypted for one network does not open if someone moves it to another row, so a tampered database shows the same unreadable state.
 

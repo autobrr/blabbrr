@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/encryption"
 	"github.com/s0up4200/blabbrr/internal/fish"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -460,10 +461,18 @@ func TestBlowfishKeysAreBackAfterARestart(t *testing.T) {
 	}
 	heard := overhear(server)
 	path := filepath.Join(t.TempDir(), "chat.db")
-	for pass := range 2 {
-		if !t.Run([]string{"before", "after"}[pass], func(t *testing.T) {
+	other := filepath.Join(t.TempDir(), "other.key")
+	if _, err := encryption.CreateKeyFile(other); err != nil {
+		t.Fatal(err)
+	}
+	for pass := range 3 {
+		if !t.Run([]string{"before", "after", "with another key file"}[pass], func(t *testing.T) {
 			ctx := t.Context()
-			store, err := history.Open(ctx, path)
+			var options history.Options
+			if pass == 2 {
+				options.KeyFile = other
+			}
+			store, err := history.OpenWith(ctx, path, options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -501,8 +510,19 @@ func TestBlowfishKeysAreBackAfterARestart(t *testing.T) {
 			if lounge.Cipher != domain.CipherCBC {
 				t.Fatalf("the room reads %+v after the restart, want it keyed", lounge)
 			}
-			started.command(t, lounge.ID, "still sealed")
-			if line := nextHeard(t, heard, "a line after the restart"); openedWith(t, roomKey, line.Text) != "still sealed" {
+			if pass == 2 {
+				for _, text := range []string{"would be in the clear", "/me would be in the clear", "/topic+ would be sealed"} {
+					if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: text, ClientTag: "locked-" + strconv.Itoa(len(text))}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "cannot read the Blowfish key saved for #lounge") {
+						t.Fatalf("%q with a key that cannot be read gave %v, want a refusal that says why", text, err)
+					}
+				}
+				if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: "/setkey cbc:" + roomSecret, ClientTag: "saved-again"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			text := []string{"", "still sealed", "sealed again"}[pass]
+			started.command(t, lounge.ID, text)
+			if line := nextHeard(t, heard, "a line after the restart"); openedWith(t, roomKey, line.Text) != text {
 				t.Fatalf("the wire carried %+v", line)
 			}
 		}) {

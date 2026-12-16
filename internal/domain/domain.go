@@ -96,9 +96,10 @@ const (
 )
 
 type CipherKey struct {
-	Secret    string
-	Mode      CipherMode
-	Exchanged bool
+	Secret     string
+	Mode       CipherMode
+	Exchanged  bool
+	Unreadable bool
 }
 
 func (m Message) Relayed(speaker string, cut int) Message {

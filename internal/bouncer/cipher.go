@@ -167,6 +167,9 @@ func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, t
 	if key == nil {
 		return Moderated{}, fmt.Errorf("%w: save a Blowfish key for %s first", ErrInvalid, channel)
 	}
+	if key.Unreadable {
+		return Moderated{}, fmt.Errorf("%w: blabbrr cannot read the Blowfish key saved for %s with the current encryption key. Save the key again, or remove it with /delkey %s", ErrRefused, channel, channel)
+	}
 	if !fish.Sealable(text) {
 		return Moderated{}, fmt.Errorf("%w: an encrypted topic is one line without control characters", ErrInvalid)
 	}

@@ -1,9 +1,14 @@
 package history
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/encryption"
 )
 
 func TestACipherKeyBelongsToARoomByNameAndLeavesWithItsNetwork(t *testing.T) {
@@ -91,5 +96,86 @@ func TestALineRemembersHowItArrivedInAKeyedRoom(t *testing.T) {
 	kept, err := opened.reader.Message(ctx, stored[1].ID)
 	if err != nil || kept.Secrecy != domain.SecrecyPlain || !kept.Bookmarked {
 		t.Fatalf("a bookmark should not change how the line arrived, got %+v (%v)", kept, err)
+	}
+}
+
+func TestBlowfishKeysAreEncryptedLikeTheOtherCredentials(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "snug.db")
+	store := openStore(t, path, Options{})
+	saved, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "Tracker", Address: "irc.tracker.test:6697", Nick: "ivy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen := domain.CipherKey{Secret: "disposable-blowfish", Mode: domain.CipherCBC}
+	exchanged := domain.CipherKey{Secret: "disposable-exchanged", Mode: domain.CipherECB, Exchanged: true}
+	if err := errors.Join(store.SaveCipherKey(ctx, saved.ID, "#Chat", chosen), store.SaveCipherKey(ctx, saved.ID, "zeph", exchanged)); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+	if found := leaked(t, path); len(found) != 0 {
+		t.Fatalf("the database holds %q in the clear", found)
+	}
+	before, err := CheckKeys(ctx, path, "")
+	if err != nil || len(before.Keys) != 1 || before.Keys[0].Values != 2 || len(before.Unreadable) != 0 {
+		t.Fatalf("the check reads %+v (%v), want both Blowfish keys under the one key", before, err)
+	}
+	rotated, err := RotateKeys(ctx, path, "")
+	if err != nil || rotated.Resealed != 2 || rotated.Current == before.Current || len(rotated.Unreadable) != 0 {
+		t.Fatalf("the rotation reports %+v (%v), want both Blowfish keys under the new key", rotated, err)
+	}
+	original, err := os.ReadFile(filepath.Join(filepath.Dir(path), KeyFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, path, Options{})
+	keys, err := store.CipherKeys(ctx, saved.ID)
+	if err != nil || len(keys) != 2 || keys["#chat"] != chosen || keys["zeph"] != exchanged {
+		t.Fatalf("after the rotation the keys read %+v (%v)", keys, err)
+	}
+	closeStore(t, store)
+
+	other := filepath.Join(t.TempDir(), "other.key")
+	if _, err := encryption.CreateKeyFile(other); err != nil {
+		t.Fatal(err)
+	}
+	locked := openStore(t, path, Options{KeyFile: other})
+	want := []string{"Tracker: the Blowfish key of #chat", "Tracker: the Blowfish key of zeph"}
+	if report := locked.Credentials(); !slices.Equal(report.Unreadable, want) {
+		t.Fatalf("with another key file the start reports %q unreadable, want %q", report.Unreadable, want)
+	}
+	keys, err = locked.CipherKeys(ctx, saved.ID)
+	lost := domain.CipherKey{Mode: domain.CipherCBC, Unreadable: true}
+	if err != nil || len(keys) != 2 || keys["#chat"] != lost || keys["zeph"] != (domain.CipherKey{Mode: domain.CipherECB, Exchanged: true, Unreadable: true}) {
+		t.Fatalf("with another key file the keys read %+v (%v), want both named and neither opened", keys, err)
+	}
+	if err := locked.SaveCipherKey(ctx, saved.ID, "#chat", lost); err == nil {
+		t.Fatal("a key that was never read was saved over the one that is stored")
+	}
+	again := domain.CipherKey{Secret: "disposable-again", Mode: domain.CipherECB}
+	if err := locked.SaveCipherKey(ctx, saved.ID, "#chat", again); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, locked)
+
+	both := filepath.Join(t.TempDir(), "both.key")
+	replacement, err := os.ReadFile(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(both, append(replacement, original...), 0o600); err != nil { //nolint:gosec // G703: the test writes a key file in its own temporary folder
+		t.Fatal(err)
+	}
+	restored := openStore(t, path, Options{KeyFile: both})
+	keys, err = restored.CipherKeys(ctx, saved.ID)
+	if err != nil || len(keys) != 2 || keys["#chat"] != again || keys["zeph"] != exchanged {
+		t.Fatalf("with both key files the keys read %+v (%v), want the one saved meanwhile and the one that waited", keys, err)
+	}
+	if _, err := restored.writer.ExecContext(ctx, `DROP TABLE cipher_keys`); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, restored)
+	if without, err := CheckKeys(ctx, path, both); err != nil || len(without.Keys) != 0 || len(without.Unreadable) != 0 {
+		t.Fatalf("a database from before Blowfish keys checks as %+v (%v)", without, err)
 	}
 }

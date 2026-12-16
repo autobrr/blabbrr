@@ -715,7 +715,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 		spoken = strings.Split(message.Params[0], ",")
 	}
 	for _, target := range spoken {
-		if s.cipherFor(target) != nil {
+		if s.heldFor(target).keyed() {
 			return keyedRefusal(target)
 		}
 	}
@@ -741,7 +741,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 		return err
 	}
 	for _, target := range spoken {
-		if s.ciphers.keys[domain.Fold(s.unprefixedLocked(target, marks))].cipher != nil {
+		if s.ciphers.keys[domain.Fold(s.unprefixedLocked(target, marks))].keyed() {
 			return keyedRefusal(target)
 		}
 	}
