@@ -228,15 +228,6 @@ impl Connection {
                             send(Event::Input(Input::Frames { id, kind, data }));
                             true
                         });
-                    } else if response.err().and_then(|e| e.status())
-                        == Some(reqwest::StatusCode::UNAUTHORIZED)
-                    {
-                        if token.strong_count() > 0
-                            && let Some(send) = notify.upgrade()
-                        {
-                            send(Event::LoginFailed("Session expired. Sign in again.".into()));
-                        }
-                        return;
                     }
                     if token.strong_count() > 0
                         && let Some(send) = notify.upgrade()
@@ -402,6 +393,51 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_stream_goes_back_to_the_session_that_opened_it() {
+        use std::{io::Write, net::TcpListener};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let reply = thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            for line in BufReader::new(&client).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            client
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let (tx, rx) = mpsc::channel();
+        let mut connection = Connection::connect(
+            Login {
+                server,
+                store: None,
+                preferred: None,
+            },
+            move |event| {
+                tx.send(event).unwrap();
+            },
+        )
+        .unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(next(), Event::Input(Input::Command(_))));
+        connection.perform(Effect::Stream {
+            id: 7,
+            path: "/api/events".into(),
+        });
+        let event = next();
+        reply.join().unwrap();
+        assert!(
+            matches!(event, Event::Input(Input::Frames { id: 7, kind, .. }) if kind == "error")
+        );
+    }
 
     #[test]
     fn messages_batch_only_between_other_events_and_never_wait_on_the_socket() {

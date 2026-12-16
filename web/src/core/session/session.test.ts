@@ -34,6 +34,7 @@ type Rig = {
   uploads: Array<{ file: Attachment } & Deferred<Uploaded>>
   timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
   probes: { count: number }
+  pendingRenewal: () => Promise<unknown> | undefined
   log: Message[]
   flush: () => Promise<void>
   runTimers: () => void
@@ -142,6 +143,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     uploads,
     timers,
     probes,
+    pendingRenewal: () => handlers?.pendingRenewal?.(),
     log,
     flush,
     runTimers: () => {
@@ -1839,20 +1841,95 @@ describe("signing in", () => {
     expect(built.session.getState().auth).toBe("open")
   })
 
-  it("locks a revoked device when its password change fails during reconnect", async () => {
+  it.each(["during", "after"])("keeps chat open when a read receipt from the old session is refused %s renewal", async (when) => {
+    const change = Promise.withResolvers<{ username: string; uploadLimit: number }>()
+    const read = Promise.withResolvers<never>()
+    let sent = false
+    const built = await started([message(1)], {}, {
+      changePassword: () => change.promise,
+      markRead: () => { sent = true; return read.promise },
+    })
+    const changing = built.session.changePassword("before", "after")
+    built.emit({ type: "message", message: message(2) })
+    built.session.markRead(1)
+    built.runTimers()
+    expect(sent).toBe(true)
+    const refuse = () => read.reject(new ApiError("unauthorized", "expired", 401))
+    if (when === "during") refuse()
+    await built.flush()
+    change.resolve({ username: "silt", uploadLimit })
+    await changing
+    if (when === "after") refuse()
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "open", link: "live" })
+  })
+
+  it.each([
+    ["live", true], ["reconnecting", true], ["reconnecting", false],
+  ] as const)("locks a revoked device on a refused password change while %s (offline check: %s)", async (link, offline) => {
     const change = Promise.withResolvers<never>()
     let revoked = false
     const built = await started([], {}, {
-      me: () => revoked ? signedOut() : Promise.resolve({ username: "silt", uploadLimit }),
+      me: () => {
+        if (!revoked) return Promise.resolve({ username: "silt", uploadLimit })
+        return offline ? Promise.reject(new ApiError("offline", "offline")) : signedOut()
+      },
       changePassword: () => change.promise,
     })
     const changing = built.session.changePassword("before", "after")
     revoked = true
-    built.link("reconnecting")
+    built.link(link)
     change.reject(new ApiError("unauthorized", "sign in first", 401))
     await expect(changing).rejects.toThrow("sign in first")
     await built.flush()
     expect(built.session.getState().auth).toBe("locked")
+  })
+
+  it("rechecks a background refusal if the password response never arrives", async () => {
+    const change = Promise.withResolvers<never>()
+    let revoked = false
+    const built = await started([], {}, {
+      changePassword: () => change.promise,
+      me: () => revoked ? signedOut() : Promise.resolve({ username: "silt", uploadLimit }),
+    })
+    const changing = built.session.changePassword("before", "after")
+    revoked = true
+    built.session.changePreferences({ gatherMuted: true })
+    built.settings[0]!.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    expect(built.session.getState().auth).toBe("open")
+    change.reject(new ApiError("timeout", "timeout"))
+    await expect(changing).rejects.toThrow("timeout")
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+  })
+
+  it("checks again when the first account check during reconnect fails offline", async () => {
+    let calls = 0
+    const built = await started([], {}, { me: () => {
+      if (++calls === 1) return Promise.resolve({ username: "silt", uploadLimit })
+      if (calls === 2) return Promise.reject(new ApiError("offline", "offline"))
+      return signedOut()
+    } })
+    built.link("reconnecting")
+    await built.flush()
+    expect(built.session.getState().auth).toBe("open")
+    built.link("reconnecting")
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+  })
+
+  it("opens a new stream before the previous sign-in's password change finishes", async () => {
+    const change = Promise.withResolvers<never>()
+    const built = await started([], {}, { changePassword: () => change.promise })
+    const changing = built.session.changePassword("before", "after")
+    await built.session.signOut()
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    expect(built.pendingRenewal()).toBeUndefined()
+    built.link("live")
+    change.reject(new ApiError("unauthorized", "expired", 401))
+    await expect(changing).rejects.toThrow("expired")
+    expect(built.session.getState()).toMatchObject({ auth: "open", link: "live" })
   })
 
   it("finishes a pending logout before opening a new session after expiry", async () => {

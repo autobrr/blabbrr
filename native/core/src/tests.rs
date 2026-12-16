@@ -1025,6 +1025,33 @@ fn reconnect_waits_for_the_password_response_and_replays_chat() {
 }
 
 #[test]
+fn a_refused_read_during_a_password_change_keeps_chat_open() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![line(6)], 6, false));
+    chat.request(1, Call::Password("before".into(), "after".into()));
+    let change = chat.http("/auth/password");
+    chat.frame("message", line(7));
+    chat.read(true, true);
+    chat.advance_clock(500);
+    chat.input(json!({"op":"tick"}));
+    let read = chat.http("/read");
+    chat.http_result(read, 401, json!(null));
+    chat.response(change, json!({"username":"fox", "uploadLimit":2048}));
+    assert_eq!(chat.auth, Auth::Open);
+    assert_eq!(chat.link, Link::Live);
+}
+
+#[test]
+fn a_revoked_device_locks_on_password_change_before_the_stream_ends() {
+    let mut chat = connected();
+    chat.request(1, Call::Password("before".into(), "after".into()));
+    let change = chat.http("/auth/password");
+    chat.http_result(change, 401, json!(null));
+    assert_eq!(chat.auth, Auth::Locked);
+}
+
+#[test]
 fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
     use transport::SessionChange;
     for (call, change) in [
