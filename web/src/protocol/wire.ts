@@ -401,8 +401,26 @@ export type EventRule = z.infer<typeof eventRule>
 export type LoggingReport = z.infer<typeof loggingReport>
 export type LoggingChange = { revision: number; rule: EventRule; buffer?: BufferId; network?: NetworkId }
 
+export type CleanupRequest = Omit<LoggingChange, "rule"> & { kinds: EventKind[]; includeEarlier: boolean }
+export type CleanupCommand = { confirmation: string } | { stop: string }
+
+export const cleanupPreview = z.object({
+  confirmation: z.string(),
+  total: id,
+  byKind: z.partialRecord(eventKind, z.object({ removing: id, protected: id })),
+})
+export type CleanupPreview = z.infer<typeof cleanupPreview>
+
+export const cleanupStatus = z.object({
+  id: z.string(),
+  state: z.enum(["", "running", "stopping", "stopped", "failed", "stale", "done"]),
+  total: id, removed: id,
+})
+export type CleanupStatus = z.infer<typeof cleanupStatus>
+
 export const storageReport = z.object({
   logging: loggingReport.optional(),
+  cleanup: cleanupStatus.optional(),
   revision: id,
   default: retention,
   databaseBytes: id,

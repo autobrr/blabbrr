@@ -163,10 +163,16 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 	if err := removePostings(ctx, tx, batch.ids[0], batch.ids[len(batch.ids)-1], where, args...); err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("remove expired messages from search: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, `DELETE FROM message_log`+where+` RETURNING id,coalesce(block_id,0)`, args...)
+	rows, err := tx.QueryContext(ctx, `DELETE FROM message_log`+where+removedHistory, args...)
 	if err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("expire messages: %w", err)
 	}
+	return s.finishRemoval(ctx, tx, batch.limits.buffer, rows, 0)
+}
+
+const removedHistory = ` RETURNING id,coalesce(block_id,0)`
+
+func (s *Store) finishRemoval(ctx context.Context, tx *sql.Tx, room domain.BufferID, rows *sql.Rows, expected int) (domain.Buffer, int, error) {
 	affected := map[int64][]domain.MessageID{}
 	var newest domain.MessageID
 	removed, err := collect(rows, func(row *sql.Rows) (domain.MessageID, error) {
@@ -182,6 +188,9 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 	if err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("read expired ids: %w", err)
 	}
+	if expected > 0 && len(removed) != expected {
+		return domain.Buffer{}, 0, ErrStaleCleanup
+	}
 	for block, ids := range affected {
 		if err := forgetBlockLines(ctx, tx, block, ids); err != nil {
 			return domain.Buffer{}, 0, err
@@ -191,13 +200,13 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 		return domain.Buffer{}, 0, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE buffers SET history_version=history_version+1,read_version=read_version+1,
- expired_through=max(expired_through,?) WHERE id=?`, newest, batch.limits.buffer); err != nil {
+ expired_through=max(expired_through,?) WHERE id=?`, newest, room); err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("advance history version: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE history_settings SET expired=expired+? WHERE id=1`, len(removed)); err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("update expiry totals: %w", err)
 	}
-	buffer, err := loadBuffer(ctx, tx, batch.limits.buffer)
+	buffer, err := loadBuffer(ctx, tx, room)
 	if err != nil {
 		return domain.Buffer{}, 0, err
 	}

@@ -85,6 +85,7 @@ type Bouncer struct {
 	maintenanceWake chan struct{}
 	retention       []pendingRetention
 	previewSlot     chan struct{}
+	cleanup         manualCleanup
 	store           *history.Store
 	reader          *history.Reader
 	hub             *hub.Hub
@@ -144,6 +145,7 @@ func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Opti
 func (b *Bouncer) Run(ctx context.Context) error {
 	defer close(b.stopped)
 	defer b.stopSessions()
+	defer b.cleanup.worker.Wait()
 	if err := b.loadMentionWords(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}

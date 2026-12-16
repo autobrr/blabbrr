@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import type { LoggingChange, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+import type { CleanupCommand, CleanupPreview, CleanupRequest, CleanupStatus, LoggingChange, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
 
 import { createStorageEditor, storagePanel } from "./storage"
 
@@ -31,11 +31,17 @@ async function start(data = fixture()) {
   const preview = vi.fn((_: RetentionChange) => Promise.resolve(impact))
   const setType = vi.fn(() => Promise.resolve(data))
   const saveLogging = vi.fn((_: LoggingChange) => Promise.resolve(data))
-  const editor = createStorageEditor({ read, confirm, preview, setType, saveLogging, formFailure: () => () => {} })
+  const previewCleanup = vi.fn((_: CleanupRequest): Promise<CleanupPreview> => Promise.resolve({ confirmation: "single-use", total: 17, byKind: { join: { removing: 17, protected: 6 } } }))
+  const cleanupStatus = vi.fn((): Promise<CleanupStatus> => Promise.resolve({ id: "review", state: "done", removed: 17, total: 17 }))
+  const confirmCleanup = vi.fn((command: CleanupCommand): Promise<CleanupStatus> => Promise.resolve({
+    id: "review", state: "stop" in command ? "stopping" : "running", total: 17, removed: 0,
+  }))
+  const editor = createStorageEditor({ read, confirm, preview, setType, saveLogging,
+    previewCleanup, confirmCleanup, cleanupStatus, formFailure: () => () => {} })
   editor.dispatch({ kind: "enter" })
   await Promise.resolve()
   const panel = () => storagePanel(editor.get())
-  return { data, panel, dispatch: editor.dispatch, confirm, preview, setType, read, saveLogging }
+  return { data, panel, dispatch: editor.dispatch, confirm, preview, setType, read, saveLogging, previewCleanup, confirmCleanup, cleanupStatus }
 }
 
 describe("history settings shared by web and Rune", () => {
@@ -286,5 +292,121 @@ describe("choosing which events to keep", () => {
     dispatch({ kind: "leave" })
     await Promise.resolve()
     expect(panel().scope).toBeNull()
+  })
+})
+
+describe("one-time event cleanup", () => {
+  const available = () => {
+    const data = fixture()
+    data.cleanup = { id: "", state: "", total: 0, removed: 0 }
+    data.logging!.all = { join: "skip", mode: "skip" }
+    data.logging!.networks[1] = { mode: "save" }
+    return data
+  }
+
+  it("only starts after a matching review and stops checking progress after completion", async () => {
+    vi.useFakeTimers()
+    try {
+      const { panel, dispatch, previewCleanup, confirmCleanup, saveLogging, cleanupStatus } = await start(available())
+      dispatch({ kind: "select", text: "room-10" })
+      dispatch({ kind: "cleanup" })
+      expect(panel().cleanup?.choices.filter(c => c.selected).map(c => c.key)).toEqual(["join"])
+      dispatch({ kind: "removeEvents" })
+      dispatch({ kind: "reviewCleanup" })
+      await Promise.resolve()
+      expect(previewCleanup).toHaveBeenCalledWith({ buffer: 10, revision: 3, kinds: ["join"], includeEarlier: false })
+      expect(panel().cleanup?.review?.rows[0]).toContain("6 protected")
+      expect(confirmCleanup).not.toHaveBeenCalled()
+      dispatch({ kind: "back" })
+      dispatch({ kind: "cleanupEarlier" })
+      dispatch({ kind: "reviewCleanup" })
+      await Promise.resolve()
+      expect(previewCleanup).toHaveBeenLastCalledWith({ buffer: 10, revision: 3, kinds: ["join"], includeEarlier: true })
+      dispatch({ kind: "removeEvents" })
+      dispatch({ kind: "removeEvents" })
+      expect(confirmCleanup).toHaveBeenCalledTimes(1)
+      expect(confirmCleanup).toHaveBeenCalledWith({ confirmation: "single-use" })
+      expect(saveLogging).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(panel().progress?.stop).toBeTruthy()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(panel().progress?.detail).toContain("17")
+      expect(panel().progress?.stop).toBeNull()
+      expect(cleanupStatus).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("recovers progress after a lost confirmation without starting cleanup twice", async () => {
+    vi.useFakeTimers()
+    try {
+      const { panel, dispatch, confirmCleanup, cleanupStatus } = await start(available())
+      dispatch({ kind: "cleanup" })
+      dispatch({ kind: "reviewCleanup" })
+      await Promise.resolve()
+      confirmCleanup.mockRejectedValueOnce(new Error("Lost confirmation"))
+      cleanupStatus.mockResolvedValueOnce({ id: "review", state: "running", total: 17, removed: 3 })
+      dispatch({ kind: "removeEvents" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(panel().problem).toBeNull()
+      expect(panel().progress).toMatchObject({ stop: "Stop cleanup", detail: "3 of 17 events deleted" })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(panel().progress?.title).toBe("Event cleanup complete")
+      expect(confirmCleanup).toHaveBeenCalledExactlyOnceWith({ confirmation: "single-use" })
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(["failed", "unchanged"])("keeps the original error after a %s status check", async outcome => {
+    const data = available()
+    data.cleanup = { id: "previous", state: "done", total: 1, removed: 1 }
+    const { panel, dispatch, confirmCleanup, cleanupStatus } = await start(data)
+    dispatch({ kind: "cleanup" })
+    dispatch({ kind: "reviewCleanup" })
+    await Promise.resolve()
+    confirmCleanup.mockRejectedValueOnce(new Error("Lost confirmation"))
+    if (outcome === "failed") cleanupStatus.mockRejectedValueOnce(new Error("No status"))
+    else cleanupStatus.mockResolvedValueOnce(data.cleanup)
+    dispatch({ kind: "removeEvents" })
+    await vi.waitFor(() => expect(panel().busy).toBeNull())
+    expect(cleanupStatus).toHaveBeenCalledTimes(1)
+    expect(panel().problem).toBe("Lost confirmation")
+  })
+
+  it("keeps the selected scope and discards a stale preview", async () => {
+    const { panel, dispatch, previewCleanup, confirmCleanup, cleanupStatus } = await start(available())
+    dispatch({ kind: "select", text: "network-1" })
+    dispatch({ kind: "cleanup" })
+    dispatch({ kind: "cleanupEvent", text: "join" })
+    dispatch({ kind: "cleanupEvent", text: "notice" })
+    dispatch({ kind: "reviewCleanup" })
+    expect(previewCleanup).not.toHaveBeenCalled()
+    dispatch({ kind: "cleanupEvent", text: "join" })
+    dispatch({ kind: "reviewCleanup" })
+    await Promise.resolve()
+    confirmCleanup.mockRejectedValueOnce(Object.assign(new Error("stale"), { status: 409 }))
+    dispatch({ kind: "removeEvents" })
+    await vi.waitFor(() => expect(panel().problem).toContain("Review"))
+    expect(panel().scope?.label).toBe("First")
+    expect(panel().cleanup).toBeNull()
+    expect(cleanupStatus).not.toHaveBeenCalled()
+    dispatch({ kind: "removeEvents" })
+    expect(confirmCleanup).toHaveBeenCalledTimes(1)
+  })
+
+  it("can stop a running job on another device and forgets late reads when Settings closes", async () => {
+    vi.useFakeTimers()
+    try {
+      const data = available()
+      data.cleanup = { id: "review", state: "running", total: 17, removed: 2 }
+      const { panel, dispatch, confirmCleanup, cleanupStatus } = await start(data)
+      dispatch({ kind: "cleanup" })
+      expect(panel().cleanup).toBeNull()
+      dispatch({ kind: "stopCleanup" })
+      await Promise.resolve()
+      expect(confirmCleanup).toHaveBeenCalledWith({ stop: "review" })
+      dispatch({ kind: "leave" })
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(cleanupStatus).not.toHaveBeenCalled()
+      expect(panel().progress).toBeNull()
+    } finally { vi.useRealTimers() }
   })
 })

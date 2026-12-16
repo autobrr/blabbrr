@@ -113,6 +113,7 @@ func New(parts Parts, config Config) http.Handler {
 			private.Get("/events", server.events)
 			private.Post("/uploads", server.upload)
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.previewRetention)
+			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.previewCleanup)
 			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.reviewSoju)
 			private.With(middleware.Timeout(70*time.Second)).Post("/soju/move", server.moveSoju)
 			private.Group(func(bounded chi.Router) {
@@ -141,6 +142,8 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Get("/storage", server.storage)
 				bounded.Put("/storage/retention", server.confirmRetention)
 				bounded.Put("/storage/logging", server.saveLogging)
+				bounded.Get("/storage/cleanup", server.cleanupStatus)
+				bounded.Put("/storage/cleanup", server.confirmCleanup)
 				bounded.Put("/buffers/{buffer}/type", server.channelType)
 				bounded.Get("/preferences", server.preferences)
 				bounded.Patch("/preferences", server.changePreferences)
@@ -725,7 +728,7 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, history.ErrLogging), errors.Is(err, history.ErrRetention), errors.Is(err, bouncer.ErrInvalid), errors.Is(err, bouncer.ErrUnknownSlash),
+	case errors.Is(err, history.ErrCleanup), errors.Is(err, history.ErrLogging), errors.Is(err, history.ErrRetention), errors.Is(err, bouncer.ErrInvalid), errors.Is(err, bouncer.ErrUnknownSlash),
 		errors.Is(err, bouncer.ErrNotSendable), errors.Is(err, presets.ErrInvalid), errors.Is(err, push.ErrInvalid),
 		errors.Is(err, auth.ErrInvalid):
 		status = http.StatusBadRequest
@@ -733,7 +736,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
-	case errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
+	case errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired
@@ -754,7 +757,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	respondError(w, status, publicMessage(err))
 }
 
-var explained = []error{history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrUnknownSlash, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
+var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrUnknownSlash, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
 
 func publicMessage(err error) string {
 	message := err.Error()

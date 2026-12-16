@@ -7,6 +7,17 @@ pub enum StorageAction<'a> {
     Leave,
     Choose,
     Logging,
+    Cleanup,
+    #[serde(rename = "cleanupEvent")]
+    CleanupEvent(&'a str),
+    #[serde(rename = "cleanupEarlier")]
+    CleanupEarlier,
+    #[serde(rename = "reviewCleanup")]
+    ReviewCleanup,
+    #[serde(rename = "removeEvents")]
+    RemoveEvents,
+    #[serde(rename = "stopCleanup")]
+    StopCleanup,
     Event(&'a str),
     #[serde(rename = "resetEvents")]
     ResetEvents,
@@ -42,6 +53,49 @@ pub struct StoragePanel {
     pub draft: Draft,
     pub review: Option<Review>,
     pub logging: Option<Logging>,
+    #[serde(rename = "canClean")]
+    pub can_clean: bool,
+    pub clean: String,
+    pub cleanup: Option<Cleanup>,
+    pub progress: Option<CleanupProgress>,
+}
+
+#[derive(Deserialize)]
+pub struct CleanupProgress {
+    pub title: String,
+    pub detail: String,
+    pub stop: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cleanup {
+    pub target: String,
+    pub title: String,
+    pub help: String,
+    pub protected: String,
+    pub choices: Vec<CleanupChoice>,
+    pub earlier: String,
+    pub include_earlier: bool,
+    pub submit: String,
+    pub can_review: bool,
+    pub review: Option<CleanupReview>,
+}
+
+#[derive(Deserialize)]
+pub struct CleanupChoice {
+    pub key: String,
+    pub title: String,
+    pub selected: bool,
+}
+
+#[derive(Deserialize)]
+pub struct CleanupReview {
+    pub heading: String,
+    pub rows: Vec<String>,
+    pub range: String,
+    pub warning: Option<String>,
+    pub confirm: Option<String>,
 }
 
 #[derive(Deserialize)]

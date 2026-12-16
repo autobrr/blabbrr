@@ -1,4 +1,10 @@
 import {
+  cleanupPreview,
+  cleanupStatus,
+  type CleanupRequest,
+  type CleanupPreview,
+  type CleanupCommand,
+  type CleanupStatus,
   storageReport,
   retentionPreview,
   type StorageReport,
@@ -183,6 +189,9 @@ export type Api = {
   readonly storage: () => Promise<StorageReport>
   readonly previewRetention: (change: RetentionChange) => Promise<RetentionPreview>
   readonly confirmRetention: (confirmation: string) => Promise<StorageReport>
+  readonly previewCleanup: (request: CleanupRequest) => Promise<CleanupPreview>
+  readonly confirmCleanup: (command: CleanupCommand) => Promise<CleanupStatus>
+  readonly cleanupStatus: () => Promise<CleanupStatus>
   readonly saveLogging: (change: LoggingChange) => Promise<StorageReport>
   readonly setChannelType: (buffer: BufferId, type: ChannelType) => Promise<StorageReport>
   readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
@@ -194,7 +203,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "storage" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "storage" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown): T }
 
@@ -338,6 +347,9 @@ export function createApi(options: ApiOptions = {}): Api {
     storage: () => request("GET", "/api/storage", storageReport),
     previewRetention: (change) => request("POST", "/api/storage/preview", retentionPreview, { body: change, timeoutMs: 610_000 }),
     confirmRetention: (confirmation) => request("PUT", "/api/storage/retention", storageReport, { body: { confirmation } }),
+    previewCleanup: body => request("POST", "/api/storage/cleanup/preview", cleanupPreview, { body, timeoutMs: 610_000 }),
+    confirmCleanup: body => request("PUT", "/api/storage/cleanup", cleanupStatus, { body }),
+    cleanupStatus: () => request("GET", "/api/storage/cleanup", cleanupStatus),
     saveLogging: change => request("PUT", "/api/storage/logging", storageReport, { body: change }),
     setChannelType: (buffer, type) => request("PUT", `/api/buffers/${buffer}/type`, storageReport, { body: { type } }),
     mentionWords: async (signal) => (await request("GET", "/api/mention-words", mentionWords, { signal })).words,

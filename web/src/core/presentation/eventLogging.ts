@@ -1,4 +1,4 @@
-import type { EventKind, EventRule, LoggingChange, LoggingReport } from "@/protocol"
+import type { CleanupPreview, CleanupStatus, EventKind, EventRule, LoggingChange, LoggingReport } from "@/protocol"
 
 const kinds = [
   ["join", "Joins"], ["part", "Parts"], ["quit", "Quits"],
@@ -55,5 +55,65 @@ export function eventChoices(report: LoggingReport, target: Target, draft: Event
     }
     return rule
   }
-  return { saved, editor, summary, change, edit }
+  return { saved, editor, summary, change, edit, suggested: rows.filter(r => r.effective === "skip").map(r => r.key) }
+}
+
+export type CleanupDraft = {
+  kinds: EventKind[]
+  includeEarlier: boolean
+  review: CleanupPreview | null
+}
+
+export function toggleEvent(draft: CleanupDraft, text: string) {
+  const match = kinds.find(([key]) => key === text)
+  if (!match) return draft
+  const key = match[0]
+  return { ...draft, kinds: draft.kinds.includes(key) ? draft.kinds.filter(old => old !== key) : [...draft.kinds, key] }
+}
+
+export function cleanupEditor(target: string, draft: CleanupDraft) {
+  const choices = kinds.map(([key, title]) => ({ key, title, selected: draft.kinds.includes(key) }))
+  const preview = draft.review
+  const count = preview?.total ?? 0
+  return {
+    target,
+    title: "Clean up past events",
+    help: "Choose events to remove once. A more specific Save setting keeps those events. This leaves your logging settings unchanged.",
+    protected: "Your events, bookmarks and mentions stay protected. Cleanup keeps chat messages, actions, notices, errors and pending sends.",
+    choices,
+    earlier: "Include imports and pre-upgrade history",
+    includeEarlier: draft.includeEarlier,
+    submit: "Preview cleanup",
+    canReview: draft.kinds.length > 0,
+    review: preview && {
+      heading: count === 0 ? "No events to remove" : "Permanently delete " + String(count) + (count === 1 ? " event?" : " events?"),
+      rows: choices.filter(r => r.selected).map(({ key, title }) => {
+        const impact = preview.byKind[key]
+        return title + " · " + String(impact?.removing ?? 0) + " to delete · " + String(impact?.protected ?? 0) + " protected"
+      }),
+      range: draft.includeEarlier ? "Includes imports and pre-upgrade history." : "Excludes imports and pre-upgrade history.",
+      warning: count === 0 ? null : "You can stop cleanup while it runs. Events already deleted can’t be restored. The database can reuse the space without shrinking the file.",
+      confirm: count > 0 && preview.confirmation ? "Permanently delete" : null,
+    },
+  }
+}
+
+export function removing(status?: CleanupStatus) {
+  return status?.state === "running" || status?.state === "stopping"
+}
+
+export function cleanupProgress(status?: CleanupStatus) {
+  if (!status?.state) return null
+  return {
+    title: {
+      running: "Removing past events",
+      stopping: "Stopping cleanup",
+      stopped: "Cleanup stopped. Preview again to finish.",
+      done: "Event cleanup complete",
+      failed: "Cleanup couldn’t finish. Preview again to retry.",
+      stale: "Cleanup stopped because history or settings changed. Preview again to continue.",
+    }[status.state],
+    detail: String(status.removed) + " of " + String(status.total) + " events deleted",
+    stop: status.state === "running" ? "Stop cleanup" : null,
+  }
 }

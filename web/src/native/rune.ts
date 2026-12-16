@@ -339,6 +339,9 @@ export function input(raw: string) {
         confirm: session.confirmRetention,
         setType: session.setChannelType,
         saveLogging: session.saveLogging,
+        previewCleanup: api.previewCleanup,
+        confirmCleanup: session.confirmCleanup,
+        cleanupStatus: api.cleanupStatus,
         formFailure: session.formFailure,
       })
       storage.subscribe(() => { cachedStorage = undefined })

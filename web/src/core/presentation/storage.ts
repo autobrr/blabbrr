@@ -1,8 +1,11 @@
-import type { EventRule, LoggingChange, ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
+import type { CleanupCommand, CleanupRequest, CleanupPreview, CleanupStatus, EventRule, LoggingChange, ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
 
-import { eventChoices } from "./eventLogging"
+import { type CleanupDraft, cleanupEditor, cleanupProgress, eventChoices, removing, toggleEvent } from "./eventLogging"
 
 type Port = {
+  previewCleanup: (request: CleanupRequest) => Promise<CleanupPreview>
+  confirmCleanup: (command: CleanupCommand) => Promise<CleanupStatus>
+  cleanupStatus: () => Promise<CleanupStatus>
   saveLogging: (change: LoggingChange) => Promise<StorageReport>
   read: () => Promise<StorageReport>
   preview: (change: RetentionChange) => Promise<RetentionPreview>
@@ -16,6 +19,7 @@ type Mode = "inherit" | "forever" | "limited"
 type Draft = { mode: Mode; days: string; count: string; earlier: boolean }
 type Review = { preview: RetentionPreview; change: RetentionChange }
 type State = {
+  cleanup: CleanupDraft | null
   events: EventRule | null
   data: StorageReport | null
   selected: string
@@ -29,6 +33,8 @@ type State = {
 }
 
 export type StorageAction =
+  | { kind: "cleanup" | "reviewCleanup" | "removeEvents" | "stopCleanup" | "cleanupEarlier" }
+  | { kind: "cleanupEvent"; text: string }
   | { kind: "logging" | "saveEvents" | "resetEvents" }
   | { kind: "event"; text: string }
   | { kind: "enter" | "leave" | "choose" | "back" | "earlier" | "review" | "resume" | "confirm" | "next" | "previous" }
@@ -39,7 +45,7 @@ export type StorageAction =
 const forever = { days: 0, count: 0, includeEarlier: false }
 const pageSize = 8
 const start: State = {
-  events: null,
+  cleanup: null, events: null,
   data: null, selected: "default", draft: draftOf(forever), search: null, offset: 0, review: null,
   busy: null, problem: null, saved: null,
 }
@@ -222,6 +228,10 @@ export function storagePanel(state: State) {
       search, previous: offset > 0, next: offset + pageSize < matches.length,
       choices: matches.slice(offset, offset + pageSize).map(item => ({ key: item.key, label: item.label, summary: current(item) })),
     },
+    canClean: Boolean(data?.cleanup && data.logging && !removing(data.cleanup)),
+    clean: "Clean up past events…",
+    cleanup: state.cleanup && scope ? cleanupEditor(scope.label, state.cleanup) : null,
+    progress: cleanupProgress(data?.cleanup),
     logging: logging?.editor ?? null,
     scope: scope ? {
       events: logging?.summary ?? null,
@@ -237,12 +247,38 @@ export function storagePanel(state: State) {
   }
 }
 
+function isConflict(error: unknown) {
+  return error instanceof Error && "status" in error && error.status === 409
+}
+
 export function createStorageEditor(port: Port) {
   let state = start
   let turn = 0
   const listeners = new Set<() => void>()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let tick = 0
+  function watch(status?: CleanupStatus) {
+    const id = ++tick
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    if (!removing(status)) return
+    const read = async () => {
+      const failure = port.formFailure()
+      try {
+        const cleanup = await port.cleanupStatus()
+        if (tick !== id || !state.data) return
+        update({ data: { ...state.data, cleanup } })
+      } catch (error) {
+        if (tick !== id) return
+        failure(error)
+        if (tick === id) update({ problem: "Couldn’t check progress. Reopen Storage to try again." })
+      }
+    }
+    timer = setTimeout(() => { void read() }, 1000)
+  }
   const update = (patch: Partial<State>) => {
     state = { ...state, ...patch }
+    if ("data" in patch) watch(state.data?.cleanup)
     for (const listener of listeners) listener()
   }
   const select = (data: StorageReport, selected: string, saved: string | null = null) => {
@@ -258,12 +294,23 @@ export function createStorageEditor(port: Port) {
       const result = await request()
       if (turn === id) apply(result)
     } catch (error) {
-      if (turn === id && conflict && error instanceof Error && "status" in error && error.status === 409) {
+      if (turn === id && conflict && isConflict(error)) {
         conflict()
         return
       }
       failure(error)
       if (turn === id) update({ busy: null, review: null, problem: error instanceof Error ? error.message : "Could not update storage settings." })
+    }
+  }
+  const startCleanup = async (confirmation: string) => {
+    const id = turn
+    try {
+      return await port.confirmCleanup({ confirmation })
+    } catch (error) {
+      if (turn !== id || isConflict(error)) throw error
+      const progress = await port.cleanupStatus().catch(() => null)
+      if (!progress?.id || progress.id === state.data?.cleanup?.id) throw error
+      return progress
     }
   }
   const dispatch = (action: StorageAction) => {
@@ -281,13 +328,60 @@ export function createStorageEditor(port: Port) {
     if (!data || state.busy) return
     const scope = scopes(data).find(item => item.key === selected)
     if (!scope) return
+    const cleanup = state.cleanup
     if (action.kind === "back") {
+      if (cleanup) {
+        update({ cleanup: cleanup.review ? { ...cleanup, review: null } : null, problem: null })
+        return
+      }
       update({ search: null, review: null, events: null, problem: null })
       return
     }
     if (review) {
       if (action.kind === "confirm") {
         void run("Saving retention", () => port.confirm(review.preview.confirmation), result => select(result, selected, "resume" in review.change ? "Cleanup resumed." : "Retention saved."))
+      }
+      return
+    }
+    if (cleanup || action.kind === "cleanup" || action.kind === "stopCleanup") {
+      if (!data.cleanup || !data.logging || state.search !== null || state.events) return
+      const changed = () => {
+        update({ cleanup: null })
+        void run("Reading storage", port.read, latest => {
+          select(latest, selected)
+          update({ problem: "The preview expired or history changed. Review the current settings and preview again." })
+        })
+      }
+      const show = (progress: CleanupStatus) => update({ data: { ...data, cleanup: progress }, cleanup: null, busy: null })
+      if (action.kind === "stopCleanup" && data.cleanup.state === "running") {
+        const stop = data.cleanup.id
+        void run("Stopping cleanup", () => port.confirmCleanup({ stop }), show, changed)
+        return
+      }
+      if (removing(data.cleanup)) return
+      if (!cleanup) {
+        if (action.kind !== "cleanup") return
+        const kinds = eventChoices(data.logging, scope, null).suggested
+        update({ cleanup: { kinds, includeEarlier: false, review: null }, problem: null, saved: null })
+        return
+      }
+      if (cleanup.review) {
+        const { total, confirmation } = cleanup.review
+        if (action.kind === "removeEvents" && total > 0 && confirmation) {
+          update({ cleanup: null })
+          void run("Starting cleanup", () => startCleanup(confirmation), show, changed)
+        }
+        return
+      }
+      if (action.kind === "cleanupEvent") update({ cleanup: toggleEvent(cleanup, action.text), problem: null })
+      if (action.kind === "cleanupEarlier") update({ cleanup: { ...cleanup, includeEarlier: !cleanup.includeEarlier } })
+      if (action.kind === "reviewCleanup" && cleanup.kinds.length > 0) {
+        const request: CleanupRequest = { kinds: cleanup.kinds, includeEarlier: cleanup.includeEarlier, revision: data.logging.revision }
+        if (scope.room) request.buffer = scope.room.id
+        else if (scope.network) request.network = scope.network
+        void run("Counting past events", () => port.previewCleanup(request), review => {
+          update({ cleanup: { ...cleanup, review }, busy: null })
+        }, changed)
       }
       return
     }
@@ -348,6 +442,10 @@ export function createStorageEditor(port: Port) {
         })
         return
       }
+      case "cleanupEvent":
+      case "cleanupEarlier":
+      case "reviewCleanup":
+      case "removeEvents":
       case "event":
       case "resetEvents":
       case "saveEvents":
