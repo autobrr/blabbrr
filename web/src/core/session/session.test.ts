@@ -1151,13 +1151,16 @@ describe("session", () => {
     expect(built.sends).toHaveLength(1)
   })
 
-  it.each(["/MsG  zeph", "/query \tzeph", "/notice #lounge", "/msg \u00a0 zeph", "/query \t\nzeph", "/notice \r\n#lounge"])("submits a multiline %s message in one request", async (prefix) => {
+  it.each([
+    "/MsG  zeph", "/query \tzeph", "/notice #lounge", "/msg \u00a0 zeph", "/query \t\nzeph", "/notice \r\n#lounge",
+    "\n/msg zeph", "\r\n /query zeph", " \n/notice #lounge",
+  ])("submits a multiline %s message in one request", async (prefix) => {
     const built = await started([])
     const text = prefix + " hello\r\n/motd"
     const sending = built.session.command(1, text)
     built.sends[0]?.resolve({ messages: [], partial: false })
     await sending
-    expect(built.sends.map((request) => request.body.text)).toEqual([text])
+    expect(built.sends.map((request) => request.body.text)).toEqual([text.trimStart()])
     expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
   })
 

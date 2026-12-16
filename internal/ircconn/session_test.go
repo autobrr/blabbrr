@@ -647,18 +647,20 @@ func TestRemoteMotdRepliesStaySeparateFromTheNetworkGreeting(t *testing.T) {
 	server := startNetwork(t, simnet.Options{
 		Motd: []string{"Local"},
 		MotdReplies: map[string][]string{
+			"*.example": {},
 			"a.example": {":a.example 375 silt :Start", ":a.example 372 silt :- A1"},
 			"b.example": {
 				":b.example 375 silt :Start", ":b.example 372 silt :- B", ":b.example 376 silt :End",
 				":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Local update", ":sim.blabbrr.test 376 silt :End",
+				":mask.example 375 silt :Start", ":mask.example 372 silt :- Masked", ":mask.example 376 silt :End",
 				":a.example 372 silt :- A2", ":a.example 376 silt :End",
 			},
-			"c.example": {":c.example 422 silt :No MOTD"},
+			"c?.example": {":c1.example 422 silt :No MOTD"},
 		},
 	})
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
 	sink.waitFor(t, "ready", lastNick("silt"))
-	for _, target := range []string{"a.example", "c.example", "b.example"} {
+	for _, target := range []string{"c?.example", "*.example", "a.example", "b.example"} {
 		if err := session.Quote(t.Context(), "MOTD "+target); err != nil {
 			t.Fatal(err)
 		}
@@ -675,8 +677,44 @@ func TestRemoteMotdRepliesStaySeparateFromTheNetworkGreeting(t *testing.T) {
 			replies = append(replies, line.Nick+" "+line.Text)
 		}
 	}
-	if !slices.Equal(replies, []string{"c.example The server has no message of the day.", "b.example B", "a.example A1\nA2"}) {
+	if !slices.Equal(replies, []string{"c1.example The server has no message of the day.", "b.example B", "mask.example Masked", "a.example A1\nA2"}) {
 		t.Errorf("server replies: %q", replies)
+	}
+}
+
+func TestPendingMotdStillAcceptsNamedReplies(t *testing.T) {
+	for name, first := range map[string][]string{
+		"local greeting": {":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Home", ":sim.blabbrr.test 376 silt :End"},
+		"refusal":        {":sim.blabbrr.test 421 silt MOTD :Unknown command"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := startNetwork(t, simnet.Options{
+				Motd: []string{"Local"},
+				MotdReplies: map[string][]string{
+					"a.example": {},
+					"b.example": append(first, ":a.example 375 silt :Start", ":a.example 372 silt :- Remote", ":a.example 376 silt :End"),
+				},
+			})
+			session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+			sink.waitFor(t, "ready", lastNick("silt"))
+			for _, target := range []string{"a.example", "b.example"} {
+				if err := session.Quote(t.Context(), "MOTD "+target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settleWithNickServ(t, session, sink, 0)
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			var replies []string
+			for _, line := range sink.lines {
+				if line.Nick == "a.example" {
+					replies = append(replies, line.Text)
+				}
+			}
+			if !slices.Equal(replies, []string{"Remote"}) {
+				t.Fatalf("got %q, want one remote greeting", replies)
+			}
+		})
 	}
 }
 

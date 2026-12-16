@@ -189,6 +189,10 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 
 Type `/motd irc.example` to request a server’s message of the day. Look in **Open server messages** on that network for replies and errors. A cleared message box only means blabbrr sent the command. The IRC server decides whether to accept it.
 
+You can also use a server mask like `/motd *.example.net`. Some networks answer for several servers under one name. On those networks, wait for each greeting before asking for another. Overlapping or late replies can be hard to tell apart.
+
+Server replies follow your [history settings](#manage-message-history). They can include details such as hostnames in `/who` results. By default, blabbrr keeps them forever.
+
 blabbrr handles built-in commands like `/join` first. It sends other slash commands, including typos and their arguments, to the current network. Keep passwords out of the message box. Forwarded commands stay out of chat and input recall. If the connection drops, blabbrr won’t retry them.
 
 To share an example in chat, type `//motd` to send the literal text `/motd`. Use `/quote VERSION` or `/raw VERSION` to send an explicit IRC line.
