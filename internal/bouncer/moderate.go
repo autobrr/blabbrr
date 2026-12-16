@@ -104,11 +104,15 @@ func (b *Bouncer) rememberKey(ctx context.Context, network domain.NetworkID, cha
 		}
 		config := b.configOf(running)
 		at := slices.IndexFunc(config.Channels, sameChannel(channel))
-		if at < 0 || config.Secrets.ChannelKeys[config.Channels[at].Name] == key {
+		if at < 0 {
 			return struct{}{}, nil
 		}
 		name := config.Channels[at].Name
-		config.Secrets.Replace(domain.ChannelKeyField(name), key)
+		field := domain.ChannelKeyField(name)
+		if config.Secrets.Readable(field) && config.Secrets.ChannelKeys[name] == key {
+			return struct{}{}, nil
+		}
+		config.Secrets.Replace(field, key)
 		return struct{}{}, b.save(ctx, running, config)
 	})
 	return err

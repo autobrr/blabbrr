@@ -75,7 +75,7 @@ func ParseKeyFile(data []byte) (*Keyring, error) {
 // CreateKeyFile writes a key file holding one new key. It fails with
 // fs.ErrExist when path already exists, so two processes starting at once end
 // up with one key file between them. The key is written to a temporary file
-// that is then linked to path, so path never holds a partial file.
+// that is then linked to path when the filesystem supports hard links.
 func CreateKeyFile(path string) (*Keyring, error) {
 	ring, err := NewKeyring(GenerateKey())
 	if err != nil {
@@ -137,27 +137,34 @@ func writeTemp(path string, ring *Keyring) (string, error) {
 		return "", fmt.Errorf("could not create temporary key file next to: %s: %w", path, err)
 	}
 	if err := writeAndClose(tmp, ring.encode()); err != nil {
-		_ = os.Remove(tmp.Name())
 		return "", err
 	}
 	return tmp.Name(), nil
 }
 
-func writeAndClose(f *os.File, data []byte) error {
+func writeAndClose(f *os.File, data []byte) (err error) {
+	file, statErr := f.Stat()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("could not close key file: %w", closeErr)
+		}
+		if err == nil {
+			return
+		}
+		if current, e := os.Lstat(f.Name()); e == nil && statErr == nil && os.SameFile(file, current) {
+			if e := os.Remove(f.Name()); e != nil {
+				err = errors.Join(err, fmt.Errorf("could not remove incomplete key file: %w", e))
+			}
+		}
+	}()
 	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		_ = f.Close()
 		return fmt.Errorf("could not set key file permissions: %w", err)
 	}
 	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
 		return fmt.Errorf("could not write key file: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
 		return fmt.Errorf("could not sync key file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("could not close key file: %w", err)
 	}
 	return nil
 }
@@ -165,19 +172,19 @@ func writeAndClose(f *os.File, data []byte) error {
 // LockKeyFile takes an exclusive lock for the key file at path, so a second
 // rotation can't read the keys while the first one replaces them. It returns
 // ErrKeyFileLocked right away when another process holds the lock. The lock
-// is held on path.lock, which stays on disk. On systems without flock it
-// doesn't lock.
+// is held on path.lock, which stays on disk.
 func LockKeyFile(path string) (unlock func(), err error) {
 	lockPath := path + ".lock"
 	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("could not open key file lock: %s: %w", lockPath, err)
 	}
-	if err := lockFile(f); err != nil {
+	release, err := lockFile(f)
+	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("could not lock key file: %s: %w", lockPath, err)
 	}
-	return func() { _ = f.Close() }, nil
+	return release, nil
 }
 
 // syncDir makes a create or rename in dir durable. Windows can't sync a

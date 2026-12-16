@@ -841,7 +841,19 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"reader","invites":[{"id":"c1","text":"Gate enter\nQUIT ${secret:irc_key}"}],"inviteSecrets":{"irc_key":"disposable-next"}}`); code != http.StatusBadRequest || strings.Contains(body, "disposable-") {
 		t.Fatalf("a command over two lines answered %d %s, want a refusal that repeats no value", code, body)
 	}
-	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"renamed","inviteCommands":[]}`); code != http.StatusOK || !strings.Contains(body, `"nick":"renamed"`) {
+	if code, _ = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"stale","inviteBase":[],"invites":[]}`); code != http.StatusBadRequest {
+		t.Fatalf("outdated invite list answered %d, want the whole edit rejected", code)
+	}
+	for _, commands := range []string{`[]`, `["Gate enter disposable-legacy"]`} {
+		change := `{"address":"` + started.irc.Addr() + `","nick":"ignored","inviteCommands":` + commands + `}`
+		if code, body = call(http.MethodPut, path, change); code != http.StatusBadRequest || !strings.Contains(body, "update") || strings.Contains(body, "disposable-") {
+			t.Errorf("a legacy edit answered %d, want an explicit update request without command contents", code)
+		}
+	}
+	if code, body = call(http.MethodGet, path, ""); code != http.StatusOK || !strings.Contains(body, `"nick":"reader"`) {
+		t.Fatal("a refused edit also changed the nick")
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"renamed"}`); code != http.StatusOK || !strings.Contains(body, `"nick":"renamed"`) {
 		t.Fatalf("the edit answered %d %s, want the new nick", code, body)
 	}
 	if code, body = call(http.MethodGet, path, ""); code != http.StatusOK || !strings.Contains(body, `"id":"c1"`) || !strings.Contains(body, `{"id":"c2","state":"saved"}`) {

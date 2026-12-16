@@ -22,6 +22,7 @@ export function TextInput(props: FieldProps) {
 
 export function SecretInput({ revealable = true, ...props }: FieldProps & { revealable?: boolean }) {
   const [shown, setShown] = useState(false)
+  if (shown && !revealable) setShown(false)
   return (
     <div className="secret-input">
       <TextInput

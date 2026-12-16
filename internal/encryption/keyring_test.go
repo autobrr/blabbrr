@@ -1,6 +1,7 @@
 package encryption
 
 import (
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"os"
@@ -41,8 +42,14 @@ func TestASealedValueOpensOnlyInItsOwnPlace(t *testing.T) {
 			t.Fatalf("a value moved to %s opened with %v, want ErrUnreadable", name, err)
 		}
 	}
+	start := strings.LastIndexByte(first, ':') + 1
+	payload, err := base64.StdEncoding.DecodeString(first[start:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload[len(payload)-1] ^= 1
 	for name, stored := range map[string]string{
-		"an altered value": first[:len(first)-4] + "AAA=",
+		"an altered value": first[:start] + base64.StdEncoding.EncodeToString(payload),
 		"a plain password": "hunter2",
 	} {
 		if _, err := ring.Open(passwordScope, stored); !errors.Is(err, ErrUnreadable) || strings.Contains(err.Error(), "hunter2") {
@@ -151,10 +158,28 @@ func TestAKeyFileNamesABadLineWithoutEchoingIt(t *testing.T) {
 	}
 }
 
-func TestOnlyOneRotationHoldsTheKeyFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		return
+func TestFailedKeyWriteAllowsRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blabbrr.key")
+	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := writeAndClose(f, []byte("disposable")); err == nil {
+		t.Fatal("writing to a read-only descriptor succeeded")
+	}
+	ring, err := NewKeyring(GenerateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createInPlace(path, ring); err != nil {
+		t.Fatalf("the failed write blocked a retry: %v", err)
+	}
+	if err := createInPlace(path, ring); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("creating over the recovered key gave %v", err)
+	}
+}
+
+func TestOnlyOneRotationHoldsTheKeyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blabbrr.key")
 	unlock, err := LockKeyFile(path)
 	if err != nil {

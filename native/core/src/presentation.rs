@@ -1326,6 +1326,7 @@ pub struct NetworkDraft {
     pub account_password: Option<String>,
     pub server_password: Option<String>,
     pub invites: Vec<NetworkInvite>,
+    pub invite_base: Vec<String>,
     pub secrets: std::collections::HashMap<String, Option<String>>,
     pub legacy: bool,
 }
@@ -1405,12 +1406,14 @@ impl Chat {
     ) -> Option<NetworkEditor> {
         for value in [&mut draft.account_password, &mut draft.server_password]
             .into_iter()
-            .chain(draft.secrets.values_mut())
             .flatten()
         {
             if !value.is_empty() {
                 *value = "*".into();
             }
+        }
+        for value in draft.secrets.values_mut().flatten() {
+            *value = if value.trim().is_empty() { "" } else { "*" }.into();
         }
         self.query(json!({"kind":"networkEditor", "name":name,"settings":settings,"draft":draft,"saving":saving}))
     }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -150,6 +151,25 @@ func checkTracker(t *testing.T, store *Store) {
 	devices, err := store.PushDevices(ctx)
 	if err != nil || len(devices) != 1 || devices[0] != (domain.PushDevice{Endpoint: "https://push.example.invalid/1", P256dh: "device-key", Auth: "disposable-auth"}) {
 		t.Fatalf("the push devices are %+v (%v), want the registered one", devices, err)
+	}
+}
+
+func BenchmarkLegacyInviteConversion(b *testing.B) {
+	for _, size := range []int{256, 1024, 4096} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			l := legacySecrets{InviteCommands: make([]string, size)}
+			for i := range l.InviteCommands {
+				l.InviteCommands[i] = "Gate join disposable"
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				var config domain.NetworkConfig
+				l.into(&config)
+				if len(config.Invites) != size || len(config.Secrets.Commands) != size {
+					b.Fatal("not all commands were converted")
+				}
+			}
+		})
 	}
 }
 

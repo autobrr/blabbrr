@@ -83,38 +83,48 @@ func (s NetworkSecrets) Fields() map[SecretField]string {
 	return fields
 }
 
-// Put sets one value by its field. An empty value removes it.
-func (s *NetworkSecrets) Put(field SecretField, value string) {
-	text := string(field)
-	set := func(values *map[string]string, name string) {
-		copied := maps.Clone(*values)
-		if value == "" {
-			delete(copied, name)
-		} else {
-			if copied == nil {
-				copied = make(map[string]string)
-			}
-			copied[name] = value
-		}
-		*values = copied
+func (s *NetworkSecrets) group(field SecretField) (*map[string]string, string) {
+	if name, ok := strings.CutPrefix(string(field), channelKeyFields); ok {
+		return &s.ChannelKeys, name
 	}
-	switch {
-	case field == SecretServerPassword:
+	if id, ok := strings.CutPrefix(string(field), commandFields); ok {
+		return &s.Commands, id
+	}
+	if name, ok := strings.CutPrefix(string(field), inviteSecretFields); ok {
+		return &s.InviteSecrets, name
+	}
+	return nil, ""
+}
+
+// Put fills a new, unshared network. Use Replace to edit a saved network.
+func (s *NetworkSecrets) Put(field SecretField, value string) {
+	switch field {
+	case SecretServerPassword:
 		s.ServerPassword = value
-	case field == SecretAccountPassword:
+	case SecretAccountPassword:
 		s.AccountPassword = value
-	case strings.HasPrefix(text, channelKeyFields):
-		set(&s.ChannelKeys, strings.TrimPrefix(text, channelKeyFields))
-	case strings.HasPrefix(text, commandFields):
-		set(&s.Commands, strings.TrimPrefix(text, commandFields))
-	case strings.HasPrefix(text, inviteSecretFields):
-		set(&s.InviteSecrets, strings.TrimPrefix(text, inviteSecretFields))
+	default:
+		values, name := s.group(field)
+		if values == nil {
+			return
+		}
+		if value == "" {
+			delete(*values, name)
+			return
+		}
+		if *values == nil {
+			*values = make(map[string]string)
+		}
+		(*values)[name] = value
 	}
 }
 
 // Replace sets a value the owner entered or removed, so a saved value that
 // could not be read no longer stands in its place.
 func (s *NetworkSecrets) Replace(field SecretField, value string) {
+	if values, _ := s.group(field); values != nil {
+		*values = maps.Clone(*values)
+	}
 	s.Put(field, value)
 	s.Unreadable = slices.DeleteFunc(slices.Clone(s.Unreadable), func(each SecretField) bool { return each == field })
 }
@@ -139,10 +149,21 @@ const (
 )
 
 func (s NetworkSecrets) State(field SecretField) SecretState {
-	switch {
-	case !s.Readable(field):
+	if !s.Readable(field) {
 		return SecretUnreadable
-	case s.Fields()[field] != "":
+	}
+	var value string
+	switch field {
+	case SecretServerPassword:
+		value = s.ServerPassword
+	case SecretAccountPassword:
+		value = s.AccountPassword
+	default:
+		if values, name := s.group(field); values != nil {
+			value = (*values)[name]
+		}
+	}
+	if value != "" {
 		return SecretSaved
 	}
 	return SecretNone
@@ -203,26 +224,20 @@ func (c *NetworkConfig) AddInvite(command string, once bool) InviteCommand {
 	if len(SecretReferences(command)) == 0 {
 		return c.AddPrivateInvite(command, once)
 	}
-	invite := InviteCommand{ID: c.nextInviteID(), Once: once, Template: command}
-	c.Invites = append(slices.Clone(c.Invites), invite)
-	return invite
+	return c.addInvite(command, once)
 }
 
 func (c *NetworkConfig) AddPrivateInvite(command string, once bool) InviteCommand {
-	invite := InviteCommand{ID: c.nextInviteID(), Once: once}
-	c.Secrets.Replace(CommandField(invite.ID), command)
-	c.Invites = append(slices.Clone(c.Invites), invite)
+	invite := c.addInvite("", once)
+	c.Secrets.Put(CommandField(invite.ID), command)
 	return invite
 }
 
-func (c NetworkConfig) nextInviteID() string {
-	highest := 0
-	for _, each := range c.Invites {
-		if number, err := strconv.Atoi(strings.TrimPrefix(each.ID, "c")); err == nil {
-			highest = max(highest, number)
-		}
-	}
-	return "c" + strconv.Itoa(highest+1)
+func (c *NetworkConfig) addInvite(template string, once bool) InviteCommand {
+	c.LastInviteID++
+	invite := InviteCommand{ID: "c" + strconv.FormatUint(c.LastInviteID, 10), Once: once, Template: template}
+	c.Invites = append(c.Invites, invite)
+	return invite
 }
 
 const maxInviteLength = 490
@@ -303,16 +318,10 @@ func (c *NetworkConfig) PruneInvites() {
 			used[name] = true
 		}
 	}
-	for name := range c.Secrets.InviteSecrets {
-		if !used[name] {
-			c.Secrets.Replace(InviteSecretField(name), "")
-		}
-	}
-	for id := range c.Secrets.Commands {
-		if !whole[id] {
-			c.Secrets.Replace(CommandField(id), "")
-		}
-	}
+	c.Secrets.InviteSecrets = maps.Clone(c.Secrets.InviteSecrets)
+	maps.DeleteFunc(c.Secrets.InviteSecrets, func(name, _ string) bool { return !used[name] })
+	c.Secrets.Commands = maps.Clone(c.Secrets.Commands)
+	maps.DeleteFunc(c.Secrets.Commands, func(id, _ string) bool { return !whole[id] })
 	c.Secrets.Unreadable = slices.DeleteFunc(slices.Clone(c.Secrets.Unreadable), func(field SecretField) bool {
 		text := string(field)
 		if name, found := strings.CutPrefix(text, inviteSecretFields); found {

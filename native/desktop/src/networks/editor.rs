@@ -14,6 +14,7 @@ impl Form {
             website: self.get("website").into(),
             account_password: password("accountPassword"),
             server_password: password("serverPassword"),
+            invite_base: self.invite_base.clone(),
             invites: self
                 .invite_keys
                 .iter()
@@ -52,6 +53,7 @@ impl Window {
         self.form.set("nick", draft.nick);
         self.form.set("website", draft.website);
         self.form.set("tls", if draft.tls { "yes" } else { "" });
+        self.form.invite_base = draft.invite_base;
         for NetworkInvite { key, value, id } in draft.invites {
             self.form.invite_keys.push(key);
             self.form.set(&format!("invite-{key}"), value);

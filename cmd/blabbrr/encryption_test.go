@@ -84,6 +84,12 @@ func TestTheKeyCommandsRotateBackUpAndRestoreWithAKeyOutsideTheData(t *testing.T
 	if out, err := runBlabbrr(t, "", "encryption", "check", "--data-dir", backup, "--encryption-key-file", newest); err == nil || !strings.Contains(out, "MISSING from the key file") || !strings.Contains(out, "Could not decrypt the push signing key") {
 		t.Fatalf("checking the backup without its key said %q %v, want the unreadable value named", out, err)
 	}
+	if out, err := runBlabbrr(t, "", "encryption", "rotate-key", "--data-dir", backup, "--encryption-key-file", newest); err == nil || !strings.Contains(err.Error(), "unreadable") || strings.Contains(out, "Added key") {
+		t.Fatalf("rotating with an incomplete key file returned %v, want a refusal before writing", err)
+	}
+	if got := keyLines(t, newest); len(got) != 1 || got[0] != keys[0] {
+		t.Fatal("a refused rotation changed the key file")
+	}
 	if out, err := runBlabbrr(t, "", "encryption", "check", "--data-dir", data, "--encryption-key-file", newest); err != nil {
 		t.Fatalf("checking the rotated database with the new key alone said %q %v", out, err)
 	}

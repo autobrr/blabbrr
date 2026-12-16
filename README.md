@@ -296,6 +296,8 @@ The key is a file. On first start blabbrr writes `blabbrr.key` to the data folde
 
 Stop older servers and back up your data before upgrading. Keep backups made before encryption private. They can still contain readable credentials. If the upgrade stops partway through, close any other readers and restart blabbrr to finish it before compacting or importing history. You can still run `storage backup` first.
 
+After upgrading, reload the web client and update Rune before editing a network. The server rejects the old invite format so an edit cannot silently leave a command running. In **Edit network**, a pending one-time command appears alongside recurring invites until blabbrr sends it. You can replace or remove it there. A shared key lists every command that uses it.
+
 Keep the key outside `uploads/`. The copy commands stop if they find the configured key or the default key among your uploads.
 
 What the encryption protects depends on where the key is.
@@ -340,7 +342,7 @@ Stop the server, then rotate.
 ./blabbrr encryption rotate-key
 ```
 
-It adds a new key at the top of the key file and re-encrypts everything with it, in one transaction. The old keys stay in the file. Database backups taken before the rotation need them, so keep a copy of the key file for as long as you keep those backups, stored apart from them. Once blabbrr has started and logged an old key as unused, you can delete its line. `encryption check --data-dir` tells you whether a backup still needs it.
+The command checks that it can read every credential before changing the key file. If it stops here, run `./blabbrr encryption check` and restore any missing keys. Once the check passes, blabbrr adds a new key at the top of the file, then re-encrypts the credentials in one database transaction. The old keys stay in the file. Database backups taken before the rotation need them, so keep a copy of the key file for as long as you keep those backups, stored apart from them. Once blabbrr has started and logged an old key as unused, you can delete its line. `encryption check --data-dir` tells you whether a backup still needs it.
 
 When the key file is a read-only secret, run `./blabbrr encryption generate-key`, put the new key on the first line of the secret with the old key below it, and restart. blabbrr re-encrypts everything on start.
 

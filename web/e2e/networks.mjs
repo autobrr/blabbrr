@@ -254,10 +254,15 @@ if (shots !== null) {
   await ircKey.scrollIntoViewIfNeeded()
   await editor.screenshot({ path: `${shots}/invite-saved.png` })
 }
+await ircKey.fill("disposable-replacement")
+await ircKey.locator("..").getByRole("button", { name: "Show" }).click()
 await removeKey.click()
 check(await ircKey.isDisabled(), "removing the saved key is an explicit choice")
 await editor.getByRole("button", { name: "Keep saved IRC key" }).click()
 check(!await ircKey.isDisabled() && !await ircKey.inputValue(), "Undo keeps the saved key hidden")
+await ircKey.fill("another-replacement")
+check(await ircKey.evaluate(input => input.hasAttribute("data-masked")), "a replacement is masked after Remove and Undo")
+await ircKey.fill("")
 await removeKey.click()
 const removed = await saveInvites()
 check(

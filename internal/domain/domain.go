@@ -338,21 +338,22 @@ type ChannelConfig struct {
 }
 
 type NetworkConfig struct {
-	Username string          `json:"username,omitempty"`
-	Realname string          `json:"realname,omitempty"`
-	FromSoju string          `json:"fromSoju,omitempty"`
-	Name     string          `json:"name"`
-	Address  string          `json:"address"`
-	TLS      bool            `json:"tls"`
-	Nick     string          `json:"nick"`
-	Account  string          `json:"account,omitempty"`
-	Upstream string          `json:"upstream,omitempty"`
-	Website  string          `json:"website,omitempty"`
-	Channels []ChannelConfig `json:"channels"`
-	Ignored  []string        `json:"ignored,omitempty"`
-	Invites  []InviteCommand `json:"invites,omitempty"`
-	Disabled bool            `json:"disabled,omitzero"`
-	Secrets  NetworkSecrets  `json:"-"`
+	Username     string          `json:"username,omitempty"`
+	Realname     string          `json:"realname,omitempty"`
+	FromSoju     string          `json:"fromSoju,omitempty"`
+	Name         string          `json:"name"`
+	Address      string          `json:"address"`
+	TLS          bool            `json:"tls"`
+	Nick         string          `json:"nick"`
+	Account      string          `json:"account,omitempty"`
+	Upstream     string          `json:"upstream,omitempty"`
+	Website      string          `json:"website,omitempty"`
+	Channels     []ChannelConfig `json:"channels"`
+	Ignored      []string        `json:"ignored,omitempty"`
+	Invites      []InviteCommand `json:"invites,omitempty"`
+	LastInviteID uint64          `json:"lastInviteID,omitzero"`
+	Disabled     bool            `json:"disabled,omitzero"`
+	Secrets      NetworkSecrets  `json:"-"`
 }
 
 type SiteIcon struct {

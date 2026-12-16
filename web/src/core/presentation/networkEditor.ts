@@ -14,6 +14,7 @@ export type Draft = Pick<NetworkSettings, "address" | "tls" | "nick" | "account"
   accountPassword: string | null
   serverPassword: string | null
   invites: Invite[]
+  inviteBase: string[]
   secrets: Record<string, string | null>
   legacy: boolean
 }
@@ -25,6 +26,7 @@ export function initial(settings: NetworkSettings): Draft {
   const { address, tls, nick, account, website, inviteCommands, invites } = settings
   return {
     address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
+    inviteBase: invites?.map(({ id }) => id) ?? [],
     invites: invites?.map(({ id, template }, key) => ({ key, id, value: template ?? "" })) ?? inviteCommands.map((value, key) => ({ key, value })),
   }
 }
@@ -35,6 +37,11 @@ function password(value: string | null) {
 
 function saved(settings: NetworkSettings, row: Invite) {
   return row.id === undefined ? undefined : settings.invites?.find(({ id }) => id === row.id)
+}
+
+export function namedSecret(draft: Draft, name: string): string | null {
+  const value = Object.hasOwn(draft.secrets, name) ? draft.secrets[name] : undefined
+  return value === undefined ? "" : value
 }
 
 function names(draft: Draft): string[] {
@@ -53,6 +60,7 @@ export type Change = {
   website: string
   inviteCommands?: string[]
   invites?: InviteEdit[]
+  inviteBase?: string[]
   inviteSecrets?: Record<string, string | null>
 }
 
@@ -70,10 +78,11 @@ export function change(draft: Draft): Change {
   const used = names(draft)
   const inviteSecrets: Record<string, string | null> = {}
   for (const [name, value] of Object.entries(draft.secrets)) {
-    if (used.includes(name) && (value === null || value.trim() !== "")) inviteSecrets[name] = value
+    if (value === null || (used.includes(name) && value.trim() !== "")) inviteSecrets[name] = value
   }
   return {
     ...edit,
+    inviteBase: draft.inviteBase,
     invites: draft.invites.flatMap(({ id, value }): InviteEdit[] => {
       const text = value.trim()
       if (text !== "") return id === undefined ? [{ text }] : [{ id, text }]
@@ -122,8 +131,10 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
   const website = settings.guessedWebsite
   const used = draft.legacy ? [] : names(draft)
   const known = new Map(settings.inviteSecrets.map(({ name, state }) => [name, state]))
+  const pending: number[] = []
   const rows = draft.invites.map((row, index) => {
     const before = saved(settings, row)
+    if (before?.once) pending.push(index + 1)
     const whole = before !== undefined && before.template === undefined
     return {
       key: row.key, label: `Invite command ${index + 1}`, remove: `Remove invite command ${index + 1}`,
@@ -131,6 +142,9 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
       placeholder: !whole ? "" : before.state === "unreadable" ? unreadableHint : savedHint,
     }
   })
+  const once = pending.length === 0 ? "" : pending.length === 1
+    ? ` Command ${pending[0]} runs once and disappears after sending.`
+    : ` Commands ${list(pending)} run once and disappear after sending.`
   const fields = [
     { kind: "text", key: "address", label: "Server", required: true, hint: "The address and port, like irc.example.org:6697." },
     { kind: "check", key: "tls", label: "Use an encrypted connection (TLS)" },
@@ -142,13 +156,13 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
       kind: "invites", key: "invites", label: "Invite commands", add: "Add an invite command",
       hint: draft.legacy
         ? "blabbrr sends each one after it signs in: the bot's nick, then the message."
-        : `blabbrr sends each one after it signs in: the bot's nick, then the message. Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. A command without one stays hidden once you save it.`,
+        : `blabbrr sends each one after it signs in: the bot's nick, then the message. Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. A command without one stays hidden once you save it.${once}`,
       rows,
     },
     ...used.filter(validSecretName).map((name) => {
       const lines = draft.invites.flatMap(({ value }, index) => (secretReferences(value).includes(name) ? [index + 1] : []))
       return secret(
-        secretKey + name, secretLabel(name), known.get(name) ?? "none", draft.secrets[name] === null ? null : draft.secrets[name] ?? "",
+        secretKey + name, secretLabel(name), known.get(name) ?? "none", namedSecret(draft, name),
         `Fills ${secretReference(name)} in invite command ${list(lines)}. blabbrr adds it only as it sends the command.`,
       )
     }),
@@ -176,6 +190,6 @@ function invalid(draft: Draft, used: readonly string[], known: ReadonlyMap<strin
       return { field: `invite-${row.key}`, reason: `Name a key with lowercase letters, digits and underscores, such as ${secretReference("irc_key")}.` }
     }
   }
-  const missing = used.find((name) => (known.get(name) ?? "none") === "none" && !(draft.secrets[name] ?? "").trim())
+  const missing = used.find((name) => (known.get(name) ?? "none") === "none" && !(namedSecret(draft, name) ?? "").trim())
   return missing === undefined ? null : { field: secretKey + missing, reason: `Type the ${secretLabel(missing)} that ${secretReference(missing)} stands for, or take it out of the command.` }
 }

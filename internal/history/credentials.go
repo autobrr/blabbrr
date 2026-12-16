@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/encryption"
@@ -220,6 +221,13 @@ func openNetwork(keys *encryption.Keyring, id domain.NetworkID, blob string) (do
 		return domain.NetworkConfig{}, stored, fmt.Errorf("decode network %d: %w", id, err)
 	}
 	config := stored.Config
+	if config.LastInviteID == 0 {
+		for _, invite := range config.Invites {
+			if n, err := strconv.ParseUint(strings.TrimPrefix(invite.ID, "c"), 10, 64); err == nil {
+				config.LastInviteID = max(config.LastInviteID, n)
+			}
+		}
+	}
 	if stored.Legacy != nil {
 		stored.Legacy.into(&config)
 	}
@@ -522,6 +530,13 @@ func RotateKeys(ctx context.Context, database, keyFile string) (report KeyReport
 		if err := sealedOnly(ctx, db); err != nil {
 			return err
 		}
+		current, err := inspectKeys(ctx, db, ring)
+		if err != nil {
+			return err
+		}
+		if len(current.Unreadable) != 0 {
+			return errors.New("cannot rotate with unreadable credentials. The key file is unchanged. Run encryption check and restore any missing keys first")
+		}
 		next, err := ring.WithNewKey()
 		if err != nil {
 			return err
@@ -531,7 +546,10 @@ func RotateKeys(ctx context.Context, database, keyFile string) (report KeyReport
 		}
 		report, err = reseal(ctx, db, next)
 		if err != nil {
-			return fmt.Errorf("could not re-encrypt credentials. The key file holds the new key and the old ones, so every value still opens. Run rotate-key again, or start blabbrr, to finish: %w", err)
+			return fmt.Errorf("could not re-encrypt credentials. The key file holds the new key and the old ones. Run rotate-key again, or start blabbrr, to finish: %w", err)
+		}
+		if len(report.Unreadable) != 0 {
+			return errors.New("rotation left unreadable credentials. Keep all keys and run encryption check")
 		}
 		return nil
 	})
@@ -603,20 +621,23 @@ func inspectKeys(ctx context.Context, db queryer, ring *encryption.Keyring) (Key
 
 func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, error) {
 	changed := 0
-	fresh := func(scope encryption.Scope, sealed string) (string, bool) {
+	fresh := func(scope encryption.Scope, sealed string) (string, error) {
 		if id, _ := encryption.SealedKeyID(sealed); sealed == "" || id == keys.CurrentKeyID() {
-			return sealed, false
+			return sealed, nil
 		}
 		plain, err := keys.Open(scope, sealed)
+		if errors.Is(err, encryption.ErrUnreadable) {
+			return sealed, nil
+		}
 		if err != nil {
-			return sealed, false
+			return "", err
 		}
 		next, err := keys.Seal(scope, plain)
 		if err != nil {
-			return sealed, false
+			return "", err
 		}
 		changed++
-		return next, true
+		return next, nil
 	}
 	networks, err := storedNetworks(ctx, tx)
 	if err != nil {
@@ -625,9 +646,12 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 	for _, network := range networks {
 		moved := false
 		for field, sealed := range network.stored.Sealed {
-			next, did := fresh(networkScope(network.id, field), sealed)
+			next, err := fresh(networkScope(network.id, field), sealed)
+			if err != nil {
+				return 0, fmt.Errorf("re-encrypt network %d: %w", network.id, err)
+			}
 			network.stored.Sealed[field] = next
-			moved = moved || did
+			moved = moved || next != sealed
 		}
 		if !moved {
 			continue
@@ -645,7 +669,9 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("read the push keys: %w", err)
 	}
-	if next, did := fresh(pushPrivateScope, private); err == nil && did {
+	if next, err := fresh(pushPrivateScope, private); err != nil {
+		return 0, fmt.Errorf("re-encrypt push signing key: %w", err)
+	} else if next != private {
 		if _, err := tx.ExecContext(ctx, `UPDATE push_keys SET private = ? WHERE id = 1`, next); err != nil {
 			return 0, fmt.Errorf("encrypt the push signing key again: %w", err)
 		}
@@ -662,8 +688,11 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 		return 0, fmt.Errorf("read the push devices: %w", err)
 	}
 	for _, device := range devices {
-		next, did := fresh(pushDeviceScope(device.Endpoint), device.Auth)
-		if !did {
+		next, err := fresh(pushDeviceScope(device.Endpoint), device.Auth)
+		if err != nil {
+			return 0, fmt.Errorf("re-encrypt push subscription: %w", err)
+		}
+		if next == device.Auth {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE push_devices SET auth = ? WHERE endpoint = ?`, next, device.Endpoint); err != nil {

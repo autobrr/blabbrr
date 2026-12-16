@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -567,11 +568,17 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		Account         string               `json:"account"`
 		AccountPassword *string              `json:"accountPassword"`
 		ServerPassword  *string              `json:"serverPassword"`
+		InviteCommands  jsontext.Value       `json:"inviteCommands"`
+		InviteBase      []string             `json:"inviteBase"`
 		Invites         []bouncer.InviteEdit `json:"invites"`
 		InviteSecrets   map[string]*string   `json:"inviteSecrets"`
 		Website         string               `json:"website"`
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if body.InviteCommands != nil {
+		respondError(w, http.StatusBadRequest, "Please update your client and reopen Edit network. No changes were saved.")
 		return
 	}
 	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
@@ -581,6 +588,7 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		Account:         body.Account,
 		AccountPassword: body.AccountPassword,
 		ServerPassword:  body.ServerPassword,
+		InviteBase:      body.InviteBase,
 		Invites:         body.Invites,
 		InviteSecrets:   body.InviteSecrets,
 		Website:         body.Website,

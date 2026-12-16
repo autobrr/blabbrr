@@ -8,10 +8,13 @@ import (
 	"syscall"
 )
 
-func lockFile(f *os.File) error {
+func lockFile(f *os.File) (func(), error) {
 	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return ErrKeyFileLocked
+		return nil, ErrKeyFileLocked
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
 }

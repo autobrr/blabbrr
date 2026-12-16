@@ -125,6 +125,7 @@ pub struct Form {
     pub trackers: blabbrr_core::Trackers,
     pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
+    pub invite_base: Vec<String>,
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
     pub account: settings::AccountForm,

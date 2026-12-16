@@ -26,6 +26,7 @@ func reachedDifferently(before, after domain.NetworkConfig) bool {
 // command with no template is secret as a whole, and only its state is told.
 type InviteSetting struct {
 	ID       string             `json:"id"`
+	Once     bool               `json:"once,omitzero"`
 	Template string             `json:"template,omitempty"`
 	State    domain.SecretState `json:"state"`
 }
@@ -73,7 +74,8 @@ type NetworkEdit struct {
 	AccountPassword *string
 	ServerPassword  *string
 	// Invites replaces the invite commands. Nil keeps them, for a client that cannot show them.
-	Invites []InviteEdit
+	Invites    []InviteEdit
+	InviteBase []string
 	// InviteSecrets replaces the named values, and removes the ones set to nil or to nothing.
 	InviteSecrets map[string]*string
 	Website       string
@@ -107,10 +109,7 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 		settings.HasAccountPassword = settings.AccountPasswordState != domain.SecretNone
 		settings.HasServerPassword = settings.ServerPasswordState != domain.SecretNone
 		for _, invite := range config.Invites {
-			if invite.Once {
-				continue
-			}
-			setting := InviteSetting{ID: invite.ID, Template: invite.Template, State: domain.SecretNone}
+			setting := InviteSetting{ID: invite.ID, Once: invite.Once, Template: invite.Template, State: domain.SecretNone}
 			if invite.Template == "" {
 				setting.State = config.Secrets.State(domain.CommandField(invite.ID))
 			}
@@ -128,9 +127,10 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 	})
 }
 
-// applyInvites turns the rows of an edit into the saved commands. The
-// one-time commands are not part of an edit and stay as they are.
 func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
+	if edit.InviteBase != nil && !slices.EqualFunc(edit.InviteBase, config.Invites, func(id string, invite domain.InviteCommand) bool { return id == invite.ID }) {
+		return fmt.Errorf("%w: invite commands changed. Open Edit network again", ErrInvalid)
+	}
 	for name, value := range edit.InviteSecrets {
 		if !domain.ValidSecretName(name) || (value != nil && strings.ContainsAny(*value, "\r\n\x00")) {
 			return fmt.Errorf("%w: name an invite value with lowercase letters, digits and underscores, and keep it on one line", ErrInvalid)
@@ -142,25 +142,23 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 		config.Secrets.Replace(domain.InviteSecretField(name), replacement)
 	}
 	if edit.Invites != nil {
-		if len(edit.Invites) > maxInvites {
+		if len(edit.Invites) > max(maxInvites, len(config.Invites)) {
 			return fmt.Errorf("%w: a network takes up to %d invite commands", ErrInvalid, maxInvites)
 		}
-		before := config.Invites
-		var kept []domain.InviteCommand
-		for _, invite := range before {
-			if invite.Once {
-				kept = append(kept, invite)
-			}
+		before := make(map[string]domain.InviteCommand, len(config.Invites))
+		for _, invite := range config.Invites {
+			before[invite.ID] = invite
 		}
-		seen := make(map[string]bool, len(edit.Invites))
+		config.Invites = nil
+		config.Secrets.Commands = maps.Clone(config.Secrets.Commands)
 		for _, row := range edit.Invites {
-			at := slices.IndexFunc(before, func(invite domain.InviteCommand) bool { return invite.ID == row.ID && !invite.Once })
-			if row.ID != "" && (at < 0 || seen[row.ID]) || row.ID == "" && row.Text == nil {
+			prior, found := before[row.ID]
+			if row.ID != "" && !found || row.ID == "" && row.Text == nil {
 				return fmt.Errorf("%w: an invite command changed since you opened the settings. Open them again", ErrInvalid)
 			}
-			seen[row.ID] = true
+			delete(before, row.ID)
 			if row.Text == nil {
-				kept = append(kept, before[at])
+				config.Invites = append(config.Invites, prior)
 				continue
 			}
 			text := strings.TrimSpace(*row.Text)
@@ -170,13 +168,12 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 			if err := domain.CheckInvite(text); err != nil {
 				return fmt.Errorf("%w: %w", ErrInvalid, err)
 			}
-			if at >= 0 && before[at].Template != "" && before[at].Template == text {
-				kept = append(kept, before[at])
-				continue
+			if prior.Template == text {
+				config.Invites = append(config.Invites, prior)
+			} else {
+				config.AddInvite(text, prior.Once)
 			}
-			kept = append(kept, config.AddInvite(text, false))
 		}
-		config.Invites = kept
 	}
 	config.PruneInvites()
 	return nil
@@ -280,7 +277,9 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 			return 0, err
 		}
 		config := b.configOf(running)
-		if !slices.ContainsFunc(config.Channels, sameChannel(name)) {
+		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
+			name = config.Channels[at].Name
+		} else {
 			config.Channels = append(slices.Clone(config.Channels), domain.ChannelConfig{Name: name})
 		}
 		if key != "" {
@@ -314,6 +313,9 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 			return struct{}{}, err
 		}
 		config := b.configOf(running)
+		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
+			name = config.Channels[at].Name
+		}
 		config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
 		for channel := range config.Secrets.ChannelKeys {
 			if domain.Fold(channel) == domain.Fold(name) {

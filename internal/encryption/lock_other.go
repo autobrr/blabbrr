@@ -1,9 +1,12 @@
-//go:build !(linux || darwin || freebsd || netbsd || openbsd || dragonfly)
+//go:build !(linux || darwin || freebsd || netbsd || openbsd || dragonfly || windows)
 
 package encryption
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
-func lockFile(*os.File) error {
-	return nil
+func lockFile(*os.File) (func(), error) {
+	return nil, errors.ErrUnsupported
 }

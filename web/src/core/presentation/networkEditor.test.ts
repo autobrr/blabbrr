@@ -74,6 +74,42 @@ describe("editing a network", () => {
     expect(change(draft).inviteSecrets).toEqual({})
   })
 
+  it("checks a key named constructor using only the owner's entries", () => {
+    const draft = initial(current)
+    draft.invites[0]!.value = "bot join ${secret:constructor}"
+    expect(panel(current, draft, false).invalid?.field).toBe("secret-constructor")
+    draft.secrets["constructor"] = "   "
+    expect(panel(current, draft, false).invalid?.field).toBe("secret-constructor")
+    draft.secrets["constructor"] = "disposable"
+    expect(panel(current, draft, false).invalid).toBeNull()
+    expect(change(draft).inviteSecrets).toEqual({ constructor: "disposable" })
+  })
+
+  it("retains explicit removals but drops unused typed keys", () => {
+    const draft = initial(current)
+    draft.secrets = { irc_key: null, unused: "disposable" }
+    draft.invites.shift()
+    expect(change(draft).inviteSecrets).toEqual({ irc_key: null })
+  })
+
+  it("identifies pending one-time commands and their key even after reordering", () => {
+    const settings = { ...current, invites: [
+      ...current.invites!,
+      { id: "c5", template: "bot link ${secret:irc_key}", state: "none" as const, once: true },
+      { id: "c6", state: "unreadable" as const, once: true },
+    ] }
+    const draft = initial(settings)
+    draft.invites.shift()
+    const view = panel(settings, draft, false)
+    const group = view.fields.find((field) => field.kind === "invites")!
+    expect(group.hint).toContain("Commands 3 and 4 run once")
+    expect(rows(view)[3]).toMatchObject({ masked: true, placeholder: "Unreadable. Retype it." })
+    expect(secrets(view).find((field) => field.key === "secret-irc_key")?.hint).toContain("invite command 3.")
+    expect(change(draft).inviteBase).toEqual(["c1", "c2", "c4", "c5", "c6"])
+    draft.invites.pop()
+    expect(panel(settings, draft, false).fields.find((field) => field.kind === "invites")?.hint).toContain("Command 3 runs once")
+  })
+
   it("sends whole commands to a server that knows nothing else, one per row, including pipes", () => {
     const draft = initial(settings)
     draft.invites.unshift({ key: 2, value: " " })

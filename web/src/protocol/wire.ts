@@ -114,7 +114,7 @@ export const networkSettings = z.object({
     .array(z.string())
     .nullish()
     .transform((commands) => commands ?? []),
-  invites: z.array(z.object({ id: z.string(), template: z.string().optional(), state: secretState })).optional(),
+  invites: z.array(z.object({ id: z.string(), template: z.string().optional(), once: z.boolean().optional(), state: secretState })).optional(),
   inviteSecrets: z
     .array(z.object({ name: z.string(), state: secretState, usedBy: z.array(z.string()).nullish().transform((ids) => ids ?? []) }))
     .nullish()

@@ -186,6 +186,107 @@ func TestInsertingAnInvitePreservesTheHiddenCommandAndItsIdentity(t *testing.T) 
 	}
 }
 
+func TestDeletedInviteCannotBeEditedThroughAnOldID(t *testing.T) {
+	started := startChat(t)
+	b, ctx := started.bouncer, t.Context()
+	id := started.bufferNamed(t, "#lounge").Network
+	if _, err := b.SetConnected(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	edit := NetworkEdit{Address: started.server.Addr(), Nick: "reader"}
+	save := func(rows ...InviteEdit) []InviteSetting {
+		t.Helper()
+		edit.Invites = rows
+		if _, err := b.EditNetwork(ctx, id, edit); err != nil {
+			t.Fatal(err)
+		}
+		view, err := b.NetworkSettings(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view.Invites
+	}
+	initial := save(InviteEdit{Text: new("Gate first")}, InviteEdit{Text: new("Gate second")})
+	keep := InviteEdit{ID: initial[0].ID}
+	save(keep)
+	replacement := save(keep, InviteEdit{Text: new("Gate successor")})
+	if replacement[1].ID == initial[1].ID {
+		t.Error("the replacement reused the ID of the deleted command")
+	}
+	edit.InviteBase = []string{keep.ID, initial[1].ID}
+	edit.Invites = []InviteEdit{keep}
+	if _, err := b.EditNetwork(ctx, id, edit); !errors.Is(err, ErrInvalid) {
+		t.Errorf("stale removal returned %v", err)
+	}
+	edit.InviteBase = nil
+	edit.Invites = []InviteEdit{keep, {ID: initial[1].ID, Text: new("Gate stale")}}
+	if _, err := b.EditNetwork(ctx, id, edit); !errors.Is(err, ErrInvalid) {
+		t.Errorf("stale edit returned %v", err)
+	}
+	networks, err := b.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines, _ := networks[0].Config.InviteLines(false); !slices.Equal(lines, []string{"Gate first", "Gate successor"}) {
+		t.Error("the saved successor did not survive the stale edit")
+	}
+}
+
+func TestPendingInvitesStayEditableUntilSent(t *testing.T) {
+	started := startChat(t)
+	b, ctx := started.bouncer, t.Context()
+	config := domain.NetworkConfig{Name: "other", Address: started.server.Addr(), Nick: "reader", Disabled: true}
+	config.AddInvite("Gate enter ${secret:irc_key}", false)
+	config.AddInvite("Gate link ${secret:irc_key}", true)
+	config.AddInvite("Gate disposable-whole", true)
+	config.Secrets.Put(domain.InviteSecretField("irc_key"), "disposable-pass")
+	status, err := b.AddNetwork(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := status.ID
+	settings, err := b.NetworkSettings(ctx, id)
+	if err != nil || len(settings.Invites) != 3 || len(settings.InviteSecrets) != 1 {
+		t.Fatalf("got %d commands and %d values, want all three commands and one shared value: %v", len(settings.Invites), len(settings.InviteSecrets), err)
+	}
+	rows := settings.Invites
+	data, err := json.Marshal(settings)
+	if err != nil || strings.Contains(string(data), "disposable-") || strings.Count(string(data), `"once":true`) != 2 || !slices.Equal(settings.InviteSecrets[0].UsedBy, []string{rows[0].ID, rows[1].ID}) {
+		t.Fatal("wanted only safe templates, both one-time markers and both uses of the same key")
+	}
+	edit := NetworkEdit{Address: started.server.Addr(), Nick: "reader",
+		Invites:       []InviteEdit{{ID: rows[0].ID}, {ID: rows[1].ID}, {ID: rows[2].ID, Text: new("Gate replacement")}},
+		InviteSecrets: map[string]*string{"irc_key": new("disposable-repaired")},
+	}
+	if _, err := b.EditNetwork(ctx, id, edit); err != nil {
+		t.Fatal(err)
+	}
+	networks, err := b.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines, problems := networks[1].Config.InviteLines(true); !slices.Equal(lines, []string{"Gate link disposable-repaired", "Gate replacement"}) || len(problems) != 0 {
+		t.Fatal("the pending commands did not keep their one-time behavior")
+	}
+	edit.Invites, edit.InviteSecrets = edit.Invites[:1], nil
+	edit.InviteBase = []string{rows[0].ID, rows[1].ID, rows[2].ID}
+	if _, err := b.EditNetwork(ctx, id, edit); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("the old editor could remove the replaced one-time command: %v", err)
+	}
+	edit.InviteBase[2] = networks[1].Config.Invites[2].ID
+	if _, err := b.EditNetwork(ctx, id, edit); err != nil {
+		t.Fatal(err)
+	}
+	networks, err = b.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := networks[1].Config
+	if len(c.Invites) != 1 || c.Invites[0].Once || len(c.Secrets.Commands) != 0 || c.Secrets.InviteSecrets["irc_key"] != "disposable-repaired" {
+		t.Fatal("removing the pending commands should leave only the regular command and its key")
+	}
+}
+
 func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 	ctx := t.Context()
 	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Accounts: map[string]string{"reader": "disposable-account"}, Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
@@ -198,7 +299,7 @@ func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := first.SaveNetwork(ctx, domain.NetworkConfig{Name: "simnet", Address: server.Addr(), Nick: "reader", Account: "reader",
-		Channels: []domain.ChannelConfig{{Name: "#lounge"}}, Secrets: domain.NetworkSecrets{AccountPassword: "disposable-account"}}); err != nil {
+		Channels: []domain.ChannelConfig{{Name: "#lounge"}}, Secrets: domain.NetworkSecrets{AccountPassword: "disposable-account", ChannelKeys: map[string]string{"#lounge": "disposable-key"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Close(ctx); err != nil {
@@ -237,6 +338,13 @@ func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 	settings, err := b.NetworkSettings(ctx, status.ID)
 	if err != nil || settings.AccountPasswordState != domain.SecretUnreadable || !settings.HasAccountPassword {
 		t.Fatalf("the settings read %+v (%v), want the account password reported unreadable", settings, err)
+	}
+	if err := b.rememberKey(ctx, status.ID, "#LOUNGE", ""); err != nil {
+		t.Fatal(err)
+	}
+	networks, err := store.Networks(ctx)
+	if err != nil || !networks[0].Config.Secrets.Readable(domain.ChannelKeyField("#lounge")) {
+		t.Fatalf("the removed channel key is still stored as unreadable: %v", err)
 	}
 	if _, err := b.EditNetwork(ctx, status.ID, NetworkEdit{Address: server.Addr(), Nick: "reader", Account: "reader", Website: "example.org"}); err != nil {
 		t.Fatal(err)

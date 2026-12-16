@@ -58,7 +58,7 @@ function InviteInput({ masked, ...props }: { masked: boolean } & React.Component
 const named = "secret-"
 
 function secretValue(draft: networkEditor.Draft, key: string): string {
-  return (key.startsWith(named) ? draft.secrets[key.slice(named.length)] : draft[key as "accountPassword" | "serverPassword"]) ?? ""
+  return (key.startsWith(named) ? networkEditor.namedSecret(draft, key.slice(named.length)) : draft[key as "accountPassword" | "serverPassword"]) ?? ""
 }
 
 function setSecret(draft: networkEditor.Draft, key: string, value: string | null): networkEditor.Draft {
