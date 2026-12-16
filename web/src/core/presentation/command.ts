@@ -35,44 +35,87 @@ export function nickActions(nick: string): { command: NickCommand; label: string
   ]
 }
 
-const commands: readonly [name: string, usage: string, scope?: "channel" | "query" | "conversation"][] = [
-  ["/join", "#channel [key]"],
-  ["/query", "nick [message]"],
-  ["/msg", "target message"],
-  ["/me", "action", "conversation"],
-  ["/close", closePrivateChat, "query"],
-  ["/nick", "new nickname"],
-  ["/whois", "nick"],
-  ["/away", "[message]"],
-  ["/back", "Return from away"],
-  ["/ignore", "[nick or mask]"],
-  ["/unignore", "nick or mask"],
-  ["/list", "[pattern]"],
-  ["/notice", "nick or channel · text"],
-  ["/part", "[#channel] [reason]"],
-  ["/invite", "nick [#channel]"],
-  ["/topic", "new topic", "channel"],
-  ["/mode", "[#channel] modes"],
-  ["/kick", "nick [reason]", "channel"],
-  ["/ban", "nick or mask", "channel"],
-  ["/unban", "nick or mask", "channel"],
-  ["/kickban", "nick [reason]", "channel"],
-  ["/quiet", "nick or mask", "channel"],
-  ["/unquiet", "nick or mask", "channel"],
-  ["/voice", "nick", "channel"],
-  ["/devoice", "nick", "channel"],
-  ["/op", "nick", "channel"],
-  ["/deop", "nick", "channel"],
-  ["/quote", "raw IRC line"],
-  ["/raw", "raw IRC line"],
-  ["/leave", "[#channel] [reason]"],
+export function operatorPanel(prompt: { networkName: string; name: string; busy: boolean; error: string | null }) {
+  return {
+    title: `${prompt.networkName} · Operator sign-in`,
+    name: prompt.name,
+    nameLabel: "Operator name",
+    passwordLabel: "Password",
+    action: prompt.busy ? "Signing in…" : "Sign in",
+    cancel: "Cancel",
+    busy: prompt.busy,
+    error: prompt.error,
+  }
+}
+
+type Command = readonly [name: string, usage: string, hint: string, scope?: "channel" | "query" | "conversation"]
+
+function operator(name: string, usage: string, hint: string): Command {
+  return [name, usage, hint + " IRC operator only. Syntax varies by server."]
+}
+
+const commands: readonly Command[] = [
+  ["/join", "#channel [key]", "Join a channel."],
+  ["/query", "nick [message]", "Open a private chat."],
+  ["/msg", "target message", "Send a message to a nick or channel."],
+  ["/me", "action", "Describe what you’re doing.", "conversation"],
+  ["/close", closePrivateChat, "Remove this chat from the sidebar.", "query"],
+  ["/nick", "new nickname", "Change your nickname on this network."],
+  ["/who", "[mask]", "List matching users. Filters vary by server."],
+  ["/whois", "nick", "Look up a user on this network."],
+  ["/whowas", "nick [count]", "Look up a nickname that’s no longer in use."],
+  ["/away", "[message]", "Set your away message."],
+  ["/back", "Return from away", "Clear your away message."],
+  ["/ignore", "[nick or mask]", "Ignore someone or list your ignores."],
+  ["/unignore", "nick or mask", "Remove an ignore."],
+  ["/list", "[pattern]", "Find channels on this network."],
+  ["/notice", "nick or channel · text", "Send a notice."],
+  ["/part", "[#channel] [reason]", "Leave a channel."],
+  ["/invite", "nick [#channel]", "Invite someone to a channel."],
+  ["/topic", "new topic", "Change this channel’s topic.", "channel"],
+  ["/mode", "[#channel] modes", "Change modes. Flags vary by server."],
+  ["/kick", "nick [reason]", "Remove someone from this channel.", "channel"],
+  ["/ban", "nick or mask", "Set a channel ban.", "channel"],
+  ["/unban", "nick or mask", "Remove a channel ban.", "channel"],
+  ["/kickban", "nick [reason]", "Ban someone and remove them from this channel.", "channel"],
+  ["/quiet", "nick or mask", "Silence someone in this channel.", "channel"],
+  ["/unquiet", "nick or mask", "Remove a channel quiet.", "channel"],
+  ["/voice", "nick", "Give someone a voice in a moderated channel.", "channel"],
+  ["/devoice", "nick", "Remove someone’s voice in this channel.", "channel"],
+  ["/op", "nick", "Grant channel operator status.", "channel"],
+  ["/deop", "nick", "Remove channel operator status.", "channel"],
+  ["/quote", "raw IRC line", "Send one IRC line to the server."],
+  ["/raw", "raw IRC line", "Send one IRC line to the server."],
+  ["/leave", "[#channel] [reason]", "Leave a channel."],
+  ["/motd", "[server]", "Read the server’s message of the day."],
+  ["/version", "[server]", "Show the server software version."],
+  ["/time", "[server]", "Show the server’s local time."],
+  ["/links", "[[server] mask]", "List linked servers."],
+  ["/admin", "[server]", "Show the server administrator’s contact details."],
+  ["/ison", "nick [nick …]", "Check which nicknames are online."],
+  ["/oper", "[name]", "Sign in as an IRC operator. Enter the password in the sign-in form."],
+  operator("/sajoin", "nick #channel", "Make someone join a channel."),
+  operator("/sapart", "nick #channel [:reason]", "Make someone leave a channel."),
+  operator("/samode", "target modes [args]", "Override user or channel modes."),
+  ["/kill", "nick :reason", "Disconnect a user. IRC operator only."],
+  ["/wallops", ":message", "Notify users listening for wallops. Some servers require an IRC operator."],
+  operator("/globops", ":message", "Notify IRC operators across the network."),
+  operator("/rehash", "[server]", "Reload the server configuration."),
+  ["/stats", "[query] [server]", "Show statistics. Queries and IRC operator requirements vary by server."],
+  ["/trace", "[target]", "Trace a connection. Some servers require an IRC operator."],
+  operator("/kline", "[duration] mask :reason", "Ban a host on this server."),
+  operator("/unkline", "mask", "Remove a local host ban."),
+  operator("/gline", "[duration] mask :reason", "Ban a host across the network."),
+  operator("/ungline", "mask", "Remove a network host ban."),
+  operator("/zline", "[duration] IP :reason", "Ban an IP address."),
+  operator("/unzline", "IP", "Remove an IP ban."),
 ]
 
 export function commandSuggestions(prefix: string, room: string) {
   const match = prefix.toLowerCase()
-  const choices = commands.filter(([name, , scope]) =>
+  const choices = commands.filter(([name, , , scope]) =>
     name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")))
-  return room === "query" ? choices.map((entry) => entry[0] === "/whois" ? ["/whois", "[nick]"] as const : entry) : choices
+  return room === "query" ? choices.map((entry) => entry[0] === "/whois" ? ["/whois", "[nick]", entry[2]] as const : entry) : choices
 }
 
 export function recallable(text: string, room: string) {

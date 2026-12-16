@@ -128,6 +128,12 @@ impl Chat {
     ) -> Option<Edit> {
         self.query(json!({"kind":"complete","text":text,"caret":text[..pos].encode_utf16().count(),"nick":nick,"previous":previous}))
     }
+    pub fn guard_draft(&self, text: &str) -> Option<String> {
+        if !text.trim_start().starts_with('/') {
+            return None;
+        }
+        self.query(json!({"kind":"guardDraft","text":text}))
+    }
     pub fn draft_reply(&self, id: u64) -> Option<PendingReply> {
         self.query(json!({"kind":"draftReply","id":id}))
     }
@@ -145,6 +151,7 @@ pub struct MentionCursor {
 #[derive(Deserialize, serde::Serialize)]
 pub struct MentionPoint {
     pub key: String,
+    pub keyboard: bool,
     pub index: usize,
 }
 
@@ -159,6 +166,7 @@ pub enum MentionAction {
 #[derive(Deserialize)]
 pub struct MentionPanel {
     pub key: String,
+    pub command: bool,
     pub label: String,
     pub active: Option<usize>,
     pub options: Vec<MentionOption>,

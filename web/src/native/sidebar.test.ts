@@ -13,7 +13,7 @@ function initial(): State {
       id: i + 1, network: 1, name: `#room${i}`, kind: "channel", muted: false, closed: false,
       readUpTo: 0, newest: 1, unread: 1, mentions: 0, topic: { text: `News for room ${i}` },
     })),
-    active: 1, preferences: defaultPreferences, savedPreferences: defaultPreferences, pendingPreviews: new Map(),
+    link: "live", active: 1, preferences: defaultPreferences, savedPreferences: defaultPreferences, pendingPreviews: new Map(),
   }
 }
 
@@ -73,4 +73,13 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
     expect(projection).toEqual(roomChanges(next))
     state = next
   }
+})
+
+it("hides confirmed operator status while the live connection is unavailable", () => {
+  const state = initial()
+  const confirmed = { ...state, networks: state.networks.map(network => ({ ...network, connection: "first", operator: true })) }
+  const offline: State = { ...confirmed, link: "reconnecting" }
+  expect(roomChanges(confirmed, state).sidebar?.caption).toBe("IRC operator · Simnet")
+  expect(roomChanges(offline, confirmed).sidebar?.caption).toBe("Simnet")
+  expect(roomChanges(state, offline).sidebar?.caption).toBe("Simnet")
 })

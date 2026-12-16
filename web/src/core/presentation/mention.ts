@@ -117,7 +117,7 @@ export function insertMention(text: string, query: MentionQuery, nick: string): 
   return { text: `${addressed}${after.startsWith(" ") ? after : ` ${after}`}`, caret: addressed.length + 1 }
 }
 
-export type MentionPoint = { readonly key: string; readonly index: number }
+export type MentionPoint = { readonly key: string; readonly index: number; readonly keyboard?: boolean }
 
 export function mentionPanel(
   room: Pick<Buffer, "kind" | "name">,
@@ -130,11 +130,11 @@ export function mentionPanel(
   if (!query) return null
   if (query.command) {
     const { stem, start } = query
-    const options = commandSuggestions(stem, room.kind).map(([nick, activity]) => ({
-      nick, activity, mark: null,
+    const options = commandSuggestions(stem, room.kind).map(([nick, activity, hint]) => ({
+      nick, activity, hint, mark: null,
       highlight: { before: "", text: nick.slice(0, stem.length), after: nick.slice(stem.length) },
     }))
-    return options.length ? { start, key: stem.toLowerCase(), label: "Commands", options, note: null } : null
+    return options.length ? { start, key: stem.toLowerCase(), command: true, label: "Commands", options, note: null } : null
   }
   if (room.kind === "server") return null
   const people = room.kind === "query" ? [{ nick: room.name }] : members ?? speakers.map((nick) => ({ nick }))
@@ -151,7 +151,7 @@ export function mentionPanel(
   } else if (rest > 0) {
     note = `${rest} ${rest === 1 ? "more nick matches" : "more nicks match"}. Type more letters to narrow it down.`
   }
-  return { start, key: `${start}:${stem}`, label: "People to mention", options, note }
+  return { start, key: `${start}:${stem}`, command: false, label: "People to mention", options, note }
 }
 
 export type MentionPanel = NonNullable<ReturnType<typeof mentionPanel>>
@@ -161,15 +161,20 @@ export function activeMention(panel: MentionPanel | null, point: MentionPoint | 
   return point?.key === panel.key ? Math.min(point.index, panel.options.length - 1) : 0
 }
 
-export function steerMention(panel: MentionPanel, active: number, key: string, plain: boolean) {
+export function mentionNote(panel: MentionPanel, active: number) {
+  const hit = panel.options[active]
+  return hit && "hint" in hit && typeof hit.hint === "string" ? hit.hint : panel.note
+}
+
+export function steerMention(panel: MentionPanel, active: number, key: string, plain: boolean, point?: MentionPoint | null) {
   if (key === "Escape") return { kind: "dismiss", start: panel.start } as const
   const count = panel.options.length
   if (!count || !plain) return null
   if (key === "ArrowDown" || key === "ArrowUp") {
-    return { kind: "point", key: panel.key, index: (active + (key === "ArrowDown" ? 1 : count - 1)) % count } as const
+    return { kind: "point", key: panel.key, keyboard: true, index: (active + (key === "ArrowDown" ? 1 : count - 1)) % count } as const
   }
   const hit = panel.options[active]
-  if (key === "Enter" && panel.key.startsWith("/") && panel.key === hit?.nick) return null
+  if (key === "Enter" && panel.key.startsWith("/") && !(point?.keyboard && point.key === panel.key && point.index === active)) return null
   if ((key === "Enter" || key === "Tab") && hit) return { kind: "pick", nick: hit.nick } as const
   return null
 }

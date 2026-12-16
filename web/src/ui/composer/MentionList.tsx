@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from "react"
 
-import type { MentionPanel } from "@/core/presentation"
+import { mentionNote, type MentionPanel } from "@/core/presentation"
 
 import { nickHue } from "../kit"
 
@@ -13,6 +13,7 @@ type Props = {
 }
 
 export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
+  const note = mentionNote(mentions, active)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" })
@@ -34,10 +35,11 @@ export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
                 onClick={() => onPick(hit.nick)}
                 onPointerMove={() => index !== active && onPoint(index)}
               >
-                <span className="mention-role" title={mark?.title}>
-                  {mark?.symbol}
-                </span>
-                <span className="mention-nick nick-ref" style={{ "--hue": nickHue(hit.nick) } as CSSProperties}>
+                {!mentions.command && <span className="mention-role" title={mark?.title}>{mark?.symbol}</span>}
+                <span
+                  className={mentions.command ? "mention-nick" : "mention-nick nick-ref"}
+                  style={mentions.command ? undefined : { "--hue": nickHue(hit.nick) } as CSSProperties}
+                >
                   {highlight ? <>{highlight.before}<mark>{highlight.text}</mark>{highlight.after}</> : hit.nick}
                 </span>
                 {hit.activity && <span className="mention-active">{hit.activity}</span>}
@@ -46,7 +48,7 @@ export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
           })}
         </div>
       )}
-      {mentions.note && <p className="mentions-note" role={mentions.options.length ? undefined : "status"}>{mentions.note}</p>}
+      {note && <p className="mentions-note" role="status">{note}</p>}
     </div>
   )
 }

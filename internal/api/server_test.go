@@ -111,8 +111,14 @@ func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {
 
 func startRig(t *testing.T, config Config) rig {
 	t.Helper()
+	return startRigOn(t, config, simnet.Options{}, zerolog.Nop())
+}
+
+func startRigOn(t *testing.T, config Config, network simnet.Options, log zerolog.Logger) rig {
+	t.Helper()
 	ctx := t.Context()
-	irc, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
+	irc, err := simnet.Listen(ctx, "127.0.0.1:0", network)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +131,7 @@ func startRig(t *testing.T, config Config) rig {
 			t.Error(err)
 		}
 	})
-	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Timing: fastTiming})
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {
@@ -144,6 +150,7 @@ func startRig(t *testing.T, config Config) rig {
 		"themes/nord.css": {Data: []byte(`[data-theme="nord"] {}`)},
 	}
 	parts := newParts(t, store, chat, site)
+	parts.Log = log
 	raw := New(parts, config)
 	return rig{notifier: parts.Notifier, handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
 }

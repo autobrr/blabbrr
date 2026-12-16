@@ -348,6 +348,10 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .on_input_paste(|s: &mut Window, content, _| s.paste_files(content))
         .on_input_change(move |s: &mut Window, tx| {
             s.chat.edited();
+            if let Some(clean) = s.chat.guard_draft(&s.draft.text) {
+                s.draft = TextEdit::new(clean);
+            }
+            s.mentions.point = None;
             s.cycle = Value::Null;
             if s.mentions.dismissed.is_some()
                 && s.chat.mention_start(&s.draft.text, s.draft.focus).is_none()

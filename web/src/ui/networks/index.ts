@@ -1,4 +1,5 @@
 export { ConversationDialog } from "./ConversationDialog"
+export { OperatorDialog } from "./OperatorDialog"
 export { NetworkEditor } from "./NetworkEditor"
 export { NetworkSettings } from "./NetworkSettings"
 export { RemoveNetwork } from "./RemoveNetwork"

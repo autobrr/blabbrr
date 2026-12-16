@@ -189,15 +189,17 @@ func (p NetworkPhase) CanSend() bool {
 }
 
 type NetworkStatus struct {
-	ID       NetworkID    `json:"id"`
-	Name     string       `json:"name"`
-	Phase    NetworkPhase `json:"phase"`
-	Nick     string       `json:"nick"`
-	Detail   string       `json:"detail,omitempty"`
-	Muted    bool         `json:"muted,omitzero"`
-	Icon     string       `json:"icon,omitempty"`
-	IconTone string       `json:"iconTone,omitempty"`
-	Revision uint64       `json:"revision"`
+	ID         NetworkID    `json:"id"`
+	Name       string       `json:"name"`
+	Phase      NetworkPhase `json:"phase"`
+	Connection string       `json:"connection,omitempty"`
+	Operator   bool         `json:"operator,omitzero"`
+	Nick       string       `json:"nick"`
+	Detail     string       `json:"detail,omitempty"`
+	Muted      bool         `json:"muted,omitzero"`
+	Icon       string       `json:"icon,omitempty"`
+	IconTone   string       `json:"iconTone,omitempty"`
+	Revision   uint64       `json:"revision"`
 }
 
 type ReadChange struct {

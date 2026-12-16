@@ -157,7 +157,7 @@ impl Window {
             .shrink()
             .scroll(ScrollSpec::default())
             .child(fields);
-        if small || matches!(self.screen, Screen::Network(_)) {
+        if (small && self.screen != Screen::Operator) || matches!(self.screen, Screen::Network(_)) {
             body = body.grow(1.);
         }
         drawer.child(body).child(footer)
