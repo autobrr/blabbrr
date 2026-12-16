@@ -73,14 +73,21 @@ func (s *Store) SignInSession(ctx context.Context, id string) (domain.SignInSess
 	return session, err == nil, err
 }
 
-func (s *Store) RevokeSession(ctx context.Context, id string) error {
-	var token string
-	err := s.reader.QueryRowContext(ctx, "SELECT token FROM sessions WHERE sign_in_id = ?", id).Scan(&token)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+func (s *Store) RevokeSession(ctx context.Context, id string, identify func(string) string) error {
+	rows, err := s.reader.QueryContext(ctx, `SELECT token FROM sessions WHERE sign_in_id = ?
+        UNION ALL SELECT token FROM sessions WHERE sign_in_id IS NULL`, id)
 	if err != nil {
 		return err
 	}
-	return s.logins.DeleteCtx(ctx, token)
+	defer rows.Close()
+	for rows.Next() {
+		var token string
+		if err := rows.Scan(&token); err != nil {
+			return err
+		}
+		if identify(token) == id {
+			return s.logins.DeleteCtx(ctx, token)
+		}
+	}
+	return rows.Err()
 }

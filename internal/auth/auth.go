@@ -40,7 +40,7 @@ type Store interface {
 	CreateSession(ctx context.Context, token, id, stamp string, data []byte, expiry time.Time) error
 	BindSession(ctx context.Context, token, id, stamp string) error
 	SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error)
-	RevokeSession(ctx context.Context, id string) error
+	RevokeSession(ctx context.Context, id string, identify func(string) string) error
 	Account(ctx context.Context) (domain.Account, bool, error)
 	CreateAccount(ctx context.Context, account domain.Account) (bool, error)
 	ReplacePassword(ctx context.Context, fromStamp, hash, stamp string) (bool, error)
@@ -197,7 +197,7 @@ func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignI
 }
 
 func (a *Accounts) RevokeSession(ctx context.Context, id string) error {
-	return a.store.RevokeSession(ctx, id)
+	return a.store.RevokeSession(ctx, id, SessionID)
 }
 
 func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next string) (Pass, error) {

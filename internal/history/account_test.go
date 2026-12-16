@@ -54,7 +54,7 @@ func TestPasswordSessionsSurviveUpgradeAndOnlyEligibleSessionsSurviveRestart(t *
 		t.Fatal(err)
 	}
 	sessions := sqlite3store.New(db, sqlite3store.WithCleanupInterval(0))
-	for token, pass := range map[string]string{"phone": "stamp", "laptop": "stamp", "stale": "previous"} {
+	for token, pass := range map[string]string{"phone": "stamp", "laptop": "stamp", "tablet": "stamp", "stale": "previous"} {
 		if err := sessions.CommitCtx(ctx, token, []byte(pass), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +71,12 @@ func TestPasswordSessionsSurviveUpgradeAndOnlyEligibleSessionsSurviveRestart(t *
 			return auth.Session{}, err
 		}
 		return accounts.Resume(ctx, token, auth.Pass(pass))
+	}
+	if err := accounts.RevokeSession(ctx, auth.SessionID("tablet")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resume("tablet"); !errors.Is(err, auth.ErrRefused) {
+		t.Fatalf("tablet revoked before its first request after upgrade gave %v", err)
 	}
 	if _, err := resume("stale"); !errors.Is(err, auth.ErrRefused) {
 		t.Fatalf("session from before a password change gave %v", err)
@@ -92,6 +98,9 @@ func TestPasswordSessionsSurviveUpgradeAndOnlyEligibleSessionsSurviveRestart(t *
 	accounts = auth.New(store, auth.Options{})
 	if _, err := accounts.CheckSession(ctx, first.SessionID); !errors.Is(err, auth.ErrRefused) {
 		t.Fatalf("revoked session after restart gave %v", err)
+	}
+	if _, err := resume("tablet"); !errors.Is(err, auth.ErrRefused) {
+		t.Fatalf("tablet after restart gave %v", err)
 	}
 	if _, err := resume("phone"); !errors.Is(err, auth.ErrRefused) {
 		t.Fatalf("phone after restart gave %v", err)
