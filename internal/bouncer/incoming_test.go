@@ -236,7 +236,10 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 	post(old, "late")
 	old.Topic("#lounge", domain.Topic{Text: "stale topic"})
 	old.Members("#lounge")
-	old.onceSent()
+	if old.beginOnce() {
+		t.Error("the previous connection can still start a one-time command")
+	}
+	old.onceSent([]string{"c1"})
 	old.Status(ircconn.Status{Phase: domain.PhaseStopped, Nick: "old"})
 	post(current, "after")
 	head, err := perform(ctx, b, b.reader.Head)

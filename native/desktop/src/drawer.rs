@@ -126,6 +126,7 @@ pub struct Form {
     pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
     pub invite_base: Vec<String>,
+    pub invite_revision: String,
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
     pub account: settings::AccountForm,

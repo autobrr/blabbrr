@@ -76,12 +76,12 @@ func TestTheKeyFileIsPrivateAndNeverReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := CheckKeyFilePermissions(path); err != nil {
+		t.Fatal(err)
+	}
 	if runtime.GOOS != "windows" {
 		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("the key file has mode %v, %v, want access for its owner alone", info.Mode(), err)
-		}
-		if err := CheckKeyFilePermissions(path); err != nil {
-			t.Fatal(err)
 		}
 		if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // G302: the test needs a key file that others can read
 			t.Fatal(err)
@@ -117,6 +117,9 @@ func TestARotatedKeyringSealsWithTheNewKeyAndOpensOlderValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := WriteKeyFile(path, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckKeyFilePermissions(path); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := LoadKeyFile(path)
@@ -167,15 +170,40 @@ func TestFailedKeyWriteAllowsRetry(t *testing.T) {
 	if err := writeAndClose(f, []byte("disposable")); err == nil {
 		t.Fatal("writing to a read-only descriptor succeeded")
 	}
-	ring, err := NewKeyring(GenerateKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := createInPlace(path, ring); err != nil {
+	if _, err := CreateKeyFile(path); err != nil {
 		t.Fatalf("the failed write blocked a retry: %v", err)
 	}
-	if err := createInPlace(path, ring); !errors.Is(err, fs.ErrExist) {
+	if _, err := CreateKeyFile(path); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("creating over the recovered key gave %v", err)
+	}
+}
+
+func TestConcurrentCreatorsReadOneCompleteKey(t *testing.T) {
+	const n = 12
+	results := make(chan string, n)
+	start := make(chan struct{})
+	path := filepath.Join(t.TempDir(), "first.key")
+	for range n {
+		go func() {
+			<-start
+			ring, err := CreateKeyFile(path)
+			if errors.Is(err, fs.ErrExist) {
+				ring, err = LoadKeyForWriting(path, false)
+			}
+			if err != nil {
+				t.Error(err)
+				results <- ""
+				return
+			}
+			results <- ring.CurrentKeyID()
+		}()
+	}
+	close(start)
+	first := <-results
+	for i := 1; i < n; i++ {
+		if got := <-results; got == "" || got != first {
+			t.Error("concurrent startup received a different or incomplete key")
+		}
 	}
 }
 

@@ -63,7 +63,7 @@ func TestTheKeyCommandsRotateBackUpAndRestoreWithAKeyOutsideTheData(t *testing.T
 	}
 
 	out, err = run("encryption", "rotate-key")
-	if err != nil || !strings.Contains(out, "re-encrypted 1 credentials") || !strings.Contains(out, "No stored credential uses these keys any more") {
+	if err != nil || !strings.Contains(out, "re-encrypted 1 credentials") || !strings.Contains(out, "unused by this database") || !strings.Contains(out, "every database") {
 		t.Fatalf("rotate-key said %q %v", out, err)
 	}
 	if out, err := run("encryption", "check"); err != nil || !strings.Contains(out, "seals 1 credentials and is in the key file") {

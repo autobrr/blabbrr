@@ -68,6 +68,7 @@ func TestInviteTemplatesShareASecretThatOnlyTheBotSees(t *testing.T) {
 	}
 	first.InviteSecrets = map[string]*string{"irc_key": new("disposable-key")}
 	settings := sentAfter(first, "Gate enter #chat reader disposable-key", "Gate  enter #announce reader disposable-key", "Odd unlock disposable-whole")
+	base.InviteRevision = settings.InviteRevision
 	if len(settings.Invites) != 3 || settings.Invites[0].Template != "Gate enter #chat reader ${secret:irc_key}" || settings.Invites[2].Template != "" || settings.Invites[2].State != domain.SecretSaved {
 		t.Fatalf("the settings list the commands %+v, want two templates and a saved whole command", settings.Invites)
 	}
@@ -90,7 +91,14 @@ func TestInviteTemplatesShareASecretThatOnlyTheBotSees(t *testing.T) {
 
 	replaced := base
 	replaced.InviteSecrets = map[string]*string{"irc_key": new("disposable-next")}
-	sentAfter(replaced, "Gate enter #chat reader disposable-next", "Gate  enter #announce reader disposable-next", "Odd unlock disposable-whole")
+	updated := sentAfter(replaced, "Gate enter #chat reader disposable-next", "Gate  enter #announce reader disposable-next", "Odd unlock disposable-whole")
+	stale := base
+	stale.InviteBase = []string{chat, announce, whole}
+	stale.InviteSecrets = map[string]*string{"irc_key": nil}
+	if _, err := started.bouncer.EditNetwork(ctx, id, stale); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a stale editor removed the replacement: %v", err)
+	}
+	base.InviteRevision = updated.InviteRevision
 
 	networks, err := started.bouncer.store.Networks(ctx)
 	if err != nil {
@@ -104,6 +112,7 @@ func TestInviteTemplatesShareASecretThatOnlyTheBotSees(t *testing.T) {
 	removed.Nick = "keyless"
 	removed.InviteSecrets = map[string]*string{"irc_key": nil}
 	settings = sentAfter(removed, "Odd unlock disposable-whole")
+	base.InviteRevision = settings.InviteRevision
 	if len(settings.Invites) != 3 || len(settings.InviteSecrets) != 1 || settings.InviteSecrets[0].State != domain.SecretNone || len(settings.InviteSecrets[0].UsedBy) != 2 {
 		t.Fatalf("after removing the key the settings read %+v and %+v, want both templates kept and named as still needing it", settings.Invites, settings.InviteSecrets)
 	}
@@ -131,6 +140,7 @@ func TestInviteTemplatesShareASecretThatOnlyTheBotSees(t *testing.T) {
 		{Address: base.Address, Nick: "keyless", Invites: []InviteEdit{{Text: new("${secret:irc_key} enter")}}},
 		{Address: base.Address, Nick: "keyless", Invites: []InviteEdit{{Text: new("Gate enter ${secret:Bad Name}")}}},
 	} {
+		bad.InviteRevision = settings.InviteRevision
 		if _, err := started.bouncer.EditNetwork(ctx, id, bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("the edit %+v gave %v, want a refusal", bad, err)
 		}
@@ -232,6 +242,49 @@ func TestDeletedInviteCannotBeEditedThroughAnOldID(t *testing.T) {
 	}
 }
 
+func TestOneTimeCompletionAndKeyReplacementStayInOrder(t *testing.T) {
+	b, sink, _ := queuedChat(t, operationQueue)
+	ctx := t.Context()
+	config := domain.NetworkConfig{Name: "other", Address: "127.0.0.1:1", Nick: "reader", Disabled: true}
+	config.Secrets.Put(domain.InviteSecretField("key"), "disposable-before")
+	regular := config.AddInvite("Gate enter ${secret:key}", false)
+	sent := config.AddInvite("Gate link ${secret:key}", true)
+	retry := config.AddInvite("Gate verify ${secret:key}", true)
+	network, err := b.AddNetwork(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink.id = network.ID
+	if !sink.beginOnce() || sink.beginOnce() {
+		t.Fatal("expected exactly one sender for the pending commands")
+	}
+	edit := NetworkEdit{Address: config.Address, Nick: config.Nick, InviteSecrets: map[string]*string{"key": new("disposable-after")}}
+	if _, err := b.EditNetwork(ctx, network.ID, edit); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("the edit replaced a key while the previous connection was sending: %v", err)
+	}
+	if _, err := b.SetConnected(ctx, network.ID, true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a successor started before pending commands were recorded: %v", err)
+	}
+	if err := b.RemoveNetwork(ctx, network.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("the connection was removed mid-send: %v", err)
+	}
+	sink.onceSent([]string{sent.ID})
+	if _, err := b.EditNetwork(ctx, network.ID, edit); err != nil {
+		t.Fatal(err)
+	}
+	networks, err := b.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := networks[1].Config
+	if !slices.Equal(saved.Invites, []domain.InviteCommand{regular, retry}) {
+		t.Error("the completion must forget only the successful command")
+	}
+	if lines, problems := saved.InviteLines(true); !slices.Equal(lines, []string{"Gate verify disposable-after"}) || len(problems) != 0 {
+		t.Error("a completed command would be replayed with the new key")
+	}
+}
+
 func TestPendingInvitesStayEditableUntilSent(t *testing.T) {
 	started := startChat(t)
 	b, ctx := started.bouncer, t.Context()
@@ -269,6 +322,7 @@ func TestPendingInvitesStayEditableUntilSent(t *testing.T) {
 		t.Fatal("the pending commands did not keep their one-time behavior")
 	}
 	edit.Invites, edit.InviteSecrets = edit.Invites[:1], nil
+	edit.InviteRevision = networks[1].Config.InviteRevision
 	edit.InviteBase = []string{rows[0].ID, rows[1].ID, rows[2].ID}
 	if _, err := b.EditNetwork(ctx, id, edit); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("the old editor could remove the replaced one-time command: %v", err)
@@ -299,7 +353,7 @@ func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := first.SaveNetwork(ctx, domain.NetworkConfig{Name: "simnet", Address: server.Addr(), Nick: "reader", Account: "reader",
-		Channels: []domain.ChannelConfig{{Name: "#lounge"}}, Secrets: domain.NetworkSecrets{AccountPassword: "disposable-account", ChannelKeys: map[string]string{"#lounge": "disposable-key"}}}); err != nil {
+		Channels: []domain.ChannelConfig{{Name: "#lounge"}, {Name: "#legacy"}}, Secrets: domain.NetworkSecrets{AccountPassword: "disposable-account", ChannelKeys: map[string]string{"#lounge": "disposable-key", "#LEGACY": "disposable-mixed"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Close(ctx); err != nil {
@@ -338,6 +392,13 @@ func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 	settings, err := b.NetworkSettings(ctx, status.ID)
 	if err != nil || settings.AccountPasswordState != domain.SecretUnreadable || !settings.HasAccountPassword {
 		t.Fatalf("the settings read %+v (%v), want the account password reported unreadable", settings, err)
+	}
+	if err := b.partChannel(ctx, status.ID, "#Legacy", ""); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := store.Networks(ctx); err != nil || !saved[0].Config.Secrets.Readable(domain.ChannelKeyField("#LEGACY")) ||
+		saved[0].Config.Secrets.Readable(domain.ChannelKeyField("#lounge")) {
+		t.Fatalf("part did not remove only the unreadable alias: %v", err)
 	}
 	if err := b.rememberKey(ctx, status.ID, "#LOUNGE", ""); err != nil {
 		t.Fatal(err)

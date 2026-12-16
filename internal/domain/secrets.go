@@ -129,6 +129,17 @@ func (s *NetworkSecrets) Replace(field SecretField, value string) {
 	s.Unreadable = slices.DeleteFunc(slices.Clone(s.Unreadable), func(each SecretField) bool { return each == field })
 }
 
+// ForgetChannelKey also clears aliases saved under older channel spellings.
+func (s *NetworkSecrets) ForgetChannelKey(channel string) {
+	folded := Fold(channel)
+	s.ChannelKeys = maps.Clone(s.ChannelKeys)
+	maps.DeleteFunc(s.ChannelKeys, func(name, _ string) bool { return Fold(name) == folded })
+	s.Unreadable = slices.DeleteFunc(slices.Clone(s.Unreadable), func(field SecretField) bool {
+		name, found := strings.CutPrefix(string(field), channelKeyFields)
+		return found && Fold(name) == folded
+	})
+}
+
 func (s NetworkSecrets) Readable(field SecretField) bool {
 	return !slices.Contains(s.Unreadable, field)
 }
@@ -178,25 +189,34 @@ type InviteCommand struct {
 	Once     bool   `json:"once,omitzero"`
 }
 
-var (
-	secretReference = regexp.MustCompile(`\$\{secret:([^}]*)\}`)
-	secretName      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-)
+const secretPrefix = "${secret:"
+
+var secretName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 func ValidSecretName(name string) bool { return secretName.MatchString(name) }
 
 // SecretReference writes the reference to a named invite secret.
-func SecretReference(name string) string { return "${secret:" + name + "}" }
+func SecretReference(name string) string { return secretPrefix + name + "}" }
 
 // SecretReferences lists the secrets that a template names, each once, in order.
 func SecretReferences(template string) []string {
 	var names []string
-	for _, match := range secretReference.FindAllStringSubmatch(template, -1) {
-		if !slices.Contains(names, match[1]) {
-			names = append(names, match[1])
+	seen := make(map[string]bool)
+	for {
+		_, rest, found := strings.Cut(template, secretPrefix)
+		if !found {
+			return names
 		}
+		name, tail, closed := strings.Cut(rest, "}")
+		if !closed {
+			return names
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+		template = tail
 	}
-	return names
 }
 
 // CheckInvite reports what is wrong with a command a person entered, whether a template or a whole command.
@@ -208,12 +228,17 @@ func CheckInvite(command string) error {
 	if IsChannelName(bot) || strings.ContainsAny(bot, ",$:*?!@\t") {
 		return errors.New("an invite command starts with the nick of the bot")
 	}
-	for _, name := range SecretReferences(text) {
-		if !ValidSecretName(name) {
+	for {
+		_, rest, found := strings.Cut(text, secretPrefix)
+		if !found {
+			return nil
+		}
+		name, tail, closed := strings.Cut(rest, "}")
+		if !closed || !ValidSecretName(name) {
 			return fmt.Errorf("name a secret with lowercase letters, digits and underscores, such as %s", SecretReference("irc_key"))
 		}
+		text = tail
 	}
-	return nil
 }
 
 // AddInvite files a command the way it must be stored: as a template when it
@@ -221,7 +246,7 @@ func CheckInvite(command string) error {
 // cannot tell which of its words are keys.
 func (c *NetworkConfig) AddInvite(command string, once bool) InviteCommand {
 	command = strings.TrimSpace(command)
-	if len(SecretReferences(command)) == 0 {
+	if !strings.Contains(command, secretPrefix) {
 		return c.AddPrivateInvite(command, once)
 	}
 	return c.addInvite(command, once)
@@ -247,6 +272,20 @@ const maxInviteLength = 490
 // missing or unreadable value is left out whole, and named in the problems,
 // so that no partial message reaches a bot.
 func (c NetworkConfig) InviteLines(once bool) (lines, problems []string) {
+	batch, problems := c.InviteBatch(once)
+	for _, row := range batch {
+		lines = append(lines, row.Command)
+	}
+	return lines, problems
+}
+
+type PreparedInvite struct {
+	ID      string
+	Command string
+}
+
+// InviteBatch keeps the saved ID of each line that can actually go out.
+func (c NetworkConfig) InviteBatch(once bool) (lines []PreparedInvite, problems []string) {
 	for i, invite := range c.Invites {
 		if invite.Once != once {
 			continue
@@ -256,7 +295,7 @@ func (c NetworkConfig) InviteLines(once bool) (lines, problems []string) {
 			problems = append(problems, "Invite command "+strconv.Itoa(i+1)+" was not sent: "+problem+". Open Edit network to fix it.")
 			continue
 		}
-		lines = append(lines, command)
+		lines = append(lines, PreparedInvite{ID: invite.ID, Command: command})
 	}
 	return lines, problems
 }
@@ -287,22 +326,33 @@ func (c NetworkConfig) resolve(invite InviteCommand) (command, problem string) {
 		}
 		return c.Secrets.Commands[invite.ID], ""
 	}
-	command = secretReference.ReplaceAllStringFunc(invite.Template, func(reference string) string {
-		name := secretReference.FindStringSubmatch(reference)[1]
+	var line strings.Builder
+	text := invite.Template
+	for {
+		part, rest, found := strings.Cut(text, secretPrefix)
+		if len(part) > maxInviteLength-line.Len() {
+			return "", "it does not fit in one IRC message"
+		}
+		line.WriteString(part)
+		if !found {
+			return line.String(), ""
+		}
+		name, tail, closed := strings.Cut(rest, "}")
+		if !closed || !ValidSecretName(name) {
+			return "", "it has an invalid key reference"
+		}
 		value := c.Secrets.InviteSecrets[name]
 		switch {
-		case problem != "":
 		case !c.Secrets.Readable(InviteSecretField(name)):
-			problem = "the saved value of " + name + " cannot be read with the current encryption key"
+			return "", "the saved value of " + name + " cannot be read with the current encryption key"
 		case value == "":
-			problem = "the value of " + name + " is missing"
+			return "", "the value of " + name + " is missing"
+		case len(value) > maxInviteLength-line.Len():
+			return "", "it does not fit in one IRC message"
 		}
-		return value
-	})
-	if problem != "" {
-		return "", problem
+		line.WriteString(value)
+		text = tail
 	}
-	return command, ""
 }
 
 // Sendable reports whether InviteLines includes this command.

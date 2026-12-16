@@ -73,6 +73,29 @@ func TestChannelLinkUsesServerBufferIdentity(t *testing.T) {
 	}
 }
 
+func TestTypedJoinAndPartRespectServerCaseMapping(t *testing.T) {
+	var sent atomic.Int32
+	c := startChatOn(t, simnet.Options{CaseMapping: "ascii", Received: func(line string) {
+		if strings.HasPrefix(line, "PART #") || strings.HasPrefix(line, "JOIN #") {
+			sent.Add(1)
+		}
+	}})
+	c.waitFor(t, "own JOIN", ownLine(domain.KindJoin, c.lounge))
+	c.command(t, c.status, "/join #[room] original")
+	room := c.bufferNamed(t, "#[room]")
+	c.waitFor(t, "own JOIN", ownLine(domain.KindJoin, room.ID))
+	before := sent.Load()
+	for _, line := range []string{"/join #{room} other", "/part #{room}"} {
+		if _, err := c.bouncer.Send(t.Context(), SendRequest{Buffer: c.status, Text: line, ClientTag: line[:5]}); !errors.Is(err, ErrRefused) {
+			t.Errorf("conflicting channel alias returned %v", err)
+		}
+	}
+	networks, err := c.bouncer.store.Networks(t.Context())
+	if err != nil || sent.Load() != before || networks[0].Config.Secrets.ChannelKeys["#[room]"] != "original" {
+		t.Fatalf("a conflicting command changed the channel or its key: %v", err)
+	}
+}
+
 func TestChannelLinkPreservesTheKeyOfAMixedCaseJoin(t *testing.T) {
 	c := startChat(t)
 	c.waitFor(t, "own JOIN", ownLine(domain.KindJoin, c.lounge))

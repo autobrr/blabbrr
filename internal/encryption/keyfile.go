@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 )
 
 const keyFileHeader = `# blabbrr encryption keys. Back this file up, apart from your database backups.
@@ -72,30 +71,19 @@ func ParseKeyFile(data []byte) (*Keyring, error) {
 	return NewKeyring(raw...)
 }
 
-// CreateKeyFile writes a key file holding one new key. It fails with
-// fs.ErrExist when path already exists, so two processes starting at once end
-// up with one key file between them. The key is written to a temporary file
-// that is then linked to path when the filesystem supports hard links.
-func CreateKeyFile(path string) (*Keyring, error) {
-	ring, err := NewKeyring(GenerateKey())
+// LoadKeyForWriting finishes any interrupted publication before a new database
+// transaction can depend on the key. An externally mounted secret only needs
+// read access. Rotations leave a lock file beside keys that blabbrr manages.
+func LoadKeyForWriting(path string, configured bool) (*Keyring, error) {
+	ring, err := LoadKeyFile(path)
 	if err != nil {
 		return nil, err
 	}
-	tmp, err := writeTemp(path, ring)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.Remove(tmp) }()
-
-	if err := os.Link(tmp, path); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil, fmt.Errorf("%w: %s", fs.ErrExist, path)
-		}
-		// Some filesystems, such as SMB shares and some FUSE mounts, have no
-		// hard links. There the file is created under its final name and
-		// written in place.
-		if err := createInPlace(path, ring); err != nil {
-			return nil, err
+	if configured {
+		if _, err := os.Lstat(path + ".lock"); errors.Is(err, fs.ErrNotExist) {
+			return ring, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("check for a previous rotation: %w", err)
 		}
 	}
 	if err := syncDir(filepath.Dir(path)); err != nil {
@@ -104,35 +92,56 @@ func CreateKeyFile(path string) (*Keyring, error) {
 	return ring, nil
 }
 
-func createInPlace(path string, ring *Keyring) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+// CreateKeyFile publishes one complete, synced key without replacing an
+// existing file. A concurrent creator gets fs.ErrExist and can load it.
+func CreateKeyFile(path string) (*Keyring, error) {
+	ring, err := NewKeyring(GenerateKey())
 	if err != nil {
-		return fmt.Errorf("could not create key file: %s: %w", path, err)
+		return nil, err
 	}
-	return writeAndClose(f, ring.encode())
+	if err := publish(path, ring, false); err != nil {
+		return nil, err
+	}
+	return ring, nil
 }
 
-// WriteKeyFile replaces the key file at path with ring. It writes a temporary
-// file next to it and renames it over the old one, so a crash leaves either
-// the old file or the new one. It returns once the rename is on disk, because
-// callers go on to seal values with the new key.
+func checkRotationPath(path string) error {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("cannot rotate a key through a symbolic link. Use the actual key file or rotate the mounted secret separately")
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// WriteKeyFile replaces the file only after syncing the new keys. The caller
+// holds LockKeyFile across loading, publishing and re-encrypting the database.
 func WriteKeyFile(path string, ring *Keyring) error {
+	return publish(path, ring, true)
+}
+
+func publish(path string, ring *Keyring, replace bool) error {
 	tmp, err := writeTemp(path, ring)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(tmp) }()
-
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("could not replace key file: %s: %w", path, err)
+	if replace {
+		if err := checkRotationPath(path); err != nil {
+			return err
+		}
+	}
+	if err := installKey(tmp, path, replace); err != nil {
+		return fmt.Errorf("could not publish key file %s: %w", path, err)
 	}
 	return syncDir(filepath.Dir(path))
 }
 
-// writeTemp writes ring to a new temporary file with mode 0600 next to path,
-// synced to disk, and returns its name.
+// writeTemp writes ring to a private file next to path and syncs it to disk.
 func writeTemp(path string, ring *Keyring) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	tmp, err := privateTemp(path)
 	if err != nil {
 		return "", fmt.Errorf("could not create temporary key file next to: %s: %w", path, err)
 	}
@@ -157,9 +166,6 @@ func writeAndClose(f *os.File, data []byte) (err error) {
 			}
 		}
 	}()
-	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		return fmt.Errorf("could not set key file permissions: %w", err)
-	}
 	if _, err := f.Write(data); err != nil {
 		return fmt.Errorf("could not write key file: %w", err)
 	}
@@ -174,6 +180,9 @@ func writeAndClose(f *os.File, data []byte) (err error) {
 // ErrKeyFileLocked right away when another process holds the lock. The lock
 // is held on path.lock, which stays on disk.
 func LockKeyFile(path string) (unlock func(), err error) {
+	if err := checkRotationPath(path); err != nil {
+		return nil, err
+	}
 	lockPath := path + ".lock"
 	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -187,8 +196,7 @@ func LockKeyFile(path string) (unlock func(), err error) {
 	return release, nil
 }
 
-// syncDir makes a create or rename in dir durable. Windows can't sync a
-// directory handle.
+// Windows publishes with MOVEFILE_WRITE_THROUGH in installKey instead.
 func syncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -199,9 +207,7 @@ func syncDir(dir string) error {
 	}
 	defer func() { _ = d.Close() }()
 
-	// Some filesystems, FUSE mounts among them, answer fsync on a directory
-	// with EINVAL. There is nothing more to do on those.
-	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) {
+	if err := d.Sync(); err != nil {
 		return fmt.Errorf("could not sync key file directory: %s: %w", dir, err)
 	}
 	return nil
@@ -219,22 +225,4 @@ func (k *Keyring) encode() []byte {
 		buf.Write(EncodeKey(key.raw))
 	}
 	return buf.Bytes()
-}
-
-// CheckKeyFilePermissions returns an error when others can read the key file
-// or anyone but its owner can write it. Group read is allowed: Kubernetes
-// mounts Secrets owned by root, and a non-root pod reads them through its
-// fsGroup.
-func CheckKeyFilePermissions(path string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("could not stat key file: %s: %w", path, err)
-	}
-	if mode := info.Mode().Perm(); mode&0o026 != 0 {
-		return fmt.Errorf("key file %s has mode %#o, others can read it or someone besides its owner can write it. Use chmod 600 or 640", path, mode)
-	}
-	return nil
 }

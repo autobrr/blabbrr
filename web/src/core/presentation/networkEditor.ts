@@ -15,6 +15,7 @@ export type Draft = Pick<NetworkSettings, "address" | "tls" | "nick" | "account"
   serverPassword: string | null
   invites: Invite[]
   inviteBase: string[]
+  inviteRevision: string
   secrets: Record<string, string | null>
   legacy: boolean
 }
@@ -27,6 +28,7 @@ export function initial(settings: NetworkSettings): Draft {
   return {
     address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
     inviteBase: invites?.map(({ id }) => id) ?? [],
+    inviteRevision: settings.inviteRevision ?? "",
     invites: invites?.map(({ id, template }, key) => ({ key, id, value: template ?? "" })) ?? inviteCommands.map((value, key) => ({ key, value })),
   }
 }
@@ -61,6 +63,7 @@ export type Change = {
   inviteCommands?: string[]
   invites?: InviteEdit[]
   inviteBase?: string[]
+  inviteRevision?: string
   inviteSecrets?: Record<string, string | null>
 }
 
@@ -83,6 +86,7 @@ export function change(draft: Draft): Change {
   return {
     ...edit,
     inviteBase: draft.inviteBase,
+    inviteRevision: draft.inviteRevision,
     invites: draft.invites.flatMap(({ id, value }): InviteEdit[] => {
       const text = value.trim()
       if (text !== "") return id === undefined ? [{ text }] : [{ id, text }]
@@ -186,6 +190,9 @@ function invalid(draft: Draft, used: readonly string[], known: ReadonlyMap<strin
     if (!draft[key]) return { field: key, reason: "Fill in this field." }
   }
   for (const row of draft.invites) {
+    if (!draft.legacy && /\$\{secret:[^}]*$/.test(row.value)) {
+      return { field: `invite-${row.key}`, reason: "Close the key reference with a }." }
+    }
     if (secretReferences(row.value).some((name) => !validSecretName(name))) {
       return { field: `invite-${row.key}`, reason: `Name a key with lowercase letters, digits and underscores, such as ${secretReference("irc_key")}.` }
     }

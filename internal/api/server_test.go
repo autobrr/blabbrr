@@ -838,10 +838,19 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 		!strings.Contains(body, `{"id":"c2","state":"saved"}`) {
 		t.Fatalf("the settings answered %d %s, want the template, the name of its value and a saved whole command, and no value", code, body)
 	}
-	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"reader","invites":[{"id":"c1","text":"Gate enter\nQUIT ${secret:irc_key}"}],"inviteSecrets":{"irc_key":"disposable-next"}}`); code != http.StatusBadRequest || strings.Contains(body, "disposable-") {
+	var read struct {
+		InviteRevision string `json:"inviteRevision"`
+	}
+	if err := json.Unmarshal([]byte(body), &read); err != nil || read.InviteRevision == "" {
+		t.Fatal("the editor did not get the new invite revision")
+	}
+	if code, _ = call(http.MethodPut, path, invites); code != http.StatusBadRequest {
+		t.Errorf("a stale key replacement answered %d, want the whole edit rejected", code)
+	}
+	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"reader","inviteRevision":"`+read.InviteRevision+`","invites":[{"id":"c1","text":"Gate enter\nQUIT ${secret:irc_key}"}],"inviteSecrets":{"irc_key":"disposable-next"}}`); code != http.StatusBadRequest || strings.Contains(body, "disposable-") {
 		t.Fatalf("a command over two lines answered %d %s, want a refusal that repeats no value", code, body)
 	}
-	if code, _ = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"stale","inviteBase":[],"invites":[]}`); code != http.StatusBadRequest {
+	if code, _ = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"stale","inviteRevision":"`+read.InviteRevision+`","inviteBase":[],"invites":[]}`); code != http.StatusBadRequest {
 		t.Fatalf("outdated invite list answered %d, want the whole edit rejected", code)
 	}
 	for _, commands := range []string{`[]`, `["Gate enter disposable-legacy"]`} {

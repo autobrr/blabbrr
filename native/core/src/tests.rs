@@ -499,10 +499,11 @@ fn editor_rejects_a_blank_invite_key() {
         "id":1, "name":"Test", "nick":"reader", "address":"127.0.0.1:6667", "tls":false,
         "account":"", "website":"", "guessedWebsite":"", "connected":true,
         "hasAccountPassword":false, "hasServerPassword":false,
-        "inviteCommands":[], "invites":[{"id":"c1", "state":"none",
+        "inviteRevision":"original", "inviteCommands":[], "invites":[{"id":"c1", "state":"none",
             "template":"Gate join ${secret:irc_key}"}], "inviteSecrets":[]
     });
     let mut draft = chat.initial_network(&settings).unwrap();
+    assert_eq!(draft.invite_revision, "original");
     draft.secrets.insert("irc_key".into(), Some("   ".into()));
     let form = chat
         .network_editor("Test", &settings, draft, false)

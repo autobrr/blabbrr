@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+unset BLABBRR_ENCRYPTION_KEY_FILE
 export BLABBRR_DEMO_PORT=${BLABBRR_DEMO_PORT:-7495}
 sim_port=${BLABBRR_SIM_PORT:-16710}
 for port in "$BLABBRR_DEMO_PORT" "$sim_port"; do

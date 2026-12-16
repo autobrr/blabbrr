@@ -30,8 +30,8 @@ func encryptionCommand(load func() settings) *cobra.Command {
 		Long: `Adds a new key at the top of the key file and seals every stored credential with it.
 The old keys stay in the file and keep opening older values. Database backups
 taken before the rotation need them, so keep a copy of the current key file for
-as long as you keep those backups, stored apart from them. Delete an old key's
-line once blabbrr has started and logged it as unused.
+as long as you keep those backups, stored apart from them. Before retiring a
+key, check every database and backup that shares this key file.
 
 Stop blabbrr first. The command refuses to run while the server holds the
 database or any credential is unreadable. Only one rotation runs at a time.`,
@@ -83,7 +83,8 @@ database or any credential is unreadable. Only one rotation runs at a time.`,
 		Short: "Open every stored credential of the stopped server with the key file",
 		Long: `Opens every stored credential of the stopped server with the key file and
 lists the keys the database uses. Point --data-dir at a restored backup to
-learn whether a key file still reads it before you delete an old key.`,
+check it. Check every database and backup that shares the key file before
+retiring an old key.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -107,7 +108,7 @@ func printRotation(out io.Writer, path string, report history.KeyReport) {
 	fmt.Fprintf(out, "Added key %s to %s and re-encrypted %d credentials with it.\n", report.Current, path, report.Resealed)
 	fmt.Fprintln(out, "Database backups taken before this rotation need the old keys, which stay in the key file. Keep a copy of the key file for as long as you keep those backups, stored apart from them.")
 	if len(report.Unused) > 0 {
-		fmt.Fprintf(out, "No stored credential uses these keys any more: %s. Delete their lines from the key file once blabbrr has started and logged them as unused.\n", strings.Join(report.Unused, ", "))
+		fmt.Fprintf(out, "Keys unused by this database: %s. Check every database and backup that shares this key file before retiring a key.\n", strings.Join(report.Unused, ", "))
 	}
 }
 
@@ -152,7 +153,7 @@ func logCredentials(log zerolog.Logger, store *history.Store) {
 	}
 	for _, id := range report.Unused {
 		log.Info().Str("key_id", id).Str("key_file", keyFile).
-			Msg("encryption key is no longer used by the database. Database backups taken before the rotation still need it, so keep a copy of the key file apart from them, then delete this key from the key file")
+			Msg("encryption key unused by this database. Check every database and backup that shares this key file before retiring it")
 	}
 }
 

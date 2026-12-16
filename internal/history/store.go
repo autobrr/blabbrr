@@ -224,7 +224,15 @@ func prepareWriter(ctx context.Context, path string, writer *sql.DB, keyFile str
 	if err := writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return keySetup{}, inUse(fmt.Errorf("read history format: %w", err))
 	}
-	if version >= 3 {
+	if version == 3 {
+		pending, err := plaintextLeft(ctx, writer)
+		if err != nil {
+			return keySetup{}, inUse(err)
+		}
+		if !pending {
+			return prepareDatabase(ctx, writer, path, keyFile)
+		}
+	} else if version > 3 {
 		return prepareDatabase(ctx, writer, path, keyFile)
 	}
 	writer.SetMaxIdleConns(0)

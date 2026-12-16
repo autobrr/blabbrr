@@ -110,6 +110,7 @@ export const networkSettings = z.object({
   hasServerPassword: z.boolean(),
   accountPasswordState: secretState.optional(),
   serverPasswordState: secretState.optional(),
+  inviteRevision: z.string().optional(),
   inviteCommands: z
     .array(z.string())
     .nullish()

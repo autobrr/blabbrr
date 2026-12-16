@@ -89,7 +89,7 @@ func prepareDatabase(ctx context.Context, db *sql.DB, database, configured strin
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	ring, err := encryption.LoadKeyFile(path)
+	ring, err := encryption.LoadKeyForWriting(path, configured != "")
 	if err != nil {
 		if !errors.Is(err, encryption.ErrKeyFileNotFound) {
 			return keySetup{}, err
@@ -125,7 +125,7 @@ func initializeKey(ctx context.Context, db queryer, path string) (*encryption.Ke
 	}
 	ring, err := encryption.CreateKeyFile(path)
 	if errors.Is(err, fs.ErrExist) {
-		ring, err = encryption.LoadKeyFile(path)
+		ring, err = encryption.LoadKeyForWriting(path, false)
 		return ring, false, err
 	}
 	return ring, err == nil, err
@@ -415,7 +415,8 @@ func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) er
 	}
 	devices, err := collect(rows, func(rows *sql.Rows) (domain.PushDevice, error) {
 		var device domain.PushDevice
-		return device, rows.Scan(&device.Endpoint, &device.Auth)
+		err := rows.Scan(&device.Endpoint, &device.Auth)
+		return device, err
 	})
 	if err != nil {
 		return fmt.Errorf("read the push devices: %w", err)
@@ -682,7 +683,8 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 	}
 	devices, err := collect(rows, func(rows *sql.Rows) (domain.PushDevice, error) {
 		var device domain.PushDevice
-		return device, rows.Scan(&device.Endpoint, &device.Auth)
+		err := rows.Scan(&device.Endpoint, &device.Auth)
+		return device, err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("read the push devices: %w", err)

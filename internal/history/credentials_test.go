@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -204,6 +205,65 @@ func TestAnUpgradeEncryptsSavedCredentialsAndKeepsThemWorking(t *testing.T) {
 	checkTracker(t, openStore(t, path, Options{}))
 }
 
+func TestBackupAfterUpgradeOmitsOldPagesEvenWithoutLiveCredentials(t *testing.T) {
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	db, err := openWriter(dsn(path, "NORMAL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA secure_delete=OFF;
+		UPDATE networks SET config=json_set(config,'$.secrets.AccountPassword',?) WHERE id=2;
+		DELETE FROM networks; DELETE FROM push_devices; DELETE FROM push_keys`, strings.Repeat("disposable-retired", 2400)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(leaked(t, path)) == 0 {
+		t.Fatal("the legacy fixture has no deleted data")
+	}
+	store := openStore(t, path, Options{})
+	key := store.KeyFilePath()
+	closeStore(t, store)
+	backup := filepath.Join(t.TempDir(), "blabbrr.db")
+	if err := Backup(ctx, path, backup, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(leaked(t, backup)) > 0 {
+		t.Fatal("post-upgrade backup retained deleted data")
+	}
+	restored := openStore(t, backup, Options{KeyFile: key})
+	if networks, err := restored.Networks(ctx); err != nil || len(networks) != 0 {
+		t.Fatalf("restored %d networks after deleting all of them: %v", len(networks), err)
+	}
+}
+
+func TestRotateKeysRefusesToSplitASharedSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks requires extra privileges on Windows")
+	}
+	ctx := t.Context()
+	path := openPlaintextHistory(t)
+	owner := openStore(t, path, Options{})
+	key := owner.KeyFilePath()
+	closeStore(t, owner)
+	alias := filepath.Join(t.TempDir(), "mounted.key")
+	if err := os.Symlink(key, alias); err != nil {
+		t.Fatal(err)
+	}
+	mounted := openStore(t, path, Options{KeyFile: alias})
+	checkTracker(t, mounted)
+	closeStore(t, mounted)
+	if _, err := RotateKeys(ctx, path, alias); err == nil {
+		t.Fatal("rotation replaced a link instead of refusing the ambiguous path")
+	}
+	if target, err := os.Readlink(alias); err != nil || target != key {
+		t.Fatalf("key link changed: %v", err)
+	}
+	checkTracker(t, openStore(t, path, Options{}))
+}
+
 func TestCredentialUpgradeWaitsForTheOldServerToClose(t *testing.T) {
 	ctx := t.Context()
 	path := openPlaintextHistory(t)
@@ -286,7 +346,16 @@ func TestCredentialUpgradeWaitsForPreviousJournalReaders(t *testing.T) {
 	if !errors.Is(err, ErrInUse) {
 		t.Fatalf("the old copy is still readable through a snapshot, upgrade returned %v", err)
 	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM networks WHERE json_type(config,'$.secrets') IS NOT NULL`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("resume rewrote credentials before acquiring exclusive access, %d old rows remain: %v", count, err)
+	}
 	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := openStore(t, path, Options{})
@@ -399,8 +468,11 @@ func TestAFreshDatabaseNeverHoldsReadableCredentials(t *testing.T) {
 		t.Fatalf("a new database holds %q in the clear", found)
 	}
 	info, err := os.Stat(filepath.Join(filepath.Dir(path), KeyFileName))
-	if err != nil || info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("the key file is %v (%v), want one that only its owner reads", info, err)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("expected a regular key file: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("key file mode %v allows access beyond its owner", info.Mode().Perm())
 	}
 
 	reopened := openStore(t, path, Options{})

@@ -35,6 +35,14 @@ describe("editing a network", () => {
     expect(secrets(view)[0]?.placeholder).toBe("Unreadable. Retype it.")
   })
 
+  it("keeps the original key revision and flags unfinished references", () => {
+    const draft = initial({ ...current, inviteRevision: "first" })
+    draft.secrets.irc_key = null
+    expect(change(draft).inviteRevision).toBe("first")
+    draft.invites[0]!.value += " ${secret:unfinished"
+    expect(panel(current, draft, false).invalid?.field).toBe("invite-0")
+  })
+
   it("replaces, removes and adds commands, and reconnects for each", () => {
     const draft = initial(current)
     draft.invites[1]!.value = "  helper enter room  "

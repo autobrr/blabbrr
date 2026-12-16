@@ -571,6 +571,7 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		ServerPassword  *string              `json:"serverPassword"`
 		InviteCommands  jsontext.Value       `json:"inviteCommands"`
 		InviteBase      []string             `json:"inviteBase"`
+		InviteRevision  string               `json:"inviteRevision"`
 		Invites         []bouncer.InviteEdit `json:"invites"`
 		InviteSecrets   map[string]*string   `json:"inviteSecrets"`
 		Website         string               `json:"website"`
@@ -590,6 +591,7 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		AccountPassword: body.AccountPassword,
 		ServerPassword:  body.ServerPassword,
 		InviteBase:      body.InviteBase,
+		InviteRevision:  body.InviteRevision,
 		Invites:         body.Invites,
 		InviteSecrets:   body.InviteSecrets,
 		Website:         body.Website,

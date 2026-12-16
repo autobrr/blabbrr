@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -52,6 +53,7 @@ type NetworkSettings struct {
 	ServerPasswordState  domain.SecretState `json:"serverPasswordState"`
 	// InviteCommands stays empty. Earlier clients read saved commands from it.
 	InviteCommands []string              `json:"inviteCommands"`
+	InviteRevision string                `json:"inviteRevision,omitzero"`
 	Invites        []InviteSetting       `json:"invites"`
 	InviteSecrets  []InviteSecretSetting `json:"inviteSecrets"`
 	Connected      bool                  `json:"connected"`
@@ -75,8 +77,9 @@ type NetworkEdit struct {
 	AccountPassword *string
 	ServerPassword  *string
 	// Invites replaces the invite commands. Nil keeps them, for a client that cannot show them.
-	Invites    []InviteEdit
-	InviteBase []string
+	Invites        []InviteEdit
+	InviteBase     []string
+	InviteRevision string
 	// InviteSecrets replaces the named values, and removes the ones set to nil or to nothing.
 	InviteSecrets map[string]*string
 	Website       string
@@ -101,6 +104,7 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 			AccountPasswordState: config.Secrets.State(domain.SecretAccountPassword),
 			ServerPasswordState:  config.Secrets.State(domain.SecretServerPassword),
 			InviteCommands:       []string{},
+			InviteRevision:       config.InviteRevision,
 			Invites:              []InviteSetting{},
 			InviteSecrets:        []InviteSecretSetting{},
 			Connected:            !config.Disabled,
@@ -129,9 +133,14 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 }
 
 func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
-	if edit.InviteBase != nil && !slices.EqualFunc(edit.InviteBase, config.Invites, func(id string, invite domain.InviteCommand) bool { return id == invite.ID }) {
+	if edit.Invites == nil && edit.InviteBase == nil && len(edit.InviteSecrets) == 0 {
+		return nil
+	}
+	if edit.InviteRevision != config.InviteRevision ||
+		(edit.InviteBase != nil && !slices.EqualFunc(edit.InviteBase, config.Invites, func(id string, invite domain.InviteCommand) bool { return id == invite.ID })) {
 		return fmt.Errorf("%w: invite commands changed. Open Edit network again", ErrInvalid)
 	}
+	before := config.Secrets
 	for name, value := range edit.InviteSecrets {
 		if !domain.ValidSecretName(name) || (value != nil && strings.ContainsAny(*value, "\r\n\x00")) {
 			return fmt.Errorf("%w: name an invite value with lowercase letters, digits and underscores, and keep it on one line", ErrInvalid)
@@ -177,7 +186,22 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 		}
 	}
 	config.PruneInvites()
+	// A replacement can leave all command IDs intact. Never derive an editor
+	// token from the text of a secret.
+	if !maps.Equal(before.InviteSecrets, config.Secrets.InviteSecrets) || !slices.Equal(before.Unreadable, config.Secrets.Unreadable) {
+		config.InviteRevision = rand.Text()
+	}
 	return nil
+}
+
+var errSendingOnce = fmt.Errorf("%w: one-time invites are being sent. Try again in a moment", ErrInvalid)
+
+func (b *Bouncer) editableNetwork(id domain.NetworkID) (*network, error) {
+	running, err := b.running(id)
+	if err == nil && running.sendingOnce {
+		return nil, errSendingOnce
+	}
+	return running, err
 }
 
 func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit NetworkEdit) (domain.NetworkStatus, error) {
@@ -198,7 +222,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		}
 	}
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
-		running, err := b.running(id)
+		running, err := b.editableNetwork(id)
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -230,7 +254,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 
 func (b *Bouncer) SetConnected(ctx context.Context, id domain.NetworkID, connected bool) (domain.NetworkStatus, error) {
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
-		running, err := b.running(id)
+		running, err := b.editableNetwork(id)
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -254,7 +278,7 @@ func (b *Bouncer) SetConnected(ctx context.Context, id domain.NetworkID, connect
 
 func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-		running, err := b.running(id)
+		running, err := b.editableNetwork(id)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -271,6 +295,20 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 	return err
 }
 
+func (b *Bouncer) checkChannelName(ctx context.Context, id domain.NetworkID, name string, session *ircconn.Session) error {
+	if session == nil || !strings.ContainsAny(name, `[]{}\|^~`) {
+		return nil
+	}
+	stored, err := b.reader.BufferName(ctx, id, name)
+	if err != nil {
+		return err
+	}
+	if stored != "" && session.FoldChannel(stored) != session.FoldChannel(name) {
+		return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+	}
+	return nil
+}
+
 func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {
 	var confirmed *ircconn.Session
 	var generation uint64
@@ -284,20 +322,14 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		}
 		target := session.FoldChannel(name)
 		joined, err, _ := b.follows.Do(fmt.Sprintf("%p/%s", session, target), func() (any, error) {
-			if strings.ContainsAny(name, `[]{}\|^~`) {
-				stored, err := b.reader.BufferName(ctx, id, name)
-				if err != nil {
-					return nil, err
-				}
-				if stored != "" && session.FoldChannel(stored) != target {
-					return nil, ircconn.ErrChannelConflict
-				}
+			if err := b.checkChannelName(ctx, id, name, session); err != nil {
+				return nil, err
 			}
 			return session.Follow(ctx, name)
 		})
 		if err != nil {
 			if errors.Is(err, ircconn.ErrChannelConflict) {
-				return 0, fmt.Errorf("%w: %w", ErrRefused, err)
+				return 0, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
 			}
 			if errors.Is(err, ircconn.ErrUnanswered) {
 				return 0, fmt.Errorf("%w: %s", ErrRefused, unanswered)
@@ -316,11 +348,14 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		if confirmed != nil && (running.session != confirmed || confirmed.Generation() != generation) {
 			return 0, ErrOffline
 		}
+		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+			return 0, err
+		}
 		config := b.configOf(running)
 		index := slices.IndexFunc(config.Channels, sameChannel(name))
 		if index >= 0 {
 			stored := config.Channels[index].Name
-			if confirmed != nil && confirmed.FoldChannel(stored) != confirmed.FoldChannel(name) {
+			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
 				return 0, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
 			}
 			name = stored
@@ -365,17 +400,19 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		if err != nil {
 			return struct{}{}, err
 		}
+		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+			return struct{}{}, err
+		}
 		config := b.configOf(running)
 		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
-			name = config.Channels[at].Name
+			stored := config.Channels[at].Name
+			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
+				return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+			}
+			name = stored
 		}
 		config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
-		for channel := range config.Secrets.ChannelKeys {
-			if domain.Fold(channel) == domain.Fold(name) {
-				config.Secrets.Replace(domain.ChannelKeyField(channel), "")
-			}
-		}
-		config.Secrets.Replace(domain.ChannelKeyField(name), "")
+		config.Secrets.ForgetChannelKey(name)
 		if err := b.save(ctx, running, config); err != nil {
 			return struct{}{}, err
 		}

@@ -89,9 +89,10 @@ type Config struct {
 	AccountPassword string
 	ServerPassword  string
 	InviteCommands  []string
-	OnceCommands    []string
+	OnceCommands    []domain.PreparedInvite
 	Problems        []string
-	OnceSent        func()
+	BeginOnce       func() bool
+	OnceSent        func([]string)
 	Channels        []Channel
 	Ignored         []string
 	Away            string
@@ -169,6 +170,7 @@ type Session struct {
 	roster        *roster.Roster
 	authenticated bool
 	onceSent      bool
+	onceNext      int
 	authTimer     *time.Timer
 	generation    uint64
 	connection    string
@@ -544,7 +546,7 @@ func (s *Session) markAuthenticated() {
 	case pending:
 		s.joinChannels()
 	case late:
-		s.sendOnce()
+		s.sendOnce(s.whisper)
 	}
 }
 
@@ -578,7 +580,7 @@ func (s *Session) joinChannels() {
 	channels := slices.Clone(s.channels)
 	s.mu.Unlock()
 	if once {
-		s.sendOnce()
+		s.sendOnce(s.whisper)
 	}
 	for _, channel := range channels {
 		_ = s.join(channel)
@@ -588,22 +590,27 @@ func (s *Session) joinChannels() {
 	}
 }
 
-func (s *Session) sendOnce() {
-	for _, command := range s.config.OnceCommands {
-		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
-		if !found || bot == "" {
-			continue
+// Both authentication paths claim the batch under s.mu before calling this.
+// On reconnect, retry only the suffix that never left this connection.
+func (s *Session) sendOnce(write func(string, string) error) {
+	if s.config.BeginOnce != nil && !s.config.BeginOnce() {
+		return
+	}
+	var sent []string
+	for _, invite := range s.config.OnceCommands[s.onceNext:] {
+		bot, message, found := strings.Cut(invite.Command, " ")
+		if !found || bot == "" || write(bot, message) != nil {
+			break
 		}
-		if err := s.whisper(bot, message); err != nil {
-			s.mu.Lock()
-			s.onceSent = false
-			s.mu.Unlock()
-			return
-		}
+		sent = append(sent, invite.ID)
 	}
 	if s.config.OnceSent != nil {
-		s.config.OnceSent()
+		s.config.OnceSent(sent)
 	}
+	s.mu.Lock()
+	s.onceNext += len(sent)
+	s.onceSent = s.onceNext == len(s.config.OnceCommands)
+	s.mu.Unlock()
 }
 
 func (s *Session) Remember(channel Channel, generation uint64) bool {

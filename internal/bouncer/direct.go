@@ -209,6 +209,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if err != nil {
 			return zero, err
 		}
+		if old != nil && old.sendingOnce {
+			return zero, errSendingOnce
+		}
 		saved, rooms, err := b.store.SaveDirect(saveCtx, d.Target, config)
 		if err != nil {
 			return zero, cmp.Or(context.Cause(saveCtx), err)

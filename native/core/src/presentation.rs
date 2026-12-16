@@ -1327,6 +1327,7 @@ pub struct NetworkDraft {
     pub server_password: Option<String>,
     pub invites: Vec<NetworkInvite>,
     pub invite_base: Vec<String>,
+    pub invite_revision: String,
     pub secrets: std::collections::HashMap<String, Option<String>>,
     pub legacy: bool,
 }
