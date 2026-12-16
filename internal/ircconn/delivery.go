@@ -295,13 +295,14 @@ func (s *Session) whisper(target, text string) error {
 	return err
 }
 
-func (s *Session) expectRawLocked(line string) {
-	message, err := ircmsg.ParseLine(line)
-	if err != nil {
+func (s *Session) expectRawLocked(message ircmsg.Message) {
+	if message.Command == "MOTD" {
+		var target string
+		if len(message.Params) > 0 {
+			target = message.Params[0]
+		}
+		s.expectLocked(&awaited{command: message.Command, target: target})
 		return
-	}
-	if strings.EqualFold(message.Command, "MOTD") {
-		s.topics.requested++
 	}
 	if _, enabled := s.caps[echoCap]; !enabled || len(message.Params) < 2 {
 		return

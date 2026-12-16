@@ -1,6 +1,7 @@
 package ircconn
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,12 +17,10 @@ const (
 )
 
 type topics struct {
-	known     map[string]domain.Topic
-	awaiting  map[string]bool
-	motd      []string
-	motdSize  int
-	asked     bool
-	requested int
+	known    map[string]domain.Topic
+	awaiting map[string]bool
+	motd     []string
+	motdSize int
 }
 
 func (s *Session) setTopic(channel string, topic domain.Topic) {
@@ -120,10 +119,7 @@ func (s *Session) onMotdEnd(message ircmsg.Message) {
 	s.mu.Lock()
 	lines := trimBlank(s.topics.motd)
 	s.topics.motd, s.topics.motdSize = nil, 0
-	requested := s.topics.requested > 0
-	if requested {
-		s.topics.requested--
-	}
+	requested := s.takeMotdLocked(message.Source, "")
 	s.mu.Unlock()
 	text, style := styledLines(lines)
 	s.sink.Topic("", domain.Topic{Text: text, Style: style, By: message.Source, At: domain.UnixMilli(time.Now().UnixMilli())})
@@ -132,22 +128,60 @@ func (s *Session) onMotdEnd(message ircmsg.Message) {
 	}
 }
 
+func (s *Session) refuseMotdLocked(message ircmsg.Message) {
+	var command int
+	switch message.Command {
+	case "402":
+		if len(message.Params) > 1 && message.Params[1] != "" {
+			s.takeMotdLocked(message.Source, message.Params[1])
+		}
+		return
+	case "263", "421", "461":
+		command = 1
+	case "FAIL":
+		command = 0
+	default:
+		return
+	}
+	if len(message.Params) > command && strings.EqualFold(message.Params[command], "MOTD") {
+		s.takeMotdLocked(message.Source, "")
+	}
+}
+
+func (s *Session) takeMotdLocked(source, missing string) bool {
+	recent := time.Now().Add(-echoMemory)
+	i := slices.IndexFunc(s.awaited, func(entry *awaited) bool {
+		if entry.command != "MOTD" || entry.sent.Before(recent) {
+			return false
+		}
+		if missing != "" {
+			return !entry.hidden && entry.target == domain.Fold(missing)
+		}
+		return !entry.hidden || entry.target == domain.Fold(source)
+	})
+	if i < 0 {
+		return false
+	}
+	requested := !s.awaited[i].hidden
+	s.awaited = slices.Delete(s.awaited, i, i+1)
+	return requested
+}
+
 func (s *Session) onNoMotd(message ircmsg.Message) {
 	s.mu.Lock()
-	if s.topics.requested > 0 {
-		s.topics.requested--
+	if !s.registered {
+		if s.conn.Send("MOTD") == nil {
+			s.expectLocked(&awaited{command: "MOTD", target: message.Source, hidden: true})
+		}
 		s.mu.Unlock()
-		s.sink.Line(Line{Time: time.Now(), Kind: domain.KindError, Nick: message.Source, Text: "The server has no message of the day.", Quiet: true})
 		return
 	}
-	asked := s.topics.asked
-	s.topics.asked = true
+	requested := s.takeMotdLocked(message.Source, "")
 	s.mu.Unlock()
-	if !asked {
-		_ = s.conn.Send("MOTD")
-		return
-	}
 	s.sink.Topic("", domain.Topic{})
+	if requested {
+		s.sink.Line(Line{Time: time.Now(), Kind: domain.KindError, Nick: message.Source, Text: "The server has no message of the day.", Quiet: true})
+	}
 }
 
 func trimBlank(lines []string) []string {

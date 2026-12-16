@@ -79,7 +79,7 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 	}
 	line := text[1:]
 	verb, rest, _ := strings.Cut(line, " ")
-	if strings.ContainsAny(line, "\r\n\x00") {
+	if strings.ContainsRune(line, '\x00') || (strings.ContainsAny(line, "\r\n") && !strings.EqualFold(verb, "me")) {
 		return command{}, fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
 	}
 	if !validVerb(verb) {

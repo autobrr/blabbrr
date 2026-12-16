@@ -368,7 +368,6 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		conn.SASLLogin = s.config.Account
 		conn.SASLPassword = s.config.AccountPassword
 	}
-	conn.AddConnectCallback(func(ircmsg.Message) { s.onRegistered() })
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
 	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
@@ -398,6 +397,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_MOTD, s.onMotdLine)
 	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
 	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
+	conn.AddConnectCallback(func(ircmsg.Message) { s.onRegistered() })
 	for _, numeric := range []string{
 		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
 		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
@@ -617,8 +617,12 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if !registered {
 		return ErrOffline
 	}
-	if len(line)+2 > s.conn.MaxLineLen {
+	message, err := ircmsg.ParseLineStrict(line, true, s.conn.MaxLineLen)
+	if errors.Is(err, ircmsg.ErrorBodyTooLong) || errors.Is(err, ircmsg.ErrorTagsTooLong) {
 		return ErrTooLong
+	}
+	if err != nil {
+		return ErrEmpty
 	}
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
@@ -634,7 +638,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if err := s.conn.SendRaw(line); err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
-	s.expectRawLocked(line)
+	s.expectRawLocked(message)
 	return nil
 }
 

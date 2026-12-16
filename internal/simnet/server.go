@@ -49,6 +49,7 @@ type Options struct {
 	Upstreams    []Upstream
 	Motd         []string
 	MotdOnAsk    bool
+	MotdReplies  map[string][]string
 	Lacks        []string
 	Rewrite      func(text string) string
 	NickLength   int
@@ -517,7 +518,14 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			s.whoLocked(c, params)
 		}
 	case "MOTD":
-		if c.registered {
+		if !c.registered {
+			break
+		}
+		if replies, ok := s.options.MotdReplies[lastParam(params)]; ok {
+			for _, line := range replies {
+				s.rawLocked(c, line)
+			}
+		} else {
 			s.motdLocked(c)
 		}
 	case "VERSION":

@@ -174,6 +174,9 @@ func (s *Session) settlePending(message ircmsg.Message) bool {
 			return true
 		}
 	}
+	if !handled {
+		s.refuseMotdLocked(message)
+	}
 	return handled || !s.registered
 }
 

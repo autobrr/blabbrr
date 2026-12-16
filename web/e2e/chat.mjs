@@ -196,10 +196,8 @@ check(await page.evaluate(() => document.activeElement?.tagName === "TEXTAREA" |
 await page.fill(".composer textarea", "/motd irc.example")
 await page.keyboard.press("Enter")
 await page.getByText("Check the server buffer for replies.", { exact: true }).waitFor()
-check(
-  (await page.inputValue(".composer textarea")) === "" && (await page.locator(".row[data-pending]").count()) === 0,
-  "a forwarded command clears the box without posting a pending chat message",
-)
+await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "")
+check((await page.locator(".row[data-pending]").count()) === 0, "a forwarded command leaves no pending chat message")
 await page.locator(".sidebar .network-menu").first().click()
 await page.getByRole("menuitem", { name: "Open server messages" }).click()
 await page.locator(".row").filter({ hasText: "Welcome to Simnet" }).last().waitFor()
@@ -208,6 +206,7 @@ await page.fill(".composer textarea", "/xTest   Target :  private example  ")
 await page.keyboard.press("Enter")
 await page.locator(".row").filter({ hasText: "Unknown command" }).last().waitFor()
 check((await page.locator(".row").filter({ hasText: "private example" }).count()) === 0, "the server’s unknown command reply omits the submitted arguments")
+await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "")
 await page.keyboard.press("ArrowUp")
 check((await page.inputValue(".composer textarea")) === "", "a forwarded command stays out of recall")
 await shot("server-replies", page.locator(".stage"))

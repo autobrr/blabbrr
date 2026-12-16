@@ -122,6 +122,34 @@ func TestServerCommandsFollowTheConversationAndLeaveOnlyTheReply(t *testing.T) {
 	}
 }
 
+func TestMultilineActionSendsEachLineAsAnAction(t *testing.T) {
+	started := startChat(t)
+	heard := make(chan simnet.Heard, 2)
+	started.server.OnHeard(func(line simnet.Heard) {
+		select {
+		case heard <- line:
+		case <-t.Context().Done():
+		}
+	})
+	sent := started.command(t, started.lounge, "/me waves\nthen leaves")
+	if len(sent.Messages) != 2 {
+		t.Fatalf("got %+v, want two actions", sent.Messages)
+	}
+	for i, text := range []string{"waves", "then leaves"} {
+		if msg := sent.Messages[i]; msg.Buffer != started.lounge || msg.Kind != domain.KindAction || !msg.Self || msg.Text != text {
+			t.Errorf("action %d in chat: %+v", i, msg)
+		}
+		select {
+		case line := <-heard:
+			if line.Command != "PRIVMSG" || line.Target != "#lounge" || line.Text != "\x01ACTION "+text+"\x01" {
+				t.Errorf("action %d on IRC: %+v", i, line)
+			}
+		case <-time.After(waitLimit):
+			t.Fatalf("IRC did not receive action %d", i)
+		}
+	}
+}
+
 func TestInvalidCommandsNeverReachIRC(t *testing.T) {
 	received := make(chan string, 64)
 	started := startChatOn(t, simnet.Options{Received: func(line string) {
@@ -135,7 +163,8 @@ func TestInvalidCommandsNeverReachIRC(t *testing.T) {
 	for i, line := range []string{
 		"/", "/ fixture-value", "/@tag fixture-value", "/:source fixture-value", "/motd\tfixture-value", "/motd fixture-value\n",
 		"/motd fixture-value\r\nquit", "/motd fixture-value\x00", "/raw MOTD fixture-value\x00",
-		"/quote MOTD fixture-value\r", "/MoTD fixture-value " + strings.Repeat("ø", 250),
+		"/quote MOTD fixture-value\r", "/raw MOTD fixture-value\n", "/me fixture-value\x00",
+		"/MoTD fixture-value " + strings.Repeat("ø", 250),
 		"/oPeR fixture-value", "/OPER account fixture-value", "/msg fixture-value", "/NiCk fixture-value two",
 	} {
 		sent, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: line, ClientTag: "invalid-" + strconv.Itoa(i)})
