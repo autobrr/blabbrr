@@ -55,6 +55,7 @@ type Timing struct {
 	AnswerWait     time.Duration
 	EchoWait       time.Duration
 	ExchangeWait   time.Duration
+	CrossedWait    time.Duration
 }
 
 func (t Timing) withDefaults() Timing {
@@ -70,6 +71,7 @@ func (t Timing) withDefaults() Timing {
 		AnswerWait:     cmpDuration(t.AnswerWait, 8*time.Second),
 		EchoWait:       cmpDuration(t.EchoWait, 5*time.Second),
 		ExchangeWait:   cmpDuration(t.ExchangeWait, 2*time.Minute),
+		CrossedWait:    cmpDuration(t.CrossedWait, 5*time.Second),
 	}
 }
 
@@ -251,7 +253,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	if !s.online() {
 		return nil, ErrOffline
 	}
-	cipher, err := s.sendCipher(target, options.Key)
+	cipher, was, err := s.sendCipher(target, options.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -288,12 +290,14 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	}
 	lines := make([]Line, 0, len(pieces))
 	patience := s.timing.EchoWait
+	marks := statusPrefixes(s.conn.ISupport())
+	sameKey := func() bool {
+		now := s.ciphers.keys[domain.Fold(s.unprefixedLocked(target, marks))].key
+		return now == was || options.Key != nil && now == *options.Key
+	}
 	for _, piece := range pieces {
 		if err := s.limiter.Wait(ctx); err != nil {
 			return lines, fmt.Errorf("wait for send slot: %w", err)
-		}
-		if cipher == nil && s.cipherFor(target) != nil {
-			return lines, ErrKeyChanged
 		}
 		payload := piece
 		if cipher != nil {
@@ -304,7 +308,10 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if action {
 			payload = actionPrefix + payload + ctcpDelimiter
 		}
-		got, err := s.transmit(ctx, command, target, payload, tags, patience)
+		got, err := s.transmit(ctx, command, target, payload, tags, patience, sameKey)
+		if errors.Is(err, ErrKeyChanged) {
+			return lines, err
+		}
 		if err != nil {
 			return lines, fmt.Errorf("%w: %w", ErrOffline, err)
 		}
@@ -663,11 +670,13 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if err != nil {
 		return ErrEmpty
 	}
+	var spoken []string
 	if slices.Contains(spokenVerbs, strings.ToUpper(message.Command)) && len(message.Params) > 1 {
-		for target := range strings.SplitSeq(message.Params[0], ",") {
-			if s.cipherFor(target) != nil {
-				return keyedRefusal(target)
-			}
+		spoken = strings.Split(message.Params[0], ",")
+	}
+	for _, target := range spoken {
+		if s.cipherFor(target) != nil {
+			return keyedRefusal(target)
 		}
 	}
 	if message.Command == "MOTD" && fallback != nil && time.Now().Before(until) {
@@ -682,6 +691,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
+	marks := statusPrefixes(s.conn.ISupport())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.registered || generation != s.generation {
@@ -689,6 +699,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	for _, target := range spoken {
+		if s.ciphers.keys[domain.Fold(s.unprefixedLocked(target, marks))].cipher != nil {
+			return keyedRefusal(target)
+		}
 	}
 	if err := s.conn.SendRaw(line); err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)

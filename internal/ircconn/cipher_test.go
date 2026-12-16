@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -183,8 +184,8 @@ func TestSavingAKeyReadsTheTopicThatWasAlreadyThere(t *testing.T) {
 	if topic, reread := session.OpenTopic("#Vault"); !reread || topic.Text != "the plan" || topic.By != "zeph" {
 		t.Fatalf("the topic under the saved key = %+v (%t), want the plan as zeph set it", topic, reread)
 	}
-	if topic, reread := session.OpenTopic("#vault"); reread {
-		t.Fatalf("the topic was read a second time: %+v", topic)
+	if topic, reread := session.OpenTopic("#vault"); !reread || topic.Text != "the plan" {
+		t.Fatalf("saving the key again = %+v (%t), want the topic once more so a failed write can be repeated", topic, reread)
 	}
 	if err := session.SetKey("#vault", domain.CipherKey{Secret: strings.Repeat("k", fish.MaxKey+1), Mode: domain.CipherECB}); !errors.Is(err, fish.ErrKey) {
 		t.Fatalf("a key too long for ECB was saved: %v", err)
@@ -340,6 +341,140 @@ func TestAKeyThatArrivesWhileSeveralLinesGoOutStopsTheRest(t *testing.T) {
 	if line := heard.next(t, "the next line in the room", to("#chat")); opened(t, key, line.Text) != "after the key" {
 		t.Fatalf("the wire carried %q after the key arrived", line.Text)
 	}
+
+	sent, err = session.Say(t.Context(), "#chat", long, ircconn.SayOptions{Key: &key, Sent: func(ircconn.Line) error {
+		return session.SetKey("#chat", zephKey)
+	}})
+	if !errors.Is(err, ircconn.ErrKeyChanged) || len(sent) != 1 {
+		t.Fatalf("a send under a key that was replaced on the way gave %d lines and %v, want the one line under the old key", len(sent), err)
+	}
+	if line := heard.next(t, "the line under the old key", to("#chat")); !strings.HasPrefix(opened(t, key, line.Text), "the plan holds") {
+		t.Fatalf("the wire carried %q under the old key", line.Text)
+	}
+	session.ClearKey("#chat")
+	newer := domain.CipherKey{Secret: "set a moment ago", Mode: domain.CipherECB}
+	sent, err = session.Say(t.Context(), "#chat", long, ircconn.SayOptions{Key: &newer, Sent: func(ircconn.Line) error {
+		return session.SetKey("#chat", newer)
+	}})
+	if err != nil || len(sent) < 2 {
+		t.Fatalf("a send whose key reached the session on the way gave %d lines and %v, want all of them", len(sent), err)
+	}
+	for range sent {
+		if line := heard.next(t, "a line under the newer key", to("#chat")); !strings.Contains(opened(t, newer, line.Text), "the plan holds") {
+			t.Fatalf("the wire carried %q under the newer key", line.Text)
+		}
+	}
+	sent, err = session.Say(t.Context(), "#chat", long, ircconn.SayOptions{Key: &newer, Sent: func(ircconn.Line) error {
+		session.ClearKey("#chat")
+		return nil
+	}})
+	if !errors.Is(err, ircconn.ErrKeyChanged) || len(sent) != 1 {
+		t.Fatalf("a send under a key that was removed on the way gave %d lines and %v, want the one line from before", len(sent), err)
+	}
+}
+
+func TestARawLineThatWaitedForItsTurnStillFindsTheKey(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	server.Hold("zeph")
+	server.Hold("mara")
+	timing := fastTiming
+	timing.SendInterval = 2 * time.Second
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: server.Addr(), Nick: "silt", Timing: timing}, sink)
+	t.Cleanup(session.Stop)
+	sink.waitFor(t, "ready", lastNick("silt"))
+	heard := tap(server)
+	for range 4 {
+		if err := session.Quote(t.Context(), "PRIVMSG mara :filler"); err != nil {
+			t.Fatal(err)
+		}
+		heard.next(t, "a filler line", to("mara"))
+	}
+	waited := make(chan error, 1)
+	go func() {
+		select {
+		case waited <- session.Quote(t.Context(), "PRIVMSG mara,zeph :in the clear"):
+		default:
+		}
+	}()
+	select {
+	case err := <-waited:
+		t.Fatalf("the raw line did not wait for its turn: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if err := session.SetKey("zeph", zephKey); err != nil {
+		t.Fatal(err)
+	}
+	if refused, ok := errors.AsType[ircconn.RefusedError](<-waited); !ok || refused.Target != "zeph" || !strings.Contains(refused.Reason, "Blowfish key") {
+		t.Fatalf("the raw line that waited went out after the key was saved: %+v", refused)
+	}
+	if err := session.Quote(t.Context(), "PRIVMSG mara :marker"); err != nil {
+		t.Fatal(err)
+	}
+	if line := heard.next(t, "the next line on the wire", func(simnet.Heard) bool { return true }); line.Target != "mara" || line.Text != "marker" {
+		t.Fatalf("the wire carried %+v", line)
+	}
+}
+
+func TestATopicEditKnowsWhetherTheTopicOnTheNetworkIsSealed(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{
+		{Name: "#vault", Topic: sealed(t, vaultKey, "\x02"), TopicBy: "zeph"},
+		{Name: "#open", Topic: "readable", TopicBy: "zeph"},
+	}})
+	server.Join("zeph", "#vault")
+	keys := map[string]domain.CipherKey{"#vault": vaultKey, "#elsewhere": vaultKey}
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: keys, Channels: []ircconn.Channel{{Name: "#vault"}, {Name: "#open"}}})
+	waitTopic(t, sink, "#vault", "a sealed topic that is only formatting", func(topic domain.Topic) bool { return topic.Text == "" })
+	waitTopic(t, sink, "#open", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "readable" })
+	for _, check := range []struct {
+		channel string
+		sealed  bool
+		err     error
+	}{
+		{"#Vault", true, nil},
+		{"#open", false, nil},
+		{"#elsewhere", false, ircconn.ErrTopicUnknown},
+		{"#nokey", false, nil},
+	} {
+		if sealed, err := session.TopicSealed(check.channel); sealed != check.sealed || !errors.Is(err, check.err) {
+			t.Errorf("the topic of %s: sealed %t, %v, want %t and %v", check.channel, sealed, err, check.sealed, check.err)
+		}
+	}
+	server.SetTopic("zeph", "#vault", "now readable")
+	waitTopic(t, sink, "#vault", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "now readable" })
+	if sealed, err := session.TopicSealed("#vault"); sealed || err != nil {
+		t.Fatalf("after a readable topic: sealed %t, %v", sealed, err)
+	}
+	server.SetTopic("zeph", "#vault", sealed(t, vaultKey, "sealed again"))
+	waitTopic(t, sink, "#vault", "the sealed topic", func(topic domain.Topic) bool { return topic.Text == "sealed again" })
+	_, before := sink.lastTopic("#vault")
+	server.DropConnections()
+	waitTopic(t, sink, "#vault", "the topic after the reconnect", func(topic domain.Topic) bool {
+		_, reports := sink.lastTopic("#vault")
+		return reports > before && topic.Text == "sealed again"
+	})
+	if sealed, err := session.TopicSealed("#vault"); !sealed || err != nil {
+		t.Fatalf("after the reconnect: sealed %t, %v", sealed, err)
+	}
+	server.Close()
+	deadline := time.After(waitLimit)
+	for {
+		sealed, err := session.TopicSealed("#vault")
+		if errors.Is(err, ircconn.ErrOffline) {
+			break
+		}
+		if !sealed || err != nil {
+			t.Fatalf("while the connection goes away: sealed %t, %v", sealed, err)
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the session never noticed that the network went away")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if sealed, err := session.TopicSealed("#nokey"); sealed || !errors.Is(err, ircconn.ErrOffline) {
+		t.Fatalf("a channel without a key while offline: sealed %t, %v, want the network named offline", sealed, err)
+	}
 }
 
 func exchanged(nick string, key domain.CipherKey) func(ircconn.Line) bool {
@@ -374,6 +509,9 @@ func TestAKeyExchangeAgreesOnAKeyThatBothSidesUse(t *testing.T) {
 	if offer.Answer || !offer.CBC {
 		t.Fatalf("the offer = %+v, want an offer for CBC", offer)
 	}
+	if refused, ok := errors.AsType[ircconn.RefusedError](session.ExchangeKey(t.Context(), "ZEPH")); !ok || !strings.Contains(refused.Reason, "still waiting") {
+		t.Fatalf("a second exchange while the first waits: %+v", refused)
+	}
 	theirs, secret, err := fish.Answer(offer.Public)
 	if err != nil {
 		t.Fatal(err)
@@ -386,6 +524,10 @@ func TestAKeyExchangeAgreesOnAKeyThatBothSidesUse(t *testing.T) {
 	sink.waitFor(t, "a message under the exchanged key", hasLine(said("can you read this")))
 	if _, err := session.Say(t.Context(), "zeph", "before the key is passed along", ircconn.SayOptions{}); !errors.Is(err, ircconn.ErrKeyChanged) {
 		t.Fatalf("a send right after the exchange, without its key: %v", err)
+	}
+	earlier := zephKey
+	if _, err := session.Say(t.Context(), "zeph", "under the key from before", ircconn.SayOptions{Key: &earlier}); !errors.Is(err, ircconn.ErrKeyChanged) {
+		t.Fatalf("a send right after the exchange, under the key it replaced: %v", err)
 	}
 	if _, err := session.Say(t.Context(), "zeph", "yes", ircconn.SayOptions{Key: &key}); err != nil {
 		t.Fatal(err)
@@ -459,6 +601,23 @@ func TestAnUnaskedKeyExchangeIsAnsweredUnlessAKeyWasChosenByHand(t *testing.T) {
 	}
 }
 
+func oddAnswer(t *testing.T, offer fish.Handshake) string {
+	t.Helper()
+	for range 20000 {
+		drawn, err := fish.NewExchange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, agreed, err := drawn.Secret(offer.Public); err != nil {
+			t.Fatal(err)
+		} else if !agreed {
+			return fish.Handshake{Public: drawn.Public(), CBC: true, Answer: true}.String()
+		}
+	}
+	t.Fatal("no answer in 20000 draws leaves the two sides with different keys")
+	return ""
+}
+
 func TestAKeyExchangeIsOfferedAgainWhenTheTwoSidesWouldDeriveDifferentKeys(t *testing.T) {
 	server, session, sink := chatting(t, modern, simnet.Options{}, time.Minute)
 	server.Hold("zeph")
@@ -467,23 +626,7 @@ func TestAKeyExchangeIsOfferedAgainWhenTheTwoSidesWouldDeriveDifferentKeys(t *te
 		t.Fatal(err)
 	}
 	first := offerFrom(t, heard, "zeph")
-	var odd *fish.Exchange
-	for range 20000 {
-		drawn, err := fish.NewExchange()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, agreed, err := drawn.Secret(first.Public); err != nil {
-			t.Fatal(err)
-		} else if !agreed {
-			odd = drawn
-			break
-		}
-	}
-	if odd == nil {
-		t.Fatal("no answer in 20000 draws leaves the two sides with different keys")
-	}
-	server.Notice("zeph", "silt", fish.Handshake{Public: odd.Public(), CBC: true, Answer: true}.String())
+	server.Notice("zeph", "silt", oddAnswer(t, first))
 	second := offerFrom(t, heard, "zeph")
 	if second.Answer || second.Public == first.Public {
 		t.Fatalf("the second offer = %+v", second)
@@ -494,6 +637,334 @@ func TestAKeyExchangeIsOfferedAgainWhenTheTwoSidesWouldDeriveDifferentKeys(t *te
 	}
 	server.Notice("zeph", "silt", fish.Handshake{Public: theirs.Public(), CBC: true, Answer: true}.String())
 	sink.waitFor(t, "the key from the second offer", hasLine(exchanged("zeph", domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true})))
+
+	server.Hold("mara")
+	if err := session.ExchangeKey(t.Context(), "mara"); err != nil {
+		t.Fatal(err)
+	}
+	server.Notice("mara", "silt", oddAnswer(t, offerFrom(t, heard, "mara")))
+	server.Notice("mara", "silt", oddAnswer(t, offerFrom(t, heard, "mara")))
+	sink.waitFor(t, "word that the exchange found no key", hasLine(func(line ircconn.Line) bool {
+		return line.Target == "mara" && line.Key == nil && strings.Contains(line.Text, "did not end in a key both sides share")
+	}))
+	if _, err := session.Say(t.Context(), "mara", "no key here", ircconn.SayOptions{}); err != nil {
+		t.Fatalf("a plain send after the exchange that found no key: %v", err)
+	}
+	if err := session.ExchangeKey(t.Context(), "mara"); err != nil {
+		t.Fatalf("a new exchange after the one that found no key: %v", err)
+	}
+}
+
+func keyed(t *testing.T, nick, peer string, crossed time.Duration) (*simnet.Server, *ircconn.Session, *recorder, *wire) {
+	t.Helper()
+	server := startNetwork(t, simnet.Options{})
+	server.Hold(peer)
+	timing := fastTiming
+	timing.CrossedWait = crossed
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: server.Addr(), Nick: nick, Timing: timing}, sink)
+	t.Cleanup(session.Stop)
+	sink.waitFor(t, "ready", lastNick(nick))
+	return server, session, sink, tap(server)
+}
+
+func crossing(t *testing.T, ours fish.Handshake, oursFirst bool) *fish.Exchange {
+	t.Helper()
+	for {
+		drawn, err := fish.NewExchange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (ours.Public <= drawn.Public()) == oursFirst {
+			return drawn
+		}
+	}
+}
+
+func pause(t *testing.T, wait time.Duration) {
+	t.Helper()
+	select {
+	case <-time.After(wait):
+	case <-t.Context().Done():
+		t.Fatal("the test ended while it waited")
+	}
+}
+
+var crossings = map[string]bool{"our offer sorts first": true, "their offer sorts first": false}
+
+func TestOffersThatCrossEndWithTheKeyFromTheAnswerToOurOwnOffer(t *testing.T) {
+	for name, oursFirst := range crossings {
+		t.Run(name, func(t *testing.T) {
+			server, session, sink, heard := keyed(t, "silt", "zeph", time.Minute)
+			if err := session.SetKey("zeph", zephKey); err != nil {
+				t.Fatal(err)
+			}
+			if err := session.ExchangeKey(t.Context(), "zeph"); err != nil {
+				t.Fatal(err)
+			}
+			ours := offerFrom(t, heard, "zeph")
+			theirs := crossing(t, ours, oursFirst)
+			server.Notice("zeph", "silt", fish.Handshake{Public: theirs.Public(), CBC: true}.String())
+			server.Say("zeph", "silt", sealed(t, zephKey, "after their offer"))
+			sink.waitFor(t, "the line after their offer", hasLine(said("after their offer")))
+			before := zephKey
+			if _, err := session.Say(t.Context(), "zeph", "before", ircconn.SayOptions{Key: &before}); err != nil {
+				t.Fatal(err)
+			}
+			if line := heard.next(t, "the next line to zeph", to("zeph")); line.Command != "PRIVMSG" || opened(t, zephKey, line.Text) != "before" {
+				t.Fatalf("the wire carried %+v before zeph could answer our offer", line)
+			}
+			answering, secret, err := fish.Answer(ours.Public)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server.Notice("zeph", "silt", fish.Handshake{Public: answering.Public(), CBC: true, Answer: true}.String())
+			key := domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+			sink.waitFor(t, "the key from the answer to our offer", hasLine(exchanged("zeph", key)))
+			if _, err := session.Say(t.Context(), "zeph", "after", ircconn.SayOptions{Key: &key}); err != nil {
+				t.Fatal(err)
+			}
+			if line := heard.next(t, "the next line to zeph", to("zeph")); line.Command != "PRIVMSG" || opened(t, key, line.Text) != "after" {
+				t.Fatalf("the wire carried %+v, want nothing between the exchange and the line after it", line)
+			}
+			for _, line := range sink.settled(t, session) {
+				if strings.Contains(line.Text, "The key you saved stays") {
+					t.Fatalf("an exchange that was asked for was declined: %+v", line)
+				}
+			}
+			if session.ClearKey("zeph") {
+				t.Fatal("the exchange that ended in a key was still waiting")
+			}
+		})
+	}
+}
+
+func TestAnOfferThatCrossedOursIsAnsweredOnceOursGotNoAnswer(t *testing.T) {
+	const crossed = 60 * time.Millisecond
+	for name, oursFirst := range crossings {
+		t.Run(name, func(t *testing.T) {
+			server, session, sink, heard := keyed(t, "silt", "zeph", crossed)
+			patience := crossed
+			if oursFirst {
+				patience = 3 * crossed
+			}
+			asked := time.Now()
+			if err := session.ExchangeKey(t.Context(), "zeph"); err != nil {
+				t.Fatal(err)
+			}
+			ours := offerFrom(t, heard, "zeph")
+			theirs := crossing(t, ours, oursFirst)
+			server.Notice("zeph", "silt", fish.Handshake{Public: theirs.Public(), CBC: true}.String())
+			answer := offerFrom(t, heard, "zeph")
+			if waited := time.Since(asked); waited < patience {
+				t.Fatalf("their offer was answered after %v, before zeph had %v to answer ours", waited, patience)
+			}
+			secret, agreed, err := theirs.Secret(answer.Public)
+			if err != nil || !agreed || !answer.Answer || !answer.CBC {
+				t.Fatalf("the answer = %+v, agreed %t, err %v", answer, agreed, err)
+			}
+			key := domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+			sink.waitFor(t, "the key from the answer to their offer", hasLine(exchanged("zeph", key)))
+			late, _, err := fish.Answer(ours.Public)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unasked := fish.Handshake{Public: late.Public(), CBC: true, Answer: true}.String()
+			server.Notice("zeph", "silt", unasked)
+			sink.waitFor(t, "the answer to the offer that was given up, shown as the notice it is", hasLine(func(line ircconn.Line) bool {
+				return line.Kind == domain.KindNotice && line.Text == unasked
+			}))
+			server.Say("zeph", "silt", sealed(t, key, "one key"))
+			sink.waitFor(t, "a message under that key", hasLine(said("one key")))
+			if !session.Holds("zeph", key) {
+				t.Fatal("the late answer replaced the key")
+			}
+			for _, line := range sink.settled(t, session) {
+				if strings.Contains(line.Text, "did not answer") {
+					t.Fatalf("an exchange that ended in a key was reported as unanswered: %+v", line)
+				}
+			}
+		})
+	}
+}
+
+func TestAnOfferThatArrivesLongAfterOursIsAnsweredWithoutAnotherWait(t *testing.T) {
+	const crossed = time.Second
+	server, session, sink, heard := keyed(t, "silt", "zeph", crossed)
+	if err := session.ExchangeKey(t.Context(), "zeph"); err != nil {
+		t.Fatal(err)
+	}
+	ours := offerFrom(t, heard, "zeph")
+	theirs := crossing(t, ours, false)
+	pause(t, crossed+50*time.Millisecond)
+	sent := time.Now()
+	server.Notice("zeph", "silt", fish.Handshake{Public: theirs.Public(), CBC: true}.String())
+	answer := offerFrom(t, heard, "zeph")
+	if waited := time.Since(sent); waited > crossed-100*time.Millisecond {
+		t.Fatalf("their offer waited %v although ours had been unanswered for longer than %v", waited, crossed)
+	}
+	secret, agreed, err := theirs.Secret(answer.Public)
+	if err != nil || !agreed || !answer.Answer {
+		t.Fatalf("the answer = %+v, agreed %t, err %v", answer, agreed, err)
+	}
+	sink.waitFor(t, "the key from the answer to their offer", hasLine(exchanged("zeph", domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true})))
+}
+
+func lastKey(t *testing.T, sink *recorder, nick string) domain.CipherKey {
+	t.Helper()
+	var key domain.CipherKey
+	sink.waitFor(t, "a key exchanged with "+nick, func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		for _, line := range lines {
+			if line.Target == nick && line.Key != nil {
+				key = *line.Key
+			}
+		}
+		return key != domain.CipherKey{}
+	})
+	return key
+}
+
+func TestTwoSessionsThatAskEachOtherAtTheSameTimeEndWithOneKey(t *testing.T) {
+	const crossed = 400 * time.Millisecond
+	type side struct {
+		nick    string
+		server  *simnet.Server
+		session *ircconn.Session
+		sink    *recorder
+		heard   *wire
+		offer   fish.Handshake
+	}
+	silt, mara := &side{nick: "silt"}, &side{nick: "mara"}
+	silt.server, silt.session, silt.sink, silt.heard = keyed(t, "silt", "mara", crossed)
+	mara.server, mara.session, mara.sink, mara.heard = keyed(t, "mara", "silt", crossed)
+	for asking, peer := range map[*side]*side{silt: mara, mara: silt} {
+		if err := asking.session.ExchangeKey(t.Context(), peer.nick); err != nil {
+			t.Fatal(err)
+		}
+		asking.offer = offerFrom(t, asking.heard, peer.nick)
+	}
+	mara.server.Notice("silt", "mara", silt.offer.String())
+	silt.server.Notice("mara", "silt", mara.offer.String())
+	first, second := silt, mara
+	if silt.offer.Public <= mara.offer.Public {
+		first, second = mara, silt
+	}
+	answer := offerFrom(t, first.heard, second.nick)
+	if !answer.Answer {
+		t.Fatalf("%s sent %+v, want the one answer of this exchange", first.nick, answer)
+	}
+	second.server.Notice(first.nick, second.nick, answer.String())
+	key := lastKey(t, first.sink, second.nick)
+	second.sink.waitFor(t, "the same key on the side that waited", hasLine(exchanged(first.nick, key)))
+	if _, err := second.session.Say(t.Context(), first.nick, "one key", ircconn.SayOptions{Key: &key}); err != nil {
+		t.Fatal(err)
+	}
+	line := second.heard.next(t, "the next line from the side that waited", to(first.nick))
+	if line.Command != "PRIVMSG" || opened(t, key, line.Text) != "one key" {
+		t.Fatalf("%s put %+v on the wire, want no second answer", second.nick, line)
+	}
+	first.server.Say(second.nick, first.nick, line.Text)
+	first.sink.waitFor(t, "the message under the one key", hasLine(said("one key")))
+	if !first.session.Holds(second.nick, key) || !second.session.Holds(first.nick, key) {
+		t.Fatal("the two sides hold different keys")
+	}
+}
+
+func TestAKeyChosenWhileAnExchangeWaitsEndsTheExchange(t *testing.T) {
+	const crossed = time.Second
+	server, session, sink, heard := keyed(t, "silt", "zeph", crossed)
+	for round, choose := range []func() (waiting bool, err error){
+		func() (bool, error) { return true, session.SetKey("zeph", zephKey) },
+		func() (bool, error) { return session.ClearKey("ZEPH"), nil },
+	} {
+		if err := session.ExchangeKey(t.Context(), "zeph"); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		offer := offerFrom(t, heard, "zeph")
+		theirs := crossing(t, offer, false)
+		server.Notice("zeph", "silt", fish.Handshake{Public: theirs.Public(), CBC: true}.String())
+		arrived := "their offer arrived in round " + strconv.Itoa(round)
+		server.Notice("zeph", "silt", arrived)
+		sink.waitFor(t, "the notice after their offer", hasLine(said(arrived)))
+		if waiting, err := choose(); err != nil || !waiting {
+			t.Fatalf("round %d: an exchange was waiting, got waiting %t, err %v", round, waiting, err)
+		}
+		answering, _, err := fish.Answer(offer.Public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := fish.Handshake{Public: answering.Public(), CBC: true, Answer: true}.String()
+		server.Notice("zeph", "silt", answer)
+		sink.waitFor(t, "the answer to an exchange that was given up, shown as the notice it is", hasLine(func(line ircconn.Line) bool {
+			return line.Kind == domain.KindNotice && line.Text == answer && line.Key == nil
+		}))
+		pause(t, crossed+50*time.Millisecond)
+	}
+	if session.ClearKey("zeph") {
+		t.Fatal("removing a key reported an exchange although none was waiting")
+	}
+	if _, err := session.Say(t.Context(), "zeph", "nothing was exchanged", ircconn.SayOptions{}); err != nil {
+		t.Fatalf("a plain send after the key was removed: %v", err)
+	}
+	if line := heard.next(t, "the next line to zeph", to("zeph")); line.Command != "PRIVMSG" || line.Text != "nothing was exchanged" {
+		t.Fatalf("the wire carried %+v, want no answer to an offer of an exchange that was given up", line)
+	}
+	for _, line := range sink.settled(t, session) {
+		if line.Key != nil {
+			t.Fatalf("an exchange that was given up ended in a key: %+v", line)
+		}
+	}
+}
+
+func TestAdoptedKeysKeepWhatThisSessionExchanged(t *testing.T) {
+	began := func(secret string) domain.CipherKey {
+		return domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+	}
+	chosen := domain.CipherKey{Secret: "chosen by hand", Mode: domain.CipherECB}
+	server := startNetwork(t, simnet.Options{})
+	for _, nick := range []string{"zeph", "mara", "odo", "lux"} {
+		server.Hold(nick)
+	}
+	keys := map[string]domain.CipherKey{"zeph": began("zeph before"), "mara": began("mara before"), "odo": began("odo before"), "#vault": vaultKey}
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: keys})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	heard := tap(server)
+	fresh := make(map[string]domain.CipherKey)
+	for _, nick := range []string{"zeph", "mara", "lux"} {
+		theirs, err := fish.NewExchange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Notice(nick, "silt", fish.Handshake{Public: theirs.Public(), CBC: true}.String())
+		secret, agreed, err := theirs.Secret(offerFrom(t, heard, nick).Public)
+		if err != nil || !agreed {
+			t.Fatalf("the exchange with %s: agreed %t, err %v", nick, agreed, err)
+		}
+		fresh[nick] = domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+		sink.waitFor(t, "the key exchanged with "+nick, hasLine(exchanged(nick, fresh[nick])))
+	}
+	if err := session.SetKey("pix", chosen); err != nil {
+		t.Fatal(err)
+	}
+	session.AdoptKeys(map[string]domain.CipherKey{"ZEPH": began("zeph before"), "mara": chosen, "#vault": chosen})
+	for _, check := range []struct {
+		target string
+		key    domain.CipherKey
+		held   bool
+		why    string
+	}{
+		{"zeph", fresh["zeph"], true, "a key exchanged here beats the older exchanged key that was adopted"},
+		{"lux", fresh["lux"], true, "a key exchanged here stays when nothing was adopted for the nick"},
+		{"mara", chosen, true, "a key chosen by hand beats a key exchanged here"},
+		{"mara", fresh["mara"], false, "a key chosen by hand beats a key exchanged here"},
+		{"odo", began("odo before"), false, "a key this session started with goes when it was not adopted"},
+		{"#vault", chosen, true, "an adopted key replaces the one this session started with"},
+		{"pix", chosen, false, "a key chosen by hand goes when it was not adopted"},
+	} {
+		if held := session.Holds(check.target, check.key); held != check.held {
+			t.Errorf("%s: %s held = %t", check.why, check.target, held)
+		}
+	}
 }
 
 func TestAKeyExchangeWithoutAnAnswerEndsAndSaysSo(t *testing.T) {

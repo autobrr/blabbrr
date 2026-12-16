@@ -225,7 +225,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		b.networks[saved.ID] = running
 		held := maps.Clone(running.keys)
 		b.mu.Unlock()
-		session.SetKeys(held)
+		session.AdoptKeys(held)
 		b.applyStatus(running, trial.ready)
 		for name, id := range running.buffers {
 			if domain.IsChannelName(name) {

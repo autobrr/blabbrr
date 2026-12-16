@@ -84,8 +84,15 @@ func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channe
 	if err != nil {
 		return Moderated{}, err
 	}
-	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" && session.TopicSealed(channel) {
-		return b.sealTopic(ctx, network, channel, action.Text)
+	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" {
+		switch sealed, err := session.TopicSealed(channel); {
+		case errors.Is(err, ircconn.ErrTopicUnknown):
+			return Moderated{}, fmt.Errorf("%w: blabbrr has not read the topic of %s yet and cannot tell whether a new one has to be encrypted. Try again in a moment, or encrypt it with /topic+", ErrRefused, channel)
+		case err != nil:
+			return Moderated{}, b.offline(err)
+		case sealed:
+			return b.sealTopic(ctx, network, channel, action.Text)
+		}
 	}
 	return b.enact(ctx, session, network, channel, action)
 }

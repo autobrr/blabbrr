@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/fish"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
@@ -216,8 +218,10 @@ func TestABlowfishKeyKeepsARoomUnreadableOnTheNetwork(t *testing.T) {
 	for _, message := range page.Messages {
 		marks[message.Text] = message.Secrecy
 	}
-	if marks["copy that"] != "" || marks["in the clear"] != domain.SecrecyPlain || marks[foreign] != domain.SecrecySealed || marks["the plan holds"] != "" {
-		t.Fatalf("the history reads %+v", marks)
+	for text, want := range map[string]domain.Secrecy{"copy that": "", "in the clear": domain.SecrecyPlain, foreign: domain.SecrecySealed, "the plan holds": ""} {
+		if got, stored := marks[text]; !stored || got != want {
+			t.Errorf("the history has %q marked %q (stored %t), want it marked %q", text, got, stored, want)
+		}
 	}
 
 	started.server.DropConnections()
@@ -280,6 +284,132 @@ func TestABlowfishKeyKeepsARoomUnreadableOnTheNetwork(t *testing.T) {
 	}
 	if again := started.command(t, started.lounge, "/delkey"); again.Note != "No Blowfish key is saved for #lounge." {
 		t.Fatalf("a second /delkey answered %+v", again)
+	}
+	started.waitForCipher(t, "the room shown without a key once more, for a device that missed it", started.lounge, "")
+}
+
+func TestAKeyChosenByHandOutlivesAnExchangeThatFinishedJustBefore(t *testing.T) {
+	for name, chosen := range map[string]*domain.CipherKey{"a key saved by hand": &roomKey, "a key removed by hand": nil} {
+		t.Run(name, func(t *testing.T) {
+			started := startChat(t)
+			ctx := t.Context()
+			started.server.Hold("zeph")
+			heard := overhear(started.server)
+			network := started.bufferNamed(t, "#lounge").Network
+			session, err := started.bouncer.sessionOf(network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			started.command(t, started.status, "/setkey zeph ecb:earlier")
+			started.command(t, started.status, "/keyx zeph")
+			offer, ok := fish.ParseHandshake(nextHeard(t, heard, "the offer").Text)
+			if !ok {
+				t.Fatal("the wire carried no offer")
+			}
+			theirs, secret, err := fish.Answer(offer.Public)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exchanged := domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+
+			busy, finished := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(finished) })
+			t.Cleanup(release)
+			decided := make(chan error, 1)
+			go func() {
+				_, err := perform(ctx, started.bouncer, func(ctx context.Context) (struct{}, error) {
+					close(busy)
+					<-finished
+					running, err := started.bouncer.running(network)
+					if err != nil {
+						return struct{}{}, err
+					}
+					if chosen == nil {
+						err = started.bouncer.store.DropCipherKey(ctx, running.id, "zeph")
+					} else {
+						err = started.bouncer.store.SaveCipherKey(ctx, running.id, "zeph", *chosen)
+					}
+					started.bouncer.applyKey(ctx, running, "zeph", chosen)
+					return struct{}{}, err
+				})
+				select {
+				case decided <- err:
+				default:
+				}
+			}()
+			<-busy
+			started.server.Notice("zeph", "reader", fish.Handshake{Public: theirs.Public(), CBC: true, Answer: true}.String())
+			waiting, stop := context.WithTimeout(ctx, waitLimit)
+			defer stop()
+			for !session.Holds("zeph", exchanged) {
+				select {
+				case <-waiting.Done():
+					t.Fatal("the session never finished the exchange")
+				case <-time.After(time.Millisecond):
+				}
+			}
+			release()
+			if err := <-decided; err != nil {
+				t.Fatal(err)
+			}
+			started.command(t, started.lounge, "after both")
+
+			kept, err := started.bouncer.store.CipherKeys(ctx, network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := started.bouncer.keyOf(network, "zeph")
+			zeph := started.bufferNamed(t, "zeph")
+			if chosen == nil {
+				if _, saved := kept["zeph"]; saved || held != nil || zeph.Cipher != "" {
+					t.Fatalf("the removed key is back: the store has %+v, sends use %+v, the chat reads %q", kept["zeph"], held, zeph.Cipher)
+				}
+			} else if kept["zeph"] != *chosen || held == nil || *held != *chosen || zeph.Cipher != chosen.Mode || !session.Holds("zeph", *chosen) {
+				t.Fatalf("the key saved by hand was replaced: the store has %+v, sends use %+v, the chat reads %q", kept["zeph"], held, zeph.Cipher)
+			}
+			page, err := started.reader.Page(ctx, zeph.ID, history.Latest(), 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, message := range page.Messages {
+				if strings.HasPrefix(message.Text, "Exchanged a Blowfish key") {
+					t.Fatalf("the chat announces a key that is not in use: %+v", message)
+				}
+			}
+		})
+	}
+}
+
+func TestATopicEditWaitsUntilTheTopicOfAKeyedChannelIsKnown(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	network := started.bufferNamed(t, "#lounge").Network
+	started.command(t, started.status, "/setkey #elsewhere cbc:"+roomSecret)
+	topic := moderation.Action{Kind: moderation.Topic, Text: "would this be sealed"}
+	if _, err := started.bouncer.moderate(ctx, network, "#elsewhere", topic); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "has not read the topic of #elsewhere yet") {
+		t.Fatalf("a topic for a keyed channel whose topic is unknown gave %v, want a refusal that says why", err)
+	}
+	started.command(t, started.lounge, "/setkey cbc:"+roomSecret)
+	if moderated, err := started.bouncer.moderate(ctx, network, "#lounge", topic); err != nil || !moderated.Confirmed {
+		t.Fatalf("a topic for a keyed channel whose topic is known gave %+v, %v", moderated, err)
+	}
+	session, err := started.bouncer.sessionOf(network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started.server.Close()
+	for {
+		if _, err := session.TopicSealed("#lounge"); errors.Is(err, ircconn.ErrOffline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the session never noticed that the network went away")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if _, err := started.bouncer.moderate(ctx, network, "#lounge", topic); !errors.Is(err, ErrOffline) {
+		t.Fatalf("a topic for a keyed channel while the network is away gave %v, want the network named offline", err)
 	}
 }
 
@@ -438,6 +568,47 @@ func TestAKeyExchangeFromTheComposerEndsInAKeyedPrivateChat(t *testing.T) {
 	}
 	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/keyx reader", ClientTag: "keyx-self"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("/keyx with the own nick gave %v, want a refusal", err)
+	}
+}
+
+func TestRemovingAKeyEndsAnExchangeThatStillWaitsEvenWhenNoKeyIsSaved(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	started.server.Hold("zeph")
+	heard := overhear(started.server)
+	started.command(t, started.status, "/keyx zeph")
+	offer, ok := fish.ParseHandshake(nextHeard(t, heard, "the offer").Text)
+	if !ok || offer.Answer {
+		t.Fatalf("the wire carried %+v, want an offer", offer)
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: "/keyx zeph", ClientTag: "keyx-twice"}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "now with /delkey zeph, which also removes a saved key") {
+		t.Fatalf("a second /keyx while the first waits gave %v, want a refusal that names the way out", err)
+	}
+	if gave := started.command(t, started.status, "/delkey zeph"); gave.Note != "Gave up the key exchange with zeph. No Blowfish key is saved." {
+		t.Fatalf("/delkey while an exchange waits answered %+v", gave)
+	}
+	if nothing := started.command(t, started.status, "/delkey  zeph"); nothing.Note != "No Blowfish key is saved for zeph." {
+		t.Fatalf("/delkey with nothing to remove answered %+v", nothing)
+	}
+	theirs, _, err := fish.Answer(offer.Public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := fish.Handshake{Public: theirs.Public(), CBC: true, Answer: true}.String()
+	started.server.Notice("zeph", "reader", late)
+	started.waitFor(t, "the answer to the exchange that was given up, shown as the notice it is", func(event domain.Event) bool {
+		appended, ok := event.(domain.MessageAppended)
+		return ok && appended.Message.Kind == domain.KindNotice && appended.Message.Text == late
+	})
+	if kept, err := started.bouncer.store.CipherKeys(ctx, started.bufferNamed(t, "#lounge").Network); err != nil || len(kept) != 0 {
+		t.Fatalf("the store keeps %d keys (%v) after an exchange that was given up", len(kept), err)
+	}
+	if held := started.bouncer.keyOf(started.bufferNamed(t, "#lounge").Network, "zeph"); held != nil {
+		t.Fatalf("sends to zeph use %+v after an exchange that was given up", held)
+	}
+	started.command(t, started.status, "/keyx zeph")
+	if again, ok := fish.ParseHandshake(nextHeard(t, heard, "the new offer").Text); !ok || again.Answer || again.Public == offer.Public {
+		t.Fatalf("the wire carried %+v, want a new offer", again)
 	}
 }
 

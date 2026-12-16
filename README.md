@@ -207,12 +207,12 @@ Current clients use CBC mode. Choose ECB if the others cannot read what you send
 
 The same works from the message box:
 
-- `/setkey cbc:secret` saves a key for the current conversation. Without `cbc:` the key uses ECB mode, as in other clients. `/setkey #channel cbc:secret` names the conversation. Name it whenever the key has spaces, because the first word is read as the conversation.
+- `/setkey cbc:secret` saves a key for the current conversation. Without `cbc:` the key uses ECB mode, as in other clients. `/setkey #channel cbc:secret` names the conversation. Name it whenever the key has spaces, because the first word is read as the conversation. A key with spaces for a nickname also needs the private chat open, so open it first with `/query nick`.
 - `/delkey` removes the key.
-- `/keyx nick` starts a key exchange.
-- `/topic+ text` sets an encrypted topic. Changing an encrypted topic with `/topic` or in the channel settings keeps it encrypted. Other topics stay readable.
+- `/keyx nick` starts a key exchange. `/setkey` or `/delkey` for that nick ends an exchange that still waits for its answer.
+- `/topic+ text` sets an encrypted topic and needs a saved key. While the key is saved, changing an encrypted topic with `/topic` or in the channel settings keeps it encrypted. Other topics stay readable, and clearing a topic sends no encrypted text.
 
-Blowfish hides messages from the IRC network, not from your blabbrr server, which stores the keys and the decrypted history.
+Blowfish hides messages from the IRC network, not from your blabbrr server, which stores the keys and the decrypted history. A channel you [share with autobrr](#send-live-announcements-to-autobrr) reaches autobrr decrypted once its key is saved.
 
 - A saved key is not shown again. Enter it again to change its mode.
 - A key for a private chat belongs to that nickname and does not follow a nick change.

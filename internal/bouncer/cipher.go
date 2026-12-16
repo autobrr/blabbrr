@@ -27,7 +27,7 @@ func (b *Bouncer) keyOf(id domain.NetworkID, target string) *domain.CipherKey {
 	return &key
 }
 
-func (b *Bouncer) applyKey(ctx context.Context, running *network, target string, key *domain.CipherKey) {
+func (b *Bouncer) applyKey(ctx context.Context, running *network, target string, key *domain.CipherKey) (waiting bool) {
 	folded := domain.Fold(target)
 	b.mu.Lock()
 	if key == nil {
@@ -40,7 +40,7 @@ func (b *Bouncer) applyKey(ctx context.Context, running *network, target string,
 	switch {
 	case session == nil:
 	case key == nil:
-		session.ClearKey(target)
+		return session.ClearKey(target)
 	case session.SetKey(target, *key) == nil:
 		if topic, reread := session.OpenTopic(target); reread {
 			if err := b.setTopic(ctx, running, target, topic); err != nil {
@@ -48,6 +48,7 @@ func (b *Bouncer) applyKey(ctx context.Context, running *network, target string,
 			}
 		}
 	}
+	return false
 }
 
 func (b *Bouncer) showKey(ctx context.Context, running *network, target string) {
@@ -65,10 +66,12 @@ func (b *Bouncer) keyChanged(ctx context.Context, running *network, from domain.
 		return elsewhere, nil
 	}
 	line := ircconn.Line{Target: target, Kind: domain.KindError, Text: here, Time: time.Now()}
-	if _, err := b.ingest(ctx, running.id, line, "", 0); err != nil {
-		return "", err
-	}
+	_, err := b.ingest(ctx, running.id, line, "", 0)
 	b.showKey(ctx, running, target)
+	if err != nil {
+		b.log.Error().Err(err).Str("target", target).Msg("could not store the line about a changed Blowfish key")
+		return elsewhere, nil
+	}
 	if from.Kind != domain.BufferServer && domain.Fold(from.Name) == domain.Fold(target) {
 		return "", nil
 	}
@@ -108,6 +111,11 @@ func (b *Bouncer) dropKey(ctx context.Context, from domain.Buffer, target string
 			return "", err
 		}
 		if b.keyOf(running.id, target) == nil {
+			waiting := b.applyKey(ctx, running, target, nil)
+			b.showKey(ctx, running, target)
+			if waiting {
+				return "Gave up the key exchange with " + target + ". No Blowfish key is saved.", nil
+			}
 			return "No Blowfish key is saved for " + target + ".", nil
 		}
 		if err := b.store.DropCipherKey(ctx, running.id, target); err != nil {
@@ -120,14 +128,22 @@ func (b *Bouncer) dropKey(ctx context.Context, from domain.Buffer, target string
 	})
 }
 
-func (b *Bouncer) keepKey(ctx context.Context, running *network, nick string, key domain.CipherKey) {
-	if err := b.store.SaveCipherKey(ctx, running.id, nick, key); err != nil {
+func (b *Bouncer) keepKey(ctx context.Context, running *network, line *ircconn.Line) bool {
+	b.mu.RLock()
+	session := running.session
+	b.mu.RUnlock()
+	if session == nil || !session.Holds(line.Target, *line.Key) {
+		return false
+	}
+	if err := b.store.SaveCipherKey(ctx, running.id, line.Target, *line.Key); err != nil {
 		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not save an exchanged Blowfish key; it is gone after the next restart")
+		line.Text += " blabbrr could not save this key, so the next restart loses it."
 	}
 	b.mu.Lock()
-	running.keys[domain.Fold(nick)] = key
+	running.keys[domain.Fold(line.Target)] = *line.Key
 	b.mu.Unlock()
-	b.showKey(ctx, running, nick)
+	b.showKey(ctx, running, line.Target)
+	return true
 }
 
 func (b *Bouncer) exchangeKey(ctx context.Context, from domain.Buffer, nick string) (string, error) {

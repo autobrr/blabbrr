@@ -79,7 +79,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 			}
 			if op.line.Key != nil {
 				flush()
-				b.keepKey(incoming, running, op.line.Target, *op.line.Key)
+				if !b.keepKey(incoming, running, op.line) {
+					return
+				}
 			}
 			draft, err := b.draft(incoming, running, *op.line, 0, flush)
 			if err != nil {

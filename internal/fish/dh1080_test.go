@@ -66,24 +66,46 @@ func TestAnAnswerIsDrawnSoThatEveryClientDerivesTheSameKey(t *testing.T) {
 }
 
 func TestAnOfferNeverReplacesAKeySomeoneChose(t *testing.T) {
-	offer, answer := Handshake{Public: "abc"}, Handshake{Public: "abc", Answer: true}
+	offer, answer := Handshake{Public: "mmm"}, Handshake{Public: "mmm", Answer: true}
 	for _, check := range []struct {
-		shake Handshake
-		held  Standing
-		asked bool
-		want  Move
+		shake   Handshake
+		held    Standing
+		offered string
+		want    Move
 	}{
-		{offer, NoKey, false, Reply},
-		{offer, ExchangedKey, false, Reply},
-		{offer, ChosenKey, false, Decline},
-		{offer, ChosenKey, true, Decline},
-		{answer, NoKey, true, Finish},
-		{answer, ChosenKey, true, Finish},
-		{answer, NoKey, false, Ignore},
-		{answer, ExchangedKey, false, Ignore},
+		{offer, NoKey, "", Reply},
+		{offer, ExchangedKey, "", Reply},
+		{offer, ChosenKey, "", Decline},
+		{answer, NoKey, "aaa", Finish},
+		{answer, ChosenKey, "zzz", Finish},
+		{answer, NoKey, "", Ignore},
+		{answer, ExchangedKey, "", Ignore},
+		{offer, NoKey, "aaa", Hold},
+		{offer, ChosenKey, "aaa", Hold},
+		{offer, ExchangedKey, "mmm", Hold},
+		{offer, NoKey, "zzz", Yield},
+		{offer, ChosenKey, "zzz", Yield},
 	} {
-		if got := check.shake.Move(check.held, check.asked); got != check.want {
-			t.Errorf("%+v with standing %d, asked %v: move %d, want %d", check.shake, check.held, check.asked, got, check.want)
+		if got := check.shake.Move(check.held, check.offered); got != check.want {
+			t.Errorf("%+v with standing %d, own offer %q: move %d, want %d", check.shake, check.held, check.offered, got, check.want)
+		}
+	}
+}
+
+func TestTwoOffersThatCrossLeaveExactlyOneSideToAnswer(t *testing.T) {
+	for range 8 {
+		ours, err := NewExchange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		theirs, err := NewExchange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		here := Handshake{Public: theirs.Public()}.Move(NoKey, ours.Public())
+		there := Handshake{Public: ours.Public()}.Move(ChosenKey, theirs.Public())
+		if (here != Hold || there != Yield) && (here != Yield || there != Hold) {
+			t.Fatalf("the two sides chose %d and %d, want one to wait and one to answer", here, there)
 		}
 	}
 }

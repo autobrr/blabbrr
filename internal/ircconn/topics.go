@@ -35,9 +35,6 @@ func (s *Session) setTopic(channel string, topic domain.Topic) {
 	}
 	s.topics.known[domain.Fold(channel)] = topic
 	delete(s.topics.awaiting, domain.Fold(channel))
-	if topic.Text == "" {
-		delete(s.ciphers.topics, domain.Fold(channel))
-	}
 	s.mu.Unlock()
 	s.sink.Topic(channel, topic)
 }
@@ -81,7 +78,12 @@ func (s *Session) onNoTopic(message ircmsg.Message) {
 	if len(message.Params) < 2 {
 		return
 	}
-	s.setTopic(message.Params[1], domain.Topic{})
+	s.noTopic(message.Params[1])
+}
+
+func (s *Session) noTopic(channel string) {
+	s.topicText(channel, "")
+	s.setTopic(channel, domain.Topic{})
 }
 
 func (s *Session) onNamesEnd(message ircmsg.Message) {
@@ -93,7 +95,7 @@ func (s *Session) onNamesEnd(message ircmsg.Message) {
 	awaiting := s.topics.awaiting[domain.Fold(channel)]
 	s.mu.Unlock()
 	if awaiting {
-		s.setTopic(channel, domain.Topic{})
+		s.noTopic(channel)
 	}
 }
 

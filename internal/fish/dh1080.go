@@ -77,7 +77,7 @@ func (e *Exchange) Secret(peer string) (secret string, agreed bool, err error) {
 }
 
 func Answer(peer string) (*Exchange, string, error) {
-	for draw := 1; ; draw++ {
+	for range answerDraws {
 		exchange, err := NewExchange()
 		if err != nil {
 			return nil, "", err
@@ -86,10 +86,11 @@ func Answer(peer string) (*Exchange, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		if agreed || draw == answerDraws {
+		if agreed {
 			return exchange, secret, nil
 		}
 	}
+	return nil, "", ErrPeerKey
 }
 
 func exchangeText(raw []byte) string {
@@ -149,14 +150,20 @@ const (
 	Reply
 	Decline
 	Finish
+	Hold
+	Yield
 )
 
-func (h Handshake) Move(held Standing, asked bool) Move {
+func (h Handshake) Move(held Standing, offered string) Move {
 	switch {
-	case h.Answer && asked:
+	case h.Answer && offered != "":
 		return Finish
 	case h.Answer:
 		return Ignore
+	case offered != "" && offered <= h.Public:
+		return Hold
+	case offered != "":
+		return Yield
 	case held == ChosenKey:
 		return Decline
 	default:

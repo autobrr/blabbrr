@@ -20,6 +20,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/fish"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
@@ -693,6 +694,93 @@ func TestDirectMoveCancellationWhileAwayIsPending(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("cancelled switch waited for the away request")
+	}
+}
+
+func TestAKeyExchangedWhileSwitchingToDirectIRCStaysInUse(t *testing.T) {
+	for name, chosen := range map[string]bool{"when no key was chosen meanwhile": false, "unless a key was chosen by hand meanwhile": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+			defer cancel()
+			s, _, d := directAwayFixture(t)
+			network := s.bufferNamed(t, "#previous").Network
+			previous, err := s.bouncer.running(network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.server.Hold("zeph")
+			s.server.Hold("mara")
+			heard := overhear(s.server)
+			select {
+			case previous.awaySlot <- struct{}{}:
+			case <-ctx.Done():
+				t.Fatal("the old network was busy with its away status")
+			}
+			result := moveWhileBusy(ctx, s.bouncer, d)
+			for !slices.Contains(s.server.Members("#open"), d.Nick) {
+				select {
+				case <-ctx.Done():
+					t.Fatal("the direct trial never joined")
+				case <-time.After(time.Millisecond):
+				}
+			}
+			exchange := func(nick string) domain.CipherKey {
+				theirs, err := fish.NewExchange()
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.server.Notice(nick, d.Nick, fish.Handshake{Public: theirs.Public(), CBC: true}.String())
+				for {
+					said := nextHeard(t, heard, "the answer to "+nick)
+					if answer, ok := fish.ParseHandshake(said.Text); ok && answer.Answer && said.Target == nick {
+						secret, agreed, err := theirs.Secret(answer.Public)
+						if err != nil || !agreed {
+							t.Fatalf("the answer to %s: agreed %t, err %v", nick, agreed, err)
+						}
+						return domain.CipherKey{Secret: secret, Mode: domain.CipherCBC, Exchanged: true}
+					}
+				}
+			}
+			key := exchange("zeph")
+			if chosen {
+				s.command(t, s.status, "/setkey zeph cbc:"+roomSecret)
+			}
+			exchange("mara")
+			<-previous.awaySlot
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+			var announced []string
+			s.waitFor(t, "the line about the key exchanged last", func(event domain.Event) bool {
+				appended, ok := event.(domain.MessageAppended)
+				if ok && strings.HasPrefix(appended.Message.Text, "Exchanged a Blowfish key with ") {
+					announced = append(announced, strings.Fields(appended.Message.Text)[5])
+				}
+				return ok && strings.HasPrefix(appended.Message.Text, "Exchanged a Blowfish key with mara ")
+			})
+			kept, err := s.bouncer.store.CipherKeys(ctx, network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := s.bouncer.sessionOf(network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if chosen {
+				if kept["zeph"] != roomKey || !session.Holds("zeph", roomKey) || !slices.Equal(announced, []string{"mara"}) {
+					t.Fatalf("the key chosen by hand was replaced: the store has %+v, the chat announced %q", kept["zeph"], announced)
+				}
+				return
+			}
+			if kept["zeph"] != key || !session.Holds("zeph", key) || !slices.Equal(announced, []string{"zeph", "mara"}) {
+				t.Fatalf("the exchanged key was lost in the switch: the store has %+v, the chat announced %q", kept["zeph"], announced)
+			}
+			zeph := s.bufferNamed(t, "zeph")
+			s.server.Say("zeph", d.Nick, sealedWith(t, key, "still readable"))
+			s.waitForLine(t, "a message under the exchanged key", zeph.ID, func(message domain.Message) bool {
+				return message.Text == "still readable" && message.Secrecy == ""
+			})
+		})
 	}
 }
 
