@@ -215,7 +215,7 @@ func TestImportInterruptedCopy(t *testing.T) {
 	if err := s.reader.QueryRowContext(ctx, "SELECT count(*),count(block_id),count(received) FROM message_log").Scan(&count, &compressed, &live); err != nil {
 		t.Fatal(err)
 	}
-	if count != len(f) || compressed < 5700 || live != 0 {
+	if count != len(f) || compressed < 3600 || compressed > len(f)-2048 || live != 0 {
 		t.Fatalf("copy has %d/%d/%d", count, compressed, live)
 	}
 	first, err := s.Reader().Message(ctx, 1)

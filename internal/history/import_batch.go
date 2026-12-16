@@ -9,6 +9,8 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
+func (r *roomPlan) filling() bool { return r.prior != nil && r.prior.first > 0 }
+
 func (w *roomWriter) flush(ctx context.Context) error {
 	if len(w.pending) == 0 {
 		return nil
@@ -57,8 +59,8 @@ func (w *roomWriter) flush(ctx context.Context) error {
 			return err
 		}
 	}
-	filling := w.room.prior != nil && w.room.prior.first > 0
-	packed := w.job.plan.options.Compress && !filling
+	filling := w.room.filling()
+	packed := w.room.compress && !filling
 	if packed {
 		if err := w.pack(ctx, tx); err != nil {
 			return err
@@ -105,11 +107,6 @@ func (w *roomWriter) flush(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM compact_rows"); err != nil {
 			return err
 		}
-		if w.room.original == 0 {
-			if _, err := tx.ExecContext(ctx, "UPDATE buffers SET sealed_through=max(sealed_through,?) WHERE id=?", w.first+through-1, w.id); err != nil {
-				return err
-			}
-		}
 	}
 	if a.firstText != 0 {
 		if filling {
@@ -145,10 +142,15 @@ func (w *roomWriter) move(ctx context.Context, update, record *sql.Stmt, id doma
 }
 
 func (w *roomWriter) pack(ctx context.Context, tx *sql.Tx) error {
-	for i := 0; i < len(w.pending); {
+	through := w.room.result.stats.Total.Added + w.room.result.stats.Renumbered - DefaultRecentMessages
+	for i := 0; i < len(w.pending) && w.pending[i].position <= through; {
 		var source blockSource
 		for i < len(w.pending) {
 			s := &w.pending[i]
+			if s.position > through || !s.oldEnough(w.job.cutoff) {
+				i++
+				break
+			}
 			at, received, live, eligible, link := s.old.at, s.old.received, s.old.live, s.old.eligible, s.old.link
 			line := blockLine{id: w.first + s.slot - 1, text: s.old.text}
 			style := s.old.style

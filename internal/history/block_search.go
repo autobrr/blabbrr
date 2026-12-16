@@ -163,10 +163,10 @@ func (s search) probeSize() domain.MessageID {
 }
 
 func (s search) densePage(ctx context.Context, db queryer, before domain.MessageID) ([]domain.Message, error) {
-	if before-s.after <= domain.MessageID(s.limit+1) || s.scope != 0 || s.query.Before != 0 || s.query.After != 0 {
+	if before-s.after <= domain.MessageID(s.limit+1) || s.query.Before != 0 || s.query.After != 0 {
 		return nil, nil
 	}
-	if where, _ := s.indexConditions(); len(where) > 0 {
+	if len(s.query.From) != 0 || s.query.Mentions || s.query.HasLink || s.query.Bookmarked {
 		return nil, nil
 	}
 	s.after = max(s.after, before-1-s.probeSize())

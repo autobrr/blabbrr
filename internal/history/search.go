@@ -44,12 +44,13 @@ const (
 )
 
 type search struct {
-	segment searchRange
-	query   Query
-	scope   domain.BufferID
-	after   domain.MessageID
-	limit   int
-	hotOnly bool
+	segment    searchRange
+	query      Query
+	scope      domain.BufferID
+	after      domain.MessageID
+	limit      int
+	hotOnly    bool
+	plainIndex bool
 }
 
 func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResult, error) {
@@ -113,6 +114,13 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 		}
 	}
 	wanted.hotOnly = separate
+	if separate {
+		indexes, err := compressionStatus(ctx, tx)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		wanted.plainIndex = indexes.usePlainIndex()
+	}
 	end := time.Now().Add(searchBudget)
 	for round := 0; ; round++ {
 		windowPlan := plan
@@ -245,6 +253,15 @@ func (s search) statement(plan searchPlan, before domain.MessageID) (string, []a
 	where, args = append(where, filters...), append(args, filterArgs...)
 	switch plan {
 	case planScan, planTimeIndex:
+		if s.hotOnly && s.plainIndex && before-s.after > 2*scanWindow {
+			where = append(where, "p.id>? AND p.id<?")
+			args = append(args, s.after, before)
+			if s.scope != 0 {
+				where = append(where, "p.buffer_id=?")
+				args = append(args, s.scope)
+			}
+			return messageSelect + " FROM messages_plain p CROSS JOIN message_log m ON m.id=p.id" + replyJoin + " WHERE " + strings.Join(where, " AND ") + " ORDER BY p.id DESC LIMIT ?", append(args, s.limit+1)
+		}
 		if s.after != 0 {
 			where, args = append(where, `m.id > ?`), append(args, s.after)
 		}

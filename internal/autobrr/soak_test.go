@@ -13,25 +13,88 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 )
 
+func (f fixture) feedID(t testing.TB) domain.BufferID {
+	t.Helper()
+	status, err := f.store.Reader().Storage(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, room := range status.Rooms {
+		if room.Name == "#feed" {
+			return room.ID
+		}
+	}
+	t.Fatal("no feed")
+	return 0
+}
+
+func TestAutobrrKeepsLiveOrderWhileHistoryIsCompressed(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	feed := f.feedID(t)
+	const old = 1536
+	archive := func(i int) string { return fmt.Sprintf("archive.%08d.web.dl.1080p", i) }
+	var target, through domain.MessageID
+	const size = old + history.DefaultRecentMessages
+	for start := 0; start < size; start += 64 {
+		end := min(start+64, size)
+		for i := start; i < end; i++ {
+			f.server.Say("Bot[", "#feed", archive(i))
+		}
+		last := archive(end - 1)
+		f.waitFor(t, func(m domain.Message) bool {
+			switch m.Text {
+			case archive(3):
+				target = m.ID
+			case archive(old - 1):
+				through = m.ID
+			}
+			return m.Text == last
+		})
+	}
+	reader := f.store.Reader()
+	options := history.CompactOptions{Days: history.DefaultCompressionDays, Recent: history.DefaultRecentMessages, All: true}
+	jobs, err := reader.CompressionJobs(ctx, options, time.Now().AddDate(0, 0, options.Days+1))
+	if err != nil || len(jobs) != 1 || jobs[0].Buffer != feed || jobs[0].Through != through || through == 0 || target == 0 {
+		t.Fatalf("compression jobs %+v: %v", jobs, err)
+	}
+	for batch := range 3 {
+		p := f.attach(t, f.password)
+		for n := range 8 {
+			f.server.Say("Bot[", "#feed", fmt.Sprintf("live.%d.%d", batch, n))
+		}
+		result, err := f.store.Seal(ctx, jobs[0])
+		if err != nil || result.Records < 1 || result.Stored >= result.Raw {
+			t.Fatalf("compression %+v: %v", result, err)
+		}
+		for n := range 8 {
+			p.expect(t, fmt.Sprintf(" PRIVMSG #feed :live.%d.%d\r\n", batch, n))
+		}
+		p.send(t, "QUIT")
+		p.closed(t)
+		before := fmt.Sprintf("offline.%d", batch)
+		f.server.Say("Bot[", "#feed", before)
+		f.waitFor(t, func(m domain.Message) bool { return m.Text == before })
+		found, err := reader.Search(ctx, history.SearchRequest{Scope: feed, Text: archive(3), Limit: 2})
+		if err != nil || len(found.Hits) != 1 || found.Hits[0].ID != target {
+			t.Fatalf("lost archived release during reconnect: %+v %v", found, err)
+		}
+	}
+	p := f.attach(t, f.password)
+	f.server.Say("Bot[", "#feed", "final")
+	p.expect(t, " PRIVMSG #feed :final\r\n")
+	if health := f.chat.Ingestion(); health.Failures != 0 || health.Interruptions != 0 {
+		t.Fatalf("delivery %+v", health)
+	}
+}
+
 func BenchmarkAutobrrWhileSearchingAndExpiring(b *testing.B) {
 	f := start(b)
 	f.events.Close()
 	ctx, cancel := context.WithCancel(b.Context())
 	defer cancel()
 	reader := f.store.Reader()
-	status, err := reader.Storage(ctx, nil)
-	if err != nil {
-		b.Fatal(err)
-	}
-	var feed domain.BufferID
-	for _, room := range status.Rooms {
-		if room.Name == "#feed" {
-			feed = room.ID
-		}
-	}
-	if feed == 0 {
-		b.Fatal("no feed")
-	}
+	feed := f.feedID(b)
 	const keep = 1200
 	preview, err := f.chat.PreviewRetention(ctx, history.RetentionChange{Buffer: feed, Rule: &history.Retention{Count: keep}})
 	if err != nil {

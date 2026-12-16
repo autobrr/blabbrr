@@ -13,6 +13,8 @@ import (
 )
 
 type DiskUsage struct {
+	Compression                                                       string
+	Packed                                                            int64
 	Database, WAL, Reusable, Messages, Search, Indexes, Other, Blocks int64
 }
 
@@ -27,21 +29,61 @@ func existingStore(path string) error {
 	return nil
 }
 
-func Inspect(ctx context.Context, path string) (usage DiskUsage, err error) {
+func openInspection(ctx context.Context, path string) (*sql.DB, error) {
 	if err := existingStore(path); err != nil {
-		return usage, err
+		return nil, err
 	}
 	if err := registerFunctions(); err != nil {
-		return usage, err
+		return nil, err
 	}
 	db, err := openReader(path)
 	if err != nil {
-		return usage, fmt.Errorf("open the database for inspection: %w", err)
+		return nil, fmt.Errorf("open the database for inspection: %w", err)
+	}
+	if err := checkFormat(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return db, nil
+}
+
+func (p compressionIndexes) description() string {
+	if p.ready() {
+		return "ready"
+	}
+	if p.incremental {
+		return fmt.Sprintf("preparing through ID %d of %d", p.through, p.target)
+	}
+	return "not prepared"
+}
+
+func CompressionProgress(ctx context.Context, path string) (indexes string, blocks int64, err error) {
+	db, err := openInspection(ctx, path)
+	if err != nil {
+		return "", 0, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	if err := checkFormat(ctx, db); err != nil {
+	state, err := compressionStatus(ctx, db)
+	if err != nil {
+		return "", 0, err
+	}
+	var exists bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='history_blocks')").Scan(&exists); err != nil {
+		return "", 0, err
+	}
+	if exists {
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM history_blocks").Scan(&blocks); err != nil {
+			return "", 0, fmt.Errorf("count compressed blocks: %w", err)
+		}
+	}
+	return state.description(), blocks, nil
+}
+
+func Inspect(ctx context.Context, path string) (usage DiskUsage, err error) {
+	db, err := openInspection(ctx, path)
+	if err != nil {
 		return usage, err
 	}
+	defer func() { err = errors.Join(err, db.Close()) }()
 	err = db.QueryRowContext(ctx, `SELECT
   coalesce(sum(pgsize) FILTER (WHERE name IN ('messages','message_log')),0),
   coalesce(sum(pgsize) FILTER (WHERE name GLOB 'messages_fts_*'),0),
@@ -52,6 +94,16 @@ func Inspect(ctx context.Context, path string) (usage DiskUsage, err error) {
  FROM dbstat WHERE aggregate=TRUE`).Scan(&usage.Messages, &usage.Search, &usage.Indexes, &usage.Blocks, &usage.Other, &usage.Reusable)
 	if err != nil {
 		return usage, fmt.Errorf("inspect database pages: %w", err)
+	}
+	state, err := compressionStatus(ctx, db)
+	if err != nil {
+		return usage, err
+	}
+	usage.Compression = state.description()
+	if usage.Blocks != 0 {
+		if err := db.QueryRowContext(ctx, "SELECT coalesce(sum(records),0) FROM history_blocks").Scan(&usage.Packed); err != nil {
+			return usage, fmt.Errorf("read compressed message count: %w", err)
+		}
 	}
 	if usage.Database, err = fileSize(path); err != nil {
 		return usage, err
@@ -160,6 +212,9 @@ func Verify(ctx context.Context, path string) error {
 }
 
 func verifyIndexes(ctx context.Context, db *sql.DB) error {
+	if err := verifyPreparation(ctx, db); err != nil {
+		return err
+	}
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read store version: %w", err)

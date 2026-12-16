@@ -20,7 +20,7 @@ For access from other devices, put blabbrr behind an HTTPS reverse proxy and run
 
 **Keep `data/` and its backups private.** blabbrr stores IRC passwords, channel keys and the push signing key unencrypted in SQLite.
 
-**Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. Compression and expiry are separate choices.
+**Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. The server now [compresses older messages](#compress-older-messages-in-the-background) automatically. Your retention settings stay the same.
 
 To check for updates, ask your agent to follow [the update-blabbrr skill](.agents/skills/update-blabbrr/SKILL.md). It finds existing servers and Rust desktop apps and asks which to update from `main`, the newest branch or the latest release.
 
@@ -69,7 +69,7 @@ Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` aga
 
 ### Move from The Lounge
 
-For a fresh setup, stop blabbrr and run the importer for The Lounge. To keep your current connections, [copy just the history](#copy-just-the-history).
+For a fresh setup, stop blabbrr and run the importer for The Lounge. Like the soju and Quassel importers, it [compresses older messages](#compress-older-messages-in-the-background) by default. Pass `--compress=false` to skip compression during the import. To keep your current connections, [copy just the history](#copy-just-the-history).
 
 ```sh
 ./blabbrr import-thelounge --from ~/.thelounge
@@ -102,7 +102,7 @@ The first run lists network UUIDs and row counts, then asks you to choose one. U
 
 ```sh
 ./blabbrr import-thelounge history --from ../lounge.sqlite3 --network UUID \
-  --data-dir ./data --into-name Lantern --overlap match --compress
+  --data-dir ./data --into-name Lantern --overlap match
 ```
 
 Replace `UUID` with the printed value. To recover a network as a disconnected archive, use `--name "Recovered chats"` in place of `--into-name Lantern`. Use `--empty` in place of `--data-dir ./data` to start from scratch.
@@ -119,7 +119,7 @@ The direct IRC switch keeps history already in blabbrr. If older messages are st
 
 ```sh
 ./blabbrr import-soju --from ../soju.db --data-dir ./data
-./blabbrr import-soju --from ../soju.db --user 1 --network 3 --data-dir ./data --into-name Lantern --compress
+./blabbrr import-soju --from ../soju.db --user 1 --network 3 --data-dir ./data --into-name Lantern
 ```
 
 By default, the copy gets a separate, disconnected network. Use `--name` to name it. Use `--empty` instead of `--data-dir` to start with a blank directory. The importer leaves the soju login, passwords and join settings behind. **Keep the backup, working files and output private.** A copy of an existing blabbrr directory includes its accounts, saved credentials and uploads.
@@ -137,16 +137,16 @@ All supported events are included. Repeat `--skip-events` or list `join,part,qui
 
 **Processed** counts lines already handled in a previous import of this snapshot. Some may have expired or been removed since. Repeating the import leaves them out. **Present** counts matches in the current history when using `--overlap match`.
 
-Repeat the preview with your chosen options and add `--output` to write a new directory outside the original. Leave space for the original database and uploads, the estimated extra history, and temporary files. Use `--compress` to compress imported history as it’s written. Use `--json` for a report with counts and sizes only.
+Repeat the preview with your chosen options and add `--output` to write a new directory outside the original. Leave space for the original database and uploads, the estimated extra history, and temporary files. The importer [compresses older messages](#compress-older-messages-in-the-background) as it writes the copy. Pass `--compress=false` to skip compression during this import. Use `--json` for a report with counts and sizes only.
 
 ```sh
 ./blabbrr import-soju --from ../soju.db --user 1 --network 3 --data-dir ./data \
-  --into-name Lantern --compress --overlap match --skip-events join,part,quit --output ../with-history
+  --into-name Lantern --overlap match --skip-events join,part,quit --output ../with-history
 ```
 
 Windows supports previews only, so run `--output` on Linux, macOS or BSD.
 
-If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs unchanged. On other platforms that support writing, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
+If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun the same command with `--resume`. Keep both inputs and the compression setting unchanged. A resumed copy uses the cutoff from the first run. On other platforms that support writing, restart with a new output directory. After verification, point blabbrr at the finished directory. Run only one copy. Keep the original for rollback. New messages received after the switch will only be in the new directory.
 
 ### Copy saved history from Quassel
 
@@ -157,17 +157,17 @@ Stop blabbrr and back up its data directory first. Keep both inputs unchanged th
 ```sh
 ./blabbrr import-quassel --from ../quassel-storage.sqlite --empty
 ./blabbrr import-quassel --from ../quassel-storage.sqlite --user 3 --network 1 \
-  --data-dir ./data --into-name Lantern --compress --skip-events join,part,quit
+  --data-dir ./data --into-name Lantern --skip-events join,part,quit
 ```
 
 For PostgreSQL, point to the directory containing the restored server’s Unix socket. Use a local role with read access to the Quassel tables in `public`. Choose a role that the restored server accepts locally without a password. The command uses your OS username unless you set `--pg-role`. Use `--pg-port` if the socket uses a port other than 5432. The importer takes a read-only, repeatable-read snapshot. Keep the restored database available and unchanged if you need to resume.
 
 ```sh
 ./blabbrr import-quassel --pg-socket /run/postgresql --pg-database quassel_copy \
-  --user 3 --network 1 --empty --name Archive --compress --skip-events activity --json
+  --user 3 --network 1 --empty --name Archive --skip-events activity --json
 ```
 
-Check the totals. Add `--output ../with-history` to write a verified copy. See [the copy and rollback steps](#copy-saved-history-from-soju) for choosing a network, handling overlap, filling in skipped events later and resuming an interrupted job. Neither command changes live logging or sends old announcements to autobrr.
+Check the totals. Older messages are [compressed by default](#compress-older-messages-in-the-background). Pass `--compress=false` to leave them uncompressed. Add `--output ../with-history` to write a verified copy. See [the copy and rollback steps](#copy-saved-history-from-soju) for choosing a network, handling overlap, filling in skipped events later and resuming an interrupted job. Neither command changes live logging or sends old announcements to autobrr.
 
 The importer reads status buffers, channels and private chats, including channels you left. It skips groups, unsupported records and lines without a usable sender. The report counts rows without a valid owner separately across the database. It uses Quassel’s last seen message for a new conversation and keeps existing read positions when merging. If the clock moved backward, a few read lines can appear unread to keep unread messages visible.
 
@@ -227,7 +227,9 @@ Both budgets default to unlimited. The free-space reserve defaults to 64 MiB. Us
 
 If blabbrr cannot open the uploads folder at startup, chat stays available. Fix the folder and restart blabbrr to restore file sharing.
 
-At a limit, blabbrr pauses new uploads. History can keep growing beyond the budget. A budget never deletes messages or files. If writes fail, free space and check **Storage** for missed messages or interrupted feeds. The counters cover the time since startup. An interrupted feed can miss announcements even when the messages reached history.
+At a limit, blabbrr pauses new uploads. Background compression needs 32 MiB of headroom under the combined budget and above the free-space reserve. It resumes automatically when space returns. The upload-only budget does not affect compression.
+
+Live history can keep growing beyond the budget. A budget never deletes messages or files. If writes fail, free space and check **Storage** for missed messages or interrupted feeds. The counters cover the time since startup. An interrupted feed can miss announcements even when the messages reached history.
 
 Rotate the server’s own diagnostic logs through your service manager or container runtime. Never rotate, compress or move the open database files (`snug.db`, `snug.db-wal` and `snug.db-shm`).
 
@@ -237,7 +239,7 @@ By default, `--history-sync normal` syncs the journal at checkpoints. A power fa
 
 Use the same `--data-dir` as the server. Run `./blabbrr storage inspect` for a breakdown of table, index and upload sizes. For large histories, inspect the stopped server or a backup. A long read can keep the live write-ahead log growing.
 
-Stop blabbrr before backing up, verifying or compressing the database. While it is stopped, blabbrr cannot receive IRC messages or forward announcements. Put each copy in a new directory outside the data directory. For a backup, allow at least the size of the database and uploads, plus the free disk reserve. For compaction, allow three times the database size, plus uploads and the reserve, on the destination volume. SQLite can also need space for temporary files.
+Stop blabbrr before running `storage backup`, `storage verify` or `storage compact`. While it is stopped, blabbrr cannot receive IRC messages or forward announcements. Put each copy in a new directory outside the data directory. For a backup, allow at least the size of the database and uploads, plus the free disk reserve. For compaction, allow three times the database size, plus uploads and the reserve, on the destination volume. SQLite can also need space for temporary files.
 
 ```sh
 ./blabbrr storage backup ../blabbrr-backup
@@ -258,11 +260,25 @@ If an older server reports `no such column: filename` after an upgrade, stop it.
 
 ### Compress older messages in the background
 
-Background compression is off by default. To enable it, start the server with `--history-compression announce` for announcement channels or `--history-compression all` for all conversations. The same choices work in `BLABBRR_HISTORY_COMPRESSION`. Use `off` to stop new compression. Previously compressed messages remain searchable.
+blabbrr keeps history forever by default. To save space, it compresses older messages in channels and private chats. A message must be more than seven days old and outside the newest 2,048 messages in its conversation. A quiet chat with fewer messages stays uncompressed. You can scroll, search and follow replies across both parts of the history.
 
-The server checks for enough free space before each batch. It can compress older messages during light traffic and pauses during bursts or slow writes. A busy server can fall behind. The last seven days and the newest 2,048 messages in each conversation stay uncompressed unless you compressed them earlier. SQLite can reuse the freed pages. Disk usage can grow temporarily.
+The server and all three importers use `--history-compression` or `BLABBRR_HISTORY_COMPRESSION`. An explicit setting still applies after you upgrade.
 
-If an existing history has more than 250,000 messages, use `storage compact` and switch to its verified copy first. That prepares the indexes without delaying the next connection to IRC. Check the startup log if compression stays off.
+| Setting | Which messages can be compressed |
+| --- | --- |
+| `all` (default) | Older messages in all conversations |
+| `announce` | Older messages in channels marked as announcements in Storage or recognized from the server and channel name |
+| `off` | None. Previously compressed messages stay readable and searchable. |
+
+With `announce`, automatic detection needs both the IRC server address and the channel name. A disconnected archive with no address needs a manual channel choice in **Settings → Storage**.
+
+Pass `--compress=false` to any importer to skip compression for that run. The server follows its own setting when you start it. The optional [offline compact command](#back-up-or-compress-history) has separate controls.
+
+After an upgrade, the server prepares indexes in small batches while you stay connected. It yields to live traffic and pauses after slow writes or when space runs low. Check the server log for storage warnings. A busy server can need a quiet period to catch up.
+
+Run `./blabbrr storage progress --data-dir ./data` while the server is running. It reports how far indexing has reached and the number of compressed blocks. Once the indexes are ready, the block count can grow as older messages qualify. For a full count of compressed messages and reusable space, run [`storage inspect`](#back-up-or-compress-history) on a backup or the stopped server.
+
+SQLite may need extra space while it builds the indexes. It reuses freed pages for future messages, so the file can keep its current size. Compression never deletes messages or changes your [history limits](#manage-message-history).
 
 ## Share files
 

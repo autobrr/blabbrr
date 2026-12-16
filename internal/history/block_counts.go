@@ -116,7 +116,15 @@ func previewRoom(ctx context.Context, tx *sql.Tx, limits retentionLimits, head d
 		if err := previewBlocks(ctx, tx, limits, through, &total); err != nil {
 			return err
 		}
-		if err := previewRows(ctx, tx, limits, 0, through, &total, "AND block_id IS NULL"); err != nil {
+		scope := "AND block_id IS NULL"
+		p, err := compressionStatus(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if p.usePlainIndex() {
+			scope = "AND id IN (SELECT id FROM messages_plain WHERE buffer_id=?1 AND id>?6 AND id<=?7 ORDER BY id LIMIT ?8)"
+		}
+		if err := previewRows(ctx, tx, limits, 0, through, &total, scope); err != nil {
 			return err
 		}
 	}
@@ -194,8 +202,15 @@ func seekRoomLinks(ctx context.Context, tx *sql.Tx, room domain.BufferID, before
 		return before, nil
 	}
 	var live domain.MessageID
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM message_log
- WHERE buffer_id=? AND block_id IS NULL AND id>=? AND id<? ORDER BY id DESC LIMIT 1),0)`, room, next, before).Scan(&live); err != nil {
+	p, err := compressionStatus(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	query := "SELECT coalesce((SELECT id FROM message_log WHERE buffer_id=? AND block_id IS NULL AND id>=? AND id<? ORDER BY id DESC LIMIT 1),0)"
+	if p.usePlainIndex() {
+		query = "SELECT coalesce((SELECT id FROM messages_plain WHERE buffer_id=? AND id>=? AND id<? ORDER BY id DESC LIMIT 1),0)"
+	}
+	if err := tx.QueryRowContext(ctx, query, room, next, before).Scan(&live); err != nil {
 		return 0, fmt.Errorf("read uncompressed link boundary: %w", err)
 	}
 	return max(next, live+1), nil

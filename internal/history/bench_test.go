@@ -284,8 +284,14 @@ func seedCompressedRooms(b *testing.B) (*Store, domain.MessageID) {
 	b.Helper()
 	ctx := b.Context()
 	store, batch := seedBusyRooms(b)
-	if err := store.PrepareCompression(ctx); err != nil {
-		b.Fatal(err)
+	for {
+		ready, err := store.prepareCompression(ctx)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if ready {
+			break
+		}
 	}
 	last := domain.MessageID(256 * len(batch))
 	for _, item := range batch {

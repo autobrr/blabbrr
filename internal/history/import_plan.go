@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -28,9 +29,11 @@ type ImportPlan struct {
 	key      string
 	labels   importNames
 	rooms    []roomPlan
+	cutoff   time.Time
 }
 
 type roomPlan struct {
+	compress bool
 	room     ArchiveRoom
 	target   domain.BufferID
 	read     domain.MessageID
@@ -74,10 +77,11 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 		return nil, err
 	}
 	p := &ImportPlan{source: src, Network: options.Into, archive: archive, options: options, basePath: path}
+	p.cutoff = time.Now().UTC().AddDate(0, 0, -DefaultCompressionDays).Truncate(time.Millisecond)
 	p.Report.ByKind = make(map[domain.MessageKind]ImportCounts)
 	p.Report.Unassigned = archive.Unassigned
 	p.Report.OtherNetworks = archive.OtherNetworks
-	if path == "" && options.Compress {
+	if path == "" && options.Compress && options.AnnounceSource == nil {
 		p.labels = make(importNames)
 	}
 	if options.Into == 0 && options.IntoName == "" {
@@ -153,6 +157,20 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 				if err := p.receipt(ctx, db, src, &r); err != nil {
 					return nil, err
 				}
+			}
+		}
+		r.compress = options.Compress
+		if r.compress && options.AnnounceSource != nil {
+			r.compress = false
+			if p.Network != 0 && room.Kind == domain.BufferChannel {
+				var policy RoomRetention
+				var address string
+				err := db.QueryRowContext(ctx, "SELECT coalesce(b.channel_type,'auto'),coalesce(json_extract(n.config,'$.config.address'),'') FROM networks n LEFT JOIN buffers b ON b.network_id=n.id AND b.id=? WHERE n.id=?", r.target, p.Network).Scan(&policy.Type, &address)
+				if err != nil {
+					return nil, fmt.Errorf("read archive channel type: %w", err)
+				}
+				policy.DetectedBy = options.AnnounceSource(address, room.Name)
+				r.compress = policy.announce()
 			}
 		}
 		result, err := p.scan(ctx, db, src, r, nil)
@@ -336,11 +354,17 @@ func (p *ImportPlan) jobKey(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	if err := json.MarshalWrite(hasher, []any{"archive-v3", p.archive, p.options, p.Report}, json.Deterministic(true)); err != nil {
+	report := p.Report
+	report.Estimate = 0
+	if err := json.MarshalWrite(hasher, []any{"archive-v4", p.archive, p.options, p.options.AnnounceSource != nil, DefaultCompressionDays, DefaultRecentMessages, report}, json.Deterministic(true)); err != nil {
 		return "", err
 	}
 	for _, r := range p.rooms {
 		hasher.Write([]byte(r.result.digest))
+		hasher.Write([]byte{0})
+		if r.compress {
+			hasher.Write([]byte{1})
+		}
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

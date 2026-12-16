@@ -22,6 +22,7 @@ func (s search) scanThrough(ctx context.Context, db queryer, before domain.Messa
 	var filters []string
 	var args []any
 	room := s.scope
+	tableName := "message_log"
 	restrictRoom := func() {
 		if room != 0 {
 			filters = append(filters, "m.buffer_id=?")
@@ -31,7 +32,11 @@ func (s search) scanThrough(ctx context.Context, db queryer, before domain.Messa
 	switch {
 	case s.hotOnly:
 		restrictRoom()
-		filters = append(filters, "m.block_id IS NULL")
+		if s.plainIndex {
+			tableName = "messages_plain"
+		} else {
+			filters = append(filters, "m.block_id IS NULL")
+		}
 	case s.query.Bookmarked:
 		filters = append(filters, fmt.Sprintf("m.flags & %d != 0", flagBookmark))
 	case s.query.Mentions:
@@ -51,7 +56,7 @@ func (s search) scanThrough(ctx context.Context, db queryer, before domain.Messa
 	}
 	filters = append(filters, "m.id<?")
 	args = append(args, before, size)
-	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT m.id FROM message_log m WHERE `+strings.Join(filters, " AND ")+` ORDER BY m.id DESC LIMIT 1 OFFSET ?),0)`, args...).Scan(&oldest)
+	err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT m.id FROM `+tableName+` m WHERE `+strings.Join(filters, " AND ")+` ORDER BY m.id DESC LIMIT 1 OFFSET ?),0)`, args...).Scan(&oldest)
 	if err != nil {
 		return 0, fmt.Errorf("seek search window: %w", err)
 	}
