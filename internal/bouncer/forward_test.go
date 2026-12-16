@@ -122,8 +122,9 @@ func TestServerCommandsFollowTheConversationAndLeaveOnlyTheReply(t *testing.T) {
 	}
 }
 
-func TestMultilineActionSendsEachLineAsAnAction(t *testing.T) {
+func TestMultilineChatCommandsKeepEachLineWithItsRecipient(t *testing.T) {
 	started := startChat(t)
+	started.server.Hold("zeph")
 	heard := make(chan simnet.Heard, 2)
 	started.server.OnHeard(func(line simnet.Heard) {
 		select {
@@ -131,22 +132,38 @@ func TestMultilineActionSendsEachLineAsAnAction(t *testing.T) {
 		case <-t.Context().Done():
 		}
 	})
-	sent := started.command(t, started.lounge, "/me waves\nthen leaves")
-	if len(sent.Messages) != 2 {
-		t.Fatalf("got %+v, want two actions", sent.Messages)
-	}
-	for i, text := range []string{"waves", "then leaves"} {
-		if msg := sent.Messages[i]; msg.Buffer != started.lounge || msg.Kind != domain.KindAction || !msg.Self || msg.Text != text {
-			t.Errorf("action %d in chat: %+v", i, msg)
-		}
-		select {
-		case line := <-heard:
-			if line.Command != "PRIVMSG" || line.Target != "#lounge" || line.Text != "\x01ACTION "+text+"\x01" {
-				t.Errorf("action %d on IRC: %+v", i, line)
+	for _, tc := range []struct {
+		prefix, verb, target string
+		kind                 domain.MessageKind
+	}{
+		{"/me", "PRIVMSG", "#lounge", domain.KindAction},
+		{"/mSg  zeph", "PRIVMSG", "zeph", domain.KindMessage},
+		{"/query \tzeph", "PRIVMSG", "zeph", domain.KindMessage},
+		{"/NOTICE #lounge", "NOTICE", "#lounge", domain.KindNotice},
+	} {
+		t.Run(tc.prefix, func(t *testing.T) {
+			sent := started.command(t, started.lounge, tc.prefix+" waves\r\n/motd")
+			room := started.bufferNamed(t, tc.target).ID
+			if len(sent.Messages) != 2 || strings.HasPrefix(tc.prefix, "/query ") && sent.Opened != room {
+				t.Fatalf("want two lines for %s, got %+v", tc.target, sent)
 			}
-		case <-time.After(waitLimit):
-			t.Fatalf("IRC did not receive action %d", i)
-		}
+			for i, text := range []string{"waves", "/motd"} {
+				if msg := sent.Messages[i]; msg.Buffer != room || msg.Kind != tc.kind || !msg.Self || msg.Text != text {
+					t.Errorf("line %d in chat: %+v", i, msg)
+				}
+				if tc.kind == domain.KindAction {
+					text = "\x01ACTION " + text + "\x01"
+				}
+				select {
+				case line := <-heard:
+					if line.Command != tc.verb || line.Target != tc.target || line.Text != text {
+						t.Errorf("line %d on IRC: %+v", i, line)
+					}
+				case <-time.After(waitLimit):
+					t.Fatalf("IRC did not receive line %d", i)
+				}
+			}
+		})
 	}
 }
 
@@ -164,6 +181,8 @@ func TestInvalidCommandsNeverReachIRC(t *testing.T) {
 		"/", "/ fixture-value", "/@tag fixture-value", "/:source fixture-value", "/motd\tfixture-value", "/motd fixture-value\n",
 		"/motd fixture-value\r\nquit", "/motd fixture-value\x00", "/raw MOTD fixture-value\x00",
 		"/quote MOTD fixture-value\r", "/raw MOTD fixture-value\n", "/me fixture-value\x00",
+		"/msg ze\nph fixture-value", "/query zeph\n fixture-value", "/notice \r\n#lounge fixture-value",
+		"/msg #lounge fixture-value\x00\nsecond", "/msg \u00a0 ze\nph fixture-value",
 		"/MoTD fixture-value " + strings.Repeat("ø", 250),
 		"/oPeR fixture-value", "/OPER account fixture-value", "/msg fixture-value", "/NiCk fixture-value two",
 	} {

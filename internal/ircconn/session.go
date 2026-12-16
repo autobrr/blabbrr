@@ -487,6 +487,9 @@ func (s *Session) onDisconnected() {
 	s.mu.Lock()
 	s.registered = false
 	s.caps = nil
+	if s.topics.fallback != nil {
+		close(s.topics.fallback)
+	}
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
@@ -613,6 +616,7 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	s.mu.Lock()
 	registered, generation := s.registered, s.generation
+	fallback, until := s.topics.fallback, s.topics.fallbackUntil
 	s.mu.Unlock()
 	if !registered {
 		return ErrOffline
@@ -623,6 +627,15 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	if err != nil {
 		return ErrEmpty
+	}
+	if message.Command == "MOTD" && fallback != nil && time.Now().Before(until) {
+		select {
+		case <-fallback:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.timing.AnswerWait):
+			return RefusedError{Target: "MOTD", Reason: "Still waiting for the server greeting. Try again in a moment."}
+		}
 	}
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)

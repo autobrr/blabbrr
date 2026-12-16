@@ -1145,10 +1145,20 @@ describe("session", () => {
     built.sends[0]?.reject(new Error("Connection lost"))
     await expect(sending).rejects.toThrow("Connection lost")
     built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
-    for (const bad of [line + "\r", "\n" + line, line + "\0", line + "\nQUIT"]) {
+    for (const bad of [line + "\r", "\n" + line, line + "\0", line + "\nQUIT", "/msg ze\nph hi", "/notice zeph hi\0"]) {
       await expect(built.session.command(1, bad)).rejects.toThrow("single line")
     }
     expect(built.sends).toHaveLength(1)
+  })
+
+  it.each(["/MsG  zeph", "/query \tzeph", "/notice #lounge"])("submits a multiline %s message in one request", async (prefix) => {
+    const built = await started([])
+    const text = prefix + " hello\r\n/motd"
+    const sending = built.session.command(1, text)
+    built.sends[0]?.resolve({ messages: [], partial: false })
+    await sending
+    expect(built.sends.map((request) => request.body.text)).toEqual([text])
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
   })
 
   it.each(["answer", "buffer"])("respects a later room choice while a DM is waiting for its %s", async (waiting) => {

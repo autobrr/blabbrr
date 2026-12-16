@@ -79,14 +79,24 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 	}
 	line := text[1:]
 	verb, rest, _ := strings.Cut(line, " ")
-	if strings.ContainsRune(line, '\x00') || (strings.ContainsAny(line, "\r\n") && !strings.EqualFold(verb, "me")) {
+	name := strings.ToLower(verb)
+	singleLine := line
+	switch name {
+	case "me":
+		singleLine = verb
+	case "msg", "query", "notice":
+		if target, _, ok := strings.Cut(strings.TrimLeft(rest, " \t"), " "); ok && strings.TrimSpace(target) != "" {
+			singleLine = target
+		}
+	}
+	if strings.ContainsRune(line, '\x00') || strings.ContainsAny(singleLine, "\r\n") {
 		return command{}, fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
 	}
 	if !validVerb(verb) {
 		return command{}, fmt.Errorf("%w: write a command after / or start with // to send a literal slash", ErrInvalid)
 	}
 	rest = strings.TrimSpace(rest)
-	switch strings.ToLower(verb) {
+	switch name {
 	case "me":
 		if rest == "" || buffer.Kind == domain.BufferServer {
 			return command{}, fmt.Errorf("%w: /me needs words, in a channel or a private chat", ErrInvalid)
@@ -113,7 +123,7 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		if strings.Contains(target, ",") {
 			return command{}, fmt.Errorf("%w: /msg goes to one nick or channel at a time", ErrInvalid)
 		}
-		return command{kind: commandMessage, target: target, text: words, opens: strings.EqualFold(verb, "query")}, nil
+		return command{kind: commandMessage, target: target, text: words, opens: name == "query"}, nil
 	case "close":
 		if buffer.Kind != domain.BufferQuery || rest != "" {
 			return command{}, fmt.Errorf("%w: use /close in a private chat", ErrInvalid)

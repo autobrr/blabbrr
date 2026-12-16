@@ -620,10 +620,15 @@ func TestAutomaticMotdLeavesTheRequestedGreetingInServerMessages(t *testing.T) {
 		t.Fatal("missing automatic request")
 	}
 	sink.waitFor(t, "ready", lastNick("silt"))
+	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if err := session.Quote(short, "MOTD remote.example"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("request while waiting for the automatic greeting returned %v", err)
+	}
+	close(release)
 	if err := session.Quote(ctx, "MOTD remote.example"); err != nil {
 		t.Fatal(err)
 	}
-	close(release)
 	settleWithNickServ(t, session, sink, 0)
 	sink.mu.Lock()
 	defer sink.mu.Unlock()

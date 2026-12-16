@@ -17,10 +17,12 @@ const (
 )
 
 type topics struct {
-	known    map[string]domain.Topic
-	awaiting map[string]bool
-	motd     []string
-	motdSize int
+	known         map[string]domain.Topic
+	awaiting      map[string]bool
+	motd          []string
+	motdSize      int
+	fallback      chan struct{}
+	fallbackUntil time.Time
 }
 
 func (s *Session) setTopic(channel string, topic domain.Topic) {
@@ -119,7 +121,7 @@ func (s *Session) onMotdEnd(message ircmsg.Message) {
 	s.mu.Lock()
 	lines := trimBlank(s.topics.motd)
 	s.topics.motd, s.topics.motdSize = nil, 0
-	requested := s.takeMotdLocked(message.Source, "")
+	requested := s.takeMotdLocked("")
 	s.mu.Unlock()
 	text, style := styledLines(lines)
 	s.sink.Topic("", domain.Topic{Text: text, Style: style, By: message.Source, At: domain.UnixMilli(time.Now().UnixMilli())})
@@ -133,7 +135,7 @@ func (s *Session) refuseMotdLocked(message ircmsg.Message) {
 	switch message.Command {
 	case "402":
 		if len(message.Params) > 1 && message.Params[1] != "" {
-			s.takeMotdLocked(message.Source, message.Params[1])
+			s.takeMotdLocked(message.Params[1])
 		}
 		return
 	case "263", "421", "461":
@@ -144,39 +146,40 @@ func (s *Session) refuseMotdLocked(message ircmsg.Message) {
 		return
 	}
 	if len(message.Params) > command && strings.EqualFold(message.Params[command], "MOTD") {
-		s.takeMotdLocked(message.Source, "")
+		s.takeMotdLocked("")
 	}
 }
 
-func (s *Session) takeMotdLocked(source, missing string) bool {
-	recent := time.Now().Add(-echoMemory)
-	i := slices.IndexFunc(s.awaited, func(entry *awaited) bool {
-		if entry.command != "MOTD" || entry.sent.Before(recent) {
+func (s *Session) takeMotdLocked(missing string) bool {
+	if missing == "" && s.topics.fallback != nil {
+		close(s.topics.fallback)
+		s.topics.fallback = nil
+		if time.Now().Before(s.topics.fallbackUntil) {
 			return false
 		}
-		if missing != "" {
-			return !entry.hidden && entry.target == domain.Fold(missing)
-		}
-		return !entry.hidden || entry.target == domain.Fold(source)
+	}
+	recent := time.Now().Add(-echoMemory)
+	i := slices.IndexFunc(s.awaited, func(entry *awaited) bool {
+		return entry.command == "MOTD" && !entry.sent.Before(recent) && (missing == "" || entry.target == domain.Fold(missing))
 	})
 	if i < 0 {
 		return false
 	}
-	requested := !s.awaited[i].hidden
 	s.awaited = slices.Delete(s.awaited, i, i+1)
-	return requested
+	return true
 }
 
 func (s *Session) onNoMotd(message ircmsg.Message) {
 	s.mu.Lock()
 	if !s.registered {
-		if s.conn.Send("MOTD") == nil {
-			s.expectLocked(&awaited{command: "MOTD", target: message.Source, hidden: true})
+		if s.topics.fallback == nil && s.conn.Send("MOTD") == nil {
+			s.topics.fallback = make(chan struct{})
+			s.topics.fallbackUntil = time.Now().Add(echoMemory)
 		}
 		s.mu.Unlock()
 		return
 	}
-	requested := s.takeMotdLocked(message.Source, "")
+	requested := s.takeMotdLocked("")
 	s.mu.Unlock()
 	s.sink.Topic("", domain.Topic{})
 	if requested {

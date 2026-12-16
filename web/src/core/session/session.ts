@@ -973,7 +973,8 @@ export function createSession(options: SessionOptions): Session {
     if (line === "") {
       return
     }
-    if (/[\r\n]/.test(text) || text.includes("\0")) throw new Error("Send one command at a time on a single line.")
+    const hasMessage = /^[^\S\r\n]*\/(?:msg|query|notice) [ \t]*\S+ /i.test(text)
+    if (text.includes("\0") || (/[\r\n]/.test(text) && !hasMessage)) throw new Error("Send one command at a time on a single line.")
     const connection = stream
     const request = ++navigation
     opening = null
