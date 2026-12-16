@@ -716,6 +716,115 @@ async function measureUnderline(page, locator, box) {
   return { thickness: rows.length, offset: rows.length ? rows[0] - Math.round(box.height) / 2 : null }
 }
 
+const channelMessages = [
+  "Join #COFFEE or see " + previewLink + "#section.",
+  "Try #support for help. Is #locked invite only?",
+  "You need an invitation for that one.",
+].map((text, i) => ({ ...messages[81 + i], text }))
+
+function channelStream() {
+  const room = (id, name, network = 1) => ({ ...north.buffers[0], kind: "channel", id, name, network })
+  const stream = controlledStream([{
+    ...bothNetworks, preferences: { revision: 1, linkPreviews: true },
+    buffers: [room(3, "#chat"), room(4, "#coffee"), room(5, "#coffee", 2), room(6, "#support", 2)],
+  }])
+  const commands = []
+  const receive = (path, res) => {
+    if (path === "/api/buffers/3/preview") {
+      const link = new URL(res.req.url, "http://fixture").searchParams.get("link")
+      assert.equal(link, previewLink + "#section")
+      res.end(JSON.stringify({ link, site: "example.invalid", kind: "page", title: "Coffee guide" }))
+    } else if (path.endsWith("/messages") && res.req.method === "POST") {
+      assert.equal(path, "/api/buffers/3/messages")
+      let body = ""
+      res.req.on("data", chunk => { body += chunk })
+      res.req.on("end", () => {
+        const { text, follow } = JSON.parse(body)
+        assert.equal(follow, true)
+        commands.push(text)
+        if (text === "/join #locked") {
+          res.writeHead(400)
+          return res.end('{"error":"Invite only"}')
+        }
+        if (text === "/join #COFFEE") {
+          return res.end(JSON.stringify({ messages: [], partial: false, opened: 4 }))
+        }
+        assert.equal(text, "/join #support")
+        stream.emit("buffer", room(7, "#support"))
+        res.end(JSON.stringify({ messages: [], partial: false, opened: 7 }))
+      })
+    } else if (path.endsWith("/members")) {
+      res.end(JSON.stringify({ members: [{ nick: "maple" }], may: [] }))
+    } else if (path.endsWith("/messages") && path !== "/api/buffers/3/messages") {
+      const buffer = Number(path.split("/")[3])
+      const text = "Welcome to room " + buffer
+      res.end(JSON.stringify({ head, messages: [{ ...messages[0], buffer, text }], hasOlder: false, hasNewer: false }))
+    } else return stream(path, res)
+    return true
+  }
+  return Object.assign(receive, { verify: () => assert.deepEqual(commands, ["/join #locked", "/join #COFFEE", "/join #support"]) })
+}
+
+async function channelLinks(url) {
+  const { browser, page } = await openHistory(url, ".link-preview-card")
+  try {
+    const link = name => page.getByRole("link", { name, exact: true })
+    const support = link("#support")
+    const labels = await page.locator(".text a").allTextContents()
+    assert.deepEqual(labels, ["#COFFEE", previewLink + "#section", "#support", "#locked"])
+    const decoration = target => target.evaluate(node => getComputedStyle(node).textDecorationLine)
+    assert.equal(await decoration(support), "none")
+    assert.equal(await decoration(page.locator(".text a[href]")), "underline")
+    const [rest] = await measureControls(support)
+    await support.hover()
+    const [hover] = await measureControls(support)
+    assert(rest.fill[3] > 0 && hover.fill[3] > rest.fill[3])
+    const field = page.locator(".composer textarea")
+    await field.fill("still writing")
+    await page.clock.install()
+    await link("#locked").click()
+    await link("#locked").evaluate(node => window.getSelection().selectAllChildren(node))
+    await page.clock.fastForward(500)
+    await link("#locked").dblclick()
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), "locked")
+    const [start, end] = await support.evaluate(node => [1, 7].map(offset => {
+      const range = document.createRange()
+      range.setStart(node.firstChild, offset)
+      range.collapse(true)
+      const box = range.getBoundingClientRect()
+      return [box.x, box.y + box.height / 2]
+    }))
+    await page.mouse.move(...start)
+    await page.mouse.down()
+    await page.mouse.move(...end, { steps: 6 })
+    await page.mouse.up()
+    await page.evaluate(() => {
+      document.addEventListener("copy", event => {
+        window.copied = event.defaultPrevented ? event.clipboardData.getData("text/plain") : window.getSelection().toString()
+        event.preventDefault()
+      }, { once: true })
+    })
+    await page.keyboard.press("ControlOrMeta+c")
+    const copied = await page.evaluate(() => window.copied)
+    assert.equal(copied, "suppor")
+    await support.focus()
+    await page.keyboard.press("Tab")
+    assert(await link("#locked").evaluate(node => node.matches(":focus-visible")))
+    await page.keyboard.press("Enter")
+    await page.locator("[data-sonner-toast]", { hasText: "Invite only" }).waitFor()
+    await link("#COFFEE").click()
+    await page.getByText("Welcome to room 4").waitFor()
+    await page.locator(".sidebar .room", { hasText: "#chat" }).click()
+    await support.waitFor()
+    assert.equal(await field.inputValue(), "still writing")
+    await support.press("Enter")
+    await page.getByText("Welcome to room 7").waitFor()
+    return { labels, copied, rest, hover }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function activateLinks(url) {
   const { browser, page } = await openHistory(url, ".link-preview-card")
   try {
@@ -3826,6 +3935,7 @@ try {
   excerpt[82].reply = { to: 7, nick: "maple", snippet: "Line 7", certainty: "explicit" }
   const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }
   await run("setup_link", setupLink, [channel])
+  await run("channel_links", channelLinks, channelStream, channelMessages)
   await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
   const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
   await run("copy_feedback", copyFeedback, [channel, arrivals[0]])

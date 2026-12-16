@@ -16,8 +16,12 @@ const passed = new Set()
 const desktopOnly = process.env.BLABBRR_DESKTOP_ONLY === "1"
 const binaries = new Map()
 
-async function testBinary(crate) {
-  if (binaries.has(crate)) return binaries.get(crate)
+function testBinary(crate) {
+  if (!binaries.has(crate)) binaries.set(crate, buildBinary(crate))
+  return binaries.get(crate)
+}
+
+async function buildBinary(crate) {
   const command = ["cargo", "test", "--locked", "--manifest-path", "native/Cargo.toml", "-p", crate, "--no-run", "--message-format=json-render-diagnostics"]
   const paths = []
   await run(command, {}, (line) => {
@@ -31,14 +35,13 @@ async function testBinary(crate) {
       binary = join(app, "Contents/MacOS/blabbrr")
     })
   }
-  binaries.set(crate, binary)
   return binary
 }
 
 export async function checkNative(crate, test, env, demo) {
   if (desktopOnly && crate === "blabbrr-core") return
   const command = [await testBinary(crate), test, "--exact", "--ignored", "--format", "pretty", "--color", "never"]
-  const flags = { gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
+  const flags = { startup: ["--small"], gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
   const setup = demo ? ["bash", "native/demo.sh", ...(flags[demo] ?? []), "bash", "native/check.sh", demo] : []
   let matches = 0
   await run([...setup, ...command], env, (line) => {

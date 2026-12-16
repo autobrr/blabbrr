@@ -224,6 +224,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text      string            `json:"text"`
 		ClientTag string            `json:"clientTag"`
+		Follow    bool              `json:"follow"`
 		ReplyTo   domain.MessageID  `json:"replyTo"`
 		Quote     bouncer.QuoteMode `json:"quote"`
 	}
@@ -231,7 +232,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sent, err := s.chat.Send(r.Context(), bouncer.SendRequest{
-		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, ReplyTo: body.ReplyTo, Quote: body.Quote,
+		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote,
 	})
 	partial := errors.Is(err, bouncer.ErrPartialSend)
 	if err != nil && !partial {

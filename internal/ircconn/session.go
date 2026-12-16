@@ -581,7 +581,7 @@ func (s *Session) joinChannels() {
 		s.sendOnce()
 	}
 	for _, channel := range channels {
-		s.join(channel)
+		_ = s.join(channel)
 	}
 	if len(channels) == 0 {
 		s.report(domain.PhaseReady, "")
@@ -606,17 +606,23 @@ func (s *Session) sendOnce() {
 	}
 }
 
-func (s *Session) Join(channel Channel) {
+func (s *Session) Remember(channel Channel, generation uint64) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation != 0 && (!s.registered || s.generation != generation) {
+		return false
+	}
 	if index := slices.IndexFunc(s.channels, named(channel.Name)); index >= 0 {
 		s.channels[index] = channel
 	} else {
 		s.channels = append(s.channels, channel)
 	}
-	registered := s.registered
-	s.mu.Unlock()
-	if registered {
-		s.join(channel)
+	return s.registered
+}
+
+func (s *Session) Join(channel Channel) {
+	if s.Remember(channel, 0) {
+		_ = s.join(channel)
 	}
 }
 
@@ -688,12 +694,11 @@ func named(name string) func(Channel) bool {
 	return func(channel Channel) bool { return domain.Fold(channel.Name) == folded }
 }
 
-func (s *Session) join(channel Channel) {
+func (s *Session) join(channel Channel) error {
 	if channel.Key != "" {
-		_ = s.conn.Send("JOIN", channel.Name, channel.Key)
-		return
+		return s.conn.Send("JOIN", channel.Name, channel.Key)
 	}
-	_ = s.conn.Join(channel.Name)
+	return s.conn.Join(channel.Name)
 }
 
 func (s *Session) configured(channel string) (Channel, bool) {
@@ -877,7 +882,7 @@ func (s *Session) onInvite(message ircmsg.Message) {
 		return
 	}
 	if channel, ok := s.configured(message.Params[1]); ok {
-		s.join(channel)
+		_ = s.join(channel)
 	}
 }
 

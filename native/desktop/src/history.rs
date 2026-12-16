@@ -181,6 +181,11 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
         .pt(12.)
         .pb(10.)
         .selection_group(true)
+        .on_selection_change(|_: &mut Window, change, tx| {
+            if change.started() {
+                tx.blur();
+            }
+        })
         .selection_copy(move |selection| {
             let parts: Vec<_> = selection
                 .texts()

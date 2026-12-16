@@ -49,6 +49,7 @@ const (
 )
 
 type SendRequest struct {
+	Follow    bool
 	Buffer    domain.BufferID
 	Text      string
 	ClientTag string
@@ -97,6 +98,7 @@ type Bouncer struct {
 	stopped         chan struct{}
 	ready           chan struct{}
 	sends           singleflight.Group
+	follows         singleflight.Group
 	rule            atomic.Pointer[mentions.Rule]
 	prefs           atomic.Pointer[domain.Preferences]
 	iconWake        chan struct{}
