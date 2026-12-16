@@ -397,7 +397,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_MOTD, s.onMotdLine)
 	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
 	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
-	conn.AddConnectCallback(func(ircmsg.Message) { s.onRegistered() })
+	conn.AddConnectCallback(s.onRegistered)
 	for _, numeric := range []string{
 		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
 		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
@@ -444,13 +444,14 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 	s.sink.Status(status)
 }
 
-func (s *Session) onRegistered() {
+func (s *Session) onRegistered(message ircmsg.Message) {
 	s.mu.Lock()
 	if s.registered {
 		s.mu.Unlock()
 		return
 	}
 	s.registered = true
+	s.topics.server = domain.Fold(message.Source)
 	s.caps = maps.Clone(s.conn.AcknowledgedCaps())
 	s.generation++
 	generation := s.generation

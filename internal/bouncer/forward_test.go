@@ -140,6 +140,9 @@ func TestMultilineChatCommandsKeepEachLineWithItsRecipient(t *testing.T) {
 		{"/mSg  zeph", "PRIVMSG", "zeph", domain.KindMessage},
 		{"/query \tzeph", "PRIVMSG", "zeph", domain.KindMessage},
 		{"/NOTICE #lounge", "NOTICE", "#lounge", domain.KindNotice},
+		{"/msg \u00a0 zeph", "PRIVMSG", "zeph", domain.KindMessage},
+		{"/query \t\nzeph", "PRIVMSG", "zeph", domain.KindMessage},
+		{"/notice \r\n#lounge", "NOTICE", "#lounge", domain.KindNotice},
 	} {
 		t.Run(tc.prefix, func(t *testing.T) {
 			sent := started.command(t, started.lounge, tc.prefix+" waves\r\n/motd")
@@ -181,7 +184,7 @@ func TestInvalidCommandsNeverReachIRC(t *testing.T) {
 		"/", "/ fixture-value", "/@tag fixture-value", "/:source fixture-value", "/motd\tfixture-value", "/motd fixture-value\n",
 		"/motd fixture-value\r\nquit", "/motd fixture-value\x00", "/raw MOTD fixture-value\x00",
 		"/quote MOTD fixture-value\r", "/raw MOTD fixture-value\n", "/me fixture-value\x00",
-		"/msg ze\nph fixture-value", "/query zeph\n fixture-value", "/notice \r\n#lounge fixture-value",
+		"/msg ze\nph fixture-value", "/query zeph\n fixture-value", "/notice #lou\r\nnge fixture-value",
 		"/msg #lounge fixture-value\x00\nsecond", "/msg \u00a0 ze\nph fixture-value",
 		"/MoTD fixture-value " + strings.Repeat("ø", 250),
 		"/oPeR fixture-value", "/OPER account fixture-value", "/msg fixture-value", "/NiCk fixture-value two",

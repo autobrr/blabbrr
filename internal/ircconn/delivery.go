@@ -61,6 +61,7 @@ type receipt struct {
 }
 
 type awaited struct {
+	motd    *motdText
 	command string
 	target  string
 	payload string
@@ -297,7 +298,7 @@ func (s *Session) whisper(target, text string) error {
 
 func (s *Session) expectRawLocked(message ircmsg.Message) {
 	if message.Command == "MOTD" {
-		var target string
+		target := s.topics.server
 		if len(message.Params) > 0 {
 			target = message.Params[0]
 		}

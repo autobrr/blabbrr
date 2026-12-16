@@ -19,8 +19,8 @@ const (
 type topics struct {
 	known         map[string]domain.Topic
 	awaiting      map[string]bool
-	motd          []string
-	motdSize      int
+	server        string
+	motd          motdText
 	fallback      chan struct{}
 	fallbackUntil time.Time
 }
@@ -91,10 +91,33 @@ func (s *Session) onNamesEnd(message ircmsg.Message) {
 	}
 }
 
-func (s *Session) onMotdStart(ircmsg.Message) {
+type motdText struct {
+	lines []string
+	size  int
+}
+
+func (s *Session) motdLocked(source string) *motdText {
+	server := domain.Fold(source)
+	if !s.registered || server == s.topics.server {
+		return &s.topics.motd
+	}
+	for _, request := range s.awaited {
+		if request.command == "MOTD" && request.target == server {
+			if request.motd == nil {
+				request.motd = &motdText{}
+			}
+			return request.motd
+		}
+	}
+	return nil
+}
+
+func (s *Session) onMotdStart(message ircmsg.Message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.topics.motd, s.topics.motdSize = nil, 0
+	if reply := s.motdLocked(message.Source); reply != nil {
+		*reply = motdText{}
+	}
 }
 
 func (s *Session) onMotdLine(message ircmsg.Message) {
@@ -110,21 +133,37 @@ func (s *Session) onMotdLine(message ircmsg.Message) {
 	line = strings.TrimRight(line, " \t")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.topics.motd) >= motdLineLimit || s.topics.motdSize+len(line) > motdByteLimit {
+	reply := s.motdLocked(message.Source)
+	if reply == nil || len(reply.lines) >= motdLineLimit || reply.size+len(line) > motdByteLimit {
 		return
 	}
-	s.topics.motd = append(s.topics.motd, line)
-	s.topics.motdSize += len(line) + 1
+	reply.lines = append(reply.lines, line)
+	reply.size += len(line) + 1
+}
+
+func (s *Session) finishMotdLocked(source string) ([]string, bool, bool) {
+	reply := s.motdLocked(source)
+	if reply == nil {
+		return nil, false, false
+	}
+	lines := trimBlank(reply.lines)
+	*reply = motdText{}
+	local := reply == &s.topics.motd
+	requested := s.takeMotdLocked(source)
+	if local && !requested && s.takeMotdLocked("") {
+		return lines, false, true
+	}
+	return lines, local, requested
 }
 
 func (s *Session) onMotdEnd(message ircmsg.Message) {
 	s.mu.Lock()
-	lines := trimBlank(s.topics.motd)
-	s.topics.motd, s.topics.motdSize = nil, 0
-	requested := s.takeMotdLocked("")
+	lines, local, requested := s.finishMotdLocked(message.Source)
 	s.mu.Unlock()
 	text, style := styledLines(lines)
-	s.sink.Topic("", domain.Topic{Text: text, Style: style, By: message.Source, At: domain.UnixMilli(time.Now().UnixMilli())})
+	if local {
+		s.sink.Topic("", domain.Topic{Text: text, Style: style, By: message.Source, At: domain.UnixMilli(time.Now().UnixMilli())})
+	}
 	if requested && text != "" {
 		s.sink.Line(Line{Time: time.Now(), Kind: domain.KindNotice, Nick: message.Source, Text: text, Style: style, Quiet: true})
 	}
@@ -150,17 +189,22 @@ func (s *Session) refuseMotdLocked(message ircmsg.Message) {
 	}
 }
 
-func (s *Session) takeMotdLocked(missing string) bool {
-	if missing == "" && s.topics.fallback != nil {
+func (s *Session) takeMotdLocked(target string) bool {
+	if target == "" && s.topics.fallback != nil {
 		close(s.topics.fallback)
 		s.topics.fallback = nil
-		if time.Now().Before(s.topics.fallbackUntil) {
-			return false
-		}
+		return false
 	}
 	recent := time.Now().Add(-echoMemory)
+	target = domain.Fold(target)
 	i := slices.IndexFunc(s.awaited, func(entry *awaited) bool {
-		return entry.command == "MOTD" && !entry.sent.Before(recent) && (missing == "" || entry.target == domain.Fold(missing))
+		if entry.command != "MOTD" || entry.sent.Before(recent) {
+			return false
+		}
+		if target == "" {
+			return entry.motd == nil
+		}
+		return entry.target == target
 	})
 	if i < 0 {
 		return false
@@ -179,9 +223,11 @@ func (s *Session) onNoMotd(message ircmsg.Message) {
 		s.mu.Unlock()
 		return
 	}
-	requested := s.takeMotdLocked("")
+	_, local, requested := s.finishMotdLocked(message.Source)
 	s.mu.Unlock()
-	s.sink.Topic("", domain.Topic{})
+	if local {
+		s.sink.Topic("", domain.Topic{})
+	}
 	if requested {
 		s.sink.Line(Line{Time: time.Now(), Kind: domain.KindError, Nick: message.Source, Text: "The server has no message of the day.", Quiet: true})
 	}

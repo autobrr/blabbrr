@@ -643,6 +643,43 @@ func TestAutomaticMotdLeavesTheRequestedGreetingInServerMessages(t *testing.T) {
 	}
 }
 
+func TestRemoteMotdRepliesStaySeparateFromTheNetworkGreeting(t *testing.T) {
+	server := startNetwork(t, simnet.Options{
+		Motd: []string{"Local"},
+		MotdReplies: map[string][]string{
+			"a.example": {":a.example 375 silt :Start", ":a.example 372 silt :- A1"},
+			"b.example": {
+				":b.example 375 silt :Start", ":b.example 372 silt :- B", ":b.example 376 silt :End",
+				":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Local update", ":sim.blabbrr.test 376 silt :End",
+				":a.example 372 silt :- A2", ":a.example 376 silt :End",
+			},
+			"c.example": {":c.example 422 silt :No MOTD"},
+		},
+	})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	for _, target := range []string{"a.example", "c.example", "b.example"} {
+		if err := session.Quote(t.Context(), "MOTD "+target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settleWithNickServ(t, session, sink, 0)
+	if current, count := sink.lastTopic(""); count != 2 || current.Text != "Local update" {
+		t.Errorf("got %d greetings, latest %q, want only the two local greetings", count, current.Text)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var replies []string
+	for _, line := range sink.lines {
+		if strings.HasSuffix(line.Nick, ".example") || line.Nick == "sim.blabbrr.test" {
+			replies = append(replies, line.Nick+" "+line.Text)
+		}
+	}
+	if !slices.Equal(replies, []string{"c.example The server has no message of the day.", "b.example B", "a.example A1\nA2"}) {
+		t.Errorf("server replies: %q", replies)
+	}
+}
+
 func TestRequestedMissingMotdClearsAnOldGreeting(t *testing.T) {
 	server := startNetwork(t, simnet.Options{
 		Motd:        []string{"Old greeting"},

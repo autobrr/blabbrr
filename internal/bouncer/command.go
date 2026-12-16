@@ -80,12 +80,13 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 	line := text[1:]
 	verb, rest, _ := strings.Cut(line, " ")
 	name := strings.ToLower(verb)
+	rest = strings.TrimSpace(rest)
 	singleLine := line
 	switch name {
 	case "me":
 		singleLine = verb
 	case "msg", "query", "notice":
-		if target, _, ok := strings.Cut(strings.TrimLeft(rest, " \t"), " "); ok && strings.TrimSpace(target) != "" {
+		if target, _, ok := strings.Cut(rest, " "); ok {
 			singleLine = target
 		}
 	}
@@ -95,7 +96,6 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 	if !validVerb(verb) {
 		return command{}, fmt.Errorf("%w: write a command after / or start with // to send a literal slash", ErrInvalid)
 	}
-	rest = strings.TrimSpace(rest)
 	switch name {
 	case "me":
 		if rest == "" || buffer.Kind == domain.BufferServer {
