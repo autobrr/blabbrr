@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -31,8 +32,17 @@ func openAccounts(t *testing.T) (*Accounts, *history.Store, *time.Time) {
 
 var owner = Credentials{Username: "silt", Password: "correct horse"}
 
+func resumePassword(t *testing.T, accounts *Accounts, store *history.Store, pass Pass) (Session, error) {
+	t.Helper()
+	token := rand.Text()
+	if err := store.Logins().CommitCtx(t.Context(), token, []byte("password sign-in"), accounts.SessionDeadline()); err != nil {
+		t.Fatal(err)
+	}
+	return accounts.Resume(t.Context(), token, pass)
+}
+
 func TestTheFirstAccountSignsInAndNoSecondOneCanBeMade(t *testing.T) {
-	accounts, _, _ := openAccounts(t)
+	accounts, store, _ := openAccounts(t)
 	ctx := t.Context()
 	if ready, err := accounts.Ready(ctx); err != nil || ready {
 		t.Fatalf("a new database says ready=%v err=%v, want no account yet", ready, err)
@@ -51,7 +61,7 @@ func TestTheFirstAccountSignsInAndNoSecondOneCanBeMade(t *testing.T) {
 	if err != nil || signedIn != created {
 		t.Fatalf("signing in gave %q %v, want the pass that creating it gave", signedIn, err)
 	}
-	if holder, err := accounts.Check(ctx, signedIn); err != nil || holder.Username != "silt" {
+	if holder, err := resumePassword(t, accounts, store, signedIn); err != nil || holder.Username != "silt" {
 		t.Fatalf("checking the pass gave %+v %v", holder, err)
 	}
 	for _, wrong := range []Credentials{
@@ -65,7 +75,7 @@ func TestTheFirstAccountSignsInAndNoSecondOneCanBeMade(t *testing.T) {
 		}
 	}
 	for _, pass := range []Pass{"", "not the stamp", signedIn + "x"} {
-		if _, err := accounts.Check(ctx, pass); !errors.Is(err, ErrRefused) {
+		if _, err := resumePassword(t, accounts, store, pass); !errors.Is(err, ErrRefused) {
 			t.Errorf("checking the pass %q gave %v, want ErrRefused", pass, err)
 		}
 	}
@@ -149,7 +159,7 @@ func TestFailedSignInsSlowDownEvenTheRightPassword(t *testing.T) {
 }
 
 func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
-	accounts, _, _ := openAccounts(t)
+	accounts, store, _ := openAccounts(t)
 	ctx := t.Context()
 	_, here, err := accounts.Create(ctx, owner)
 	if err != nil {
@@ -164,17 +174,19 @@ func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
 	if _, err := accounts.ChangePassword(ctx, "a pass from before", owner.Password, "a new password"); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a stale pass gave %v, want ErrRefused", err)
 	}
-	if _, err := accounts.Check(ctx, here); err != nil {
+	previous, err := resumePassword(t, accounts, store, here)
+	if err != nil {
 		t.Fatalf("the pass stopped working after the refused changes: %v", err)
 	}
 	renewed, err := accounts.ChangePassword(ctx, here, owner.Password, "a new password")
 	if err != nil || renewed == here {
 		t.Fatalf("changing the password gave %q %v, want a new pass", renewed, err)
 	}
-	if _, err := accounts.Check(ctx, here); !errors.Is(err, ErrRefused) {
+	if _, err := accounts.CheckSession(ctx, previous.SessionID); !errors.Is(err, ErrRefused) {
 		t.Fatalf("the old pass gave %v after the change, want ErrRefused", err)
 	}
-	if _, err := accounts.Check(ctx, renewed); err != nil {
+	current, err := resumePassword(t, accounts, store, renewed)
+	if err != nil {
 		t.Fatalf("the new pass gave %v", err)
 	}
 	if _, _, err := accounts.SignIn(ctx, owner); !errors.Is(err, ErrRefused) {
@@ -189,7 +201,7 @@ func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
 	if err := accounts.ResetPassword(ctx, "silt", "a third password"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.Check(ctx, renewed); !errors.Is(err, ErrRefused) {
+	if _, err := accounts.CheckSession(ctx, current.SessionID); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a pass from before a reset gave %v, want ErrRefused", err)
 	}
 }
@@ -240,5 +252,83 @@ func TestAStoredHashIsReadOnlyWhenItsCostIsSane(t *testing.T) {
 		if _, err := passwordMatches(owner.Password, broken); !errors.Is(err, errBadHash) {
 			t.Errorf("a %s hash gave %v, want errBadHash", name, err)
 		}
+	}
+}
+
+func TestConcurrentRequestsKeepOneSessionAndCannotRestoreItAfterRevocation(t *testing.T) {
+	accounts, store, _ := openAccounts(t)
+	ctx := t.Context()
+	_, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := rand.Text()
+	if err := store.Logins().CommitCtx(ctx, token, []byte("device"), accounts.SessionDeadline()); err != nil {
+		t.Fatal(err)
+	}
+	var sessions [8]Session
+	start := make(chan struct{})
+	var group sync.WaitGroup
+	for i := range sessions {
+		group.Go(func() {
+			<-start
+			holder, err := accounts.Resume(ctx, token, pass)
+			if err != nil {
+				t.Error(err)
+			}
+			sessions[i] = holder
+		})
+	}
+	close(start)
+	group.Wait()
+	for _, session := range sessions {
+		if session.SessionID == "" || session.SessionID == token || session != sessions[0] {
+			t.Fatal("concurrent requests did not share one session with an ID separate from the cookie")
+		}
+	}
+	if _, err := accounts.Resume(ctx, token, "wrong stamp"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("existing session accepted a different password stamp: %v", err)
+	}
+	id := sessions[0].SessionID
+	if err := accounts.RevokeSession(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.Logins().FindCtx(ctx, token); err != nil || found {
+		t.Fatalf("revoked session still in the login store: found=%v err=%v", found, err)
+	}
+	if _, err := accounts.Resume(ctx, token, pass); !errors.Is(err, ErrRefused) {
+		t.Fatalf("resuming after revocation gave %v", err)
+	}
+	if _, err := accounts.CheckSession(ctx, id); !errors.Is(err, ErrRefused) {
+		t.Fatalf("checking after revocation gave %v", err)
+	}
+}
+
+func TestStartingASessionStoresTheLoginAndItsIdentityTogether(t *testing.T) {
+	accounts, store, _ := openAccounts(t)
+	ctx := t.Context()
+	_, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := rand.Text()
+	deadline := accounts.SessionDeadline()
+	if err := accounts.StartSession(ctx, token, "", []byte("empty"), deadline); !errors.Is(err, ErrRefused) {
+		t.Fatalf("starting a session without a pass gave %v", err)
+	}
+	if _, found, err := store.Logins().FindCtx(ctx, token); err != nil || found {
+		t.Fatalf("refused login persisted: found=%v err=%v", found, err)
+	}
+	if err := accounts.StartSession(ctx, token, pass, []byte("device"), deadline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.CheckSession(ctx, SessionID(token)); err != nil {
+		t.Fatalf("checking the session before its first request: %v", err)
+	}
+	if err := accounts.RevokeSession(ctx, SessionID(token)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Resume(ctx, token, pass); !errors.Is(err, ErrRefused) {
+		t.Fatalf("session revoked before its first request gave %v", err)
 	}
 }

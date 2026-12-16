@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,6 +37,10 @@ var (
 )
 
 type Store interface {
+	CreateSession(ctx context.Context, token, id, stamp string, data []byte, expiry time.Time) error
+	BindSession(ctx context.Context, token, id, stamp string) error
+	SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error)
+	RevokeSession(ctx context.Context, id string) error
 	Account(ctx context.Context) (domain.Account, bool, error)
 	CreateAccount(ctx context.Context, account domain.Account) (bool, error)
 	ReplacePassword(ctx context.Context, fromStamp, hash, stamp string) (bool, error)
@@ -49,6 +55,12 @@ type Pass string
 
 type Holder struct {
 	Username string
+}
+
+type Session struct {
+	Holder
+	SessionID string
+	Method    domain.SignInMethod
 }
 
 type Options struct {
@@ -125,15 +137,67 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 	return Holder{Username: account.Username}, Pass(account.Stamp), nil
 }
 
-func (a *Accounts) Check(ctx context.Context, pass Pass) (Holder, error) {
-	account, found, err := a.store.Account(ctx)
+func (a *Accounts) SessionDeadline() time.Time {
+	return a.now().Add(30 * 24 * time.Hour).UTC()
+}
+
+func SessionID(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
+}
+
+func (a *Accounts) StartSession(ctx context.Context, token string, pass Pass, data []byte, expiry time.Time) error {
+	if token == "" || pass == "" {
+		return ErrRefused
+	}
+	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), data, expiry)
+}
+
+func (a *Accounts) Resume(ctx context.Context, token string, pass Pass) (Session, error) {
+	if token == "" || pass == "" {
+		return Session{}, ErrRefused
+	}
+	id := SessionID(token)
+	session, found, err := a.store.SignInSession(ctx, id)
 	if err != nil {
-		return Holder{}, fmt.Errorf("auth: %w", err)
+		return Session{}, err
 	}
-	if !found || !sameStamp(pass, account.Stamp) {
-		return Holder{}, ErrRefused
+	if !found {
+		// Logins issued before migration 029 carry their stamp only in the saved session data.
+		if err := a.store.BindSession(ctx, token, id, string(pass)); err != nil {
+			return Session{}, err
+		}
+		session, found, err = a.store.SignInSession(ctx, id)
+		if err != nil {
+			return Session{}, err
+		}
 	}
-	return Holder{Username: account.Username}, nil
+	if !found || !sameStamp(pass, session.Stamp) {
+		return Session{}, ErrRefused
+	}
+	return a.eligible(ctx, id, session)
+}
+
+func (a *Accounts) CheckSession(ctx context.Context, id string) (Session, error) {
+	session, found, err := a.store.SignInSession(ctx, id)
+	if err != nil || !found {
+		return Session{}, cmp.Or(err, ErrRefused)
+	}
+	return a.eligible(ctx, id, session)
+}
+
+func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignInSession) (Session, error) {
+	if session.Method != domain.Password || !sameStamp(Pass(session.Stamp), session.AccountStamp) || a.now().UnixMilli() >= int64(session.Expires) {
+		if err := a.RevokeSession(ctx, id); err != nil {
+			return Session{}, err
+		}
+		return Session{}, ErrRefused
+	}
+	return Session{Holder: Holder{Username: session.Username}, SessionID: id, Method: session.Method}, nil
+}
+
+func (a *Accounts) RevokeSession(ctx context.Context, id string) error {
+	return a.store.RevokeSession(ctx, id)
 }
 
 func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next string) (Pass, error) {

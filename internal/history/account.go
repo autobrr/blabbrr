@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -47,4 +48,39 @@ func changedOne(result sql.Result, doing string) (bool, error) {
 		return false, fmt.Errorf("%s: count the changed rows: %w", doing, err)
 	}
 	return changed == 1, nil
+}
+
+func (s *Store) CreateSession(ctx context.Context, token, id, stamp string, data []byte, expiry time.Time) error {
+	_, err := s.writer.ExecContext(ctx, `INSERT INTO sessions (token, sign_in_id, stamp, data, expiry)
+        VALUES (?, ?, ?, ?, julianday(? / 1000.0, 'unixepoch'))`, token, id, stamp, data, expiry.UnixMilli())
+	return err
+}
+
+func (s *Store) BindSession(ctx context.Context, token, id, stamp string) error {
+	_, err := s.writer.ExecContext(ctx, `UPDATE sessions SET sign_in_id = ?, stamp = ?
+		WHERE token = ? AND sign_in_id IS NULL`, id, stamp, token)
+	return err
+}
+
+func (s *Store) SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error) {
+	var session domain.SignInSession
+	err := s.reader.QueryRowContext(ctx, `SELECT s.method, s.stamp, CAST(round(unixepoch(s.expiry, 'subsec') * 1000) AS INTEGER),
+		a.username, a.stamp FROM sessions s JOIN account a ON a.id = 1 WHERE s.sign_in_id = ?`, id).
+		Scan(&session.Method, &session.Stamp, &session.Expires, &session.Username, &session.AccountStamp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SignInSession{}, false, nil
+	}
+	return session, err == nil, err
+}
+
+func (s *Store) RevokeSession(ctx context.Context, id string) error {
+	var token string
+	err := s.reader.QueryRowContext(ctx, "SELECT token FROM sessions WHERE sign_in_id = ?", id).Scan(&token)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.logins.DeleteCtx(ctx, token)
 }

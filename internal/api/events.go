@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/tmaxmax/go-sse"
 
+	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/push"
 )
@@ -21,6 +23,36 @@ const (
 	replayLimit       = 2000
 )
 
+type sessionOutput struct {
+	request  *http.Request
+	accounts *auth.Accounts
+	dst      http.ResponseWriter
+}
+
+func (o sessionOutput) Write(p []byte) (int, error) {
+	ctx := o.request.Context()
+	if _, err := o.accounts.CheckSession(ctx, sessionOf(ctx).SessionID); err != nil {
+		return 0, err
+	}
+	return o.dst.Write(p)
+}
+
+type streamResponse struct {
+	http.ResponseWriter
+	pending *bufio.Writer
+}
+
+func (w streamResponse) Write(p []byte) (int, error) {
+	return w.pending.Write(p)
+}
+
+func (w streamResponse) FlushError() error {
+	if err := w.pending.Flush(); err != nil {
+		return err
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 type eventWriter struct {
 	session    *sse.Session
 	controller *http.ResponseController
@@ -28,7 +60,9 @@ type eventWriter struct {
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	session, err := sse.Upgrade(w, r)
+	// Check access per write to the client, including during long replays.
+	output := sessionOutput{r, s.accounts, w}
+	session, err := sse.Upgrade(streamResponse{w, bufio.NewWriterSize(output, 16<<10)}, r)
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "this connection cannot stream events")
 		return
@@ -77,7 +111,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pass := s.pass(r.Context())
+	events := subscription.Events()
 	heartbeat := time.NewTicker(s.heartbeat)
 	defer heartbeat.Stop()
 	for {
@@ -87,15 +121,24 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-subscription.Lagged():
 			return
 		case <-heartbeat.C:
-			if _, err := s.accounts.Check(r.Context(), pass); err != nil || writer.heartbeat() != nil {
+			if writer.heartbeat() != nil {
 				return
 			}
 		case note := <-notifications:
 			if writer.write("notification", "", note) != nil || writer.flush() != nil {
 				return
 			}
-		case event := <-subscription.Events():
-			if writer.event(event) != nil || writer.flush() != nil {
+		case event := <-events:
+			if writer.event(event) != nil {
+				return
+			}
+			// This stream is the only reader. Include the rest of the queued burst without waiting.
+			for range len(events) {
+				if writer.event(<-events) != nil {
+					return
+				}
+			}
+			if writer.flush() != nil {
 				return
 			}
 		}

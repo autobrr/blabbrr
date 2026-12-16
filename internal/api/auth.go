@@ -5,13 +5,31 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"time"
+
+	"github.com/alexedwards/scs/v2"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 )
 
 const passKey = "pass"
 
-type holderKey struct{}
+type sessionKey struct{}
+
+type loginStore struct {
+	scs.CtxStore
+	codec    scs.Codec
+	accounts *auth.Accounts
+}
+
+func (s loginStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
+	_, values, err := s.codec.Decode(data)
+	if err != nil {
+		return err
+	}
+	pass, _ := values[passKey].(string)
+	return s.accounts.StartSession(ctx, token, auth.Pass(pass), data, expiry)
+}
 
 type credentialsBody struct {
 	Username   string `json:"username"`
@@ -82,9 +100,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder aut
 func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, pass auth.Pass) bool {
 	ctx := r.Context()
 	if err := s.sessions.RenewToken(ctx); err != nil {
-		s.fail(w, errors.Join(err, s.sessions.Clear(ctx)))
+		s.fail(w, errors.Join(err, s.sessions.Destroy(ctx)))
 		return false
 	}
+	s.sessions.SetDeadline(ctx, s.accounts.SessionDeadline())
 	s.sessions.Put(ctx, passKey, string(pass))
 	return true
 }
@@ -98,7 +117,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	respond(w, http.StatusOK, s.holder(holderOf(r.Context())))
+	respond(w, http.StatusOK, s.holder(sessionOf(r.Context()).Holder))
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +135,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info().Msg("password changed, every other sign-in ended")
 	if s.holdPass(w, r, pass) {
-		respond(w, http.StatusOK, s.holder(holderOf(r.Context())))
+		respond(w, http.StatusOK, s.holder(sessionOf(r.Context()).Holder))
 	}
 }
 
@@ -128,7 +147,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		pass := s.pass(ctx)
-		holder, err := s.accounts.Check(ctx, pass)
+		session, err := s.accounts.Resume(ctx, s.sessions.Token(ctx), pass)
 		switch {
 		case errors.Is(err, auth.ErrRefused):
 			if pass != "" {
@@ -142,13 +161,13 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 			s.fail(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, holderKey{}, holder)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionKey{}, session)))
 	})
 }
 
-func holderOf(ctx context.Context) auth.Holder {
-	holder, _ := ctx.Value(holderKey{}).(auth.Holder)
-	return holder
+func sessionOf(ctx context.Context) auth.Session {
+	session, _ := ctx.Value(sessionKey{}).(auth.Session)
+	return session
 }
 
 func requireRequestedWith(next http.Handler) http.Handler {
