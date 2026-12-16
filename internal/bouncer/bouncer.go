@@ -21,13 +21,12 @@ import (
 )
 
 var (
-	ErrInvalid      = errors.New("bouncer: invalid request")
-	ErrNotSendable  = errors.New("bouncer: this buffer does not take messages")
-	ErrOffline      = errors.New("bouncer: the network is not connected")
-	ErrStopped      = errors.New("bouncer: stopped")
-	ErrPartialSend  = errors.New("bouncer: only part of the message was sent")
-	ErrUnknownSlash = errors.New("bouncer: unknown command")
-	ErrRefused      = errors.New("bouncer: the server refused the message")
+	ErrInvalid     = errors.New("bouncer: invalid request")
+	ErrNotSendable = errors.New("bouncer: this buffer does not take messages")
+	ErrOffline     = errors.New("bouncer: the network is not connected")
+	ErrStopped     = errors.New("bouncer: stopped")
+	ErrPartialSend = errors.New("bouncer: only part of the message was sent")
+	ErrRefused     = errors.New("bouncer: the server refused the message")
 )
 
 const (

@@ -969,10 +969,12 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const command = async (buffer: BufferId, text: string) => {
-    const line = text.trim()
+    const line = text.trimStart()
     if (line === "") {
       return
     }
+    const hasMessage = /^\/(?:msg|query|notice) \p{White_Space}*\P{White_Space}+ /iu.test(line)
+    if (text.includes("\0") || (/[\r\n]/.test(text) && !hasMessage)) throw new Error("Send one command at a time on a single line.")
     const connection = stream
     const request = ++navigation
     opening = null

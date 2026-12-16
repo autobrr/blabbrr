@@ -1152,6 +1152,25 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
                     .iter()
                     .any(|e| e.key.as_deref() == Some("topic-line") && e.focused)
             });
+            for (command, answer) in [
+                ("/motd irc.example", "Welcome to Simnet"),
+                ("/xTest  Target :private example", "Unknown command"),
+            ] {
+                replace_input(rt, "composer", command);
+                rt.key(Key::Enter.into());
+                wait_for(rt, |s| {
+                    s.draft.text.is_empty() && s.chat.lines.iter().any(|m| m.text.contains(answer))
+                });
+            }
+            assert!(
+                !rt.state
+                    .chat
+                    .lines
+                    .iter()
+                    .any(|m| m.text.contains("private example"))
+            );
+            rt.key(Key::Up.into());
+            assert!(rt.state.draft.text.is_empty());
         }
     }
     click(rt, &format!("room-{lounge}"));

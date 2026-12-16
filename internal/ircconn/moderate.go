@@ -148,23 +148,36 @@ func (s *Session) onAnswer(_ string, message ircmsg.Message, err error) {
 	if err != nil {
 		return
 	}
+	if !s.settlePending(message) {
+		s.serverReply(message)
+	}
+}
+
+func (s *Session) settlePending(message ircmsg.Message) bool {
 	me := s.conn.CurrentNick()
 	reply := moderation.Reply{Nick: message.Nick(), Command: message.Command, Params: message.Params}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.answerInquiriesLocked(message)
+	handled := s.answerInquiriesLocked(message)
 	for _, pending := range s.readers {
-		if !pending.reading.Done() && pending.reading.Take(reply) && pending.reading.Done() {
-			close(pending.finished)
+		if !pending.reading.Done() && pending.reading.Take(reply) {
+			handled = true
+			if pending.reading.Done() {
+				close(pending.finished)
+			}
 		}
 	}
 	for index, pending := range s.waiters {
 		if settled, refusal := pending.step.Settles(reply, me); settled {
 			s.waiters = slices.Delete(s.waiters, index, index+1)
 			settle(pending, refusal)
-			return
+			return true
 		}
 	}
+	if !handled {
+		s.refuseMotdLocked(message)
+	}
+	return handled || !s.registered
 }
 
 func (s *Session) dropWaitersLocked() {

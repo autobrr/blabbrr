@@ -78,13 +78,17 @@ func (s *Session) negotiated(name string) bool {
 }
 
 func (s *Session) expect(entry *awaited) *awaited {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expectLocked(entry)
+	return entry
+}
+
+func (s *Session) expectLocked(entry *awaited) {
 	entry.target, entry.sent, entry.waiting = domain.Fold(entry.target), time.Now(), true
 	forgotten := entry.sent.Add(-echoMemory)
-	s.mu.Lock()
 	s.awaited = slices.DeleteFunc(s.awaited, func(old *awaited) bool { return old.sent.Before(forgotten) })
 	s.awaited = append(s.awaited, entry)
-	s.mu.Unlock()
-	return entry
 }
 
 func (s *Session) unexpect(entries ...*awaited) {
@@ -291,14 +295,21 @@ func (s *Session) whisper(target, text string) error {
 	return err
 }
 
-func (s *Session) expectRaw(line string) {
-	message, err := ircmsg.ParseLine(line)
-	if err != nil || len(message.Params) < 2 || !s.negotiated(echoCap) {
+func (s *Session) expectRawLocked(message ircmsg.Message) {
+	if message.Command == "MOTD" {
+		target := s.topics.server
+		if len(message.Params) > 0 {
+			target = message.Params[0]
+		}
+		s.topics.requestMotd(domain.Fold(target))
+		return
+	}
+	if _, enabled := s.caps[echoCap]; !enabled || len(message.Params) < 2 {
 		return
 	}
 	if command := strings.ToUpper(message.Command); command == "PRIVMSG" || command == "NOTICE" {
 		for target := range strings.SplitSeq(message.Params[0], ",") {
-			s.expect(&awaited{command: command, target: target, payload: message.Params[1], hidden: true})
+			s.expectLocked(&awaited{command: command, target: target, payload: message.Params[1], hidden: true})
 		}
 	}
 }

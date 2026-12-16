@@ -869,8 +869,8 @@ func TestTheServerBufferTakesCommandsAndSaysPlainlyWhatItCannotDo(t *testing.T) 
 		t.Errorf("a raw line with a line break answered %d %s, want it refused as one line", code, body)
 	}
 	code, body = send("/motd irc.example")
-	if code != http.StatusBadRequest || !strings.Contains(body, `"blabbrr does not know /motd. To send it to the server as it is, type /quote MOTD irc.example"`) {
-		t.Errorf("an unknown command answered %d %s, want the way to send it anyway", code, body)
+	if code != http.StatusOK || strings.Contains(body, "irc.example") || strings.Contains(body, "motd") {
+		t.Errorf("a server command answered %d %s, want no echo of the input", code, body)
 	}
 	code, body = send("/msg nobody hello")
 	if code != http.StatusConflict || !strings.Contains(body, `"No such nick/channel"`) {

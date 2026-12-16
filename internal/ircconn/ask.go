@@ -91,7 +91,8 @@ func (s *Session) endInquiry(pending *inquiry) {
 	s.inquiries = slices.DeleteFunc(s.inquiries, func(each *inquiry) bool { return each == pending })
 }
 
-func (s *Session) answerInquiriesLocked(message ircmsg.Message) {
+func (s *Session) answerInquiriesLocked(message ircmsg.Message) bool {
+	before := len(s.inquiries)
 	s.inquiries = slices.DeleteFunc(s.inquiries, func(pending *inquiry) bool {
 		if !pending.take(message) {
 			return false
@@ -102,6 +103,7 @@ func (s *Session) answerInquiriesLocked(message ircmsg.Message) {
 	if message.Command == "323" {
 		s.listed = time.Time{}
 	}
+	return len(s.inquiries) < before
 }
 
 func (s *Session) dropInquiriesLocked() {

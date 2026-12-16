@@ -309,7 +309,7 @@ func TestSendRefusesWhatItCannotDeliver(t *testing.T) {
 		{"no text", SendRequest{Buffer: started.lounge, Text: "   ", ClientTag: "a"}, ErrInvalid},
 		{"no tag", SendRequest{Buffer: started.lounge, Text: "hello"}, ErrInvalid},
 		{"a tag that could match other tags", SendRequest{Buffer: started.lounge, Text: "hello", ClientTag: "a#2"}, ErrInvalid},
-		{"a command blabbrr does not know", SendRequest{Buffer: started.lounge, Text: "/motd irc.example", ClientTag: "b"}, ErrUnknownSlash},
+		{"a command without a name", SendRequest{Buffer: started.lounge, Text: "/ irc.example", ClientTag: "b"}, ErrInvalid},
 		{"the status buffer", SendRequest{Buffer: started.status, Text: "hello", ClientTag: "c"}, ErrNotSendable},
 		{"a channel that does not exist", SendRequest{Buffer: 9999, Text: "hello", ClientTag: "d"}, history.ErrNotFound},
 		{"a reply to a line that does not exist", SendRequest{Buffer: started.lounge, Text: "hello", ClientTag: "e", ReplyTo: 9999}, history.ErrNotFound},
@@ -482,6 +482,9 @@ func TestADisconnectedNetworkStaysQuietUntilItIsConnectedAgain(t *testing.T) {
 	}
 	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "anyone?", ClientTag: "off-1"}); !errors.Is(err, ErrOffline) {
 		t.Fatalf("sending while disconnected gave %v, want offline", err)
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.status, Text: "/version", ClientTag: "off-2"}); !errors.Is(err, ErrOffline) {
+		t.Fatalf("running a command while disconnected gave %v, want offline", err)
 	}
 	quiet := time.After(300 * time.Millisecond)
 	for waiting := true; waiting; {

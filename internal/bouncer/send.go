@@ -70,7 +70,16 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		if err != nil {
 			return Sent{}, err
 		}
-		return Sent{}, b.offline(session.Quote(ctx, parsed.text))
+		if err := session.Quote(ctx, parsed.text); err != nil {
+			if errors.Is(err, ircconn.ErrTooLong) {
+				return Sent{}, fmt.Errorf("%w: the command is too long for one IRC line", ErrInvalid)
+			}
+			return Sent{}, b.offline(err)
+		}
+		if buffer.Kind != domain.BufferServer {
+			return Sent{Note: "Check the server buffer for replies."}, nil
+		}
+		return Sent{}, nil
 	case commandMessage:
 		messages, err := b.say(ctx, buffer.Network, parsed.target, parsed.text, ircconn.SayOptions{}, request.ClientTag, 0, withoutSecrets)
 		sent := Sent{Messages: messages}

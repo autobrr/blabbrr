@@ -2,6 +2,7 @@ package ircconn_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -9,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
@@ -369,10 +372,78 @@ func TestSessionSendsARawLineAsTyped(t *testing.T) {
 	sink.waitFor(t, "join from the raw line", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindJoin && line.Self && line.Target == "#raw"
 	}))
-	for _, bad := range []string{"", "   ", "PRIVMSG #raw :one\r\nQUIT"} {
+	for _, bad := range []string{"", "   ", "PRIVMSG #raw :one\r\nQUIT", "PING \x00", "PING :" + strings.Repeat("ø", 252) + "!"} {
 		if err := session.Quote(t.Context(), bad); err == nil {
 			t.Errorf("the raw line %q was sent, want a refusal", bad)
 		}
+	}
+	if err := session.Quote(t.Context(), "PING :"+strings.Repeat("ø", 252)); err != nil {
+		t.Errorf("a command fitting the last byte of an IRC line: %v", err)
+	}
+	prefix := "@label=" + strings.Repeat("a", 500) + " "
+	if err := session.Quote(t.Context(), prefix+"VERSION"); err != nil {
+		t.Fatal(err)
+	}
+	sink.waitFor(t, "a reply to the tagged command", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindNotice && strings.Contains(line.Text, "Simnet-1.0")
+	}))
+	for _, bad := range []string{
+		prefix + "PING :" + strings.Repeat("ø", 252) + "!",
+		"@label=" + strings.Repeat("a", ircmsg.MaxlenClientTagData-len("label=")+1) + " VERSION",
+	} {
+		if err := session.Quote(t.Context(), bad); !errors.Is(err, ircconn.ErrTooLong) {
+			t.Errorf("oversized tagged command: %v", err)
+		}
+	}
+}
+
+type duringSend struct {
+	context.Context
+	once func()
+}
+
+func (c duringSend) Deadline() (time.Time, bool) {
+	c.once()
+	return c.Context.Deadline()
+}
+
+func TestCommandDoesNotCrossAReconnectWhileWaitingForASendSlot(t *testing.T) {
+	var seen atomic.Int32
+	server := startNetwork(t, simnet.Options{Received: func(line string) {
+		if line == "VERSION" {
+			seen.Add(1)
+		}
+	}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	changed := false
+	ctx := duringSend{Context: t.Context(), once: func() {
+		if changed {
+			return
+		}
+		changed = true
+		server.DropConnections()
+		sink.waitFor(t, "server reconnected", func(_ []ircconn.Line, statuses []ircconn.Status) bool {
+			ready := 0
+			for _, status := range statuses {
+				if status.Phase == domain.PhaseReady {
+					ready++
+				}
+			}
+			return ready >= 2
+		})
+	}}
+	if err := session.Quote(ctx, "VERSION"); !changed || !errors.Is(err, ircconn.ErrOffline) {
+		t.Fatalf("connection changed=%v, got %v, want the command refused", changed, err)
+	}
+	if err := session.Quote(t.Context(), "VERSION"); err != nil {
+		t.Fatal(err)
+	}
+	sink.waitFor(t, "a fresh command on the new connection", hasLine(func(l ircconn.Line) bool {
+		return l.Kind == domain.KindNotice && strings.Contains(l.Text, "Simnet-1.0")
+	}))
+	if seen.Load() != 1 {
+		t.Fatalf("got %d versions, want one", seen.Load())
 	}
 }
 
@@ -519,6 +590,211 @@ func TestSessionReadsAMessageOfTheDaySentRightAway(t *testing.T) {
 	motd := waitTopic(t, sink, "", "the message of the day", func(topic domain.Topic) bool { return topic.Text != "" })
 	if motd.Text != "hello there" || motd.Style != nil {
 		t.Fatalf("the message of the day came as %+v, want the plain line", motd)
+	}
+}
+
+func TestAutomaticMotdLeavesTheRequestedGreetingInServerMessages(t *testing.T) {
+	ctx := t.Context()
+	asking, release := make(chan struct{}), make(chan struct{})
+	server := startNetwork(t, simnet.Options{
+		MotdOnAsk: true, Motd: []string{"Automatic greeting"},
+		MotdReplies: map[string][]string{"remote.example": {
+			":sim.blabbrr.test 375 silt :Message of the Day",
+			":sim.blabbrr.test 372 silt :- Requested greeting",
+			":sim.blabbrr.test 376 silt :End",
+		}},
+		Received: func(line string) {
+			if line == "MOTD" {
+				close(asking)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+		},
+	})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	select {
+	case <-asking:
+	case <-time.After(waitLimit):
+		t.Fatal("missing automatic request")
+	}
+	sink.waitFor(t, "ready", lastNick("silt"))
+	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if err := session.Quote(short, "MOTD remote.example"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("request while waiting for the automatic greeting returned %v", err)
+	}
+	close(release)
+	if err := session.Quote(ctx, "MOTD remote.example"); err != nil {
+		t.Fatal(err)
+	}
+	settleWithNickServ(t, session, sink, 0)
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var replies []string
+	for _, line := range sink.lines {
+		if line.Kind == domain.KindNotice && line.Nick == "sim.blabbrr.test" {
+			replies = append(replies, line.Text)
+		}
+	}
+	if !slices.Equal(replies, []string{"Requested greeting"}) {
+		t.Fatalf("server messages: %q, want just requested greeting", replies)
+	}
+}
+
+func TestRemoteMotdRepliesStaySeparateFromTheNetworkGreeting(t *testing.T) {
+	server := startNetwork(t, simnet.Options{
+		Motd: []string{"Local"},
+		MotdReplies: map[string][]string{
+			"*.example": {},
+			"a.example": {":a.example 375 silt :Start", ":a.example 372 silt :- A1"},
+			"b.example": {
+				":b.example 375 silt :Start", ":b.example 372 silt :- B", ":b.example 376 silt :End",
+				":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Local update", ":sim.blabbrr.test 376 silt :End",
+				":mask.example 375 silt :Start", ":mask.example 372 silt :- Masked", ":mask.example 376 silt :End",
+				":a.example 372 silt :- A2", ":a.example 376 silt :End",
+			},
+			"c?.example": {":c1.example 422 silt :No MOTD"},
+		},
+	})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	for _, target := range []string{"c?.example", "*.example", "a.example", "b.example"} {
+		if err := session.Quote(t.Context(), "MOTD "+target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settleWithNickServ(t, session, sink, 0)
+	if current, count := sink.lastTopic(""); count != 2 || current.Text != "Local update" {
+		t.Errorf("got %d greetings, latest %q, want only the two local greetings", count, current.Text)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var replies []string
+	for _, line := range sink.lines {
+		if strings.HasSuffix(line.Nick, ".example") || line.Nick == "sim.blabbrr.test" {
+			replies = append(replies, line.Nick+" "+line.Text)
+		}
+	}
+	if !slices.Equal(replies, []string{"c1.example The server has no message of the day.", "b.example B", "mask.example Masked", "a.example A1\nA2"}) {
+		t.Errorf("server replies: %q", replies)
+	}
+}
+
+func TestPendingMotdStillAcceptsNamedReplies(t *testing.T) {
+	local := []string{":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Home", ":sim.blabbrr.test 376 silt :End"}
+	const refusal = ":sim.blabbrr.test 421 silt MOTD :Unknown command"
+	for _, tc := range []struct {
+		name, target string
+		before       []string
+	}{
+		{"local greeting", "a.example", local},
+		{"refusal", "a.example", []string{refusal}},
+		{"alias", "alias.example", nil},
+		{"different target refused", "*.example", []string{":sim.blabbrr.test 402 silt missing.example :No such server"}},
+		{"refusal after update", "*.example", append(local, refusal)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := startNetwork(t, simnet.Options{
+				Motd: []string{"Local"},
+				MotdReplies: map[string][]string{
+					tc.target:   {},
+					"b.example": append(tc.before, ":a.example 375 silt :Start", ":a.example 372 silt :- Remote", ":a.example 376 silt :End"),
+				},
+			})
+			session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+			sink.waitFor(t, "ready", lastNick("silt"))
+			for _, target := range []string{tc.target, "b.example"} {
+				if err := session.Quote(t.Context(), "MOTD "+target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settleWithNickServ(t, session, sink, 0)
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			var replies []string
+			for _, line := range sink.lines {
+				if line.Nick == "a.example" {
+					replies = append(replies, line.Text)
+				}
+			}
+			if !slices.Equal(replies, []string{"Remote"}) {
+				t.Fatalf("got %q, want one remote greeting", replies)
+			}
+		})
+	}
+}
+
+func TestRequestedMissingMotdClearsAnOldGreeting(t *testing.T) {
+	missing := []string{":sim.blabbrr.test 422 silt :No MOTD"}
+	server := startNetwork(t, simnet.Options{
+		Motd:        []string{"Old greeting"},
+		MotdReplies: map[string][]string{"": missing, "*.elsewhere": missing},
+	})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	waitTopic(t, sink, "", "the first greeting", func(topic domain.Topic) bool { return topic.Text == "Old greeting" })
+	sink.waitFor(t, "ready", lastNick("silt"))
+	if err := session.Quote(t.Context(), "MOTD *.elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	settleWithNickServ(t, session, sink, 0)
+	if current, count := sink.lastTopic(""); count != 1 || current.Text != "Old greeting" {
+		t.Fatalf("remote lookup changed the home greeting to %q (%d updates)", current.Text, count)
+	}
+	if err := session.Quote(t.Context(), "MOTD"); err != nil {
+		t.Fatal(err)
+	}
+	settleWithNickServ(t, session, sink, 1)
+	if current, count := sink.lastTopic(""); count != 2 || current.Text != "" {
+		t.Fatalf("after a refusal got %d greetings, latest %q", count, current.Text)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	missingReplies := 0
+	for _, line := range sink.lines {
+		if line.Kind == domain.KindError && line.Text == "The server has no message of the day." {
+			missingReplies++
+		}
+	}
+	if missingReplies != 2 {
+		t.Fatalf("got %d missing greeting errors, want one remote and one local", missingReplies)
+	}
+}
+
+func TestRefusedMotdDoesNotClaimAnUnrelatedGreeting(t *testing.T) {
+	for _, refusal := range []string{
+		"402 silt missing.example :No such server",
+		"FAIL MOTD FORBIDDEN :Not allowed",
+		"421 silt MOTD :Unknown command",
+		"263 silt MOTD :Try again later",
+		"461 silt MOTD :Not enough parameters",
+	} {
+		t.Run(strings.Fields(refusal)[0], func(t *testing.T) {
+			server := startNetwork(t, simnet.Options{
+				Motd: []string{"Welcome"},
+				MotdReplies: map[string][]string{"missing.example": {
+					":sim.blabbrr.test " + refusal,
+					":sim.blabbrr.test 375 silt :Message of the Day",
+					":sim.blabbrr.test 372 silt :- Updated automatically",
+					":sim.blabbrr.test 376 silt :End",
+				}},
+			})
+			session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+			sink.waitFor(t, "ready", lastNick("silt"))
+			if err := session.Quote(t.Context(), "MOTD missing.example"); err != nil {
+				t.Fatal(err)
+			}
+			settleWithNickServ(t, session, sink, 0)
+			if current, count := sink.lastTopic(""); count != 2 || current.Text != "Updated automatically" {
+				t.Fatalf("got %d updates, latest %q", count, current.Text)
+			}
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			if len(sink.lines) == 0 || sink.lines[0].Kind != domain.KindError || noticesFrom("sim.blabbrr.test")(sink.lines) != 0 {
+				t.Fatalf("want only the refusal in server messages, got %+v", sink.lines)
+			}
+		})
 	}
 }
 

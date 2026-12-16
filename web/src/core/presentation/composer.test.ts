@@ -39,6 +39,7 @@ it("distinguishes server commands from ordinary drafts while a network reconnect
     expect(composerPanel({ ...room, kind: "server" }, network, text, false)).toMatchObject({ command: true, label: "Command for North", action: "Run command" })
   }
   expect(composerPanel(room, ready, " /join #help", false)).toMatchObject({ command: true })
+  expect(composerPanel(room, network, "/motd", false).note).toBe("North is reconnecting. Commands won’t be retried.")
   expect(composerPanel(room, null, "hello", false).note).toContain("is connecting")
 })
 
@@ -110,7 +111,7 @@ it("recalls local input in order and restores unfinished text without replaying 
   const command = vi.fn().mockResolvedValue(undefined)
   const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
   const send = (text: string) => composer.submit(first, null, { text, quote: "auto" }, () => {})
-  for (const line of ["hello", "hello", "/join #blue", "/join #blue pass", "/msg service pass", "/MODE +k pass", "/quote PASS pass", "/query nick pass"]) await send(line)
+  for (const line of ["hello", "hello", "/join #blue", "/join #blue pass", "/msg service pass", "/MODE +k pass", "/quote PASS pass", "/query nick pass", "/XTest private", "/oper name"]) await send(line)
   command.mockRejectedValueOnce(new Error("refused"))
   await send("/join #red")
   expect(composer.recall(2, "", -1)).toBeNull()

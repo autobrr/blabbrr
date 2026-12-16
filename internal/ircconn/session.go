@@ -94,7 +94,6 @@ type Config struct {
 	Ignored         []string
 	Away            string
 	Timing          Timing
-	Debug           io.Writer
 	Live            bool
 	OnSupport       func(Support)
 }
@@ -333,10 +332,6 @@ func (s *Session) onRoster(message ircmsg.Message) {
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	dialer := &net.Dialer{Timeout: s.timing.Timeout}
-	debug := s.config.Debug
-	if debug == nil {
-		debug = io.Discard
-	}
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
@@ -351,8 +346,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		ReconnectFreq: s.timing.ReconnectDelay,
 		QuitMessage:   "blabbrr",
 		Version:       "blabbrr",
-		Debug:         s.config.Debug != nil,
-		Log:           log.New(debug, "", log.LstdFlags),
+		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
 			transport, err := dialer.DialContext(ctx, network, address)
 			if err != nil {
@@ -374,7 +368,6 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		conn.SASLLogin = s.config.Account
 		conn.SASLPassword = s.config.AccountPassword
 	}
-	conn.AddConnectCallback(func(ircmsg.Message) { s.onRegistered() })
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
 	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
@@ -404,6 +397,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_MOTD, s.onMotdLine)
 	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
 	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
+	conn.AddConnectCallback(s.onRegistered)
 	for _, numeric := range []string{
 		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
 		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
@@ -450,13 +444,14 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 	s.sink.Status(status)
 }
 
-func (s *Session) onRegistered() {
+func (s *Session) onRegistered(message ircmsg.Message) {
 	s.mu.Lock()
 	if s.registered {
 		s.mu.Unlock()
 		return
 	}
 	s.registered = true
+	s.topics.server = domain.Fold(message.Source)
 	s.caps = maps.Clone(s.conn.AcknowledgedCaps())
 	s.generation++
 	generation := s.generation
@@ -493,6 +488,9 @@ func (s *Session) onDisconnected() {
 	s.mu.Lock()
 	s.registered = false
 	s.caps = nil
+	if s.topics.fallback != nil {
+		close(s.topics.fallback)
+	}
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
@@ -614,23 +612,47 @@ func (s *Session) Part(name, reason string) {
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.ContainsAny(line, "\r\n") {
+	if strings.TrimSpace(line) == "" || strings.ContainsAny(line, "\r\n\x00") {
 		return ErrEmpty
 	}
 	s.mu.Lock()
-	registered := s.registered
+	registered, generation := s.registered, s.generation
+	fallback, until := s.topics.fallback, s.topics.fallbackUntil
 	s.mu.Unlock()
 	if !registered {
 		return ErrOffline
 	}
+	message, err := ircmsg.ParseLineStrict(line, true, s.conn.MaxLineLen)
+	if errors.Is(err, ircmsg.ErrorBodyTooLong) || errors.Is(err, ircmsg.ErrorTagsTooLong) {
+		return ErrTooLong
+	}
+	if err != nil {
+		return ErrEmpty
+	}
+	if message.Command == "MOTD" && fallback != nil && time.Now().Before(until) {
+		select {
+		case <-fallback:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.timing.AnswerWait):
+			return RefusedError{Target: "MOTD", Reason: "Still waiting for the server greeting. Try again in a moment."}
+		}
+	}
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
-	s.expectRaw(line)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.registered || generation != s.generation {
+		return ErrOffline
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := s.conn.SendRaw(line); err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
+	s.expectRawLocked(message)
 	return nil
 }
 
