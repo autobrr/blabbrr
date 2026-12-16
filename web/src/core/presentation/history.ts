@@ -1,12 +1,12 @@
 import type { Timeline } from "@/core/timeline"
 
 type PageEdge =
-  | { readonly kind: "busy"; readonly text: string }
+  | { readonly kind: "busy" | "quiet"; readonly text: string }
   | { readonly kind: "error"; readonly text: string; readonly action: string }
 
 export type HistoryEdge =
   | PageEdge
-  | { readonly kind: "quiet" | "empty"; readonly text: string }
+  | { readonly kind: "empty"; readonly text: string }
   | { readonly kind: "skeleton"; readonly widths: readonly number[] }
 
 type HistoryPanel = {
@@ -22,7 +22,7 @@ const error = (text: string) => ({ kind: "error", text, action: "Try again" }) a
 
 export function historyPanel(timeline: Timeline | undefined, name: string): HistoryPanel {
   if (!timeline) return idle
-  const { status, chunks, failed, hasOlder, edge, pending } = timeline
+  const { status, chunks, failed, inflight, hasOlder, edge, pending } = timeline
   if (status === "failed") {
     return { ...idle, before: error("This conversation could not be loaded.") }
   }
@@ -32,10 +32,13 @@ export function historyPanel(timeline: Timeline | undefined, name: string): Hist
   }
   return {
     before: failed.older ? error("Earlier messages could not be loaded.")
-      : hasOlder ? { kind: "busy", text: "Loading earlier messages" }
-      : { kind: "quiet", text: `This is where ${name} begins.` },
+      : !hasOlder ? { kind: "quiet", text: `This is where ${name} begins.` }
+      : inflight.older ? { kind: "busy", text: "Loading earlier messages" }
+      : { kind: "quiet", text: "Scroll up for earlier messages" },
     after: status === "ready" && edge.kind === "detached"
-      ? failed.newer ? error("Newer messages could not be loaded.") : { kind: "busy", text: "Loading newer messages" }
+      ? failed.newer ? error("Newer messages could not be loaded.")
+        : inflight.newer ? { kind: "busy", text: "Loading newer messages" }
+        : { kind: "quiet", text: "Scroll down for newer messages" }
       : null,
     settling: status === "loading",
   }

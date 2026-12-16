@@ -28,3 +28,11 @@ export function edgeMargin(viewportPx: number, towardEdgePxPerMs: number): numbe
   const resting = Math.max(minimumMarginPx, viewportPx * restingViewports)
   return Math.max(resting, Math.min(towardEdgePxPerMs * lookaheadMs, viewportPx * farthestViewports))
 }
+
+export type Direction = "older" | "newer"
+
+export function pageToward(height: number, top: number, bottom: number, speed: number, direction?: Direction) {
+  const distance = direction === "older" ? top : bottom
+  const margin = Math.min(edgeMargin(height, Math.abs(speed)), (top + bottom) / 3)
+  return distance <= Math.max(1, margin) ? direction : undefined
+}

@@ -311,6 +311,7 @@ pub struct View {
     pub loading: bool,
     pub history: HistoryPanel,
     pub has_newer: bool,
+    pub full_window: bool,
     pub following: bool,
     near_older: bool,
     near_newer: bool,
@@ -804,8 +805,14 @@ impl Chat {
         self.apply(json!({"op":"near","older":older,"newer":newer}));
         !was && self.loading
     }
-    pub fn retry_history(&mut self) {
+    pub fn retry_history(&mut self, older: bool) {
         self.apply(json!({"op":"retry"}));
+        self.page_history(older);
+    }
+    pub fn page_history(&mut self, older: bool) {
+        if self.full_window && !self.loading && (older || self.has_newer) {
+            self.apply(json!({"op":"step","older":older}));
+        }
     }
     pub fn read(&mut self, following: bool, attending: bool) {
         if self.active.is_none()

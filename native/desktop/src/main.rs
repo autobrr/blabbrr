@@ -77,6 +77,7 @@ struct Window {
     anchors: HashMap<u64, (u64, f32)>,
     timeline_top: f32,
     timeline_height: f32,
+    paging: history::Paging,
 
     focused: bool,
     hidden: bool,
@@ -231,6 +232,9 @@ impl Window {
             self.load_media()
         }
         self.land(tx);
+        if self.chat.rows.is_empty() {
+            self.paging.fetch(&mut self.chat);
+        }
         if change.opened_notification {
             self.choose_section(None);
             self.show(Screen::None, tx);
@@ -241,6 +245,7 @@ impl Window {
     }
     fn land(&mut self, tx: &mut Tx) {
         if let Some(target) = self.chat.target.take() {
+            self.paging = history::Paging::default();
             let id = target.id;
             self.start_flash(tx);
             let key = if target.unread {
@@ -265,6 +270,7 @@ impl Window {
         }
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
+        self.paging = history::Paging::default();
         self.overlay = None;
         self.park_draft(previous);
         let (draft, reply, quote) = self
@@ -318,6 +324,7 @@ impl Window {
         self.show(Screen::None, tx);
     }
     fn latest(&mut self, tx: &mut Tx) {
+        self.paging = history::Paging::default();
         if let Some(id) = self.chat.active {
             self.chat.jump(id, None);
         }
@@ -576,6 +583,16 @@ fn chat_list(key: &'static str) -> El {
 
 fn timeline(s: &Window, compact: bool) -> El {
     let list = chat_list("timeline")
+        .on_wheel(|s: &mut Window, wheel, _| {
+            if !wheel.cancelled
+                && !wheel.mods.ctrl
+                && !wheel.mods.shift
+                && wheel.dy.abs() > wheel.dx.abs()
+            {
+                s.paging.scroll(&mut s.chat, wheel.dy > 0.);
+            }
+            false
+        })
         .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
             s.timeline_top = top;
             s.timeline_height = height;

@@ -835,6 +835,54 @@ describe("session", () => {
     }
   })
 
+  it("only replaces one end of a full history window per scroll request", async () => {
+    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1, { kind: "join" }))
+    const requests: unknown[] = []
+    let fail = false
+    const built = rig(log, {
+      page: (_, cursor) => {
+        requests.push(cursor)
+        if (fail) return Promise.reject(new Error("Page unavailable"))
+        const start = "before" in cursor ? cursor.before - 101 : "after" in cursor ? cursor.after : 1100
+        return Promise.resolve({ head: 1200, hasOlder: start > 0, hasNewer: start < 1100, messages: log.slice(start, start + 100) })
+      },
+    })
+    const { session, flush } = built
+    session.start()
+    await flush()
+    built.link("live")
+    built.emit({
+      type: "snapshot", resumed: false, snapshot: {
+        networks: [network], buffers: [buffer(1, { newest: 1200, readUpTo: 1200 })], head: 1200,
+        preferences: { ...defaultPreferences, statusMessages: "hidden" },
+      },
+    })
+    await flush()
+    session.near(1, "older", true)
+    await flush()
+    session.near(1, "older", false)
+    expect(shown(built)).toEqual(log.slice(400).map(line => line.id))
+    requests.length = 0
+    session.pageOnce(1, "older")
+    session.pageOnce(1, "newer")
+    session.pageOnce(1, "older")
+    await flush()
+    expect(requests).toEqual([{ before: 401 }])
+    expect(shown(built)).toEqual(log.slice(300, 1100).map(line => line.id))
+    fail = true
+    session.pageOnce(1, "newer")
+    await flush()
+    session.pageOnce(1, "newer")
+    await flush()
+    expect(requests).toEqual([{ before: 401 }, { after: 1100 }])
+    fail = false
+    session.retry(1)
+    session.pageOnce(1, "newer")
+    await flush()
+    expect(requests).toEqual([{ before: 401 }, { after: 1100 }, { after: 1100 }])
+    expect(shown(built)).toEqual(log.slice(400).map(line => line.id))
+  })
+
   it("fetches the unread side of a detached window even far from its newest line", async () => {
     const newer = Promise.withResolvers<undefined>()
     const log = Array.from({ length: 300 }, (_, i) => message(i + 1, i >= 100 && i < 150 ? { kind: "join" } : {}))

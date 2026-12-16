@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { currentSpeed, edgeMargin, scrollSpeed } from "./edge"
+import { currentSpeed, edgeMargin, pageToward, scrollSpeed } from "./edge"
 
 describe("how far ahead the timeline asks for more lines", () => {
   it("asks two and a half screens ahead while the reader is still", () => {
@@ -18,6 +18,21 @@ describe("how far ahead the timeline asks for more lines", () => {
 
   it("stops at eight screens however fast the reader flings", () => {
     expect(edgeMargin(700, 1000)).toBe(5600)
+  })
+})
+
+describe("paging when another page would discard history", () => {
+  it("only requests the edge the reader approaches, even on a short page", () => {
+    expect(pageToward(990, 10, 80, 5, "older")).toBe("older")
+    expect(pageToward(990, 10, 80, 5, "newer")).toBeUndefined()
+    expect(pageToward(990, 80, 10, -5, "newer")).toBe("newer")
+    expect(pageToward(990, 45, 45, 9, "older")).toBeUndefined()
+  })
+
+  it("requires input to page when all the loaded activity is hidden", () => {
+    expect(pageToward(990, 0, 0, 0)).toBeUndefined()
+    expect(pageToward(990, 0, 0, 0, "older")).toBe("older")
+    expect(pageToward(990, 0, 0, 0, "newer")).toBe("newer")
   })
 })
 

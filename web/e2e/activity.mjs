@@ -124,6 +124,71 @@ function replyHistory(fail = false) {
   }
 }
 
+function sparseHistory(channel, statusMessages, gap = 0, head = 2100) {
+  const lines = Array.from({ length: head }, (_, i) => {
+    const id = i + 1
+    const activity = id > 200 && id <= 1900 && (!gap || id % gap !== 0)
+    return {
+      id, buffer: 3, nick: id % 7 ? "maple" : "elm", ts: today + id * 1000,
+      kind: activity ? "join" : "message", text: activity ? "" : "Line " + id,
+    }
+  })
+  const stream = controlledStream([{
+    ...channel, head, preferences: { revision: 1, statusMessages },
+    buffers: [{ ...channel.buffers[0], newest: head, readUpTo: head, unread: 0 }],
+  }])
+  const pages = []
+  const respond = (path, res) => {
+    if (path !== "/api/buffers/3/messages") return stream(path, res)
+    const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+    const limit = Number(params.get("limit"))
+    const end = Number(params.get("before") ?? head + 1) - 1
+    const start = params.has("after") ? Number(params.get("after")) : Math.max(0, end - limit)
+    const messages = lines.slice(start, Math.min(end, start + limit))
+    pages.push(start)
+    assert.ok(pages.length <= 48, "History kept requesting the same pages " + pages.join(","))
+    res.setHeader("Content-Type", "application/json")
+    res.end(JSON.stringify({ head, messages, hasOlder: start > 0, hasNewer: start + messages.length < head }))
+    return true
+  }
+  respond.verify = () => {
+    assert.ok(Math.min(...pages) < 200, "Did not reach chat before activity")
+    assert.equal(pages.at(-1), head - 100, "Did not return to live chat")
+  }
+  return respond
+}
+
+async function scrollSparseHistory(url, keys, head = 2100) {
+  const { browser, page } = await openHistory(url, '[data-row="m' + head + '"]', "meridian", { viewport: { width: 1920, height: 990 } })
+  try {
+    const log = page.locator(".scroller")
+    await log.focus()
+    await page.mouse.move(820, 500)
+    for (const older of [true, false]) {
+      let reached = false
+      for (let i = 0; i < 80 && !reached; i++) {
+        if (keys) await page.keyboard.press(older ? "PageUp" : "PageDown")
+        else await page.mouse.wheel(0, older ? -470 : 470)
+        reached = await log.evaluate(async (box, { older, head }) => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const area = box.getBoundingClientRect()
+          return [...box.querySelectorAll('[data-row^="m"]')].some(row => {
+            const id = Number(row.dataset.row.slice(1))
+            if (older ? id > 200 : id !== head) return false
+            const rect = row.getBoundingClientRect()
+            return rect.bottom > area.top && rect.top < area.bottom
+          })
+        }, { older, head })
+      }
+      assert.ok(reached, older ? "Could not scroll past activity" : "Could not scroll forward to the latest message")
+    }
+    await page.locator(".pill-bottom").waitFor({ state: "detached", timeout: 3000 })
+    return { keys, head }
+  } finally {
+    await browser.close()
+  }
+}
+
 function hiddenJoins(channel) {
   const ready = Promise.withResolvers()
   const joins = Array.from({ length: 100 }, (_, i) => ({ ...messages[2], id: i + 2 }))
@@ -3816,6 +3881,9 @@ try {
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
   await run("past_hidden_joins", pastHiddenJoins, () => hiddenJoins(channel))
+  await run("sparse_history", url => scrollSparseHistory(url, false), () => sparseHistory(channel, "hidden", 24))
+  await run("grouped_history", url => scrollSparseHistory(url, true), () => sparseHistory(channel, "grouped"))
+  await run("empty_history", url => scrollSparseHistory(url, false, 1902), () => sparseHistory(channel, "hidden", 0, 1902))
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
     failure = replyHistory()
     await checkNative("blabbrr-desktop", "tests::" + test, {

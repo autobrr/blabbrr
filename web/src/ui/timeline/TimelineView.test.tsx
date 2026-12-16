@@ -10,7 +10,7 @@ import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
 const noNicks = { index: new Map<string, string>(), self: "" }
-const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), status: vi.fn(() => "grouped") }))
+const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), pageOnce: vi.fn(), status: vi.fn(() => "grouped") }))
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Context>(),
   useSession: () => session,
@@ -71,6 +71,7 @@ function renderPhone(room: Buffer) {
   const report = () => { reports.push(rows.length) }
   const controls = { nicks: noNicks, onReply: vi.fn(), onEdit: vi.fn() }
   session.near.mockImplementation(report)
+  session.pageOnce.mockReset()
   session.follow.mockImplementation(report)
   const sample = () => {
     rendered.push(Array.from(rows, row => row.dataset.row ?? ""))
@@ -92,6 +93,45 @@ function renderPhone(room: Buffer) {
   }
   return { host, rendered, reports, show, cleanup }
 }
+
+it("only requests a page on vertical input when hidden events fill the window", () => {
+  const room: Buffer = { id: 1, network: 2, name: "#help", kind: "channel", muted: false, closed: false, readUpTo: 900, newest: 1000, unread: 0, mentions: 0 }
+  const chunks = Array.from({ length: limits.chunks }, (_, i) => ({
+    key: String(i),
+    messages: [{ ...message(i + 100), kind: "join" as const, text: "" }],
+  }))
+  const state: Timeline = { ...createTimeline(null, null), status: "ready", hasOlder: true, chunks, following: false }
+  session.status.mockReturnValue("hidden")
+  const { host, show, cleanup } = renderPhone(room)
+  try {
+    show(state)
+    const box = host.querySelector<HTMLElement>(".scroller")!
+    const wheel = (extra: WheelEventInit) => box.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40, ...extra }))
+    const touch = (type: string, ...points: number[][]) => {
+      const touches = points.map(([clientX, clientY]) => ({ clientX, clientY }))
+      box.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches }))
+    }
+    wheel({ deltaX: 100 })
+    wheel({ ctrlKey: true })
+    wheel({ shiftKey: true })
+    box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "PageDown", ctrlKey: true }))
+    box.querySelector("span")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "PageUp" }))
+    touch("touchstart", [150, 100])
+    touch("touchmove", [250, 140])
+    touch("touchstart", [150, 100], [150, 120])
+    touch("touchmove", [150, 40])
+    expect(session.pageOnce).not.toHaveBeenCalled()
+    wheel({ deltaY: -90 })
+    box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "PageDown" }))
+    touch("touchstart", [150, 100])
+    touch("touchmove", [150, 145])
+    touch("touchmove", [150, 150])
+    expect(session.pageOnce.mock.calls).toEqual([[room.id, "older"], [room.id, "newer"], [room.id, "older"]])
+  } finally {
+    cleanup()
+    session.status.mockReturnValue("grouped")
+  }
+})
 
 it("waits for the unread marker beyond a chunk of hidden joins", () => {
   session.status.mockReturnValue("hidden")

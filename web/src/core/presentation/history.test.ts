@@ -61,12 +61,23 @@ describe("history notices", () => {
     }
   })
 
+  it("only calls an edge busy while a request is running", () => {
+    const detached = { ...ready, chunks, edge: initial.edge, hasOlder: true }
+    const panel = historyPanel(detached, "maple")
+    expect(panel.before).toEqual({ kind: "quiet", text: "Scroll up for earlier messages" })
+    expect(panel.after).toEqual({ kind: "quiet", text: "Scroll down for newer messages" })
+    const waiting = historyPanel({ ...detached, inflight: { ...ready.inflight, older: true } }, "maple")
+    expect(waiting.before?.kind).toBe("busy")
+    expect(waiting.after).toEqual(panel.after)
+  })
+
   it("shows the failed and loading directions independently, including simultaneous failures", () => {
     const flags = [{ older: false, newer: false }, { older: true, newer: false }, { older: false, newer: true }, { older: true, newer: true }]
     for (const failed of flags) {
       for (const { older, newer } of flags) {
         const edge = newer ? initial.edge : ready.edge
-        const panel = historyPanel({ ...ready, chunks, edge, hasOlder: older, failed }, "maple")
+        const inflight = { older: older && !failed.older, newer: newer && !failed.newer, window: false }
+        const panel = historyPanel({ ...ready, chunks, edge, hasOlder: older, failed, inflight }, "maple")
         expect(panel.settling).toBe(false)
         expect(panel.before).toEqual(failed.older
           ? { kind: "error", text: "Earlier messages could not be loaded.", action: "Try again" }

@@ -18,7 +18,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, wouldTrim, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -136,6 +136,7 @@ export type Session = {
   readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
+  readonly pageOnce: (buffer: BufferId, edge: "older" | "newer") => void
   readonly follow: (buffer: BufferId, following: boolean) => void
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
   readonly queueNotification: (buffer: BufferId, message: MessageId) => void
@@ -484,15 +485,15 @@ export function createSession(options: SessionOptions): Session {
       timelines.set(buffer, next)
       patch({ timelines })
     }
-    pump(buffer, seek)
+    pump(buffer, seek ? "newer" : undefined)
   }
 
-  const pump = (buffer: BufferId, seek = false) => {
+  const pump = (buffer: BufferId, direction?: "older" | "newer") => {
     const timeline = state.timelines.get(buffer)
     if (timeline === undefined) {
       return
     }
-    for (const fetch of due(timeline, seek)) {
+    for (const fetch of due(timeline, direction)) {
       dispatch(buffer, { type: "requested", slot: fetch.slot })
       load(buffer, fetch)
     }
@@ -1138,6 +1139,12 @@ export function createSession(options: SessionOptions): Session {
     retryMembers: () => roster.retry(),
     warm,
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
+    pageOnce(buffer, edge) {
+      const timeline = state.timelines.get(buffer)
+      if (!timeline || timeline.status !== "ready" || !wouldTrim(timeline) || timeline.inflight.older || timeline.inflight.newer) return
+      if (edge === "older" && timeline.following && timeline.hasOlder) dispatch(buffer, { type: "follow", following: false })
+      pump(buffer, edge)
+    },
     follow(buffer, following) {
       dispatch(buffer, { type: "follow", following })
       considerRead(buffer)
