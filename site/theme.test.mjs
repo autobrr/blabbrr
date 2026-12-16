@@ -197,7 +197,14 @@ test("history and autobrr setup links fit beside the other features", async (t) 
   t.after(() => browser.close())
   const features = page.locator("#features")
   const links = await features.locator("a").evaluateAll((anchors) => anchors.map((a) => a.hash))
-  for (const hash of ["#send-live-announcements-to-autobrr", "#manage-message-history", "#back-up-or-compress-history"]) {
+  for (const hash of [
+    "#move-from-the-lounge",
+    "#copy-saved-history-from-soju",
+    "#copy-saved-history-from-quassel",
+    "#send-live-announcements-to-autobrr",
+    "#manage-message-history",
+    "#back-up-or-compress-history",
+  ]) {
     assert.ok(links.includes(hash), hash)
   }
   for (const width of [1280, 761, 760, 390, 320]) {
