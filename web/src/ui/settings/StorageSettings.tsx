@@ -40,7 +40,11 @@ export function StorageSettings() {
   useEffect(() => {
     if (review || editing || cleaning) back.current?.focus()
     else if (wasEditing.current) eventButton.current?.focus({ preventScroll: true })
-    else if (wasCleaning.current) (cleanButton.current ?? status.current)?.focus()
+    else if (wasCleaning.current) {
+      const button = cleanButton.current
+      if (button && !button.disabled) button.focus()
+      else status.current?.focus()
+    }
     wasEditing.current = editing
     wasCleaning.current = cleaning
   }, [review, editing, cleaning, reviewingCleanup])

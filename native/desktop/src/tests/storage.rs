@@ -331,20 +331,25 @@ fn past_events(rt: &mut Runtime<Window>, web: &Value) {
     assert_eq!(review.heading, "No events to remove");
     assert!(review.confirm.is_none() && rt.find("cleanup-confirm").is_none());
     edit_click(rt, "cleanup-cancel");
-    edit_click(rt, "cleanup-part");
+    edit_click(rt, "cleanup-cancel");
+    choose_room(rt, "#announce");
+    edit_click(rt, "storage-clean");
     edit_click(rt, "cleanup-nick");
     edit_click(rt, "cleanup-review");
     ready(rt);
-    let total = web["remaining"].as_u64().unwrap();
+    let total = web["nickChanges"].as_u64().unwrap();
     assert_eq!(
         panel(rt).cleanup.unwrap().review.unwrap().heading,
         format!("Permanently delete {total} events?")
     );
     edit_click(rt, "cleanup-confirm");
     wait_until(rt, |rt| {
-        panel(rt)
-            .progress
-            .is_some_and(|p| p.stop.is_some() && !p.detail.starts_with('0'))
+        rt.state
+            .chat
+            .channels
+            .iter()
+            .any(|room| room.name == "#announce" && room.history_version > 0)
+            && rt.find("storage-stop").is_some()
     });
     named_control(&rt.elements(), "storage-stop", "button", &web["stop"]);
     edit_click(rt, "storage-stop");

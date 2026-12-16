@@ -327,7 +327,7 @@ describe("one-time event cleanup", () => {
       expect(confirmCleanup).toHaveBeenCalledTimes(1)
       expect(confirmCleanup).toHaveBeenCalledWith({ confirmation: "single-use" })
       expect(saveLogging).not.toHaveBeenCalled()
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
       expect(panel().progress?.stop).toBeTruthy()
       await vi.advanceTimersByTimeAsync(5000)
       expect(panel().progress?.detail).toContain("17")
@@ -336,8 +336,43 @@ describe("one-time event cleanup", () => {
     } finally { vi.useRealTimers() }
   })
 
+  it("recovers progress after a lost confirmation without starting cleanup twice", async () => {
+    vi.useFakeTimers()
+    try {
+      const { panel, dispatch, confirmCleanup, cleanupStatus } = await start(available())
+      dispatch({ kind: "cleanup" })
+      dispatch({ kind: "reviewCleanup" })
+      await Promise.resolve()
+      confirmCleanup.mockRejectedValueOnce(new Error("Lost confirmation"))
+      cleanupStatus.mockResolvedValueOnce({ id: "review", state: "running", total: 17, removed: 3 })
+      dispatch({ kind: "removeEvents" })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(panel().problem).toBeNull()
+      expect(panel().progress).toMatchObject({ stop: "Stop cleanup", detail: "3 of 17 events deleted" })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(panel().progress?.title).toBe("Event cleanup complete")
+      expect(confirmCleanup).toHaveBeenCalledExactlyOnceWith({ confirmation: "single-use" })
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(["failed", "unchanged"])("keeps the original error after a %s status check", async outcome => {
+    const data = available()
+    data.cleanup = { id: "previous", state: "done", total: 1, removed: 1 }
+    const { panel, dispatch, confirmCleanup, cleanupStatus } = await start(data)
+    dispatch({ kind: "cleanup" })
+    dispatch({ kind: "reviewCleanup" })
+    await Promise.resolve()
+    confirmCleanup.mockRejectedValueOnce(new Error("Lost confirmation"))
+    if (outcome === "failed") cleanupStatus.mockRejectedValueOnce(new Error("No status"))
+    else cleanupStatus.mockResolvedValueOnce(data.cleanup)
+    dispatch({ kind: "removeEvents" })
+    await vi.waitFor(() => expect(panel().busy).toBeNull())
+    expect(cleanupStatus).toHaveBeenCalledTimes(1)
+    expect(panel().problem).toBe("Lost confirmation")
+  })
+
   it("keeps the selected scope and discards a stale preview", async () => {
-    const { panel, dispatch, previewCleanup, confirmCleanup } = await start(available())
+    const { panel, dispatch, previewCleanup, confirmCleanup, cleanupStatus } = await start(available())
     dispatch({ kind: "select", text: "network-1" })
     dispatch({ kind: "cleanup" })
     dispatch({ kind: "cleanupEvent", text: "join" })
@@ -349,11 +384,10 @@ describe("one-time event cleanup", () => {
     await Promise.resolve()
     confirmCleanup.mockRejectedValueOnce(Object.assign(new Error("stale"), { status: 409 }))
     dispatch({ kind: "removeEvents" })
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(panel().problem).toContain("Review"))
     expect(panel().scope?.label).toBe("First")
     expect(panel().cleanup).toBeNull()
-    expect(panel().problem).toContain("Review")
+    expect(cleanupStatus).not.toHaveBeenCalled()
     dispatch({ kind: "removeEvents" })
     expect(confirmCleanup).toHaveBeenCalledTimes(1)
   })

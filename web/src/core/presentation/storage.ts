@@ -247,6 +247,10 @@ export function storagePanel(state: State) {
   }
 }
 
+function isConflict(error: unknown) {
+  return error instanceof Error && "status" in error && error.status === 409
+}
+
 export function createStorageEditor(port: Port) {
   let state = start
   let turn = 0
@@ -290,12 +294,23 @@ export function createStorageEditor(port: Port) {
       const result = await request()
       if (turn === id) apply(result)
     } catch (error) {
-      if (turn === id && conflict && error instanceof Error && "status" in error && error.status === 409) {
+      if (turn === id && conflict && isConflict(error)) {
         conflict()
         return
       }
       failure(error)
       if (turn === id) update({ busy: null, review: null, problem: error instanceof Error ? error.message : "Could not update storage settings." })
+    }
+  }
+  const startCleanup = async (confirmation: string) => {
+    const id = turn
+    try {
+      return await port.confirmCleanup({ confirmation })
+    } catch (error) {
+      if (turn !== id || isConflict(error)) throw error
+      const progress = await port.cleanupStatus().catch(() => null)
+      if (!progress?.id || progress.id === state.data?.cleanup?.id) throw error
+      return progress
     }
   }
   const dispatch = (action: StorageAction) => {
@@ -354,7 +369,7 @@ export function createStorageEditor(port: Port) {
         const { total, confirmation } = cleanup.review
         if (action.kind === "removeEvents" && total > 0 && confirmation) {
           update({ cleanup: null })
-          void run("Starting cleanup", () => port.confirmCleanup({ confirmation }), show, changed)
+          void run("Starting cleanup", () => startCleanup(confirmation), show, changed)
         }
         return
       }

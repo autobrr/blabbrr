@@ -45,9 +45,11 @@ async function checkCleanup() {
       const result = await fetch("/api/buffers/" + id + "/members")
       return result.ok && (await result.json()).members.some(member => member.nick.startsWith("pastvisitor")) === expected
     }, { id, expected }, { polling: 100, timeout: 30000 })
+    guest.send("JOIN #announce")
     guest.send("JOIN " + name)
     await present(true)
     for (let i = 0; i < nickChanges; i++) guest.send("NICK pastvisitor" + (i % 2))
+    guest.send("PART #announce :finished")
     guest.send("PART " + name + " :finished")
     await present(false)
   } finally { guest.close() }
@@ -58,6 +60,9 @@ async function checkCleanup() {
   const before = await current()
   await button(clean).click()
   assert.equal(await button(review).isEnabled(), false)
+  await button("Cancel").click()
+  await button(clean).and(page.locator(":focus")).waitFor()
+  await button(clean).click()
   const join = form.getByRole("checkbox", { name: "Joins", exact: true })
   await join.click()
   const old = form.getByRole("checkbox", { name: "Include imports and pre-upgrade history" })
@@ -79,7 +84,15 @@ async function checkCleanup() {
   await capture("permanent-phone")
   await page.setViewportSize({ width: 1280, height: 900 })
   await capture("permanent")
+  const release = Promise.withResolvers()
+  await page.route(origin + "/api/storage/cleanup", async route => {
+    await release.promise
+    await route.continue()
+  }, { times: 1 })
   await button(remove).click()
+  try {
+    await form.locator("section:focus").filter({ hasText: "Starting cleanup" }).waitFor()
+  } finally { release.resolve() }
   await form.getByText(/^Event cleanup complete/).waitFor()
   const after = await current()
   assert.equal(after.cleanup.state, "done")
@@ -117,7 +130,7 @@ async function checkCleanup() {
   await button(review).click()
   await read(`Permanently delete ${remaining} events?`)
   await button(remove).waitFor()
-  return { clean, review, remove, stop, stopped, remaining }
+  return { clean, review, remove, stop, stopped, nickChanges }
 }
 
 async function checkLogging(id) {
