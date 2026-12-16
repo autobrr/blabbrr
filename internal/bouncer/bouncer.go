@@ -461,11 +461,6 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 			problems = append(problems, "blabbrr cannot read "+field.Describe()+" with the current encryption key. Join the channel with its key again to save it.")
 		}
 	}
-	for _, target := range slices.Sorted(maps.Keys(keys)) {
-		if keys[target].Unreadable {
-			problems = append(problems, "blabbrr cannot read the Blowfish key saved for "+target+" with the current encryption key. Nothing is sent there until you save the key again or remove it with /delkey "+target+".")
-		}
-	}
 	connection := ircconn.Config{
 		Username: config.Username, Realname: config.Realname, RequireSASL: config.FromSoju != "" && config.Account != "" && config.Secrets.AccountPassword != "",
 		Address:         config.Address,

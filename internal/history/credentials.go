@@ -634,6 +634,9 @@ func inspectKeys(ctx context.Context, db queryer, ring *encryption.Keyring) (Key
 	uses := map[string]int{}
 	for _, each := range values {
 		if each.value == "" {
+			if each.scope.Table == cipherTable {
+				report.Unreadable = append(report.Unreadable, each.owner)
+			}
 			continue
 		}
 		if id, ok := encryption.SealedKeyID(each.value); ok {

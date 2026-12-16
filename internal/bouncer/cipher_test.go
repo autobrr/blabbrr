@@ -562,9 +562,28 @@ func TestBlowfishKeysAreBackAfterARestart(t *testing.T) {
 			if line := nextHeard(t, heard, "a line after the restart"); openedWith(t, roomKey, line.Text) != text {
 				t.Fatalf("the wire carried %+v", line)
 			}
+			if pass == 2 {
+				server.DropConnections()
+				started.waitFor(t, "own join of #lounge after the connection came back", func(event domain.Event) bool {
+					appended, ok := event.(domain.MessageAppended)
+					if ok && strings.Contains(appended.Message.Text, "cannot read the Blowfish key") {
+						t.Fatalf("the reconnect repeated a line about a key that was saved again: %q", appended.Message.Text)
+					}
+					return ok && appended.Message.Self && appended.Message.Kind == domain.KindJoin
+				})
+			}
 		}) {
 			return
 		}
+	}
+}
+
+func TestABufferThatNamesSeveralChannelsTakesNoBlowfishKey(t *testing.T) {
+	started := startChat(t)
+	both := started.bufferNamed(t, "#lounge")
+	both.Name = "#lounge,#open"
+	if _, err := started.bouncer.setKey(t.Context(), both, both.Name, domain.CipherKey{Secret: roomSecret, Mode: domain.CipherCBC}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "names several") {
+		t.Fatalf("a key for %s gave %v, want it refused", both.Name, err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -234,6 +235,11 @@ func TestBlowfishKeysAreEncryptedLikeTheOtherCredentials(t *testing.T) {
 	if keys, err := restored.CipherKeys(ctx, saved.ID); err != nil || keys["zeph"] != (domain.CipherKey{Mode: domain.CipherECB, Exchanged: true, Unreadable: true}) {
 		t.Fatalf("an empty stored key reads %+v (%v), want it unreadable", keys["zeph"], err)
 	}
+	closeStore(t, restored)
+	if report, err := CheckKeys(ctx, path, both); err != nil || !slices.ContainsFunc(report.Unreadable, func(owner string) bool { return strings.HasSuffix(owner, "the Blowfish key of zeph") }) {
+		t.Fatalf("the check with an empty stored key reports %+v (%v), want that key named", report, err)
+	}
+	restored = openStore(t, path, Options{KeyFile: both})
 	if _, err := restored.writer.ExecContext(ctx, `DROP TABLE cipher_keys`); err != nil {
 		t.Fatal(err)
 	}

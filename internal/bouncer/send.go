@@ -126,10 +126,12 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		return Sent{Note: moderated.Note}, err
 	case commandSay, commandAction:
 	}
-	if request.Sealed && b.keyOf(buffer.Network, buffer.Name) == nil {
-		return Sent{}, fmt.Errorf("%w: the Blowfish key of %s was removed after this message was written. Send it again to send it unencrypted", ErrRefused, buffer.Name)
-	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
+	if request.Sealed {
+		if options.Key = b.keyOf(buffer.Network, buffer.Name); options.Key == nil {
+			return Sent{}, fmt.Errorf("%w: the Blowfish key of %s was removed after this message was written. Send it again to send it unencrypted", ErrRefused, buffer.Name)
+		}
+	}
 	text := parsed.text
 	if request.ReplyTo != 0 {
 		target, err := b.reader.Message(ctx, request.ReplyTo)
@@ -172,6 +174,8 @@ func (b *Bouncer) offline(err error) error {
 	switch {
 	case errors.Is(err, ircconn.ErrKeyChanged):
 		return fmt.Errorf("%w: the Blowfish key of this conversation just changed. Send it again", ErrRefused)
+	case errors.Is(err, ircconn.ErrTopicChanged):
+		return fmt.Errorf("%w: the Blowfish key or the encrypted topic of this channel just changed. Set the topic again", ErrRefused)
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
 	case errors.Is(err, ircconn.ErrEmpty):
@@ -185,7 +189,9 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	if err != nil {
 		return nil, err
 	}
-	options.Key = b.keyOf(id, target)
+	if options.Key == nil {
+		options.Key = b.keyOf(id, target)
+	}
 	var (
 		stored   []domain.Message
 		storeErr error

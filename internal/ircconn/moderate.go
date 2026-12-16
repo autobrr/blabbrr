@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ergochat/irc-go/ircmsg"
 
-	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -18,6 +18,11 @@ type waiter struct {
 }
 
 func (s *Session) Moderate(ctx context.Context, channel string, action moderation.Action) error {
+	seen, _ := s.TopicSealed(channel)
+	return s.ModerateAfter(ctx, channel, action, seen)
+}
+
+func (s *Session) ModerateAfter(ctx context.Context, channel string, action moderation.Action, seen TopicState) error {
 	if !s.online() {
 		return ErrOffline
 	}
@@ -26,16 +31,8 @@ func (s *Session) Moderate(ctx context.Context, channel string, action moderatio
 		return err
 	}
 	var allowed func() bool
-	if action.Kind == moderation.Topic {
-		folded := domain.Fold(channel)
-		s.mu.Lock()
-		was := s.ciphers.keys[folded].key
-		_, sealed := s.ciphers.topics[folded]
-		s.mu.Unlock()
-		allowed = func() bool {
-			_, still := s.ciphers.topics[folded]
-			return s.ciphers.keys[folded].key == was && still == sealed
-		}
+	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" {
+		allowed = s.topicAllowed(channel, action.Text, seen)
 	}
 	for _, step := range steps {
 		if err := s.perform(ctx, step, allowed); err != nil {
@@ -139,7 +136,7 @@ func (s *Session) perform(ctx context.Context, step moderation.Step, allowed fun
 	s.mu.Lock()
 	if allowed != nil && !allowed() {
 		s.mu.Unlock()
-		return ErrKeyChanged
+		return ErrTopicChanged
 	}
 	err := s.conn.Send(step.Command, step.Params...)
 	s.mu.Unlock()

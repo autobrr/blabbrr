@@ -148,6 +148,18 @@ func TestAKeyedRoomReadsSealedTalkAndMarksWhatItCouldNotKeepSecret(t *testing.T)
 	sink.waitFor(t, "a sealed notice to the operators of the channel, kept in the channel", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindNotice && line.Target == "#vault" && line.Text == "ops notice"
 	}))
+	server.Notice("zeph", "+#vault", sealed(t, vaultKey, "voiced notice"))
+	sink.waitFor(t, "a sealed notice to the voiced members of the channel, kept in the channel", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindNotice && line.Target == "#vault" && line.Text == "voiced notice"
+	}))
+	server.Say("zeph", "@#vault", "ops in the clear")
+	sink.waitFor(t, "an unencrypted line to the operators, in the private chat with its sender as before, marked there for the key of that chat", hasLine(func(line ircconn.Line) bool {
+		return line.Target == "zeph" && line.Text == "ops in the clear" && line.Secrecy == domain.SecrecyPlain
+	}))
+	server.Notice("zeph", "@#vault", "ops notice in the clear")
+	sink.waitFor(t, "an unencrypted notice to the operators, outside the channel and unmarked", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindNotice && line.Text == "ops notice in the clear" && line.Target != "#vault" && line.Secrecy == ""
+	}))
 	server.Say("zeph", "silt", sealed(t, zephKey, "private words"))
 	sink.waitFor(t, "a sealed private message, read with the key of that nick", hasLine(func(line ircconn.Line) bool {
 		return line.Target == "zeph" && line.Text == "private words" && line.Secrecy == ""
@@ -259,8 +271,8 @@ func TestAKeyThatCannotBeReadKeepsTheConversationFromGoingOutInTheClear(t *testi
 	sink.waitFor(t, "a line in the clear, marked", hasLine(func(line ircconn.Line) bool {
 		return line.Target == "#vault" && line.Text == "readable anywhere" && line.Secrecy == domain.SecrecyPlain
 	}))
-	if sealed, err := session.TopicSealed("#vault"); err != nil || !sealed {
-		t.Fatalf("the encrypted topic of a channel whose key cannot be read: sealed %t, %v", sealed, err)
+	if seen, err := session.TopicSealed("#vault"); err != nil || !seen.Sealed {
+		t.Fatalf("the encrypted topic of a channel whose key cannot be read: sealed %t, %v", seen.Sealed, err)
 	}
 	if err := session.SetKey("#vault", vaultKey); err != nil {
 		t.Fatal(err)
@@ -279,7 +291,7 @@ func TestEveryWayToNameAKeyedConversationStaysOutOfTheClear(t *testing.T) {
 	server.Join("zeph", "#vault")
 	server.Join("zeph", "#open")
 	server.Hold("mara")
-	keys := map[string]domain.CipherKey{"#vault": vaultKey, "mara": zephKey}
+	keys := map[string]domain.CipherKey{"#vault": vaultKey, "mara": zephKey, "#pair,#open": vaultKey}
 	heard := tap(server)
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: keys, Channels: []ircconn.Channel{{Name: "#vault"}, {Name: "#open"}}})
 	sink.waitFor(t, "both joins", func(lines []ircconn.Line, _ []ircconn.Status) bool {
@@ -295,6 +307,10 @@ func TestEveryWayToNameAKeyedConversationStaysOutOfTheClear(t *testing.T) {
 		if _, err := session.Say(t.Context(), target, "in the clear", ircconn.SayOptions{}); !strings.Contains(fmt.Sprint(err), "Blowfish key is set for") {
 			t.Errorf("a message to %s gave %v, want it refused for the key", target, err)
 		}
+	}
+	paired := vaultKey
+	if _, err := session.Say(t.Context(), "#pair,#open", "in the clear", ircconn.SayOptions{Key: &paired}); !strings.Contains(fmt.Sprint(err), "Blowfish key is set for #pair,#open") {
+		t.Errorf("a message to a buffer that names several channels and holds a key gave %v, want it refused", err)
 	}
 	for _, raw := range []string{"PRIVMSG +@#vault :in the clear", "NOTICE @mara :in the clear", "TOPIC #vault :in the clear", "topic +@#vault :in the clear"} {
 		if refused, ok := errors.AsType[ircconn.RefusedError](session.Quote(t.Context(), raw)); !ok || !strings.Contains(refused.Reason, "Blowfish key is set here") {
@@ -606,7 +622,7 @@ func TestATopicEditThatWaitedForItsTurnStillFindsTheKey(t *testing.T) {
 	if err := session.SetKey("#chat", vaultKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-waited; !errors.Is(err, ircconn.ErrKeyChanged) {
+	if err := <-waited; !errors.Is(err, ircconn.ErrTopicChanged) {
 		t.Fatalf("the topic edit that waited while a key was saved gave %v", err)
 	}
 	server.SetTopic("zeph", "#chat", "marker")
@@ -618,14 +634,50 @@ func TestATopicEditThatWaitedForItsTurnStillFindsTheKey(t *testing.T) {
 	}
 }
 
+func TestATopicEditChecksTheKeyAndTheTopicItWasDecidedOn(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "readable", TopicBy: "zeph"}}})
+	server.Join("zeph", "#chat")
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: map[string]domain.CipherKey{"#chat": vaultKey}, Channels: []ircconn.Channel{{Name: "#chat"}}})
+	waitTopic(t, sink, "#chat", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "readable" })
+	seen, err := session.TopicSealed("#chat")
+	if err != nil || seen.Sealed || seen.Key != vaultKey {
+		t.Fatalf("the topic state reads %+v, %v", seen, err)
+	}
+	server.SetTopic("zeph", "#chat", sealed(t, vaultKey, "now secret"))
+	waitTopic(t, sink, "#chat", "the encrypted topic", func(topic domain.Topic) bool { return topic.Text == "now secret" })
+	topic := func(text string) moderation.Action { return moderation.Action{Kind: moderation.Topic, Text: text} }
+	if err := session.ModerateAfter(t.Context(), "#chat", topic("in the clear"), seen); !errors.Is(err, ircconn.ErrTopicChanged) {
+		t.Fatalf("a plain topic decided on before the topic was encrypted gave %v", err)
+	}
+	if err := session.ModerateAfter(t.Context(), "#chat", topic(sealed(t, vaultKey, "still secret")), seen); err != nil {
+		t.Fatalf("an encrypted topic under the key it was decided on: %v", err)
+	}
+	waitTopic(t, sink, "#chat", "the encrypted topic it set", func(topic domain.Topic) bool { return topic.Text == "still secret" })
+	if err := session.SetKey("#chat", zephKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ModerateAfter(t.Context(), "#chat", topic(sealed(t, vaultKey, "under the old key")), seen); !errors.Is(err, ircconn.ErrTopicChanged) {
+		t.Fatalf("a topic encrypted under a key that was replaced gave %v", err)
+	}
+	server.SetTopic("zeph", "#chat", "marker")
+	waitTopic(t, sink, "#chat", "the marker topic", func(topic domain.Topic) bool { return topic.Text == "marker" })
+	for _, line := range sink.settled(t, session) {
+		if line.Kind == domain.KindTopic && (strings.Contains(line.Text, "in the clear") || strings.Contains(line.Text, "under the old key")) {
+			t.Fatalf("a refused topic reached the channel: %+v", line)
+		}
+	}
+}
+
 func TestATopicEditKnowsWhetherTheTopicOnTheNetworkIsSealed(t *testing.T) {
 	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{
 		{Name: "#vault", Topic: sealed(t, vaultKey, "\x02"), TopicBy: "zeph"},
 		{Name: "#open", Topic: "readable", TopicBy: "zeph"},
+		{Name: "#quiet"},
 	}})
 	server.Join("zeph", "#vault")
-	keys := map[string]domain.CipherKey{"#vault": vaultKey, "#elsewhere": vaultKey}
-	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: keys, Channels: []ircconn.Channel{{Name: "#vault"}, {Name: "#open"}}})
+	keys := map[string]domain.CipherKey{"#vault": vaultKey, "#elsewhere": vaultKey, "#quiet": vaultKey}
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: keys, Channels: []ircconn.Channel{{Name: "#vault"}, {Name: "#open"}, {Name: "#quiet"}}})
+	waitTopic(t, sink, "#quiet", "a keyed channel without a topic, known once the names are in", func(topic domain.Topic) bool { return topic.Text == "" })
 	waitTopic(t, sink, "#vault", "a sealed topic that is only formatting", func(topic domain.Topic) bool { return topic.Text == "" })
 	waitTopic(t, sink, "#open", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "readable" })
 	for _, check := range []struct {
@@ -636,16 +688,17 @@ func TestATopicEditKnowsWhetherTheTopicOnTheNetworkIsSealed(t *testing.T) {
 		{"#Vault", true, nil},
 		{"#open", false, nil},
 		{"#elsewhere", false, ircconn.ErrTopicUnknown},
+		{"#quiet", false, nil},
 		{"#nokey", false, nil},
 	} {
-		if sealed, err := session.TopicSealed(check.channel); sealed != check.sealed || !errors.Is(err, check.err) {
-			t.Errorf("the topic of %s: sealed %t, %v, want %t and %v", check.channel, sealed, err, check.sealed, check.err)
+		if seen, err := session.TopicSealed(check.channel); seen.Sealed != check.sealed || !errors.Is(err, check.err) {
+			t.Errorf("the topic of %s: sealed %t, %v, want %t and %v", check.channel, seen.Sealed, err, check.sealed, check.err)
 		}
 	}
 	server.SetTopic("zeph", "#vault", "now readable")
 	waitTopic(t, sink, "#vault", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "now readable" })
-	if sealed, err := session.TopicSealed("#vault"); sealed || err != nil {
-		t.Fatalf("after a readable topic: sealed %t, %v", sealed, err)
+	if seen, err := session.TopicSealed("#vault"); seen.Sealed || err != nil {
+		t.Fatalf("after a readable topic: sealed %t, %v", seen.Sealed, err)
 	}
 	server.SetTopic("zeph", "#vault", sealed(t, vaultKey, "sealed again"))
 	waitTopic(t, sink, "#vault", "the sealed topic", func(topic domain.Topic) bool { return topic.Text == "sealed again" })
@@ -655,18 +708,18 @@ func TestATopicEditKnowsWhetherTheTopicOnTheNetworkIsSealed(t *testing.T) {
 		_, reports := sink.lastTopic("#vault")
 		return reports > before && topic.Text == "sealed again"
 	})
-	if sealed, err := session.TopicSealed("#vault"); !sealed || err != nil {
-		t.Fatalf("after the reconnect: sealed %t, %v", sealed, err)
+	if seen, err := session.TopicSealed("#vault"); !seen.Sealed || err != nil {
+		t.Fatalf("after the reconnect: sealed %t, %v", seen.Sealed, err)
 	}
 	server.Close()
 	deadline := time.After(waitLimit)
 	for {
-		sealed, err := session.TopicSealed("#vault")
+		seen, err := session.TopicSealed("#vault")
 		if errors.Is(err, ircconn.ErrOffline) {
 			break
 		}
-		if !sealed || err != nil {
-			t.Fatalf("while the connection goes away: sealed %t, %v", sealed, err)
+		if !seen.Sealed || err != nil {
+			t.Fatalf("while the connection goes away: sealed %t, %v", seen.Sealed, err)
 		}
 		select {
 		case <-deadline:
@@ -674,8 +727,8 @@ func TestATopicEditKnowsWhetherTheTopicOnTheNetworkIsSealed(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	if sealed, err := session.TopicSealed("#nokey"); sealed || !errors.Is(err, ircconn.ErrOffline) {
-		t.Fatalf("a channel without a key while offline: sealed %t, %v, want the network named offline", sealed, err)
+	if seen, err := session.TopicSealed("#nokey"); seen.Sealed || !errors.Is(err, ircconn.ErrOffline) {
+		t.Fatalf("a channel without a key while offline: sealed %t, %v, want the network named offline", seen.Sealed, err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ var (
 	ErrNoExchange = errors.New("ircconn: a key exchange needs one nickname")
 
 	ErrTopicUnknown = errors.New("ircconn: the topic of this channel has not been read yet")
+	ErrTopicChanged = errors.New("ircconn: the Blowfish key or the encrypted topic of this channel changed")
 
 	errAsking = errors.New("ircconn: a key exchange with this nickname is waiting for an answer")
 )
@@ -125,20 +127,60 @@ func (s *Session) topicText(channel, text string) string {
 	return s.unsealed(channel, text)
 }
 
-func (s *Session) TopicSealed(channel string) (bool, error) {
+type TopicState struct {
+	Key    domain.CipherKey
+	Sealed bool
+}
+
+func (s *Session) TopicSealed(channel string) (TopicState, error) {
 	folded := domain.Fold(channel)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch _, known := s.topics.known[folded]; {
+	kept := s.ciphers.keys[folded]
+	seen := TopicState{Key: kept.key}
+	switch {
 	case !s.registered:
-		return false, ErrOffline
-	case !s.ciphers.keys[folded].keyed():
-		return false, nil
-	case !known:
-		return false, ErrTopicUnknown
+		return seen, ErrOffline
+	case !kept.keyed():
+		return seen, nil
+	case !s.topicKnownLocked(folded):
+		return seen, ErrTopicUnknown
 	}
-	_, sealed := s.ciphers.topics[folded]
-	return sealed, nil
+	_, seen.Sealed = s.ciphers.topics[folded]
+	return seen, nil
+}
+
+func (s *Session) topicKnownLocked(folded string) bool {
+	_, known := s.topics.known[folded]
+	return known && !s.topics.awaiting[folded]
+}
+
+func (s *Session) topicAllowed(channel, text string, seen TopicState) func() bool {
+	folded, sealing := domain.Fold(channel), fish.Sealed(text)
+	return func() bool {
+		kept := s.ciphers.keys[folded]
+		switch {
+		case kept.key != seen.Key:
+			return false
+		case sealing || !kept.keyed():
+			return true
+		}
+		_, sealed := s.ciphers.topics[folded]
+		return !sealed && s.topicKnownLocked(folded)
+	}
+}
+
+func (s *Session) unreadableKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var targets []string
+	for target, kept := range s.ciphers.keys {
+		if kept.key.Unreadable {
+			targets = append(targets, target)
+		}
+	}
+	slices.Sort(targets)
+	return targets
 }
 
 func (s *Session) AdoptKeys(keys map[string]domain.CipherKey) {
@@ -195,12 +237,16 @@ func (s *Session) unprefixedLocked(target, marks string) string {
 }
 
 func (s *Session) keyedAnyLocked(target, marks string) bool {
-	for each := range strings.SplitSeq(target, ",") {
+	for _, each := range andPieces(target) {
 		if s.ciphers.keys[domain.Fold(s.unprefixedLocked(each, marks))].keyed() {
 			return true
 		}
 	}
 	return false
+}
+
+func andPieces(target string) []string {
+	return append([]string{target}, strings.Split(target, ",")...)
 }
 
 func (s *Session) TopicLen() int {
@@ -221,7 +267,7 @@ func (s *Session) cipherFor(target string) *fish.Cipher {
 
 func (s *Session) sendCipher(target string, given *domain.CipherKey) (*fish.Cipher, domain.CipherKey, error) {
 	if strings.Contains(target, ",") {
-		for each := range strings.SplitSeq(target, ",") {
+		for _, each := range andPieces(target) {
 			bare := s.unprefixed(each)
 			switch kept := s.heldFor(each); {
 			case kept.key.Unreadable:

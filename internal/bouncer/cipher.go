@@ -90,6 +90,9 @@ func (b *Bouncer) keyChanged(ctx context.Context, running *network, from domain.
 }
 
 func (b *Bouncer) setKey(ctx context.Context, from domain.Buffer, target string, key domain.CipherKey) (string, error) {
+	if strings.Contains(target, ",") {
+		return "", fmt.Errorf("%w: a Blowfish key is for one channel or nickname, and %s names several. Write /setkey and one of them", ErrInvalid, target)
+	}
 	if _, err := fish.New(key.Secret, key.Mode == domain.CipherCBC); err != nil {
 		return "", fmt.Errorf("%w: a Blowfish key in ECB mode is at most %d bytes long", ErrInvalid, fish.MaxKey)
 	}
@@ -174,21 +177,27 @@ func (b *Bouncer) exchangeKey(ctx context.Context, from domain.Buffer, nick stri
 
 func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, text string) (Moderated, error) {
 	text = strings.TrimSpace(text)
-	key := b.keyOf(id, channel)
-	if key == nil {
+	if b.keyOf(id, channel) == nil {
 		return Moderated{}, fmt.Errorf("%w: save a Blowfish key for %s first", ErrInvalid, channel)
 	}
-	if key.Unreadable {
-		return Moderated{}, fmt.Errorf("%w: blabbrr cannot read the Blowfish key saved for %s with the current encryption key. Save the key again, or remove it with /delkey %s", ErrRefused, channel, channel)
-	}
-	if !fish.Sealable(text) {
-		return Moderated{}, fmt.Errorf("%w: an encrypted topic is one line without control characters", ErrInvalid)
-	}
-	cipher, err := fish.New(key.Secret, key.Mode == domain.CipherCBC)
+	session, err := b.sessionOf(id)
 	if err != nil {
 		return Moderated{}, err
 	}
-	session, err := b.sessionOf(id)
+	seen, err := session.TopicSealed(channel)
+	if err != nil && !errors.Is(err, ircconn.ErrTopicUnknown) {
+		return Moderated{}, b.offline(err)
+	}
+	key := seen.Key
+	switch {
+	case key.Unreadable:
+		return Moderated{}, fmt.Errorf("%w: blabbrr cannot read the Blowfish key saved for %s with the current encryption key. Save the key again, or remove it with /delkey %s", ErrRefused, channel, channel)
+	case key.Secret == "":
+		return Moderated{}, b.offline(ircconn.ErrTopicChanged)
+	case !fish.Sealable(text):
+		return Moderated{}, fmt.Errorf("%w: an encrypted topic is one line without control characters", ErrInvalid)
+	}
+	cipher, err := fish.New(key.Secret, key.Mode == domain.CipherCBC)
 	if err != nil {
 		return Moderated{}, err
 	}
@@ -199,5 +208,5 @@ func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, t
 	if err != nil {
 		return Moderated{}, err
 	}
-	return b.enact(ctx, session, id, channel, moderation.Action{Kind: moderation.Topic, Text: sealed})
+	return b.enact(ctx, session, id, channel, moderation.Action{Kind: moderation.Topic, Text: sealed}, &seen)
 }

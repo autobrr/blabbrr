@@ -213,7 +213,7 @@ The same works from the message box:
 - `/setkey cbc:secret` saves a key for the current conversation. Without `cbc:` the key uses ECB mode, as in other clients. `/setkey #channel cbc:secret` names the conversation. Name it whenever the key has spaces, because the first word is read as the conversation. A key with spaces for a nickname also needs the private chat open, so open it first with `/query nick`.
 - `/delkey` removes the key.
 - `/keyx nick` starts a key exchange. `/setkey` or `/delkey` for that nick ends an exchange that still waits for its answer. An exchange someone asked for while blabbrr was away is not answered from the history; blabbrr says so, and `/keyx` starts a new one.
-- `/topic+ text` sets an encrypted topic and needs a saved key. While the key is saved, changing an encrypted topic with `/topic` or in the channel settings keeps it encrypted. Other topics stay readable, and clearing a topic sends no encrypted text.
+- `/topic+ text` sets an encrypted topic and needs a saved key. While the key is saved, changing an encrypted topic with `/topic` or in the channel settings keeps it encrypted. Other topics stay readable, and clearing a topic sends no encrypted text. Until blabbrr has read the current topic, for example right after joining, a topic change in a channel with a key is refused.
 
 Blowfish hides messages from the IRC network, not from your blabbrr server, which can read the keys and stores the decrypted history. A channel you [share with autobrr](#send-live-announcements-to-autobrr) reaches autobrr decrypted once its key is saved.
 
@@ -221,8 +221,8 @@ Blowfish hides messages from the IRC network, not from your blabbrr server, whic
 - Blowfish keys are encrypted like the other [saved credentials](#protect-saved-credentials). If a key no longer opens with the current key file, blabbrr says so when it connects and refuses messages to that conversation until you save the key again or remove it.
 - A key for a private chat belongs to that nickname and does not follow a nick change.
 - History copied from soju, Quassel or The Lounge stays as it was saved.
-- A message to part of a channel, such as `/msg @#channel`, or to several targets at once is refused while one of them has a key. Encrypted messages others send to part of a keyed channel appear in that channel.
-- A message you wrote while a key was saved is not sent once the key is gone. Send it again to send it unencrypted.
+- A message to part of a channel, such as `/msg @#channel`, or to several targets at once is refused while one of them has a key. Encrypted messages others send to part of a keyed channel appear in that channel. A conversation that names several channels, such as one opened with `/join #a,#b`, takes no key.
+- A message you wrote while a key was saved and that still waits to go out is refused once the key is gone. Try it again to send it unencrypted.
 
 ### Sign in as an IRC operator
 

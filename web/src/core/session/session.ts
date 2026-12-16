@@ -966,6 +966,7 @@ export function createSession(options: SessionOptions): Session {
         const retryable = error instanceof ApiError && error.retryable
         const reason = error instanceof Error ? error.message : "The message could not be sent."
         if (!retryable || attempt >= sendAttempts) {
+          if (!retryable) sealing.delete(tag)
           dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
           return
         }
@@ -1299,7 +1300,6 @@ export function createSession(options: SessionOptions): Session {
     attach,
     resend(buffer, tag) {
       if (!failedSend(buffer, tag)) return
-      sealing.delete(tag)
       transmit(buffer, tag, 1)
     },
     discard(buffer, tag) {

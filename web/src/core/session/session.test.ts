@@ -766,6 +766,21 @@ describe("session", () => {
     expect(built.sends[3]?.body.sealed).toBeUndefined()
   })
 
+  it("keeps the Blowfish requirement when a message is tried again after it failed for another reason", async () => {
+    const built = await started([], { buffers: [buffer(1, { cipher: "cbc" })] })
+    built.session.send(1, { text: "under the key", quote: "auto" })
+    for (let attempt = 0; attempt < 6; attempt++) {
+      built.sends[attempt]?.reject(new ApiError("timeout", "The server took too long to answer."))
+      await built.flush()
+      built.runTimers()
+    }
+    expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "failed" })
+    built.emit({ type: "buffer", buffer: buffer(1) })
+    await built.flush()
+    built.session.resend(1, "tag-1")
+    expect(built.sends[6]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+  })
+
   it("gives up after a bounded number of attempts", async () => {
     const built = await started([])
     built.session.send(1, { text: "anyone", quote: "never" })

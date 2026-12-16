@@ -612,6 +612,9 @@ func (s *Session) joinChannels() {
 	for _, problem := range s.config.Problems {
 		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
 	}
+	for _, target := range s.unreadableKeys() {
+		s.sink.Line(Line{Kind: domain.KindError, Text: "blabbrr cannot read the Blowfish key saved for " + target + " with the current encryption key. Nothing is sent there until you save the key again or remove it with /delkey " + target + ".", Time: time.Now()})
+	}
 	for _, command := range s.config.InviteCommands {
 		bot, message, found := strings.Cut(strings.TrimSpace(command), " ")
 		if found && bot != "" {
@@ -810,15 +813,23 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 		line.Target = line.Nick
 	}
 	room := s.keyedBy(message, line)
-	kept := s.heldFor(room)
-	if domain.IsChannelName(room) && kept.keyed() {
-		line.Target = room
-	}
-	if !line.speech(kept) {
+	if !line.speech(s.heldFor(room)) {
 		return Line{}, false
 	}
-	line.Role = s.roster.Role(line.Target, line.Nick)
+	s.place(&line, room)
 	return line, true
+}
+
+func (s *Session) place(line *Line, room string) {
+	if domain.IsChannelName(room) && s.heldFor(room).keyed() {
+		switch {
+		case line.Secrecy != domain.SecrecyPlain:
+			line.Target = room
+		case domain.Fold(line.Target) != domain.Fold(room) && !s.heldFor(line.Target).keyed():
+			line.Secrecy = ""
+		}
+	}
+	line.Role = s.roster.Role(line.Target, line.Nick)
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
@@ -832,16 +843,11 @@ func (s *Session) onNotice(message ircmsg.Message) {
 		}
 	}
 	room := s.keyedBy(message, line)
-	kept := s.heldFor(room)
-	line.Text, line.Style = Styled(line.open(kept, line.Text))
-	switch {
-	case domain.IsChannelName(message.Params[0]):
+	line.Text, line.Style = Styled(line.open(s.heldFor(room), line.Text))
+	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
-		line.Role = s.roster.Role(line.Target, line.Nick)
-	case domain.IsChannelName(room) && kept.keyed():
-		line.Target = room
-		line.Role = s.roster.Role(line.Target, line.Nick)
 	}
+	s.place(&line, room)
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
 		s.markAuthenticated()
 	}

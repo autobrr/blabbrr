@@ -11,8 +11,10 @@ import (
 	"github.com/s0up4200/blabbrr/internal/encryption"
 )
 
+const cipherTable = "cipher_keys"
+
 func cipherScope(network domain.NetworkID, folded string) encryption.Scope {
-	return encryption.Scope{Table: "cipher_keys", Column: "secret", Row: strconv.FormatInt(int64(network), 10) + " " + folded}
+	return encryption.Scope{Table: cipherTable, Column: "secret", Row: strconv.FormatInt(int64(network), 10) + " " + folded}
 }
 
 type storedCipher struct {
