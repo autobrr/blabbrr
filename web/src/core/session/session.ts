@@ -260,6 +260,8 @@ export function createSession(options: SessionOptions): Session {
   let state = initial
   let stream: Stream | null = null
   let leaving: Promise<void> | undefined
+  let renewal: Promise<Account> | undefined
+  let accountProbe: Promise<Account> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
   let openedNotifications = 0
@@ -894,6 +896,18 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const checkSession = () => {
+    if (renewal) return
+    const connection = stream
+    const probe = api.me()
+    accountProbe = probe
+    probe.catch((error: unknown) => {
+      if (probe === accountProbe && connection === stream && error instanceof ApiError && error.failure === "unauthorized") {
+        lock("expired")
+      }
+    })
+  }
+
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     updateLink(status)
@@ -908,23 +922,13 @@ export function createSession(options: SessionOptions): Session {
         transmit(resend.buffer, tag, resend.attempt)
       }
     }
-    if (status === "reconnecting" && was === "live") {
-      const connection = stream
-      api.me().then(
-        () => undefined,
-        (error: unknown) => {
-          if (connection === stream && error instanceof ApiError && error.failure === "unauthorized") {
-            lock("expired")
-          }
-        },
-      )
-    }
+    if (status === "reconnecting" && was === "live") checkSession()
   }
 
   const connect = ({ username, uploadLimit }: Account) => {
     if (state.username !== null && state.username !== username) clearAccount()
     patch({ auth: "open", username, uploadLimit, active: state.synced ? state.active : null })
-    stream ??= options.openStream({ onEvent, onStatus })
+    stream ??= options.openStream({ onEvent, onStatus, pendingRenewal: () => renewal })
   }
 
   const failedSend = (buffer: BufferId, tag: string) =>
@@ -1196,7 +1200,17 @@ export function createSession(options: SessionOptions): Session {
       return leaving
     },
     async changePassword(currentPassword, newPassword) {
-      await api.changePassword(currentPassword, newPassword)
+      const pending = api.changePassword(currentPassword, newPassword)
+      renewal = pending
+      accountProbe = undefined
+      try {
+        await pending
+      } finally {
+        if (renewal === pending) {
+          renewal = undefined
+          if (state.link === "reconnecting") checkSession()
+        }
+      }
     },
     open(buffer) {
       const room = bufferOf(buffer)

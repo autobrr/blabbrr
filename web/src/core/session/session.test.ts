@@ -1798,6 +1798,63 @@ describe("signing in", () => {
     expect(built.session.getState()).toMatchObject({ auth: "locked", link: "idle", username: "silt" })
   })
 
+  it("keeps live chat on the device changing its password when the old stream ends before the cookie arrives", async () => {
+    const change = Promise.withResolvers<{ username: string; uploadLimit: number }>()
+    let current = true
+    const account = { username: "silt", uploadLimit }
+    const built = await started([message(1)], {}, {
+      changePassword: () => change.promise,
+      me: () => current ? Promise.resolve(account) : signedOut(),
+    })
+    const changing = built.session.changePassword("before", "after")
+    built.emit({ type: "message", message: message(2) })
+    current = false
+    built.link("reconnecting")
+    await built.flush()
+    expect(built.session.getState().auth).toBe("open")
+    current = true
+    change.resolve(account)
+    await changing
+    built.link("live")
+    built.emit({ type: "message", message: message(3) })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "open", link: "live" })
+    expect(messagesOf(built.session.getState().timelines.get(1)!).map((line) => line.id)).toEqual([1, 2, 3])
+  })
+
+  it("ignores a late refusal for the previous cookie after a password change", async () => {
+    const probe = Promise.withResolvers<never>()
+    const account = { username: "silt", uploadLimit }
+    let oldCookie = false
+    const built = await started([], {}, {
+      me: () => oldCookie ? probe.promise : Promise.resolve(account),
+      changePassword: () => Promise.resolve(account),
+    })
+    oldCookie = true
+    built.link("reconnecting")
+    oldCookie = false
+    await built.session.changePassword("before", "after")
+    probe.reject(new ApiError("unauthorized", "sign in first", 401))
+    await built.flush()
+    expect(built.session.getState().auth).toBe("open")
+  })
+
+  it("locks a revoked device when its password change fails during reconnect", async () => {
+    const change = Promise.withResolvers<never>()
+    let revoked = false
+    const built = await started([], {}, {
+      me: () => revoked ? signedOut() : Promise.resolve({ username: "silt", uploadLimit }),
+      changePassword: () => change.promise,
+    })
+    const changing = built.session.changePassword("before", "after")
+    revoked = true
+    built.link("reconnecting")
+    change.reject(new ApiError("unauthorized", "sign in first", 401))
+    await expect(changing).rejects.toThrow("sign in first")
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+  })
+
   it("finishes a pending logout before opening a new session after expiry", async () => {
     const logout = Promise.withResolvers<undefined>()
     const built = rig([message(1)], { signOut: () => logout.promise })
