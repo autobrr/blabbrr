@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	motdLineLimit = 200
-	motdByteLimit = 16 << 10
+	motdLineLimit  = 200
+	motdByteLimit  = 16 << 10
+	motdReplyLimit = 32
 )
 
 type topics struct {
@@ -21,6 +22,8 @@ type topics struct {
 	awaiting      map[string]bool
 	server        string
 	motd          motdText
+	requests      []motdRequest
+	remote        []motdText
 	fallback      chan struct{}
 	fallbackUntil time.Time
 }
@@ -92,51 +95,77 @@ func (s *Session) onNamesEnd(message ircmsg.Message) {
 }
 
 type motdText struct {
-	lines []string
-	size  int
+	server string
+	lines  []string
+	size   int
 }
 
-func (s *Session) motdRequestLocked(server string) int {
+type motdRequest struct {
+	target       string
+	requireMatch bool
+}
+
+func (t *topics) requestMotd(target string) {
+	if len(t.requests) == motdReplyLimit {
+		t.requests = slices.Delete(t.requests, 0, 1)
+	}
+	t.requests = append(t.requests, motdRequest{target: target})
+}
+
+func (t *topics) takeMotdRequest(server string) bool {
 	match := -1
-	recent := time.Now().Add(-echoMemory)
-	for i, request := range s.awaited {
-		if request.command != "MOTD" || request.sent.Before(recent) {
-			continue
-		}
+	for i, request := range t.requests {
 		if request.target == server {
-			return i
+			match = i
+			break
 		}
 		if match < 0 && maskMatches(request.target, server) {
 			match = i
 		}
 	}
-	return match
+	if match < 0 {
+		return false
+	}
+	t.requests = slices.Delete(t.requests, match, match+1)
+	return true
 }
 
-func (s *Session) motdLocked(source string) (*motdText, int) {
-	server := domain.Fold(source)
-	match := s.motdRequestLocked(server)
-	if match >= 0 {
-		s.awaited[match].target = server
+func (t *topics) takeMotdAlias(allowMask bool) bool {
+	for i, request := range t.requests {
+		if request.requireMatch || !allowMask && strings.ContainsAny(request.target, "*?") {
+			continue
+		}
+		t.requests[i].requireMatch = true
+		return true
 	}
-	if !s.registered || server == s.topics.server {
-		return &s.topics.motd, match
+	return false
+}
+
+func (s *Session) motdLocked(server string) *motdText {
+	t := &s.topics
+	if !s.registered || server == t.server {
+		return &t.motd
 	}
-	if match < 0 {
-		return nil, -1
+	for i := range t.remote {
+		if t.remote[i].server == server {
+			return &t.remote[i]
+		}
 	}
-	request := s.awaited[match]
-	if request.motd == nil {
-		request.motd = &motdText{}
+	if !t.takeMotdRequest(server) && !t.takeMotdAlias(true) {
+		return nil
 	}
-	return request.motd, match
+	if len(t.remote) == motdReplyLimit {
+		t.remote = slices.Delete(t.remote, 0, 1)
+	}
+	t.remote = append(t.remote, motdText{server: server})
+	return &t.remote[len(t.remote)-1]
 }
 
 func (s *Session) onMotdStart(message ircmsg.Message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if reply, _ := s.motdLocked(message.Source); reply != nil {
-		*reply = motdText{}
+	if reply := s.motdLocked(domain.Fold(message.Source)); reply != nil {
+		*reply = motdText{server: reply.server}
 	}
 }
 
@@ -153,7 +182,7 @@ func (s *Session) onMotdLine(message ircmsg.Message) {
 	line = strings.TrimRight(line, " \t")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	reply, _ := s.motdLocked(message.Source)
+	reply := s.motdLocked(domain.Fold(message.Source))
 	if reply == nil || len(reply.lines) >= motdLineLimit || reply.size+len(line) > motdByteLimit {
 		return
 	}
@@ -161,24 +190,34 @@ func (s *Session) onMotdLine(message ircmsg.Message) {
 	reply.size += len(line) + 1
 }
 
-func (s *Session) finishMotdLocked(source string) ([]string, bool, bool) {
-	reply, match := s.motdLocked(source)
+func (s *Session) finishMotdLocked(source string, missing bool) (lines []string, local, requested bool) {
+	server := domain.Fold(source)
+	reply := s.motdLocked(server)
 	if reply == nil {
 		return nil, false, false
 	}
-	lines := trimBlank(reply.lines)
-	*reply = motdText{}
-	if match >= 0 {
-		s.awaited = slices.Delete(s.awaited, match, match+1)
-		return lines, reply == &s.topics.motd, true
+	lines = trimBlank(reply.lines)
+	t := &s.topics
+	if reply != &t.motd {
+		t.remote = slices.DeleteFunc(t.remote, func(reply motdText) bool { return reply.server == server })
+		return lines, false, true
 	}
-	alias := s.unattributedMotdLocked(false)
+	*reply = motdText{}
+	if t.fallback != nil {
+		close(t.fallback)
+		t.fallback = nil
+		return lines, true, len(t.requests) != 0
+	}
+	if t.takeMotdRequest(server) {
+		return lines, true, true
+	}
+	alias := t.takeMotdAlias(missing)
 	return lines, !alias, alias
 }
 
 func (s *Session) onMotdEnd(message ircmsg.Message) {
 	s.mu.Lock()
-	lines, local, requested := s.finishMotdLocked(message.Source)
+	lines, local, requested := s.finishMotdLocked(message.Source, false)
 	s.mu.Unlock()
 	text, style := styledLines(lines)
 	if local {
@@ -190,12 +229,17 @@ func (s *Session) onMotdEnd(message ircmsg.Message) {
 }
 
 func (s *Session) refuseMotdLocked(message ircmsg.Message) {
+	t := &s.topics
 	var command int
 	switch message.Command {
 	case "402":
 		if len(message.Params) > 1 && message.Params[1] != "" {
-			if i := s.motdRequestLocked(domain.Fold(message.Params[1])); i >= 0 {
-				s.awaited = slices.Delete(s.awaited, i, i+1)
+			target := domain.Fold(message.Params[1])
+			for i, request := range t.requests {
+				if request.target == target && !request.requireMatch {
+					t.requests[i].requireMatch = true
+					break
+				}
 			}
 		}
 		return
@@ -206,37 +250,20 @@ func (s *Session) refuseMotdLocked(message ircmsg.Message) {
 	default:
 		return
 	}
-	if len(message.Params) > command && strings.EqualFold(message.Params[command], "MOTD") {
-		s.unattributedMotdLocked(true)
+	if len(message.Params) <= command || !strings.EqualFold(message.Params[command], "MOTD") {
+		return
 	}
-}
-
-func (s *Session) unattributedMotdLocked(refused bool) bool {
-	if s.topics.fallback != nil {
-		close(s.topics.fallback)
-		s.topics.fallback = nil
-		return false
-	}
-	recent := time.Now().Add(-echoMemory)
-	only, candidates := -1, 0
-	for i, request := range s.awaited {
-		if request.command != "MOTD" || !request.waiting || request.motd != nil || request.sent.Before(recent) {
-			continue
+	switch {
+	case t.fallback != nil:
+		close(t.fallback)
+		t.fallback = nil
+	case len(t.requests) == 1:
+		t.requests = nil
+	default:
+		for i := range t.requests {
+			t.requests[i].requireMatch = true
 		}
-		if !refused && strings.ContainsAny(request.target, "*?") {
-			continue
-		}
-		request.waiting = false
-		if !refused {
-			return true
-		}
-		only = i
-		candidates++
 	}
-	if candidates == 1 {
-		s.awaited = slices.Delete(s.awaited, only, only+1)
-	}
-	return false
 }
 
 func (s *Session) onNoMotd(message ircmsg.Message) {
@@ -249,7 +276,7 @@ func (s *Session) onNoMotd(message ircmsg.Message) {
 		s.mu.Unlock()
 		return
 	}
-	_, local, requested := s.finishMotdLocked(message.Source)
+	_, local, requested := s.finishMotdLocked(message.Source, true)
 	s.mu.Unlock()
 	if local {
 		s.sink.Topic("", domain.Topic{})

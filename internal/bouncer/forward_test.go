@@ -143,6 +143,7 @@ func TestMultilineChatCommandsKeepEachLineWithItsRecipient(t *testing.T) {
 		{"/msg \u00a0 zeph", "PRIVMSG", "zeph", domain.KindMessage},
 		{"/query \t\nzeph", "PRIVMSG", "zeph", domain.KindMessage},
 		{"/notice \r\n#lounge", "NOTICE", "#lounge", domain.KindNotice},
+		{"/msg \u0085\nzeph", "PRIVMSG", "zeph", domain.KindMessage},
 	} {
 		t.Run(tc.prefix, func(t *testing.T) {
 			sent := started.command(t, started.lounge, tc.prefix+" waves\r\n/motd")

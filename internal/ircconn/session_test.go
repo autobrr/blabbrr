@@ -683,21 +683,29 @@ func TestRemoteMotdRepliesStaySeparateFromTheNetworkGreeting(t *testing.T) {
 }
 
 func TestPendingMotdStillAcceptsNamedReplies(t *testing.T) {
-	for name, first := range map[string][]string{
-		"local greeting": {":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Home", ":sim.blabbrr.test 376 silt :End"},
-		"refusal":        {":sim.blabbrr.test 421 silt MOTD :Unknown command"},
+	local := []string{":sim.blabbrr.test 375 silt :Start", ":sim.blabbrr.test 372 silt :- Home", ":sim.blabbrr.test 376 silt :End"}
+	const refusal = ":sim.blabbrr.test 421 silt MOTD :Unknown command"
+	for _, tc := range []struct {
+		name, target string
+		before       []string
+	}{
+		{"local greeting", "a.example", local},
+		{"refusal", "a.example", []string{refusal}},
+		{"alias", "alias.example", nil},
+		{"different target refused", "*.example", []string{":sim.blabbrr.test 402 silt missing.example :No such server"}},
+		{"refusal after update", "*.example", append(local, refusal)},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			server := startNetwork(t, simnet.Options{
 				Motd: []string{"Local"},
 				MotdReplies: map[string][]string{
-					"a.example": {},
-					"b.example": append(first, ":a.example 375 silt :Start", ":a.example 372 silt :- Remote", ":a.example 376 silt :End"),
+					tc.target:   {},
+					"b.example": append(tc.before, ":a.example 375 silt :Start", ":a.example 372 silt :- Remote", ":a.example 376 silt :End"),
 				},
 			})
 			session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
 			sink.waitFor(t, "ready", lastNick("silt"))
-			for _, target := range []string{"a.example", "b.example"} {
+			for _, target := range []string{tc.target, "b.example"} {
 				if err := session.Quote(t.Context(), "MOTD "+target); err != nil {
 					t.Fatal(err)
 				}
@@ -719,23 +727,39 @@ func TestPendingMotdStillAcceptsNamedReplies(t *testing.T) {
 }
 
 func TestRequestedMissingMotdClearsAnOldGreeting(t *testing.T) {
+	missing := []string{":sim.blabbrr.test 422 silt :No MOTD"}
 	server := startNetwork(t, simnet.Options{
 		Motd:        []string{"Old greeting"},
-		MotdReplies: map[string][]string{"": {":sim.blabbrr.test 422 silt :No MOTD"}},
+		MotdReplies: map[string][]string{"": missing, "*.elsewhere": missing},
 	})
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
 	waitTopic(t, sink, "", "the first greeting", func(topic domain.Topic) bool { return topic.Text == "Old greeting" })
 	sink.waitFor(t, "ready", lastNick("silt"))
-	if err := session.Quote(t.Context(), "MOTD"); err != nil {
+	if err := session.Quote(t.Context(), "MOTD *.elsewhere"); err != nil {
 		t.Fatal(err)
 	}
 	settleWithNickServ(t, session, sink, 0)
+	if current, count := sink.lastTopic(""); count != 1 || current.Text != "Old greeting" {
+		t.Fatalf("remote lookup changed the home greeting to %q (%d updates)", current.Text, count)
+	}
+	if err := session.Quote(t.Context(), "MOTD"); err != nil {
+		t.Fatal(err)
+	}
+	settleWithNickServ(t, session, sink, 1)
 	if current, count := sink.lastTopic(""); count != 2 || current.Text != "" {
 		t.Fatalf("after a refusal got %d greetings, latest %q", count, current.Text)
 	}
-	sink.waitFor(t, "missing greeting error", hasLine(func(line ircconn.Line) bool {
-		return line.Kind == domain.KindError && line.Text == "The server has no message of the day."
-	}))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	missingReplies := 0
+	for _, line := range sink.lines {
+		if line.Kind == domain.KindError && line.Text == "The server has no message of the day." {
+			missingReplies++
+		}
+	}
+	if missingReplies != 2 {
+		t.Fatalf("got %d missing greeting errors, want one remote and one local", missingReplies)
+	}
 }
 
 func TestRefusedMotdDoesNotClaimAnUnrelatedGreeting(t *testing.T) {

@@ -189,7 +189,7 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 
 Type `/motd irc.example` to request a server’s message of the day. Look in **Open server messages** on that network for replies and errors. A cleared message box only means blabbrr sent the command. The IRC server decides whether to accept it.
 
-You can also use a server mask like `/motd *.example.net`. Some networks answer for several servers under one name. On those networks, wait for each greeting before asking for another. Overlapping or late replies can be hard to tell apart.
+You can also use a server mask like `/motd *.example.net`. Look for the name of the server that answered, which can differ from the name you typed. If several servers reply under the same name, wait for one greeting before requesting the next. Overlapping replies under that name can appear together or replace the saved network greeting.
 
 Server replies follow your [history settings](#manage-message-history). They can include details such as hostnames in `/who` results. By default, blabbrr keeps them forever.
 

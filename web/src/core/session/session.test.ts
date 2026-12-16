@@ -1154,6 +1154,7 @@ describe("session", () => {
   it.each([
     "/MsG  zeph", "/query \tzeph", "/notice #lounge", "/msg \u00a0 zeph", "/query \t\nzeph", "/notice \r\n#lounge",
     "\n/msg zeph", "\r\n /query zeph", " \n/notice #lounge",
+    "/msg \u0085\nzeph", "/query \u0085\nzeph", "/notice \u0085\n#lounge",
   ])("submits a multiline %s message in one request", async (prefix) => {
     const built = await started([])
     const text = prefix + " hello\r\n/motd"
