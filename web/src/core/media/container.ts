@@ -65,9 +65,11 @@ function jpeg(bytes: Uint8Array, view: DataView) {
     for (;;) {
       at = bytes.indexOf(255, at)
       requireImage(at >= start)
+      const prefix = at
+      while (bytes[at + 1] === 255) at++
       const next = view.getUint8(at + 1)
       if (next !== 0 && (next < 0xd0 || next > 0xd7)) {
-        requireImage(at > start)
+        requireImage(prefix > start)
         break
       }
       at += 2
