@@ -1,6 +1,6 @@
 type Viewport = Pick<VisualViewport, "height" | "scale" | "offsetTop" | "addEventListener" | "removeEventListener">
 
-type Host = {
+type Host = Pick<EventTarget, "addEventListener" | "removeEventListener"> & {
   readonly visualViewport: Viewport | null | undefined
   readonly innerHeight: number
   readonly document: {
@@ -34,11 +34,12 @@ export function followVisibleHeight(host: Host): () => void {
   const style = host.document.body.style
   let shown = 0
   const update = () => {
-    const height = Math.round(viewport.height * viewport.scale)
-    const covered = Math.max(0, Math.round(page.clientHeight || host.innerHeight) - height)
+    const layoutHeight = page.clientHeight || host.innerHeight
+    const height = Math.min(layoutHeight, Math.round(viewport.height * viewport.scale))
+    const covered = layoutHeight - height
     style.setProperty(visibleHeightProperty, `${height}px`)
     style.setProperty(keyboardHeightProperty, `${covered}px`)
-    const top = viewport.scale <= 1 ? Math.max(0, viewport.offsetTop) : 0
+    const top = viewport.scale <= 1 ? Math.min(covered, Math.max(0, viewport.offsetTop)) : 0
     style.setProperty(visibleTopProperty, `${top}px`)
     const field = host.document.activeElement
     if (height < shown && viewport.scale <= 1 && field?.matches(typedIn) === true) {
@@ -47,9 +48,13 @@ export function followVisibleHeight(host: Host): () => void {
     shown = height
   }
   update()
+  host.addEventListener("pageshow", update)
+  host.addEventListener("resize", update)
   viewport.addEventListener("resize", update)
   viewport.addEventListener("scroll", update)
   return () => {
+    host.removeEventListener("pageshow", update)
+    host.removeEventListener("resize", update)
     viewport.removeEventListener("resize", update)
     viewport.removeEventListener("scroll", update)
     style.removeProperty(visibleTopProperty)

@@ -16,7 +16,7 @@ function phone(height: number) {
     host.document.activeElement = element
     return element
   }
-  const host = {
+  const host = Object.assign(new EventTarget(), {
     visualViewport: viewport,
     innerHeight: height,
     scrollTo: (x: number, y: number) => void scrolls.push([x, y]),
@@ -34,7 +34,7 @@ function phone(height: number) {
         },
       },
     },
-  }
+  })
   return { viewport, style, scrolls, reveals, focus, host }
 }
 
@@ -43,6 +43,29 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     const { style, host } = phone(844)
     followVisibleHeight(host)
     expect(style.get("--visible-height")).toBe("844px")
+  })
+
+  it("fits a smaller window even when the visual viewport still reports the launch size", () => {
+    const { viewport, style, host } = phone(1320)
+    const stop = followVisibleHeight(host)
+    host.document.documentElement.clientHeight = 1126
+    viewport.offsetTop = 80
+    host.dispatchEvent(new Event("resize"))
+    expect(style.get("--visible-height")).toBe("1126px")
+    expect(style.get("--visible-top")).toBe("0px")
+    expect(style.get("--keyboard-height")).toBe("0px")
+    stop()
+    host.dispatchEvent(new Event("resize"))
+    expect(style.size).toBe(0)
+  })
+
+  it("remeasures when the page appears without a visual viewport event", () => {
+    const { viewport, style, host } = phone(1126)
+    viewport.height = 620
+    followVisibleHeight(host)
+    viewport.height = 1126
+    host.dispatchEvent(new Event("pageshow"))
+    expect(style.get("--visible-height")).toBe("1126px")
   })
 
   it("shrinks the app to sit on top of the keyboard, so the header and the composer stay on screen", () => {
@@ -159,7 +182,7 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
 
   it("does nothing in a browser that does not report the visible area", () => {
     const { host, style } = phone(844)
-    followVisibleHeight({ ...host, visualViewport: undefined })()
+    followVisibleHeight(Object.assign(host, { visualViewport: undefined }))()
     expect(style.size).toBe(0)
   })
 })

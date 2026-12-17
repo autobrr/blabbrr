@@ -13,6 +13,9 @@ const { browser, context, page } = await openPage({ width, height }, { hasTouch:
   engine: useWebKit ? webkit : undefined,
   prepare: async (context) => {
     await context.clock.install()
+    await context.addInitScript(() => {
+      Object.defineProperty(visualViewport, "height", { configurable: true, value: 1150 })
+    })
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
   },
 })
@@ -252,9 +255,17 @@ async function longChatSwipeGaps() {
 }
 
 try {
+  const bottom = (selector) => page.locator(selector).evaluate(element => Math.round(element.getBoundingClientRect().bottom))
+  assert.equal(await bottom(".composer"), height, "an oversized launch reading must leave the composer on screen")
   await page.getByRole("button", { name: "Show networks and channels" }).tap()
+  assert(await bottom(".sidebar-foot") <= height, "the channel list footer must fit too")
   await page.locator(".room:has-text('#help')").tap()
   await page.waitForFunction(() => document.querySelector(".panes").dataset.shown === "chat" && document.querySelector(".stage-title h1").textContent === "#help")
+  assert.equal(await bottom(".composer"), height, "the composer stays on screen after a room change")
+  await page.evaluate(() => {
+    delete visualViewport.height
+    visualViewport.dispatchEvent(new Event("resize"))
+  })
   const failures = []
   for (const check of [
     () => returnToChat("start"),
