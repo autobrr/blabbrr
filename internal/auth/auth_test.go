@@ -398,3 +398,59 @@ func TestSignInIdentitiesShareOneAccountAndKeepIndependentSessions(t *testing.T)
 		t.Fatal(err)
 	}
 }
+
+func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
+	accounts, store, now := openAccounts(t)
+	ctx := t.Context()
+	_, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const issuer = "https://login.example.test"
+	start := func(issuer, email string, disable bool) *Accounts {
+		t.Helper()
+		policy, err := NewOIDCPolicy(issuer, "", email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := New(store, Options{OIDC: policy, DisableBuiltInLogin: disable, Now: func() time.Time { return *now }})
+		if err := a.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	all := start(issuer, "", false)
+	if err := all.StartSession(ctx, "password", pass, []byte("device"), all.SessionDeadline()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Logins().CommitCtx(ctx, "legacy", []byte("device"), all.SessionDeadline()); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Ada", "Bryn"} {
+		id := domain.SignInIdentity{Issuer: issuer, Subject: name, VerifiedEmail: name + "@example.test"}
+		if err := all.StartOIDCSession(ctx, name, pass, id, []byte("device"), all.SessionDeadline()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limited := start(issuer, "ada@example.test", true)
+	if _, _, err := limited.SignIn(ctx, owner); !errors.Is(err, ErrRefused) {
+		t.Fatalf("disabled login: %v", err)
+	}
+	if _, err := limited.ChangePassword(ctx, pass, owner.Password, "new password"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("disabled change: %v", err)
+	}
+	all = start(issuer, "", false)
+	for _, token := range []string{"Bryn", "password", "legacy"} {
+		if _, err := all.Resume(ctx, token, pass); !errors.Is(err, ErrRefused) {
+			t.Errorf("idle %s returned: %v", token, err)
+		}
+	}
+	if _, err := all.CheckSession(ctx, SessionID("Ada")); err != nil {
+		t.Fatal(err)
+	}
+	start("https://replacement.example.test", "", false)
+	all = start(issuer, "", false)
+	if _, err := all.CheckSession(ctx, SessionID("Ada")); !errors.Is(err, ErrRefused) {
+		t.Fatal("restoring an issuer restored an ended sign-in")
+	}
+}

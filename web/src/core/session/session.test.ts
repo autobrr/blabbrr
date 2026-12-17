@@ -1754,8 +1754,32 @@ describe("signing in", () => {
       built.session.start()
       await built.flush()
       if (built.session.getState().auth === "open") await built.session.signOut()
-      expect(built.session.getState()).toMatchObject({ auth: "locked", oidc: true })
+      expect(built.session.getState()).toMatchObject({ auth: "locked", access: { mode: "both", oidcAvailable: true } })
     }
+  })
+
+  it("refreshes the available methods after signing out", async () => {
+    const built = rig([], {
+      me: () => Promise.resolve({ username: "silt", uploadLimit, mode: "both", method: "oidc", oidcAvailable: true }),
+      setupState: () => Promise.resolve({ setupRequired: false, mode: "oidc", oidcAvailable: false }),
+    })
+    built.session.start()
+    await built.flush()
+    await built.session.signOut()
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "locked", method: null, access: { mode: "oidc", oidcAvailable: false } })
+  })
+
+  it("rechecks discovery without falling back to a password", async () => {
+    const built = rig([], {
+      me: signedOut,
+      setupState: (retry) => Promise.resolve({ setupRequired: false, mode: "oidc", oidcAvailable: !!retry, autoRedirect: true }),
+    })
+    built.session.start()
+    await built.flush()
+    expect(built.session.getState().access).toMatchObject({ mode: "oidc", oidcAvailable: false, autoRedirect: true })
+    await built.session.retryProvider()
+    expect(built.session.getState().access).toMatchObject({ mode: "oidc", oidcAvailable: true })
   })
 
   it("asks for the account on a new server, and opens the chat as soon as it is made", async () => {

@@ -17,6 +17,7 @@ import {
   type PreviewChoice,
   type ReadState,
   type Account,
+  type SetupState,
   type Attachment,
 } from "@/protocol"
 
@@ -63,10 +64,25 @@ type OperatorPrompt = {
   readonly error: string | null
 }
 
+function accessFor(reply: SetupState | Account) {
+  return {
+    mode: reply.mode ?? (reply.oidc ? "both" : "password"),
+    oidcAvailable: reply.oidcAvailable ?? reply.oidc === true,
+    autoRedirect: reply.autoRedirect === true,
+    retrying: false,
+  } as const
+}
+
 export type SessionState = {
   readonly operatorPrompt: OperatorPrompt | null
   readonly auth: Auth
-  readonly oidc: boolean
+  readonly access: {
+    readonly mode: NonNullable<Account["mode"]>
+    readonly oidcAvailable: boolean
+    readonly autoRedirect: boolean
+    readonly retrying: boolean
+  }
+  readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
   readonly uploadLimit: number
   readonly uploads: ReadonlyMap<BufferId, Upload>
@@ -147,6 +163,7 @@ export type Session = {
   readonly start: () => void
   readonly stop: () => void
   readonly setUp: (credentials: Credentials) => Promise<void>
+  readonly retryProvider: () => Promise<void>
   readonly signIn: (signIn: SignIn) => Promise<void>
   readonly signOut: () => Promise<void>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
@@ -201,7 +218,8 @@ export type Session = {
 const initial: SessionState = {
   operatorPrompt: null,
   auth: "checking",
-  oidc: false,
+  access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
+  method: null,
   username: null,
   uploadLimit: 0,
   uploads: new Map(),
@@ -264,6 +282,7 @@ export function createSession(options: SessionOptions): Session {
   let leaving: Promise<void> | undefined
   let credentialVersion = 0
   let renewal: { request: Promise<Account>; recheck: boolean } | undefined
+  let accessProbe: Promise<SetupState> | undefined
   let accountProbe: Promise<Account> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
@@ -465,6 +484,7 @@ export function createSession(options: SessionOptions): Session {
   const disconnect = () => {
     credentialVersion++
     renewal = undefined
+    accessProbe = undefined
     accountProbe = undefined
     quietTimer?.()
     quietTimer = null
@@ -492,7 +512,24 @@ export function createSession(options: SessionOptions): Session {
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
-    patch({ ...initial, auth: "locked", oidc: state.oidc })
+    patch({ ...initial, auth: "locked", access: state.access })
+  }
+
+  const refreshAccess = async (retry = false) => {
+    const probe = api.setupState(retry)
+    accessProbe = probe
+    try {
+      const setup = await probe
+      if (accessProbe === probe && state.auth !== "open") {
+        patch({ auth: setup.setupRequired ? "setup" : "locked", access: accessFor(setup) })
+      }
+    } catch {
+      if (accessProbe === probe && state.auth !== "open") {
+        patch(retry ? { access: { ...state.access, retrying: false } } : { auth: "unreachable" })
+      }
+    } finally {
+      if (accessProbe === probe) accessProbe = undefined
+    }
   }
 
   const lock = (reason: "expired" | "signOut") => {
@@ -500,12 +537,13 @@ export function createSession(options: SessionOptions): Session {
     updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
     if (reason === "signOut") {
       clearAccount()
-      return
+    } else {
+      preferred = state.active
+      book = replaced(emptyBook, book.saved)
+      parked = new Map(interruptedSends())
+      patch({ synced: false, timelines: new Map(), method: null })
     }
-    preferred = state.active
-    book = replaced(emptyBook, book.saved)
-    parked = new Map(interruptedSends())
-    patch({ synced: false, timelines: new Map() })
+    void refreshAccess()
   }
 
   const hasDivider = (timeline: Timeline, id: MessageId) =>
@@ -917,7 +955,8 @@ export function createSession(options: SessionOptions): Session {
     const probe = api.me()
     accountProbe = probe
     try {
-      await probe
+      const account = await probe
+      if (accountProbe === probe && state.auth === "open") patch({ access: accessFor(account), method: account.method ?? "password" })
     } catch (error) {
       if (accountProbe === probe && error instanceof ApiError && error.failure === "unauthorized") lock("expired")
     } finally {
@@ -942,9 +981,10 @@ export function createSession(options: SessionOptions): Session {
     if (status === "reconnecting") void checkSession()
   }
 
-  const connect = ({ username, uploadLimit, oidc = false }: Account) => {
+  const connect = (account: Account) => {
+    const { username, uploadLimit } = account
     if (state.username !== null && state.username !== username) clearAccount()
-    patch({ auth: "open", username, uploadLimit, oidc, active: state.synced ? state.active : null })
+    patch({ auth: "open", username, uploadLimit, access: accessFor(account), method: account.method ?? "password", active: state.synced ? state.active : null })
     stream ??= options.openStream({ onEvent, onStatus, pendingRenewal: () => renewal?.request })
   }
 
@@ -1194,10 +1234,7 @@ export function createSession(options: SessionOptions): Session {
             patch({ auth: "unreachable" })
             return
           }
-          api.setupState().then(
-            (setup) => patch({ auth: setup.setupRequired ? "setup" : "locked", oidc: setup.oidc === true }),
-            () => patch({ auth: "unreachable" }),
-          )
+          void refreshAccess()
         },
       )
     },
@@ -1212,6 +1249,11 @@ export function createSession(options: SessionOptions): Session {
     },
     async setUp(credentials) {
       connect(await api.setUp(credentials))
+    },
+    async retryProvider() {
+      if (state.auth !== "locked" || state.access.retrying) return
+      patch({ access: { ...state.access, retrying: true } })
+      await refreshAccess(true)
     },
     async signIn(signIn) {
       if (leaving) await leaving

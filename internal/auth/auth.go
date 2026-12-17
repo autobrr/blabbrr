@@ -37,6 +37,7 @@ var (
 )
 
 type Store interface {
+	RetainSessions(ctx context.Context, keep func(domain.SignInMethod, domain.SignInIdentity) bool) error
 	CreateSession(ctx context.Context, token, id, stamp string, method domain.SignInMethod, identity domain.SignInIdentity, data []byte, expiry time.Time) error
 	BindSession(ctx context.Context, token, id, stamp string) error
 	SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error)
@@ -54,7 +55,8 @@ type Credentials struct {
 type Pass string
 
 type Holder struct {
-	Username string
+	HasPassword bool
+	Username    string
 }
 
 type Session struct {
@@ -97,12 +99,13 @@ func (p OIDCPolicy) admits(identity domain.SignInIdentity) bool {
 }
 
 type Options struct {
-	OIDC OIDCPolicy
-	Now  func() time.Time
+	DisableBuiltInLogin, AutoRedirect bool
+	OIDC                              OIDCPolicy
+	Now                               func() time.Time
 }
 
 type Accounts struct {
-	oidc     OIDCPolicy
+	options  Options
 	store    Store
 	now      func() time.Time
 	mu       guard.Mutex
@@ -114,7 +117,61 @@ func New(store Store, options Options) *Accounts {
 	if now == nil {
 		now = time.Now
 	}
-	return &Accounts{store: store, oidc: options.OIDC, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+	return &Accounts{store: store, options: options, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+}
+
+func (a *Accounts) passwordAllowed(hasPassword bool) bool {
+	return hasPassword && !a.options.DisableBuiltInLogin
+}
+
+func (a *Accounts) allows(method domain.SignInMethod, id domain.SignInIdentity, hasPassword bool) bool {
+	return (method == domain.Password && a.passwordAllowed(hasPassword)) || (method == domain.OIDC && a.options.OIDC.admits(id))
+}
+
+func (a *Accounts) ApplyPolicy(ctx context.Context) error {
+	account, found, err := a.store.Account(ctx)
+	if err != nil {
+		return err
+	}
+	return a.store.RetainSessions(ctx, func(method domain.SignInMethod, id domain.SignInIdentity) bool {
+		return found && a.allows(method, id, account.PasswordHash != "")
+	})
+}
+
+type SignInMode string
+
+const (
+	Setup        SignInMode = "setup"
+	PasswordOnly SignInMode = "password"
+	OIDCOnly     SignInMode = "oidc"
+	Both         SignInMode = "both"
+	NoLogin      SignInMode = "none"
+)
+
+func (a *Accounts) Mode(hasPassword bool) SignInMode {
+	if a.options.OIDC.issuer != "" {
+		if a.passwordAllowed(hasPassword) {
+			return Both
+		}
+		return OIDCOnly
+	}
+	if a.passwordAllowed(hasPassword) {
+		return PasswordOnly
+	}
+	return NoLogin
+}
+
+func (a *Accounts) AutoRedirect() bool { return a.options.AutoRedirect }
+
+func (a *Accounts) SignInMode(ctx context.Context) (SignInMode, error) {
+	account, found, err := a.store.Account(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !found && a.options.OIDC.issuer == "" && !a.options.DisableBuiltInLogin {
+		return Setup, nil
+	}
+	return a.Mode(account.PasswordHash != ""), nil
 }
 
 func (a *Accounts) Ready(ctx context.Context) (bool, error) {
@@ -126,6 +183,9 @@ func (a *Accounts) Ready(ctx context.Context) (bool, error) {
 }
 
 func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass, error) {
+	if a.options.OIDC.issuer != "" || a.options.DisableBuiltInLogin {
+		return Holder{}, "", ErrSetUp
+	}
 	username, err := checkUsername(given.Username)
 	if err != nil {
 		return Holder{}, "", err
@@ -147,7 +207,7 @@ func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil || !created {
 		return Holder{}, "", cmp.Or(err, ErrSetUp)
 	}
-	return Holder{Username: username}, Pass(stamp), nil
+	return Holder{Username: username, HasPassword: true}, Pass(stamp), nil
 }
 
 func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass, error) {
@@ -160,6 +220,9 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil {
 		return Holder{}, "", err
 	}
+	if !a.passwordAllowed(account.PasswordHash != "") {
+		return Holder{}, "", ErrRefused
+	}
 	matched, err := matches(given.Password, account)
 	if err != nil {
 		return Holder{}, "", err
@@ -169,7 +232,7 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 		a.failed()
 		return Holder{}, "", ErrRefused
 	}
-	return Holder{Username: account.Username}, Pass(account.Stamp), nil
+	return Holder{Username: account.Username, HasPassword: true}, Pass(account.Stamp), nil
 }
 
 func (a *Accounts) SessionDeadline() time.Time {
@@ -182,14 +245,14 @@ func SessionID(token string) string {
 }
 
 func (a *Accounts) StartSession(ctx context.Context, token string, pass Pass, data []byte, expiry time.Time) error {
-	if token == "" || pass == "" {
+	if token == "" || pass == "" || a.options.DisableBuiltInLogin {
 		return ErrRefused
 	}
 	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.Password, domain.SignInIdentity{}, data, expiry)
 }
 
 func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentity) (Pass, error) {
-	if !a.oidc.admits(identity) {
+	if !a.options.OIDC.admits(identity) {
 		return "", ErrRefused
 	}
 	account, err := a.account(ctx)
@@ -200,7 +263,7 @@ func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentit
 }
 
 func (a *Accounts) StartOIDCSession(ctx context.Context, token string, pass Pass, identity domain.SignInIdentity, data []byte, expiry time.Time) error {
-	if token == "" || pass == "" || !a.oidc.admits(identity) {
+	if token == "" || pass == "" || !a.options.OIDC.admits(identity) {
 		return ErrRefused
 	}
 	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.OIDC, identity, data, expiry)
@@ -240,14 +303,14 @@ func (a *Accounts) CheckSession(ctx context.Context, id string) (Session, error)
 }
 
 func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignInSession) (Session, error) {
-	allowed := session.Method == domain.Password || (session.Method == domain.OIDC && a.oidc.admits(session.Identity))
+	allowed := a.allows(session.Method, session.Identity, session.HasPassword)
 	if !allowed || !sameStamp(Pass(session.Stamp), session.AccountStamp) || a.now().UnixMilli() >= int64(session.Expires) {
 		if err := a.RevokeSession(ctx, id); err != nil {
 			return Session{}, err
 		}
 		return Session{}, ErrRefused
 	}
-	return Session{Holder: Holder{Username: session.Username}, SessionID: id, Method: session.Method}, nil
+	return Session{Holder: Holder{Username: session.Username, HasPassword: session.HasPassword}, SessionID: id, Method: session.Method}, nil
 }
 
 func (a *Accounts) RevokeSession(ctx context.Context, id string) error {
@@ -267,7 +330,7 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 	if err != nil {
 		return "", err
 	}
-	if !sameStamp(pass, account.Stamp) {
+	if !a.passwordAllowed(account.PasswordHash != "") || !sameStamp(pass, account.Stamp) {
 		return "", ErrRefused
 	}
 	matched, err := matches(current, account)

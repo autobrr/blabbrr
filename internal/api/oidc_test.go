@@ -26,6 +26,7 @@ type testProvider struct {
 	key         *rsa.PrivateKey
 	offset      atomic.Int64
 	discoveries atomic.Int64
+	down        atomic.Bool
 }
 
 func localProvider(t *testing.T, callback string) *testProvider {
@@ -47,6 +48,10 @@ func (p *testProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
 		p.discoveries.Add(1)
+		if p.down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		_ = json.MarshalWrite(w, map[string]string{
 			"issuer": p.issuer, "authorization_endpoint": p.issuer + "/authorize", "token_endpoint": p.issuer + "/token",
 			"jwks_uri": p.issuer + "/keys", "userinfo_endpoint": p.issuer + "/userinfo",
@@ -141,6 +146,11 @@ func (p *testProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func oidcServer(t *testing.T, started rig, subject, email string) (*httptest.Server, *testProvider) {
 	t.Helper()
+	return configuredServer(t, started, subject, email, false)
+}
+
+func configuredServer(t *testing.T, started rig, subject, email string, required bool) (*httptest.Server, *testProvider) {
+	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
 	base, err := ParseBase("/chat/")
@@ -162,7 +172,7 @@ func oidcServer(t *testing.T, started rig, subject, email string) (*httptest.Ser
 		t.Fatal(err)
 	}
 	parts := newParts(t, started.store, started.chat, nil)
-	parts.Accounts = auth.New(started.store, auth.Options{OIDC: policy})
+	parts.Accounts = auth.New(started.store, auth.Options{OIDC: policy, DisableBuiltInLogin: required, AutoRedirect: required})
 	parts.OIDC = provider
 	server.Config.Handler = New(parts, Config{Base: base})
 	server.Start()
@@ -303,4 +313,34 @@ func TestOIDCDiscoveryIsLimitedBeforeContactingTheProvider(t *testing.T) {
 		}
 	}
 	t.Fatal("sign-in starts were not limited")
+}
+
+func TestOIDCOutageKeepsThePasswordPolicyAndActiveSessions(t *testing.T) {
+	started := startRig(t, Config{})
+	server, p := configuredServer(t, started, "", "", true)
+	device := newBrowser(t, server, "/chat/")
+	follow(t, device, authorize(t, device, p, "Ada").String())
+	p.down.Store(true)
+	b := newBrowser(t, server, "/chat/")
+	follow(t, b, server.URL+b.base+"api/auth/oidc/start")
+	b.expect("old client setup", http.MethodPost, "api/auth/setup", owner, http.StatusConflict)
+	b.expect("old client password", http.MethodPost, "api/auth/login", owner, http.StatusUnauthorized)
+	check := func(body string, fields ...string) {
+		t.Helper()
+		for _, field := range fields {
+			if !strings.Contains(body, field) {
+				t.Fatalf("missing %s in sign-in policy", field)
+			}
+		}
+	}
+	check(b.expect("outage", http.MethodGet, "api/auth/check-setup", "", 200), `"mode":"oidc"`, `"oidcAvailable":false`, `"autoRedirect":true`)
+	before := p.discoveries.Load()
+	check(device.expect("connected", http.MethodGet, "api/auth/me", "", 200), `"method":"oidc"`, `"mode":"oidc"`)
+	if p.discoveries.Load() != before {
+		t.Fatal("checking an active device contacted the provider")
+	}
+	p.down.Store(false)
+	check(b.expect("retry", http.MethodGet, "api/auth/check-setup?retry=true", "", 200), `"oidcAvailable":true`)
+	follow(t, b, authorize(t, b, p, "Bryn").String())
+	b.expect("new sign-in", http.MethodGet, "api/auth/me", "", 200)
 }

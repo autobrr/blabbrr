@@ -243,6 +243,55 @@ function failingHistory() {
   }
 }
 
+function providerSession() {
+  let signedIn = true
+  return (path, res) => {
+    const policy = { mode: "oidc", oidc: true, oidcAvailable: false, autoRedirect: true }
+    if (path === "/api/auth/logout") {
+      signedIn = false
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/auth/me") {
+      if (signedIn) res.end(JSON.stringify({ ...policy, username: "fox", method: "oidc" }))
+      else res.writeHead(401).end('{"error":"Sign in again."}')
+    } else if (path === "/api/auth/check-setup") {
+      res.end(JSON.stringify({ ...policy, setupRequired: false, oidcAvailable: res.req.url.endsWith("?retry=true") }))
+    } else return false
+    return true
+  }
+}
+
+async function providerAccount(url) {
+  const { browser, page } = await openHistory(url, ".composer")
+  try {
+    const settings = await openSettings(page, "account")
+    const method = await settings.locator(".settings-section[data-section='account'] .settings-hint").textContent()
+    assert.match(method, /OpenID Connect/)
+    assert.equal(await settings.locator(".account-form").count(), 0)
+    await settings.getByRole("button", { name: "Sign out" }).click()
+    const gate = page.locator(".gate-card")
+    const status = await gate.getByRole("status").textContent()
+    assert.match(status, /unavailable/)
+    assert.equal(await gate.locator("input[name=password]").count(), 0)
+    const retry = gate.getByRole("button", { name: "Try again" })
+    const views = []
+    for (const width of [1280, 640, 639, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      const boxes = await retry.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return { "retry-provider": [x, y, width, height], password: null, login: null }
+      })
+      views.push({ width, boxes })
+    }
+    await retry.click()
+    await gate.getByRole("button", { name: "Sign in with OpenID Connect" }).waitFor()
+    assert.equal(await gate.locator("input[name=password]").count(), 0)
+    return { method, status, views }
+  } finally {
+    await browser.close()
+  }
+}
+
 function expiringSession() {
   let stream
   let locked = false
@@ -3969,6 +4018,7 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("provider_account", providerAccount, providerSession)
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)

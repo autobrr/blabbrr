@@ -1,6 +1,9 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { once } from "node:events"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const encode = data => Buffer.from(JSON.stringify(data)).toString("base64url")
 const random = () => randomBytes(32).toString("base64url")
@@ -9,8 +12,14 @@ export async function withProvider(callback, run) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
   const secret = random()
   const pending = new Map()
+  let online = true
   const server = createServer(async (req, res) => {
     const { pathname, searchParams: params } = new URL(req.url, issuer)
+    if (pathname === "/discovery" && req.method === "PUT") {
+      online = params.get("online") === "true"
+      return res.writeHead(204).end()
+    }
+    if (!online) return res.writeHead(503).end()
     const json = body => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body))
     if (pathname === "/.well-known/openid-configuration") return json({
       issuer,
@@ -54,16 +63,21 @@ export async function withProvider(callback, run) {
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   const issuer = "http://127.0.0.1:" + server.address().port
+  const directory = mkdtempSync(join(tmpdir(), "blabbrr-oidc-"))
   try {
+    const file = join(directory, "secret")
+    writeFileSync(file, secret + "\n", { mode: 0o600 })
     await run({
       BLABBRR__OIDC_ENABLED: "true",
       BLABBRR__OIDC_ISSUER: issuer,
       BLABBRR__OIDC_CLIENT_ID: "chat",
-      BLABBRR__OIDC_CLIENT_SECRET: secret,
+      BLABBRR__OIDC_CLIENT_SECRET: random(),
+      BLABBRR__OIDC_CLIENT_SECRET_FILE: file,
       BLABBRR__OIDC_REDIRECT_URL: callback,
     })
   } finally {
     server.close()
     server.closeAllConnections()
+    rmSync(directory, { recursive: true, force: true })
   }
 }

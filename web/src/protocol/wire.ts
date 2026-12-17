@@ -291,9 +291,15 @@ export const mentionPreview = z.object({
   count: z.number().int().nonnegative(),
   hits: z.array(z.object({ message, before: z.string(), match: z.string(), after: z.string() })),
 })
-export const account = z.object({ oidc: z.boolean().optional(), username: z.string().min(1), uploadLimit: z.number().int().nonnegative().catch(0) })
+const signInPolicy = {
+  mode: z.enum(["setup", "password", "both", "oidc", "none"]).optional(),
+  oidc: z.boolean().optional(),
+  oidcAvailable: z.boolean().optional(),
+  autoRedirect: z.boolean().optional(),
+}
+export const account = z.object({ ...signInPolicy, method: z.enum(["password", "oidc"]).optional(), username: z.string().min(1), uploadLimit: z.number().int().nonnegative().catch(0) })
 export const uploaded = z.object({ url: z.string().min(1), name: z.string().min(1), size: z.number().int().positive() })
-export const setupState = z.object({ setupRequired: z.boolean(), oidc: z.boolean().optional() })
+export const setupState = z.object({ setupRequired: z.boolean(), ...signInPolicy })
 export const resetNotice = z.object({ head: id })
 
 const presetField = z.object({

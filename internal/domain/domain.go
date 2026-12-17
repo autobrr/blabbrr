@@ -393,6 +393,7 @@ type SignInIdentity struct {
 }
 
 type SignInSession struct {
+	HasPassword  bool
 	Identity     SignInIdentity
 	Method       SignInMethod
 	Stamp        string
