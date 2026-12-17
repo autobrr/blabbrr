@@ -334,11 +334,13 @@ impl Connection {
                         match std::panic::catch_unwind(|| images::prepare(&bytes, job, stopped))
                             .ok()??
                         {
-                            Prepared::Original => Some(size),
+                            Prepared::Original => Some(json!(size)),
+                            Prepared::Transparent => Some(json!("transparent")),
+                            Prepared::Unavailable => Some(json!("unavailable")),
                             Prepared::Clean(bytes) => {
                                 let length = bytes.len() as u64;
                                 ready.send(Source::Bytes(Arc::new(bytes))).ok()?;
-                                Some(length)
+                                Some(json!(length))
                             }
                         }
                     });

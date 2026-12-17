@@ -219,3 +219,28 @@ func TestLinkPreviewsStartOffAndTheHiddenSitesAreAListOfSiteNames(t *testing.T) 
 		t.Errorf("501 hidden sites were taken, want a refusal above 500")
 	}
 }
+
+func TestCleanedImagePreferences(t *testing.T) {
+	old := prefs.Decode([]byte(`{"revision":4,"networkIcons":false}`))
+	if old.ImageMode != "optimized" || old.ImageFormat != "webp" || old.ImageQuality != 85 || old.ImageEdge != 2048 {
+		t.Fatalf("existing account: %+v", old)
+	}
+	change := domain.PreferencesChange{ImageMode: new(domain.ImageResolution), ImageFormat: new(domain.ImageJPEG), ImageQuality: new(70), ImageEdge: new(4096)}
+	next, err := prefs.Apply(old, change)
+	if err != nil || next.NetworkIcons || next.Revision != 5 || next.ImageMode != "resolution" || next.ImageFormat != "jpeg" || next.ImageQuality != 70 || next.ImageEdge != 4096 {
+		t.Fatalf("saved: %+v (%v)", next, err)
+	}
+	doc, err := prefs.Encode(next)
+	if err != nil || differs(prefs.Decode(doc), next) {
+		t.Fatalf("reload: %s (%v)", doc, err)
+	}
+	for _, bad := range []domain.PreferencesChange{
+		{ImageMode: new(domain.ImageMode("original"))}, {ImageFormat: new(domain.ImageFormat("gif"))},
+		{ImageQuality: new(0)}, {ImageQuality: new(96)}, {ImageEdge: new(0)}, {ImageEdge: new(4097)},
+	} {
+		bad.NetworkIcons = new(true)
+		if kept, err := prefs.Apply(next, bad); err == nil || differs(kept, next) {
+			t.Fatalf("accepted invalid choice: %+v", kept)
+		}
+	}
+}

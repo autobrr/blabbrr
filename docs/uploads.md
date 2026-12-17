@@ -152,7 +152,14 @@ The web client stores approvals in the browser’s local storage under keys star
 
 After approval, attaching, pasting or dropping an ordinary file uploads it immediately. Anyone with the link can open it before you press Send. Send posts the link to IRC. Clearing the draft leaves the file public. Removing a file cannot recall cached or saved copies.
 
-Current web and Rune clients clean static JPEG, PNG and WebP images on your device before upload. **Optimized** saves a quality 85 WebP up to 2048 px on the longest side without enlarging smaller images. **Original resolution** saves a full-size lossless PNG. Both modes apply orientation, convert colors to sRGB, rebuild the image without source metadata, save HDR photos using the standard-range primary image without a gain map and assign a random filename. Update the web client and Rune on every device after upgrading. Older clients still upload original files without cleaning.
+Current web and Rune clients clean static JPEG, PNG and WebP images on your device before upload. Choose your defaults in **Settings → Uploads**. They apply to pasted and dropped images on all devices signed in to your account.
+
+- **Optimized** (the default) saves a WebP at quality 85 with a longest edge of 2048 px. You can choose WebP, JPEG or PNG and a longest edge of 1024, 2048 or 4096 px. Smaller images keep their size. WebP and JPEG offer quality 70, 85 or 95. PNG is lossless.
+- **Original resolution** saves a full-size lossless PNG.
+
+If JPEG would remove transparency, choose **Use PNG** or **Cancel**. If your device cannot save the chosen format, you can use another cleaned format when available, review the warning for **Original file** or cancel. These choices leave your defaults unchanged.
+
+Both modes apply orientation, convert colors to sRGB, rebuild the image without source metadata, save HDR photos using the standard-range primary image without a gain map and assign a random filename. Update the web client and Rune on every device after upgrading. Older clients still upload original files without cleaning.
 
 When choosing a cleanable image from the file picker, select **Optimized**, **Original resolution**, **Original file** or **Cancel**. In the paperclip dialog, you can also pick **Optimized**, **Original resolution** or **Original file** for images in the next paste or drop in that chat only. That choice clears after that paste or drop, when you switch chats, sign out or choose **Cancel**. Choosing **Original file** shows a warning for each file. Confirm to upload the original bytes with the selected filename and metadata unchanged.
 

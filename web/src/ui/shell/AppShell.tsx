@@ -492,6 +492,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             )}
             <AlertDialogFooter>
               <AlertDialogCancel>{upload.cancel}</AlertDialogCancel>
+              {upload.original && <Button type="button" variant="outline" onClick={() => session.answerUpload(buffer.id, upload.id, "original")}>{upload.original}</Button>}
               {upload.action && <Button type="button" onClick={() => {
                 if (menu) {
                   session.attachmentMenu(false)

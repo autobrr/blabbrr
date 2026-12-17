@@ -330,6 +330,7 @@ pub struct ImageChoice {
 
 #[derive(Deserialize)]
 pub struct UploadDialog {
+    pub original: Option<String>,
     pub id: u64,
     pub title: String,
     pub warning: String,

@@ -1,6 +1,7 @@
 use image::{
     DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits, RgbaImage,
-    codecs::png::PngEncoder, imageops::FilterType,
+    codecs::{jpeg::JpegEncoder, png::PngEncoder},
+    imageops::FilterType,
 };
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use rquickjs::{Context, Function, Object, Runtime, TypedArray};
@@ -11,6 +12,7 @@ use std::io::Cursor;
 #[serde(rename_all = "lowercase")]
 enum Format {
     Probe,
+    Jpeg,
     Webp,
     Png,
 }
@@ -46,6 +48,8 @@ fn inspect(bytes: &[u8], edge: u32) -> rquickjs::Result<Plan> {
 
 pub(crate) enum Prepared {
     Original,
+    Transparent,
+    Unavailable,
     Clean(Vec<u8>),
 }
 
@@ -68,9 +72,14 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
     }
     let orientation = decoder.orientation().ok()?;
     let profile = decoder.icc_profile().ok()?;
-    let mut pixels = DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
+    let decoded = DynamicImage::from_decoder(decoder).ok()?;
+    let alpha = decoded.color().has_alpha();
+    let mut pixels = decoded.into_rgba8();
     if stopped() {
         return None;
+    }
+    if alpha && matches!(job.format, Format::Jpeg) && pixels.pixels().any(|p| p[3] != 255) {
+        return Some(Prepared::Transparent);
     }
     if let Some(icc) = profile {
         let source = ColorProfile::new_from_slice(&icc).ok()?;
@@ -107,7 +116,14 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
     let pixels = picture.as_rgba8()?;
     let bytes = match job.format {
         Format::Probe => unreachable!(),
-        Format::Webp => webp(pixels, job.quality)?,
+        Format::Webp => webp(pixels, job.quality),
+        Format::Jpeg => {
+            let mut out = Vec::new();
+            JpegEncoder::new_with_quality(&mut out, job.quality)
+                .encode_image(pixels)
+                .ok()
+                .map(|()| out)
+        }
         Format::Png => {
             let mut out = Vec::new();
             PngEncoder::new(&mut out)
@@ -117,11 +133,11 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
                     pixels.height(),
                     image::ExtendedColorType::Rgba8,
                 )
-                .ok()?;
-            out
+                .ok()
+                .map(|()| out)
         }
     };
-    Some(Prepared::Clean(bytes))
+    Some(bytes.map_or(Prepared::Unavailable, Prepared::Clean))
 }
 
 fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
@@ -151,6 +167,35 @@ fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
+
+    #[test]
+    fn jpeg_checks_alpha_before_scaling_and_uses_the_chosen_quality() {
+        let mut image = RgbaImage::from_fn(2048, 512, |x, y| {
+            image::Rgba([x as u8, y as u8, (x ^ y) as u8, 255])
+        });
+        let render = |pixels: &RgbaImage, quality| {
+            let mut png = Cursor::new(Vec::new());
+            pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let job = serde_json::from_value(
+                serde_json::json!({"format":"jpeg", "quality":quality, "edge":1024}),
+            )
+            .unwrap();
+            prepare(png.get_ref(), job, || false).unwrap()
+        };
+        let mut sizes = Vec::new();
+        for quality in [70, 95] {
+            let Prepared::Clean(bytes) = render(&image, quality) else {
+                panic!("expected JPEG")
+            };
+            let photo =
+                image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+            assert_eq!((photo.width(), photo.height()), (1024, 256));
+            sizes.push(bytes.len());
+        }
+        assert!(sizes[1] > sizes[0]);
+        image.get_pixel_mut(1, 1)[3] = 254;
+        assert!(matches!(render(&image, 85), Prepared::Transparent));
+    }
 
     #[test]
     fn refuses_cmyk_profiles_on_decoded_rgba_pixels() {

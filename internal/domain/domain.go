@@ -265,7 +265,26 @@ const (
 	NetworkClickFold     NetworkClick = "fold"
 )
 
+type ImageMode string
+
+const (
+	ImageOptimized  ImageMode = "optimized"
+	ImageResolution ImageMode = "resolution"
+)
+
+type ImageFormat string
+
+const (
+	ImageWebP ImageFormat = "webp"
+	ImageJPEG ImageFormat = "jpeg"
+	ImagePNG  ImageFormat = "png"
+)
+
 type Preferences struct {
+	ImageMode         ImageMode    `json:"imageMode"`
+	ImageFormat       ImageFormat  `json:"imageFormat"`
+	ImageQuality      int          `json:"imageQuality"`
+	ImageEdge         int          `json:"imageEdge"`
 	DoNotDisturbUntil UnixMilli    `json:"doNotDisturbUntil,omitzero"`
 	Revision          int64        `json:"revision"`
 	StatusMessages    StatusMode   `json:"statusMessages"`
@@ -281,6 +300,10 @@ func (p Preferences) Quiet(now UnixMilli) bool {
 }
 
 type PreferencesChange struct {
+	ImageMode         *ImageMode    `json:"imageMode,omitzero"`
+	ImageFormat       *ImageFormat  `json:"imageFormat,omitzero"`
+	ImageQuality      *int          `json:"imageQuality,omitzero"`
+	ImageEdge         *int          `json:"imageEdge,omitzero"`
 	DoNotDisturbUntil *UnixMilli    `json:"doNotDisturbUntil,omitzero"`
 	StatusMessages    *StatusMode   `json:"statusMessages,omitzero"`
 	NetworkClick      *NetworkClick `json:"networkClick,omitzero"`

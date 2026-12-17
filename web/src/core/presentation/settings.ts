@@ -1,5 +1,6 @@
 import type { Message, NetworkStatus, Preferences, StatusMode } from "@/protocol"
 
+import { optimizedLabel } from "./upload"
 import { startOfDay } from "./day"
 import { sections, textLabels, type TextSize } from "./layout"
 
@@ -48,7 +49,7 @@ export function settingsSummaries({ preferences, networks, username }: Profile, 
     interface: `${textLabels[size]} text. Muted networks ${preferences.gatherMuted ? "gathered at the end" : "left in place"}.`,
     notifications: `${pings}. ${deviceLabels[device]}.`,
     networks: networkSummary(networks),
-    uploads: "Image settings and destinations",
+    uploads: preferences.imageMode === "resolution" ? "Original resolution, lossless PNG" : optimizedLabel(preferences),
     storage: "History, retention and channel types",
     account: username === null ? "Your account" : `Signed in as ${username}`,
   } satisfies Record<SettingsSection, string>

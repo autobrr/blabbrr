@@ -3042,12 +3042,16 @@ async function takeUpload(req, res) {
   if (name === "image.png") assert.deepEqual(bytes, readFileSync(new URL("../public/icon-192.png", import.meta.url)))
   if (name === "clip.mov") assert.equal(bytes.toString(), "original video")
   if (req.headers["content-type"]?.startsWith("image/")) {
-    assert.match(name, /^[a-f0-9-]{36}\.(png|webp)$/)
+    assert.match(name, /^[a-f0-9-]{36}\.(png|webp|jpeg)$/)
     const format = name.split(".").at(-1)
     assert.equal(req.headers["content-type"], "image/" + format)
     if (format === "png") {
       assert.equal(bytes.toString("ascii", 1, 4), "PNG")
       assert(!bytes.includes("eXIf") && !bytes.includes("iCCP") && !bytes.includes("cICP"))
+    } else if (format === "jpeg") {
+      assert.equal(bytes.readUInt16BE(), 0xffd8)
+      assert.equal(bytes.readUInt16BE(bytes.length - 2), 0xffd9)
+      assert(!bytes.includes("Exif") && !bytes.includes("Photoshop") && !bytes.includes("xmpmeta"))
     } else {
       assert.equal(bytes.toString("ascii", 8, 12), "WEBP")
       assert(bytes.includes("VP8 "))
@@ -3072,7 +3076,6 @@ async function takeUpload(req, res) {
 }
 
 async function checkDisplayP3(images) {
-  assert.deepEqual(images.map(image => image.format), ["webp", "png", "webp", "png"])
   const { browser, page } = await openPage(undefined, {}, { url: "data:text/html,<canvas></canvas>", ready: "canvas", signedIn: false })
   try {
     for (const { format, bytes } of images) {
@@ -3677,6 +3680,62 @@ async function retries(url) {
   } finally {
     await browser.close()
   }
+}
+
+async function imageSettings(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const panel = await openSettings(page, "uploads")
+    for (const [key, value, name] of [["imageFormat", "jpeg", "JPEG"], ["imageQuality", 95, "95"], ["imageEdge", 1024, "1024 px"]]) {
+      const choice = panel.getByRole("radio", { name, exact: true })
+      await choice.focus()
+      await savePreference(page, key, value, () => page.keyboard.press("Space"))
+    }
+    await dismissPanel(page, "settings")
+    const paste = async path => page.locator(".composer textarea").evaluate((field, source) => {
+      const data = new DataTransfer()
+      data.items.add(new File([Uint8Array.fromBase64(source)], "photo.png", { type: "image/png" }))
+      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    }, readFileSync(new URL(path, import.meta.url)).toString("base64"))
+    await paste("../src/core/media/display-p3.test.png")
+    await page.getByRole("button", { name: "Allow uploads" }).click()
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".jpeg "))
+    await page.setViewportSize({ width: 390, height: 800 })
+    const dialog = page.locator('[data-panel="upload"]')
+    for (const label of ["Cancel", "Use PNG"]) {
+      await paste("../public/icon-192.png")
+      await dialog.getByRole("button", { name: "Use PNG" }).waitFor()
+      assert.equal(await dialog.getByRole("button").count(), 2)
+      assert.equal(cleaned.length, 1)
+      await dialog.getByRole("button", { name: label }).click()
+      await dialog.waitFor({ state: "hidden" })
+    }
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".png "))
+    return preferenceSession.prefs
+  } finally {
+    await browser.close()
+  }
+}
+
+async function syncedImages() {
+  preferenceSession = { saved: [], prefs: preferences }
+  uploadBase = fileHost
+  uploadLimit = 1 << 20
+  await run("transfers::synced_images", imageSettings, () => controlledStream([{ ...snapshot, preferences: preferenceSession.prefs }]))
+  assert.deepEqual(preferenceSession.saved, [{ imageFormat: "jpeg" }, { imageQuality: 95 }, { imageEdge: 1024 }])
+  preferenceSession = undefined
+  uploadLimit = 0
+  const results = cleaned.splice(0)
+  assert.deepEqual(results.map(image => image.format), ["jpeg", "png", "jpeg", "png", "jpeg"])
+  const { bytes } = results.pop()
+  const frame = bytes.indexOf(Buffer.from([0xff, 0xc0]))
+  assert(frame > 0)
+  assert.equal(bytes.readUInt16BE(frame + 5), 256)
+  assert.equal(bytes.readUInt16BE(frame + 7), 1024)
+  const table = bytes.indexOf(Buffer.from([0xff, 0xdb]))
+  assert(table > 0)
+  assert.equal(bytes[table + 5], 2, "JPEG quality 95")
+  await checkDisplayP3(results.filter(image => image.format === "jpeg"))
 }
 
 async function composerUploads(url) {
@@ -4337,7 +4396,9 @@ try {
   let web
   await run("transfers::composer_uploads", async (url) => web = await composerUploads(url), () => uploadStream({ ...north, buffers: [north.buffers[0], directRoom] }))
   assert.deepEqual(uploads, web.requests)
+  assert.deepEqual(cleaned.map(image => image.format), ["webp", "png", "webp", "png"])
   await checkDisplayP3(cleaned.splice(0))
+  await syncedImages()
   uploadLimit = 0
   await run("mention_focus", mentionFocus, [channel])
   await run("chat_controls", chatControls, [channel])

@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest"
 
-import type { Preferences } from "@/protocol"
+import { defaultPreferences, type Preferences } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown } from "./preferences"
 
-const at = (revision: number, statusMessages: Preferences["statusMessages"]): Preferences => ({ revision, statusMessages, networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] })
+const at = (revision: number, statusMessages: Preferences["statusMessages"]): Preferences => ({ ...defaultPreferences, revision, statusMessages })
 
 describe("preferences", () => {
+  it("explains when an older server ignores the image choices but saves other edits", () => {
+    const pending = asked(emptyBook, { imageFormat: "jpeg", statusMessages: "each" })
+    const result = answered(pending.book, { saved: at(1, "each") })
+    expect(shown(result.book)).toEqual(at(1, "each"))
+    expect(result.book.problem).toContain("server")
+  })
+
   it("shows a change at once and sends it", () => {
     const step = asked(emptyBook, { statusMessages: "hidden" })
     expect(step.send).toEqual({ statusMessages: "hidden" })

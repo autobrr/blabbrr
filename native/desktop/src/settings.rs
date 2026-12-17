@@ -171,7 +171,10 @@ impl Window {
             body = body.padding(rem).gap(0.75 * rem);
         }
         match section {
-            Section::Chat | Section::Uploads => {
+            Section::Uploads => {
+                body = self.preference_controls(body, section, panel);
+            }
+            Section::Chat => {
                 body = self.preference_controls(body, section, panel);
             }
             Section::Interface => {

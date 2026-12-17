@@ -114,7 +114,15 @@ impl Window {
             settings::settings_button("upload-confirm", &prompt.action, true, rem)
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_upload(id, true, tx))
         });
-        dialog.finish(cancel, None, confirm)
+        let original = prompt.original.as_ref().map(|label| {
+            settings::settings_button("upload-original", label, false, rem).on_press(
+                move |s: &mut Window, tx: &mut Tx| {
+                    s.chat.image_mode(id, Some("original"));
+                    tx.focus("upload-cancel", false);
+                },
+            )
+        });
+        dialog.finish(cancel, original, confirm)
     }
 
     fn answer_upload(&mut self, id: u64, accept: bool, tx: &mut Tx) {

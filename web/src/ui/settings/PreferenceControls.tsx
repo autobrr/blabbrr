@@ -41,7 +41,7 @@ function Preference({ control }: { readonly control: Control }) {
   )
 }
 
-export function PreferenceControls({ section }: { readonly section: Control["section"] | "uploads" }) {
+export function PreferenceControls({ section }: { readonly section: Control["section"] }) {
   const controls = controlsFor(useSessionState((state) => state.preferences))
   const problem = useSessionState((state) => state.preferencesProblem)
   return (

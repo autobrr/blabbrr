@@ -27,5 +27,5 @@ export function originalMedia({ name, type, header = [] }: Attachment) {
     /^P[1-7]\s/.test(head) || (/^(?:\xef\xbb\xbf)?\s*</.test(head) && /<svg[\s/>]/i.test(head))
 }
 
-export { imageJob, limits, preferredImage, type ImageJob, type PrepareImage } from "./policy"
+export { alternatives, imageJob, limits, type ImageJob, type PrepareImage } from "./policy"
 export { checkProfile, cleanPng, inspect, isLossyWebp } from "./container"

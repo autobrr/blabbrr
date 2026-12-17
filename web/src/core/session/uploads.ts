@@ -1,12 +1,13 @@
-import type { Attachment, BufferId, ImageMode, UploadProgress, UploadPrompt } from "@/protocol"
+import type { Attachment, BufferId, ImageMode, OptimizedImage, UploadProgress, UploadPrompt } from "@/protocol"
 
-import { imageJob, originalMedia, preferredImage, type ImageJob } from "../media"
+import { alternatives, imageJob, originalMedia, type ImageJob } from "../media"
 import { ApiError, type Api } from "../transport"
 import type { Session, SessionOptions, SessionState } from "./session"
 
 type Hosting = SessionState["localHosting"]
 type Item = {
   file: Attachment
+  optimized: OptimizedImage
   mode: ImageMode | "choose"
   retry?: number
   attached: (url: string) => void
@@ -15,7 +16,8 @@ type Item = {
   phase:
     | { kind: "waiting" | "preparing" }
     | { kind: "choice"; source: Attachment; prompt: Extract<UploadPrompt, { kind: "image" }> }
-    | { kind: "ready"; output: Attachment; warnOriginal: boolean; confirmed?: boolean; failed?: boolean; prompt?: Exclude<UploadPrompt, { kind: "image" }> }
+    | { kind: "alternative"; source: Attachment; output: Attachment; prompt: Extract<UploadPrompt, { kind: "format" }> }
+    | { kind: "ready"; output: Attachment; warnOriginal: boolean; confirmed?: boolean; failed?: boolean; prompt?: Exclude<UploadPrompt, { kind: "image" | "format" }> }
     | { kind: "sending" | "refused"; output: Attachment }
 }
 type Queue = {
@@ -138,16 +140,29 @@ export function createUploads(
 
   async function prepareImage(room: BufferId, queue: Queue, item: Item, source: Attachment) {
     item.phase = { kind: "preparing" }
-    const job = imageJob(source, item.mode)
+    const job = imageJob(source, item.mode, item.optimized)
     if (job && image) {
       try {
-        const output = await convert(item, source, job)
+        let output = await convert(item, source, job)
+        const reason = typeof output === "string" ? output : null
+        let alternative: OptimizedImage["imageFormat"] | undefined
+        if (reason && job.format !== "probe") {
+          for (const format of alternatives(job.format, reason)) {
+            if (queue.items[0] !== item) return
+            output = await convert(item, source, { format, edge: job.edge, quality: item.optimized.imageQuality })
+            if (typeof output !== "string") {
+              alternative = format
+              break
+            }
+          }
+        }
+        if (typeof output === "string") throw Error("No cleaned format available")
         if (queue.items[0] !== item) {
           if (output !== source) output.release?.()
           return
         }
         if (job.format === "probe") {
-          item.phase = { kind: "choice", source, prompt: { id: ++attempt, kind: "image", name: source.name } }
+          item.phase = { kind: "choice", source, prompt: { id: ++attempt, kind: "image", name: source.name, optimized: item.optimized } }
           publish(room, queue)
           return
         }
@@ -155,8 +170,15 @@ export function createUploads(
           output.release?.()
           throw Error("Empty image")
         }
-        const type = `image/${job.format}` as const
-        const cleaned = { ...output, name: newTag() + "." + job.format, type, cleaned: type }
+        const format = alternative ?? job.format
+        const type = `image/${format}` as const
+        const cleaned = { ...output, name: newTag() + "." + format, type, cleaned: type }
+        if (reason && alternative) {
+          const prompt = { id: ++attempt, kind: "format", name: source.name, reason, requested: job.format, alternative } as const
+          item.phase = { kind: "alternative", source, output: cleaned, prompt }
+          publish(room, queue)
+          return
+        }
         item.phase = { kind: "ready", output: cleaned, warnOriginal: false }
       } catch {
         if (queue.items[0] !== item) return
@@ -251,12 +273,14 @@ export function createUploads(
     }
     const override = !picked && retry === undefined && room === state().active ? state().imageMode : null
     if (override) patch({ imageMode: null })
-    const mode = picked || retry !== undefined ? "choose" : override ?? preferredImage
+    const { imageMode, imageFormat, imageQuality, imageEdge } = state().preferences
+    const optimized = { imageFormat, imageQuality, imageEdge }
+    const mode = picked || retry !== undefined ? "choose" : override ?? imageMode
     const queue: Queue = existing ?? { destination: localHosting, items: [], failures: [], done: 0 }
     rooms.set(room, queue)
     const idle = queue.items.length === 0
     const done = files.map(file => new Promise<void>(resolve => {
-      queue.items.push({ file, mode, retry, attached, finish: resolve, phase: { kind: "waiting" } })
+      queue.items.push({ file, mode, optimized, retry, attached, finish: resolve, phase: { kind: "waiting" } })
     }))
     publish(room, queue)
     const first = queue.items[0]
@@ -290,6 +314,23 @@ export function createUploads(
         void prepareImage(room, queue, item, item.phase.source)
         publish(room, queue)
       }
+      return
+    }
+    if (item.phase.kind === "alternative") {
+      const { source, output, prompt } = item.phase
+      if (prompt.id !== id) return
+      if (accept === false) {
+        advance(room, queue)
+        return
+      }
+      if (accept === true) {
+        item.phase = { kind: "ready", output, warnOriginal: false }
+      } else if (accept === "original" && prompt.reason === "unavailable") {
+        output.release?.()
+        item.phase = { kind: "ready", output: source, warnOriginal: true }
+      } else return
+      publish(room, queue)
+      void run(room, queue, item)
       return
     }
     if (typeof accept !== "boolean" || item.phase.kind !== "ready" || item.phase.prompt?.id !== id) return

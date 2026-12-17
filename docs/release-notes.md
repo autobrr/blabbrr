@@ -28,6 +28,14 @@ Each device now asks you to approve the upload destination. Clients ask again wh
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
 
+### Image upload settings
+
+In **Settings → Uploads**, choose **Optimized** or **Original resolution** for pasted and dropped images across all your devices. You can change the optimized format, quality and longest edge. The default stays WebP at quality 85 and up to 2048 px.
+
+If JPEG would remove transparency, choose a cleaned PNG or cancel. The paperclip still lets you override the mode once. See [Before attaching a file](uploads.md#before-attaching-a-file) for formats and size limits.
+
+Update the server before changing image settings. If you roll back to an older server and edit any preference, the server resets your image choices to the defaults.
+
 ### Keep the desktop app in the tray
 
 Rune can keep running after you close its window. Under **Settings → Interface → Closing the window**, choose **Keep in the tray** (the menu bar on macOS). Closing the window then hides it, and notifications keep arriving. Click the icon to bring the window back, or right-click it to mute notification sounds or quit.
