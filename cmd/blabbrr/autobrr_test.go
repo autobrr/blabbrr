@@ -87,7 +87,7 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid(grant, true)
-	pass, err := accounts.SignInOIDC(ctx, id)
+	_, pass, err := accounts.SignInOIDC(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}

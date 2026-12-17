@@ -8,6 +8,7 @@ const required = {
   api: [
     "TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory",
     "TestOIDCSignIn",
+    "TestRuneOIDC",
     "TestPushFollowsTheSignedInDevice",
   ],
   push: [

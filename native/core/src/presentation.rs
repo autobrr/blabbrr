@@ -1558,7 +1558,9 @@ pub struct GatePanel {
 pub struct ProviderAction {
     pub action: String,
     pub unavailable: Option<String>,
-    pub web_only: String,
+    pub browser_waiting: String,
+    pub cancel: String,
+    pub failed: String,
 }
 
 #[derive(Deserialize, Debug)]

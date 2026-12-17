@@ -83,7 +83,7 @@ export function gatePanel(mode: GateMode, checking: boolean, access: Access = { 
     blocked: "Allow pop-ups for blabbrr and try again.",
     waiting: "Use the new tab to finish signing in.",
     cancel: "Cancel",
-    webOnly: "Use a browser to sign in with OpenID Connect.",
+    browserWaiting: "Finish signing in in your browser.",
   } : undefined
   return {
     ...panel, oidc,

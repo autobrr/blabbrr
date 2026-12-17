@@ -84,6 +84,20 @@ impl Chat {
         Some(format!("{root}/{query}"))
     }
 
+    pub fn redeem_provider(
+        &mut self,
+        code: String,
+        verifier: String,
+        store: Option<Arc<dyn SessionStore>>,
+    ) -> Option<()> {
+        let remember = store.is_some();
+        self.connection.as_mut()?.store = store;
+        self.apply(json!({"op":"authenticate", "login":{
+            "code":code, "verifier":verifier, "rememberMe":remember
+        }}))?;
+        Some(())
+    }
+
     pub fn authenticate(
         &mut self,
         username: &str,

@@ -423,12 +423,16 @@ version = "0.1.0"
 dependencies = [
  "blabbrr-core",
  "chrono",
+ "hex",
+ "httparse",
  "image",
+ "ring",
  "rune",
  "rune-kit-core",
  "rune-notify",
  "rune-text",
  "serde_json",
+ "url",
  "uuid",
 ]
 
