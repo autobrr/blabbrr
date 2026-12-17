@@ -626,10 +626,18 @@ func TestSayCanUseLabelsFirstOfferedAfterSignIn(t *testing.T) {
 			if err != nil || len(sent) != 1 || sent[0].Text != "HELLO" {
 				t.Fatalf("newly batched echo: %+v (%v)", sent, err)
 			}
-			if _, err := session.Say(t.Context(), "#closed", "again", ircconn.SayOptions{}); !errors.Is(err, ircconn.ErrRefused) {
-				t.Fatalf("wanted a labeled refusal, got %v", err)
+			sent, err = session.Say(t.Context(), "#closed", "again", ircconn.SayOptions{})
+			refused, ok := errors.AsType[ircconn.RefusedError](err)
+			if !ok || !errors.Is(err, ircconn.ErrRefused) || refused.Target != "#closed" || refused.Reason != "Cannot send to channel" || len(sent) != 0 {
+				t.Fatalf("wanted only a pinned refusal, got %+v (%v)", sent, err)
 			}
-			if extra := ownTalk(sink.settled(t, session)); len(extra) != 0 {
+			lines := sink.settled(t, session)
+			for _, line := range lines {
+				if line.Kind == domain.KindError {
+					t.Fatalf("the pinned refusal also appeared in chat: %+v", line)
+				}
+			}
+			if extra := ownTalk(lines); len(extra) != 0 {
 				t.Fatalf("extra copies: %+v", extra)
 			}
 		})
