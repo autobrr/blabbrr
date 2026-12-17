@@ -787,7 +787,7 @@ function answer(request: QueryInput) {
   }
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
   mentionPicker ??= createMentionPicker()
-  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading")
+  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading", session.getState().blowfish)
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected, note: mentionNote(panel, selected) }

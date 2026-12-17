@@ -1305,7 +1305,7 @@ describe("session", () => {
 
   it("keeps a Blowfish key away from a server that would pass the command to IRC as a raw line", async () => {
     const older = await started([])
-    for (const line of ["/setkey #lounge cbc:secret", " /SETKEY secret", "/sekey secret", "/blow secret", "/setinipw secret", "/keyx zeph", "/delkey"]) {
+    for (const line of ["/setkey #lounge cbc:secret", " /SETKEY secret", "/sekey secret", "/blow secret", "/setinipw secret", "/keyx zeph", "/delkey", "/topic+ the plan"]) {
       await expect(older.session.command(1, line)).rejects.toThrow("does not keep Blowfish keys")
     }
     expect(older.sends).toHaveLength(0)

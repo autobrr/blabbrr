@@ -19,9 +19,10 @@ type Props = {
   readonly network: NetworkStatus | null
   readonly timeline: Timeline | null
   readonly uploads: { readonly limit: number; readonly progress: UploadProgress | null }
+  readonly blowfish: boolean
 }
 
-export function Composer({ drafts, buffer, members, network, timeline, uploads }: Props) {
+export function Composer({ drafts, buffer, members, network, timeline, uploads, blowfish }: Props) {
   const lookups = useLookups()
   const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
@@ -57,7 +58,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
 
   const [mentions] = useState(createMentionPicker)
   const listing = focused ? mentions(
-    buffer, { text: draft.text, caret, dismissed }, timeline, members.list, network?.nick ?? "", members.state === "loading",
+    buffer, { text: draft.text, caret, dismissed }, timeline, members.list, network?.nick ?? "", members.state === "loading", blowfish,
   ) : null
   const selected = activeMention(listing, pointed)
 

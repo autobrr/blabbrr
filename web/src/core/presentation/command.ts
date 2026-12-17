@@ -115,10 +115,12 @@ const commands: readonly Command[] = [
   operator("/unzline", "IP", "Remove an IP ban."),
 ]
 
-export function commandSuggestions(prefix: string, room: string) {
+const keyCommands = ["/topic+", "/setkey", "/delkey", "/keyx"]
+
+export function commandSuggestions(prefix: string, room: string, blowfish = true) {
   const match = prefix.toLowerCase()
   const choices = commands.filter(([name, , , scope]) =>
-    name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")))
+    name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")) && (blowfish || !keyCommands.includes(name)))
   return room === "query" ? choices.map((entry) => entry[0] === "/whois" ? ["/whois", "[nick]", entry[2]] as const : entry) : choices
 }
 

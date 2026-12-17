@@ -418,7 +418,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
           <TimelineView noHover={noHover} hasBanner={banner !== null} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
-          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} uploads={uploads} />
+          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} uploads={uploads} blowfish={blowfish} />
         </>
       ) : content.kind === "welcome" ? (
         <section className="welcome">

@@ -204,7 +204,15 @@ func TestATopicThatOnlyLooksEncryptedOnceItsFormattingIsGoneIsNotOpened(t *testi
 }
 
 func TestAnEncryptedTopicIsMeasuredAgainstTheLineWhenTheServerNamesNoTopicLength(t *testing.T) {
-	started := startChatOn(t, simnet.Options{Lacks: []string{"TOPICLEN"}})
+	received := make(chan string, 64)
+	started := startChatOn(t, simnet.Options{Lacks: []string{"TOPICLEN"}, Received: func(line string) {
+		if strings.HasPrefix(line, "TOPIC #lounge :") {
+			select {
+			case received <- line:
+			default:
+			}
+		}
+	}})
 	ctx := t.Context()
 	lounge := started.bufferNamed(t, "#lounge")
 	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
@@ -218,8 +226,21 @@ func TestAnEncryptedTopicIsMeasuredAgainstTheLineWhenTheServerNamesNoTopicLength
 		t.Fatalf("the refusal %q names no length that fits on one line, or one from a topic length the server never named", err)
 	}
 	fits, _ := strconv.Atoi(digits)
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: "/topic+ " + strings.Repeat("k", fits+1), ClientTag: "topic-line-over"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a sealed topic one byte over the named length gave %v, want it refused", err)
+	}
 	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: "/topic+ " + strings.Repeat("k", fits), ClientTag: "topic-line-fits"}); err != nil {
 		t.Fatalf("the longest sealed topic that fits on one line gave %v", err)
+	}
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	select {
+	case line := <-received:
+		if relayed := len(":reader!reader@reader.sim ") + len(line) + len("\r\n"); relayed > 512 {
+			t.Fatalf("the sealed topic would reach others as a %d byte line, over the 512 IRC allows", relayed)
+		}
+	case <-deadline.C:
+		t.Fatal("the server never received the sealed topic")
 	}
 	started.waitFor(t, "the longest sealed topic, read", func(event domain.Event) bool {
 		changed, ok := event.(domain.BufferChanged)

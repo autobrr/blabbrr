@@ -7,5 +7,5 @@ export function keyCommand(text: string) {
   const line = text.replace(/^[\p{White_Space}\uFEFF]+/u, "")
   if (!line.startsWith("/") || line.startsWith("//")) return false
   const verb = (/^\/(\P{White_Space}*)/u.exec(line)?.[1] ?? "").toLowerCase()
-  return keyParts.some((part) => verb.includes(part)) || keyStarts.some((start) => verb.startsWith(start))
+  return verb === "topic+" || keyParts.some((part) => verb.includes(part)) || keyStarts.some((start) => verb.startsWith(start))
 }

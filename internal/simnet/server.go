@@ -799,10 +799,10 @@ func (s *Server) registerLocked(c *client) {
 	if s.options.StatusMsg != "" {
 		supported = append(supported, "STATUSMSG="+s.options.StatusMsg)
 	}
-	supported = slices.DeleteFunc(supported, func(token string) bool {
+	supported = append(supported[:1], slices.DeleteFunc(supported[1:], func(token string) bool {
 		name, _, _ := strings.Cut(token, "=")
 		return slices.Contains(s.options.Lacks, name)
-	})
+	})...)
 	s.sendLocked(c, "", "005", append(supported, "are supported by this server")...)
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")

@@ -120,6 +120,8 @@ it("suggests the key commands and never brings a typed key back", () => {
   expect(commandSuggestions("/key", "server").map(([name]) => name)).toEqual(["/keyx"])
   expect(commandSuggestions("/topic", "channel").map(([name]) => name)).toEqual(["/topic", "/topic+"])
   expect(commandSuggestions("/topic", "query")).toEqual([])
+  expect(commandSuggestions("/", "channel", false).map(([name]) => name).filter((name) => ["/topic+", "/setkey", "/delkey", "/keyx"].includes(name))).toEqual([])
+  expect(commandSuggestions("/topic", "channel", false).map(([name]) => name)).toEqual(["/topic"])
   for (const typed of ["/setkey hunter2", "/SETKEY #vault cbc:hunter2", "/setkey zeph hunter2", "/delkey", "/keyx zeph", "/setkye hunter2"]) {
     for (const room of ["channel", "query", "server"]) expect(recallable(typed, room)).toBe(false)
   }

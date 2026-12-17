@@ -28,7 +28,7 @@ Object.assign(messages[4], { kind: "topic", text: "Coffee break" })
 Object.assign(messages[5], { kind: "join", nick: "oak", text: "" })
 const head = messages.length
 const snapshot = {
-  head, networks: [{ id: 1, name: "North", nick: "fox", phase: "ready", revision: 1 }],
+  head, blowfish: true, networks: [{ id: 1, name: "North", nick: "fox", phase: "ready", revision: 1 }],
   buffers: [{ id: 3, network: 1, kind: "query", name: "maple", readUpTo: 2, newest: head, unread: head - 2, mentions: 0 }],
 }
 const rooms = {
