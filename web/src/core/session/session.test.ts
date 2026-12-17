@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
-import { ApiError, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
+import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
 import { createSession, type Session, type SessionOptions } from "./session"
 
 function message(id: number, extra: Partial<Message> = {}): Message {
@@ -2427,6 +2427,26 @@ describe("uploads", () => {
     uploadBase: "https://photos.test/", readBase: "https://public.test/",
   }
   const collection = (...destinations: typeof photos[]) => ({ services: ["chibisafe"], destinations })
+
+  it("keeps the draft and explains a transport refusal before requesting a key", async () => {
+    let calls = 0
+    const { upload, saveDestination } = createApi({
+      site: () => "http://chat.test/",
+      exchange: () => { calls++; return Promise.resolve({ status: 500, payload: null }) },
+    })
+    const built = await started([], { uploads: collection(photos) }, { upload, saveDestination })
+    const { session } = built
+    const change = { ...photos, apiKey: "replacement" }
+    await expect(session.submitForm(session.saveDestination(change))).rejects.toThrow("HTTPS before saving")
+    let draft = "unsent text"
+    const done = session.attach(1, [file("one.txt")], url => { draft += url })
+    session.answerUpload(1, prompt(built).id, 1)
+    await done
+    expect(progress(built)).toBeUndefined()
+    expect(session.getState().notice).toContain("HTTPS before uploading")
+    expect(draft).toBe("unsent text")
+    expect(calls).toBe(0)
+  })
 
   it("keeps a transfer across a reconnect and discards stale batches without interrupting other destinations", async () => {
     const built = await connect()

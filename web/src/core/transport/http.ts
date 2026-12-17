@@ -345,7 +345,7 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
 export function createApi(options: ApiOptions = {}): Api {
   const exchange = options.exchange ?? browserExchange(options)
   const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
-  const checkOperatorTransport = () => {
+  const checkTransport = (action: string) => {
     let site = options.site?.()
     if (!options.exchange) {
       const path = (options.root ?? "") + "/api"
@@ -353,8 +353,9 @@ export function createApi(options: ApiOptions = {}): Api {
     }
     if (site?.startsWith("https://")) return
     if (site && /^http:\/\/(?:127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/|$)/.test(site)) return
-    throw new ApiError("rejected", "Connect to blabbrr over HTTPS before signing in as an IRC operator.")
+    throw new ApiError("rejected", `Connect to blabbrr over HTTPS before ${action}.`)
   }
+  const checkOperatorTransport = () => checkTransport("signing in as an IRC operator")
   return {
     me: () => request("GET", "/api/auth/me", account),
     setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
@@ -421,7 +422,10 @@ export function createApi(options: ApiOptions = {}): Api {
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
-    saveDestination: change => request(change.version ? "PUT" : "POST", "/api/upload-destinations" + (change.version ? "/" + change.version.id : ""), destination, { body: change, sensitive: true }),
+    saveDestination: async change => {
+      if (change.apiKey) checkTransport("saving an upload key")
+      return request(change.version ? "PUT" : "POST", "/api/upload-destinations" + (change.version ? "/" + change.version.id : ""), destination, { body: change, sensitive: true })
+    },
     removeDestination: version => request("DELETE", "/api/upload-destinations/" + version.id, nothing, { body: version }),
     upload: async ({ name, size, file, cleaned, type }, onCancel, readBase, external) => {
       const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)
@@ -429,6 +433,7 @@ export function createApi(options: ApiOptions = {}): Api {
         const { version, service, uploadBase, readBase } = external.destination
         const mediaType = cleaned || type || "application/octet-stream"
         if (service !== "chibisafe" || !validAddress(uploadBase) || !validAddress(readBase)) throw new ApiError("rejected", "check the destination in Settings")
+        checkTransport("uploading to Chibisafe")
         const grant = await request("POST", `/api/upload-destinations/${version.id}/grant`, uploadGrant, {
           sensitive: true, onCancel, body: { version, size, mediaType },
         })

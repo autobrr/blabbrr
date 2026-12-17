@@ -109,6 +109,44 @@ fn operator_sign_in_does_not_prompt_or_send_over_remote_http() {
 }
 
 #[test]
+fn remote_http_refuses_destination_keys_and_grants_before_any_request() {
+    let mut initial = snapshot(6);
+    let mut photos = json!({
+        "name":"Photos","uploadBase":"https://put.test/","readBase":"https://get.test/",
+        "version":{"id":"photos","configuration":"a","credential":"b"},
+        "service":"chibisafe","credential":"saved","allowed":true
+    });
+    initial["uploads"] = json!({"services":["chibisafe"],"destinations":[photos]});
+    let mut chat = connected_at(initial, "http://chat.example.invalid/blabbrr/");
+    chat.http("/messages?");
+    photos["apiKey"] = json!("fixture");
+    chat.request(1, Call::SaveDestination(photos));
+    assert!(chat.effects.iter().any(|e| matches!(e,
+        Effect::Result { id: 1, error: Some(reason), .. } if reason.contains("HTTPS before saving")
+    )));
+    chat.attach(
+        3,
+        vec![Attachment::Bytes {
+            name: "notes.txt".into(),
+            bytes: b"notes".to_vec(),
+        }],
+        None,
+    );
+    chat.answer_upload(chat.upload.as_ref().unwrap().id, true);
+    assert!(
+        chat.session_notice
+            .as_deref()
+            .is_some_and(|text| text.contains("HTTPS before uploading"))
+    );
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { .. }))
+    );
+}
+
+#[test]
 fn a_form_dismissed_by_a_notification_still_reports_a_rejection() {
     let mut chat = connected();
     chat.request(1, Call::Remove(1));
