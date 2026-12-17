@@ -212,7 +212,7 @@ func TestUploadDestinationRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []PreparedUpload{{0, "image/png"}, {-1, "image/png"}, {101, "image/png"}, {1, "image/jpeg"}, {1, "image/*"}, {1, "image/png\r\n"}, {1, ""}, {1, "image/png; a=b"}} {
+	for _, file := range []PreparedUpload{{Size: 0, MediaType: "image/png"}, {Size: -1, MediaType: "image/png"}, {Size: 101, MediaType: "image/png"}, {Size: 1, MediaType: "image/jpeg"}, {Size: 1, MediaType: "image/*"}, {Size: 1, MediaType: "image/png\r\n"}, {Size: 1, MediaType: ""}, {Size: 1, MediaType: "image/png; a=b"}} {
 		refuseUpload(t, service, ivy, saved.Version, file)
 	}
 	if err := uploadAccounts(t, store).RevokeSession(ctx, ash); err != nil {

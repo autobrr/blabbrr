@@ -38,22 +38,30 @@ type UploadDestination struct {
 type PreparedUpload struct {
 	Size      int64
 	MediaType string
+	Name      string
 }
 
 type UploadGrant struct {
-	Endpoint UploadEndpoint
-	APIKey   string `json:"-"`
-	Token    string `json:"-"`
+	Endpoint    UploadEndpoint
+	PutURL      string `json:"-"`
+	Disposition string
+	APIKey      string `json:"-"`
+	Token       string `json:"-"`
 }
 
 type UploadPolicy map[string]UploadLimits
 
 var uploadServices = map[string]struct {
 	defaultReadOrigin bool
-	grant             func(UploadEndpoint, string) UploadGrant
+	grant             func(UploadEndpoint, string, PreparedUpload) (UploadGrant, error)
 }{
-	"chibisafe": {grant: func(e UploadEndpoint, key string) UploadGrant { return UploadGrant{Endpoint: e, APIKey: key} }},
-	"zipline":   {defaultReadOrigin: true, grant: func(e UploadEndpoint, token string) UploadGrant { return UploadGrant{Endpoint: e, Token: token} }},
+	"chibisafe": {grant: func(e UploadEndpoint, key string, _ PreparedUpload) (UploadGrant, error) {
+		return UploadGrant{Endpoint: e, APIKey: key}, nil
+	}},
+	"s3": {grant: signS3},
+	"zipline": {defaultReadOrigin: true, grant: func(e UploadEndpoint, token string, _ PreparedUpload) (UploadGrant, error) {
+		return UploadGrant{Endpoint: e, Token: token}, nil
+	}},
 }
 
 func SupportedUploads() UploadPolicy {
@@ -180,6 +188,9 @@ func (d *UploadDestinations) encodeEndpoint(endpoint UploadEndpoint) (string, er
 	if _, ok := d.policy[endpoint.Service]; !ok || !validUploadBase(endpoint.UploadBase) || !validUploadBase(endpoint.ReadBase) {
 		return "", ErrUploadRefused
 	}
+	if endpoint.Service == "s3" && !endpoint.validS3() {
+		return "", ErrUploadRefused
+	}
 	blob, err := json.Marshal(endpoint)
 	return string(blob), err
 }
@@ -254,7 +265,7 @@ func (d *UploadDestinations) Grant(ctx context.Context, session string, v Upload
 	if err := tx.Commit(); err != nil {
 		return UploadGrant{}, err
 	}
-	return service.grant(r.Endpoint, key), nil
+	return service.grant(r.Endpoint, key, file)
 }
 
 func storedUploadKeys(ctx context.Context, db queryer) ([]uploadRow, error) {

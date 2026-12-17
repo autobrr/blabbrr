@@ -1,0 +1,3 @@
+# Sign bucket uploads on the server
+
+To keep the secret access key on the server while devices upload directly under [ADR 0006](0006-upload-external-files-directly-from-each-device.md), use the AWS SDK for Go v2 SigV4 signer with explicit encrypted account credentials and no storage client. Each grant signs a single PUT for five minutes against the approved bucket and a fresh random object key with at least 128 bits of entropy, binding the prepared length, media type and disposition. The URL carries the access key ID and any session token and can overwrite that object until expiry, so the draft receives only the configured public read base and object key.

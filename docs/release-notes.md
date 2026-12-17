@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### S3-compatible uploads
+
+Add an S3-compatible bucket in **Settings → Uploads**. With external uploads enabled, allow `s3` if you restrict providers. The server signs a five-minute upload URL and keeps the secret access key. Each device sends files directly to the bucket. Files can be public before Send and after a failed upload. See [bucket permissions, CORS and expiration](uploads.md#host-files-in-an-s3-compatible-bucket).
+
 ### Invite commands
 
 In **Edit network**, enter the bot’s nick and message without `/msg`, for example `Gate invite`. blabbrr skips saved rows that start with a slash and tells you which row to fix in the server tab.
@@ -28,7 +32,7 @@ Switching hosts breaks old file links. Update proxy rules, monitors and saved Ru
 
 ### Direct external uploads
 
-Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe` and `zipline`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
+Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline` and `s3`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
 
 ### File uploads in chat
 

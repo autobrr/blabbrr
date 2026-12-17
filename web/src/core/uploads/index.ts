@@ -1,6 +1,17 @@
-import { chibisafeResult, ziplineResult, type UploadGrant } from "@/protocol"
+import { chibisafeResult, ziplineResult, type Destination, type UploadGrant } from "@/protocol"
 
-export type ProviderUpload = { name: string; header: "X-API-Key" | "Authorization"; key: string }
+export const s3MaxBytes = 5 * 1024 ** 3
+
+export function receivingAddress(d: Pick<Destination, "service" | "uploadBase" | "bucket" | "addressing">) {
+  if (d.service !== "s3") return d.uploadBase
+  const base = normalizeOrigin(d.uploadBase)
+  if (!d.bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(d.bucket) || d.bucket.includes("..") || !/^https:\/\/[^/]+\/$/.test(base)) return ""
+  if (d.addressing === "path") return base + d.bucket + "/"
+  if (d.addressing !== "virtual" || d.bucket.includes(".") || /^https:\/\/(?:\[|[0-9.]+[:/])/.test(base)) return ""
+  return "https://" + d.bucket + "." + base.slice(8)
+}
+
+export type ProviderUpload = { disposition: string } | { name: string; header: "X-API-Key" | "Authorization"; key: string }
 
 function normalizeOrigin(url: string) {
   return url.replace(/^https:\/\/[a-z0-9.:[\]-]+\//i, origin => origin.toLowerCase().replace(/:443\/$/, "/"))
@@ -74,6 +85,35 @@ export const uploadServices = [
     },
     authError: "check the Zipline token in Settings",
     fileError: "Zipline refused this file or file type",
+  },
+  {
+    id: "s3", label: "S3",
+    linkHint: "Anyone with the direct link can open the file before Send. The bucket owner controls expiry.",
+    sizeError: "S3 accepts up to 5 GiB per upload. Your bucket may allow less",
+    form: {
+      optionalRead: false, placeholder: "Credentials saved", clear: "Clear saved keys",
+      uploadHint: "Enter the HTTPS endpoint without the bucket name or path.",
+      readHint: "Enter the public address where the bucket serves files.",
+      editHint: "Changing the bucket, region, addressing or either URL clears credentials and resets approval.",
+      secret: "Secret access key", secretHint: "blabbrr encrypts the keys. Only the server needs the secret access key.",
+      missing: "Credentials required", unreadable: "Replace unreadable credentials",
+      required: "Enter the access key ID and secret access key.", invalid: "Check the credentials for spaces or invalid characters.",
+      moved: "Save the new bucket settings first, then edit the destination to add credentials.",
+    },
+    request(grant: UploadGrant, _name: string, destination: Destination) {
+      if (grant.service !== "s3") return
+      const base = receivingAddress(destination)
+      if (!base || !grant.putUrl.startsWith(base)) return
+      const match = /^([A-Z2-7]{26,}(?:\.[a-z0-9]{2,5})?)\?[^#\s]+$/.exec(grant.putUrl.slice(base.length))
+      if (!match?.[1] || !/[?&]X-Amz-Signature=/.test(grant.putUrl)) return
+      const link = grant.readBase + match[1]
+      return {
+        url: grant.putUrl, provider: { disposition: grant.disposition },
+        link(status: number) { if (status === 200) return link },
+      }
+    },
+    authError: "check the bucket credentials, region and permissions in Settings",
+    fileError: "the bucket refused this file",
   },
 ] as const
 

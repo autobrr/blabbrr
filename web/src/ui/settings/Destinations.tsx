@@ -82,24 +82,36 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
         </ToggleGroup>}
         {service.fields.map(field => {
           const { id, label } = field
+          if (field.choices) return <div key={id} className="form-field">
+            <Label>{label}</Label>
+            <ToggleGroup type="single" variant="outline" className="w-full" aria-label={label} value={draft[id]} disabled={busy}
+              onValueChange={value => { if (value) setDraft({ ...draft, [id]: value }) }}>
+              {Object.entries(field.choices).map(([key, text]) => (
+                <ToggleGroupItem key={key} value={key} className="min-h-9 min-w-0 flex-1 gap-2 px-3 data-[state=on]:pr-0 data-[state=on]:pl-6">
+                  {text}
+                  {key === draft[id] && <Check className="text-primary" aria-hidden />}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </div>
           const props = {
             id: "destination-" + id, value: draft[id],
-            disabled: busy || (id === "apiKey" && draft.clear),
+            disabled: busy || (!!field.secret && draft.clear),
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, [id]: event.target.value }),
           }
           return (
             <div className="form-field" key={id}>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <Label htmlFor={props.id}>{label}</Label>
-                {id === "apiKey" && draft.saved && draft.saved.credential !== "none" && <Label>
-                  <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true, apiKey: "" })} />
+                {field.clear && draft.saved && draft.saved.credential !== "none" && <Label>
+                  <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true, apiKey: "", accessKeyId: "", sessionToken: "" })} />
                   {service.clear}
                 </Label>}
               </div>
-              {id === "apiKey"
+              {field.secret
                 ? <SecretInput {...props} revealable={false} placeholder={!draft.clear && draft.saved?.credential === "saved" ? service.placeholder : ""} />
-                : <TextInput {...props} required={!("optional" in field && field.optional)} />}
-              {"hint" in field && <small>{"editHint" in field && draft.saved ? field.editHint : field.hint}</small>}
+                : <TextInput {...props} required={!field.optional} />}
+              {field.hint && <small>{field.editHint && draft.saved ? field.editHint : field.hint}</small>}
             </div>
           )
         })}

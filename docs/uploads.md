@@ -182,9 +182,43 @@ Cleaning applies only to static HEIC, JPEG, PNG and WebP images up to 50 MiB, up
 
 Wait until Rune finishes uploading before you edit the file. Rune reads from the open file as it uploads, so later edits can become part of the upload. Documents, videos, original files and other uncleaned files keep their filenames and metadata, and the server may replace spaces and special characters in the filename. Check the filename and remove sensitive metadata before attaching any uncleaned file. Removing image metadata alone can leave document properties, video location tracks and identifying details visible in the image itself.
 
-## Planning bucket CORS
+## Host files in an S3-compatible bucket
 
-Built-in hosting needs no bucket. For a future S3-compatible destination, this example allows browser uploads from the chat origin, including any nondefault port and excluding the path. It allows the signed content type and disposition headers. External bucket uploads are still under development.
+Built-in hosting needs no bucket. To upload directly to your own S3-compatible bucket, enable external uploads (`--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true`) and allow `s3` when using `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS`.
+
+### Bucket permissions
+
+Use a dedicated bucket for blabbrr uploads.
+
+- Grant the upload credentials `PutObject` only on that bucket. Do not grant read, list or delete permissions to the upload key.
+- Grant public read access for `GetObject` only and keep bucket listing disabled so visitors cannot list uploaded objects.
+
+### Destination settings
+
+Add the bucket in **Settings → Uploads** with these values.
+
+- **S3 endpoint URL** uses the HTTPS endpoint origin only, without the bucket name or path.
+- **Bucket** uses a lowercase bucket name.
+- **Region** uses the bucket region, or `auto` for R2.
+- **Addressing style** defaults to **Path** (`host/bucket/key`). Choose **Virtual-hosted** for `bucket.host/key`. Virtual-hosted style does not allow dotted bucket names.
+- **Public file URL** uses a separate public HTTPS base address for downloads, including any path prefix.
+- **Credentials** take an access key ID, a secret access key and an optional session token. blabbrr encrypts them on the server and replaces all three together whenever you update keys.
+
+Changing either URL, the bucket, the region or the addressing style clears the saved keys and requires new approval on each device.
+
+### Direct uploads, signing and privacy
+
+Clients upload directly to the bucket with a single `PUT` request up to 5 GiB. Your storage provider may allow less.
+
+For each upload, the blabbrr server picks a random object key and signs `Content-Length`, `Content-Type` and `Content-Disposition` for 5 minutes. Only JPEG, PNG, WebP, GIF, AVIF, MP4, WebM, MP3 and FLAC files with matching media types and extensions are marked to open inline. Other attachments download. The server cannot inspect the bytes. Serve files on an isolated origin that preserves these headers.
+
+During that 5-minute window, the signed upload URL can be reused to overwrite the same object. The signed URL includes the access key ID and the session token if set, never the secret access key. Keep query strings out of bucket, CDN and reverse proxy logs so presigned upload URLs and tokens are not stored there.
+
+Uploaded files may become public before you press Send and can remain public if an upload fails or you cancel it. blabbrr never posts links or retries failed uploads automatically.
+
+### Bucket CORS
+
+Browser uploads require a bucket CORS rule allowing `PUT` from your exact chat origin, including any nondefault port and excluding the path, with `Content-Type` and `Content-Disposition` allowed.
 
 ```json
 [
@@ -196,4 +230,23 @@ Built-in hosting needs no bucket. For a future S3-compatible destination, this e
 ]
 ```
 
-CORS does not grant permission to write or read objects. Scope write permissions to the upload prefix and plan expiration separately from chat history. Expiration also affects links in saved messages.
+CORS does not grant permission to write or read objects.
+
+### Lifecycle expiration
+
+Configure bucket lifecycle expiration separately from chat history. Expiring objects breaks links in older and saved messages. Adjust the day count and rule format to match your provider.
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "expire-uploads",
+      "Status": "Enabled",
+      "Filter": {},
+      "Expiration": {
+        "Days": 30
+      }
+    }
+  ]
+}
+```

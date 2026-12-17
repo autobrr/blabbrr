@@ -7,6 +7,7 @@ require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/alexedwards/scs/v2 v2.9.0
 	github.com/autobrr/autobrr v1.92.0
+	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/ergochat/irc-go v0.7.1-0.20260823204108-4f1eced8085d
 	github.com/go-chi/chi/v5 v5.5.0
@@ -33,6 +34,7 @@ require (
 )
 
 require (
+	github.com/aws/smithy-go v1.31.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect

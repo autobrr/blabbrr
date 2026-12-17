@@ -15,17 +15,23 @@ use std::{
     time::Duration,
 };
 #[derive(serde::Deserialize)]
-enum UploadHeader {
+pub(crate) enum UploadHeader {
     #[serde(rename = "X-API-Key")]
     ApiKey,
     Authorization,
 }
 
 #[derive(serde::Deserialize)]
-pub(crate) struct ProviderUpload {
-    header: UploadHeader,
-    key: String,
-    name: String,
+#[serde(untagged)]
+pub(crate) enum ProviderUpload {
+    Put {
+        disposition: String,
+    },
+    Multipart {
+        header: UploadHeader,
+        key: String,
+        name: String,
+    },
 }
 
 impl std::fmt::Debug for ProviderUpload {
@@ -512,27 +518,38 @@ impl Connection {
         timeout: Duration,
     ) {
         let media_type = media_type.unwrap_or_else(|| "application/octet-stream".into());
-        let (request, multipart) = if let Some(provider) = provider {
-            let header = match provider.header {
-                UploadHeader::ApiKey => "X-API-Key",
-                UploadHeader::Authorization => "Authorization",
-            };
-            let request = self.uploader.post(path).header(header, provider.key);
-            (request, Some((provider.name, media_type)))
-        } else {
-            let url = Url::parse(&self.url(path)).expect("validated API path");
-            let mut request = self
-                .uploader
-                .post(url.clone())
-                .header("X-Requested-With", "blabbrr")
-                .header(reqwest::header::CONTENT_TYPE, media_type);
-            if let Some(cookie) = self.jar.cookies(&url) {
-                request = request.header(reqwest::header::COOKIE, cookie);
+        let external = provider.is_some();
+        let (request, multipart) = match provider {
+            Some(ProviderUpload::Put { disposition }) => (
+                self.uploader
+                    .put(path)
+                    .header(reqwest::header::CONTENT_TYPE, media_type)
+                    .header(reqwest::header::CONTENT_DISPOSITION, disposition),
+                None,
+            ),
+            Some(ProviderUpload::Multipart { header, key, name }) => {
+                let header = match header {
+                    UploadHeader::ApiKey => "X-API-Key",
+                    UploadHeader::Authorization => "Authorization",
+                };
+                let request = self.uploader.post(path).header(header, key);
+                (request, Some((name, media_type)))
             }
-            (request, None)
+            None => {
+                let url = Url::parse(&self.url(path)).expect("validated API path");
+                let mut request = self
+                    .uploader
+                    .post(url.clone())
+                    .header("X-Requested-With", "blabbrr")
+                    .header(reqwest::header::CONTENT_TYPE, media_type);
+                if let Some(cookie) = self.jar.cookies(&url) {
+                    request = request.header(reqwest::header::COOKIE, cookie);
+                }
+                (request, None)
+            }
         };
         let request = request.timeout(timeout);
-        let file = if multipart.is_none() {
+        let file = if !external {
             self.held.get_mut(&handle).and_then(Held::for_upload)
         } else {
             self.held.remove(&handle)
@@ -549,7 +566,7 @@ impl Connection {
                     tokio::select! {
                         biased;
                         _ = stopped => None,
-                        answer = send_file(request, file, size, multipart) => Some(answer),
+                        answer = send_file(request, file, size, multipart, external) => Some(answer),
                     }
                 }),
                 Err(_) => Some((0, String::new())),
@@ -599,6 +616,7 @@ async fn send_file(
     file: Option<Held>,
     size: Option<u64>,
     multipart: Option<(String, String)>,
+    external: bool,
 ) -> (i32, String) {
     let unreadable = (-2, String::new());
     let Some(size) = size else { return unreadable };
@@ -634,7 +652,7 @@ async fn send_file(
             _ => return unreadable,
         },
     };
-    let external = multipart.is_some();
+    let put = external && multipart.is_none();
     let request = if let Some((name, media_type)) = multipart {
         let part = reqwest::multipart::Part::stream_with_length(body, size).file_name(name);
         let Ok(part) = part.mime_str(&media_type) else {
@@ -649,6 +667,12 @@ async fn send_file(
     match request.send().await {
         Ok(mut response) if external => {
             let status = i32::from(response.status().as_u16());
+            if put {
+                if status == 200 && !matches!(response.chunk().await, Ok(None)) {
+                    return (0, String::new());
+                }
+                return (status, String::new());
+            }
             let mut body = Vec::new();
             loop {
                 match response.chunk().await {
