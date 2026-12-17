@@ -11,7 +11,7 @@ blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected
 
 The container image `ghcr.io/autobrr/blabbrr:main` tracks unreleased changes on the `main` branch and may break at any time. To stay on a specific build, use `ghcr.io/autobrr/blabbrr:sha-<short>` with the first seven characters of the commit SHA.
 
-Install Go, Node.js, pnpm and Make. Run these commands from the repository root.
+Install Go, Node.js, pnpm, Make, Rust and Cargo, then add the WebAssembly target with `rustup target add wasm32-unknown-unknown`. Run these commands from the repository root.
 
 ```sh
 make build
@@ -489,6 +489,8 @@ location /blabbrr/ {
 ```
 
 ## Development
+
+Install Rust, Cargo and the [WebAssembly target](#run-your-own-server) before running `make demo` or `make dev` from the repository root, or `pnpm dev` from `web/`.
 
 The demo uses a local IRC simulator with 250,000 messages. No tracker account needed.
 

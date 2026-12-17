@@ -52,6 +52,24 @@ fn synced_images() {
         )
     );
     wait_for(&mut rt, |s| s.draft.text.ends_with(".jpeg "));
+    replace_input(&mut rt, "composer", "Album ");
+    rt.drop_files(
+        vec![
+            "web/src/core/media/pq.test.heic".into(),
+            "web/src/core/media/mirror.test.heic".into(),
+        ],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(rt.state.draft.text, "Album ");
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().action,
+        "Original file"
+    );
+    assert_focused(&rt, "upload-cancel");
+    click(&mut rt, "upload-cancel");
+    wait_for(&mut rt, |s| s.draft.text.ends_with(".jpeg "));
+    assert!(rt.state.draft.text.starts_with("Album "));
     assert_eq!(rt.state.chat.preferences, saved);
 }
 

@@ -12,3 +12,4 @@
 *.db-wal
 
 /native/target/
+/web/src/app/heic.wasm

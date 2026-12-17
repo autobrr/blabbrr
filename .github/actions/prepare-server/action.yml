@@ -14,5 +14,7 @@ runs:
         node-version: 26
         cache: pnpm
         cache-dependency-path: web/pnpm-lock.yaml
+    - run: rustup target add wasm32-unknown-unknown
+      shell: bash
     - run: make web
       shell: bash

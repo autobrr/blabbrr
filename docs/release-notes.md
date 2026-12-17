@@ -32,6 +32,10 @@ Each device now asks you to approve the upload destination. Clients ask again wh
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
 
+### HEIC photos
+
+The web client and Rune now [clean HEIC stills](uploads.md#before-attaching-a-file) on your device using your image upload settings. If you use a reverse proxy, make sure it serves the bundled `.wasm` files.
+
 ### Image upload settings
 
 In **Settings → Uploads**, choose **Optimized** or **Original resolution** for pasted and dropped images across all your devices. You can change the optimized format, quality and longest edge. The default stays WebP at quality 85 and up to 2048 px.

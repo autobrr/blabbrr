@@ -20,6 +20,7 @@ function themeBoot(): Plugin {
 
 export default defineConfig({
   base: "./",
+  assetsInclude: ["**/*.heic"],
   worker: { format: "es" },
   plugins: [
     react(),
