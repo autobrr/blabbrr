@@ -264,11 +264,11 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		}
 	}
 	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
-	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
+	accounts := auth.New(store, auth.Options{OIDC: policy})
+	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{CheckSession: api.PushEligibility(accounts), Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		return err
 	}
-	accounts := auth.New(store, auth.Options{OIDC: policy})
 	address := "http://" + config.Listen + base.Path()
 	if ready, err := accounts.Ready(ctx); err != nil {
 		return err

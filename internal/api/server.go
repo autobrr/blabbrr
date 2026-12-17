@@ -23,6 +23,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 	"github.com/s0up4200/blabbrr/internal/oidc"
@@ -71,6 +72,7 @@ type Server struct {
 	heartbeat time.Duration
 	sessions  *scs.SessionManager
 	notifier  *push.Notifier
+	pushMu    guard.Mutex
 	uploads   *uploads.Store
 	public    Public
 }
@@ -815,8 +817,12 @@ func publicMessage(err error) string {
 	return message
 }
 
-func (s *Server) pushKey(w http.ResponseWriter, _ *http.Request) {
-	respond(w, http.StatusOK, map[string]string{"publicKey": s.notifier.PublicKey()})
+func (s *Server) pushKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, struct {
+		PublicKey string `json:"publicKey"`
+		Session   string `json:"session"`
+	}{s.notifier.PublicKey(), push.SessionTag(sessionOf(r.Context()).SessionID)})
 }
 
 func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
@@ -830,8 +836,18 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	device := domain.PushDevice{Endpoint: body.Endpoint, P256dh: body.Keys.P256dh, Auth: body.Keys.Auth}
+	device := domain.PushDevice{SessionID: sessionOf(r.Context()).SessionID, Endpoint: body.Endpoint, P256dh: body.Keys.P256dh, Auth: body.Keys.Auth}
+	// A previous sign-in may have ended while its registration body was in flight.
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
+	if _, err := s.accounts.CheckSession(r.Context(), device.SessionID); err != nil {
+		s.fail(w, err)
+		return
+	}
 	if err := s.notifier.Register(r.Context(), device); err != nil {
+		if errors.Is(err, history.ErrNotFound) {
+			err = auth.ErrRefused
+		}
 		s.fail(w, err)
 		return
 	}
@@ -839,7 +855,7 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pushForget(w http.ResponseWriter, r *http.Request) {
-	if err := s.notifier.Forget(r.Context(), r.URL.Query().Get("endpoint")); err != nil {
+	if err := s.notifier.Forget(r.Context(), r.URL.Query().Get("endpoint"), sessionOf(r.Context()).SessionID); err != nil {
 		s.fail(w, err)
 		return
 	}

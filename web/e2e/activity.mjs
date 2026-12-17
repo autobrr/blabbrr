@@ -1753,6 +1753,104 @@ async function replyKeys(url) {
   }
 }
 
+function cleanupStream() {
+  const stream = controlledStream([north])
+  const requests = []
+  let version = 0
+  let checks = 0
+  let held
+  const respond = (path, res) => {
+    if (path === "/advance") {
+      if (held) {
+        held.resolve()
+        held = undefined
+      } else {
+        held = Promise.withResolvers()
+        const room = north.buffers[version === 30 ? 1 : 0]
+        for (let i = 0; i < 10; i++) stream.emit("buffer", { ...room, historyVersion: ++version })
+      }
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/storage/cleanup") {
+      const state = ++checks === 1 ? "running" : "done"
+      res.end(JSON.stringify({ id: "batch", state, removed: version, total: 40 }))
+    } else if (path === "/api/search") {
+      const params = new URL(res.req.url, "http://fixture").searchParams
+      const q = params.get("q")
+      const before = params.get("before")
+      requests.push([q, version, before])
+      const ids = version >= 20 ? [83, 82] : [84, 83, 82]
+      const remaining = q === "is:mention 81" ? [81] : ids.filter(id => !before || id < Number(before))
+      const hits = remaining.slice(0, 2).map(id => messages[id - 1])
+      const next = q === "is:mention 81" ? undefined : hits.at(-1)?.id ?? 80
+      const answer = () => res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits, next, empty: false }))
+      if (held && (q === "is:mention" || version === 40)) {
+        assert.ok(checks >= 2, "Search refreshed while cleanup was still running")
+        stream.emit("buffer", { ...north.buffers[1], historyVersion: version === 40 ? version : 0, mentions: version })
+        void held.promise.then(answer)
+      } else answer()
+    } else return stream(path, res)
+    return true
+  }
+  return Object.assign(respond, {
+    verify: () => assert.deepEqual(requests, [
+      ["is:mention", 0, null], ["is:mention", 0, "83"],
+      ["is:mention", 10, null], ["is:mention", 10, "83"],
+      ["is:mention", 20, null], ["is:mention", 20, "82"],
+      ["is:mention", 30, null], ["is:mention 81", 30, null], ["is:mention 81", 40, null],
+    ]),
+  })
+}
+
+async function searchCleanup(url) {
+  const { browser, page } = await openHistory(url, ".stage-head")
+  try {
+    await page.getByRole("button", { name: "Show mentions of you" }).click()
+    const input = page.getByRole("searchbox", { name: "Search history" })
+    const hits = page.locator(".hit-text")
+    const selected = page.locator('.hit[aria-selected="true"] .hit-text')
+    await page.getByRole("button", { name: "Show older results" }).click()
+    await hits.nth(2).waitFor()
+    await input.press("ArrowDown")
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    assert.deepEqual(await selected.allTextContents(), ["Line 83"])
+    await input.press("ArrowDown")
+    await input.press("ArrowDown")
+    await input.press("ArrowUp")
+    assert.ok(await page.locator(".search-results .more").isDisabled())
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor({ state: "hidden" })
+    assert.deepEqual(await hits.allTextContents(), ["Line 84", "Line 83", "Line 82"])
+    assert.deepEqual(await selected.allTextContents(), ["Line 83"])
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    await input.press("ArrowUp")
+    await input.press("Enter")
+    await hits.first().dispatchEvent("click")
+    assert.ok(await input.isVisible())
+    await input.press("ArrowDown")
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor({ state: "hidden" })
+    assert.deepEqual(await hits.allTextContents(), ["Line 83", "Line 82"])
+    assert.deepEqual(await selected.allTextContents(), ["Line 83"])
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    await input.fill("81")
+    await page.getByText("Line 81", { exact: true }).and(hits).waitFor()
+    await advance(url)
+    assert.deepEqual(await selected.allTextContents(), ["Line 81"])
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    await input.press("Enter")
+    await input.waitFor({ state: "hidden", timeout: 2000 })
+    await advance(url)
+    return {}
+  } finally {
+    await browser.close()
+  }
+}
+
 async function searchEdits(url) {
   const phone = await openHistory(url, ".stage-head", "meridian", { hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
   try {
@@ -2945,7 +3043,9 @@ function deviceStream(unreadChannel) {
   const changes = [Promise.withResolvers(), Promise.withResolvers()]
   let submitted = 0
   let answered = 0
-  return (path, res) => {
+  let expired = false
+  let refused = 0
+  const respond = (path, res) => {
     if (path === "/api/auth/password") {
       const index = submitted++
       void changes[index].promise.then(() => {
@@ -2953,12 +3053,22 @@ function deviceStream(unreadChannel) {
         res.end(JSON.stringify(index ? { username: "fox" } : { error: "The password change was refused" }))
       })
     } else if (path === "/advance") {
-      changes[answered++].resolve()
+      if (answered < changes.length) changes[answered++].resolve()
+      else expired = true
       res.writeHead(204)
       res.end()
+    } else if (path === "/api/auth/me" && expired) {
+      refused++
+      res.writeHead(401)
+      res.end('{"error":"Sign in again."}')
+      if (refused === 2) expired = false
     } else return stream(path, res)
     return true
   }
+  respond.verify = () => {
+    if (submitted) assert.equal(refused, 2, "the queued alert and the tap both checked the expired session")
+  }
+  return respond
 }
 
 async function devicePermission(url) {
@@ -3958,6 +4068,7 @@ try {
   may = []
   roster = undefined
   await run("search_edits", searchEdits, [channel])
+  await run("search_cleanup", searchCleanup, cleanupStream)
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])

@@ -53,11 +53,16 @@ pub(super) struct Alerts {
     retry: Option<Retry>,
     waiting: HashMap<u64, Waiting>,
     launch: Option<(u64, u64)>,
+    pub(super) opening: Option<(u64, u64, u64)>,
+    pub(super) delivery: Option<u64>,
 }
 
 impl Window {
     pub(super) fn reset_notification_session(&mut self) {
         self.alerts.launch = None;
+        self.alerts.opening = None;
+        self.alerts.delivery = None;
+        self.alerts.waiting.clear();
         self.settings["notificationSession"] = json!(uuid::Uuid::new_v4().to_string());
     }
 
@@ -68,7 +73,7 @@ impl Window {
         }
     }
 
-    pub(super) fn open_notification(&mut self, session: &str, room: u64, id: u64, tx: &mut Tx) {
+    pub(super) fn open_notification(&mut self, session: &str, room: u64, id: u64) {
         if self.settings["notificationSession"] != session || self.signing_out.is_some() {
             return;
         }
@@ -76,10 +81,51 @@ impl Window {
             self.alerts.launch = Some((room, id));
             return;
         }
-        self.receive(
-            Event::Input(json!({"op":"notification","room":room,"id":id}).into()),
-            tx,
-        );
+        self.ticket += 1;
+        self.alerts.opening = Some((self.ticket, room, id));
+        self.chat.request(self.ticket, Call::CheckSession);
+    }
+
+    pub(super) fn notification_response(
+        &mut self,
+        ticket: u64,
+        allowed: bool,
+        tx: &mut Tx,
+    ) -> bool {
+        let active = allowed && self.signing_out.is_none() && self.chat.auth == Auth::Open;
+        if let Some((_, room, id)) = self
+            .alerts
+            .opening
+            .take_if(|(pending, _, _)| *pending == ticket)
+        {
+            if active {
+                self.receive(
+                    Event::Input(json!({"op":"notification","room":room,"id":id}).into()),
+                    tx,
+                );
+            }
+            return true;
+        }
+        if self.alerts.delivery != Some(ticket) {
+            return false;
+        }
+        self.alerts.delivery = None;
+        let waiting = std::mem::take(&mut self.alerts.waiting);
+        if active
+            && self.device_state() == DeviceState::On
+            && let Some(device) = &self.device
+        {
+            for Waiting { alert, expires } in waiting.into_values() {
+                if tx.clock() < expires && self.needs_alert(&alert) {
+                    device.post(
+                        string(&self.settings["notificationSession"]),
+                        self.settings["silent"] == true,
+                        alert,
+                    );
+                }
+            }
+        }
+        true
     }
 
     pub(super) fn device_state(&self) -> DeviceState {
@@ -169,24 +215,26 @@ impl Window {
         if self.alerts.request.take().is_some() && status.is_allowed() {
             self.enable_alerts(true);
         }
-        let waiting = std::mem::take(&mut self.alerts.waiting);
-        if self.device_state() == DeviceState::On
-            && let Some(device) = &self.device
+        let mut waiting = std::mem::take(&mut self.alerts.waiting);
+        self.alerts.delivery = None;
+        if self.signing_out.is_some()
+            || self.chat.auth != Auth::Open
+            || self.device_state() != DeviceState::On
         {
-            for Waiting { alert, expires } in waiting.into_values() {
-                if now < expires && self.needs_alert(&alert) {
-                    device.post(
-                        string(&self.settings["notificationSession"]),
-                        self.settings["silent"] == true,
-                        alert,
-                    );
-                }
-            }
+            return;
+        }
+        waiting.retain(|_, entry| entry.expires > now && self.needs_alert(&entry.alert));
+        if !waiting.is_empty() {
+            self.alerts.waiting = waiting;
+            self.ticket += 1;
+            self.alerts.delivery = Some(self.ticket);
+            self.chat.request(self.ticket, Call::CheckSession);
         }
     }
 
     fn enable_alerts(&mut self, on: bool) {
         if !on {
+            self.alerts.delivery = None;
             self.alerts.waiting.clear();
             self.alerts.retry = None;
             self.alerts.check += 1;
@@ -251,7 +299,9 @@ impl Window {
     }
 
     pub(super) fn notify(&mut self, alert: Notification, tx: &mut Tx) {
-        if self.device.is_none()
+        if self.signing_out.is_some()
+            || self.chat.auth != Auth::Open
+            || self.device.is_none()
             || self.settings["notifications"] != true
             || !self.needs_alert(&alert)
         {

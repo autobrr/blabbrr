@@ -38,8 +38,12 @@ const session = createSession({ api, openStream: (handlers) => openStream(handle
 followNotifications(session, asked)
 const alerts = createAlerts({ api, port: browserPushPort() })
 let previous = remembered
+let live = false
 session.subscribe(() => {
-  const active = session.getState().active
+  const { active, auth, link } = session.getState()
+  const connected = auth === "open" && link === "live"
+  if (connected && !live) void alerts.refresh()
+  live = connected
   if (active !== null && active !== previous) {
     previous = active
     lastRoom.write(active)
@@ -67,4 +71,3 @@ createRoot(root).render(
   </StrictMode>,
 )
 registerServiceWorker()
-void alerts.refresh()

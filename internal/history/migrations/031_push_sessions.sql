@@ -1,0 +1,1 @@
+ALTER TABLE push_devices ADD COLUMN sign_in_id TEXT NOT NULL DEFAULT '';

@@ -141,6 +141,8 @@ impl Window {
                             }
                         }
                     }
+                } else if self.notification_response(id, result.is_ok(), tx) {
+                    return;
                 } else if let Some(key) = self.media_response(id) {
                     self.save_card(key, result.unwrap_or_default())
                 } else {
@@ -189,8 +191,7 @@ impl Window {
         if matches!(self.screen, Screen::Search)
             && searched.is_some_and(|version| version != self.search_revision())
         {
-            self.form.data = serde_json::Value::Null;
-            self.search(false);
+            self.history_changed(tx);
         }
         if let Screen::Remove(id) = self.screen
             && !self.chat.networks.iter().any(|network| network.id == id)
@@ -796,8 +797,9 @@ fn app() -> App<Window> {
             let permission = s.poll_permission(now, tx);
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
+            let search = s.poll_search(now, tx);
             s.poll_flash(now, tx);
-            s.poll_notices(now, tx) || preview || copied || permission
+            s.poll_notices(now, tx) || preview || copied || permission || search
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })

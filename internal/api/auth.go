@@ -141,6 +141,8 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
 	pass, err := s.accounts.ChangePassword(r.Context(), s.pass(r.Context()), body.CurrentPassword, body.NewPassword)
 	if err != nil {
 		s.fail(w, err)
@@ -148,7 +150,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info().Msg("password changed, every other sign-in ended")
 	if s.holdPass(w, r, pass) {
-		respond(w, http.StatusOK, s.holder(sessionOf(r.Context()).Holder))
+		session := sessionOf(r.Context())
+		// Writing the response commits the replacement session through scs.
+		respond(w, http.StatusOK, s.holder(session.Holder))
+		s.notifier.RenewSession(context.WithoutCancel(r.Context()), session.SessionID, auth.SessionID(s.sessions.Token(r.Context())))
 	}
 }
 

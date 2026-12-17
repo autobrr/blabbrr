@@ -407,7 +407,8 @@ type PushKeys struct {
 }
 
 type PushDevice struct {
-	Endpoint string
-	P256dh   string
-	Auth     string
+	SessionID string
+	Endpoint  string
+	P256dh    string
+	Auth      string
 }

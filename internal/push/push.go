@@ -1,10 +1,10 @@
 package push
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/ecdh"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json/v2"
@@ -42,7 +42,8 @@ type Store interface {
 	KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (domain.PushKeys, error)
 	PushDevices(ctx context.Context) ([]domain.PushDevice, error)
 	SavePushDevice(ctx context.Context, device domain.PushDevice, added domain.UnixMilli, keep int) error
-	DropPushDevice(ctx context.Context, endpoint string) error
+	DropPushDevice(ctx context.Context, endpoint, sessionID string) error
+	RenewPushSession(ctx context.Context, previous, current string) error
 }
 
 type Buffers interface {
@@ -56,6 +57,7 @@ type Feed interface {
 }
 
 type Options struct {
+	CheckSession func(context.Context, string) (bool, error)
 	DoNotDisturb func() bool
 	Contact      string
 	Hold         time.Duration
@@ -86,6 +88,9 @@ type held struct {
 }
 
 func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, options Options) (*Notifier, error) {
+	if options.CheckSession == nil {
+		return nil, errors.New("push: missing session check")
+	}
 	private, public, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
 		return nil, fmt.Errorf("make the push keys: %w", err)
@@ -145,14 +150,53 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 	if n.keys.Private == "" {
 		return fmt.Errorf("%w: notifications are off on this server until its encryption key is restored", ErrInvalid)
 	}
+	if device.SessionID == "" {
+		return ErrInvalid
+	}
 	if err := check(device); err != nil {
 		return err
+	}
+	devices, err := n.store.PushDevices(ctx)
+	if err != nil {
+		return err
+	}
+	if len(devices) >= deviceLimit && !slices.ContainsFunc(devices, func(d domain.PushDevice) bool { return d.Endpoint == device.Endpoint }) {
+		for _, previous := range devices {
+			if previous.SessionID == "" {
+				break
+			}
+			eligible, err := n.options.CheckSession(ctx, previous.SessionID)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				if err := n.Forget(ctx, previous.Endpoint, previous.SessionID); err != nil {
+					return err
+				}
+				break
+			}
+		}
 	}
 	return n.store.SavePushDevice(ctx, device, domain.UnixMilli(time.Now().UnixMilli()), deviceLimit)
 }
 
-func (n *Notifier) Forget(ctx context.Context, endpoint string) error {
-	return n.store.DropPushDevice(ctx, endpoint)
+func (n *Notifier) Forget(ctx context.Context, endpoint, sessionID string) error {
+	return n.store.DropPushDevice(ctx, endpoint, sessionID)
+}
+
+func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {
+	if previous == "" || current == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, n.options.Timeout)
+	defer cancel()
+	if eligible, err := n.options.CheckSession(ctx, current); err != nil || !eligible {
+		n.log.Error().Err(err).Msg("could not confirm the new sign-in for notifications")
+		return
+	}
+	if err := n.store.RenewPushSession(ctx, previous, current); err != nil {
+		n.log.Error().Err(err).Msg("could not renew notifications after the password changed")
+	}
 }
 
 func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, error)) error {
@@ -288,26 +332,41 @@ func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 		n.log.Error().Err(err).Msg("could not load the devices to notify")
 		return
 	}
-	payload, err := json.Marshal(note)
-	if err != nil {
-		n.log.Error().Err(err).Msg("could not encode a notification")
-		return
-	}
 	var sending sync.WaitGroup
 	for _, device := range devices {
-		own := bytes.Clone(payload)
-		sending.Go(func() { n.send(ctx, device, own, message.Buffer) })
+		if device.SessionID != "" {
+			sending.Go(func() { n.send(ctx, device, note) })
+		}
 	}
 	sending.Wait()
 }
 
-func (n *Notifier) send(ctx context.Context, device domain.PushDevice, payload []byte, buffer domain.BufferID) {
+func SessionTag(id string) string {
+	digest := sha256.Sum256([]byte("push:" + id))
+	return base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+func (n *Notifier) send(ctx context.Context, device domain.PushDevice, note Note) {
+	payload, err := json.Marshal(struct {
+		Note
+		Session string `json:"session"`
+	}{note, SessionTag(device.SessionID)})
+	if err != nil {
+		n.log.Error().Err(err).Msg("could not encode a notification")
+		return
+	}
+	if eligible, err := n.options.CheckSession(ctx, device.SessionID); err != nil || !eligible {
+		if err != nil {
+			n.log.Error().Err(err).Msg("could not check a notification session")
+		}
+		return
+	}
 	response, err := webpush.SendNotificationWithContext(ctx, payload,
 		&webpush.Subscription{Endpoint: device.Endpoint, Keys: webpush.Keys{P256dh: device.P256dh, Auth: device.Auth}},
 		&webpush.Options{
 			HTTPClient:      n.options.Client,
 			Subscriber:      n.options.Contact,
-			Topic:           topicOf(buffer),
+			Topic:           topicOf(note.Buffer),
 			TTL:             ttlSeconds,
 			Urgency:         webpush.UrgencyHigh,
 			VAPIDPublicKey:  n.keys.Public,
@@ -321,7 +380,7 @@ func (n *Notifier) send(ctx context.Context, device domain.PushDevice, payload [
 	answer, _ := io.ReadAll(io.LimitReader(response.Body, reasonBytes))
 	switch {
 	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone:
-		if err := n.store.DropPushDevice(ctx, device.Endpoint); err != nil {
+		if err := n.store.DropPushDevice(ctx, device.Endpoint, device.SessionID); err != nil {
 			n.log.Error().Err(err).Msg("could not forget a device that is gone")
 		}
 	case response.StatusCode >= http.StatusMultipleChoices:

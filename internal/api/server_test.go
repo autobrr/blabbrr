@@ -80,7 +80,8 @@ func (s signedIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs.FS) Parts {
 	t.Helper()
-	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{Hold: 50 * time.Millisecond, DoNotDisturb: chat.DoNotDisturb})
+	accounts := auth.New(store, auth.Options{})
+	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{CheckSession: PushEligibility(accounts), Hold: 50 * time.Millisecond, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs
 			t.Error(err)
 		}
 	})
-	return Parts{Chat: chat, History: store.Reader(), Accounts: auth.New(store, auth.Options{}), Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: site, Log: zerolog.Nop()}
+	return Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: site, Log: zerolog.Nop()}
 }
 
 func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {
