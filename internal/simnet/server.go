@@ -53,6 +53,8 @@ type Options struct {
 	MotdOnAsk    bool
 	MotdReplies  map[string][]string
 	Lacks        []string
+	Withdraws    []string
+	SilentDel    bool
 	Rewrite      func(text string) string
 	NickLength   int
 	ListLimit    int
@@ -592,7 +594,15 @@ func (s *Server) capLocked(c *client, params []string) {
 		c.negotiate = true
 		s.sendLocked(c, "", "CAP", "*", "LS", strings.Join(s.offeredLocked(), " "))
 	case "REQ":
-		c.negotiate = true
+		if c.registered && s.holding {
+			s.held = append(s.held, func() {
+				if _, connected := s.clients[c]; connected {
+					s.capLocked(c, params)
+				}
+			})
+			return
+		}
+		c.negotiate = !c.registered
 		requested := strings.Fields(lastParam(params))
 		if !slices.ContainsFunc(requested, func(name string) bool { return !s.offersLocked(name) }) {
 			for _, name := range requested {
@@ -608,10 +618,21 @@ func (s *Server) capLocked(c *client, params []string) {
 	}
 }
 
+func (s *Server) Offer(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Lacks = slices.DeleteFunc(slices.Clone(s.options.Lacks), func(name string) bool { return slices.Contains(names, name) })
+	for c := range s.clients {
+		if c.registered && c.caps["cap-notify"] {
+			s.sendLocked(c, "", "CAP", c.nick, "NEW", strings.Join(names, " "))
+		}
+	}
+}
+
 func (s *Server) offeredLocked() []string {
 	offered := []string{
 		"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify",
-		"batch", "echo-message", "labeled-response",
+		"batch", "echo-message", "labeled-response", "cap-notify",
 	}
 	if len(s.options.Upstreams) > 0 {
 		offered = append(offered, upstreamsCap)
@@ -752,6 +773,12 @@ func (s *Server) registerLocked(c *client) {
 	}
 	c.registered = true
 	s.numericLocked(c, "001", "Welcome to Simnet "+c.nick)
+	for _, name := range s.options.Withdraws {
+		delete(c.caps, name)
+	}
+	if len(s.options.Withdraws) > 0 && c.caps["cap-notify"] && !s.options.SilentDel {
+		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
+	}
 	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")

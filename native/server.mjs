@@ -5,6 +5,7 @@ import { run } from "./fixtures.mjs"
 const required = {
   archtest: ["TestEveryChannelSendCanGiveUp", "TestStuckSendsAreFound"],
   simnet: ["TestChurnKeepsDemoRoles"],
+  ircconn: ["TestSayThroughSojuWithoutUpstreamLabels", "TestSayConfirmsOnThePlainEchoAfterLabelsDisappear", "TestSayTracksLabelsAndReplyTagsAcrossUpstreamChanges"],
   api: [
     "TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory",
     "TestOIDCSignIn",

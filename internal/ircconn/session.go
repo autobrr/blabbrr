@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"math/rand/v2"
 	"net"
 	"slices"
@@ -99,6 +98,7 @@ type Config struct {
 	Timing          Timing
 	Live            bool
 	OnSupport       func(Support)
+	OnMissedEcho    func()
 }
 
 type Support struct {
@@ -179,7 +179,7 @@ type Session struct {
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
-	caps          map[string]string
+	caps          map[string]bool
 	awaited       []*awaited
 	inquiries     []*inquiry
 	ignored       []string
@@ -256,10 +256,6 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	if action {
 		limit -= actionOverhead
 	}
-	var tags map[string]string
-	if s.negotiated(tagsCap) && options.ReplyMsgID != "" {
-		tags = map[string]string{replyTag: options.ReplyMsgID, draftReply: options.ReplyMsgID}
-	}
 	pieces := Split(text, limit)
 	if len(pieces) == 0 {
 		return nil, ErrEmpty
@@ -284,7 +280,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if action {
 			payload = actionPrefix + piece + ctcpDelimiter
 		}
-		got, err := s.transmit(ctx, command, target, payload, tags, patience)
+		got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience)
 		if err != nil {
 			return lines, fmt.Errorf("%w: %w", ErrOffline, err)
 		}
@@ -349,7 +345,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Password:      s.config.ServerPassword,
 		UseTLS:        s.config.TLS,
 		TLSConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		RequestCaps:   []string{"server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", batchCap, echoCap, labelCap},
+		RequestCaps:   []string{"cap-notify", "server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", batchCap, echoCap, labelCap},
 		Timeout:       s.timing.Timeout,
 		KeepAlive:     s.timing.KeepAlive,
 		ReconnectFreq: s.timing.ReconnectDelay,
@@ -367,6 +363,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 				_ = transport.Close()
 				return nil, err
 			}
+			s.caps = make(map[string]bool)
 			s.transport = transport
 			return transport, nil
 		},
@@ -377,6 +374,9 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		conn.SASLLogin = s.config.Account
 		conn.SASLPassword = s.config.AccountPassword
 	}
+	conn.AddCallback("CAP", s.onCapabilities)
+	conn.AddBatchCallback(s.claimLabel)
+	conn.AddRawCallback(s.onLabelFrame)
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
 	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
@@ -465,6 +465,35 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 	s.sink.Status(status)
 }
 
+func (s *Session) onCapabilities(message ircmsg.Message) {
+	if len(message.Params) < 3 {
+		return
+	}
+	var request []string
+	s.mu.Lock()
+	for token := range strings.FieldsSeq(message.Params[len(message.Params)-1]) {
+		name, _, _ := strings.Cut(token, "=")
+		name, disable := strings.CutPrefix(name, "-")
+		if !slices.Contains(s.conn.RequestCaps, name) {
+			continue
+		}
+		switch message.Params[1] {
+		case "DEL":
+			delete(s.caps, name)
+		case "NEW":
+			if name != "sasl" && !s.caps[name] {
+				request = append(request, name)
+			}
+		case "ACK":
+			s.caps[name] = !disable
+		}
+	}
+	s.mu.Unlock()
+	for _, name := range request {
+		_ = s.conn.Send("CAP", "REQ", name)
+	}
+}
+
 func (s *Session) onRegistered(message ircmsg.Message) {
 	s.mu.Lock()
 	if s.registered {
@@ -473,7 +502,6 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	}
 	s.registered = true
 	s.topics.server = domain.Fold(message.Source)
-	s.caps = maps.Clone(s.conn.AcknowledgedCaps())
 	s.generation++
 	generation := s.generation
 	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
@@ -915,7 +943,7 @@ func (s *Session) onMode(message ircmsg.Message) {
 }
 
 func (s *Session) onTargetError(message ircmsg.Message) {
-	if len(message.Params) < 3 {
+	if len(message.Params) < 3 || s.claimLabel(&ircevent.Batch{Message: message}) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])

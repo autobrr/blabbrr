@@ -50,6 +50,8 @@ Choose **Add a network** in the sidebar. Pick a tracker or enter an IRC server s
 
 If you already use soju, choose **Import from soju** and find your networks. Import the checked networks to keep using soju, or [switch a network to direct IRC](#switch-from-soju-to-direct-irc) to share it with autobrr.
 
+If the IRC network behind soju stops supporting message tags, blabbrr sends replies as plain text until support returns.
+
 ### Switch from soju to direct IRC
 
 You can move one network at a time in the web client or Rune. A switch keeps the chats, bookmarks, read positions and storage rules already in blabbrr. Messages stored only in soju stay there.

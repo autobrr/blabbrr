@@ -27,3 +27,7 @@ Switching hosts breaks old file links. Update proxy rules, monitors and saved Ru
 Each device now asks you to approve the upload destination. Clients ask again when they learn the public file address changed. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The clients ask you to confirm files they recognize as images or videos. They can miss renamed or unusual formats. Neither client strips metadata.
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
+
+### Messages sent through soju
+
+On networks without IRC message tags, blabbrr now confirms your message as soon as soju echoes it and saves it once. Earlier duplicates stay in your history.
