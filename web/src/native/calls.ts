@@ -21,7 +21,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : [T] extends [SojuLogin] ? "SojuLogin"
   : [T] extends [directMove.Draft] ? "DirectDraft"
   : [T] extends [networkSetup.Draft] ? "SetupDraft"
-  : [T] extends [networkEditor.Draft] ? "NetworkDraft"
+  : [T] extends [networkEditor.Draft] ? "Box<NetworkDraft>"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
@@ -48,7 +48,7 @@ export const calls = {
   presets: ["Presets"],
   addNetwork: ["Create", "SetupDraft"],
   networkSettings: ["Network", "u64"],
-  editNetwork: ["Edit", "u64", "NetworkDraft"],
+  editNetwork: ["Edit", "u64", "Box<NetworkDraft>"],
   setConnected: ["Connect", "u64", "bool"],
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],

@@ -634,6 +634,24 @@ async function measureEditor(panel) {
   await panel.getByRole("button", { name: "Remove invite command 2" }).click()
   await command.waitFor({ state: "detached", timeout: 3000 })
   assert.equal(await submit.textContent(), editor.save)
+  await panel.getByRole("checkbox", { name: "Run commands on connect" }).click()
+  const addCommand = panel.getByRole("button", { name: "Add a command", exact: true })
+  await addCommand.click()
+  const row = (n) => panel.getByLabel(`On-connect command ${n}`, { exact: true })
+  await row(1).fill("/sajoin #staff")
+  await submit.click()
+  await error.filter({ hasText: "step 1" }).waitFor()
+  editor.connectError = await error.textContent()
+  await addCommand.click()
+  await row(2).fill("/oper alex ${secret:oper_password}")
+  if (page.viewportSize().width < 640) await panel.getByRole("button", { name: "Command 2 options" }).click()
+  await panel.getByRole("button", { name: "Move command 2 up" }).click()
+  await panel.getByRole("checkbox", { name: "Save and reuse IRC operator password" }).click()
+  const operator = panel.getByLabel("IRC operator password", { exact: true })
+  await operator.fill("discard-on-close")
+  editor.connect = { first: await row(1).inputValue(), last: await row(2).inputValue(), masked: await operator.evaluate((input) => input.hasAttribute("data-masked")), action: await submit.textContent() }
+  assert.equal(editor.connect.masked, true)
+  assert.equal(editor.connect.last, "/sajoin #staff")
   return editor
 }
 
@@ -862,7 +880,16 @@ async function measureSettings(width) {
     await child.waitFor({ timeout: 5000 })
     await panel.waitFor({ state: "hidden" })
     if (action === "Add a network") networks.picker = await measurePicker(child)
-    if (action === "Edit") networks.editor = await measureEditor(child)
+    if (action === "Edit") {
+      networks.editor = await measureEditor(child)
+      await page.keyboard.press("Escape")
+      await child.waitFor({ state: "hidden", timeout: 5000 })
+      await panel.getByRole("button", { name: action, exact: true }).click()
+      const enable = child.getByRole("checkbox", { name: "Run commands on connect" })
+      await enable.waitFor()
+      assert.equal(await enable.isChecked(), false)
+      assert.equal(await child.getByLabel("IRC operator password", { exact: true }).count(), 0)
+    }
     if (action === "Remove") {
       networks.removal = await measureRemoval(child)
       await child.getByRole("button", { name: "Cancel" }).click()

@@ -51,3 +51,11 @@ A transfer from a device directly to another service that hosts the file and pro
 **Upload grant**
 
 Authorization for one prepared transfer to a specific destination version. An upload service may require a reusable token.
+
+**On connect**
+
+An ordered list of commands that blabbrr runs on each new IRC connection for one network after account sign-in. It can include a separate IRC operator sign-in.
+
+**Invite command**
+
+A private message to a bot, written as the bot’s nick followed by the message.

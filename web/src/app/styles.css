@@ -2724,6 +2724,14 @@
     position: relative;
   }
 
+  .network-check small {
+    padding-inline-start: 1.6rem;
+    display: block;
+    margin-block-start: 0.25rem;
+    color: var(--quiet-ink);
+    font-size: 0.7rem;
+  }
+
   .invite-list {
     min-inline-size: 0;
     margin: 0;

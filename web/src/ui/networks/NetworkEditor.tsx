@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
-import { Plus, Undo2, X } from "lucide-react"
+import { ArrowDown, ArrowUp, Ellipsis, Plus, Undo2, X } from "lucide-react"
 import { useId, useState } from "react"
 
-import { networkEditor } from "@/core/presentation"
+import { layout, networkEditor } from "@/core/presentation"
 import type { NetworkId, NetworkSettings } from "@/protocol"
 
-import { Panel, SecretInput, SheetForm, TextInput, useLookups, useSession } from "../kit"
+import { Panel, SecretInput, SheetForm, TextInput, useLookups, useMediaQuery, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 
 type Props = { readonly open: boolean; readonly network: NetworkId | null; readonly name: string; readonly onClose: () => void }
@@ -56,12 +56,15 @@ function InviteInput({ masked, ...props }: { masked: boolean } & React.Component
 }
 
 const named = "secret-"
+const connect = "connect-"
 
 function secretValue(draft: networkEditor.Draft, key: string): string {
+  if (key.startsWith(connect)) return networkEditor.connectValue(draft, key.slice(connect.length)) ?? ""
   return (key.startsWith(named) ? networkEditor.namedSecret(draft, key.slice(named.length)) : draft[key as "accountPassword" | "serverPassword"]) ?? ""
 }
 
 function setSecret(draft: networkEditor.Draft, key: string, value: string | null): networkEditor.Draft {
+  if (key.startsWith(connect)) return { ...draft, connectSecrets: { ...draft.connectSecrets, [key.slice(connect.length)]: value } }
   if (!key.startsWith(named)) return { ...draft, [key]: value }
   return { ...draft, secrets: { ...draft.secrets, [key.slice(named.length)]: value } }
 }
@@ -71,12 +74,20 @@ type Saving = { readonly kind: "idle" } | { readonly kind: "saving" } | { readon
 function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () => void }) {
   const session = useSession()
   const formId = useId()
+  const small = !useMediaQuery("(min-width: " + String(layout.split) + "rem)")
+  const [options, setOptions] = useState<number | null>(null)
   const [draft, setDraft] = useState(() => networkEditor.initial(settings))
   const [state, setState] = useState<Saving>({ kind: "idle" })
   const saving = state.kind === "saving"
   const panel = networkEditor.panel(settings, draft, saving)
-  const { invites } = draft
-  const update = (patch: Partial<networkEditor.Draft>) => setDraft({ ...draft, ...patch })
+  const update = (patch: Partial<networkEditor.Draft>) => {
+    let next = { ...draft, ...patch }
+    for (const key of Object.keys(patch)) {
+      const clear = panel.clears[key]
+      if (clear) next = clear.startsWith(connect) ? setSecret(next, clear, "") : { ...next, [clear]: false }
+    }
+    setDraft(next)
+  }
 
   const submit = async () => {
     if (saving) return
@@ -106,12 +117,23 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
         switch (field.kind) {
           case "check":
             return (
-              <Label key={key} className="form-check">
-                <Checkbox checked={draft[field.key]} onCheckedChange={(checked) => update({ tls: checked === true })} />
-                <span>{label}</span>
-              </Label>
+              <div key={key} className="network-check">
+                <Label className="form-check">
+                  <Checkbox checked={draft[field.key]} onCheckedChange={(checked) => update({ [field.key]: checked === true })} />
+                  <span>{label}</span>
+                </Label>
+                {"hint" in field && <small>{field.hint}</small>}
+              </div>
             )
           case "invites":
+          case "commands": {
+            const items = draft[field.key]
+            const replace = (next: networkEditor.CommandRow[]) => update({ [field.key]: next })
+            const move = (order: number[] | null) => {
+              if (!order) return
+              setOptions(null)
+              replace(items.toSorted((a, b) => order.indexOf(a.key) - order.indexOf(b.key)))
+            }
             return (
               <fieldset key={key} className="form-field invite-list">
                 <legend>{label}</legend>
@@ -122,28 +144,43 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
                       masked={row.masked}
                       aria-label={row.label}
                       placeholder={row.placeholder}
-                      value={invites[i]?.value ?? ""}
-                      onChange={(event) => update({ invites: invites.map((item) => item.key === row.key ? { ...item, value: event.target.value } : item) })}
+                      value={items[i]?.value ?? ""}
+                      onPaste={(event) => {
+                        if (field.kind === "commands" && /[\r\n]/.test(event.clipboardData.getData("text"))) {
+                          event.preventDefault()
+                          setState({ kind: "failed", reason: panel.pasteError })
+                        }
+                      }}
+                      onChange={(event) => replace(items.map((item) => item.key === row.key ? { ...item, value: event.target.value } : item))}
                     />
-                    <Button type="button" variant="ghost" size="icon" aria-label={row.remove} onClick={() => update({ invites: invites.filter((item) => item.key !== row.key) })}>
-                      <X aria-hidden />
-                    </Button>
+                    {"options" in row && small && items.length > 1 && options !== row.key ? (
+                      <Button type="button" variant="ghost" size="icon" aria-label={row.options} onClick={() => setOptions(row.key)}><Ellipsis aria-hidden /></Button>
+                    ) : <>
+                      {"up" in row && items.length > 1 && <>
+                        <Button type="button" variant="ghost" size="icon" aria-label={row.up.label} disabled={!row.up.order} onClick={() => move(row.up.order)}><ArrowUp aria-hidden /></Button>
+                        <Button type="button" variant="ghost" size="icon" aria-label={row.down.label} disabled={!row.down.order} onClick={() => move(row.down.order)}><ArrowDown aria-hidden /></Button>
+                      </>}
+                      <Button type="button" variant="ghost" size="icon" aria-label={row.remove} onClick={() => { setOptions(null); replace(items.filter((item) => item.key !== row.key)) }}>
+                        <X aria-hidden />
+                      </Button>
+                    </>}
                   </div>
                 ))}
                 <Button
                   type="button" variant="link" className="h-auto justify-self-start p-0 font-normal has-[>svg]:px-0"
-                  onClick={() => update({ invites: [...invites, { key: (invites.at(-1)?.key ?? -1) + 1, value: "" }] })}
+                  onClick={() => replace([...items, { key: Math.max(-1, ...items.map((item) => item.key)) + 1, value: "" }])}
                 >
                   <Plus aria-hidden />
                   {field.add}
                 </Button>
               </fieldset>
             )
+          }
           case "text":
           case "secret": {
             const value = field.kind === "secret" ? secretValue(draft, field.key) : draft[field.key]
             return (
-              <div key={key} className={key.startsWith(named) ? "form-field invite-key" : "form-field"}>
+              <div key={key} className={key.startsWith(named) || key.startsWith(connect) ? "form-field invite-key" : "form-field"}>
                 <Label htmlFor={id}>{label}</Label>
                 {field.kind === "secret" ? (
                   <div className="secret-row">

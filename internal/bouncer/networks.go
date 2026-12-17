@@ -16,7 +16,7 @@ import (
 )
 
 func reachedDifferently(before, after domain.NetworkConfig) bool {
-	return before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
+	return ((before.OnConnect.Enabled || after.OnConnect.Enabled) && before.OnConnect.Revision != after.OnConnect.Revision) || before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
 		before.Username != after.Username || before.Realname != after.Realname ||
 		before.Secrets.AccountPassword != after.Secrets.AccountPassword || before.Secrets.ServerPassword != after.Secrets.ServerPassword ||
 		!slices.Equal(before.Invites, after.Invites) || !maps.Equal(before.Secrets.Commands, after.Secrets.Commands) ||
@@ -42,6 +42,7 @@ type InviteSecretSetting struct {
 }
 
 type NetworkSettings struct {
+	OnConnect            ConnectSettings    `json:"onConnect"`
 	ID                   domain.NetworkID   `json:"id"`
 	Name                 string             `json:"name"`
 	Address              string             `json:"address"`
@@ -71,6 +72,7 @@ type InviteEdit struct {
 }
 
 type NetworkEdit struct {
+	OnConnect       *ConnectEdit
 	Name            string
 	Address         string
 	TLS             bool
@@ -97,6 +99,7 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 		}
 		config := b.configOf(running)
 		settings := NetworkSettings{
+			OnConnect:            connectSettings(config),
 			ID:                   id,
 			Name:                 config.Name,
 			Address:              config.Address,
@@ -249,6 +252,9 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		}
 		if edit.ServerPassword != nil {
 			config.Secrets.Replace(domain.SecretServerPassword, *edit.ServerPassword)
+		}
+		if err := applyConnect(&config, before, edit.OnConnect); err != nil {
+			return domain.NetworkStatus{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if err := applyInvites(&config, edit); err != nil {
 			return domain.NetworkStatus{}, err

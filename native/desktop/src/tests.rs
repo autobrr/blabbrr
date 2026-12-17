@@ -2079,6 +2079,34 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         && e.text.as_deref() == web["inviteError"].as_str()));
     edit_click(rt, "remove-invite-1");
     action(rt, "save");
+    edit_click(rt, "connectEnabled");
+    edit_click(rt, "add-command");
+    edit_click(rt, "command-0");
+    rt.paste("/sajoin #staff");
+    rt.frame(0.016);
+    click(rt, "save-network");
+    assert_eq!(rt.state.form.error, web["connectError"]);
+    edit_click(rt, "add-command");
+    edit_click(rt, "command-1");
+    rt.paste("/oper alex ${secret:oper_password}");
+    rt.frame(0.016);
+    if width < 640. {
+        edit_click(rt, "options-command-1");
+    }
+    edit_click(rt, "up-command-1");
+    edit_click(rt, "saveOperator");
+    edit_click(rt, "connect-oper_password");
+    rt.paste("discard-on-close");
+    rt.frame(0.016);
+    let expected = &web["connect"];
+    assert_eq!(rt.state.form.command_keys, [1, 0]);
+    assert_eq!(rt.state.form.get("command-1"), expected["first"]);
+    assert_eq!(rt.state.form.get("command-0"), expected["last"]);
+    assert_eq!(secure(rt, "connect-oper_password"), expected["masked"]);
+    assert_eq!(
+        rt.state.network_editor(id).unwrap().form.unwrap().action,
+        expected["action"]
+    );
 }
 
 fn inspect_closing(rt: &mut Runtime<Window>, width: f32) {
@@ -2346,6 +2374,13 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                     settled(rt);
                     if screen == Screen::Network(id) {
                         inspect_editor(rt, &view[name]["editor"], width);
+                        click(rt, "close");
+                        settled(rt);
+                        click(rt, &button);
+                        settled(rt);
+                        assert!(!rt.state.form.on("connectEnabled"));
+                        assert!(rt.state.form.command_keys.is_empty());
+                        assert!(rt.state.form.get("connect-oper_password").is_empty());
                     }
                     if screen == Screen::Remove(id) {
                         inspect_removal(rt, &view[name]["removal"], width);
@@ -4704,6 +4739,45 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     save(rt);
     open(rt);
     assert_eq!(rt.state.form.data["hasServerPassword"], false);
+    edit_click(rt, "connectEnabled");
+    for (i, text) in [
+        "/msg Gate login ${secret:key}",
+        "/oper alex ${secret:oper_password}",
+        "/mode +R",
+    ]
+    .iter()
+    .enumerate()
+    {
+        edit_click(rt, "add-command");
+        edit_click(rt, &format!("command-{i}"));
+        rt.paste(*text);
+        rt.frame(0.016);
+    }
+    edit_click(rt, "down-command-0");
+    edit_click(rt, "saveOperator");
+    for field in ["connect-oper_password", "connect-key"] {
+        edit_click(rt, field);
+        rt.paste("disposable-value");
+        rt.frame(0.016);
+        assert!(rt.state.form.fields[field].is_secure());
+    }
+    save(rt);
+    open(rt);
+    assert_eq!(
+        rt.state.form.get("command-0"),
+        "/oper alex ${secret:oper_password}"
+    );
+    assert_eq!(rt.state.form.data["onConnect"]["operator"], "saved");
+    assert_eq!(rt.state.form.data["onConnect"]["secrets"]["key"], "saved");
+    assert!(!rt.state.form.data.to_string().contains("disposable"));
+    edit_click(rt, "connectEnabled");
+    edit_click(rt, "saveOperator");
+    edit_click(rt, "remove-command-1");
+    save(rt);
+    open(rt);
+    assert_eq!(rt.state.form.data["onConnect"]["operator"], "none");
+    assert_eq!(rt.state.form.data["onConnect"]["enabled"], false);
+    assert_eq!(rt.state.form.data["onConnect"]["secrets"], json!({}));
     click(rt, "close");
 }
 

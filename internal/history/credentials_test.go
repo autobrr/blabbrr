@@ -641,3 +641,51 @@ func TestRotatingKeysKeepsGrantsPushAndOlderBackups(t *testing.T) {
 		t.Fatalf("after that start the backup with only the new key checks as %+v (%v), want everything readable", report, err)
 	}
 }
+
+func TestOnConnectSecretsSurviveAnUnreadableKeyUntilReplacedOrRemoved(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "history.db")
+	store := openStore(t, path, Options{})
+	config := domain.NetworkConfig{Name: "Test", Address: "127.0.0.1:6667", Nick: "test",
+		OnConnect: domain.ConnectPlan{SaveOperator: true, Enabled: true, Rows: []domain.ConnectRow{
+			{ID: "a", Template: "/oper alex ${secret:oper_password}"}, {ID: "b"}, {ID: "c", Template: "/msg Gate ${secret:key}"},
+		}},
+		Secrets: domain.NetworkSecrets{Connect: map[string]string{"oper_password": "disposable-operator", "row/b": "/msg Gate disposable-hidden", "key": "disposable-bot"}},
+	}
+	if _, err := store.SaveNetwork(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+	if len(leaked(t, path)) != 0 {
+		t.Fatal("plaintext On connect credentials in SQLite")
+	}
+	wrong := filepath.Join(t.TempDir(), "unrelated.key")
+	if _, err := encryption.CreateKeyFile(wrong); err != nil {
+		t.Fatal(err)
+	}
+	locked := openStore(t, path, Options{KeyFile: wrong})
+	saved := network(t, locked, "Test")
+	for name := range config.Secrets.Connect {
+		if saved.Config.Secrets.State(domain.ConnectField(name)) != domain.SecretUnreadable {
+			t.Fatal("missing unreadable state")
+		}
+	}
+	saved.Config.Secrets.Replace(domain.ConnectField("oper_password"), "")
+	saved.Config.Secrets.Replace(domain.ConnectField("key"), "disposable-replaced")
+	saved.Config.OnConnect.Enabled = false
+	saved.Config.OnConnect.SaveOperator = false
+	if err := locked.UpdateNetwork(ctx, saved); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, locked)
+	reopened := openStore(t, path, Options{KeyFile: wrong})
+	secrets := network(t, reopened, "Test").Config.Secrets
+	if secrets.Connect["key"] != "disposable-replaced" || secrets.State(domain.ConnectField("oper_password")) != domain.SecretNone || secrets.State(domain.ConnectField("row/b")) != domain.SecretUnreadable {
+		t.Fatal("the edit replaced the wrong credential")
+	}
+	closeStore(t, reopened)
+	restored := openStore(t, path, Options{})
+	if network(t, restored, "Test").Config.Secrets.Connect["row/b"] != config.Secrets.Connect["row/b"] {
+		t.Fatal("an unrelated edit lost an unreadable saved command")
+	}
+}

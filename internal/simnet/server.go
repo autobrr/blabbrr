@@ -45,6 +45,7 @@ type Options struct {
 	Registration func(string, []string)
 	Accounts     map[string]string
 	Operators    map[string]string
+	IgnoreSAJoin bool
 	InviteBot    string
 	InviteKey    string
 	Channels     []ChannelOptions
@@ -554,6 +555,19 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.numericLocked(c, "303", strings.Join(online, " "))
 	case "REHASH":
 		s.numericLocked(c, "481", "Permission denied")
+	case "SAJOIN":
+		if s.options.IgnoreSAJoin {
+			break
+		}
+		if !c.operator {
+			s.numericLocked(c, "481", "Permission denied")
+			break
+		}
+		if len(params) == 1 || len(params) == 2 && domain.Fold(params[0]) == domain.Fold(c.nick) {
+			s.joinLocked(c, lastParam(params), "")
+		} else {
+			s.numericLocked(c, "461", "SAJOIN", "Invalid parameters")
+		}
 	case "OPER":
 		code, text := "464", "Password incorrect"
 		if c.registered && len(params) == 2 && params[1] != "" && s.options.Operators[params[0]] == params[1] {
