@@ -192,9 +192,9 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 		style = ""
 	}
 	result, err := s.writer.ExecContext(ctx,
-		`UPDATE buffers SET topic = ?1, topic_style = ?2, topic_by = ?3, topic_at = ?4
-		 WHERE id = ?5 AND (topic, topic_style, topic_by, topic_at) IS NOT (?1, ?2, ?3, ?4)`,
-		topic.Text, style, topic.By, topic.At, id)
+		`UPDATE buffers SET topic = ?1, topic_style = ?2, topic_by = ?3, topic_at = ?4, topic_sealed = ?6
+		 WHERE id = ?5 AND (topic, topic_style, topic_by, topic_at, topic_sealed) IS NOT (?1, ?2, ?3, ?4, ?6)`,
+		topic.Text, style, topic.By, topic.At, id, topic.Sealed)
 	if err != nil {
 		return domain.Buffer{}, false, fmt.Errorf("set the topic of buffer %d: %w", id, err)
 	}

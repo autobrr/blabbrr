@@ -17,7 +17,7 @@ export const blowfishMark = (mode: CipherMode) => `${blowfishLabel} saved, ${mod
 
 export const blowfishTitle = (name: string) => `${blowfishLabel} for ${name}`
 
-export const takesBlowfish = (room: Pick<Buffer, "kind" | "closed">) => room.kind !== "server" && !room.closed
+export const takesBlowfish = (room: Pick<Buffer, "kind" | "closed">, supported: boolean) => supported && room.kind !== "server" && !room.closed
 
 function bytes(text: string) {
   let count = 0

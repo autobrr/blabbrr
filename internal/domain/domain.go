@@ -184,10 +184,11 @@ type Buffer struct {
 }
 
 type Topic struct {
-	Text  string    `json:"text"`
-	Style []Span    `json:"style,omitempty"`
-	By    string    `json:"by,omitempty"`
-	At    UnixMilli `json:"at,omitzero"`
+	Text   string    `json:"text"`
+	Style  []Span    `json:"style,omitempty"`
+	By     string    `json:"by,omitempty"`
+	At     UnixMilli `json:"at,omitzero"`
+	Sealed bool      `json:"sealed,omitzero"`
 }
 
 type NetworkPhase string

@@ -54,20 +54,16 @@ type ciphers struct {
 	keys    map[string]held
 	topics  map[string]string
 	sent    map[string]string
-	opened  map[string][]string
 	asking  map[string]*exchange
 	answers *rate.Limiter
 }
 
-const (
-	statusMarks = "~&@%+"
-	openedKept  = 8
-)
+const statusMarks = "~&@%+"
 
 var spokenVerbs = []string{"PRIVMSG", "NOTICE", "CPRIVMSG", "CNOTICE", "WALLCHOPS", "WALLVOICES"}
 
 func newCiphers(keys map[string]domain.CipherKey) ciphers {
-	kept := ciphers{keys: make(map[string]held, len(keys)), topics: make(map[string]string), sent: make(map[string]string), opened: make(map[string][]string), asking: make(map[string]*exchange), answers: rate.NewLimiter(rate.Every(2*time.Second), 3)}
+	kept := ciphers{keys: make(map[string]held, len(keys)), topics: make(map[string]string), sent: make(map[string]string), asking: make(map[string]*exchange), answers: rate.NewLimiter(rate.Every(2*time.Second), 3)}
 	for target, key := range keys {
 		cipher, err := cipherOf(key)
 		if key.Unreadable || err != nil {
@@ -116,48 +112,32 @@ func (s *Session) OpenTopic(channel string) (domain.Topic, bool) {
 		return domain.Topic{}, false
 	}
 	topic.Text, topic.Style = Styled(opened)
+	topic.Sealed = true
 	s.topics.known[folded] = topic
-	s.rememberLocked(folded, topic.Text)
 	return topic, true
 }
 
-func (s *Session) WasSealed(channel, text string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Contains(s.ciphers.opened[domain.Fold(channel)], text)
-}
-
-func (s *Session) rememberLocked(folded, text string) {
-	opened := slices.DeleteFunc(s.ciphers.opened[folded], func(each string) bool { return each == text })
-	s.ciphers.opened[folded] = append(opened[max(0, len(opened)-openedKept+1):], text)
-}
-
-func (s *Session) remember(channel, raw, opened string) string {
-	if opened != raw {
-		text, _ := Styled(opened)
-		s.mu.Lock()
-		s.rememberLocked(domain.Fold(channel), text)
-		s.mu.Unlock()
-	}
-	return opened
-}
-
-func (s *Session) topicText(channel, text string) string {
+func (s *Session) topicText(channel, text string) (string, bool) {
 	s.mu.Lock()
 	s.recordTopicLocked(domain.Fold(channel), text)
 	s.mu.Unlock()
-	return s.remember(channel, text, s.unsealed(channel, text))
+	return s.opened(channel, text)
 }
 
-func (s *Session) topicChanged(channel, text string, self bool) string {
+func (s *Session) opened(channel, text string) (string, bool) {
+	opened := s.unsealed(channel, text)
+	return opened, opened != text
+}
+
+func (s *Session) topicChanged(channel, text string, self bool) (string, bool) {
 	folded := domain.Fold(channel)
 	s.mu.Lock()
-	if sent, waiting := s.ciphers.sent[folded]; waiting && (!self || sent == text) {
+	if sent, waiting := s.ciphers.sent[folded]; waiting && (!self || sent == text || text != "" && strings.HasPrefix(sent, text)) {
 		delete(s.ciphers.sent, folded)
 	}
 	s.recordTopicLocked(folded, text)
 	s.mu.Unlock()
-	return s.remember(channel, text, s.unsealed(channel, text))
+	return s.opened(channel, text)
 }
 
 func (s *Session) recordTopicLocked(folded, text string) {
@@ -231,7 +211,7 @@ func (s *Session) Reopened(channel, shown string) (domain.Topic, bool) {
 	if err != nil {
 		return domain.Topic{}, false
 	}
-	var topic domain.Topic
+	topic := domain.Topic{Sealed: true}
 	topic.Text, topic.Style = Styled(opened)
 	return topic, true
 }
@@ -319,9 +299,12 @@ func andPieces(target string) []string {
 	return append([]string{target}, pieces...)
 }
 
-func (s *Session) TopicLen() int {
-	limit, _ := strconv.Atoi(s.conn.ISupport()["TOPICLEN"])
-	return limit
+func (s *Session) TopicRoom(channel string) int {
+	room := s.conn.MaxMessageLength(channel)
+	if limit, _ := strconv.Atoi(s.conn.ISupport()["TOPICLEN"]); limit > 0 {
+		room = min(room, limit)
+	}
+	return room
 }
 
 func (s *Session) heldFor(target string) held {

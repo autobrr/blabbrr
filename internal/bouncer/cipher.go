@@ -205,8 +205,8 @@ func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, t
 	if err != nil {
 		return Moderated{}, err
 	}
-	if limit := session.TopicLen(); limit > 0 && len(text) > cipher.Fits(limit) {
-		return Moderated{}, fmt.Errorf("%w: an encrypted topic can be at most %d bytes long here", ErrInvalid, cipher.Fits(limit))
+	if fits := cipher.Fits(session.TopicRoom(channel)); len(text) > fits {
+		return Moderated{}, fmt.Errorf("%w: an encrypted topic can be at most %d bytes long here", ErrInvalid, fits)
 	}
 	sealed, err := cipher.Seal(text)
 	if err != nil {

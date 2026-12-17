@@ -694,7 +694,7 @@ function answer(request: QueryInput) {
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
-  const { active, timelines, buffers, networks, preferences, roster } = session.getState()
+  const { active, timelines, buffers, networks, preferences, roster, blowfish } = session.getState()
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
@@ -724,10 +724,10 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
     const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, roomMoves(room, peers, peers.indexOf(room)))
+    return roomMenu(room, network, { linkPreviews: preferences.linkPreviews, blowfish }, roomMoves(room, peers, peers.indexOf(room)))
   }
   if (request.kind === "blowfish") {
-    const room = buffers.find((entry) => entry.id === request.id && takesBlowfish(entry))
+    const room = buffers.find((entry) => entry.id === request.id && takesBlowfish(entry, blowfish))
     if (!room) return null
     return { title: blowfishTitle(room.name), ...blowfishForm(room, request.key, request.mode, request.busy) }
   }
@@ -746,7 +746,7 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, room !== undefined && takesBlowfish(room), request.docking)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, room !== undefined && takesBlowfish(room, blowfish), request.docking)
   }
   if (!room) return null
   if (request.kind === "draftReply") {

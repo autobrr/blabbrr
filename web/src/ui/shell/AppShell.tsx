@@ -115,6 +115,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const banner = useSessionState(stageBanner)
   const notice = useSessionState((state) => state.notice)
   const buffer = useSessionState((state) => state.buffers.find((entry) => entry.id === state.active) ?? null)
+  const blowfish = useSessionState((state) => state.blowfish)
   const timeline = useSessionState((state) => (state.active === null ? null : (state.timelines.get(state.active) ?? null)))
   const network = useSessionState((state) => {
     const open = state.buffers.find((entry) => entry.id === state.active)
@@ -296,7 +297,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     />
   )
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
-  const openBlowfish = buffer !== null && takesBlowfish(buffer) ? () => setPanel({ kind: "blowfish", buffer: buffer.id }) : null
+  const openBlowfish = buffer !== null && takesBlowfish(buffer, blowfish) ? () => setPanel({ kind: "blowfish", buffer: buffer.id }) : null
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server", live)
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const moderation = useModeration(buffer, name, members.byAccount)

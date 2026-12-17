@@ -1303,6 +1303,20 @@ describe("session", () => {
     expect(built.sends).toHaveLength(1)
   })
 
+  it("keeps a Blowfish key away from a server that would pass the command to IRC as a raw line", async () => {
+    const older = await started([])
+    for (const line of ["/setkey #lounge cbc:secret", " /SETKEY secret", "/sekey secret", "/blow secret", "/setinipw secret", "/keyx zeph", "/delkey"]) {
+      await expect(older.session.command(1, line)).rejects.toThrow("does not keep Blowfish keys")
+    }
+    expect(older.sends).toHaveLength(0)
+    const current = await started([], { blowfish: true })
+    const saving = current.session.command(1, "/setkey #lounge cbc:secret")
+    expect(current.sends[0]?.body).toEqual({ text: "/setkey #lounge cbc:secret", clientTag: "tag-1" })
+    current.sends[0]?.resolve({ messages: [], partial: false })
+    await saving
+    expect(current.session.getState().blowfish).toBe(true)
+  })
+
   it("sends a command once with its original arguments and never queues it for reconnect", async () => {
     const built = await started([])
     const line = "/xTest   Target :  two spaces  "

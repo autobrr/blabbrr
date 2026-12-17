@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { buffer, type NetworkStatus } from "@/protocol"
 import { topicEditor } from "./channel"
+import * as channelSettings from "./channelSettings"
 import { roomMenu, unreadTarget } from "./sidebar"
 
 it("walks unread conversations in both directions in sidebar order and skips closed and muted chats", () => {
@@ -53,9 +54,17 @@ describe("topicEditor", () => {
     expect(topicEditor("Welcome", " New ", true, ["topic", "topicLock"]).request).toEqual({ kind: "topic", text: "New" })
   })
 
-  it("names the topic an edit started from only when the topic changed under it", () => {
-    expect(topicEditor("Welcome", "Welcome, all", false, ["topic"], "Welcome").request).toEqual({ kind: "topic", text: "Welcome, all" })
-    expect(topicEditor("", "the plan, and more", false, ["topic"], "the plan").request).toEqual({ kind: "topic", text: "the plan, and more", from: "the plan" })
+  it("says when an edit started from an encrypted topic", () => {
+    expect(topicEditor("Welcome", "Welcome, all", false, ["topic"]).request).toEqual({ kind: "topic", text: "Welcome, all" })
+    expect(topicEditor("", "the plan, and more", false, ["topic"], true).request).toEqual({ kind: "topic", text: "the plan, and more", sealed: true })
+  })
+
+  it("remembers the topics shown encrypted while the settings are open", () => {
+    const seen = channelSettings.sealedTopics([], { text: "the plan", sealed: true })
+    expect(seen).toEqual(["the plan"])
+    expect(channelSettings.sealedTopics(seen, { text: "the plan", sealed: true })).toBe(seen)
+    expect(channelSettings.sealedTopics(seen, { text: "open", sealed: false })).toBe(seen)
+    expect(channelSettings.sealedTopics(seen, undefined)).toBe(seen)
   })
 
   it("distinguishes clearing a topic from leaving it unchanged", () => {

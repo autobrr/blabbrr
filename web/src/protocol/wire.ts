@@ -59,6 +59,7 @@ export const topic = z.object({
   style: z.array(span).optional().catch(undefined),
   by: z.string().optional(),
   at: z.number().optional(),
+  sealed: z.boolean().optional().catch(undefined),
 })
 
 export const buffer = z.object({
@@ -192,6 +193,7 @@ export const snapshot = z.object({
   buffers: z.array(buffer),
   head: id,
   preferences: preferences.catch(defaultPreferences),
+  blowfish: z.boolean().optional().catch(undefined),
 })
 
 export const page = z.object({
@@ -360,7 +362,7 @@ export type Moderation = {
   readonly on?: boolean
   readonly reason?: string
   readonly text?: string
-  readonly from?: string
+  readonly sealed?: boolean
 }
 export type MentionPreview = z.infer<typeof mentionPreview>
 export type MentionHit = MentionPreview["hits"][number]

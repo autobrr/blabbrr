@@ -29,7 +29,7 @@ export function roomMoves(buffer: Buffer, peers: readonly Buffer[], index: numbe
   return { up: neighbor(-1), down: neighbor(1) }
 }
 
-export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, { up, down }: Partial<ReturnType<typeof roomMoves>> = {}) {
+export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews"> & { readonly blowfish?: boolean }, { up, down }: Partial<ReturnType<typeof roomMoves>> = {}) {
   const mute = roomMute(buffer, network)
   const shown = previewsShown(preferences, buffer)
   const preview = {
@@ -51,10 +51,10 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
       ...(up !== undefined ? [item("up", "Move up")] : []),
       ...(down !== undefined ? [item("down", "Move down")] : []),
     ],
-    takesBlowfish(buffer) ? [
+    buffer.kind === "server" || buffer.closed ? [] : [
       ...(buffer.kind === "channel" ? [item("settings", "Channel settings")] : []),
-      item("blowfish", blowfishLabel),
-    ] : [],
+      ...(takesBlowfish(buffer, preferences.blowfish ?? false) ? [item("blowfish", blowfishLabel)] : []),
+    ],
     buffer.kind === "query" && !buffer.closed ? [item("close", closePrivateChat)] : [],
     buffer.kind === "channel" ? [item("leave", `Leave ${buffer.name}`)] : [],
   ].filter((group) => group.length > 0)

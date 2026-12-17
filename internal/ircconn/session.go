@@ -972,10 +972,11 @@ func (s *Session) onTopic(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindTopic, message.Params[1])
-	line.Text, line.Style = Styled(s.topicChanged(message.Params[0], line.Text, line.Self))
+	opened, sealed := s.topicChanged(message.Params[0], line.Text, line.Self)
+	line.Text, line.Style = Styled(opened)
 	line.Target = message.Params[0]
 	s.sink.Line(line)
-	s.setTopic(line.Target, domain.Topic{Text: line.Text, Style: line.Style, By: line.Nick, At: domain.UnixMilli(line.Time.UnixMilli())})
+	s.setTopic(line.Target, domain.Topic{Text: line.Text, Style: line.Style, By: line.Nick, At: domain.UnixMilli(line.Time.UnixMilli()), Sealed: sealed})
 }
 
 func (s *Session) onInvite(message ircmsg.Message) {

@@ -1,6 +1,8 @@
 import {
+  blowfishUnsupported,
   defaultPreferences,
   isConversational,
+  keyCommand,
   operatorCommand,
   operatorHint,
   operatorName,
@@ -72,6 +74,7 @@ export type SessionState = {
   readonly link: Link
   readonly offline: boolean
   readonly synced: boolean
+  readonly blowfish: boolean
   readonly networks: readonly NetworkStatus[]
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
@@ -206,6 +209,7 @@ const initial: SessionState = {
   link: "idle",
   offline: false,
   synced: false,
+  blowfish: false,
   networks: [],
   buffers: [],
   active: null,
@@ -814,6 +818,7 @@ export function createSession(options: SessionOptions): Session {
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
+          blowfish: event.snapshot.blowfish ?? false,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
@@ -1031,6 +1036,7 @@ export function createSession(options: SessionOptions): Session {
     if (line === "") {
       return
     }
+    if (!state.blowfish && keyCommand(line)) throw new Error(blowfishUnsupported)
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)

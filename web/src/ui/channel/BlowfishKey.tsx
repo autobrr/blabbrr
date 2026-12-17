@@ -10,7 +10,7 @@ import { Button, Label, ToggleGroup, ToggleGroupItem } from "../primitives"
 type Props = { readonly buffer: BufferId | null; readonly onClose: () => void; readonly saving: Ref<boolean> }
 
 export function BlowfishKey({ buffer, onClose, saving }: Props) {
-  const room = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer && takesBlowfish(entry)) ?? null)
+  const room = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer && takesBlowfish(entry, state.blowfish)) ?? null)
   const gone = buffer !== null && room === null
   useEffect(() => {
     if (gone) onClose()

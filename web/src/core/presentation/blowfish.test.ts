@@ -97,9 +97,11 @@ it("offers the key from a channel or a private chat that is open, and from nowhe
     for (const closed of [false, true]) {
       const room = { ...channel, kind, closed }
       const offered = kind !== "server" && !closed
-      expect(takesBlowfish(room)).toBe(offered)
-      const entry = roomMenu(room, network, { linkPreviews: true }).groups.flat().find((item) => item.command === "blowfish")
+      expect(takesBlowfish(room, true)).toBe(offered)
+      expect(takesBlowfish(room, false)).toBe(false)
+      const entry = roomMenu(room, network, { linkPreviews: true, blowfish: true }).groups.flat().find((item) => item.command === "blowfish")
       expect(entry).toEqual(offered ? { command: "blowfish", label: "Blowfish key", destructive: false, opensDialog: true } : undefined)
+      expect(roomMenu(room, network, { linkPreviews: true }).groups.flat().find((item) => item.command === "blowfish")).toBeUndefined()
     }
   }
   const score = (value: string, query: string) => (value.includes(query) ? 1 : 0)

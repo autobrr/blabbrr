@@ -58,6 +58,8 @@ type Options struct {
 	ListLimit    int
 	AwayLimit    int
 	StatusMsg    string
+	QuietTopics  bool
+	TopicCut     int
 }
 
 type Upstream struct {
@@ -797,6 +799,10 @@ func (s *Server) registerLocked(c *client) {
 	if s.options.StatusMsg != "" {
 		supported = append(supported, "STATUSMSG="+s.options.StatusMsg)
 	}
+	supported = slices.DeleteFunc(supported, func(token string) bool {
+		name, _, _ := strings.Cut(token, "=")
+		return slices.Contains(s.options.Lacks, name)
+	})
 	s.sendLocked(c, "", "005", append(supported, "are supported by this server")...)
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
@@ -839,7 +845,14 @@ func (s *Server) topicLocked(c *client, params []string) {
 			s.numericLocked(c, "482", ch.name, "You're not channel operator")
 			return
 		}
-		s.setTopicLocked(ch, c.nick, params[1])
+		topic := params[1]
+		if s.options.TopicCut > 0 && len(topic) > s.options.TopicCut {
+			topic = topic[:s.options.TopicCut]
+		}
+		if s.options.QuietTopics && topic == ch.topic {
+			return
+		}
+		s.setTopicLocked(ch, c.nick, topic)
 		return
 	}
 	s.topicReplyLocked(c, ch)

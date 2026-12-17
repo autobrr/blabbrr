@@ -26,7 +26,7 @@ func (b *Bouncer) reread(running *network, target string, topic domain.Topic) do
 		return topic
 	}
 	if opened, readable := session.Reopened(target, topic.Text); readable {
-		topic.Text, topic.Style = opened.Text, opened.Style
+		topic.Text, topic.Style, topic.Sealed = opened.Text, opened.Style, true
 	}
 	return topic
 }

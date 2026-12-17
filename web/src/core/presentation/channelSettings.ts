@@ -163,6 +163,10 @@ export function followDraft(base: string, draft: string, current: string) {
   return base !== current && (draft === base || draft === current)
 }
 
+export function sealedTopics(seen: readonly string[], topic: { readonly text: string; readonly sealed?: boolean } | undefined) {
+  return topic?.sealed === true && !seen.includes(topic.text) ? [...seen, topic.text] : seen
+}
+
 type Snapshot = {
   readonly data?: ChannelSettings
   readonly changes: Changes

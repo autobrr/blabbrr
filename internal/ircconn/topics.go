@@ -65,8 +65,9 @@ func (s *Session) onTopicReply(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return
 	}
-	text, style := Styled(s.topicText(message.Params[1], message.Params[2]))
-	s.setTopic(message.Params[1], domain.Topic{Text: text, Style: style})
+	opened, sealed := s.topicText(message.Params[1], message.Params[2])
+	text, style := Styled(opened)
+	s.setTopic(message.Params[1], domain.Topic{Text: text, Style: style, Sealed: sealed})
 }
 
 func (s *Session) onTopicTime(message ircmsg.Message) {

@@ -38,7 +38,11 @@ func (s *Session) ModerateAfter(ctx context.Context, channel string, action mode
 	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" {
 		allowed = s.topicAllowed(channel, seen)
 		if seen.Encrypts {
-			sent = func() { s.ciphers.sent[domain.Fold(channel)] = action.Text }
+			sent = func() {
+				if folded := domain.Fold(channel); s.ciphers.topics[folded] != action.Text {
+					s.ciphers.sent[folded] = action.Text
+				}
+			}
 		}
 	}
 	for _, step := range steps {

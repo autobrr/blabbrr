@@ -110,7 +110,7 @@ func TestAKeyedRoomReadsSealedTalkAndMarksWhatItCouldNotKeepSecret(t *testing.T)
 	sink.waitFor(t, "both joins", func(lines []ircconn.Line, _ []ircconn.Status) bool {
 		return selfJoins(lines, "#vault") == 1 && selfJoins(lines, "#open") == 1
 	})
-	waitTopic(t, sink, "#vault", "the topic the channel already had, read with the key", func(topic domain.Topic) bool { return topic.Text == "the plan" })
+	waitTopic(t, sink, "#vault", "the topic the channel already had, read with the key", func(topic domain.Topic) bool { return topic.Text == "the plan" && topic.Sealed })
 
 	server.Say("zeph", "#vault", "+OK XkRX.1q1Am41qp/L1/F80.K.")
 	sink.waitFor(t, "a sealed line read as its words, for the live view too", hasLine(func(line ircconn.Line) bool {
@@ -199,7 +199,7 @@ func TestAKeyedRoomReadsSealedTalkAndMarksWhatItCouldNotKeepSecret(t *testing.T)
 func TestSavingAKeyReadsTheTopicThatWasAlreadyThere(t *testing.T) {
 	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#vault", Topic: sealed(t, vaultKey, "the plan"), TopicBy: "zeph"}}})
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#vault"}}})
-	waitTopic(t, sink, "#vault", "the sealed topic, unread", func(topic domain.Topic) bool { return strings.HasPrefix(topic.Text, "+OK ") })
+	waitTopic(t, sink, "#vault", "the sealed topic, unread", func(topic domain.Topic) bool { return strings.HasPrefix(topic.Text, "+OK ") && !topic.Sealed })
 	if _, reread := session.OpenTopic("#vault"); reread {
 		t.Fatal("the topic was read without a key")
 	}
@@ -215,7 +215,7 @@ func TestSavingAKeyReadsTheTopicThatWasAlreadyThere(t *testing.T) {
 	if topic, reread := session.OpenTopic("#Vault"); !reread || topic.Text != "the plan" || topic.By != "zeph" {
 		t.Fatalf("the topic under the saved key = %+v (%t), want the plan as zeph set it", topic, reread)
 	}
-	if topic, reread := session.OpenTopic("#vault"); !reread || topic.Text != "the plan" {
+	if topic, reread := session.OpenTopic("#vault"); !reread || topic.Text != "the plan" || !topic.Sealed {
 		t.Fatalf("saving the key again = %+v (%t), want the topic once more so a failed write can be repeated", topic, reread)
 	}
 	if err := session.SetKey("#vault", domain.CipherKey{Secret: strings.Repeat("k", fish.MaxKey+1), Mode: domain.CipherECB}); !errors.Is(err, fish.ErrKey) {
@@ -760,6 +760,46 @@ func TestAKickLeavesTheTopicToBeReadAgainAndStillOpensWithANewKey(t *testing.T) 
 	waitTopic(t, sink, "#chat", "the topic read again", func(topic domain.Topic) bool { return topic.Text == "the plan" })
 	if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
 		t.Fatalf("after joining again the topic state reads %+v, %v", now, err)
+	}
+}
+
+func TestAnEncryptedTopicTheServerKeepsQuietOrCutsDoesNotEncryptLaterEdits(t *testing.T) {
+	for name, options := range map[string]simnet.Options{
+		"a server that sends no TOPIC for the same topic": {QuietTopics: true},
+		"a server that cuts topics without saying so":     {TopicCut: 30},
+	} {
+		t.Run(name, func(t *testing.T) {
+			current := sealed(t, vaultKey, "the plan")
+			options.Channels = []simnet.ChannelOptions{{Name: "#chat", Topic: current, TopicBy: "zeph"}}
+			server := startNetwork(t, options)
+			server.Join("zeph", "#chat")
+			session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: map[string]domain.CipherKey{"#chat": vaultKey}, Channels: []ircconn.Channel{{Name: "#chat"}}})
+			server.Mode("zeph", "#chat", "+o", "silt")
+			waitTopic(t, sink, "#chat", "the encrypted topic, read", func(topic domain.Topic) bool { return topic.Text == "the plan" || topic.Sealed })
+			sink.settled(t, session)
+			seen, err := session.TopicSealed("#chat")
+			if err != nil || !seen.Sealed {
+				t.Fatalf("the encrypted topic reads %+v, %v", seen, err)
+			}
+			seen.Encrypts = true
+			if options.TopicCut > 0 {
+				current = sealed(t, vaultKey, "a much longer plan that the server will cut short")
+			}
+			if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: current}, seen); err != nil && !errors.Is(err, moderation.ErrNoAnswer) {
+				t.Fatal(err)
+			}
+			if options.TopicCut > 0 {
+				waitTopic(t, sink, "#chat", "the cut topic", func(topic domain.Topic) bool { return topic.By == "silt" })
+			}
+			sink.settled(t, session)
+			if err := session.Quote(t.Context(), "TOPIC #chat :"); err != nil {
+				t.Fatal(err)
+			}
+			waitTopic(t, sink, "#chat", "the topic the user cleared", func(topic domain.Topic) bool { return topic.Text == "" })
+			if now, err := session.TopicSealed("#chat"); err != nil || now.Sealed {
+				t.Fatalf("after the user cleared the topic it reads %+v, %v, want later edits readable", now, err)
+			}
+		})
 	}
 }
 

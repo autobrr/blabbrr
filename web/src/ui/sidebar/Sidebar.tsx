@@ -53,6 +53,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   const quietMode = useSessionState((state) => !!state.preferences.doNotDisturbUntil)
   const gather = useSessionState((state) => state.preferences.gatherMuted)
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
+  const blowfish = useSessionState((state) => state.blowfish)
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
   const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge } = sidebarFor(networks, buffers, active, gather)
@@ -75,6 +76,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
       tucked={tucked}
       active={buffer.id === active}
       linkPreviews={linkPreviews}
+      blowfish={blowfish}
       {...roomMoves(buffer, peers, index)}
       onPick={onPick}
       onLeave={onLeave}
@@ -246,11 +248,12 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly tucked: boolean
   readonly active: boolean
   readonly linkPreviews: boolean
+  readonly blowfish: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onBlowfish }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, down, linkPreviews, blowfish, onPick, onLeave, onQuiet, onChannelSettings, onBlowfish }: RoomProps) {
   const session = useSession()
-  const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down })
+  const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews, blowfish }, { up, down })
   const toggleMute = () => session.mute(mute.target, mute.muted)
   const togglePreviews = () => {
     session.choosePreviews(buffer.id, preview.choice)
