@@ -134,12 +134,12 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
             <span className="network-name">{network.name}</span>
             <span className="phase-dot" data-dot={dot} aria-hidden />
             {network.muted && <BellOff size={13} className="network-muted" aria-label="Muted" />}
-            <Badge value={shut ? section.foldedBadge : section.serverBadge} />
+            <Badge value={section.serverBadge} />
           </button>
         </NetworkRow>
         {section.detail !== undefined && <p className="network-detail">{section.detail}</p>}
         <div className="network-rooms" id={`${listId}-${network.id}`}>
-          {rooms.length > 0 && <ul>{rooms.map(entry => room(entry, false, shut))}</ul>}
+          {rooms.length > 0 && <ul>{rooms.map(entry => room(entry, false, shut && !entry.visibleWhenFolded))}</ul>}
         </div>
       </section>
     )

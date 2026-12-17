@@ -1041,10 +1041,11 @@ async function measureNetworkGroups() {
     const open = await read()
     await button.click()
     const closed = await read()
-    const room = sidebar.locator('.room[aria-current="page"]')
-    await room.waitFor({ state: "hidden" })
+    const mutedRoom = sidebar.locator(".room[data-muted]").first()
+    await mutedRoom.waitFor({ state: "hidden" })
+    assert.ok(await sidebar.locator('.room[aria-current="page"]').isVisible())
     await button.click()
-    await room.waitFor()
+    await mutedRoom.waitFor()
     const states = [open, closed, await read()]
     assert.deepEqual(states, [true, false, true])
     return states
