@@ -178,26 +178,58 @@ func New(parts Parts, config Config) http.Handler {
 			})
 		})
 	})
-	if server.uploads == nil || server.uploads.Limit() > 0 {
-		site.Get("/uploads/{token}/{name}", server.uploaded)
-		site.Head("/uploads/{token}/{name}", server.uploaded)
-	}
 	site.NotFound(server.serveWeb)
-	if config.Base.prefix() == "" {
-		return site
-	}
-	return mountAt(config.Base, site)
+	return server.routes(site)
 }
 
-func mountAt(base Base, site http.Handler) http.Handler {
+func (s *Server) routes(site *chi.Mux) http.Handler {
+	downloads := site
+	files := s.public.filePath()
+	if s.public.files != nil {
+		downloads = chi.NewRouter()
+		downloads.Use(middleware.Recoverer)
+		downloads.MethodNotAllowed(http.NotFound)
+	}
+	if s.uploads == nil || s.uploads.Limit() > 0 {
+		downloads.Get(files+"/{token}/{name}", s.uploaded)
+		downloads.Head(files+"/{token}/{name}", s.uploaded)
+	}
+	var chat http.Handler = site
+	if s.base.prefix() != "" {
+		chat = s.mountAtBase(site)
+	}
+	if s.public.files == nil {
+		return chat
+	}
+	hosts := make(map[string]http.Handler)
+	for _, host := range authorities(s.public.chat) {
+		hosts[host] = chat
+	}
+	for _, host := range authorities(s.public.files) {
+		hosts[host] = downloads
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler := hosts[strings.ToLower(r.Host)]
+		if handler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) mountAtBase(site http.Handler) http.Handler {
+	base := s.base
 	outer := chi.NewRouter()
 	outer.Handle(base.prefix()+"/*", http.StripPrefix(base.prefix(), site))
 	outer.Get(base.prefix(), func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, base.Path(), http.StatusMovedPermanently)
 	})
-	outer.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "blabbrr is served at "+base.Path(), http.StatusNotFound)
-	})
+	if s.public.files == nil {
+		outer.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "blabbrr is served at "+base.Path(), http.StatusNotFound)
+		})
+	}
 	return outer
 }
 
@@ -748,8 +780,15 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
+	if s.public.files != nil {
+		files, nested := strings.CutPrefix(s.public.filePath(), s.base.Path())
+		if nested && (r.URL.Path == "/"+files || strings.HasPrefix(r.URL.Path, "/"+files+"/")) {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	if r.URL.Path == "/uploads" || strings.HasPrefix(r.URL.Path, "/uploads/") {
-		respondError(w, http.StatusNotFound, "no such file")
+		s.missingUpload(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {

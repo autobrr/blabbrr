@@ -412,7 +412,7 @@ Existing files in `data/uploads` stay on disk when uploads are off. blabbrr stil
 
 Update Rune on every desktop before re-enabling uploads. Older Rune versions send original files without the new prompts. This release still uploads originals immediately, so check the file and its metadata before attaching it.
 
-Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true`, and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT`. The per-file limit defaults to `25` MB. Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` keeps uploads off and overrides `--uploads-enabled` and `BLABBRR__UPLOADS_ENABLED=true` in both `serve` and `demo`. Starting the server at the same public address with uploads on restores existing links.
+Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true`, and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT`. The per-file limit defaults to `25` MB. Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` keeps uploads off and overrides `--uploads-enabled` and `BLABBRR__UPLOADS_ENABLED=true` in both `serve` and `demo`. Starting the server with uploads on at the same file address and path restores existing links.
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
 
@@ -420,6 +420,8 @@ blabbrr uploads the file to your server and puts a link in the message box. Noth
 
 - blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
 - Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR__PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
+
+To keep your chat address out of public links, [set up a dedicated file hostname](docs/uploads.md) with `--uploads-url` or `BLABBRR__UPLOADS_URL`. Switching hosts breaks old file links and restricts chat to the host and port in `--public-url`.
 
 This single-host example serves blabbrr under `/blabbrr/` with a `25` MB file limit.
 

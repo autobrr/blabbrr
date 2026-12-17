@@ -67,6 +67,9 @@ func TestHostingRequiresOptInAndPositiveLimit(t *testing.T) {
 		{"true", []string{"--uploads-enabled=false"}, false},
 		{"true", nil, true},
 		{"", []string{"--uploads-enabled"}, true},
+		{"", []string{"--public-url=https://chat.test", "--uploads-url=https://files.test"}, false},
+		{"true", []string{"--public-url=https://chat.test", "--uploads-url=https://files.test", "--upload-limit=0"}, false},
+		{"true", []string{"--public-url=https://chat.test", "--uploads-url=https://files.test"}, true},
 	} {
 		dir := t.TempDir()
 		t.Setenv("BLABBRR__UPLOADS_ENABLED", test.env)
@@ -78,6 +81,27 @@ func TestHostingRequiresOptInAndPositiveLimit(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(dir, "uploads")); (err == nil) != test.open || err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%+v: uploads folder: %v", test, err)
+		}
+	}
+}
+
+func TestDedicatedFileHostnameRequiresSeparatePublicAddresses(t *testing.T) {
+	const chat = "https://chat.test/team/irc/"
+	const files = "https://files.test/pub/"
+	for _, test := range []struct{ chat, files string }{
+		{"", files}, {chat, "https://CHAT.TEST.:8443/"},
+		{chat, "http://files.test/"}, {chat, "https://user@files.test/"},
+		{chat, files + "?"}, {chat, files + "#"}, {chat, files + "?k=v"}, {chat, files + "#top"},
+		{chat, files + "../private"}, {chat, files + "%2e/"}, {chat, files + "/"},
+		{chat, files + "a%2Fb"}, {chat, files + "a\\b"}, {chat, "https://files.test:65536"},
+		{chat, "https://files.test:"}, {chat, "https://.files.test/"}, {chat, "https://files..test/"},
+		{"https://chat.test/a/../b", files}, {"https://chat.test:0", files},
+	} {
+		t.Setenv("BLABBRR__UPLOADS_URL", test.files)
+		root := rootCommand()
+		root.SetArgs([]string{"serve", "--public-url", test.chat, "--listen", "invalid", "--data-dir", t.TempDir()})
+		if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "--uploads-url") {
+			t.Fatalf("chat %q, files %q: want configuration error, got %v", test.chat, test.files, err)
 		}
 	}
 }

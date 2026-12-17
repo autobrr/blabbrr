@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -227,7 +226,7 @@ func TestUploadsCanBeTurnedOff(t *testing.T) {
 }
 
 func TestUploadLinksStartAtThePublicAddressOrFollowTheBasePath(t *testing.T) {
-	public, err := ParsePublic(" https://chat.example.com/irc ")
+	public, err := ParsePublic(" https://chat.example.com/irc ", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,17 +255,17 @@ func TestUploadLinksStartAtThePublicAddressOrFollowTheBasePath(t *testing.T) {
 
 	for _, check := range []struct{ typed, want string }{
 		{"", ""},
-		{"https://chat.example.com", "https://chat.example.com/x"},
-		{"https://chat.example.com/", "https://chat.example.com/x"},
-		{"http://10.0.0.2:7478/blabbrr/", "http://10.0.0.2:7478/blabbrr/x"},
+		{"https://chat.example.com", "https://chat.example.com/"},
+		{"https://chat.example.com/", "https://chat.example.com/"},
+		{"http://10.0.0.2:7478/blabbrr/", "http://10.0.0.2:7478/blabbrr/"},
 	} {
-		parsed, err := ParsePublic(check.typed)
-		if got := parsed.link("x"); err != nil || got != cmp.Or(check.want, "x") {
-			t.Errorf("ParsePublic(%q) links to %q (%v), want %q", check.typed, got, err, cmp.Or(check.want, "x"))
+		parsed, err := ParsePublic(check.typed, "")
+		if got := parsed.readBase(); err != nil || got != check.want {
+			t.Errorf("ParsePublic(%q) gives read base %q (%v), want %q", check.typed, got, err, check.want)
 		}
 	}
 	for _, bad := range []string{"chat.example.com", "ftp://chat.example.com/", "https://", "/blabbrr/", "https://user:secret@chat.example.com/", "https://chat.example.com/?x=1", "https://chat.example.com/?", "https://chat.example.com/#top", "https://chat .example.com/"} {
-		if parsed, err := ParsePublic(bad); !errors.Is(err, ErrBadPublic) {
+		if parsed, err := ParsePublic(bad, ""); !errors.Is(err, ErrBadPublic) {
 			t.Errorf("ParsePublic(%q) gave %+v (%v), want it refused", bad, parsed, err)
 		}
 	}
