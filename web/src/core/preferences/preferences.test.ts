@@ -14,6 +14,24 @@ describe("preferences", () => {
     expect(result.book.problem).toContain("server")
   })
 
+  it("does not report a superseded image choice when the older server matches the queued choice", () => {
+    const jpeg = asked(emptyBook, { imageFormat: "jpeg" })
+    const webp = asked(jpeg.book, { imageFormat: "webp" })
+    const first = answered(webp.book, { saved: defaultPreferences })
+    expect(first.send).toEqual({ imageFormat: "webp" })
+    const last = answered(first.book, { saved: defaultPreferences })
+    expect(shown(last.book).imageFormat).toBe("webp")
+    expect(last.book.problem).toBeNull()
+  })
+
+  it("keeps the warning for another unsaved image choice after the queued format succeeds", () => {
+    const jpeg = asked(emptyBook, { imageFormat: "jpeg", imageEdge: 1024 })
+    const webp = asked(jpeg.book, { imageFormat: "webp" })
+    const first = answered(webp.book, { saved: defaultPreferences })
+    const last = answered(first.book, { saved: defaultPreferences })
+    expect(last.book.problem).toContain("server")
+  })
+
   it("shows a change at once and sends it", () => {
     const step = asked(emptyBook, { statusMessages: "hidden" })
     expect(step.send).toEqual({ statusMessages: "hidden" })
