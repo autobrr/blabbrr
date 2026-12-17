@@ -5,6 +5,7 @@ on:
     tags: ["v*"]
   pull_request:
     paths:
+      - ".github/actions/prepare-server/action.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/client-parity.yml"
       - ".github/check-install.sh"
@@ -48,18 +49,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: make check-env
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          version: 11.1.2
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 26
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: make web
+      - uses: ./.github/actions/prepare-server
       - if: github.ref_type == 'tag' || needs.build.outputs.desktop == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

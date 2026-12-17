@@ -9,6 +9,8 @@ blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected
 
 ## Run your own server
 
+The container image `ghcr.io/autobrr/blabbrr:main` tracks unreleased changes on the `main` branch and may break at any time. To stay on a specific build, use `ghcr.io/autobrr/blabbrr:sha-<short>` with the first seven characters of the commit SHA.
+
 Install Go, Node.js, pnpm and Make. Run these commands from the repository root.
 
 ```sh
