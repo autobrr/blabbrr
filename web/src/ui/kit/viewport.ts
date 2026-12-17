@@ -17,7 +17,7 @@ export const keyboardHeightProperty = "--keyboard-height"
 
 const typedIn = "input:read-write, textarea:read-write, [contenteditable]:not([contenteditable='false'])"
 
-function revealField(field: Element) {
+function revealField(field: Element, keyboardOpen: boolean) {
   const container = field.closest(".sheet-body, .gate, [data-slot='alert-dialog-content']")
   if (!container) return
   const bounds = container.getBoundingClientRect()
@@ -26,7 +26,7 @@ function revealField(field: Element) {
   const bottom = bounds.bottom - (parseFloat(style.scrollPaddingBottom) || 0)
   const group = field.closest(".form-field")?.getBoundingClientRect()
   const input = group && group.height <= bottom - top ? group : field.getBoundingClientRect()
-  const form = field.closest("form")
+  const form = keyboardOpen ? field.closest("form") : null
   const end = form && container.contains(form) ? form.getBoundingClientRect().bottom : input.bottom
   const target = end - input.top <= bottom - top ? end : input.bottom
   if (input.top < top) container.scrollTop += Math.floor(input.top - top)
@@ -53,7 +53,7 @@ export function followVisibleHeight(host: Host): () => void {
     const top = viewport.scale <= 1 ? Math.min(covered, Math.max(0, viewport.offsetTop)) : 0
     style.setProperty(visibleTopProperty, `${top}px`)
     if (viewport.scale <= 1 && editing && (height < shown || (covered > 0 && event?.type === "focusin"))) {
-      revealField(field)
+      revealField(field, covered > 0)
     }
     shown = height
   }
