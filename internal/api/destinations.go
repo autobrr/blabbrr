@@ -134,7 +134,10 @@ func (s *Server) saveDestination(w http.ResponseWriter, r *http.Request) {
 	var saved history.UploadDestination
 	var err error
 	if r.Method == http.MethodPost {
-		if in.Name == nil || in.Key == nil || *in.Key == "" {
+		if in.Service == "gofile" && in.Key == nil {
+			in.Key = new("")
+		}
+		if in.Name == nil || in.Key == nil || (*in.Key == "" && in.Service != "gofile") {
 			respondError(w, http.StatusBadRequest, "enter a name and upload key")
 			return
 		}
@@ -206,4 +209,24 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 		Version: in.Version, UploadBase: grant.Endpoint.UploadBase, ReadBase: grant.Endpoint.ReadBase, Service: grant.Endpoint.Service,
 		Key: grant.APIKey, Token: grant.Token, signedPut: put,
 	})
+}
+
+func (s *Server) saveGuest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var in struct {
+		Version history.UploadVersion `json:"version"`
+		Token   string                `json:"token"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Version.ID != chi.URLParam(r, "destination") {
+		destinationError(w, history.ErrUploadRefused)
+		return
+	}
+	if err := s.destinations.SaveGuest(r.Context(), sessionOf(r.Context()).SessionID, in.Version, in.Token); err != nil {
+		destinationError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

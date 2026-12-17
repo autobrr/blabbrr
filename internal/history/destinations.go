@@ -50,6 +50,8 @@ type UploadGrant struct {
 
 type UploadPolicy map[string]UploadLimits
 
+var gofile = UploadEndpoint{Service: "gofile", UploadBase: "https://upload.gofile.io/", ReadBase: "https://gofile.io/d/"}
+
 var uploadServices = map[string]struct {
 	defaultReadOrigin bool
 	grant             func(UploadEndpoint, string, PreparedUpload) (UploadGrant, error)
@@ -58,6 +60,12 @@ var uploadServices = map[string]struct {
 		return UploadGrant{Endpoint: e, APIKey: key}, nil
 	}},
 	"s3": {grant: authorizeS3},
+	"gofile": {grant: func(e UploadEndpoint, token string, _ PreparedUpload) (UploadGrant, error) {
+		if e != gofile {
+			return UploadGrant{}, ErrUploadRefused
+		}
+		return UploadGrant{Endpoint: e, Token: token}, nil
+	}},
 	"zipline": {defaultReadOrigin: true, grant: func(e UploadEndpoint, token string, _ PreparedUpload) (UploadGrant, error) {
 		return UploadGrant{Endpoint: e, Token: token}, nil
 	}},
@@ -211,6 +219,18 @@ func (d *UploadDestinations) Add(ctx context.Context, session, name string, endp
 	if err != nil {
 		return UploadDestination{}, err
 	}
+	if endpoint.Service == "gofile" {
+		if endpoint != gofile || apiKey != "" {
+			return UploadDestination{}, ErrUploadRefused
+		}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM upload_destinations WHERE endpoint=?)", blob).Scan(&exists); err != nil {
+			return UploadDestination{}, err
+		}
+		if exists {
+			return UploadDestination{}, ErrUploadRefused
+		}
+	}
 	v := UploadVersion{ID: rand.Text(), Configuration: rand.Text(), Credential: rand.Text()}
 	r := uploadRow{Version: v, Name: name, Endpoint: endpoint, endpointJSON: blob}
 	r.sealed, err = d.store.keys.Seal(r.scope(), apiKey)
@@ -262,7 +282,7 @@ func (d *UploadDestinations) Grant(ctx context.Context, session string, v Upload
 		return UploadGrant{}, ErrUploadRefused
 	}
 	key, err := d.store.keys.Open(r.scope(), r.sealed)
-	if err != nil || key == "" {
+	if err != nil || (key == "" && r.Endpoint != gofile) {
 		return UploadGrant{}, ErrUploadRefused
 	}
 	if err := tx.Commit(); err != nil {
@@ -312,7 +332,7 @@ func (d *UploadDestinations) Edit(ctx context.Context, session string, v UploadV
 		r.Name = *edit.Name
 	}
 	if edit.Endpoint != nil && *edit.Endpoint != r.Endpoint {
-		if edit.APIKey != nil || (edit.KeepService && edit.Endpoint.Service != r.Endpoint.Service) {
+		if r.Endpoint == gofile || edit.APIKey != nil || (edit.KeepService && edit.Endpoint.Service != r.Endpoint.Service) {
 			return UploadDestination{}, false, ErrUploadRefused
 		}
 		r.Endpoint = *edit.Endpoint
@@ -324,6 +344,9 @@ func (d *UploadDestinations) Edit(ctx context.Context, session string, v UploadV
 		r.sealed = ""
 	}
 	if edit.APIKey != nil {
+		if r.Endpoint.Service == "gofile" && *edit.APIKey != "" {
+			return UploadDestination{}, false, ErrUploadRefused
+		}
 		r.Version.Credential = rand.Text()
 		r.sealed, err = d.store.keys.Seal(r.scope(), *edit.APIKey)
 		if err != nil {
@@ -367,4 +390,36 @@ func (d *UploadDestinations) Remove(ctx context.Context, session string, v Uploa
 		return err
 	}
 	return tx.Commit()
+}
+
+func (d *UploadDestinations) SaveGuest(ctx context.Context, session string, v UploadVersion, token string) (bool, error) {
+	if _, ok := d.policy["gofile"]; !ok || token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < 33 || r > 126 }) {
+		return false, ErrUploadRefused
+	}
+	tx, err := d.begin(ctx, d.store.writer, session)
+	if err != nil {
+		return false, err
+	}
+	defer rollback(tx)
+	r, err := currentUpload(ctx, tx, v)
+	if err != nil {
+		return false, err
+	}
+	if r.Endpoint != gofile {
+		return false, ErrUploadRefused
+	}
+	if r.sealed != "" {
+		return false, nil
+	}
+	sealed, err := d.store.keys.Seal(r.scope(), token)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE upload_destinations SET api_key=? WHERE id=?", sealed, v.ID); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }

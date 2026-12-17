@@ -32,7 +32,11 @@ Switching hosts breaks old file links. Update proxy rules, monitors and saved Ru
 
 ### Direct external uploads
 
-Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline` and `s3`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
+Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline`, `s3` and `gofile`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
+
+### Gofile uploads
+
+Add [Gofile](uploads.md#gofile) in **Settings → Uploads** without an API key. Servers that enable external uploads without a provider allowlist now include `gofile`. Each upload creates a separate public download page with no guaranteed lifetime. Signed-in devices reuse one guest account.
 
 ### File uploads in chat
 

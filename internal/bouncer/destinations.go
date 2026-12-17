@@ -64,3 +64,11 @@ func (d *UploadDestinations) Remove(ctx context.Context, session string, v histo
 func (d *UploadDestinations) Grant(ctx context.Context, session string, v history.UploadVersion, file history.PreparedUpload) (history.UploadGrant, error) {
 	return d.saved.Grant(ctx, session, v, file)
 }
+
+func (d *UploadDestinations) SaveGuest(ctx context.Context, session string, v history.UploadVersion, token string) error {
+	saved, err := d.saved.SaveGuest(ctx, session, v, token)
+	if saved {
+		d.changes.Publish(domain.UploadDestinationsChanged{})
+	}
+	return err
+}

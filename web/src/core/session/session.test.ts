@@ -2493,6 +2493,29 @@ describe("uploads", () => {
     expect(calls).toBe(0)
   })
 
+  it("keeps a confirmed Gofile page and saves its token while the stream reconnects", async () => {
+    const guest = { ...photos, service: "gofile", credential: "none" as const, uploadBase: "https://upload.gofile.io/", readBase: "https://gofile.io/d/" }
+    const page = guest.readBase + "ABCD1234"
+    let saves = 0
+    const { upload } = createApi({ site: () => site, exchange: (_, target) => {
+      if (target.endsWith("/grant")) return Promise.resolve({ status: 200, payload: guest })
+      if (target.endsWith("/guest")) {
+        saves++
+        return Promise.resolve({ status: 204, payload: null })
+      }
+      built.link("reconnecting")
+      return Promise.resolve({ status: 200, payload: { status: "ok", data: { downloadPage: page, parentFolderCode: "ABCD1234", guestToken: "example-marker" } } })
+    } })
+    const built = await started([], { uploads: { services: ["gofile"], destinations: [guest] } }, { upload })
+    const links: string[] = []
+    const done = built.session.attach(1, [file("one")], url => links.push(url))
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await done
+    expect(links).toEqual([page])
+    expect(saves).toBe(1)
+    await expect(built.session.saveDestination({ service: "gofile", uploadBase: guest.uploadBase, readBase: guest.readBase, name: "Another" })).rejects.toThrow("already")
+  })
+
   it("keeps a transfer across a reconnect and discards stale batches without interrupting other destinations", async () => {
     const built = await connect()
     const links: string[] = []

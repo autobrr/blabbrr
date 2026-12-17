@@ -1683,6 +1683,8 @@ pub struct DestinationPanel {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DestinationForm {
+    pub reset_hint: Option<String>,
+    pub note: Option<String>,
     pub edit_title: String,
     pub id: String,
     pub label: String,

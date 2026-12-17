@@ -860,3 +860,57 @@ fn s3_uploads() {
     assert_eq!(links.len(), 3);
     std::fs::write(dir.join("rune-last"), links[2]).unwrap();
 }
+
+#[test]
+#[ignore = "web/e2e/gofile.mjs provides the first guest upload and local HTTPS service"]
+fn gofile_uploads() {
+    let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
+    let mut rt = focused_window((1280., 840.));
+    wait_until(&mut rt, |rt| rt.find("attach").is_some());
+    rt.state.chat.trust_gofile_fixture(
+        &std::fs::read(dir.join("ca.pem")).unwrap(),
+        std::fs::read_to_string(dir.join("port"))
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    wait_until(&mut rt, |rt| rt.find("destination-edit-0").is_some());
+    edit_click(&mut rt, "destination-edit-0");
+    assert!(rt.find("destination-apiKey").is_none());
+    assert!(rt.find("destination-uploadBase").is_none());
+    compare_destination_fields(&mut rt, dir.join("gofile.json"), 2);
+    edit_click(&mut rt, "destination-clear");
+    assert!(rt.state.form.on("destination-clear"));
+    edit_click(&mut rt, "destination-cancel");
+    click(&mut rt, "close");
+    rt.settle_all();
+    rt.frame(0.016);
+    let path = dir.join("rune.txt");
+    std::fs::write(&path, "rune").unwrap();
+    for approve in [false, true] {
+        rt.drop_files(vec![path.clone()], Some(rt.find("composer").unwrap()));
+        wait_until(&mut rt, |rt| rt.find("upload-route-0").is_some());
+        click(&mut rt, "upload-route-0");
+        wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.details[1].value, "https://upload.gofile.io/");
+        assert_eq!(prompt.details[2].label, "Page URL prefix");
+        assert_eq!(prompt.details[2].value, "https://gofile.io/d/");
+        assert!(
+            prompt.warning.contains("download page")
+                && prompt.warning.contains("no guaranteed lifetime")
+        );
+        if approve {
+            click(&mut rt, "upload-confirm");
+            wait_for(&mut rt, |s| {
+                s.draft.text.trim() == "https://gofile.io/d/rune0001"
+            });
+        } else {
+            click(&mut rt, "upload-cancel");
+            assert!(rt.state.draft.text.is_empty());
+        }
+    }
+}

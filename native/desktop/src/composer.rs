@@ -66,18 +66,21 @@ impl Window {
                     .color(color)
                     .font(TextStyle::new(0.875 * rem, weight).lh(1.25 * rem))
             };
+            let label = line(&detail.label, 500., foreground());
+            let label = if prompt.details.len() == 3 {
+                label.w(7. * rem).min_w(7. * rem)
+            } else {
+                label
+            };
             let fields = row().gap(0.75 * rem);
             dialog = dialog.field(
-                fields
-                    .w_full()
-                    .child(line(&detail.label, 500., foreground()))
-                    .child(
-                        line(&detail.value, 400., dim())
-                            .grow(1.)
-                            .min_w(0.)
-                            .wrap_anywhere()
-                            .key(format!("upload-value-{index}")),
-                    ),
+                fields.w_full().child(label).child(
+                    line(&detail.value, 400., dim())
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap_anywhere()
+                        .key(format!("upload-value-{index}")),
+                ),
             );
         }
         for (index, name) in prompt.routes.iter().enumerate() {

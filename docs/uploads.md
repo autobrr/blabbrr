@@ -144,15 +144,16 @@ The last request checks the wrong Host. Expect 404 for both paths in dedicated m
 
 ## Before attaching a file
 
-External uploads are off by default (`--external-uploads-enabled` and `BLABBRR__EXTERNAL_UPLOADS_ENABLED`, default `false`) and separate from built-in limits. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline` and `s3` are supported). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
+External uploads are off by default (`--external-uploads-enabled` and `BLABBRR__EXTERNAL_UPLOADS_ENABLED`, default `false`) and separate from built-in limits. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline`, [`s3`](#host-files-in-an-s3-compatible-bucket) and [`gofile`](#gofile)). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
 
 Add named destinations in **Settings → Uploads**.
 
 - **Chibisafe** takes an upload-only API key, an HTTPS upload URL (clients append `/api/v1/upload`) and an HTTPS public file URL (plus the stored filename).
 - **Zipline** takes an account token, an HTTPS upload URL (clients append `/api/upload`) and an optional HTTPS public file URL that defaults to the upload origin. Configure any custom public domain in Zipline too. Set Zipline to return HTTPS URLs. A link may open a preview page with a download button. An origin alone accepts both Zipline’s default `/u/` route and files served at the root. For another file route, include that path in the public file URL. Clients accept only HTTPS file links under the approved public base. Because a normal Zipline token grants full account access, use a dedicated limited account.
 - **S3** uses a [bucket and a separate public read address](#host-files-in-an-s3-compatible-bucket). The server signs uploads and keeps the secret access key.
+- **[Gofile](#gofile)** needs only a name. Each file gets a public download page with no guaranteed lifetime.
 
-Destinations work across your account. To save a key or token or upload externally, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). blabbrr encrypts keys and tokens. The server operator can access them. Signed-in devices can receive Chibisafe keys and Zipline tokens. Changing either URL clears the saved credential and requires new approval.
+Destinations work across your account. To save a key or token or upload externally, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). blabbrr encrypts keys and tokens. The server operator can access them. Signed-in devices can receive Chibisafe keys, Zipline tokens and Gofile guest tokens. Changing either URL clears the saved credential and requires new approval.
 
 Choose a destination when several are available and approve it on each device before upload. File links are public before Send, and blabbrr never posts links or retries failed uploads automatically. The service operator sets file limits, allowed types and expiry. The provider sees your IP address, and web `Origin` headers may reveal your chat host.
 
@@ -182,6 +183,16 @@ When choosing a cleanable image from the file picker, select **Optimized**, **Or
 Cleaning applies only to static HEIC, JPEG, PNG and WebP images up to 50 MiB, up to 16384 px wide or tall and at most 50 million pixels in total. Animated images, other image formats, videos and images that exceed these limits or cannot be cleaned safely prompt per file to upload the **Original file** or **Cancel**. Clients recognize images and videos from the filename, the first 512 bytes and the file type if available, and can miss renamed or unusual files and upload them without cleaning or prompting. Each client checks the server’s per-file upload limit (25 MiB by default) against the prepared output, so large full-size photos saved as lossless PNG may not fit under the default limit.
 
 Wait until Rune finishes uploading before you edit the file. Rune reads from the open file as it uploads, so later edits can become part of the upload. Documents, videos, original files and other uncleaned files keep their filenames and metadata, and the server may replace spaces and special characters in the filename. Check the filename and remove sensitive metadata before attaching any uncleaned file. Removing image metadata alone can leave document properties, video location tracks and identifying details visible in the image itself.
+
+## Gofile
+
+External uploads are off by default. To allow Gofile, enable external uploads (`--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true`) and either leave the provider allowlist unset or include `gofile` in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS`.
+
+Add a named Gofile destination in **Settings → Uploads**. You can have one per account. No API key is required. Your device uploads directly over HTTPS to `https://upload.gofile.io/uploadfile`. Gofile sees your IP address, and a browser may reveal your chat origin.
+
+blabbrr saves an encrypted guest token on your server so devices signed in to your account reuse the same guest account. The server operator can read the token. Each upload creates a new, separate public folder. Anyone with the link can open the `gofile.io` download page before you press Send, and uploaded files have no guaranteed lifetime.
+
+If the guest account expires, edit the destination in **Settings → Uploads**, select **Reset guest account**, choose **Save** and retry the upload manually. Resetting the guest account does not delete old files. If saving the guest token fails, blabbrr keeps the link and warns you. Signing out, resetting the account or disabling Gofile during an upload can discard the link while the file remains public.
 
 ## Host files in an S3-compatible bucket
 

@@ -215,29 +215,48 @@ impl Window {
                         choice.px(0.75 * rem)
                     }
                 };
+                let mut picker = stack().gap(0.25 * rem);
                 if saved.is_null() && p.forms.len() > 1 {
-                    let mut choices = chrome::radios("destination-services", &p.service_label)
-                        .w_full()
-                        .h(9. * layout::SPACING * rem);
-                    for (i, option) in p.forms.iter().enumerate() {
-                        let active = option.id == *service;
-                        let initial = option.initial.clone();
-                        let choice = segment(
-                            &format!("destination-service-{}", option.id),
-                            &option.label,
-                            active,
-                            i,
-                            p.forms.len(),
-                        );
-                        choices = choices.child(choice.on_press(move |s: &mut Window| {
-                            if !active {
-                                let mut draft = initial.clone();
-                                draft["name"] = json!(s.form.get("destination-name"));
-                                s.set_destination(draft);
-                            }
-                        }));
+                    let columns = if small && p.forms.len() >= 4 {
+                        2
+                    } else {
+                        p.forms.len()
+                    };
+                    let mut rows = stack().gap(0.25 * rem);
+                    for options in p.forms.chunks(columns) {
+                        let mut choices = row().w_full().h(9. * layout::SPACING * rem);
+                        for (i, option) in options.iter().enumerate() {
+                            let active = option.id == *service;
+                            let initial = option.initial.clone();
+                            let choice = segment(
+                                &format!("destination-service-{}", option.id),
+                                &option.label,
+                                active,
+                                i,
+                                options.len(),
+                            );
+                            choices = choices.child(choice.on_press(move |s: &mut Window| {
+                                if !active {
+                                    let mut draft = initial.clone();
+                                    draft["name"] = json!(s.form.get("destination-name"));
+                                    s.set_destination(draft);
+                                }
+                            }));
+                        }
+                        rows = rows.child(choices);
                     }
-                    fields = fields.child(choices);
+                    picker = picker.child(
+                        chrome::radios("destination-services", &p.service_label)
+                            .w_full()
+                            .child(rows.w_full()),
+                    );
+                }
+                if saved.is_null() && (p.forms.len() > 1 || form.note.is_some()) {
+                    if let Some(hint) = &form.note {
+                        picker =
+                            picker.child(body_text(hint, 0.7 * rem, 400., dim()).w_full().wrap());
+                    }
+                    fields = fields.child(picker);
                 }
                 for field in &form.fields {
                     let key = format!("destination-{}", field.id);
@@ -313,6 +332,28 @@ impl Window {
                             group.child(body_text(hint, 0.7 * rem, 400., dim()).w_full().wrap());
                     }
                     fields = fields.child(group);
+                }
+                if let Some(hint) = &form.reset_hint
+                    && !saved.is_null()
+                    && saved["credential"] != "none"
+                {
+                    fields = fields.child(
+                        stack()
+                            .gap(0.25 * rem)
+                            .child(
+                                self.form_check(
+                                    "destination-clear",
+                                    &form.clear,
+                                    self.form.on("destination-clear"),
+                                )
+                                .w_fit()
+                                .disabled(busy)
+                                .on_press(|s: &mut Window| {
+                                    s.form.flip("destination-clear");
+                                }),
+                            )
+                            .child(body_text(hint, 0.7 * rem, 400., dim()).w_full().wrap()),
+                    );
                 }
                 &p.save
             }

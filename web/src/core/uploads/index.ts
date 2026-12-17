@@ -1,4 +1,4 @@
-import { chibisafeResult, ziplineResult, type Destination, type UploadGrant } from "@/protocol"
+import { chibisafeResult, gofileRead, gofileResult, gofileUpload, guestToken, ziplineResult, type Destination, type UploadGrant } from "@/protocol"
 
 export const s3MaxBytes = 5 * 1024 ** 3
 
@@ -11,7 +11,7 @@ export function receivingAddress(d: Pick<Destination, "service" | "uploadBase" |
   return "https://" + d.bucket + "." + base.slice(8)
 }
 
-export type ProviderUpload = { disposition: string } | { name: string; header: "X-API-Key" | "Authorization"; key: string }
+export type ProviderUpload = { disposition: string } | { name: string; header: "X-API-Key" | "Authorization" | null; key: string }
 
 function normalizeOrigin(url: string) {
   return url.replace(/^https:\/\/[a-z0-9.:[\]-]+\//i, origin => origin.toLowerCase().replace(/:443\/$/, "/"))
@@ -114,6 +114,44 @@ export const uploadServices = [
     },
     authError: "check the bucket credentials, region and permissions in Settings",
     fileError: "the bucket refused this file",
+  },
+  {
+    id: "gofile", label: "Gofile", linkType: "Download page",
+    linkHint: "Each upload creates a separate public folder with no guaranteed lifetime. Anyone with the link can open the Gofile download page before Send.",
+    sizeError: "check the Gofile upload limit",
+    form: {
+      fixedAddresses: true, optionalRead: false, placeholder: "", clear: "Reset guest account",
+      uploadHint: "No API key required. Each file gets a public download page with no guaranteed lifetime. Signed-in devices share an encrypted guest token that the server operator can access.",
+      readHint: "", editHint: "The next upload starts a new guest account for all your devices. Old files stay on Gofile.", secret: "", secretHint: "",
+      missing: "Ready", unreadable: "Reset unreadable guest account",
+      required: "", invalid: "", moved: "",
+    },
+    request(grant: UploadGrant, name: string, destination: Destination) {
+      if (grant.service !== "gofile" || (!grant.token && destination.credential !== "none")) return
+      const token = grant.token
+      const { authError, sizeError, fileError } = this
+      return {
+        url: gofileUpload + "uploadfile",
+        provider: { name, header: token ? "Authorization" : null, key: token ? "Bearer " + token : "" } satisfies ProviderUpload,
+        guest(status: number, payload: unknown) {
+          const code = payload && typeof payload === "object" && "status" in payload ? payload.status : null
+          if (code === "error-limits") return { error: "Gofile storage is full" }
+          if (code === "error-rateLimit" || status === 429) return { error: "Gofile is busy. Try again later" }
+          if (code === "error-token" || status === 401) return { error: token ? authError : fileError }
+          if (status === 413) return { error: sizeError }
+          if (status === 400 || status === 403 || status === 415) return { error: fileError }
+          if (status !== 200) return
+          const result = gofileResult.safeParse(payload)
+          if (!result.success) return
+          const { downloadPage: url, parentFolderCode, guestToken: returned } = result.data.data
+          if (url !== gofileRead + parentFolderCode || (token && url.includes(token)) ||
+              (typeof returned === "string" && returned && url.includes(returned))) return
+          return { url, initialize: !token, token: guestToken.safeParse(returned).data }
+        },
+      }
+    },
+    authError: "Gofile rejected the guest account. In Settings → Uploads, edit the destination, select Reset guest account, save and try again",
+    fileError: "Gofile refused the file",
   },
 ] as const
 

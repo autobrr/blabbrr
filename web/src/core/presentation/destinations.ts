@@ -1,4 +1,4 @@
-import { validAddress, type Destination, type DestinationChange, type DestinationList } from "@/protocol"
+import { gofileRead, gofileUpload, validAddress, type Destination, type DestinationChange, type DestinationList } from "@/protocol"
 
 import { receivingAddress, uploadService, uploadServices } from "../uploads"
 
@@ -21,8 +21,8 @@ const address = (value: string) => value.trim().replace(/\/?$/, "/")
 const origin = (base: string) => base.slice(0, base.indexOf("/", "https://".length) + 1)
 
 function destinationDraft(service: string, saved?: Destination): DestinationDraft {
-  const uploadBase = saved?.uploadBase ?? ""
-  const readBase = saved?.readBase ?? ""
+  const uploadBase = saved?.uploadBase ?? (service === "gofile" ? gofileUpload : "")
+  const readBase = saved?.readBase ?? (service === "gofile" ? gofileRead : "")
   return {
     bucket: saved?.bucket ?? "", region: saved?.region ?? "", addressing: saved?.addressing ?? "path",
     accessKeyId: "", sessionToken: "",
@@ -78,7 +78,7 @@ type DestinationField = {
 
 function destinationFields({ id, form }: typeof uploadServices[number]): DestinationField[] {
   const fixed = "fixedAddresses" in form && form.fixedAddresses
-  const fields: DestinationField[] = [{ id: "name", label: "Name", clear: !form.secret, hint: fixed ? form.uploadHint : undefined }]
+  const fields: DestinationField[] = [{ id: "name", label: "Name" }]
   if (!fixed) {
     fields.push({ id: "uploadBase", label: id === "s3" ? "S3 endpoint URL" : "Upload URL", hint: form.uploadHint })
     if (id === "s3") fields.push(
@@ -100,6 +100,8 @@ export function destinationPanel(list: DestinationList) {
     return {
       id, label, editTitle: "Edit " + label, initial: destinationDraft(id),
       placeholder: form.placeholder + ". Type to replace it.", clear: form.clear,
+      note: "fixedAddresses" in form ? form.uploadHint : undefined,
+      resetHint: "fixedAddresses" in form ? form.editHint : undefined,
       fields: destinationFields(service),
     }
   })

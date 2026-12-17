@@ -29,3 +29,14 @@ it("replaces S3 credentials together and requires separate setup after a move", 
     expect(destinationChange({ ...edit, ...change }).apiKey).toBeUndefined()
   }
 })
+
+it("offers a Gofile name with fixed addresses and no key, then an explicit reset", () => {
+  const panel = destinationPanel({ services: ["gofile"], destinations: [] })!
+  const form = panel.forms[0]!
+  expect(form.fields.map(field => field.id)).toEqual(["name"])
+  const draft = { ...form.initial, name: "Quick share" }
+  const change = destinationChange(draft)
+  expect(change).toEqual({ name: "Quick share", service: "gofile", uploadBase: "https://upload.gofile.io/", readBase: "https://gofile.io/d/" })
+  const saved = { ...change, name: draft.name, version: { id: "guest", configuration: "fixed", credential: "one" }, credential: "saved" as const, allowed: true }
+  expect(destinationChange({ ...draft, saved, clear: true })).toMatchObject({ version: saved.version, apiKey: "" })
+})
