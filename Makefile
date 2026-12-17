@@ -59,7 +59,7 @@ precommit: check-env web-deps lint-go test-go lint-web test-web
 	node --test native/browser-jobs.test.mjs
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
 
-.PHONY: rune-demo rune-check rune-remaining desktop mac-app web-deps
+.PHONY: rune-demo rune-check rune-remaining desktop mac-app linux-app web-deps
 .PHONY: parity parity-shared parity-timing parity-macos parity-macos-timing parity-macos-remaining
 .NOTPARALLEL: parity parity-macos rune-check
 
@@ -69,6 +69,10 @@ desktop: web-deps
 mac-app: web-deps
 	cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
 	bash native/macos.sh --package "$${CARGO_TARGET_DIR:-native/target}/release/blabbrr-desktop"
+
+linux-app: web-deps
+	cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
+	bash native/linux.sh "$${CARGO_TARGET_DIR:-native/target}/release/blabbrr-desktop"
 
 rune-demo: backend web-deps
 	cargo build --release --features rune/tooling --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
