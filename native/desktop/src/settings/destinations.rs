@@ -201,6 +201,20 @@ impl Window {
                             .on_press(|s: &mut Window| s.close_destination()),
                     );
                 };
+                let segment = |key: &str, label: &str, active, index, count| {
+                    let choice = chrome::Segment::Preference
+                        .render(key, label, active, rem, index, count)
+                        .disabled(busy);
+                    if active {
+                        choice
+                            .pl(1.5 * rem)
+                            .pr(0.)
+                            .gap(0.5 * rem)
+                            .child(rune::icon(&chrome::CHECK, rem).color(primary()))
+                    } else {
+                        choice.px(0.75 * rem)
+                    }
+                };
                 if saved.is_null() && p.forms.len() > 1 {
                     let mut choices = chrome::radios("destination-services", &p.service_label)
                         .w_full()
@@ -208,25 +222,13 @@ impl Window {
                     for (i, option) in p.forms.iter().enumerate() {
                         let active = option.id == *service;
                         let initial = option.initial.clone();
-                        let choice = chrome::Segment::Preference
-                            .render(
-                                &format!("destination-service-{}", option.id),
-                                &option.label,
-                                active,
-                                rem,
-                                i,
-                                p.forms.len(),
-                            )
-                            .disabled(busy);
-                        let choice = if active {
-                            choice
-                                .pl(1.5 * rem)
-                                .pr(0.)
-                                .gap(0.5 * rem)
-                                .child(rune::icon(&chrome::CHECK, rem).color(primary()))
-                        } else {
-                            choice.px(0.75 * rem)
-                        };
+                        let choice = segment(
+                            &format!("destination-service-{}", option.id),
+                            &option.label,
+                            active,
+                            i,
+                            p.forms.len(),
+                        );
                         choices = choices.child(choice.on_press(move |s: &mut Window| {
                             if !active {
                                 let mut draft = initial.clone();
@@ -245,25 +247,13 @@ impl Window {
                             .h(9. * layout::SPACING * rem);
                         for (i, (value, text)) in field.choices.iter().enumerate() {
                             let active = self.form.get(&key) == value;
-                            let choice = chrome::Segment::Preference
-                                .render(
-                                    &format!("{key}-{value}"),
-                                    text,
-                                    active,
-                                    rem,
-                                    i,
-                                    field.choices.len(),
-                                )
-                                .disabled(busy);
-                            let choice = if active {
-                                choice
-                                    .pl(1.5 * rem)
-                                    .pr(0.)
-                                    .gap(0.5 * rem)
-                                    .child(rune::icon(&chrome::CHECK, rem).color(primary()))
-                            } else {
-                                choice
-                            };
+                            let choice = segment(
+                                &format!("{key}-{value}"),
+                                text,
+                                active,
+                                i,
+                                field.choices.len(),
+                            );
                             let key = key.clone();
                             let value = value.clone();
                             choices =

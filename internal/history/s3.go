@@ -1,24 +1,17 @@
 package history
 
 import (
-	"crypto/rand"
 	"encoding/json/v2"
-	"mime"
 	"net"
-	"net/http"
 	"net/url"
-	"path"
 	"regexp"
 	"strings"
-	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
-	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
 type S3Credentials struct {
-	ID, Secret, Token string
+	ID     string `json:"ID"`
+	Secret string `json:"Secret"`
+	Token  string `json:"Token"`
 }
 
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -32,38 +25,21 @@ func (e UploadEndpoint) validS3() bool {
 	return e.Addressing == "path" || (e.Addressing == "virtual" && net.ParseIP(u.Hostname()) == nil && !strings.Contains(e.Bucket, "."))
 }
 
-var inlineMedia = map[string]string{
-	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif",
-	".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".flac": "audio/flac",
+func decodeS3(plaintext string) (*S3Credentials, error) {
+	var keys S3Credentials
+	if json.Unmarshal([]byte(plaintext), &keys) != nil || keys.ID == "" || keys.Secret == "" {
+		return nil, ErrUploadRefused
+	}
+	return &keys, nil
 }
 
-func signS3(e UploadEndpoint, sealedValue string, file PreparedUpload) (UploadGrant, error) {
-	var keys S3Credentials
-	if !e.validS3() || file.Size > 5<<30 || json.Unmarshal([]byte(sealedValue), &keys) != nil || keys.ID == "" || keys.Secret == "" {
+func authorizeS3(e UploadEndpoint, plaintext string, file PreparedUpload) (UploadGrant, error) {
+	if !e.validS3() || file.Size > 5<<30 {
 		return UploadGrant{}, ErrUploadRefused
 	}
-	u, _ := url.Parse(e.UploadBase)
-	u.Host = strings.ToLower(strings.TrimSuffix(u.Host, ":443"))
-	if e.Addressing == "virtual" {
-		u.Host = e.Bucket + "." + u.Host
-	} else {
-		u.Path += e.Bucket + "/"
-	}
-	key := rand.Text()
-	kind := "attachment"
-	ext := strings.ToLower(path.Ext(file.Name))
-	if inlineMedia[ext] == strings.ToLower(file.MediaType) {
-		kind = "inline"
-		key += ext
-	}
-	disposition := mime.FormatMediaType(kind, map[string]string{"filename": uploads.CleanName(file.Name)})
-	u.Path += key
-	u.RawQuery = "X-Amz-Expires=300"
-	req := &http.Request{Method: http.MethodPut, URL: u, ContentLength: file.Size, Header: http.Header{"Content-Type": {file.MediaType}, "Content-Disposition": {disposition}}}
-	credentials := aws.Credentials{AccessKeyID: keys.ID, SecretAccessKey: keys.Secret, SessionToken: keys.Token}
-	signed, _, err := v4.NewSigner().PresignHTTP(req.Context(), credentials, req, "UNSIGNED-PAYLOAD", "s3", e.Region, time.Now().UTC())
+	keys, err := decodeS3(plaintext)
 	if err != nil {
-		return UploadGrant{}, ErrUploadRefused
+		return UploadGrant{}, err
 	}
-	return UploadGrant{Endpoint: e, PutURL: signed, Disposition: disposition}, nil
+	return UploadGrant{Endpoint: e, S3: keys}, nil
 }

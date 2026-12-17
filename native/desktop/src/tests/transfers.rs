@@ -758,3 +758,105 @@ fn zipline_uploads() {
         }
     }
 }
+
+#[test]
+#[ignore = "web/e2e/s3.mjs provides a bucket and a second destination"]
+fn s3_uploads() {
+    let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
+    let read = |name| std::fs::read_to_string(dir.join(name)).unwrap();
+    let base = read("provider");
+    let public = read("public");
+    let mut rt = focused_window((1280., 840.));
+    wait_until(&mut rt, |rt| rt.find("attach").is_some());
+    rt.state
+        .chat
+        .trust_upload_fixture(read("ca.pem").as_bytes());
+    let approvals = dir.join("approvals");
+    rt.state
+        .chat
+        .upload_store(move |key, version, save| {
+            account::upload_approval(&approvals, key, version, save)
+        })
+        .unwrap();
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    wait_until(&mut rt, |rt| rt.find("destination-edit-0").is_some());
+    edit_click(&mut rt, "destination-edit-0");
+    for id in ["accessKeyId", "apiKey", "sessionToken"] {
+        assert_eq!(rt.state.form.get(&format!("destination-{id}")), "");
+    }
+    assert_eq!(rt.state.form.get("destination-bucket"), "travel");
+    edit_click(&mut rt, "destination-cancel");
+    edit_click(&mut rt, "destination-add");
+    edit_click(&mut rt, "destination-service-s3");
+    compare_destination_fields(&mut rt, dir.join("s3.json"), 11);
+    edit_click(&mut rt, "destination-addressing-virtual");
+    assert_eq!(rt.state.form.get("destination-addressing"), "virtual");
+    edit_click(&mut rt, "destination-addressing-path");
+    for (id, value) in [
+        ("name", "Local"),
+        ("uploadBase", &base),
+        ("readBase", &public),
+        ("bucket", "travel"),
+        ("region", "us-east-1"),
+        ("accessKeyId", "synthetic149"),
+        ("apiKey", &read("fixture-token")),
+    ] {
+        replace_input(&mut rt, &format!("destination-{id}"), value);
+    }
+    edit_click(&mut rt, "destination-save");
+    settled(&mut rt);
+    wait_until(&mut rt, |rt| rt.find("destination-edit-2").is_some());
+    click(&mut rt, "close");
+    rt.settle_all();
+    rt.frame(0.016);
+    let path = dir.join("rune.txt");
+    std::fs::write(&path, "rune").unwrap();
+    for index in [0, 2] {
+        rt.drop_files(vec![path.clone()], Some(rt.find("composer").unwrap()));
+        wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+        click(&mut rt, &format!("upload-route-{index}"));
+        wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.details[1].value, format!("{base}travel/"));
+        assert_eq!(prompt.details[2].value, public);
+        if index == 0 {
+            click(&mut rt, "upload-cancel");
+            assert!(rt.state.draft.text.is_empty());
+        } else {
+            click(&mut rt, "upload-confirm");
+            wait_for(&mut rt, |s| s.draft.text.starts_with(&public));
+            std::fs::write(dir.join("rune-link"), rt.state.draft.text.trim()).unwrap();
+        }
+    }
+    rt.drop_files(
+        vec![dir.join("location.png")],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+    click(&mut rt, "upload-route-2");
+    wait_for(&mut rt, |s| s.draft.text.trim().ends_with(".webp"));
+    std::fs::write(
+        dir.join("rune-photo"),
+        rt.state.draft.text.split_whitespace().last().unwrap(),
+    )
+    .unwrap();
+    let files = ["denied", "lost", "redirect", "unexpected", "last"]
+        .into_iter()
+        .map(|name| {
+            let path = dir.join(format!("{name}.txt"));
+            std::fs::write(&path, name).unwrap();
+            path
+        })
+        .collect();
+    rt.drop_files(files, Some(rt.find("composer").unwrap()));
+    wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+    click(&mut rt, "upload-route-2");
+    wait_until(&mut rt, |rt| {
+        rt.find("upload-retry").is_some() && rt.state.draft.text.split_whitespace().count() >= 3
+    });
+    let links: Vec<_> = rt.state.draft.text.split_whitespace().collect();
+    assert_eq!(links.len(), 3);
+    std::fs::write(dir.join("rune-last"), links[2]).unwrap();
+}

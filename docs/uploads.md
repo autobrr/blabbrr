@@ -144,18 +144,19 @@ The last request checks the wrong Host. Expect 404 for both paths in dedicated m
 
 ## Before attaching a file
 
-External uploads are off by default (`--external-uploads-enabled` and `BLABBRR__EXTERNAL_UPLOADS_ENABLED`, default `false`) and separate from built-in limits. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe` and `zipline` are supported). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
+External uploads are off by default (`--external-uploads-enabled` and `BLABBRR__EXTERNAL_UPLOADS_ENABLED`, default `false`) and separate from built-in limits. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline` and `s3` are supported). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
 
-Add named Chibisafe v7 or Zipline 4.8.4 destinations in **Settings → Uploads**.
+Add named destinations in **Settings → Uploads**.
 
 - **Chibisafe** takes an upload-only API key, an HTTPS upload URL (clients append `/api/v1/upload`) and an HTTPS public file URL (plus the stored filename).
 - **Zipline** takes an account token, an HTTPS upload URL (clients append `/api/upload`) and an optional HTTPS public file URL that defaults to the upload origin. Configure any custom public domain in Zipline too. Set Zipline to return HTTPS URLs. A link may open a preview page with a download button. An origin alone accepts both Zipline’s default `/u/` route and files served at the root. For another file route, include that path in the public file URL. Clients accept only HTTPS file links under the approved public base. Because a normal Zipline token grants full account access, use a dedicated limited account.
+- **S3** uses a [bucket and a separate public read address](#host-files-in-an-s3-compatible-bucket). The server signs uploads and keeps the secret access key.
 
-Destinations work across your account. To save a key or token or upload externally, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). blabbrr encrypts keys and tokens. The server operator and signed-in devices can access them. Changing either URL clears the saved credential and requires new approval.
+Destinations work across your account. To save a key or token or upload externally, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). blabbrr encrypts keys and tokens. The server operator can access them. Signed-in devices can receive Chibisafe keys and Zipline tokens. Changing either URL clears the saved credential and requires new approval.
 
 Choose a destination when several are available and approve it on each device before upload. File links are public before Send, and blabbrr never posts links or retries failed uploads automatically. The service operator sets file limits, allowed types and expiry. The provider sees your IP address, and web `Origin` headers may reveal your chat host.
 
-Cross-origin web uploads require readable successful CORS responses from the service or its proxy, with `POST` and `OPTIONS` allowing your chat origin plus `X-API-Key` for Chibisafe or `Authorization` for Zipline (sent as the raw token on multipart `POST /api/upload`). Clients reject redirects.
+Chibisafe and Zipline web uploads require readable successful CORS responses from the service or its proxy, with `POST` and `OPTIONS` allowing your chat origin plus `X-API-Key` for Chibisafe or `Authorization` for Zipline (sent as the raw token on multipart `POST /api/upload`). Clients reject redirects.
 
 For built-in hosting, the web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. If local storage is unavailable, blabbrr asks each time.
 

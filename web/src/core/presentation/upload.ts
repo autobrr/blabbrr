@@ -1,6 +1,7 @@
 import type { ImageMode, OptimizedImage, UploadProgress } from "@/protocol"
 
 import { uploadService } from "../uploads"
+import { imageFormats } from "./controls"
 
 export const attachment = {
   label: "Attach a file",
@@ -14,8 +15,6 @@ const modes = [
   { mode: "resolution", label: "Original resolution" },
   { mode: "original", label: "Original file" },
 ] as const
-
-export const imageFormats = { webp: "WebP", jpeg: "JPEG", png: "PNG" }
 
 export function optimizedLabel({ imageFormat, imageQuality, imageEdge }: OptimizedImage) {
   const quality = imageFormat === "png" ? "" : ` quality ${imageQuality}`

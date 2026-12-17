@@ -5,7 +5,7 @@ export const s3MaxBytes = 5 * 1024 ** 3
 export function receivingAddress(d: Pick<Destination, "service" | "uploadBase" | "bucket" | "addressing">) {
   if (d.service !== "s3") return d.uploadBase
   const base = normalizeOrigin(d.uploadBase)
-  if (!d.bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(d.bucket) || d.bucket.includes("..") || !/^https:\/\/[^/]+\/$/.test(base)) return ""
+  if (!d.bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(d.bucket) || d.bucket.includes("..") || /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(d.bucket) || !/^https:\/\/[^/]+\/$/.test(base)) return ""
   if (d.addressing === "path") return base + d.bucket + "/"
   if (d.addressing !== "virtual" || d.bucket.includes(".") || /^https:\/\/(?:\[|[0-9.]+[:/])/.test(base)) return ""
   return "https://" + d.bucket + "." + base.slice(8)
@@ -87,7 +87,7 @@ export const uploadServices = [
     fileError: "Zipline refused this file or file type",
   },
   {
-    id: "s3", label: "S3",
+    id: "s3", label: "S3", linkType: "Direct link",
     linkHint: "Anyone with the direct link can open the file before Send. The bucket owner controls expiry.",
     sizeError: "S3 accepts up to 5 GiB per upload. Your bucket may allow less",
     form: {

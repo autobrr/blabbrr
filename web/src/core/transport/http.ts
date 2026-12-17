@@ -449,9 +449,13 @@ export function createApi(options: ApiOptions = {}): Api {
         if (!host || !validAddress(uploadBase) || !validAddress(readBase)) throw new ApiError("rejected", "check the destination in Settings")
         if (service === "s3" && size > s3MaxBytes) throw new ApiError("rejected", host.sizeError)
         checkTransport(`uploading to ${host.label}`)
+        const requestedAt = Date.now()
         const grant = await request("POST", `/api/upload-destinations/${version.id}/grant`, uploadGrant, {
           sensitive: true, onCancel, body: { version, size, mediaType, name: service === "s3" ? name : undefined },
         })
+        if (grant.service === "s3" && Date.now() - requestedAt >= grant.expiresIn * 1000) {
+          throw new ApiError("rejected", "the upload link expired. Choose the file again")
+        }
         const transfer = host.request(grant, name, external.destination)
         if (!transfer || !sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current()) {
           throw new ApiError("rejected", "upload settings changed. Choose the file again")

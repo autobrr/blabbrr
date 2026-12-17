@@ -170,7 +170,7 @@ func TestS3GrantBindsOnePreparedObject(t *testing.T) {
 		}
 		return u.Path
 	}
-	if grant(file) == grant(file) {
+	if first := grant(file); first == grant(file) {
 		t.Fatal("reused object")
 	}
 	grant(strings.Replace(file, ".jpg", ".html", 1))
@@ -180,5 +180,14 @@ func TestS3GrantBindsOnePreparedObject(t *testing.T) {
 	request("POST", path+"/grant", file, 409)
 	if !strings.Contains(request("GET", "", "", 200), `"credential":"none"`) {
 		t.Fatal("credentials survived a bucket change")
+	}
+	virtual := strings.Replace(add, `"path"`, `"virtual"`, 1)
+	if err := json.Unmarshal([]byte(request("POST", "", virtual, 200)), &d); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = json.Marshal(d.Version)
+	response := request("POST", "/"+d.Version.ID+"/grant", `{"version":`+string(v)+`,"size":1,"name":"map.png","mediaType":"image/png"}`, 200)
+	if !strings.Contains(response, "https://travel.put.test/") || !strings.Contains(response, "%2Fauto%2Fs3%2Faws4_request") || !strings.Contains(response, ".png?") {
+		t.Fatal("wrong virtual host or region")
 	}
 }

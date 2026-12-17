@@ -390,3 +390,43 @@ func TestDamagedUploadEndpointRemainsRemovable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestS3VirtualHostAndEncryptedSessionCredentials(t *testing.T) {
+	ctx := t.Context()
+	store, _, ivy, ash := uploadFixture(t)
+	service := store.UploadDestinations(uploadAccounts(t, store).AllowsSession, SupportedUploads())
+	endpoint := UploadEndpoint{Service: "s3", UploadBase: "https://objects.test:8443/", ReadBase: "https://files.test/photos/", Bucket: "travel", Region: "eu-west-1", Addressing: "virtual"}
+	credentials, err := json.Marshal(S3Credentials{ID: disposable + "id", Secret: disposable + "secret", Token: disposable + "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bucket := range []string{"../bad", "a.b", "bad/name", "a?b", "user@host", "UPPER", ""} {
+		invalid := endpoint
+		invalid.Bucket = bucket
+		if _, err := service.Add(ctx, ivy, "Photos", invalid, string(credentials)); !errors.Is(err, ErrUploadRefused) {
+			t.Fatal("accepted invalid virtual host")
+		}
+	}
+	saved, err := service.Add(ctx, ivy, "Photos", endpoint, string(credentials))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leaked(t, store.path)) != 0 {
+		t.Fatal("bucket credential stored in plaintext")
+	}
+	file := PreparedUpload{Name: "map.png", MediaType: "image/png", Size: 5 << 30}
+	grant, err := service.Grant(ctx, ash, saved.Version, file)
+	if err != nil || grant.S3 == nil || grant.S3.Token != disposable+"token" || grant.APIKey != "" || grant.Token != "" {
+		t.Fatal("wrong S3 credential")
+	}
+	if data, err := json.Marshal(grant); err != nil || strings.Contains(string(data), disposable) {
+		t.Fatal("serialized bucket keys")
+	}
+	file.Size++
+	refuseUpload(t, service, ash, saved.Version, file)
+	unreadable, err := service.Add(ctx, ivy, "Older format", endpoint, `{"Unknown":true}`)
+	if err != nil || unreadable.Credential != domain.SecretUnreadable {
+		t.Fatal("malformed bucket credentials shown as usable")
+	}
+	refuseUpload(t, service, ash, unreadable.Version, prepared)
+}

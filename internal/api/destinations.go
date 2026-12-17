@@ -184,19 +184,26 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 		destinationError(w, history.ErrUploadRefused)
 		return
 	}
-	grant, err := s.destinations.Grant(r.Context(), sessionOf(r.Context()).SessionID, in.Version, history.PreparedUpload{Name: in.Name, Size: in.Size, MediaType: in.MediaType})
+	file := history.PreparedUpload{Name: in.Name, Size: in.Size, MediaType: in.MediaType}
+	grant, err := s.destinations.Grant(r.Context(), sessionOf(r.Context()).SessionID, in.Version, file)
+	var put signedPut
+	if err == nil && grant.S3 != nil {
+		put, err = signS3(r.Context(), grant.Endpoint, *grant.S3, file)
+	}
 	if err != nil {
 		destinationError(w, err)
 		return
 	}
 	respond(w, http.StatusOK, struct {
-		Version     history.UploadVersion `json:"version"`
-		UploadBase  string                `json:"uploadBase"`
-		ReadBase    string                `json:"readBase"`
-		Service     string                `json:"service"`
-		Key         string                `json:"apiKey,omitempty"`
-		Token       string                `json:"token,omitempty"`
-		PutURL      string                `json:"putUrl,omitempty"`
-		Disposition string                `json:"disposition,omitempty"`
-	}{in.Version, grant.Endpoint.UploadBase, grant.Endpoint.ReadBase, grant.Endpoint.Service, grant.APIKey, grant.Token, grant.PutURL, grant.Disposition})
+		Version    history.UploadVersion `json:"version"`
+		UploadBase string                `json:"uploadBase"`
+		ReadBase   string                `json:"readBase"`
+		Service    string                `json:"service"`
+		Key        string                `json:"apiKey,omitempty"`
+		Token      string                `json:"token,omitempty"`
+		signedPut
+	}{
+		Version: in.Version, UploadBase: grant.Endpoint.UploadBase, ReadBase: grant.Endpoint.ReadBase, Service: grant.Endpoint.Service,
+		Key: grant.APIKey, Token: grant.Token, signedPut: put,
+	})
 }

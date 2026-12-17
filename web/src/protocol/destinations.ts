@@ -3,7 +3,7 @@ import { z } from "zod"
 const version = z.object({ id: z.string().regex(/^[\w-]+$/), configuration: z.string().min(1), credential: z.string().min(1) })
 const endpoint = z.object({ version, uploadBase: z.string(), readBase: z.string() })
 export const uploadGrant = z.union([
-  endpoint.extend({ service: z.literal("s3"), putUrl: z.string(), disposition: z.string().regex(/^(?:inline|attachment); [ -~]+$/) }),
+  endpoint.extend({ service: z.literal("s3"), putUrl: z.string(), expiresIn: z.number().int().positive(), disposition: z.string().regex(/^(?:inline|attachment); [ -~]+$/) }),
   endpoint.extend({ service: z.literal("chibisafe").default("chibisafe"), apiKey: z.string().min(1) }),
   endpoint.extend({ service: z.literal("zipline"), token: z.string().regex(/^[!-~]+$/) }),
 ])

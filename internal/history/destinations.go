@@ -42,11 +42,10 @@ type PreparedUpload struct {
 }
 
 type UploadGrant struct {
-	Endpoint    UploadEndpoint
-	PutURL      string `json:"-"`
-	Disposition string
-	APIKey      string `json:"-"`
-	Token       string `json:"-"`
+	Endpoint UploadEndpoint
+	S3       *S3Credentials `json:"-"`
+	APIKey   string         `json:"-"`
+	Token    string         `json:"-"`
 }
 
 type UploadPolicy map[string]UploadLimits
@@ -58,7 +57,7 @@ var uploadServices = map[string]struct {
 	"chibisafe": {grant: func(e UploadEndpoint, key string, _ PreparedUpload) (UploadGrant, error) {
 		return UploadGrant{Endpoint: e, APIKey: key}, nil
 	}},
-	"s3": {grant: signS3},
+	"s3": {grant: authorizeS3},
 	"zipline": {defaultReadOrigin: true, grant: func(e UploadEndpoint, token string, _ PreparedUpload) (UploadGrant, error) {
 		return UploadGrant{Endpoint: e, Token: token}, nil
 	}},
@@ -153,7 +152,11 @@ func (d *UploadDestinations) status(r uploadRow) UploadDestination {
 	r.Credential = domain.SecretNone
 	if r.sealed != "" {
 		r.Credential = domain.SecretSaved
-		if _, err := d.store.keys.Open(r.scope(), r.sealed); err != nil {
+		key, err := d.store.keys.Open(r.scope(), r.sealed)
+		if err == nil && r.Endpoint.Service == "s3" {
+			_, err = decodeS3(key)
+		}
+		if err != nil {
 			r.Credential = domain.SecretUnreadable
 		}
 	}
