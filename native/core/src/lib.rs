@@ -418,6 +418,7 @@ pub struct Row {
     pub unread: Option<String>,
     pub lead: bool,
     pub mark: Option<RoleMark>,
+    pub inline_author: Option<NickReference>,
     pub actions: Option<MessageActions>,
     pub relay: Option<RelayAction>,
     pub activity: Option<Activity>,
@@ -444,6 +445,12 @@ impl TextLink {
 }
 
 impl Row {
+    pub fn inline_author(&self) -> Option<(&NickReference, Option<&RoleMark>)> {
+        self.inline_author
+            .as_ref()
+            .map(|author| (author, self.mark.as_ref()))
+    }
+
     pub fn urls(&self) -> impl Iterator<Item = &str> {
         self.links.iter().filter_map(TextLink::url)
     }

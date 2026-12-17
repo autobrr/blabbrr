@@ -617,9 +617,10 @@ async function roleMarks(url) {
     await page.locator('.row[data-row="m84"]').waitFor()
     await page.evaluate(() => document.fonts.ready)
     const views = []
-    for (const width of [1440, 1140]) {
+    for (const [width, scheme] of [[1440, "dark"], [1440, "light"], [1140, "dark"], [1140, "light"]]) {
       await page.setViewportSize({ width, height: 1100 })
-      const rows = await page.evaluate((members) => {
+      const { rows, join, notice } = await page.evaluate(({ members, scheme }) => {
+        document.documentElement.dataset.scheme = scheme
         const probe = document.body.appendChild(document.createElement("span"))
         const ink = (el) => {
           probe.style.color = "oklab(from " + getComputedStyle(el).color + " l a b / alpha)"
@@ -644,19 +645,39 @@ async function roleMarks(url) {
             const row = node.closest(".row")
             return row.querySelector(".body").getBoundingClientRect().top - row.getBoundingClientRect().top
           }
-          return { id, nick, name: ink(name), relay, author: mark(name), action: mark(action), member: mark(member),
-            messageTop: offset(name), actionTop: offset(action) }
+          const text = action.closest(".text")
+          const message = name.closest(".row").querySelector(".text")
+          const style = getComputedStyle(action)
+          return {
+            id, nick, relay, author: mark(name), action: mark(action), member: mark(member),
+            name: ink(name), inline: ink(action), message: ink(message), body: ink(text),
+            weight: style.fontWeight, nameStyle: style.fontStyle, bodyStyle: getComputedStyle(text).fontStyle,
+            visible: text.textContent.slice(action.querySelector(".role")?.textContent.length ?? 0),
+            separate: getComputedStyle(action.closest(".row").querySelector(".nick")).visibility,
+            messageTop: offset(name), actionTop: offset(action),
+          }
         })
+        const join = ink(document.querySelector('[data-row="s72"] .body'))
+        const notice = ink(document.querySelector('[data-row="m71"] .text'))
         probe.remove()
-        return result
-      }, ranked)
+        return { rows: result, join, notice }
+      }, { members: ranked, scheme })
       assert.deepEqual(rows.map((row) => row.author?.symbol), ["~", "&", "@", "%", "+", undefined])
       assert.deepEqual(rows.map((row) => row.author?.title), ["Owner", "Admin", "Operator", "Half-operator", "Voiced", undefined])
       for (const row of rows) {
         assert.deepEqual(row.author, row.action)
         assert.deepEqual(row.author, row.member)
+        assert.equal(row.separate, "hidden")
+        assert.equal(row.visible, row.nick + " Line " + (row.id + 6))
+        assert.equal(row.weight, "700")
+        assert.equal(row.nameStyle, "normal")
+        assert.equal(row.bodyStyle, "italic")
+        assert.deepEqual(row.inline, row.name)
+        assert.deepEqual(row.body, row.message)
+        assert.notDeepEqual(row.body, join)
+        assert.notDeepEqual(row.body, notice)
       }
-      views.push({ width, rows })
+      views.push({ width, scheme, rows, join, notice })
     }
     return views
   } finally {
@@ -1338,6 +1359,7 @@ async function styledLines(url) {
       const samples = await rows.evaluateAll(measureTranscriptRows)
       assert.deepEqual(samples.map(row => row.id), [82, 83, 84])
       assert.ok(samples[2].rule)
+      assert.deepEqual(samples[1].links, ["https://example.test/"])
       for (const row of samples) {
         for (const mode of ["light", "dark"]) {
           const name = row[mode].find(piece => piece.text === "ash")
@@ -4089,8 +4111,10 @@ try {
   await run("chat_shadows", chatShadows, [{ ...channel, buffers: [{ ...snapshot.buffers[0], kind: "channel", name: "#test" }] }])
   roster = ranked
   const speakers = messages.map((line, i) => i < 72 ? line : {
-    ...line, ...ranked[i % 6], kind: i < 78 ? "message" : "action",
+    ...line, ...ranked[i % 6], self: i % 6 === 0, kind: i < 78 ? "message" : "action",
   })
+  speakers[70] = { ...speakers[70], kind: "notice" }
+  speakers[71] = { ...speakers[71], kind: "join", text: "" }
   speakers[77].via = "bot"
   await run("role_marks", roleMarks, [channel], speakers)
   roster = undefined
@@ -4106,6 +4130,7 @@ try {
       { text: "birch", underline: true },
       { text: " code ", mono: true },
       { text: "end", strike: true, fg: "#772288" },
+      { text: " " }, { text: "https://example.test/", bold: true },
     ]
     return { ...m, kind: m.id === 83 ? "action" : "message", style, text: style.map(span => span.text).join("") }
   })

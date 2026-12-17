@@ -1,8 +1,8 @@
 use super::*;
-use blabbrr_core::TextLink;
+use blabbrr_core::{NickReference, TextLink};
 
 pub(super) fn body_ink(m: &Message, quote: bool) -> Color {
-    if m.kind == "action" || m.kind == "notice" {
+    if m.kind == "notice" {
         message_ink()
     } else if quote {
         foreground().alpha(layout::MSGQUOTEOPACITY)
@@ -79,7 +79,6 @@ impl Window {
             };
             content = content.child(row().w_full().py(2.).child(button));
         }
-        let action = m.kind == "action";
         if item.quote {
             let top = if item.lead {
                 layout::MSGQUOTESTART * size
@@ -101,7 +100,7 @@ impl Window {
                 LinkSource::Message(m.id),
                 &item.pieces,
                 &item.links,
-                action.then_some((&m.nick, item.mark.as_ref())),
+                item.inline_author(),
                 TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
                 ink,
             )
@@ -295,12 +294,12 @@ pub(super) struct Inline {
 pub(super) fn inline(
     pieces: &[blabbrr_core::Piece],
     links: &[TextLink],
-    author: Option<(&str, Option<&RoleMark>)>,
+    author: Option<(&NickReference, Option<&RoleMark>)>,
     size: f32,
     ink: Color,
 ) -> Inline {
     let mut line = Inline::default();
-    if let Some((name, mark)) = author {
+    if let Some((nick, mark)) = author {
         if let Some(mark) = mark {
             line.body.push_str(&mark.symbol);
             line.spans.push(
@@ -310,10 +309,13 @@ pub(super) fn inline(
             );
         }
         let start = line.body.len();
-        line.body.push_str(name);
+        line.body.push_str(&nick.name);
         line.body.push(' ');
-        line.spans
-            .push(rune::Span::new(start, line.body.len()).weight(700.));
+        line.spans.push(
+            rune::Span::new(start, line.body.len())
+                .weight(700.)
+                .color(speaker_ink(&nick.name, nick.mine)),
+        );
     }
     let plain = blabbrr_core::Look::default();
     for group in pieces.chunk_by(|a, b| a.link == b.link) {
@@ -358,11 +360,7 @@ pub(super) fn inline(
                     .push((pos, end, Some(span.color.unwrap_or(ink))));
             }
             if let Some(nick) = &piece.nick {
-                span.color = Some(if nick.mine {
-                    foreground()
-                } else {
-                    nick_color(&nick.name)
-                });
+                span.color = Some(speaker_ink(&nick.name, nick.mine));
             }
             line.spans.push(span);
         }
@@ -452,7 +450,7 @@ impl Window {
         source: LinkSource,
         pieces: &[blabbrr_core::Piece],
         links: &[TextLink],
-        author: Option<(&str, Option<&RoleMark>)>,
+        author: Option<(&NickReference, Option<&RoleMark>)>,
         font: TextStyle,
         ink: Color,
     ) -> El {

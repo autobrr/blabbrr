@@ -3366,9 +3366,7 @@ fn compare_irc(
         prefs["light"] = json!(mode == "light");
         theme::use_theme(&prefs, true, None);
         let ink = conversation::body_ink(message, row.quote);
-        let author =
-            (message.kind == "action").then_some((message.nick.as_str(), row.mark.as_ref()));
-        let line = conversation::inline(&row.pieces, &row.links, author, size, ink);
+        let line = conversation::inline(&row.pieces, &row.links, row.inline_author(), size, ink);
         assert_eq!(line.body, sample["text"]);
         let runs: Vec<_> = row
             .pieces
@@ -7419,7 +7417,13 @@ fn role_marks() {
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("member-pine").is_some()
     });
-    for view in at_widths(&web, &[1440, 1140]) {
+    let cases = [(1440, false), (1440, true), (1140, false), (1140, true)];
+    for view in measured_cases(&web, &cases, |v| {
+        (v["width"].as_u64().unwrap(), v["scheme"] == "light")
+    }) {
+        rt.state.settings["theme"] = json!("meridian");
+        rt.state.settings["light"] = json!(view["scheme"] == "light");
+        rt.state.version += 1;
         let width = view["width"].as_f64().unwrap() as f32;
         rt.set_viewport((width, 1100.), 1.);
         rt.frame(0.016);
@@ -7431,6 +7435,16 @@ fn role_marks() {
                 .iter()
                 .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
+        compare_ink(
+            find("activity-72").unwrap().text_color.unwrap(),
+            &view["join"],
+            "join",
+        );
+        compare_ink(
+            find("text-71").unwrap().text_color.unwrap(),
+            &view["notice"],
+            "notice",
+        );
         for row in measured_cases(&view["rows"], &[73, 74, 75, 76, 77, 78], |row| {
             row["id"].as_u64().unwrap()
         }) {
@@ -7464,7 +7478,45 @@ fn role_marks() {
             let action = find(&format!("text-{action_id}")).unwrap();
             let symbol = row["action"]["symbol"].as_str().unwrap_or("");
             let prefix = format!("{symbol}{nick} ");
-            assert!(action.text.as_deref().unwrap().starts_with(&prefix));
+            assert_eq!(
+                action.text.as_deref().unwrap(),
+                format!("{prefix}Line {action_id}")
+            );
+            compare_ink(action.text_color.unwrap(), &row["body"], "action");
+            compare_ink(
+                find(&format!("text-{id}")).unwrap().text_color.unwrap(),
+                &row["message"],
+                "message",
+            );
+            let chat = &rt.state.chat;
+            let item = chat
+                .rows
+                .iter()
+                .find(|r| chat.lines[r.first].id == action_id)
+                .unwrap();
+            let size = action.text_style.as_ref().unwrap().size;
+            let line = conversation::inline(
+                &item.pieces,
+                &item.links,
+                item.inline_author(),
+                size,
+                action.text_color.unwrap(),
+            );
+            let author = &line.spans[usize::from(!symbol.is_empty())];
+            assert_eq!(author.weight, Some(700.));
+            assert!(!author.italic);
+            compare_ink(
+                author.color.unwrap_or(action.text_color.unwrap()),
+                &row["inline"],
+                nick,
+            );
+            let body = line.spans.last().unwrap();
+            assert!(body.italic);
+            compare_ink(
+                body.color.unwrap_or(action.text_color.unwrap()),
+                &row["body"],
+                "action text",
+            );
             if !symbol.is_empty() {
                 let [x, y, _, height] = action.rect;
                 rt.pointer_move(x + 3., y + height / 2.);
@@ -7473,20 +7525,6 @@ fn role_marks() {
                 assert_eq!(
                     rt.help_tooltip().map(|(title, _)| title),
                     row["action"]["title"].as_str()
-                );
-                let chat = &rt.state.chat;
-                let item = chat
-                    .rows
-                    .iter()
-                    .find(|r| chat.lines[r.first].id == action_id)
-                    .unwrap();
-                let size = action.text_style.as_ref().unwrap().size;
-                let line = conversation::inline(
-                    &item.pieces,
-                    &item.links,
-                    Some((nick, item.mark.as_ref())),
-                    size,
-                    foreground(),
                 );
                 let span = &line.spans[0];
                 assert_eq!(span.start, 0);

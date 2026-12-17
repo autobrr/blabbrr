@@ -66,7 +66,8 @@ export function messageBody(message: Message, showReply: boolean, nicks: NickFin
   const cut = quoteCut(said)
   const body = shownText(message.text, message.style, said.slice(cut), nicks, message.buffer)
   const preview = body.links.find(target => typeof target === "string")
-  return { quote: cut > 0, ...body, preview }
+  const inlineAuthor = message.kind === "action" ? { name: message.nick, self: message.self } : undefined
+  return { quote: cut > 0, inlineAuthor, ...body, preview }
 }
 
 function coloured(look: Look | null): boolean {
