@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>blabbrr qu.ax direct-upload probe</title>
+</head>
+<body>
+  <h1>blabbrr qu.ax direct-upload probe</h1>
+  <pre id="status">ready</pre>
+  <script type="module">
+    const DISALLOWED_PATHS = new Set([
+      "/",
+      "/upload",
+      "/upload.php",
+      "/tos",
+      "/report",
+      "/donate",
+      "/grill",
+      "/favicon.ico",
+      "/robots.txt",
+    ])
+
+    function validatePublicLink(rawUrl, { allowHttpMock, expectedHost }) {
+      if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+        return { ok: false, reason: "missing URL" }
+      }
+      if (/[\u0000-\u0020\u007f]/.test(rawUrl)) {
+        return { ok: false, reason: "URL contains control characters or whitespace" }
+      }
+      let parsed
+      try {
+        parsed = new URL(rawUrl)
+      } catch {
+        return { ok: false, reason: "malformed URL" }
+      }
+      const allowedScheme = allowHttpMock
+        ? parsed.protocol === "http:" || parsed.protocol === "https:"
+        : parsed.protocol === "https:"
+      if (!allowedScheme) {
+        return { ok: false, reason: `unexpected scheme ${parsed.protocol}` }
+      }
+      if (parsed.username !== "" || parsed.password !== "") {
+        return { ok: false, reason: "URL contains embedded credentials" }
+      }
+      if (parsed.host.toLowerCase() !== expectedHost.toLowerCase()) {
+        return { ok: false, reason: `unexpected host ${parsed.host}` }
+      }
+      if (parsed.search !== "" || parsed.hash !== "") {
+        return { ok: false, reason: "URL contains unexpected query or fragment" }
+      }
+      const path = parsed.pathname
+      if (
+        DISALLOWED_PATHS.has(path.toLowerCase()) ||
+        path.toLowerCase().startsWith("/static/") ||
+        path.includes("..") ||
+        path.length < 2
+      ) {
+        return { ok: false, reason: `disallowed path ${path}` }
+      }
+      return { ok: true, url: parsed.href }
+    }
+
+    function decodeBase64(b64) {
+      const bin = atob(b64)
+      const out = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) {
+        out[i] = bin.charCodeAt(i)
+      }
+      return out
+    }
+
+    window.runQuaxUpload = async function runQuaxUpload({
+      endpoint,
+      filename,
+      mimeType,
+      bytesBase64,
+      expiry,
+      abortAfterMs = null,
+      allowHttpMock = false,
+      expectedHost = "qu.ax",
+    }) {
+      const bytes = decodeBase64(bytesBase64)
+      const file = new File([bytes], filename, { type: mimeType })
+      const form = new FormData()
+      form.append("files[]", file)
+      if (expiry !== null && expiry !== undefined) {
+        form.append("expiry", String(expiry))
+      }
+
+      const controller = new AbortController()
+      let timer = null
+      if (typeof abortAfterMs === "number") {
+        timer = setTimeout(() => controller.abort(), abortAfterMs)
+      }
+
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          body: form,
+          mode: "cors",
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          redirect: "error",
+          signal: controller.signal,
+        })
+        const status = response.status
+        const responseType = response.type
+        const visibleHeaders = {}
+        for (const [k, v] of response.headers.entries()) {
+          visibleHeaders[k] = v
+        }
+        const text = await response.text()
+
+        if (status !== 200) {
+          return {
+            ok: false,
+            kind: "http_error",
+            status,
+            responseType,
+            visibleHeaders,
+            bodyPreview: text.slice(0, 200),
+          }
+        }
+
+        let parsed
+        try {
+          parsed = JSON.parse(text)
+        } catch {
+          return {
+            ok: false,
+            kind: "unreadable_response",
+            status,
+            responseType,
+            visibleHeaders,
+            reason: "invalid JSON",
+          }
+        }
+
+        if (!parsed || parsed.success !== true) {
+          return {
+            ok: false,
+            kind: "provider_rejected",
+            status,
+            responseType,
+            visibleHeaders,
+            reason: parsed?.message || parsed?.description || "success=false",
+          }
+        }
+
+        if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
+          return {
+            ok: false,
+            kind: "unreadable_response",
+            status,
+            responseType,
+            visibleHeaders,
+            reason: "missing files array",
+          }
+        }
+
+        const entry = parsed.files[0]
+        const link = validatePublicLink(entry?.url, { allowHttpMock, expectedHost })
+        if (!link.ok) {
+          return {
+            ok: false,
+            kind: "invalid_link",
+            status,
+            responseType,
+            visibleHeaders,
+            reason: link.reason,
+          }
+        }
+
+        return {
+          ok: true,
+          status,
+          responseType,
+          visibleHeaders,
+          url: link.url,
+          topKeys: Object.keys(parsed).sort(),
+          fileKeys: Object.keys(entry).sort(),
+          size: typeof entry.size === "number" ? entry.size : null,
+          expiryField: Object.hasOwn(entry, "expiry")
+            ? entry.expiry
+            : Object.hasOwn(parsed, "expiry")
+              ? parsed.expiry
+              : null,
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          kind: err?.name === "AbortError" ? "aborted" : "network_or_cors_error",
+          errorName: err?.name ?? "Error",
+          errorMessage: err?.message ?? String(err),
+        }
+      } finally {
+        if (timer !== null) clearTimeout(timer)
+      }
+    }
+  </script>
+</body>
+</html>
