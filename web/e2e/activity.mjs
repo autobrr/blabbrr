@@ -3025,33 +3025,43 @@ let roster
 let may = []
 let stageStream
 let failure
+const fileHost = "https://files.example.test/pub/"
 let uploadLimit = 0
 let uploads = []
 let heldUpload
+let cancelledUpload
 
 async function takeUpload(req, res) {
   const name = new URL(req.url, "http://fixture").searchParams.get("name")
   let size = 0
   for await (const chunk of req) size += chunk.length
   uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
+  if (name === "browser.mjs") {
+    res.once("close", cancelledUpload.closed.resolve)
+    cancelledUpload.received.resolve()
+    return
+  }
   if (name === "notices.mjs") await new Promise(resolve => heldUpload.resolve(resolve))
   res.setHeader("Content-Type", "application/json")
-  if (name === "calendar.json") {
-    res.writeHead(500)
-    return res.end('{"error":"internal error"}')
+  if (name === "calendar.json" && uploads.filter(item => item.name === name).length !== 2) {
+    res.writeHead(201)
+    return res.end("{")
   }
   const saved = name.replaceAll(" ", "-")
   res.writeHead(201)
-  res.end(JSON.stringify({ url: "uploads/k3wq9d2mzp7abc5x/" + encodeURIComponent(saved), name: saved, size }))
+  res.end(JSON.stringify({ url: fileHost + "uploads/k3wq9d2mzp7abc5x/" + encodeURIComponent(saved), name: saved, size }))
 }
 
 function uploadStream(start) {
   const stream = controlledStream([start])
   const held = heldUpload = Promise.withResolvers()
+  const cancel = cancelledUpload = { received: Promise.withResolvers(), closed: Promise.withResolvers() }
+  const steps = [cancel.received.promise, cancel.closed.promise, held.promise]
   return (path, res) => {
+    if (res.req.method === "POST") assert(!path.endsWith("/messages"), "an attachment sent a chat message")
     if (path !== "/advance") return stream(path, res)
-    void held.promise.then(release => {
-      release()
+    void steps.shift().then(release => {
+      release?.()
       res.writeHead(204)
       res.end()
     })
@@ -3081,7 +3091,7 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": {
-      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: "chat", limit: uploadLimit } : { status: "disabled", limit: 0 }
+      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: fileHost, limit: uploadLimit } : { status: "disabled", limit: 0 }
       return res.end(JSON.stringify({ username: "fox", uploadLimit, localHosting }))
     }
     case "/api/preferences":
@@ -3630,7 +3640,7 @@ async function composerUploads(url) {
     const toast = page.locator("[data-sonner-toast] [data-title]")
     const room = name => page.locator(".sidebar .room", { hasText: name })
     const fixture = name => fileURLToPath(new URL("./" + name, import.meta.url))
-    const link = name => url + "/uploads/k3wq9d2mzp7abc5x/" + name
+    const link = name => fileHost + "uploads/k3wq9d2mzp7abc5x/" + name
     const session = await context.newCDPSession(page)
     const drop = async (target, names) => {
       const { x, y, width, height } = await target.boundingBox()
@@ -3676,16 +3686,60 @@ async function composerUploads(url) {
     await drop(field, ["activity.mjs"])
     await toast.filter({ hasText: "activity.mjs" }).waitFor()
     const large = await toast.textContent()
-    await drop(field, ["calendar.json"])
-    await toast.filter({ hasText: "calendar.json" }).waitFor()
-    const failed = await toast.textContent()
-    assert.equal(await field.inputValue(), pasted)
-    assert.deepEqual(uploads.slice(sent).map(upload => upload.name), ["calendar.json"])
-
-    await drop(field, ["notices.mjs"])
     const status = page.locator(".composer .composer-note")
+    const retry = page.getByRole("button", { name: "Retry…" })
+    const stop = page.locator(".upload-status button:last-child")
+    const layouts = async () => {
+      const result = []
+      for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))) })
+        const boxes = { "upload-stop": await box(stop) }
+        if (await retry.count()) boxes["upload-retry"] = await box(retry)
+        for (const [x, y, w, h] of Object.values(boxes)) assert(x >= 0 && x + w <= width && y + h <= 800, JSON.stringify({ width, boxes }))
+        result.push({ width, boxes })
+      }
+      return result
+    }
+    await drop(field, ["calendar.json", "panel-cases.json"])
+    const mixed = await reads(pasted + link("panel-cases.json") + " ")
+    await retry.waitFor()
+    const failed = await status.textContent()
+    assert.match(failed, /calendar.json.*may already be public/)
+    assert.deepEqual(uploads.slice(sent).map(upload => upload.name), ["calendar.json", "panel-cases.json"])
+    const failures = await layouts()
+    const again = page.waitForEvent("filechooser")
+    await retry.press("Enter")
+    await (await again).setFiles(fixture("calendar.json"))
+    const retried = await reads(mixed + link("calendar.json") + " ")
+    await drop(field, ["calendar.json"])
+    await retry.waitFor()
+    assert.equal(await status.textContent(), failed)
+    assert.equal(await stop.getAttribute("aria-label"), "Dismiss")
+    await stop.click()
+    await status.waitFor({ state: "hidden" })
+    assert.equal(await field.inputValue(), retried)
+    await drop(field, ["browser.mjs"])
+    await advance(url)
+    assert.equal(await stop.getAttribute("aria-label"), "Cancel upload")
+    const pending = await layouts()
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.locator(".panes").waitFor()
+    const [x, y, w, h] = await box(stop)
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: true })
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + w / 2, y: y + h / 2 }] })
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: false })
+    await advance(url)
+    await status.waitFor({ state: "hidden" })
+    assert.equal(await field.inputValue(), retried)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.locator(".panes").waitFor({ state: "detached" })
+    await field.waitFor()
+    await drop(field, ["notices.mjs"])
     await status.waitFor()
     const note = await status.textContent()
+    await field.fill("edited since " + retried)
     await room("spruce").click()
     await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await status.count(), 0)
@@ -3693,25 +3747,25 @@ async function composerUploads(url) {
     await advance(url)
     await room("maple").click()
     await page.locator(".stage-title h1", { hasText: "maple" }).waitFor()
-    const maple = await reads(pasted + link("notices.mjs") + " ")
+    const maple = await reads("edited since " + retried + link("notices.mjs") + " ")
     assert.equal(await status.count(), 0)
     await room("spruce").click()
     await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await field.inputValue(), "spruce draft")
-    const sizes = Object.fromEntries(["picker-keys.json", "panel-cases.json", "calendar.json", "notices.mjs"].map(name => [name, statSync(fixture(name)).size]))
+    const sizes = Object.fromEntries(["picker-keys.json", "panel-cases.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => [name, statSync(fixture(name)).size]))
     assert.deepEqual(uploads, [
       ...["picker-keys.json", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
       { name: "image.png", size: image.length },
-      ...["calendar.json", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
+      ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
-    return { control, boxes, picked, dropped, pasted, large, failed, note, maple, requests: uploads.splice(0) }
+    return { control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, note, maple, requests: uploads.splice(0) }
   } finally {
     await browser.close()
   }
 }
 
 async function advance(url) {
-  assert.equal((await fetch(url + "/advance", { method: "POST" })).status, 204)
+  assert.equal((await fetch(url + "/advance", { method: "POST", signal: AbortSignal.timeout(10_000) })).status, 204)
 }
 
 async function captureStage(page, checkPosition) {

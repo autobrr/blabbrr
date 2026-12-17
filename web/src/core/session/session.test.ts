@@ -31,7 +31,7 @@ type Rig = {
   choices: Array<{ buffer: number; choice: PreviewChoice } & Deferred<unknown>>
   orders: Array<{ order: readonly number[] } & Deferred<number[]>>
   settings: Array<{ change: PreferencesChange } & Deferred<Preferences>>
-  uploads: Array<{ file: Attachment } & Deferred<Uploaded>>
+  uploads: Array<{ file: Attachment; aborted: boolean } & Deferred<Uploaded>>
   timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
   probes: { count: number }
   pendingRenewal: () => Promise<unknown> | undefined
@@ -40,7 +40,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"]): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -97,12 +97,16 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     setChannelType: () => Promise.reject(new Error("No channel selected")),
     saveMentionWords: (words) => Promise.resolve([...words]),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
-    upload: (file) => new Promise<Uploaded>((resolve, reject) => uploads.push({ file, resolve, reject })),
+    upload: (file, onCancel) => new Promise<Uploaded>((resolve, reject) => {
+      const transfer = { file, resolve, reject, aborted: false }
+      onCancel?.(() => { transfer.aborted = true })
+      uploads.push(transfer)
+    }),
     ...accounts,
   }
   let tags = 0
   const session = createSession({
-    api,
+    api, prepareUpload: prepare,
     openStream: (given) => {
       handlers = given
       return {
@@ -2332,6 +2336,107 @@ describe("uploads", () => {
   const link = (name: string): Uploaded => ({ url: `https://chat.example/uploads/k3wq9d2mzp7abc5x/${name}`, name, size: 3 })
   const progress = (built: Rig, room = 1) => built.session.getState().uploads.get(room)
 
+  it("starts fresh after expiry even when the same account still has a transfer in flight", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const old = built.session.attach(1, [file("old")], url => links.push(url))
+    const expired = built.session.attach(2, [file("expired")], () => undefined)
+    await built.flush()
+    built.uploads[1]!.reject(new ApiError("unauthorized", "expired", 401))
+    await expired
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    const fresh = built.session.attach(1, [file("fresh")], url => links.push(url))
+    await built.flush()
+    expect(progress(built)).toEqual({ name: "fresh", index: 1, total: 1 })
+    built.uploads[0]!.resolve(link("old"))
+    await old
+    await built.flush()
+    expect(progress(built)).toMatchObject({ name: "fresh" })
+    built.uploads[2]!.resolve(link("fresh"))
+    await fresh
+    expect(links).toEqual([link("fresh").url])
+    expect(built.session.getState().notice).not.toContain("old")
+  })
+
+  it("checks the prepared bytes, cancels the current transfer and ignores its late answer", async () => {
+    const ready = Promise.withResolvers<Attachment>()
+    const built = rig([], {}, undefined, source => source.name === "first" ? ready.promise : Promise.resolve(file(source.name, source.name === "small" ? uploadLimit + 1 : 3)))
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    const links: string[] = []
+    const done = built.session.attach(1, [file("first", uploadLimit + 1), file("small"), file("last")], url => links.push(url))
+    await built.flush()
+    expect(built.uploads).toHaveLength(0)
+    ready.resolve(file("fits"))
+    await built.flush()
+    expect(built.uploads[0]?.file).toEqual(file("fits"))
+    built.session.cancelUpload(1)
+    await built.flush()
+    expect(built.uploads[0]?.aborted).toBe(true)
+    expect(built.uploads.map(x => x.file.name)).toEqual(["fits", "last"])
+    built.uploads[1]!.resolve(link("last"))
+    await done
+    built.uploads[0]!.resolve(link("fits"))
+    await built.flush()
+    expect(links).toEqual([link("last").url])
+    expect(built.sends).toEqual([])
+  })
+
+  it.each(["cancel", "sign out", "expiry", "removal", "policy", "account"] as const)("releases handles during preparation on %s and ignores late output", async reason => {
+    const ready = Promise.withResolvers<Attachment>()
+    let stopped = false
+    let username = "silt"
+    let limit = uploadLimit
+    const released: string[] = []
+    const built = rig([], { me: () => Promise.resolve({ username, uploadLimit: limit }) }, undefined, (source, onCancel) => {
+      onCancel(() => { stopped = true })
+      return source.name === "pending" ? ready.promise : Promise.resolve(source)
+    })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    const links: string[] = []
+    const files = ["pending", "queued"].map(name => ({ ...file(name), release: () => released.push(name) }))
+    const done = built.session.attach(1, files, url => links.push(url))
+    await built.flush()
+    switch (reason) {
+      case "cancel": built.session.cancelUpload(1); break
+      case "sign out": await built.session.signOut(); break
+      case "expiry":
+        built.session.choosePreviews(1, "off")
+        built.choices[0]!.reject(new ApiError("unauthorized", "expired", 401))
+        break
+      case "removal": built.emit({ type: "networkRemoved", network: 1 }); break
+      case "account":
+      case "policy":
+        if (reason === "account") username = "mira"
+        else limit = 0
+        built.link("reconnecting")
+        built.link("live")
+        break
+    }
+    await built.flush()
+    expect(stopped).toBe(true)
+    if (reason === "cancel") {
+      expect(built.uploads[0]?.file.name).toBe("queued")
+      built.session.cancelUpload(1)
+      expect(built.uploads[0]?.aborted).toBe(true)
+    }
+    await done
+    expect(released).toEqual(["pending", "queued"])
+    ready.resolve({ ...file("late"), release: () => released.push("late") })
+    await built.flush()
+    expect(released).toEqual(["pending", "queued", "late"])
+    expect(built.uploads).toHaveLength(reason === "cancel" ? 1 : 0)
+    expect(links).toEqual([])
+    expect(built.session.getState().uploads.size).toBe(0)
+  })
+
   it("rechecks a temporary storage refusal while chat stays connected", async () => {
     let full = true
     const built = await started([], {}, { me: () => Promise.resolve(full
@@ -2368,7 +2473,7 @@ describe("uploads", () => {
     expect(links).toEqual([link("first").url, link("second").url])
   })
 
-  it("keeps a completed link but never redirects a queued file when the read address changes", async () => {
+  it("aborts in-flight and queued work when the read address changes", async () => {
     let readBase = "chat"
     const built = await started([], {}, { me: () => Promise.resolve({
       username: "silt", uploadLimit, localHosting: { status: "enabled", limit: uploadLimit, readBase },
@@ -2382,9 +2487,10 @@ describe("uploads", () => {
     await built.flush()
     built.uploads[0]!.resolve(link("first"))
     await done
-    expect(links).toEqual([link("first").url])
+    expect(links).toEqual([])
     expect(built.uploads).toHaveLength(1)
-    expect(built.session.getState().notice).toContain("queued")
+    expect(built.uploads[0]?.aborted).toBe(true)
+    expect(built.session.getState().notice).toContain("settings changed")
   })
 
   it("uses only the fresh policy when a reconnect probe returns late", async () => {
@@ -2431,7 +2537,7 @@ describe("uploads", () => {
     expect(calls).toBe(3)
     ready.resolve({ username: "silt", uploadLimit: 0 })
     await batch
-    expect(built.session.getState().notice).toContain("queued")
+    expect(built.session.getState().notice).toContain("settings changed")
     await built.session.attach(1, [file("after")], url => links.push(url))
     expect(built.uploads).toHaveLength(1)
     expect(built.session.getState().auth).toBe("open")
@@ -2497,8 +2603,6 @@ describe("uploads", () => {
     [new ApiError("rejected", "the file is empty", 400), "a.png was not uploaded: the file is empty."],
     [new ApiError("rejected", "The server answered 413.", 413), "a.png was not uploaded: it is larger than the proxy in front of this server lets through."],
     [new ApiError("rejected", "the file is larger than the 2 MB this server takes", 413), "a.png was not uploaded: the file is larger than the 2 MB this server takes."],
-    [new ApiError("offline", "The server cannot be reached."), "a.png was not uploaded: The server cannot be reached."],
-    [new Error("boom"), "a.png was not uploaded."],
   ])("says why a file did not arrive and sends the rest: %s", async (failure, notice) => {
     const built = await started([])
     const links: string[] = []
@@ -2524,6 +2628,38 @@ describe("uploads", () => {
     expect(built.session.getState().uploads.size).toBe(0)
   })
 
+  it.each([new ApiError("offline", "offline"), new ApiError("malformed", "invalid"), new ApiError("timeout", "timeout"), new Error("lost")])("warns about possible publication without retrying a lost response (%s)", async failure => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("first"), file("second")], url => links.push(url))
+    await built.flush()
+    built.uploads[0]!.reject(failure)
+    await built.flush()
+    built.uploads[1]!.resolve(link("second"))
+    await done
+    expect(links).toEqual([link("second").url])
+    expect(built.uploads).toHaveLength(2)
+    expect(progress(built)).toEqual({ failure: "first may already be public. No upload confirmation arrived." })
+    expect(progress(built, 2)).toBeUndefined()
+    built.session.cancelUpload(1)
+    expect(progress(built)).toBeUndefined()
+  })
+
+  it("reports a refusal during password renewal without suggesting the file is public", async () => {
+    const renewal = Promise.withResolvers<{ username: string; uploadLimit: number }>()
+    const built = await started([], {}, { changePassword: () => renewal.promise })
+    const done = built.session.attach(1, [file("old")], () => undefined)
+    await built.flush()
+    const changed = built.session.changePassword("before", "after")
+    built.uploads[0]!.reject(new ApiError("unauthorized", "sign in first", 401))
+    await done
+    expect(progress(built)).toBeUndefined()
+    expect(built.session.getState().notice).toBe("old was not uploaded: sign in first.")
+    renewal.resolve({ username: "silt", uploadLimit })
+    await changed
+    expect(built.session.getState().auth).toBe("open")
+  })
+
   it("stops at an expired sign-in and asks for a new one", async () => {
     const built = await started([])
     const links: string[] = []
@@ -2533,11 +2669,11 @@ describe("uploads", () => {
     await done
     expect(built.uploads).toHaveLength(1)
     expect(links).toEqual([])
-    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload a.png and 1 more." })
+    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Your sign-in expired. Sign in and choose your files again." })
     expect(built.session.getState().uploads.size).toBe(0)
   })
 
-  it("keeps the remaining file count when another room's upload detects expiry first", async () => {
+  it("keeps previous file details out of the new session after a late refusal", async () => {
     const built = await started([])
     const first = built.session.attach(1, [file("a.png"), file("b.png")], () => undefined)
     const second = built.session.attach(2, [file("c.png")], () => undefined)
@@ -2548,10 +2684,10 @@ describe("uploads", () => {
     built.uploads[0]!.reject(new ApiError("unauthorized", "sign in first", 401))
     await first
     await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
-    expect(built.session.getState()).toMatchObject({ auth: "open", notice: "Sign in again to upload a.png and 1 more." })
+    expect(built.session.getState()).toMatchObject({ auth: "open", notice: "Your sign-in expired. A file may already be public. Sign in to check your draft." })
   })
 
-  it("says so when a file arrives after the sign-in has expired, and keeps its link out of the draft", async () => {
+  it("ignores a late success after sign-in expires", async () => {
     const built = await started([])
     const links: string[] = []
     const first = built.session.attach(1, [file("a.png")], (url) => links.push(url))
@@ -2559,12 +2695,26 @@ describe("uploads", () => {
     await built.flush()
     built.uploads[1]?.reject(new ApiError("unauthorized", "expired", 401))
     await second
-    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload c.png." })
+    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Your sign-in expired. A file may already be public. Sign in to check your draft." })
     built.uploads[0]?.resolve(link("a.png"))
     await first
     expect(links).toEqual([])
-    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Sign in again to upload a.png." })
+    expect(built.session.getState()).toMatchObject({ auth: "locked", notice: "Your sign-in expired. A file may already be public. Sign in to check your draft." })
     expect(built.session.getState().uploads.size).toBe(0)
+  })
+
+  it("warns if a removed room had a transfer in flight and discards the late reply", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("file")], url => links.push(url))
+    await built.flush()
+    built.emit({ type: "networkRemoved", network: 1 })
+    await done
+    expect(built.uploads[0]?.aborted).toBe(true)
+    expect(built.session.getState().notice).toContain("may already be public")
+    built.uploads[0]!.resolve(link("file"))
+    await built.flush()
+    expect(links).toEqual([])
   })
 
   it("drops a link that arrives after signing out, and starts the next account clean", async () => {
@@ -2572,7 +2722,10 @@ describe("uploads", () => {
     const links: string[] = []
     const done = built.session.attach(1, [file("a.png"), file("b.png")], (url) => links.push(url))
     await built.flush()
-    await built.session.signOut()
+    const leaving = built.session.signOut()
+    expect(built.session.getState().notice).toContain("may already be public")
+    expect(built.uploads[0]?.aborted).toBe(true)
+    await leaving
     expect(built.session.getState()).toMatchObject({ localHosting: { limit: 0 }, auth: "locked" })
     expect(built.session.getState().uploads.size).toBe(0)
     built.uploads[0]?.resolve(link("a.png"))
@@ -2584,6 +2737,8 @@ describe("uploads", () => {
 
     await built.session.signIn({ username: "mira", password: "hunter22", rememberMe: false })
     expect(built.session.getState().localHosting.limit).toBe(uploadLimit)
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
     const next = built.session.attach(1, [file("c.png")], (url) => links.push(url))
     await built.flush()
     expect(progress(built)).toEqual({ name: "c.png", index: 1, total: 1 })

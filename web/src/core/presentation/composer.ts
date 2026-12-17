@@ -81,6 +81,9 @@ export function composerPanel(
     hint: "Send (Enter)",
     disabled: running || text.trim() === "",
     attach: !server && uploads.limit > 0 ? attachment : null,
+    transfer: uploads.progress === null ? null : "failure" in uploads.progress
+      ? { stop: "Dismiss", retry: uploads.limit > 0 ? "Retry…" : null }
+      : { stop: "Cancel upload", retry: null },
     note: uploads.progress !== null ? uploadNote(uploads.progress)
       : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`
       : operator ? operatorHint : null,

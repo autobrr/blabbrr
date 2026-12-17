@@ -77,3 +77,40 @@ it("keeps local hosting distinct from a legacy limit and fails closed on unknown
     expect((await read(invalid)).localHosting).toEqual({ status: "unavailable", limit: 0 })
   }
 })
+
+it("accepts only the expected public read address and aborts the browser request", async () => {
+  let url = "https://files.test/pub/" + saved.url
+  let signal: AbortSignal | null | undefined
+  let cancel: (() => void) | undefined
+  const api = createApi({
+    site: () => "https://chat.test/",
+    fetch: (_, init) => {
+      signal = init?.signal
+      expect(init?.redirect).toBe("error")
+      return Promise.resolve(Response.json({ ...saved, url }, { status: 201 }))
+    },
+  })
+  const file = { name: saved.name, size: 3, file: new Blob(["png"]) }
+  const transfer = () => api.upload(file, abort => { cancel = abort }, "https://files.test/pub/")
+  expect((await transfer()).url).toBe(url)
+  cancel?.()
+  expect(signal?.aborted).toBe(true)
+  for (url of [saved.url, "https://other.test/" + saved.url, "https://files.test/pub/api/uploads", "https://files.test/pub/" + saved.url + "\nmore"]) {
+    await expect(transfer()).rejects.toMatchObject({ failure: "malformed" })
+  }
+})
+
+it("checks the bytes to send and the size the server accepted", async () => {
+  let requests = 0
+  const api = createApi({
+    fetch: () => {
+      requests++
+      return Promise.resolve(Response.json({ ...saved, size: 4 }, { status: 201 }))
+    },
+  })
+  const file = { name: saved.name, size: 3, file: new Blob(["png"]) }
+  await expect(api.upload({ ...file, size: 2 }, undefined, "chat")).rejects.toMatchObject({ failure: "rejected" })
+  expect(requests).toBe(0)
+  await expect(api.upload(file, undefined, "chat")).rejects.toMatchObject({ failure: "malformed" })
+  expect(requests).toBe(1)
+})

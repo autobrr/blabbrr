@@ -273,6 +273,7 @@ enum Effect {
         path: String,
         body: Option<Value>,
         file: Option<String>,
+        size: Option<u64>,
         timeout_ms: u64,
         session: Option<transport::SessionChange>,
     },
@@ -879,6 +880,9 @@ impl Chat {
         {
             self.attending = Some(attending);
         }
+    }
+    pub fn cancel_upload(&mut self, room: u64) {
+        self.apply(json!({"op":"cancelUpload", "room":room}));
     }
     pub fn attach(&mut self, room: u64, files: Vec<Attachment>) {
         let files: Vec<Value> = files

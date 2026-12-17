@@ -1869,6 +1869,7 @@
 
   .composer {
     container: composer / inline-size;
+    grid-template-columns: minmax(0, 1fr);
     position: relative;
     display: grid;
     gap: 0.4rem;
@@ -2051,6 +2052,41 @@
   .composer .composer-note {
     padding: 0;
     color: var(--accent-ink);
+  }
+
+  .upload-status {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .upload-status .composer-note {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
+  .upload-status[data-failed="true"] .composer-note {
+    color: var(--danger-ink);
+  }
+
+  .upload-status .icon-button {
+    inline-size: 2rem;
+    block-size: 2rem;
+  }
+
+  .upload-retry {
+    flex: none;
+    width: 4rem;
+    height: 2rem;
+    border-radius: var(--radius-md);
+    color: var(--accent-ink);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .upload-retry:hover {
+    background: var(--hover);
   }
 
   .composer-refusal {

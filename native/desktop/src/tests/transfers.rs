@@ -149,11 +149,6 @@ fn composer_uploads() {
     );
     notice(&mut rt, &web["large"]);
     rt.drop_files(
-        vec!["web/e2e/calendar.json".into()],
-        Some(rt.find("composer").unwrap()),
-    );
-    notice(&mut rt, &web["failed"]);
-    rt.drop_files(
         vec!["web/e2e/moved-away.json".into()],
         Some(rt.find("composer").unwrap()),
     );
@@ -186,12 +181,66 @@ fn composer_uploads() {
             .find(|e| !e.exiting && e.key.as_deref() == Some("composer-note"))
             .and_then(|e| e.text)
     };
+    let layouts = |rt: &mut Runtime<Window>, cases: &Value| {
+        for case in cases.as_array().unwrap() {
+            let width = case["width"].as_f64().unwrap() as f32;
+            rt.set_viewport((width, 800.), 1.);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            compare_boxes(rt, &rt.elements(), &case["boxes"], width);
+        }
+    };
+    rt.drop_files(
+        vec![
+            "web/e2e/calendar.json".into(),
+            "web/e2e/panel-cases.json".into(),
+        ],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_for(&mut rt, |s| s.draft.text == web["mixed"]);
+    assert_eq!(note(&rt).as_deref(), web["failed"].as_str());
+    layouts(&mut rt, &web["failures"]);
+    rt.update(|_, tx| tx.focus("upload-retry", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert!(rt.file_dialog_multiple());
+    rt.resolve_file_dialog_files(None).unwrap();
+    rt.frame(0.016);
+    assert_eq!(note(&rt).as_deref(), web["failed"].as_str());
+    click(&mut rt, "upload-retry");
+    rt.resolve_file_dialog_files(Some(vec!["web/e2e/calendar.json".into()]))
+        .unwrap();
+    wait_for(&mut rt, |s| s.draft.text == web["retried"]);
+    rt.drop_files(
+        vec!["web/e2e/calendar.json".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-retry").is_some());
+    assert_eq!(note(&rt).as_deref(), web["failed"].as_str());
+    click(&mut rt, "upload-stop");
+    assert_eq!(note(&rt), None);
+    assert_eq!(rt.state.draft.text, web["retried"]);
+    rt.drop_files(
+        vec!["web/e2e/browser.mjs".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-stop").is_some());
+    advance_fixture();
+    layouts(&mut rt, &web["pending"]);
+    click(&mut rt, "upload-stop");
+    advance_fixture();
+    assert_eq!(note(&rt), None);
+    assert_eq!(rt.state.draft.text, web["retried"]);
     rt.drop_files(
         vec!["web/e2e/notices.mjs".into()],
         Some(rt.find("composer").unwrap()),
     );
     wait_until(&mut rt, |rt| note(rt).is_some());
     assert_eq!(note(&rt).as_deref(), web["note"].as_str());
+    let edited = format!("edited since {}", rt.state.draft.text);
+    replace_input(&mut rt, "composer", &edited);
     click(&mut rt, "room-4");
     wait_for(&mut rt, |s| s.chat.active == Some(4));
     assert_eq!(note(&rt), None);

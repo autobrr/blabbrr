@@ -6,7 +6,7 @@ import { completeNick, completionNames, insertMention, composerPanel, draftReply
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
-import { useLookups } from "../kit"
+import { useLookups, useSession } from "../kit"
 import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, useDraft } from "./drafts"
@@ -23,6 +23,7 @@ type Props = {
 
 export function Composer({ drafts, buffer, members, network, timeline, uploads }: Props) {
   const lookups = useLookups()
+  const session = useSession()
   const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
@@ -333,7 +334,20 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
         </button>
       </div>
       {refused}
-      {panel.note !== null && (
+      {panel.transfer ? (
+        <div className="upload-status" data-failed={panel.transfer.retry !== null}>
+          <p className="composer-note" role="status">{panel.note}</p>
+          {panel.transfer.retry && (
+            <button type="button" className="upload-retry" onClick={() => picker.current?.click()}>{panel.transfer.retry}</button>
+          )}
+          <button type="button" className="icon-button" aria-label={panel.transfer.stop} title={panel.transfer.stop} onClick={() => {
+            session.cancelUpload(buffer.id)
+            resumeTyping()
+          }}>
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      ) : panel.note !== null && (
         <p className="composer-note" role="status">
           {panel.note}
         </p>

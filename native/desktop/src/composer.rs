@@ -91,9 +91,13 @@ impl Window {
         let Some(room) = self.chat.active else {
             return;
         };
+        let session = self.session;
         tx.open_files(
             rune::FileDialogOptions::default(),
             move |s: &mut Window, result, tx| {
+                if s.session != session {
+                    return;
+                }
                 match result {
                     Ok(Some(paths)) => s
                         .chat
@@ -397,13 +401,44 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         body = body.child(refusal(&reason, rem));
     }
     if let Some(note) = panel_data.note {
-        body = body.child(
-            settings::body_text(&note, 0.8125 * rem, 400., blue())
-                .w_full()
-                .wrap()
-                .key("composer-note")
-                .role("status"),
-        );
+        let failed = panel_data
+            .transfer
+            .as_ref()
+            .is_some_and(|c| c.retry.is_some());
+        let ink = if failed { danger_ink() } else { blue() };
+        let message = settings::body_text(&note, 0.8125 * rem, 400., ink)
+            .min_w(0.)
+            .wrap()
+            .key("composer-note")
+            .role("status");
+        if let (Some(control), Some(room)) = (panel_data.transfer, s.chat.active) {
+            let buttons = if failed { 6.5 } else { 2.25 };
+            let message = message.max_w((width - 2. * layout::GUTTER - buttons).max(0.) * rem);
+            let mut status = row().w_full().center_y().gap(0.25 * rem).child(message);
+            if let Some(retry) = control.retry {
+                status = status.child(
+                    settings::button_base("upload-retry", &retry, blue(), rem)
+                        .px(0.)
+                        .size(4. * rem, 2. * rem)
+                        .shrink_by(0.)
+                        .hover(hover())
+                        .on_press(Window::pick_files),
+                );
+            }
+            body = body.child(
+                status.child(
+                    chrome::button("upload-stop", &control.stop, &chrome::CLOSE)
+                        .size(2. * rem, 2. * rem)
+                        .shrink_by(0.)
+                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                            s.chat.cancel_upload(room);
+                            tx.focus("composer", false);
+                        }),
+                ),
+            );
+        } else {
+            body = body.child(message.w_full());
+        }
     }
     body
 }

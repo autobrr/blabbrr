@@ -325,6 +325,14 @@ check(
   "the name list closes once the cursor has moved past the link",
 )
 const shared = both.trim()
+const postedLinks = () => page.evaluate(
+  async ([buffer, first, second]) => {
+    const recent = await (await fetch(`/api/buffers/${buffer}/messages?limit=200`)).json()
+    return recent.messages.filter(message => message.text.includes(first) || message.text.includes(second)).map(message => message.text)
+  },
+  [bufferId, link, pasted],
+)
+check((await postedLinks()).length === 0, "neither attachment reaches IRC before Send")
 await page.keyboard.press("Enter")
 await page.waitForFunction(
   (text) => [...document.querySelectorAll(".row[data-self][data-row^='m'] .text")].some((line) => line.textContent === text),
@@ -336,14 +344,8 @@ check(
   (await posted.locator(`.text a[href="${link}"]`).count()) === 1 && (await posted.locator(`.text a[href="${pasted}"]`).count()) === 1 && (await box.inputValue()) === "",
   "the sent line shows both files as ordinary links and the box clears",
 )
-const onIrc = await page.evaluate(
-  async ([buffer, text]) => {
-    const recent = await (await fetch(`/api/buffers/${buffer}/messages?limit=200`)).json()
-    return recent.messages.filter((message) => message.text === text).length
-  },
-  [bufferId, shared],
-)
-check(onIrc === 1, "IRC got one line with the two links", `${onIrc} on the server`)
+const onIrc = await postedLinks()
+check(onIrc.length === 1 && onIrc[0] === shared, "IRC got one line with the two links", `${onIrc.length} on the server`)
 await shot("upload-sent")
 
 await page.click(".add-network")
