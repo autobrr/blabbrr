@@ -63,9 +63,22 @@ func (m *memory) SavePushDevice(_ context.Context, device domain.PushDevice, _ d
 	return nil
 }
 
-func (m *memory) DropPushDevice(_ context.Context, endpoint string) error {
+func (m *memory) RenewPushSession(_ context.Context, previous, current string) error {
 	m.mu.Lock()
-	m.devices = slices.DeleteFunc(m.devices, func(device domain.PushDevice) bool { return device.Endpoint == endpoint })
+	defer m.mu.Unlock()
+	for i, device := range m.devices {
+		if device.SessionID == previous {
+			m.devices[i].SessionID = current
+		}
+	}
+	return nil
+}
+
+func (m *memory) DropPushDevice(_ context.Context, endpoint, sessionID string) error {
+	m.mu.Lock()
+	m.devices = slices.DeleteFunc(m.devices, func(device domain.PushDevice) bool {
+		return device.Endpoint == endpoint && device.SessionID == sessionID
+	})
 	m.mu.Unlock()
 	select {
 	case m.dropped <- endpoint:
@@ -113,9 +126,9 @@ func newPhone(t *testing.T) phone {
 
 func (p phone) device(endpoint string) domain.PushDevice {
 	return domain.PushDevice{
-		Endpoint: endpoint,
-		P256dh:   base64.RawURLEncoding.EncodeToString(p.private.PublicKey().Bytes()),
-		Auth:     base64.RawURLEncoding.EncodeToString(p.auth),
+		SessionID: "signed in", Endpoint: endpoint,
+		P256dh: base64.RawURLEncoding.EncodeToString(p.private.PublicKey().Bytes()),
+		Auth:   base64.RawURLEncoding.EncodeToString(p.auth),
 	}
 }
 
@@ -160,11 +173,17 @@ func (p phone) read(t *testing.T, body []byte) push.Note {
 		t.Fatalf("the phone cannot decrypt the notification: %v", err)
 	}
 	plain = []byte(strings.TrimRight(string(plain), "\x00"))
-	var note push.Note
+	var note struct {
+		push.Note
+		Session string `json:"session"`
+	}
 	if err := json.Unmarshal(plain[:len(plain)-1], &note); err != nil {
 		t.Fatal(err)
 	}
-	return note
+	if note.Session != push.SessionTag("signed in") {
+		t.Fatal("the notification did not match the receiving session")
+	}
+	return note.Note
 }
 
 type delivery struct {
@@ -205,6 +224,7 @@ func start(t *testing.T, options push.Options, answer func(path string, w http.R
 	}))
 	t.Cleanup(started.service.Close)
 	options.Client = started.service.Client()
+	options.CheckSession = func(context.Context, string) (bool, error) { return true, nil }
 	if options.Hold == 0 {
 		options.Hold = 20 * time.Millisecond
 	}
