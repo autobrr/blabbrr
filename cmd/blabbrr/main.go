@@ -185,9 +185,13 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		limit = 0
 	}
 	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), limit)
-	if err != nil {
+	switch {
+	case err != nil && limit == 0:
+		log.Warn().Err(err).Msg("could not clean up unfinished uploads")
+		files = &uploads.Store{}
+	case err != nil:
 		log.Warn().Err(err).Msg("file sharing unavailable, check the uploads folder and restart blabbrr")
-	} else {
+	default:
 		defer func() {
 			if err := files.Close(); err != nil {
 				log.Error().Err(err).Msg("closing the uploads folder failed")

@@ -39,12 +39,9 @@ func (s *Server) hosting() localHosting {
 	}
 	base := cmp.Or(s.public.address, "chat")
 	if s.disk != nil {
-		report, err := s.disk.Report()
-		if err != nil {
-			return localHosting{Status: "unavailable", ReadBase: base}
-		}
-		if report.State() == "full" {
-			return localHosting{Status: "full", ReadBase: base}
+		switch state := s.disk.UploadState(); state {
+		case "unavailable", "full":
+			return localHosting{Status: state, ReadBase: base}
 		}
 	}
 	return localHosting{Status: "enabled", Limit: s.uploads.Limit(), ReadBase: base}

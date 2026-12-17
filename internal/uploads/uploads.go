@@ -69,13 +69,15 @@ type File struct {
 }
 
 func Open(dir string, limit int64) (*Store, error) {
-	if limit <= 0 {
-		return &Store{}, nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create uploads folder: %w", err)
+	if limit > 0 {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("create uploads folder: %w", err)
+		}
 	}
 	root, err := os.OpenRoot(dir)
+	if limit <= 0 && errors.Is(err, os.ErrNotExist) {
+		return &Store{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open uploads folder: %w", err)
 	}
@@ -85,12 +87,15 @@ func Open(dir string, limit int64) (*Store, error) {
 		return nil, fmt.Errorf("read uploads folder: %w", err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), staged) {
+		if token, ok := strings.CutPrefix(entry.Name(), staged); ok && entry.IsDir() && validToken(token) {
 			if err := root.RemoveAll(entry.Name()); err != nil {
 				_ = root.Close()
 				return nil, fmt.Errorf("clear an unfinished upload: %w", err)
 			}
 		}
+	}
+	if limit <= 0 {
+		return &Store{}, root.Close()
 	}
 	return &Store{root: root, limit: limit}, nil
 }

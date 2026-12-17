@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -271,4 +272,38 @@ func TestHistoryGrowthReservesOnlyOutstandingDiskWrites(t *testing.T) {
 	if usage.CanGrowHistory(32 << 20) {
 		t.Fatal("ignored shared storage budget")
 	}
+}
+
+func TestUploadStateDoesNotWaitForStalledStorage(t *testing.T) {
+	b, err := ForDatabase(t.Context(), filepath.Join(t.TempDir(), "blabbrr.db"), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var probes atomic.Int32
+		resume := make(chan struct{})
+		b.free = func(path string) (*int64, int64, error) {
+			if filepath.Base(path) == "uploads" && probes.Add(1) == 1 {
+				select {
+				case <-resume:
+				case <-time.After(2 * time.Second):
+				}
+			}
+			return nil, 0, nil
+		}
+		start := time.Now()
+		for range 2 {
+			if got := b.UploadState(); got != "unavailable" {
+				t.Errorf("stalled mount returned %q after %v", got, time.Since(start))
+			}
+		}
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			t.Errorf("two account checks took %v", elapsed)
+		}
+		close(resume)
+		synctest.Wait()
+		if state := b.UploadState(); state != "ok" || probes.Load() != 2 {
+			t.Errorf("after recovery got %s, %d probes", state, probes.Load())
+		}
+	})
 }

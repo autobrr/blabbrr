@@ -10,7 +10,7 @@
 
 - **Off by default.** When uploads stay off, blabbrr rejects new uploads and returns `404` for existing `/uploads/` links. blabbrr has no read-only mode for older links.
 - **Files and caches.** Existing files stay on disk in `uploads/`. blabbrr still counts them in storage totals and budgets, and `storage backup` still copies them. Browsers, proxies and devices that already opened a link can keep cached copies.
-- **Update Rune first.** Update Rune before re-enabling uploads. Older Rune clients send original files without the new prompts.
+- **Update Rune first.** Update Rune before re-enabling uploads. Older Rune clients send original files without the new prompts. This release still uploads originals immediately, so check the file and its metadata before attaching it.
 - **Opt back in.** Set `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true` and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT` (default `25` MB). Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` overrides the opt-in in both `serve` and `demo`.
 - **Restore existing links.** Keep the same server address, `--base-url` and `--public-url` (including any subpath such as `https://example.com/blabbrr/`) to restore existing upload links when you enable uploads.
 
