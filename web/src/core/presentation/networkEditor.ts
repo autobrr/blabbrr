@@ -148,6 +148,7 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
       placeholder: !whole ? "" : before.state === "unreadable" ? unreadableHint : savedHint,
     }
   })
+  const inviteHint = "Enter the bot's nick and message without /msg, like Gate invite. blabbrr sends it after sign-in."
   const once = pending.length === 0 ? "" : pending.length === 1
     ? ` Command ${pending[0]} runs once and disappears after sending.`
     : ` Commands ${list(pending)} run once and disappear after sending.`
@@ -162,8 +163,8 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
     {
       kind: "invites", key: "invites", label: "Invite commands", add: "Add an invite command",
       hint: draft.legacy
-        ? "blabbrr sends each one after it signs in: the bot's nick, then the message."
-        : `blabbrr sends each one after it signs in: the bot's nick, then the message. Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. A command without one stays hidden once you save it.${once}`,
+        ? inviteHint
+        : `${inviteHint} Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. A command without one stays hidden once you save it.${once}`,
       rows,
     },
     ...used.filter(validSecretName).map((name) => {
@@ -192,7 +193,10 @@ function invalid(draft: Draft, used: readonly string[], known: ReadonlyMap<strin
   for (const key of ["name", "address", "nick"] as const) {
     if (!draft[key].trim()) return { field: key, reason: "Fill in this field." }
   }
-  for (const row of draft.invites) {
+  for (const [index, row] of draft.invites.entries()) {
+    if (row.value.trimStart().startsWith("/")) {
+      return { field: `invite-${row.key}`, reason: `Invite command ${index + 1} needs the bot's nick and message without /msg.` }
+    }
     if (!draft.legacy && /\$\{secret:[^}]*$/.test(row.value)) {
       return { field: `invite-${row.key}`, reason: "Close the key reference with a }." }
     }

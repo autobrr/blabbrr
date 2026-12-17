@@ -1991,6 +1991,11 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     assert_eq!(find("panel-title").text.as_deref(), web["title"].as_str());
     assert_eq!(find("tls").label.as_deref(), web["tls"].as_str());
     assert_eq!(web["inviteMasked"], false);
+    assert!(
+        elements
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == web["inviteHint"].as_str())
+    );
     assert_eq!(find("invite-0").text.as_deref(), web["invite"].as_str());
     assert!(
         web["invite"]
@@ -2066,6 +2071,12 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     assert!(rt.find("secret-pid").is_none());
     assert!(secure(rt, "invite-1"));
     action(rt, "reconnect");
+    rt.update(|s, _| s.form.set("invite-1", "/msg OperServ login"));
+    rt.frame(0.016);
+    click(rt, "save-network");
+    assert!(rt.elements().iter().any(|e| !e.exiting
+        && e.key.as_deref() == Some("edit-error")
+        && e.text.as_deref() == web["inviteError"].as_str()));
     edit_click(rt, "remove-invite-1");
     action(rt, "save");
 }

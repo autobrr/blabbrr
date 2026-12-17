@@ -20,6 +20,18 @@ const secrets = (view: ReturnType<typeof panel>) => view.fields.flatMap((field) 
 const rows = (view: ReturnType<typeof panel>) => view.fields.flatMap((field) => (field.kind === "invites" ? field.rows : []))
 
 describe("editing a network", () => {
+  it("points to a slash command before asking for any keys in it", () => {
+    for (const network of [current, settings]) {
+      const draft = initial(network)
+      draft.invites = [{ key: 4, value: "Gate invite /room" }, { key: 7, value: "  /msg Gate login ${secret:token}" }]
+      const view = panel(network, draft, false)
+      expect(view.invalid?.field).toBe("invite-7")
+      expect(view.invalid?.reason).toContain("Invite command 2")
+      expect(view.invalid?.reason).toContain("without /msg")
+      expect(view.invalid?.reason).not.toContain("login")
+    }
+  })
+
   it("renames a network without reconnecting and requires a name", () => {
     const draft = initial(current)
     expect(panel(current, draft, false).fields[0]).toMatchObject({ kind: "text", key: "name", label: "Name", required: true })
