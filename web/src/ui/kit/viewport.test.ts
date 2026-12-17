@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { followVisibleHeight } from "./viewport"
 
-function phone(height: number) {
+function phone(height: number, standalone = false) {
   const viewport = Object.assign(new EventTarget(), { height, scale: 1, offsetTop: 0 })
   const style = new Map<string, string>()
   const scrolls: Array<[number, number]> = []
@@ -17,6 +17,7 @@ function phone(height: number) {
     return element
   }
   const host = Object.assign(new EventTarget(), {
+    matchMedia: (query: string) => ({ matches: standalone && query === "(display-mode: standalone)" }),
     visualViewport: viewport,
     innerHeight: height,
     scrollTo: (x: number, y: number) => void scrolls.push([x, y]),
@@ -43,6 +44,40 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     const { style, host } = phone(844)
     followVisibleHeight(host)
     expect(style.get("--visible-height")).toBe("844px")
+  })
+
+  it("uses the whole installed window until typing and restores it on blur without a resize", () => {
+    const { viewport, style, host, focus } = phone(956, true)
+    viewport.height = 548
+    viewport.offsetTop = 112
+    const stop = followVisibleHeight(host)
+    expect(style.get("--visible-height")).toBe("956px")
+    expect(style.get("--visible-top")).toBe("0px")
+    expect(style.get("--keyboard-height")).toBe("0px")
+    focus("textarea")
+    host.dispatchEvent(new Event("focusin"))
+    expect(style.get("--visible-height")).toBe("548px")
+    expect(style.get("--visible-top")).toBe("112px")
+    expect(style.get("--keyboard-height")).toBe("408px")
+    focus("button")
+    host.dispatchEvent(new Event("focusout"))
+    expect(style.get("--visible-height")).toBe("956px")
+    expect(style.get("--visible-top")).toBe("0px")
+    expect(style.get("--keyboard-height")).toBe("0px")
+    stop()
+    host.dispatchEvent(new Event("focusin"))
+    expect(style.size).toBe(0)
+  })
+
+  it("clears the keyboard gap when the installed app returns after missing blur", () => {
+    const { viewport, style, host, focus } = phone(956, true)
+    focus("textarea")
+    viewport.height = 548
+    followVisibleHeight(host)
+    expect(style.get("--visible-height")).toBe("548px")
+    focus("input", { type: "checkbox" })
+    host.dispatchEvent(new Event("visibilitychange"))
+    expect(style.get("--visible-height")).toBe("956px")
   })
 
   it("fits a smaller window even when the visual viewport still reports the launch size", () => {

@@ -14,7 +14,9 @@ const { browser, context, page } = await openPage({ width, height }, { hasTouch:
   prepare: async (context) => {
     await context.clock.install()
     await context.addInitScript(() => {
-      Object.defineProperty(visualViewport, "height", { configurable: true, value: 1150 })
+      const match = window.matchMedia.bind(window)
+      window.matchMedia = query => query === "(display-mode: standalone)" ? { matches: true } : match(query)
+      Object.defineProperty(visualViewport, "height", { configurable: true, value: 548 })
     })
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
   },
@@ -256,7 +258,17 @@ async function longChatSwipeGaps() {
 
 try {
   const bottom = (selector) => page.locator(selector).evaluate(element => Math.round(element.getBoundingClientRect().bottom))
-  assert.equal(await bottom(".composer"), height, "an oversized launch reading must leave the composer on screen")
+  assert.equal(await bottom(".composer"), height, "opening without a keyboard must leave no gap below chat")
+  const composer = page.locator(".composer textarea")
+  await composer.tap()
+  assert.equal(await bottom(".composer"), 548, "the composer follows the keyboard when typing")
+  await composer.blur()
+  assert.equal(await bottom(".composer"), height, "dismissing the keyboard must restore chat even without a resize")
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport, "height", { configurable: true, value: 1150 })
+    visualViewport.dispatchEvent(new Event("resize"))
+  })
+  assert.equal(await bottom(".composer"), height, "an oversized reading must leave the composer on screen")
   await page.getByRole("button", { name: "Show networks and channels" }).tap()
   assert(await bottom(".sidebar-foot") <= height, "the channel list footer must fit too")
   await page.locator(".room:has-text('#help')").tap()
