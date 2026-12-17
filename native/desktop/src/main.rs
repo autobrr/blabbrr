@@ -5,8 +5,8 @@ use blabbrr_core::{
 };
 use chrono::Local;
 use rune::{
-    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, PointerButton, ScrollSpec, TextEdit, TextStyle, Tx, col,
-    el, row, spacer, text,
+    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, PointerButton, ScrollSpec, TextEdit,
+    TextStyle, Tx, col, el, row, spacer, text,
 };
 use std::{collections::HashMap, env};
 
