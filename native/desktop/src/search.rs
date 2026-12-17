@@ -1,10 +1,18 @@
 use super::*;
 use blabbrr_core::{SearchAction, SearchBody, SearchIcon, SearchPanel};
 
+#[derive(Default, PartialEq)]
+pub(super) enum Load {
+    #[default]
+    Query,
+    More,
+    Refresh,
+}
+
 impl Form {
     fn stale_hits(&self) -> bool {
         self.deferred.is_some()
-            || (self.busy.is_some() && !self.loading_more)
+            || (self.busy.is_some() && self.search_load == Load::Query)
             || !self.error.is_empty()
     }
 }
@@ -23,12 +31,45 @@ impl Window {
         versions
     }
 
-    pub fn search(&mut self, more: bool) {
-        self.form.deferred = None;
-        if more && (self.form.busy.is_some() || !self.form.data["next"].is_number()) {
+    pub(super) fn history_changed(&mut self, tx: &mut Tx) {
+        if self.form.deferred.is_some() || (self.form.data.is_null() && self.form.busy.is_none()) {
             return;
         }
-        if !more {
+        let due = tx.clock() + f64::from(layout::SEARCHREFRESHMS) / 1000.;
+        self.form.refresh_at = Some(due);
+        tx.wake_at(due);
+    }
+
+    pub(super) fn poll_search(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(due) = self.form.refresh_at else {
+            return false;
+        };
+        if now < due {
+            tx.wake_at(due);
+            return false;
+        }
+        if self.form.busy.is_some() {
+            return false;
+        }
+        self.form.refresh_at = None;
+        if !self.form.error.is_empty() {
+            return false;
+        }
+        self.load_search(Load::Refresh);
+        true
+    }
+
+    pub fn search(&mut self, more: bool) {
+        self.load_search(if more { Load::More } else { Load::Query });
+    }
+
+    fn load_search(&mut self, load: Load) {
+        self.form.deferred = None;
+        if load == Load::More && (self.form.busy.is_some() || !self.form.data["next"].is_number()) {
+            return;
+        }
+        if load == Load::Query {
+            self.form.refresh_at = None;
             self.form.busy = None;
             self.form.selected = 0;
         }
@@ -40,24 +81,44 @@ impl Window {
             self.form.data = Value::Null;
             return;
         }
-        let before = if more {
+        let before = if load == Load::More {
             self.form.data["next"].as_u64()
         } else {
             None
         };
-        self.form.loading_more = more;
+        let refresh_reads = if load == Load::Refresh {
+            self.form.data["reads"].as_u64().unwrap_or(1)
+        } else {
+            0
+        };
+        self.form.search_load = load;
         self.fetch(
-            Call::Search(plan.asked, plan.inside, before),
-            |s, mut page, _| {
-                if s.form.loading_more {
-                    let mut hits = s.form.data["hits"].take();
-                    if let Some(hits) = hits.as_array_mut() {
-                        hits.extend_from_slice(items(&page["hits"]));
+            Call::Search(plan.asked, plan.inside, before, refresh_reads),
+            |s, mut page, tx| {
+                match s.form.search_load {
+                    Load::Query => s.form.selected = 0,
+                    Load::More => {
+                        page["reads"] = Value::from(
+                            page["reads"].as_u64().unwrap_or(1)
+                                + s.form.data["reads"].as_u64().unwrap_or(1),
+                        );
+                        let mut hits = s.form.data["hits"].take();
+                        if let Some(hits) = hits.as_array_mut() {
+                            hits.extend_from_slice(items(&page["hits"]));
+                        }
+                        page["hits"] = hits;
                     }
-                    page["hits"] = hits;
-                }
-                if !s.form.loading_more {
-                    s.form.selected = 0;
+                    Load::Refresh => {
+                        if page.is_null() {
+                            s.history_changed(tx);
+                            return;
+                        }
+                        let id = &s.form.data["hits"][s.form.selected]["id"];
+                        s.form.selected = items(&page["hits"])
+                            .iter()
+                            .position(|hit| hit["id"] == *id)
+                            .unwrap_or(0);
+                    }
                 }
                 s.form.data = page;
             },
@@ -85,7 +146,7 @@ impl Window {
         tx.scroll_to_instant("drawer", 0., 0.);
         self.ticket += 1;
         self.form.error.clear();
-        self.form.loading_more = false;
+        self.form.refresh_at = None;
         self.form.busy = None;
         let id = self.ticket;
         self.form.deferred = Some(id);
@@ -141,7 +202,7 @@ impl Window {
             }
             Key::Enter => {
                 if let Some(&(room, id)) = results.get(self.form.selected) {
-                    self.jump(room, id, tx)
+                    self.open_hit(room, id, tx)
                 } else {
                     self.search(false)
                 }
@@ -159,7 +220,7 @@ impl Window {
             f.get("place"),
             &f.data,
             !f.error.is_empty(),
-            f.busy.is_some() && f.loading_more,
+            f.busy.is_some() && f.search_load == Load::More,
         ) else {
             return drawer.child(chrome::close());
         };
@@ -475,7 +536,7 @@ impl Window {
                         .focus_selected(active)
                         .fill(if active { tint() } else { bg() })
                         .on_pointer_move_local(move |s: &mut Window, _, tx| {
-                            if s.form.selected == i {
+                            if s.form.stale_hits() || s.form.selected == i {
                                 tx.live_only();
                             } else {
                                 s.form.selected = i;
@@ -560,6 +621,24 @@ impl Window {
                     .wrap_anywhere()
                     .max_lines(3),
             )
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(room, id, tx))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.open_hit(room, id, tx))
+    }
+
+    fn open_hit(&mut self, room: u64, id: u64, tx: &mut Tx) {
+        let Some(hit) = items(&self.form.data["hits"])
+            .iter()
+            .find(|hit| hit["id"] == id)
+        else {
+            return;
+        };
+        let version = self
+            .chat
+            .channels
+            .iter()
+            .find(|channel| channel.id == room)
+            .map(|channel| channel.history_version);
+        if !self.form.stale_hits() && hit["historyVersion"].as_u64() == version {
+            self.jump(room, id, tx)
+        }
     }
 }

@@ -5,13 +5,35 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"time"
+
+	"github.com/alexedwards/scs/v2"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 const passKey = "pass"
 
-type holderKey struct{}
+type sessionKey struct{}
+
+type loginStore struct {
+	scs.CtxStore
+	codec    scs.Codec
+	accounts *auth.Accounts
+}
+
+func (s loginStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
+	_, values, err := s.codec.Decode(data)
+	if err != nil {
+		return err
+	}
+	pass, _ := values[passKey].(string)
+	if identity, ok := ctx.Value(identityKey{}).(domain.SignInIdentity); ok {
+		return s.accounts.StartOIDCSession(ctx, token, auth.Pass(pass), identity, data, expiry)
+	}
+	return s.accounts.StartSession(ctx, token, auth.Pass(pass), data, expiry)
+}
 
 type credentialsBody struct {
 	Username   string `json:"username"`
@@ -19,13 +41,31 @@ type credentialsBody struct {
 	RememberMe bool   `json:"rememberMe"`
 }
 
-type holderReply struct {
-	Username    string `json:"username"`
-	UploadLimit int64  `json:"uploadLimit"`
+type signInReply struct {
+	Mode          auth.SignInMode `json:"mode"`
+	OIDC          bool            `json:"oidc,omitzero"`
+	OIDCAvailable bool            `json:"oidcAvailable"`
+	AutoRedirect  bool            `json:"autoRedirect"`
 }
 
-func (s *Server) holder(holder auth.Holder) holderReply {
-	result := holderReply{Username: holder.Username}
+func (s *Server) methods(mode auth.SignInMode) signInReply {
+	return signInReply{
+		Mode:          mode,
+		OIDC:          mode == auth.OIDCOnly || mode == auth.Both,
+		OIDCAvailable: s.oidc != nil && s.oidc.Available(),
+		AutoRedirect:  s.accounts.AutoRedirect(),
+	}
+}
+
+type holderReply struct {
+	signInReply
+	Method      domain.SignInMethod `json:"method"`
+	Username    string              `json:"username"`
+	UploadLimit int64               `json:"uploadLimit"`
+}
+
+func (s *Server) holder(holder auth.Holder, method domain.SignInMethod) holderReply {
+	result := holderReply{Username: holder.Username, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
 	if s.uploads != nil {
 		result.UploadLimit = s.uploads.Limit()
 	}
@@ -33,12 +73,19 @@ func (s *Server) holder(holder auth.Holder) holderReply {
 }
 
 func (s *Server) checkSetup(w http.ResponseWriter, r *http.Request) {
-	ready, err := s.accounts.Ready(r.Context())
+	mode, err := s.accounts.SignInMode(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, map[string]bool{"setupRequired": !ready})
+	if s.oidc != nil && r.URL.Query().Get("retry") == "true" {
+		s.oidc.Retry(r.Context())
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, struct {
+		signInReply
+		SetupRequired bool `json:"setupRequired"`
+	}{s.methods(mode), mode == auth.Setup})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -76,15 +123,16 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder aut
 		return
 	}
 	s.sessions.RememberMe(r.Context(), remember)
-	respond(w, status, s.holder(holder))
+	respond(w, status, s.holder(holder, domain.Password))
 }
 
 func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, pass auth.Pass) bool {
 	ctx := r.Context()
 	if err := s.sessions.RenewToken(ctx); err != nil {
-		s.fail(w, errors.Join(err, s.sessions.Clear(ctx)))
+		s.fail(w, errors.Join(err, s.sessions.Destroy(ctx)))
 		return false
 	}
+	s.sessions.SetDeadline(ctx, s.accounts.SessionDeadline())
 	s.sessions.Put(ctx, passKey, string(pass))
 	return true
 }
@@ -98,10 +146,15 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	respond(w, http.StatusOK, s.holder(holderOf(r.Context())))
+	session := sessionOf(r.Context())
+	respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	if sessionOf(r.Context()).Method != domain.Password {
+		respondError(w, http.StatusForbidden, "Sign in with your password to change it.")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
@@ -109,6 +162,8 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
 	pass, err := s.accounts.ChangePassword(r.Context(), s.pass(r.Context()), body.CurrentPassword, body.NewPassword)
 	if err != nil {
 		s.fail(w, err)
@@ -116,7 +171,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info().Msg("password changed, every other sign-in ended")
 	if s.holdPass(w, r, pass) {
-		respond(w, http.StatusOK, s.holder(holderOf(r.Context())))
+		session := sessionOf(r.Context())
+		// Writing the response commits the replacement session through scs.
+		respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
+		s.notifier.RenewSession(context.WithoutCancel(r.Context()), session.SessionID, auth.SessionID(s.sessions.Token(r.Context())))
 	}
 }
 
@@ -128,7 +186,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		pass := s.pass(ctx)
-		holder, err := s.accounts.Check(ctx, pass)
+		session, err := s.accounts.Resume(ctx, s.sessions.Token(ctx), pass)
 		switch {
 		case errors.Is(err, auth.ErrRefused):
 			if pass != "" {
@@ -142,13 +200,13 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 			s.fail(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, holderKey{}, holder)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionKey{}, session)))
 	})
 }
 
-func holderOf(ctx context.Context) auth.Holder {
-	holder, _ := ctx.Value(holderKey{}).(auth.Holder)
-	return holder
+func sessionOf(ctx context.Context) auth.Session {
+	session, _ := ctx.Value(sessionKey{}).(auth.Session)
+	return session
 }
 
 func requireRequestedWith(next http.Handler) http.Handler {

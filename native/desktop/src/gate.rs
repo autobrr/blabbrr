@@ -14,7 +14,7 @@ impl Window {
         let rem = self.rem();
         let mut input = self
             .form_input(key, title, small)
-            .disabled(self.signing_in)
+            .disabled(self.submitting())
             .on_submit(Self::submit_gate);
         if secret {
             input = input.secure();
@@ -66,10 +66,10 @@ impl Window {
                         .on_press(Self::submit_gate),
                 );
         }
-        let (action, disabled) = if self.chat.auth == Auth::Server {
+        let (action, disabled, oidc) = if self.chat.auth == Auth::Server {
             card = card.child(self.gate_field("server", "Server URL", false, None, small));
-            ("Continue".to_owned(), false)
-        } else if let Some(panel) = self.chat.gate_panel(self.signing_in) {
+            (Some("Continue".to_owned()), false, None)
+        } else if let Some(panel) = self.chat.gate_panel(self.submitting()) {
             card = card.child(
                 text(panel.title)
                     .key("gate-title")
@@ -78,6 +78,23 @@ impl Window {
                     .color(foreground())
                     .font(TextStyle::new(1.25 * rem, 700.).lh(1.5 * rem)),
             );
+            if matches!(self.sign_in, SignIn::Browser(_))
+                && let Some(provider) = &panel.oidc
+            {
+                return card
+                    .child(
+                        body_text(&provider.browser_waiting, 0.875 * rem, 400., dim())
+                            .key("gate-oidc")
+                            .role("status")
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(
+                        settings_button("cancel-oidc", &provider.cancel, false, rem)
+                            .w_full()
+                            .on_press(|s: &mut Window| s.sign_in = SignIn::Idle),
+                    );
+            }
             if let Some(hint) = &panel.hint {
                 card = card.child(
                     body_text(hint, 0.875 * rem, 400., dim())
@@ -117,7 +134,7 @@ impl Window {
                         .on_press(|s: &mut Window| s.form.flip("remember")),
                 );
             }
-            (panel.action, panel.disabled)
+            (panel.action, panel.disabled, panel.oidc)
         } else {
             return card.child(feedback(
                 "gate-feedback",
@@ -125,17 +142,49 @@ impl Window {
                 rem,
             ));
         };
-        card.child(if self.form.error.is_empty() {
-            el().key("gate-feedback").w_full().h(1.3 * 0.875 * rem)
-        } else {
-            feedback("gate-feedback", &self.form.error, rem)
-        })
-        .child(
-            settings_button("login", &action, true, rem)
-                .w_full()
-                .disabled(disabled)
-                .on_press(Self::submit_gate),
-        )
+        if !self.form.error.is_empty() {
+            card = card.child(feedback("gate-feedback", &self.form.error, rem).color(danger()));
+        } else if action.is_some() && oidc.is_none() {
+            card = card.child(el().key("gate-feedback").w_full().h(1.3 * 0.875 * rem));
+        }
+        if let Some(title) = &action {
+            card = card.child(
+                settings_button("login", title, true, rem)
+                    .w_full()
+                    .disabled(disabled)
+                    .on_press(Self::submit_gate),
+            );
+        }
+        if let Some(provider) = oidc {
+            if let Some(message) = &provider.unavailable {
+                card = card.child(
+                    body_text(message, 0.875 * rem, 400., dim())
+                        .key("gate-oidc")
+                        .role("status")
+                        .wrap()
+                        .w_full(),
+                );
+            }
+            let retry = provider.unavailable.is_some();
+            let key = if retry {
+                "retry-provider"
+            } else {
+                "sign-in-oidc"
+            };
+            card = card.child(
+                settings_button(key, &provider.action, action.is_none(), rem)
+                    .w_full()
+                    .disabled(disabled)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| {
+                        if retry {
+                            s.chat.apply(json!({"op":"retryProvider"}));
+                        } else {
+                            s.start_provider(tx);
+                        }
+                    }),
+            );
+        }
+        card
     }
 
     pub(super) fn gate(&self, (width, height): (f32, f32)) -> El {
@@ -161,10 +210,11 @@ impl Window {
             .focusable(true)
             .cursor(Cursor::Pointer)
             .gap(0.5 * rem)
-            .center()
-            .max_w((width - 2. * rem).max(0.))
-            .h(2. * rem)
-            .disabled(self.signing_in)
+            .items_center()
+            .w((layout::GATEWIDTH * rem).min((width - 2. * rem).max(0.)))
+            .h(2.5 * rem)
+            .pt(0.5 * rem)
+            .disabled(self.submitting())
             .child(
                 label(server, 0.8125 * rem, 400., dim())
                     .truncate()
@@ -173,6 +223,7 @@ impl Window {
             .child(label("Change server", 0.8125 * rem, 500., blue()).shrink_by(0.))
             .on_press(|s: &mut Window, tx: &mut Tx| {
                 let server = s.form.get("server").to_owned();
+                s.sign_in = SignIn::Idle;
                 s.session += 1;
                 s.chat = Chat::default();
                 s.form = Form::default();
@@ -185,7 +236,7 @@ impl Window {
             .child(
                 spacer()
                     .h(0.)
-                    .min_h(2. * rem)
+                    .min_h(2.5 * rem)
                     .w_full()
                     .justify_center()
                     .child(change),

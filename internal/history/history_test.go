@@ -413,7 +413,7 @@ func TestPushKeysAreMadeOnceAndDevicesOutliveAReopen(t *testing.T) {
 	if err := store.SavePushDevice(ctx, renewed, 200, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DropPushDevice(ctx, "https://push.example.invalid/3"); err != nil {
+	if err := store.DropPushDevice(ctx, "https://push.example.invalid/3", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(ctx); err != nil {

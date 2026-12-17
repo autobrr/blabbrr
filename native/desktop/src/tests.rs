@@ -4,6 +4,7 @@ use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 mod conversations;
 mod direct;
+mod provider;
 mod sidebar;
 mod storage;
 mod transfers;
@@ -593,7 +594,7 @@ fn choose_size(rt: &mut Runtime<Window>, size: u64) {
 
 fn compare_layout(rt: &mut Runtime<Window>) -> Value {
     let measured =
-        env::var("BLABBRR_WEB_LAYOUT").expect("run make rune-check to measure the browser");
+        env::var("BLABBRR__WEB_LAYOUT").expect("run make rune-check to measure the browser");
     let browser: Value = serde_json::from_slice(&std::fs::read(measured).unwrap()).unwrap();
     for web in layout_samples(&browser["layouts"]) {
         let width = web["width"].as_f64().unwrap() as f32;
@@ -1780,7 +1781,7 @@ fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
             .any(|e| e.focused && e.key.as_deref() == Some("address"))
     );
     click(rt, "tls");
-    let port = env::var("BLABBRR_SIM_PORT")
+    let port = env::var("BLABBRR__SIM_PORT")
         .unwrap()
         .parse::<u16>()
         .unwrap();
@@ -2670,7 +2671,7 @@ fn platform_family(name: &Value) -> &str {
 #[test]
 #[ignore = "web/e2e/activity.mjs captures each accent in the theme catalog"]
 fn accent_choices() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     rt.state.settings["variations"] = json!([]);
     wait_until(&mut rt, |rt| rt.find("appearance").is_some());
@@ -3432,7 +3433,7 @@ fn compare_irc(
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies styled messages"]
 fn styled_lines() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1440., 900.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && !rt.state.chat.roster.members().is_empty()
@@ -3801,7 +3802,7 @@ fn inspect_network_groups(rt: &mut Runtime<Window>, web: &Value) {
                 .find(|e| !e.exiting && e.key.as_ref() == Some(key))
                 .unwrap();
             assert_eq!(button.expanded, state.as_bool(), "expanded state of {key}");
-            assert_eq!(rt.find(&active).is_some(), state.as_bool().unwrap());
+            assert!(rt.find(&active).is_some());
         }
     }
     option(rt, "messages");
@@ -4257,7 +4258,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     assert_eq!(rt.state.chat.active, Some(query));
     click(rt, "settings");
     click(rt, "section-Account");
-    let current = env::var("BLABBRR_DEMO_PASSWORD").unwrap();
+    let current = env::var("BLABBRR__DEMO_PASSWORD").unwrap();
     let password = format!("{current} changed");
     for (i, value) in [&current, &password, &password].iter().enumerate() {
         click(rt, &format!("password-input-{i}"));
@@ -4304,7 +4305,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     assert!(
-        rt.state.signing_in || rt.state.chat.auth == Auth::Open,
+        rt.state.submitting() || rt.state.chat.auth == Auth::Open,
         "Return must submit the sign-in form"
     );
     wait_for(rt, |s| {
@@ -4586,7 +4587,7 @@ fn discover_soju(rt: &mut Runtime<Window>) {
     click(rt, "soju");
     assert!(rt.state.form.on("tls"));
     click(rt, "tls");
-    let port = env::var("BLABBRR_SIM_PORT")
+    let port = env::var("BLABBRR__SIM_PORT")
         .unwrap()
         .parse::<u16>()
         .unwrap();
@@ -4945,13 +4946,81 @@ fn window_focus_during_sign_in() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies a passwordless account after provider removal"]
+fn passwordless_account() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    let hint = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("gate-hint"))
+        .and_then(|e| e.text);
+    assert_eq!(hint.as_deref(), web["hint"].as_str());
+    for key in [
+        "username",
+        "password",
+        "again",
+        "login",
+        "retry-provider",
+        "gate-oidc",
+    ] {
+        assert!(rt.find(key).is_none(), "unexpected {key}");
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies an OpenID Connect session and a discovery outage"]
+fn provider_account() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.synced);
+    let text = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+    };
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Account");
+    assert_eq!(
+        text(&rt, "setting-hint-0").as_deref(),
+        web["method"].as_str()
+    );
+    assert!(rt.find("save-password").is_none());
+    edit_click(&mut rt, "logout");
+    wait_until(&mut rt, |rt| rt.find("retry-provider").is_some());
+    assert_eq!(text(&rt, "gate-oidc").as_deref(), web["status"].as_str());
+    let views = web["views"].as_array().unwrap();
+    assert_eq!(views.len(), 5);
+    for view in views {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        compare_boxes(&rt, &rt.elements(), &view["boxes"], width);
+    }
+    click(&mut rt, "retry-provider");
+    wait_until(&mut rt, |rt| rt.find("retry-provider").is_none());
+    assert!(rt.find("sign-in-oidc").is_some());
+    assert!(rt.take_url_requests().is_empty());
+    assert!(rt.find("remember").is_some());
+    click(&mut rt, "sign-in-oidc");
+    assert_eq!(rt.take_url_requests().len(), 1);
+    click(&mut rt, "cancel-oidc");
+    assert!(rt.find("sign-in-oidc").is_some());
+    assert!(rt.find("password").is_none() && rt.find("login").is_none());
+}
+
+#[test]
 #[ignore = "make rune-check starts an empty local server"]
 fn account_with_the_demo() {
     let web: Value = serde_json::from_str(
-        &std::fs::read_to_string(env::var("BLABBRR_WEB_LAYOUT").unwrap()).unwrap(),
+        &std::fs::read_to_string(env::var("BLABBRR__WEB_LAYOUT").unwrap()).unwrap(),
     )
     .unwrap();
-    let server = env::var("BLABBRR_URL").unwrap();
+    let server = env::var("BLABBRR__URL").unwrap();
     assert!(server.starts_with("http://127.0.0.1:"));
     let mut rt = focused_window((1280., 800.));
     rt.state.settings = json!({"theme":"meridian", "light":false});
@@ -4972,10 +5041,30 @@ fn account_with_the_demo() {
     inspect_gate(&mut rt, &web["setup"], true);
     wait_for(&mut rt, |s| s.chat.synced);
     assert!(rt.state.form.get("again").is_empty());
+
+    let mut other = focused_window((1280., 800.));
+    other.frame(0.016);
+    replace_input(&mut other, "server", &server);
+    other.key(Key::Enter.into());
+    wait_for(&mut other, |s| s.chat.auth == Auth::Locked);
+    replace_input(&mut other, "username", "demo");
+    replace_input(&mut other, "password", "abcdefgh");
+    other.key(Key::Enter.into());
+    wait_for(&mut other, |s| s.chat.synced && !s.chat.lines.is_empty());
+
     click(&mut rt, "settings");
     click(&mut rt, "section-Account");
     edit_click(&mut rt, "logout");
     wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    replace_input(&mut other, "composer", "Still here after sign-out");
+    other.key(Key::Enter.into());
+    wait_for(&mut other, |s| {
+        s.chat.pending.is_empty()
+            && s.chat
+                .lines
+                .iter()
+                .any(|m| m.text == "Still here after sign-out")
+    });
     click(&mut rt, "change-server");
     assert!(rt.find("password").is_none());
     assert!(rt.state.form.get("username").is_empty());
@@ -5036,7 +5125,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
     let reject = |rt: &mut Runtime<Window>, i: usize| {
         click(rt, "login");
         let error = &web["errors"][i];
-        assert!(!rt.state.signing_in);
+        assert!(!rt.state.submitting());
         assert_eq!(rt.state.form.error, error["reason"].as_str().unwrap());
         assert!(
             rt.elements()
@@ -5060,7 +5149,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
         assert!(!rt.state.form.on("remember"));
         replace_input(rt, "password", "refused");
         click(rt, "login");
-        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+        wait_for(rt, |s| !s.submitting() && !s.form.error.is_empty());
         assert_eq!(rt.state.chat.auth, Auth::Locked);
         assert!(rt.state.form.error.contains("wrong username or password"));
         assert_eq!(rt.state.form.get("username"), "demo");
@@ -5072,7 +5161,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
     }
     rt.key(Key::Enter.into());
     rt.frame(0.016);
-    assert!(rt.state.signing_in);
+    assert!(rt.state.submitting());
     assert!(
         rt.elements()
             .iter()
@@ -5085,7 +5174,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies first visit, grouped, missing and hidden read positions"]
 fn unread_landings() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     for case in measured_cases(&web, &[0, 23, 30, 35, 50, 0], |v| v["at"].as_u64().unwrap()) {
         let mut rt = focused_window((1280., 560.));
         let at = case["at"].as_u64();
@@ -5148,7 +5237,7 @@ fn unread_landings() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies a fixed history and the browser measurements"]
 fn activity_with_history() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let history = || {
         let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
         wait_for(&mut rt, |s| s.chat.lines.len() == 84);
@@ -5348,7 +5437,7 @@ fn line_offset(rt: &Runtime<Window>, id: u64) -> f32 {
 #[test]
 #[ignore = "web/e2e/activity.mjs switches conversations at the history notice"]
 fn return_to_start() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     for case in measured_cases(&web, &[0, 20], |v| v["inset"].as_u64().unwrap()) {
@@ -5377,7 +5466,7 @@ fn return_to_start() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies highlight frames"]
 fn message_highlights() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("reply-context-84").is_some());
     rt.state.settings["theme"] = json!("darcula");
@@ -5511,7 +5600,7 @@ fn message_highlights() {
 #[test]
 #[ignore = "web/e2e/activity.mjs sends a live line after each reply jump"]
 fn follow_replies() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     for case in measured_cases(&web, &[84, 83], |v| v["id"].as_u64().unwrap()) {
@@ -5587,7 +5676,7 @@ fn follow_replies() {
 #[test]
 #[ignore = "web/e2e/activity.mjs holds and then rejects the earlier page"]
 fn jump_while_paging() {
-    let views: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let views: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
     for view in measured_cases(&views, &[(22, 1280), (24, 390), (26, 1280)], |view| {
@@ -5787,7 +5876,7 @@ fn compare_network_menu_style(rt: &mut Runtime<Window>, style: &Value) {
 #[test]
 #[ignore = "web/e2e/activity.mjs compares reordering from network header controls"]
 fn order_headers() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("fold-2").is_some() && !rt.state.chat.lines.is_empty()
@@ -6016,7 +6105,7 @@ fn check_drag_scroll(rt: &mut Runtime<Window>) {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies two networks and captures their menus"]
 fn sidebar_read_network() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("network-2").is_some());
     rt.state.settings["theme"] = json!("darcula");
@@ -6062,6 +6151,13 @@ fn sidebar_read_network() {
         rt.frame(0.016);
         assert_focused(&rt, key);
     }
+    click(&mut rt, "fold-1");
+    click(&mut rt, "fold-2");
+    assert!(rt.find("room-3").unwrap().1 < rt.find("room-4").unwrap().1);
+    assert!(rt.find("room-5").is_some());
+    assert!(rt.find("room-6").is_none());
+    click(&mut rt, "fold-1");
+    click(&mut rt, "fold-2");
     assert_eq!(open(&mut rt), web["before"]);
     compare_network_menu_style(&mut rt, &web["style"]);
     click(&mut rt, "network-action-Read");
@@ -6126,7 +6222,7 @@ fn sidebar_read_network() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies relay messages and captures the web menu"]
 fn change_relay_on_author() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("author-84").is_some());
     assert_eq!(items(&web).len(), 2);
@@ -6209,7 +6305,7 @@ fn change_relay_on_author() {
 
 fn advance_fixture() {
     use std::io::{Read, Write};
-    let port = env::var("BLABBRR_DEMO_PORT")
+    let port = env::var("BLABBRR__DEMO_PORT")
         .unwrap()
         .parse::<u16>()
         .unwrap();
@@ -6226,7 +6322,7 @@ fn advance_fixture() {
 #[test]
 #[ignore = "web/e2e/activity.mjs controls the history replies and captures Chromium"]
 fn history_retries() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     let compare = |rt: &mut Runtime<Window>, state: &str| {
         let views = if state == "ready" {
@@ -6420,7 +6516,7 @@ fn compare_stage(rt: &mut Runtime<Window>, web: &Value, name: &str) {
 #[test]
 #[ignore = "web/e2e/activity.mjs controls first sync and measures the welcome screen"]
 fn empty_stage() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("stage-blank").is_some());
     assert!(rt.find("connection-status").is_none());
@@ -6463,7 +6559,7 @@ fn empty_stage() {
 #[test]
 #[ignore = "web/e2e/activity.mjs drops and resumes the event stream"]
 fn connection_warning() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     assert_eq!(rt.state.chat.auth, Auth::Checking);
     assert!(rt.set_network_status(rune::NetworkStatus::OFFLINE));
@@ -6515,7 +6611,7 @@ fn connection_warning() {
 #[test]
 #[ignore = "web/e2e/activity.mjs resets history before acknowledging a retry"]
 fn confirmed_send() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     replace_input(&mut rt, "composer", "send once");
@@ -6592,7 +6688,7 @@ fn compare_notice(rt: &Runtime<Window>, kind: &str, web: &Value) {
 #[test]
 #[ignore = "web/e2e/activity.mjs refuses to mute a conversation"]
 fn session_notice() {
-    let views: Vec<Value> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let views: Vec<Value> = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     rt.update(|s, _| s.draft.replace_text("still writing"));
@@ -6643,7 +6739,7 @@ fn session_notice() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies site and chat choices and the browser measurements"]
 fn preview_exceptions() {
-    let web: Vec<Value> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Vec<Value> = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| {
         s.chat.channels.iter().any(|c| c.name == "maple")
@@ -6725,7 +6821,7 @@ fn preview_exceptions() {
 #[test]
 #[ignore = "web/e2e/activity.mjs exercises all preference choices"]
 fn change_preferences() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     let mut expected = Vec::new();
@@ -6767,7 +6863,7 @@ fn change_preferences() {
 #[test]
 #[ignore = "web/e2e/activity.mjs rejects a preference and accepts the next edit"]
 fn failed_preference() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     click(&mut rt, "settings");
@@ -6813,7 +6909,7 @@ fn failed_preference() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies a channel and both side panels"]
 fn moving_panels() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let viewport = (
         web["width"].as_f64().unwrap() as f32,
         web["height"].as_f64().unwrap() as f32,
@@ -7009,7 +7105,7 @@ fn moving_panels() {
 #[test]
 #[ignore = "web/e2e/activity.mjs changes channel permissions while editing a topic"]
 fn editing_topic() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("room-3").is_some() && rt.find("msg-84").is_some()
@@ -7150,7 +7246,7 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
 #[test]
 #[ignore = "web/e2e/activity.mjs resizes Jump to across both dock thresholds"]
 fn resizing_jump() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     assert_eq!(items(&web).len(), 10);
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
@@ -7214,7 +7310,7 @@ fn resizing_jump() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies picker navigation and Return outside the filters"]
 fn dialog_keys() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let activate = |rt: &mut Runtime<Window>, key: &'static str| {
@@ -7308,7 +7404,7 @@ fn dialog_keys() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies delayed command responses"]
 fn draft_commands() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let start = |rt: &mut Runtime<Window>, text: &str| {
@@ -7367,7 +7463,7 @@ fn draft_commands() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies all channel roles"]
 fn role_marks() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1440., 1100.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("member-pine").is_some()
@@ -7475,7 +7571,7 @@ fn role_marks() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies member actions and drafts"]
 fn mention_focus() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| rt.find("member-fir").is_some());
     let cases = [1440, 1040, 720].map(|width| [(width, false), (width, true)]);
@@ -7533,9 +7629,99 @@ fn mention_focus() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs holds search replies during history cleanup"]
+fn search_cleanup() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-84").is_some());
+    click(&mut rt, "more");
+    wait_until(&mut rt, |rt| rt.find("hit-82").is_some());
+    click(&mut rt, "filter");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    #[track_caller]
+    fn selected(rt: &Runtime<Window>) {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("hit-83") && e.item_selected)
+        );
+    }
+    fn refresh(rt: &mut Runtime<Window>, version: u64) {
+        advance_fixture();
+        wait_for(rt, |s| {
+            s.chat
+                .channels
+                .iter()
+                .any(|room| room.history_version == version)
+        });
+        assert!(rt.state.form.busy.is_none());
+        rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);
+        if version == 10 {
+            wait_for(rt, |s| s.form.refresh_at.is_some() && s.form.busy.is_none());
+            rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);
+        }
+        wait_for(rt, |s| {
+            s.chat
+                .channels
+                .iter()
+                .any(|room| room.id == 4 && room.mentions == version)
+        });
+        assert!(rt.state.form.busy.is_some());
+    }
+    selected(&rt);
+    refresh(&mut rt, 10);
+    selected(&rt);
+    rt.key(Key::Down.into());
+    rt.key(Key::Down.into());
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    selected(&rt);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.form.busy.is_none());
+    selected(&rt);
+    assert!(rt.find("hit-84").is_some() && rt.find("hit-82").is_some());
+
+    refresh(&mut rt, 20);
+    rt.key(Key::Up.into());
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Search);
+    click(&mut rt, "hit-84");
+    assert_eq!(rt.state.screen, Screen::Search);
+    click(&mut rt, "filter");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    selected(&rt);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.form.busy.is_none());
+    assert!(rt.find("hit-84").is_none() && rt.find("hit-82").is_some());
+    selected(&rt);
+
+    refresh(&mut rt, 30);
+    let old = rt.state.form.busy.unwrap().0;
+    let page = rt.state.form.data.clone();
+    let (x, y) = rt.find("hit-82").unwrap();
+    rt.key(Key::Text("81".into()).into());
+    rt.pointer_move(x, y);
+    wait_until(&mut rt, |rt| rt.find("hit-81").is_some());
+    assert_eq!(rt.state.form.selected, 0);
+    advance_fixture();
+    rt.update(|s, tx| s.respond(old, Ok(page), tx));
+    rt.frame(0.016);
+    assert!(rt.find("hit-81").is_some() && rt.find("hit-83").is_none());
+    refresh(&mut rt, 40);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+    advance_fixture();
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs checks typing after search edits"]
 fn search_edits() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     let finish = |rt: &mut Runtime<Window>, expected: &Value| {
@@ -7575,7 +7761,7 @@ fn search_edits() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies quote and moderation choices"]
 fn choice_keys() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("moderate-ash-trigger").is_some()
@@ -7726,7 +7912,7 @@ fn choice_keys() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies a reply and a searchable roster"]
 fn reply_keys() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1440., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("people-filter").is_some()
@@ -7816,7 +8002,7 @@ fn compare_shadows(rt: &Runtime<Window>, key: &str, web: &Value) {
 #[test]
 #[ignore = "web/e2e/activity.mjs measures chat shadows across themes"]
 fn chat_shadows() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.state.chat.roster.members().len() == 3
@@ -7891,7 +8077,7 @@ fn chat_shadows() {
 #[test]
 #[ignore = "web/e2e/activity.mjs measures chat controls"]
 fn chat_controls() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     for view in measured_cases(&web, &["meridian".to_owned(), "darcula".to_owned()], |v| {
         v["theme"].as_str().unwrap().to_owned()
     }) {
@@ -8060,7 +8246,7 @@ fn chat_controls() {
 #[test]
 #[ignore = "web/e2e/activity.mjs delays and reorders clipboard results"]
 fn copy_feedback() {
-    let web: Vec<String> = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Vec<String> = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("copy-84").is_some());
     let mut labels = vec![];
@@ -8149,7 +8335,7 @@ fn copy_selected(rt: &mut Runtime<Window>) -> String {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies selected chat lines"]
 fn copy_selection() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1440., 900.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     for case in at_widths(&web, &[1440, 1140]) {
@@ -8283,13 +8469,21 @@ fn device_permission() {
     let (requests, incoming) = channel();
     let (posted, delivered) = channel();
     let (silenced, sounds) = channel();
+    let receive = |rt: &mut Runtime<Window>| {
+        let received = Cell::new(None);
+        wait_for(rt, |_| {
+            received.set(delivered.try_recv().ok());
+            received.get().is_some()
+        });
+        received.get()
+    };
     let muted = Cell::new(false);
     let next = |ask| {
         let (asked, response) = incoming.try_recv().expect("missing permission query");
         assert_eq!(asked, ask);
         response
     };
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     rt.state.settings["server"] = json!(rt.state.form.get("server"));
     rt.state.settings["username"] = json!("fox");
@@ -8297,10 +8491,10 @@ fn device_permission() {
     rt.state.settings["background"] = json!(true);
     let restored = "saved login";
     rt.state.settings["notificationSession"] = json!(restored);
-    rt.update(|s, tx| {
+    rt.update(|s, _| {
         assert!(!s.chat.synced);
-        s.open_notification(restored, 3, 10, tx);
-        s.open_notification(restored, 3, 33, tx);
+        s.open_notification(restored, 3, 10);
+        s.open_notification(restored, 3, 33);
     });
     wait_for(&mut rt, |s| {
         s.chat.synced && !s.chat.lines.is_empty() && !s.chat.loading
@@ -8326,13 +8520,13 @@ fn device_permission() {
     click(&mut rt, "room-4");
     replace_input(&mut rt, "composer", "keep this");
     click(&mut rt, "settings");
-    rt.update(|s, tx| {
-        s.open_notification("expired login", 3, 42, tx);
-        s.open_notification(restored, 999, 42, tx);
-    });
-    assert_eq!(rt.state.screen, Screen::Settings);
-    assert_eq!(rt.state.chat.active, Some(4));
-    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
+    for (session, room) in [("expired login", 3), (restored, 999)] {
+        rt.update(|s, _| s.open_notification(session, room, 42));
+        wait_for(&mut rt, |s| s.alerts.opening.is_none());
+        assert_eq!(rt.state.screen, Screen::Settings);
+        assert_eq!(rt.state.chat.active, Some(4));
+    }
+    rt.update(|s, _| s.open_notification(restored, 3, 42));
     wait_until(&mut rt, |rt| rt.find("line-42").is_some());
     assert_eq!(rt.state.screen, Screen::None);
     assert_eq!(rt.state.chat.active, Some(3));
@@ -8356,9 +8550,9 @@ fn device_permission() {
         replace_input(&mut rt, "password-input-1", "fixture replacement");
         replace_input(&mut rt, "password-input-2", "fixture replacement");
         click(&mut rt, "save-password");
-        rt.update(|s, tx| s.open_notification(restored, 3, line, tx));
+        rt.update(|s, _| s.open_notification(restored, 3, line));
+        wait_for(&mut rt, |s| s.chat.flash == Some(line));
         assert_eq!(rt.state.screen, Screen::None);
-        assert_eq!(rt.state.chat.flash, Some(line));
         advance_fixture();
         wait_until(&mut rt, |rt| {
             rt.elements()
@@ -8505,7 +8699,7 @@ fn device_permission() {
     next(false)(Permission::Provisional);
     compare(&mut rt, "on");
     assert_eq!(
-        delivered.try_recv().ok(),
+        receive(&mut rt),
         Some(87),
         "only the latest waiting message should be delivered"
     );
@@ -8546,7 +8740,7 @@ fn device_permission() {
     next(false)(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
-        delivered.try_recv().ok(),
+        receive(&mut rt),
         Some(90),
         "stalled permission read blocked delivery"
     );
@@ -8559,11 +8753,7 @@ fn device_permission() {
     let retry = next(false);
     slow(Permission::Allowed);
     rt.frame(0.016);
-    assert_eq!(
-        delivered.try_recv().ok(),
-        Some(91),
-        "slow permission read starved"
-    );
+    assert_eq!(receive(&mut rt), Some(91), "slow permission read starved");
     retry(Permission::Denied);
     compare(&mut rt, "on");
 
@@ -8578,7 +8768,7 @@ fn device_permission() {
     next(false)(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
-        delivered.try_recv().ok(),
+        receive(&mut rt),
         Some(93),
         "fresh alert expired with an earlier one"
     );
@@ -8622,6 +8812,28 @@ fn device_permission() {
         delivered.try_recv().is_err(),
         "posted after muting the room"
     );
+    rt.state
+        .chat
+        .channels
+        .iter_mut()
+        .find(|room| room.id == 3)
+        .unwrap()
+        .muted = false;
+    notify(&mut rt, 97);
+    let expired = next(false);
+    advance_fixture();
+    expired(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted before checking the expired session"
+    );
+    rt.update(|s, _| s.open_notification(restored, 3, 42));
+    wait_for(&mut rt, |s| {
+        s.alerts.opening.is_none() && s.alerts.delivery.is_none()
+    });
+    assert_eq!(rt.state.screen, Screen::Settings, "a late tap opened chat");
+    assert!(delivered.try_recv().is_err(), "posted after access ended");
     click(&mut rt, "notifications");
     click(&mut rt, "notifications");
     let late = next(true);
@@ -8675,7 +8887,7 @@ fn device_permission() {
     assert!(rt.state.settings["notificationSession"].is_null());
     rt.state.sign_out();
     let current = next(false);
-    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
+    rt.update(|s, _| s.open_notification(restored, 3, 42));
     stale(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
@@ -8691,6 +8903,18 @@ fn device_permission() {
     });
     assert_ne!(rt.state.settings["notificationSession"], restored);
     assert!(rt.state.chat.flash.is_none(), "tap crossed sign-out");
+    rt.window_focus(false);
+    rt.state.settings["notifications"] = json!(true);
+    rt.state.settings["silent"] = json!(true);
+    notify(&mut rt, 98);
+    let queued = next(false);
+    rt.state.session_expired();
+    queued(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(delivered.try_recv().is_err(), "posted after expiry");
+    assert_eq!(rt.state.settings["notifications"], true);
+    assert_eq!(rt.state.settings["silent"], true);
+    assert!(rt.state.settings["notificationSession"].is_null());
 }
 
 fn visit_room(rt: &mut Runtime<Window>, id: u64) {
@@ -8699,14 +8923,14 @@ fn visit_room(rt: &mut Runtime<Window>, id: u64) {
 }
 
 fn sign_in_again(rt: &mut Runtime<Window>, refused: bool) {
-    wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.signing_in);
+    wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.submitting());
     assert!(rt.state.draft.text.is_empty() && rt.state.reply.is_none());
     replace_input(rt, "username", "fox");
     replace_input(rt, "password", "local fixture");
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     if refused {
-        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+        wait_for(rt, |s| !s.submitting() && !s.form.error.is_empty());
     } else {
         wait_for(rt, |s| s.chat.synced && s.chat.auth == Auth::Open);
     }
@@ -8716,7 +8940,7 @@ fn sign_in_again(rt: &mut Runtime<Window>, refused: bool) {
 #[ignore = "web/e2e/activity.mjs expires sign-in with a waiting message"]
 fn recover_pending() {
     use blabbrr_core::Delivery;
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     visit_room(&mut rt, 4);
@@ -8795,7 +9019,7 @@ fn recover_pending() {
 #[test]
 #[ignore = "web/e2e/activity.mjs expires two sessions with unsent drafts"]
 fn recover_drafts() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 84);
     visit_room(&mut rt, 4);
@@ -8870,7 +9094,7 @@ fn recover_drafts() {
 #[test]
 #[ignore = "web/e2e/activity.mjs compares reply previews and explanations"]
 fn reply_styles() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("reply-context-84").is_some());
     rt.update(|s, tx| s.start_reply(84, tx));
@@ -9056,7 +9280,7 @@ fn reply_styles() {
 #[test]
 #[ignore = "web/e2e/activity.mjs measures the theme swatches in both schemes"]
 fn swatch_styles() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("appearance").is_some());
     click(&mut rt, "appearance");
@@ -9121,7 +9345,7 @@ fn swatch_styles() {
 #[test]
 #[ignore = "web/e2e/activity.mjs follows channel references on two networks"]
 fn channel_links() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("card-82").is_some());
     rt.settle_all();
@@ -9197,7 +9421,7 @@ fn channel_links() {
 #[test]
 #[ignore = "web/e2e/activity.mjs checks preview and inline link activation"]
 fn activate_links() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let expected: Vec<String> = serde_json::from_value(web["opened"].clone()).unwrap();
     assert_eq!(expected.len(), 6);
     let mut rt = focused_window((1280., 800.));
@@ -9449,7 +9673,7 @@ fn activate_links() {
 #[test]
 #[ignore = "web/e2e/activity.mjs opens setup help from a local preset"]
 fn setup_link() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     click(&mut rt, "add-network");
@@ -9484,7 +9708,7 @@ fn setup_link() {
 #[test]
 #[ignore = "web/e2e/activity.mjs opens every Jump to action"]
 fn jump_actions() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("people-panel").is_some()

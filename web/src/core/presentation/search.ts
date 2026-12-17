@@ -1,6 +1,20 @@
-import type { BufferId, MessageId, SearchQuery, SearchResult } from "@/protocol"
+import type { Buffer, BufferId, CleanupStatus, MessageId, SearchQuery, SearchResult } from "@/protocol"
+
+import { removing } from "./eventLogging.ts"
 
 export type SearchScope = "here" | "everywhere" | "mentions"
+
+export async function searchCleanupRunning(status: () => Promise<CleanupStatus>) {
+  return removing(await status().catch(() => undefined))
+}
+
+export function searchHistory(buffers: readonly Buffer[], inside: BufferId | null) {
+  const versions: Record<BufferId, number> = {}
+  for (const room of buffers) {
+    if (inside === null || inside === room.id) versions[room.id] = room.historyVersion ?? 0
+  }
+  return versions
+}
 
 export function searchPlan(text: string, room: BufferId | null, wanted: string, move = 0) {
   const places: readonly SearchScope[] = room === null ? ["everywhere", "mentions"] : ["here", "everywhere", "mentions"]
@@ -97,14 +111,19 @@ export async function searchPage(
   before: MessageId | null,
   read: (before: MessageId | null) => Promise<SearchResult>,
   canceled: () => boolean,
+  refreshReads = 0,
 ): Promise<SearchResult> {
   let page = await read(before)
-  if (before === null) return page
+  const earlier: SearchResult["hits"] = []
   let cursor = before
-  while (page.next !== undefined && page.hits.length === 0 && !canceled()) {
-    if (page.next >= cursor) throw new Error("The server returned the same search range again.")
+  let reads = 1
+  while (page.next !== undefined && !canceled()) {
+    if (refreshReads ? reads >= refreshReads : cursor === null || page.hits.length > 0) break
+    if (cursor !== null && page.next >= cursor) throw new Error("The server returned the same search range again.")
+    earlier.push(...page.hits)
     cursor = page.next
     page = await read(cursor)
+    reads++
   }
-  return page
+  return earlier.length ? { ...page, hits: earlier.concat(page.hits) } : page
 }

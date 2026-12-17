@@ -178,7 +178,12 @@ linters:
             - golang.org/x/time/rate
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "auth reads and writes the account through auth.Store, which main fills with the history store, so that the account rules run in a test with any store" }
-            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "auth knows nothing of HTTP or cookies; api keeps the auth.Pass in the session and asks auth.Accounts.Check on each request" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "auth knows nothing of HTTP or cookies; api keeps the auth.Pass in the session and asks auth.Accounts.Resume on each request" }
+        only-oidc-communicates-with-the-provider:
+          files: [$all, "!**/internal/oidc/**"]
+          deny:
+            - { pkg: github.com/coreos/go-oidc/v3/oidc, desc: "use internal/oidc for provider discovery and identity verification" }
+            - { pkg: golang.org/x/oauth2, desc: "use internal/oidc for authorization and token exchange" }
         passwords-are-hashed-only-in-auth:
           files: [$all, "!**/internal/auth/**"]
           deny:

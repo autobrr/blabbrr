@@ -132,7 +132,7 @@ async function measureMessageActions() {
 }
 
 async function measureTranscript() {
-  const port = process.env.BLABBRR_SIM_PORT
+  const port = process.env.BLABBRR__SIM_PORT
   assert.match(port, /^\d+$/)
   const nick = "ink" + String(process.pid)
   const guest = ircVisitor(nick, "127.0.0.1:" + port)
@@ -388,7 +388,7 @@ async function measureSoju(panel) {
   const discover = panel.getByRole("button", { name: "Find networks" })
   await discover.click()
   assert(await server.evaluate((node) => node === document.activeElement))
-  const port = process.env.BLABBRR_SIM_PORT
+  const port = process.env.BLABBRR__SIM_PORT
   assert.match(port, /^\d+$/)
   await server.fill("127.0.0.1:" + port)
   await panel.getByText("Use an encrypted connection (TLS)").click()
@@ -1041,10 +1041,11 @@ async function measureNetworkGroups() {
     const open = await read()
     await button.click()
     const closed = await read()
-    const room = sidebar.locator('.room[aria-current="page"]')
-    await room.waitFor({ state: "hidden" })
+    const mutedRoom = sidebar.locator(".room[data-muted]").first()
+    await mutedRoom.waitFor({ state: "hidden" })
+    assert.ok(await sidebar.locator('.room[aria-current="page"]').isVisible())
     await button.click()
-    await room.waitFor()
+    await mutedRoom.waitFor()
     const states = [open, closed, await read()]
     assert.deepEqual(states, [true, false, true])
     return states
@@ -1499,7 +1500,7 @@ try {
   await page.keyboard.press("Escape")
   await settings.waitFor({ state: "hidden" })
   const previews = await measurePreviewCards(page)
-  const port = process.env.BLABBRR_SIM_PORT
+  const port = process.env.BLABBRR__SIM_PORT
   assert.match(port, /^\d+$/)
   await page.getByRole("button", { name: "Add a network", exact: true }).click()
   const setup = page.locator('[data-panel="setup"]')

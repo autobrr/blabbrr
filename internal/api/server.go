@@ -23,8 +23,10 @@ import (
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/moderation"
+	"github.com/s0up4200/blabbrr/internal/oidc"
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/push"
@@ -32,18 +34,18 @@ import (
 )
 
 const (
-	requestTimeout  = 15 * time.Second
-	searchTimeout   = 3 * time.Second
-	maxBodyBytes    = 64 << 10
-	sessionLifetime = 30 * 24 * time.Hour
-	SessionCookie   = "snug_user_session"
+	requestTimeout = 15 * time.Second
+	searchTimeout  = 3 * time.Second
+	maxBodyBytes   = 64 << 10
+	SessionCookie  = "snug_user_session"
 )
 
 type Parts struct {
+	OIDC     *oidc.Provider
 	Chat     *bouncer.Bouncer
 	History  *history.Reader
 	Accounts *auth.Accounts
-	Logins   scs.Store
+	Logins   scs.CtxStore
 	Notifier *push.Notifier
 	Uploads  *uploads.Store
 	Web      fs.FS
@@ -59,6 +61,8 @@ type Config struct {
 }
 
 type Server struct {
+	rune      *oidc.RuneGrants
+	oidc      *oidc.Provider
 	disk      *capacity.Budget
 	chat      *bouncer.Bouncer
 	history   *history.Reader
@@ -69,21 +73,22 @@ type Server struct {
 	heartbeat time.Duration
 	sessions  *scs.SessionManager
 	notifier  *push.Notifier
+	pushMu    guard.Mutex
 	uploads   *uploads.Store
 	public    Public
 }
 
 func New(parts Parts, config Config) http.Handler {
 	sessions := scs.New()
-	sessions.Store = parts.Logins
-	sessions.Lifetime = sessionLifetime
+	sessions.Store = loginStore{parts.Logins, sessions.Codec, parts.Accounts}
 	sessions.Cookie.Name = SessionCookie
 	sessions.Cookie.Path = config.Base.Path()
 	sessions.Cookie.HttpOnly = true
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
-	sessions.Cookie.Secure = config.SecureCookies
+	sessions.Cookie.Secure = config.SecureCookies || (parts.OIDC != nil && parts.OIDC.Secure())
 	sessions.Cookie.Persist = false
 	server := &Server{
+		oidc:      parts.OIDC,
 		disk:      config.Storage,
 		chat:      parts.Chat,
 		history:   parts.History,
@@ -101,16 +106,23 @@ func New(parts Parts, config Config) http.Handler {
 	site := chi.NewRouter()
 	site.Use(middleware.Recoverer)
 	site.Route("/api", func(api chi.Router) {
-		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith, sessions.LoadAndSave)
+		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith)
+		if server.oidc != nil {
+			server.rune = server.oidc.NewRuneGrants()
+			api.With(middleware.Timeout(requestTimeout)).Get("/auth/oidc/rune", server.startRune)
+			api.With(middleware.Timeout(requestTimeout)).Post("/auth/oidc/rune/redeem", server.redeemRune)
+			api.With(middleware.Timeout(requestTimeout)).Get("/auth/oidc/start", server.startOIDC)
+			api.With(middleware.Timeout(requestTimeout)).Get(callbackRoute, server.completeOIDC)
+		}
 		api.Group(func(public chi.Router) {
-			public.Use(middleware.Timeout(requestTimeout))
+			public.Use(sessions.LoadAndSave, middleware.Timeout(requestTimeout))
 			public.Get("/auth/check-setup", server.checkSetup)
 			public.Post("/auth/setup", server.setup)
 			public.Post("/auth/login", server.login)
 			public.Post("/auth/logout", server.logout)
 		})
 		api.Group(func(private chi.Router) {
-			private.Use(server.requireSession)
+			private.Use(sessions.LoadAndSave, server.requireSession)
 			private.Get("/events", server.events)
 			private.Post("/uploads", server.upload)
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.previewRetention)
@@ -403,7 +415,7 @@ func (s *Server) networkIcon(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	_, _ = w.Write(picture) //nolint:gosec // G705: the bytes are a PNG that icons.Picture drew, sent as image/png with nosniff and a policy that runs nothing
+	_, _ = w.Write(picture)
 }
 
 func (s *Server) members(w http.ResponseWriter, r *http.Request) {
@@ -812,8 +824,12 @@ func publicMessage(err error) string {
 	return message
 }
 
-func (s *Server) pushKey(w http.ResponseWriter, _ *http.Request) {
-	respond(w, http.StatusOK, map[string]string{"publicKey": s.notifier.PublicKey()})
+func (s *Server) pushKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, struct {
+		PublicKey string `json:"publicKey"`
+		Session   string `json:"session"`
+	}{s.notifier.PublicKey(), push.SessionTag(sessionOf(r.Context()).SessionID)})
 }
 
 func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
@@ -827,8 +843,18 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	device := domain.PushDevice{Endpoint: body.Endpoint, P256dh: body.Keys.P256dh, Auth: body.Keys.Auth}
+	device := domain.PushDevice{SessionID: sessionOf(r.Context()).SessionID, Endpoint: body.Endpoint, P256dh: body.Keys.P256dh, Auth: body.Keys.Auth}
+	// A previous sign-in may have ended while its registration body was in flight.
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
+	if _, err := s.accounts.CheckSession(r.Context(), device.SessionID); err != nil {
+		s.fail(w, err)
+		return
+	}
 	if err := s.notifier.Register(r.Context(), device); err != nil {
+		if errors.Is(err, history.ErrNotFound) {
+			err = auth.ErrRefused
+		}
 		s.fail(w, err)
 		return
 	}
@@ -836,7 +862,7 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pushForget(w http.ResponseWriter, r *http.Request) {
-	if err := s.notifier.Forget(r.Context(), r.URL.Query().Get("endpoint")); err != nil {
+	if err := s.notifier.Forget(r.Context(), r.URL.Query().Get("endpoint"), sessionOf(r.Context()).SessionID); err != nil {
 		s.fail(w, err)
 		return
 	}

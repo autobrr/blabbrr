@@ -79,7 +79,7 @@ export async function workerOf(context, page, origin) {
   const registration = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("no service worker registration was reported")), 10_000)
     const look = (event) => {
-      const found = event.registrations.find((entry) => !entry.isDeleted && `${origin}/`.startsWith(entry.scopeURL))
+      const found = event.registrations.find((entry) => !entry.isDeleted && page.url().startsWith(entry.scopeURL))
       if (found !== undefined) {
         clearTimeout(timer)
         cdp.off("ServiceWorker.workerRegistrationUpdated", look)

@@ -397,10 +397,39 @@ type Network struct {
 	Position int
 }
 
+const NoLocalPassword = "!"
+
 type Account struct {
 	Username     string
 	PasswordHash string
 	Stamp        string
+}
+
+func (a Account) HasPassword() bool {
+	return a.PasswordHash != "" && a.PasswordHash != NoLocalPassword
+}
+
+type SignInMethod string
+
+const (
+	Password SignInMethod = "password"
+	OIDC     SignInMethod = "oidc"
+)
+
+type SignInIdentity struct {
+	Issuer        string
+	Subject       string
+	VerifiedEmail string
+}
+
+type SignInSession struct {
+	HasPassword  bool
+	Identity     SignInIdentity
+	Method       SignInMethod
+	Stamp        string
+	Expires      UnixMilli
+	Username     string
+	AccountStamp string
 }
 
 type PushKeys struct {
@@ -409,7 +438,8 @@ type PushKeys struct {
 }
 
 type PushDevice struct {
-	Endpoint string
-	P256dh   string
-	Auth     string
+	SessionID string
+	Endpoint  string
+	P256dh    string
+	Auth      string
 }

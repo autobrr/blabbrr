@@ -13,7 +13,7 @@ export async function run([program, ...args], env, read) {
 }
 
 const passed = new Set()
-const desktopOnly = process.env.BLABBRR_DESKTOP_ONLY === "1"
+const desktopOnly = process.env.BLABBRR__DESKTOP_ONLY === "1"
 const binaries = new Map()
 
 function testBinary(crate) {
@@ -31,7 +31,7 @@ async function buildBinary(crate) {
   assert.equal(paths.length, 1, "Expected one test binary for " + crate)
   let [binary] = paths
   if (process.platform === "darwin" && crate === "blabbrr-desktop") {
-    await run(["bash", "native/macos.sh", "--package", binary], { BLABBRR_SIGN_IDENTITY: "", BLABBRR_VERSION: "" }, (app) => {
+    await run(["bash", "native/macos.sh", "--package", binary], { BLABBRR__SIGN_IDENTITY: "", BLABBRR__VERSION: "" }, (app) => {
       binary = join(app, "Contents/MacOS/blabbrr")
     })
   }
@@ -41,7 +41,7 @@ async function buildBinary(crate) {
 export async function checkNative(crate, test, env, demo) {
   if (desktopOnly && crate === "blabbrr-core") return
   const command = [await testBinary(crate), test, "--exact", "--ignored", "--format", "pretty", "--color", "never"]
-  const flags = { startup: ["--small"], gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
+  const flags = { oidc: ["--small"], startup: ["--small"], gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
   const setup = demo ? ["bash", "native/demo.sh", ...(flags[demo] ?? []), "bash", "native/check.sh", demo] : []
   let matches = 0
   await run([...setup, ...command], env, (line) => {

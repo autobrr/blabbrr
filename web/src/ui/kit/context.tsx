@@ -9,6 +9,11 @@ type Services = {
   readonly session: Session
   readonly lookups: Lookups
   readonly alerts: Alerts
+  readonly signIn: {
+    readonly remember: boolean
+    readonly failed: boolean
+    start(remember: boolean, fail: () => void): { cancel: () => void } | "blocked" | null
+  }
 }
 
 export const NickActions = createContext<(nick: string) => Actions>(() => [])
@@ -25,6 +30,10 @@ function useServices(): Services {
     throw new Error("ServicesProvider is missing above this component")
   }
   return services
+}
+
+export function useBrowserSignIn() {
+  return useServices().signIn
 }
 
 export function useSession(): Session {

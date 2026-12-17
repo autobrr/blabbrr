@@ -98,3 +98,23 @@ it("stops at the oldest row, on cancellation and on a cursor that makes no progr
   expect(read.mock.calls).toEqual([[30], [29]])
   await expect(searchPage(4, () => Promise.resolve(progress(4)), () => false)).rejects.toThrow("same search range")
 })
+
+it("refreshes the loaded pages together and stops before the next page", async () => {
+  const result = (id: number) => ({
+    ...progress(id), hits: [{ id, buffer: 3, kind: "message" as const, nick: "ivy", text: "xx", ts: 1, self: false, highlight: false }],
+  })
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce(result(9)).mockResolvedValueOnce(progress(6)).mockResolvedValueOnce(result(3))
+  const page = await searchPage(null, read, () => false, 3)
+  expect(page.hits.map(hit => hit.id)).toEqual([9, 3])
+  expect(page.next).toBe(3)
+  expect(read.mock.calls).toEqual([[null], [9], [6]])
+})
+
+it("stops a refresh at the loaded range when all older matches were deleted", async () => {
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce(progress(9)).mockResolvedValueOnce(progress(6)).mockResolvedValueOnce(progress())
+  const page = await searchPage(null, read, () => false, 2)
+  expect(page.next).toBe(6)
+  expect(read.mock.calls).toEqual([[null], [9]])
+})

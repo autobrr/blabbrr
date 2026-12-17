@@ -3,7 +3,7 @@ use super::*;
 #[test]
 #[ignore = "web/e2e/activity.mjs drops text and files and switches rooms during a paste"]
 fn composer_transfers() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("text-84").is_some());
     replace_input(&mut rt, "composer", "maple draft");
@@ -49,7 +49,7 @@ fn composer_transfers() {
 #[test]
 #[ignore = "web/e2e/activity.mjs takes, refuses and holds uploads"]
 fn composer_uploads() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| {
         rt.find("text-84").is_some() && rt.find("attach").is_some()
@@ -196,7 +196,7 @@ fn composer_uploads() {
 #[test]
 #[ignore = "web/e2e/activity.mjs holds a history page during selection"]
 fn history_selection() {
-    let web: Value = serde_json::from_str(&env::var("BLABBRR_ACTIVITY").unwrap()).unwrap();
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.lines.len() == 100);
     rt.update(|_, tx| tx.scroll_key_to("history-before", 0.));

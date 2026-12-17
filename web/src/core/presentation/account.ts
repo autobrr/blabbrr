@@ -1,3 +1,10 @@
+import type { Account } from "@/protocol"
+
+type Mode = NonNullable<Account["mode"]>
+type Access = { mode: Mode; oidcAvailable: boolean; retrying?: boolean }
+
+const allowsPassword = (mode: Mode) => mode === "password" || mode === "both"
+
 export const minPasswordLength = 8
 
 const fields = [
@@ -9,14 +16,16 @@ const fields = [
   { name: "again", label: "New password again", autoComplete: "new-password", minLength: minPasswordLength, hint: undefined },
 ] as const
 
-export function accountPanel(username: string | null) {
+export function accountPanel(username: string | null, method: Account["method"] | null, mode: Mode) {
+  const how = method === "oidc" ? "OpenID Connect" : "your password"
+  const who = username === null ? "" : ` as ${username}`
   return {
-    fields,
+    fields: method === "password" && allowsPassword(mode) ? fields : [],
     password: "Password",
     change: "Change password",
     changing: "Changing the password",
     device: "This device",
-    signedIn: username === null ? "You are signed in." : `You are signed in as ${username}.`,
+    signedIn: `You are signed in${who} with ${how}.`,
     logout: "Sign out",
     leaving: "Signing out",
   }
@@ -64,9 +73,26 @@ const setup = {
 
 export const unavailable = { message: "The server did not answer.", retry: "Try again" } as const
 
-export function gatePanel(mode: GateMode, checking: boolean) {
+export function gatePanel(mode: GateMode, checking: boolean, access: Access = { mode: "password", oidcAvailable: false }) {
   const { busy, action, ...panel } = mode === "setup" ? setup : login
-  return { ...panel, action: checking ? busy : action, disabled: checking }
+  const form = mode === "setup" || allowsPassword(access.mode)
+  const oidc = mode === "locked" && (access.mode === "both" || access.mode === "oidc") ? {
+    action: access.oidcAvailable ? "Sign in with OpenID Connect" : access.retrying ? "Checking…" : unavailable.retry,
+    unavailable: access.oidcAvailable ? undefined : "OpenID Connect is unavailable.",
+    failed: "OpenID Connect sign-in failed. Try again.",
+    blocked: "Allow pop-ups for blabbrr and try again.",
+    waiting: "Use the new tab to finish signing in.",
+    cancel: "Cancel",
+    browserWaiting: "Finish signing in in your browser.",
+  } : undefined
+  return {
+    ...panel, oidc,
+    fields: form ? panel.fields : [],
+    hint: !form && !oidc ? "Sign-in is unavailable." : panel.hint,
+    remember: form || (oidc && !oidc.unavailable) ? panel.remember : undefined,
+    action: form ? (checking ? busy : action) : undefined,
+    disabled: checking || access.retrying === true,
+  }
 }
 
 type GateLengths = Record<(typeof setup.fields)[number]["name"], number>

@@ -75,7 +75,7 @@ impl Window {
         }
     }
 
-    pub(super) fn account_settings(&self, panel: &AccountPanel) -> El {
+    fn password_settings(&self, panel: &AccountPanel) -> El {
         let account = &self.form.account;
         let rem = self.rem();
         let mut fields = stack()
@@ -141,7 +141,14 @@ impl Window {
                     .on_press(Self::change_password),
             ),
         );
-        let mut device = setting(1, &panel.device, &panel.signed_in, rem);
+        setting_group(0, &panel.password, rem).child(fields)
+    }
+
+    pub(super) fn account_settings(&self, panel: &AccountPanel) -> El {
+        let account = &self.form.account;
+        let rem = self.rem();
+        let password = !panel.fields.is_empty();
+        let mut device = setting(usize::from(password), &panel.device, &panel.signed_in, rem);
         if !account.logout_error.is_empty() {
             device = device.child(feedback("logout-error", &account.logout_error, rem));
         }
@@ -165,9 +172,12 @@ impl Window {
                     }
                 }),
         );
+        if !password {
+            return device;
+        }
         stack()
             .gap(0.)
-            .child(setting_group(0, &panel.password, rem).child(fields))
+            .child(self.password_settings(panel))
             .child(device)
     }
 }

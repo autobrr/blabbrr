@@ -115,7 +115,7 @@ fn save(rt: &mut Runtime<Window>, name: &str) -> u64 {
 #[ignore = "web/e2e/direct.mjs moves new and existing networks to simulated IRC"]
 fn switch_from_soju() {
     let web: Value = serde_json::from_str(
-        &std::fs::read_to_string(env::var("BLABBRR_WEB_LAYOUT").unwrap()).unwrap(),
+        &std::fs::read_to_string(env::var("BLABBRR__WEB_LAYOUT").unwrap()).unwrap(),
     )
     .unwrap();
     let rt = &mut focused_window((1280., 900.));

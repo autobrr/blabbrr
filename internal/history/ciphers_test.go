@@ -108,7 +108,7 @@ func TestBlowfishKeysSavedBeforeTheyWereEncryptedAreEncryptedOnTheNextStart(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := fs.ReadFile(migrationFiles, "migrations/029_cipher_keys.sql")
+	script, err := fs.ReadFile(migrationFiles, "migrations/034_cipher_keys.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,6 +37,11 @@ var (
 )
 
 type Store interface {
+	RetainSessions(ctx context.Context, keep func(domain.SignInMethod, domain.SignInIdentity) bool) error
+	CreateSession(ctx context.Context, token, id, stamp string, method domain.SignInMethod, identity domain.SignInIdentity, data []byte, expiry time.Time) error
+	BindSession(ctx context.Context, token, id, stamp string) error
+	SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error)
+	RevokeSession(ctx context.Context, id string, identify func(string) string) error
 	Account(ctx context.Context) (domain.Account, bool, error)
 	CreateAccount(ctx context.Context, account domain.Account) (bool, error)
 	ReplacePassword(ctx context.Context, fromStamp, hash, stamp string) (bool, error)
@@ -48,14 +55,57 @@ type Credentials struct {
 type Pass string
 
 type Holder struct {
-	Username string
+	HasPassword bool
+	Username    string
+}
+
+type Session struct {
+	Holder
+	SessionID string
+	Method    domain.SignInMethod
+}
+
+type OIDCPolicy struct {
+	issuer, subject, email string
+}
+
+func NewOIDCPolicy(issuer, subject, email string) (OIDCPolicy, error) {
+	if issuer == "" {
+		return OIDCPolicy{}, errors.New("OpenID Connect needs an issuer")
+	}
+	if email != "" && subject != "" {
+		return OIDCPolicy{}, errors.New("set only one of oidc-allowed-email and oidc-allowed-subject")
+	}
+	return OIDCPolicy{issuer: issuer, subject: subject, email: foldASCIIEmail(email)}, nil
+}
+
+func foldASCIIEmail(email string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, email)
+}
+
+func (p OIDCPolicy) admits(identity domain.SignInIdentity) bool {
+	if p.issuer == "" || identity.Issuer != p.issuer || identity.Subject == "" {
+		return false
+	}
+	if p.subject != "" {
+		return identity.Subject == p.subject
+	}
+	return p.email == "" || foldASCIIEmail(identity.VerifiedEmail) == p.email
 }
 
 type Options struct {
-	Now func() time.Time
+	DisableBuiltInLogin, AutoRedirect bool
+	OIDC                              OIDCPolicy
+	Now                               func() time.Time
 }
 
 type Accounts struct {
+	options  Options
 	store    Store
 	now      func() time.Time
 	mu       guard.Mutex
@@ -67,7 +117,66 @@ func New(store Store, options Options) *Accounts {
 	if now == nil {
 		now = time.Now
 	}
-	return &Accounts{store: store, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+	return &Accounts{store: store, options: options, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+}
+
+func (a *Accounts) passwordAllowed(hasPassword bool) bool {
+	return hasPassword && !a.options.DisableBuiltInLogin
+}
+
+func (a *Accounts) allows(method domain.SignInMethod, id domain.SignInIdentity, hasPassword bool) bool {
+	return (method == domain.Password && a.passwordAllowed(hasPassword)) || (method == domain.OIDC && a.options.OIDC.admits(id))
+}
+
+func (a *Accounts) ApplyPolicy(ctx context.Context) error {
+	if a.options.OIDC.issuer != "" {
+		if _, err := a.store.CreateAccount(ctx, domain.Account{Username: "blabbrr", PasswordHash: domain.NoLocalPassword, Stamp: rand.Text()}); err != nil {
+			return err
+		}
+	}
+	account, found, err := a.store.Account(ctx)
+	if err != nil {
+		return err
+	}
+	return a.store.RetainSessions(ctx, func(method domain.SignInMethod, id domain.SignInIdentity) bool {
+		return found && a.allows(method, id, account.HasPassword())
+	})
+}
+
+type SignInMode string
+
+const (
+	Setup        SignInMode = "setup"
+	PasswordOnly SignInMode = "password"
+	OIDCOnly     SignInMode = "oidc"
+	Both         SignInMode = "both"
+	NoLogin      SignInMode = "none"
+)
+
+func (a *Accounts) Mode(hasPassword bool) SignInMode {
+	if a.options.OIDC.issuer != "" {
+		if a.passwordAllowed(hasPassword) {
+			return Both
+		}
+		return OIDCOnly
+	}
+	if a.passwordAllowed(hasPassword) {
+		return PasswordOnly
+	}
+	return NoLogin
+}
+
+func (a *Accounts) AutoRedirect() bool { return a.options.AutoRedirect }
+
+func (a *Accounts) SignInMode(ctx context.Context) (SignInMode, error) {
+	account, found, err := a.store.Account(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !found && a.options.OIDC.issuer == "" && !a.options.DisableBuiltInLogin {
+		return Setup, nil
+	}
+	return a.Mode(account.HasPassword()), nil
 }
 
 func (a *Accounts) Ready(ctx context.Context) (bool, error) {
@@ -79,6 +188,9 @@ func (a *Accounts) Ready(ctx context.Context) (bool, error) {
 }
 
 func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass, error) {
+	if a.options.OIDC.issuer != "" || a.options.DisableBuiltInLogin {
+		return Holder{}, "", ErrSetUp
+	}
 	username, err := checkUsername(given.Username)
 	if err != nil {
 		return Holder{}, "", err
@@ -100,7 +212,7 @@ func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil || !created {
 		return Holder{}, "", cmp.Or(err, ErrSetUp)
 	}
-	return Holder{Username: username}, Pass(stamp), nil
+	return Holder{Username: username, HasPassword: true}, Pass(stamp), nil
 }
 
 func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass, error) {
@@ -113,6 +225,9 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil {
 		return Holder{}, "", err
 	}
+	if !a.passwordAllowed(account.HasPassword()) {
+		return Holder{}, "", ErrRefused
+	}
 	matched, err := matches(given.Password, account)
 	if err != nil {
 		return Holder{}, "", err
@@ -122,18 +237,89 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 		a.failed()
 		return Holder{}, "", ErrRefused
 	}
-	return Holder{Username: account.Username}, Pass(account.Stamp), nil
+	return Holder{Username: account.Username, HasPassword: true}, Pass(account.Stamp), nil
 }
 
-func (a *Accounts) Check(ctx context.Context, pass Pass) (Holder, error) {
-	account, found, err := a.store.Account(ctx)
+func (a *Accounts) SessionDeadline() time.Time {
+	return a.now().Add(30 * 24 * time.Hour).UTC()
+}
+
+func SessionID(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
+}
+
+func (a *Accounts) StartSession(ctx context.Context, token string, pass Pass, data []byte, expiry time.Time) error {
+	if token == "" || pass == "" || a.options.DisableBuiltInLogin {
+		return ErrRefused
+	}
+	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.Password, domain.SignInIdentity{}, data, expiry)
+}
+
+func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentity) (Holder, Pass, error) {
+	if !a.options.OIDC.admits(identity) {
+		return Holder{}, "", ErrRefused
+	}
+	account, err := a.account(ctx)
 	if err != nil {
-		return Holder{}, fmt.Errorf("auth: %w", err)
+		return Holder{}, "", err
 	}
-	if !found || !sameStamp(pass, account.Stamp) {
-		return Holder{}, ErrRefused
+	return Holder{Username: account.Username, HasPassword: account.HasPassword()}, Pass(account.Stamp), nil
+}
+
+func (a *Accounts) StartOIDCSession(ctx context.Context, token string, pass Pass, identity domain.SignInIdentity, data []byte, expiry time.Time) error {
+	if token == "" || pass == "" || !a.options.OIDC.admits(identity) {
+		return ErrRefused
 	}
-	return Holder{Username: account.Username}, nil
+	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.OIDC, identity, data, expiry)
+}
+
+func (a *Accounts) Resume(ctx context.Context, token string, pass Pass) (Session, error) {
+	if token == "" || pass == "" {
+		return Session{}, ErrRefused
+	}
+	id := SessionID(token)
+	session, found, err := a.store.SignInSession(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if !found {
+		// Logins issued before migration 029 carry their stamp only in the saved session data.
+		if err := a.store.BindSession(ctx, token, id, string(pass)); err != nil {
+			return Session{}, err
+		}
+		session, found, err = a.store.SignInSession(ctx, id)
+		if err != nil {
+			return Session{}, err
+		}
+	}
+	if !found || !sameStamp(pass, session.Stamp) {
+		return Session{}, ErrRefused
+	}
+	return a.eligible(ctx, id, session)
+}
+
+func (a *Accounts) CheckSession(ctx context.Context, id string) (Session, error) {
+	session, found, err := a.store.SignInSession(ctx, id)
+	if err != nil || !found {
+		return Session{}, cmp.Or(err, ErrRefused)
+	}
+	return a.eligible(ctx, id, session)
+}
+
+func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignInSession) (Session, error) {
+	allowed := a.allows(session.Method, session.Identity, session.HasPassword)
+	if !allowed || !sameStamp(Pass(session.Stamp), session.AccountStamp) || a.now().UnixMilli() >= int64(session.Expires) {
+		if err := a.RevokeSession(ctx, id); err != nil {
+			return Session{}, err
+		}
+		return Session{}, ErrRefused
+	}
+	return Session{Holder: Holder{Username: session.Username, HasPassword: session.HasPassword}, SessionID: id, Method: session.Method}, nil
+}
+
+func (a *Accounts) RevokeSession(ctx context.Context, id string) error {
+	return a.store.RevokeSession(ctx, id, SessionID)
 }
 
 func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next string) (Pass, error) {
@@ -149,7 +335,7 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 	if err != nil {
 		return "", err
 	}
-	if !sameStamp(pass, account.Stamp) {
+	if !a.passwordAllowed(account.HasPassword()) || !sameStamp(pass, account.Stamp) {
 		return "", ErrRefused
 	}
 	matched, err := matches(current, account)
@@ -161,6 +347,11 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 		return "", ErrWrongPassword
 	}
 	return a.replace(ctx, account, next)
+}
+
+func (a *Accounts) Holder(ctx context.Context) (Holder, error) {
+	account, err := a.account(ctx)
+	return Holder{Username: account.Username, HasPassword: account.HasPassword()}, err
 }
 
 func (a *Accounts) ResetPassword(ctx context.Context, username, next string) error {

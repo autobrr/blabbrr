@@ -59,6 +59,7 @@ export const layout = {
   jumpPercent: 60,
   searchTipMin: 15,
   searchDelayMs: 90,
+  searchRefreshMs: 500,
   flashMs: 1800,
   copiedMs: 1400,
   actionSize: 1.9,

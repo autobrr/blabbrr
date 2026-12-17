@@ -31,6 +31,10 @@ fn config() -> Option<PathBuf> {
 }
 
 impl Window {
+    pub(super) fn submitting(&self) -> bool {
+        matches!(self.sign_in, SignIn::Submitting)
+    }
+
     pub fn persist(&mut self) {
         if self.demo || cfg!(test) {
             return;
@@ -50,8 +54,8 @@ impl Window {
             handle: Some(handle),
             ..Default::default()
         };
-        if let Ok(password) = env::var("BLABBRR_DEMO_PASSWORD") {
-            let port = env::var("BLABBRR_DEMO_PORT")
+        if let Ok(password) = env::var("BLABBRR__DEMO_PASSWORD") {
+            let port = env::var("BLABBRR__DEMO_PORT")
                 .ok()
                 .and_then(|v| v.parse::<u16>().ok())
                 .unwrap_or(7495);
@@ -97,6 +101,8 @@ impl Window {
             settings,
             handle: self.handle.take(),
             device: self.device.take(),
+            #[cfg(test)]
+            test_store: self.test_store.take(),
             session: self.session + 1,
             demo: self.demo,
             focused: self.focused,
@@ -110,8 +116,12 @@ impl Window {
         self.check_server();
     }
 
-    fn session_store(&self, remember: bool) -> Option<Arc<dyn SessionStore>> {
-        (remember && !self.demo && !cfg!(test)).then(|| Arc::new(Keyring) as Arc<dyn SessionStore>)
+    pub(super) fn session_store(&self, remember: bool) -> Option<Arc<dyn SessionStore>> {
+        #[cfg(test)]
+        if remember {
+            return self.test_store.clone();
+        }
+        (remember && !self.demo).then(|| Arc::new(Keyring) as Arc<dyn SessionStore>)
     }
 
     pub(super) fn check_server(&mut self) {
@@ -156,6 +166,7 @@ impl Window {
         }
         match self.chat.auth {
             Auth::Setup | Auth::Locked => {
+                self.sign_in = SignIn::Idle;
                 if self.chat.auth == Auth::Setup
                     && blabbrr_core::same_server(
                         string(&self.settings["server"]),
@@ -188,23 +199,25 @@ impl Window {
                 }
                 self.settings["server"] = json!(server);
                 self.settings["username"] = json!(username);
-                if !same || self.signing_in || !self.settings["notificationSession"].is_string() {
+                if !same || self.submitting() || !self.settings["notificationSession"].is_string() {
                     self.reset_notification_session();
                 } else {
                     self.restore_notification();
                 }
-                if self.signing_in {
+                if self.submitting() {
                     self.settings["remember"] = json!(self.form.on("remember"));
+                    self.persist();
                 }
-                self.signing_in = false;
+                self.sign_in = SignIn::Idle;
                 self.form = Form::default();
             }
+            Auth::Unreachable => self.sign_in = SignIn::Idle,
             _ => {}
         }
     }
 
     pub(super) fn submit_gate(&mut self, tx: &mut Tx) {
-        if self.signing_in {
+        if !matches!(self.sign_in, SignIn::Idle) {
             return;
         }
         if matches!(self.chat.auth, Auth::Server | Auth::Unreachable) {
@@ -219,7 +232,7 @@ impl Window {
             store,
         ) {
             Ok(()) => {
-                self.signing_in = true;
+                self.sign_in = SignIn::Submitting;
                 self.form.error.clear();
             }
             Err(error) => {
@@ -250,7 +263,7 @@ pub fn notifications(handle: rune::AppHandle<Window>) {
                 handle.focus()
             }
             let session = session.to_owned();
-            handle.update(move |s, tx| s.open_notification(&session, room, id, tx));
+            handle.update(move |s, _| s.open_notification(&session, room, id));
         }
     });
 }

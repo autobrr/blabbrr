@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"golang.org/x/sync/errgroup"
 
@@ -44,6 +45,7 @@ const (
 )
 
 type settings struct {
+	OIDC                                        oidcSettings
 	HistoryCompression                          string
 	Listen                                      string
 	DataDir                                     string
@@ -72,29 +74,33 @@ func execute() int {
 
 func rootCommand() *cobra.Command {
 	config := viper.New()
-	config.SetEnvPrefix("BLABBRR")
-	config.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "__"))
-	config.AutomaticEnv()
-	for _, key := range []string{"listen", "data-dir", "base-url", "secure-cookies", "push-contact"} {
-		_ = config.BindEnv(key, "SNUG_"+strings.ToUpper(strings.ReplaceAll(key, "-", "_")))
+	bind := func(flags *pflag.FlagSet) {
+		flags.VisitAll(func(flag *pflag.Flag) {
+			name := "BLABBRR__" + strings.ToUpper(strings.ReplaceAll(flag.Name, "-", "_"))
+			flag.Usage += " (" + name + ")"
+			_ = config.BindEnv(flag.Name, name)
+			_ = config.BindPFlag(flag.Name, flag)
+		})
 	}
 
 	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", SilenceUsage: true}
 	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
 	root.PersistentFlags().String("data-dir", "data", "folder for the history database")
-	root.PersistentFlags().String("encryption-key-file", "", "file with the keys that encrypt saved credentials; defaults to blabbrr.key in the data folder, which blabbrr generates. A file you name is never generated (BLABBRR_ENCRYPTION_KEY_FILE)")
-	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/ (BLABBRR_BASE_URL)")
+	root.PersistentFlags().String("encryption-key-file", "", "file with the keys that encrypt saved credentials; defaults to blabbrr.key in the data folder, which blabbrr generates. A file you name is never generated")
+	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/")
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
-	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at (BLABBRR_PUSH_CONTACT)")
-	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off (BLABBRR_UPLOAD_LIMIT)")
-	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited (BLABBRR_STORAGE_BUDGET)")
-	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit (BLABBRR_UPLOAD_BUDGET)")
-	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports (BLABBRR_STORAGE_RESERVE)")
-	root.PersistentFlags().String("history-compression", "all", "compress older history on the server and during import (all, announce or off, BLABBRR_HISTORY_COMPRESSION)")
-	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at (BLABBRR_PUBLIC_URL)")
-	_ = config.BindPFlags(root.PersistentFlags())
+	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at")
+	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off")
+	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited")
+	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit")
+	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports")
+	root.PersistentFlags().String("history-compression", "all", "compress older history on the server and during import (all, announce or off)")
+	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at")
+	oidcFlags(root.PersistentFlags())
+	bind(root.PersistentFlags())
 	load := func() settings {
 		return settings{
+			OIDC:               loadOIDC(config),
 			HistoryCompression: config.GetString("history-compression"),
 			Listen:             config.GetString("listen"),
 			DataDir:            config.GetString("data-dir"),
@@ -125,7 +131,7 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
-	_ = config.BindPFlags(serve.Flags())
+	bind(serve.Flags())
 	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load), archiveCommand(load, "soju", backlog.OpenSoju), quasselCommand(load), encryptionCommand(load))
 	return root
 }
@@ -158,6 +164,10 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		return err
 	}
 	public, err := api.ParsePublic(config.PublicURL)
+	if err != nil {
+		return err
+	}
+	provider, options, err := config.OIDC.configure(base, public, log)
 	if err != nil {
 		return err
 	}
@@ -226,18 +236,27 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		}
 	}
 	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
-	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
+	accounts := auth.New(store, options)
+	if err := accounts.ApplyPolicy(ctx); err != nil {
+		return fmt.Errorf("apply sign-in policy: %w", err)
+	}
+	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{CheckSession: api.PushEligibility(accounts), Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		return err
 	}
-	accounts := auth.New(store, auth.Options{})
 	address := "http://" + config.Listen + base.Path()
-	if ready, err := accounts.Ready(ctx); err != nil {
+	mode, err := accounts.SignInMode(ctx)
+	if err != nil {
 		return err
-	} else if !ready {
-		log.Warn().Str("address", address).Msg("no account yet: open the web client and create one, or run blabbrr create-user")
 	}
-	parts := api.Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
+	switch mode {
+	case auth.PasswordOnly, auth.OIDCOnly, auth.Both:
+	case auth.Setup:
+		log.Warn().Str("address", address).Msg("no account yet: open the web client and create one, or run blabbrr create-user")
+	case auth.NoLogin:
+		log.Warn().Msg("No sign-in method is available because the account has no password and OpenID Connect is disabled. Run blabbrr change-password with the server's --data-dir and --encryption-key-file settings, or restore OpenID Connect.")
+	}
+	parts := api.Parts{OIDC: provider, Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
 	server := &http.Server{
 		Addr:              config.Listen,
 		Handler:           api.New(parts, api.Config{Storage: disk, Base: base, Public: public, SecureCookies: config.SecureCookies}),
@@ -246,6 +265,9 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	}
 
 	group, groupCtx := errgroup.WithContext(ctx)
+	if provider != nil {
+		group.Go(func() error { return provider.Run(groupCtx) })
+	}
 	group.Go(func() error { return chat.Run(groupCtx) })
 	group.Go(func() error {
 		return store.Checkpoint(groupCtx, func(err error) {

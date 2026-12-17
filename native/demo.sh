@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-unset BLABBRR_ENCRYPTION_KEY_FILE
-export BLABBRR_DEMO_PORT=${BLABBRR_DEMO_PORT:-7495}
-sim_port=${BLABBRR_SIM_PORT:-16710}
-for port in "$BLABBRR_DEMO_PORT" "$sim_port"; do
+unset BLABBRR__ENCRYPTION_KEY_FILE
+export BLABBRR__DEMO_PORT=${BLABBRR__DEMO_PORT:-7495}
+sim_port=${BLABBRR__SIM_PORT:-16710}
+for port in "$BLABBRR__DEMO_PORT" "$sim_port"; do
     if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
         echo "Invalid demo port." >&2
         exit 1
     fi
 done
-address=127.0.0.1:$BLABBRR_DEMO_PORT
+address=127.0.0.1:$BLABBRR__DEMO_PORT
 base=/
 demo=(./blabbrr demo)
-if [[ ${1:-} == --account ]]; then
+if [[ ${1:-} == --account || ${1:-} == --base ]]; then
+    layout=$1
     shift
     base=/irc/blabbrr/
 elif [[ ${1:-} == --quiet ]]; then
@@ -39,22 +40,22 @@ trap 'exit 130' INT TERM
 if [[ ${1:-} == --with-history ]]; then
     shift
     ./blabbrr demo --seed-only --data-dir "$data/history" --sim-listen "127.0.0.1:$sim_port"
-    export BLABBRR_PARITY_HISTORY="$data/history"
-    [[ -s $BLABBRR_PARITY_HISTORY/blabbrr.db && ! -s $BLABBRR_PARITY_HISTORY/blabbrr.db-wal ]]
-    [[ -s $BLABBRR_PARITY_HISTORY/blabbrr.key ]]
+    export BLABBRR__PARITY_HISTORY="$data/history"
+    [[ -s $BLABBRR__PARITY_HISTORY/blabbrr.db && ! -s $BLABBRR__PARITY_HISTORY/blabbrr.db-wal ]]
+    [[ -s $BLABBRR__PARITY_HISTORY/blabbrr.key ]]
     "$@"
     exit 0
 fi
 
-export BLABBRR_URL="http://$address$base"
-if curl --noproxy '*' -s --max-time 1 "${BLABBRR_URL}api/auth/check-setup" >/dev/null; then
-    echo "Port $BLABBRR_DEMO_PORT is in use. Set BLABBRR_DEMO_PORT to a free port." >&2
+export BLABBRR__URL="http://$address$base"
+if curl --noproxy '*' -s --max-time 1 "${BLABBRR__URL}api/auth/check-setup" >/dev/null; then
+    echo "Port $BLABBRR__DEMO_PORT is in use. Set BLABBRR__DEMO_PORT to a free port." >&2
     exit 1
 fi
 
 password=$(openssl rand -hex 20)
 seed=250000
-if [[ $base != / ]]; then
+if [[ ${layout:-} == --account ]]; then
     seed=5000
 elif [[ ${1:-} == --fresh ]]; then
     shift
@@ -63,10 +64,10 @@ else
     if [[ ${1:-} == --small ]]; then
         shift
         seed=5000
-    elif [[ -n ${BLABBRR_PARITY_HISTORY:-} ]]; then
-        cp "$BLABBRR_PARITY_HISTORY"/blabbrr.{db,key} "$data/"
+    elif [[ -n ${BLABBRR__PARITY_HISTORY:-} ]]; then
+        cp "$BLABBRR__PARITY_HISTORY"/blabbrr.{db,key} "$data/"
     fi
-    printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
+    printf '%s\n' "$password" | ./blabbrr create-user --oidc-enabled=false --data-dir "$data" --username demo
 fi
 "${demo[@]}" --data-dir "$data" --listen "$address" --base-url "$base" --secure-cookies=false \
     --sim-listen "127.0.0.1:$sim_port" --seed "$seed" &
@@ -77,8 +78,8 @@ for ((attempt=0; attempt<1200; attempt++)); do
         echo "The demo server stopped during startup." >&2
         exit 1
     fi
-    if curl --noproxy '*' -fs --max-time 1 "${BLABBRR_URL}api/auth/check-setup" >/dev/null; then
-        BLABBRR_DEMO_DIR="$data" BLABBRR_SIM_PORT=$sim_port BLABBRR_DEMO_PASSWORD=$password "$@"
+    if curl --noproxy '*' -fs --max-time 1 "${BLABBRR__URL}api/auth/check-setup" >/dev/null; then
+        BLABBRR__DEMO_DIR="$data" BLABBRR__SIM_PORT=$sim_port BLABBRR__DEMO_PASSWORD=$password "$@"
         exit 0
     fi
     sleep 0.1

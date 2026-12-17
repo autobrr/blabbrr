@@ -9,6 +9,14 @@ async function show(event) {
   } catch {
     note = null
   }
+  try {
+    const response = await fetch(new URL("api/push", self.registration.scope), { cache: "no-store", redirect: "error" })
+    if (!response.ok) return
+    const { session } = await response.json()
+    if (!session || (note !== null && note.session !== session)) return
+  } catch {
+    return
+  }
   const buffer = whole(note?.buffer) ? note.buffer : null
   const message = whole(note?.message) ? note.message : null
   await self.registration.showNotification(typeof note?.title === "string" ? note.title : "blabbrr", {

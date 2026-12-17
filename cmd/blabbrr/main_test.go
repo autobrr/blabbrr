@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,21 +62,25 @@ func TestServeRefusesABaseURLThatIsNotAPath(t *testing.T) {
 	}
 }
 
-func TestTheRenamedCLIKeepsTheDataFolderAndPrefersTheNewSetting(t *testing.T) {
-	oldDir, newDir := t.TempDir(), t.TempDir()
+func TestDataDirectoryUsesOnlyTheDoubleUnderscorePrefixAndFlagsWin(t *testing.T) {
 	t.Chdir(t.TempDir())
-	t.Setenv("SNUG_DATA_DIR", oldDir)
-	t.Setenv("BLABBRR_DATA_DIR", "")
+	t.Setenv("SNUG_DATA_DIR", t.TempDir())
+	t.Setenv("BLABBRR_DATA_DIR", t.TempDir())
+	t.Setenv("BLABBRR_SERVICE_HOST", "192.0.2.1")
+	t.Setenv("BLABBRR_SERVICE_PORT", "7478")
+	t.Setenv("BLABBRR_PORT", "tcp://192.0.2.1:7478")
 	create := []string{"create-user", "--username", "owner", "--password", "local test only"}
-	if _, err := runBlabbrr(t, "", create...); err != nil {
-		t.Fatal(err)
+	for _, test := range []struct{ env, dir string }{{"", "data"}, {"custom", "custom"}} {
+		t.Setenv("BLABBRR__DATA_DIR", test.env)
+		if _, err := runBlabbrr(t, "", create...); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runBlabbrr(t, "", append(create, "--data-dir", test.dir)...); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("expected the account in %q, got %v", test.dir, err)
+		}
 	}
-	if _, err := runBlabbrr(t, "", append(create, "--data-dir", oldDir)...); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("the old data folder should already have an account, got %v", err)
-	}
-	t.Setenv("BLABBRR_DATA_DIR", newDir)
-	if _, err := runBlabbrr(t, "", create...); err != nil {
-		t.Fatalf("the new data folder should be empty, got %v", err)
+	if _, err := runBlabbrr(t, "", append(create, "--data-dir", t.TempDir())...); err != nil {
+		t.Fatalf("explicit --data-dir should select an empty directory: %v", err)
 	}
 }
 
@@ -96,8 +101,125 @@ func TestAnUploadLimitThatIsNotAWholeNumberOfMegabytesStopsTheServer(t *testing.
 	if out, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--upload-limit", "-1"); err == nil || !strings.Contains(err.Error(), "upload limit") {
 		t.Fatalf("serve with a negative limit said %q %v, want it to stop and say why", out, err)
 	}
-	t.Setenv("BLABBRR_UPLOAD_LIMIT", "25MB")
+	t.Setenv("BLABBRR__UPLOAD_LIMIT", "25MB")
 	if out, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir()); err == nil || !strings.Contains(err.Error(), `"25MB"`) {
-		t.Fatalf("serve with BLABBRR_UPLOAD_LIMIT=25MB said %q %v, want it to stop and name the value", out, err)
+		t.Fatalf("serve with BLABBRR__UPLOAD_LIMIT=25MB said %q %v, want it to stop and name the value", out, err)
+	}
+}
+
+func TestOIDCRequiresThePublicCallbackUnderTheBasePath(t *testing.T) {
+	t.Setenv("BLABBRR__OIDC_ENABLED", "true")
+	t.Setenv("BLABBRR__OIDC_ISSUER", "https://login.example.test")
+	t.Setenv("BLABBRR__OIDC_CLIENT_ID", "chat")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET", "fixture")
+	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "https://chat.example.test/api/auth/oidc/callback")
+	if _, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--base-url", "/chat/", "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "redirect URL") {
+		t.Fatal("wrong public callback was not refused at startup")
+	}
+}
+
+func TestOIDCStartupPolicy(t *testing.T) {
+	t.Setenv("BLABBRR__OIDC_ISSUER", "https://login.example.test")
+	t.Setenv("BLABBRR__OIDC_CLIENT_ID", "chat")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET", "direct-fixture")
+	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "https://chat.example.test/api/auth/oidc/callback")
+	t.Setenv("BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN", "true")
+	for _, test := range []struct {
+		flags []string
+		want  string
+	}{
+		{nil, "oidc-enabled"},
+		{[]string{"--oidc-enabled", "--oidc-allowed-email=a@example.test", "--oidc-allowed-subject=A"}, "only one"},
+		{[]string{"--oidc-enabled", "--public-url=https://other.example.test/"}, "redirect URL"},
+		{[]string{"--oidc-enabled", "--oidc-client-id="}, "client ID"},
+		{[]string{"--oidc-enabled", "--oidc-client-secret="}, "client secret"},
+		{[]string{"--oidc-enabled", "--oidc-issuer="}, "issuer"},
+		{[]string{"--oidc-enabled", "--oidc-redirect-url="}, "redirect URL"},
+	} {
+		args := []string{"serve", "--data-dir", t.TempDir(), "--listen", "invalid"}
+		out, err := runBlabbrr(t, "", append(args, test.flags...)...)
+		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(out, "direct-fixture") {
+			t.Errorf("expected a safe startup refusal naming %s", test.want)
+		}
+	}
+	t.Setenv("BLABBRR__OIDC_ENABLED", "true")
+	file := filepath.Join(t.TempDir(), "mounted")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET_FILE", file)
+	for _, contents := range []string{"", " \n"} {
+		if contents != "" {
+			if err := os.WriteFile(file, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "secret file") {
+			t.Fatal("configured file must take precedence even when missing or empty")
+		}
+	}
+}
+
+func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("BLABBRR__DATA_DIR", data)
+	t.Setenv("BLABBRR__OIDC_ENABLED", "true")
+	t.Setenv("BLABBRR__OIDC_ISSUER", "http://127.0.0.1:1")
+	t.Setenv("BLABBRR__OIDC_CLIENT_ID", "chat")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET", "fixture")
+	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "http://127.0.0.1:7478/api/auth/oidc/callback")
+	if _, err := runBlabbrr(t, "", "create-user", "--username", "visitor", "--password", "wrong person"); err == nil {
+		t.Fatal("create-user claimed a fresh OIDC installation")
+	}
+	ctx := t.Context()
+	open := func() *history.Store {
+		t.Helper()
+		store, err := history.Open(ctx, filepath.Join(data, databaseName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	start := func() {
+		t.Helper()
+		if _, err := runBlabbrr(t, "", "serve", "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "missing port") {
+			t.Fatalf("server did not reach listen with discovery unavailable: %v", err)
+		}
+	}
+	start()
+	store := open()
+	if err := seedDemo(ctx, store, "127.0.0.1:1", "silt", 51); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveMentionWords(ctx, []string{"maple"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	t.Setenv("BLABBRR__OIDC_ENABLED", "false")
+	start()
+	if _, err := runBlabbrr(t, "", "create-user", "--username", "visitor", "--password", "wrong person"); err == nil {
+		t.Fatal("removing OIDC reopened setup")
+	}
+	out, err := runBlabbrr(t, "a local password\n", "change-password")
+	if err != nil || !strings.Contains(out, `"blabbrr"`) {
+		t.Fatalf("recovery without a username: %q, %v", out, err)
+	}
+	if _, err := runBlabbrr(t, "", "change-password", "--new-password", "another password"); err != nil {
+		t.Fatalf("reset without a username: %v", err)
+	}
+	store = open()
+	defer store.Close(ctx)
+	accounts := auth.New(store, auth.Options{})
+	if _, _, err := accounts.SignIn(ctx, auth.Credentials{Username: "blabbrr", Password: "another password"}); err != nil {
+		t.Fatal(err)
+	}
+	if networks, err := store.Networks(ctx); err != nil || len(networks) != 1 || networks[0].Config.Nick != "silt" || networks[0].Config.Secrets.AccountPassword != demoAccountPass {
+		t.Fatalf("lost the saved network or its credentials: %v", err)
+	}
+	if words, err := store.MentionWords(ctx); err != nil || len(words) != 1 || words[0] != "maple" {
+		t.Fatalf("lost mention words: %v", err)
+	}
+	if head, err := store.Reader().Head(ctx); err != nil || head < 51 {
+		t.Fatalf("history after recovery ends at %d: %v", head, err)
 	}
 }

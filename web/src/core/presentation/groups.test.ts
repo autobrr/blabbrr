@@ -20,7 +20,7 @@ describe("groupNetworks", () => {
 })
 
 describe("sidebarFor", () => {
-  it("lists pins and DMs once, with their network, and counts only hidden activity on folded networks", () => {
+  it("lists pins and DMs once, with their network, and keeps their activity out of the Networks total", () => {
     const networks = [network(2), network(1), network(3, true)]
     const room = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 20, unread: 17, mentions: 0 })
     const dm = { ...room, kind: "query" as const, name: "fern" }
@@ -36,12 +36,28 @@ describe("sidebarFor", () => {
     expect(groups.quiet[0]?.rooms.map(({ buffer }) => buffer.id)).toEqual([9])
     const section = groups.following[1]!
     expect(section.rooms.map(({ buffer }) => buffer.id)).toEqual([1, 6, 10])
-    expect(section.foldedBadge).toMatchObject({ label: "22", mention: true })
+    expect(groups.networksBadge).toMatchObject({ label: "22", mention: true })
     expect(section.serverBadge?.label).toBe("3")
-    expect(groups.following[0]?.foldedBadge).toBeNull()
     expect(section.unread).toEqual([1, 2, 4, 6, 8, 10])
     expect(unreadTarget(networks, rooms, 4, true, false)?.room).toBe(3)
     expect(unreadTarget(networks, rooms, 5, true, true)?.room).toBe(10)
+  })
+
+  it("keeps unread and open channels in order under a collapsed network with only its server badge", () => {
+    const room = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 4, unread: 4, mentions: 0 })
+    const rooms = [
+      room, { ...room, id: 2, muted: true, mentions: 1 }, { ...room, id: 3, unread: 0 },
+      { ...room, id: 4, unread: 0 }, { ...room, id: 5, unread: 0, mentions: 2 },
+      { ...room, id: 6, kind: "server" as const, unread: 3 },
+    ]
+    const section = (active: number, muted = false) => sidebarFor([network(1, muted)], rooms, active, false).following[0]!
+    const folded = (active: number, muted = false) => section(active, muted).rooms
+      .filter(entry => entry.visibleWhenFolded).map(({ buffer }) => buffer.id)
+    expect(folded(3)).toEqual([1, 3, 5])
+    expect(folded(1)).toEqual([1, 5])
+    expect(folded(2, true)).toEqual([2])
+    expect(section(3).serverBadge?.label).toBe("3")
+    expect(section(3)).not.toHaveProperty("foldedBadge")
   })
 
   it("keeps the open channel visible in the collapsed muted group", () => {

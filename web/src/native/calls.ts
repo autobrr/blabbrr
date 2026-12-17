@@ -2,7 +2,8 @@ import type { directMove, networkEditor, networkSetup } from "@/core/presentatio
 import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
-export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju"> & {
+export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
+  search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
   runCommand: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
@@ -23,12 +24,13 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "me" | "setupState" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
+type Internal = "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
 type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof DialogApi, Internal | BrowserPush>
 
 export const calls = {
   runCommand: ["RunCommand", "u64", "String"],
+  me: ["CheckSession"],
   signOut: ["Logout"],
   changePassword: ["Password", "String", "String"],
   moderate: ["Moderate", "u64", "Value"],
@@ -39,7 +41,7 @@ export const calls = {
   linkPreview: ["Preview", "u64", "String"],
   setRelay: ["Relay", "u64", "String", "bool"],
   replyPlan: ["Reply", "u64", "QuoteMode"],
-  search: ["Search", "String", "Option<u64>", "Option<u64>"],
+  search: ["Search", "String", "Option<u64>", "Option<u64>", "u64"],
   presets: ["Presets"],
   addNetwork: ["Create", "SetupDraft"],
   networkSettings: ["Network", "u64"],

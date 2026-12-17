@@ -149,11 +149,11 @@ function sojuCredentials(login: SojuLogin): SojuLogin {
 
 export type Credentials = { readonly username: string; readonly password: string }
 
-export type SignIn = Credentials & { readonly rememberMe: boolean }
+export type SignIn = (Credentials | { readonly code: string; readonly verifier: string }) & { readonly rememberMe: boolean }
 
 export type Api = {
   readonly me: () => Promise<Account>
-  readonly setupState: () => Promise<SetupState>
+  readonly setupState: (retry?: boolean) => Promise<SetupState>
   readonly setUp: (credentials: Credentials) => Promise<Account>
   readonly signIn: (signIn: SignIn) => Promise<Account>
   readonly signOut: () => Promise<undefined>
@@ -317,9 +317,9 @@ export function createApi(options: ApiOptions = {}): Api {
   }
   return {
     me: () => request("GET", "/api/auth/me", account),
-    setupState: () => request("GET", "/api/auth/check-setup", setupState),
+    setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
     setUp: (credentials) => request("POST", "/api/auth/setup", account, { session: "save", body: credentials }),
-    signIn: (signIn) => request("POST", "/api/auth/login", account, { session: "save", body: signIn }),
+    signIn: (signIn) => request("POST", "code" in signIn ? "/api/auth/oidc/rune/redeem" : "/api/auth/login", account, { session: "save", body: signIn }),
     signOut: () => request("POST", "/api/auth/logout", nothing, { session: "clear" }),
     changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { session: "save", body: { currentPassword, newPassword } }),
     page: (buffer, cursor, limit, signal) => request("GET", `/api/buffers/${buffer}/messages?${cursorQuery(cursor, limit)}`, page, { signal }),

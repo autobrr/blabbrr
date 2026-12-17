@@ -29,6 +29,7 @@ mod message;
 mod moderation;
 mod networks;
 mod notices;
+mod oidc;
 mod palette;
 mod pending;
 mod picker;
@@ -47,7 +48,15 @@ use picker::PickerKey;
 use serde_json::{Value, json};
 use theme::*;
 
-include!(concat!(env!("BLABBRR_BINDINGS"), "/desktop.rs"));
+include!(concat!(env!("BLABBRR__BINDINGS"), "/desktop.rs"));
+
+#[derive(Default)]
+enum SignIn {
+    #[default]
+    Idle,
+    Browser(oidc::Attempt),
+    Submitting,
+}
 
 #[derive(Default)]
 struct Window {
@@ -56,7 +65,9 @@ struct Window {
     hovered_link: Option<(conversation::LinkSource, usize)>,
     focused_link: Option<(conversation::LinkSource, usize)>,
     handle: Option<rune::AppHandle<Window>>,
-    signing_in: bool,
+    sign_in: SignIn,
+    #[cfg(test)]
+    test_store: Option<std::sync::Arc<dyn blabbrr_core::SessionStore>>,
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
@@ -141,6 +152,8 @@ impl Window {
                             }
                         }
                     }
+                } else if self.notification_response(id, result.is_ok(), tx) {
+                    return;
                 } else if let Some(key) = self.media_response(id) {
                     self.save_card(key, result.unwrap_or_default())
                 } else {
@@ -152,7 +165,7 @@ impl Window {
                 if self.chat.auth == Auth::Open {
                     self.session_expired();
                 }
-                self.signing_in = false;
+                self.sign_in = SignIn::Idle;
                 self.form.error = reason;
                 tx.scroll_into_view("gate-feedback");
                 return;
@@ -189,8 +202,7 @@ impl Window {
         if matches!(self.screen, Screen::Search)
             && searched.is_some_and(|version| version != self.search_revision())
         {
-            self.form.data = serde_json::Value::Null;
-            self.search(false);
+            self.history_changed(tx);
         }
         if let Screen::Remove(id) = self.screen
             && !self.chat.networks.iter().any(|network| network.id == id)
@@ -799,8 +811,9 @@ fn app() -> App<Window> {
             let permission = s.poll_permission(now, tx);
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
+            let search = s.poll_search(now, tx);
             s.poll_flash(now, tx);
-            s.poll_notices(now, tx) || preview || copied || permission
+            s.poll_notices(now, tx) || preview || copied || permission || search
         }),
         ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
     })
@@ -823,7 +836,7 @@ fn app() -> App<Window> {
         ..rune::Chrome::DEFAULT
     });
     let handle = app.handle();
-    if !cfg!(test) && env::var_os("BLABBRR_DEMO_PASSWORD").is_none() {
+    if !cfg!(test) && env::var_os("BLABBRR__DEMO_PASSWORD").is_none() {
         account::notifications(handle.clone())
     }
     app.init(move || Window::initialize(handle))

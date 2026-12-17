@@ -452,12 +452,7 @@ impl Window {
                 .child(spacer())
                 .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet));
         }
-        let badge = if folded {
-            &section.folded_badge
-        } else {
-            &section.server_badge
-        };
-        if let Some(badge) = badge {
+        if let Some(badge) = &section.server_badge {
             name = name
                 .child(spacer())
                 .child(chrome::sidebar_badge(badge, rem));
@@ -484,13 +479,17 @@ impl Window {
         if let Some(detail) = &section.detail {
             rooms.push(sidebar_note(detail, rem).pb(0.25 * rem));
         }
-        if !folded && !section.rooms.is_empty() {
+        let visible = if folded {
+            &section.folded_rooms
+        } else {
+            &section.rooms
+        };
+        if !visible.is_empty() {
             rooms.push(
                 col()
                     .w_full()
                     .children(
-                        section
-                            .rooms
+                        visible
                             .iter()
                             .map(|&index| self.room_button(&self.chat.channels[index], false)),
                     )

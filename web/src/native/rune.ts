@@ -70,6 +70,8 @@ import {
   roomMenu,
   roomMoves,
   searchPlan,
+  searchHistory,
+  searchCleanupRunning,
   searchPage,
   appendMention,
   appendSearchFilter,
@@ -223,6 +225,7 @@ const api = createApi({
 
 type Input =
   | { op: "start"; preferred: number | null; site: string }
+  | { op: "retryProvider" }
   | { op: "authenticate"; login: SignIn }
   | { op: "operator"; name: string; password: string }
   | { op: "cancelOperator" }
@@ -271,17 +274,25 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
       editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
-      search: async (text, scope, before) => {
+      search: async (text, scope, before, refreshReads) => {
         const version = ++searchVersion
-        const result = await searchPage(before, cursor => api.search(text, scope, cursor), () => searchVersion !== version)
+        if (refreshReads && (await searchCleanupRunning(api.cleanupStatus) || searchVersion !== version)) return null
+        const history = searchHistory(session.getState().buffers, scope)
+        let reads = 0
+        const result = await searchPage(before, cursor => {
+          reads++
+          return api.search(text, scope, cursor)
+        }, () => searchVersion !== version, refreshReads)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
         const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
         const now = Date.now()
         return {
           ...result,
+          reads,
           hits: result.hits.map((hit) => ({
             ...hit,
+            historyVersion: history[hit.buffer],
             dayLabel: dayLabel(hit.ts, now),
             time: clockTime(hit.ts),
             place: names.get(hit.buffer) ?? "another channel",
@@ -369,8 +380,18 @@ export function input(raw: string) {
     case "restoreSends": { session.restoreSends(event.sends); return; }
     case "operator": void session.signInOperator(event.name, event.password); return
     case "cancelOperator": session.cancelOperator(); return
+    case "retryProvider": void session.retryProvider(); return
     case "authenticate": {
-      const mode = session.getState().auth
+      const { auth: mode, access } = session.getState()
+      if ("code" in event.login) {
+        const provider = gatePanel("locked", false, access).oidc
+        if (mode !== "locked" || !provider) {
+          effects.push({ kind: "refused", error: provider?.failed ?? unavailable.message })
+          return
+        }
+        void session.signIn(event.login).catch(() => effects.push({ kind: "refused", error: provider.failed }))
+        return
+      }
       if (mode !== "locked" && mode !== "setup") return
       const { username, password } = event.login
       const login = mode === "setup" ? session.setUp({ username, password }) : session.signIn(event.login)
@@ -624,7 +645,7 @@ function answer(request: QueryInput) {
   if (request.kind === "gate" || request.kind === "gateProblem") {
     const mode = session.getState().auth
     if (mode !== "locked" && mode !== "setup") return null
-    if (request.kind === "gate") return gatePanel(mode, request.checking)
+    if (request.kind === "gate") return gatePanel(mode, request.checking, session.getState().access)
     const problem = gateProblem(mode, request.lengths, request.same)
     return problem ? { invalid: problem } : "valid"
   }
@@ -647,7 +668,7 @@ function answer(request: QueryInput) {
           }
         })
       : []
-    const account = panel.shown === "account" ? accountPanel(state.username) : null
+    const account = panel.shown === "account" ? accountPanel(state.username, state.method, state.access.mode) : null
     const device = () => {
       switch (request.device) {
         case "blocked": return { hint: "Notifications are blocked for blabbrr on this device.", action: null }

@@ -10,8 +10,9 @@ function sidebar({ link, active, networks, buffers, preferences }: State) {
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
   const indexOf = ({ buffer }: NetworkSection["rooms"][number]) => indices.get(buffer.id)
-  function section({ network, server, rooms, foldedBadge, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }: NetworkSection) {
-    return { id: network.id, server: server?.id, rooms: rooms.map(indexOf), foldedBadge, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }
+  function section({ network, server, rooms, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }: NetworkSection) {
+    const foldedRooms = rooms.filter(entry => entry.visibleWhenFolded).map(indexOf)
+    return { id: network.id, server: server?.id, rooms: rooms.map(indexOf), foldedRooms, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }
   }
   const room = buffers.find((entry) => entry.id === active)
   const network = networks.find((entry) => entry.id === room?.network)
@@ -40,7 +41,7 @@ function badges({ active, networks, buffers, preferences }: State, changed: Set<
   const sections = [...following, ...quiet].filter(({ network }) => changed.has(network.id))
   return {
     pinnedBadge, directBadge, networksBadge, mentions: mentionCount(buffers),
-    sections: Object.fromEntries(sections.map(({ network, foldedBadge, serverBadge }) => [network.id, { foldedBadge, serverBadge }])),
+    sections: Object.fromEntries(sections.map(({ network, serverBadge }) => [network.id, { serverBadge }])),
   }
 }
 
@@ -65,10 +66,10 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
       edits.push({ index, channel: channel(state, room) })
       regroup ||= before.kind !== room.kind || before.network !== room.network ||
         before.closed !== room.closed || before.pinned !== room.pinned ||
-        behind(before) !== behind(room) ||
+        behind(before) !== behind(room) || before.muted !== room.muted ||
         (room.id === active && (before.name !== room.name || before.topic !== room.topic || before.cipher !== room.cipher))
       if ((waiting(before) || waiting(room)) &&
-          (before.unread !== room.unread || before.mentions !== room.mentions || before.muted !== room.muted)) {
+          (before.unread !== room.unread || before.mentions !== room.mentions)) {
         changed.add(room.network)
       }
     }

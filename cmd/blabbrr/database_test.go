@@ -58,7 +58,7 @@ func startHistory(t *testing.T, dir string) ([]domain.Network, error) {
 }
 
 func TestServerRenamesHistoryWithCommittedWritesAfterCrash(t *testing.T) {
-	const child = "BLABBRR_TEST_CRASH_LEGACY"
+	const child = "BLABBRR__TEST_CRASH_LEGACY"
 	if dir := os.Getenv(child); filepath.IsAbs(dir) && filepath.Base(dir) == "data #1" {
 		savedNetwork(t, filepath.Join(dir, "snug.db"), "from WAL")
 		os.Exit(73)

@@ -17,11 +17,22 @@ make build
 ./blabbrr serve
 ```
 
-Open <http://127.0.0.1:7478> and sign in. Each server supports one account. If you skip `create-user`, the first visitor can claim it.
+Open <http://127.0.0.1:7478> and sign in. Each server supports one account. On a password-only install, the first visitor can claim it if you skip `create-user`.
+
+To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenID Connect guide](docs/oidc.md). Every admitted identity shares this installation's single blabbrr account, so restrict access in both your provider and blabbrr before exposing the server. On a fresh OIDC install, skip `create-user` so blabbrr creates the account without a password at startup. If you remove the provider, [set a password from the command line](docs/oidc.md#recover-a-passwordless-server-or-reset-a-forgotten-password) to regain access.
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
 
 **Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands, Blowfish keys and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
+
+**Breaking change for existing servers.** Before running the new binary or restarting, rename every `BLABBRR_` or `SNUG_` environment variable to use `BLABBRR__` and keep its value. blabbrr ignores the old names, and a different data directory can make your server look empty.
+
+| Old name | New name |
+| --- | --- |
+| `BLABBRR_DATA_DIR` | `BLABBRR__DATA_DIR` |
+| `BLABBRR_ENCRYPTION_KEY_FILE` | `BLABBRR__ENCRYPTION_KEY_FILE` |
+| `BLABBRR_LISTEN` | `BLABBRR__LISTEN` |
+| `BLABBRR_PUBLIC_URL` | `BLABBRR__PUBLIC_URL` |
 
 **Before upgrading an existing server**, stop it and [back up its data](#back-up-or-compress-history) with the new binary. Do this before starting the server or running commands that write to its database. The upgrade needs exclusive access to the database. If another process has it open, stop that process and try again. The new format keeps existing messages in place. Older versions can open only the pre-upgrade copy. The server now [compresses older messages](#compress-older-messages-in-the-background) automatically. Your retention settings stay the same.
 
@@ -278,7 +289,7 @@ You can set a budget in MiB. This example allows 20 GiB for the database and upl
 ./blabbrr serve --storage-budget 20480 --upload-budget 2048 --storage-reserve 256
 ```
 
-Both budgets default to unlimited. The free-space reserve defaults to 64 MiB. Use `--upload-limit` for the size of **one file**. The equivalent environment variables are `BLABBRR_STORAGE_BUDGET`, `BLABBRR_UPLOAD_BUDGET`, `BLABBRR_STORAGE_RESERVE` and `BLABBRR_UPLOAD_LIMIT`.
+Both budgets default to unlimited. The free-space reserve defaults to 64 MiB. Use `--upload-limit` for the size of **one file**. The equivalent environment variables are `BLABBRR__STORAGE_BUDGET`, `BLABBRR__UPLOAD_BUDGET`, `BLABBRR__STORAGE_RESERVE` and `BLABBRR__UPLOAD_LIMIT`.
 
 If blabbrr cannot open the uploads folder at startup, chat stays available. Fix the folder and restart blabbrr to restore file sharing.
 
@@ -288,7 +299,7 @@ Live history can keep growing beyond the budget. A budget never deletes messages
 
 Rotate the server’s own diagnostic logs through your service manager or container runtime. Never rotate, compress or move the open database files (`blabbrr.db`, `blabbrr.db-wal` and `blabbrr.db-shm`).
 
-By default, `--history-sync normal` syncs the journal at checkpoints. A power failure can lose recent commits. For a sync on every commit, use `--history-sync full`. This can delay announcements on slower disks. You can also set `BLABBRR_HISTORY_SYNC`.
+By default, `--history-sync normal` syncs the journal at checkpoints. A power failure can lose recent commits. For a sync on every commit, use `--history-sync full`. This can delay announcements on slower disks. You can also set `BLABBRR__HISTORY_SYNC`.
 
 ### Back up or compress history
 
@@ -337,7 +348,7 @@ What the encryption protects depends on where the key is.
 - A copy of the whole data folder holds the database and the default key together. Anyone who gets it can read the credentials.
 - Someone who controls the running host can read the key file and the server's memory. Encryption at rest does not help there.
 
-To keep the key apart from the data, point `--encryption-key-file` or `BLABBRR_ENCRYPTION_KEY_FILE` at a Docker or Kubernetes secret. blabbrr never generates a key at a configured path, so a missing secret stops startup instead of losing credentials. The server only reads a configured file, so a read-only mount works.
+To keep the key apart from the data, point `--encryption-key-file` or `BLABBRR__ENCRYPTION_KEY_FILE` at a Docker or Kubernetes secret. blabbrr never generates a key at a configured path, so a missing secret stops startup instead of losing credentials. The server only reads a configured file, so a read-only mount works.
 
 ```sh
 ./blabbrr encryption generate-key --output blabbrr.key
@@ -350,7 +361,7 @@ To keep the key apart from the data, point `--encryption-key-file` or `BLABBRR_E
 services:
   blabbrr:
     environment:
-      BLABBRR_ENCRYPTION_KEY_FILE: /run/secrets/blabbrr_key
+      BLABBRR__ENCRYPTION_KEY_FILE: /run/secrets/blabbrr_key
     secrets: [blabbrr_key]
 secrets:
   blabbrr_key:
@@ -397,7 +408,7 @@ During the upgrade, blabbrr asks SQLite to overwrite the space freed by the cred
 
 blabbrr keeps history forever by default. To save space, it compresses older messages in channels and private chats. A message must be more than seven days old and outside the newest 2,048 messages in its conversation. A quiet chat with fewer messages stays uncompressed. You can scroll, search and follow replies across both parts of the history.
 
-The server and all three importers use `--history-compression` or `BLABBRR_HISTORY_COMPRESSION`. An explicit setting still applies after you upgrade.
+The server and all three importers use `--history-compression` or `BLABBRR__HISTORY_COMPRESSION`. An explicit setting still applies after you upgrade.
 
 | Setting | Which messages can be compressed |
 | --- | --- |
@@ -422,8 +433,8 @@ In a channel or private chat, attach a file with the paperclip button next to th
 blabbrr uploads the file to your server and puts a link in the message box. Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
 
 - blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
-- Uploads default to 25 MB per file (`--upload-limit` in MB or `BLABBRR_UPLOAD_LIMIT`; `--upload-limit 0` turns them off). Reverse proxies must accept request bodies that large. nginx stops at 1 MB without `client_max_body_size`.
-- Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR_PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
+- Uploads default to 25 MB per file (`--upload-limit` in MB or `BLABBRR__UPLOAD_LIMIT`; `--upload-limit 0` turns them off). Reverse proxies must accept request bodies that large. nginx stops at 1 MB without `client_max_body_size`.
+- Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR__PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
 
 ## Development
 
@@ -442,7 +453,7 @@ The demo uses a local IRC simulator with 250,000 messages. No tracker account ne
 
 For everyday changes, run the tests for the code you touched. Use `make browser SCENARIO=menus` for `web/e2e/menus.mjs`, for example. You can run full parity in the background. Give timing checks an idle machine.
 
-Full parity seeds 250,000 messages once and copies the closed database for each test that needs deep history. Smaller scenarios use 5,000 messages. Each simulator gets a fresh account or starts with account setup. After timing checks, up to two independent browser scenarios run at a time by default. Set `BLABBRR_BROWSER_JOBS=1` for serial browser scenarios on a busy machine or choose up to four workers.
+Full parity seeds 250,000 messages once and copies the closed database for each test that needs deep history. Smaller scenarios use 5,000 messages. Each simulator gets a fresh account or starts with account setup. After timing checks, up to two independent browser scenarios run at a time by default. Set `BLABBRR__BROWSER_JOBS=1` for serial browser scenarios on a busy machine or choose up to four workers.
 
 To measure history storage, run this once on 300,000 generated messages. It reports the original and compressed bytes per line, including the indexes. Both copies live in temporary directories.
 

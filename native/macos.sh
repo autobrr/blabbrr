@@ -24,12 +24,12 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/blabbrr.icns"
 install -m 755 "$binary" "$executable"
 install -m 644 "$native/Info.plist" "$app/Contents/Info.plist"
 identity=-
-if [[ $package == true && -n ${BLABBRR_VERSION:-} ]]; then
-    plutil -replace CFBundleVersion -string "$BLABBRR_VERSION" "$app/Contents/Info.plist"
-    plutil -insert CFBundleShortVersionString -string "$BLABBRR_VERSION" "$app/Contents/Info.plist"
+if [[ $package == true && -n ${BLABBRR__VERSION:-} ]]; then
+    plutil -replace CFBundleVersion -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
+    plutil -insert CFBundleShortVersionString -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
 fi
-if [[ $package == true && -n ${BLABBRR_SIGN_IDENTITY:-} ]]; then
-    identity=$BLABBRR_SIGN_IDENTITY
+if [[ $package == true && -n ${BLABBRR__SIGN_IDENTITY:-} ]]; then
+    identity=$BLABBRR__SIGN_IDENTITY
 fi
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict "$app"

@@ -1,6 +1,6 @@
 import { connect } from "node:net"
 
-const simAddress = process.env.BLABBRR_SIM ?? "127.0.0.1:16698"
+const simAddress = process.env.BLABBRR__SIM ?? "127.0.0.1:16698"
 
 export function ircVisitor(nick, address = simAddress) {
   const [host, port] = address.split(":")

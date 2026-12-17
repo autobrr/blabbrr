@@ -7,7 +7,7 @@ const check = (ok, label, detail = "") => {
     failures.push(label)
   }
 }
-const shots = process.env.BLABBRR_SHOTS ?? null
+const shots = process.env.BLABBRR__SHOTS ?? null
 const real = (problems) => problems.filter((problem) => !problem.includes("Service Worker registration blocked"))
 const until = async (page, test, limit = 5_000) => {
   const end = Date.now() + limit

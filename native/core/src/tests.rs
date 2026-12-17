@@ -992,6 +992,66 @@ fn the_server_selects_the_form_before_submission() {
 }
 
 #[test]
+fn reconnect_waits_for_the_password_response_and_replays_chat() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![line(6)], 6, false));
+    let old = chat.stream_id();
+    chat.request(1, Call::Password("before".into(), "after".into()));
+    let change = chat.http("/auth/password");
+    chat.frame("message", line(7));
+    chat.frame("error", Value::Null);
+    chat.advance_clock(2000);
+    chat.input(json!({"op":"tick"}));
+    assert_eq!(chat.stream_id(), old, "reconnected with the old cookie");
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http {path, ..} if path.contains("/auth/me")))
+    );
+    chat.response(change, json!({"username":"fox", "uploadLimit":2048}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox", "uploadLimit":2048}));
+    chat.input(json!({"op":"tick"}));
+    assert!(chat.effects.iter().any(
+        |e| matches!(e, Effect::Stream { path, .. } if path == "/api/events?after=7&notifications=1")
+    ));
+    chat.frame("snapshot", snapshot(8));
+    chat.frame("message", line(8));
+    assert_eq!(chat.auth, Auth::Open);
+    assert_eq!(chat.link, Link::Live);
+    assert!(chat.ids().ends_with(&[7, 8]));
+}
+
+#[test]
+fn a_refused_read_during_a_password_change_keeps_chat_open() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    chat.response(history, page(vec![line(6)], 6, false));
+    chat.request(1, Call::Password("before".into(), "after".into()));
+    let change = chat.http("/auth/password");
+    chat.frame("message", line(7));
+    chat.read(true, true);
+    chat.advance_clock(500);
+    chat.input(json!({"op":"tick"}));
+    let read = chat.http("/read");
+    chat.http_result(read, 401, json!(null));
+    chat.response(change, json!({"username":"fox", "uploadLimit":2048}));
+    assert_eq!(chat.auth, Auth::Open);
+    assert_eq!(chat.link, Link::Live);
+}
+
+#[test]
+fn a_revoked_device_locks_on_password_change_before_the_stream_ends() {
+    let mut chat = connected();
+    chat.request(1, Call::Password("before".into(), "after".into()));
+    let change = chat.http("/auth/password");
+    chat.http_result(change, 401, json!(null));
+    assert_eq!(chat.auth, Auth::Locked);
+}
+
+#[test]
 fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
     use transport::SessionChange;
     for (call, change) in [
@@ -1067,7 +1127,7 @@ fn check_session_storage(writable: bool) {
         }
     }
 
-    let server = std::env::var("BLABBRR_URL").unwrap();
+    let server = std::env::var("BLABBRR__URL").unwrap();
     assert!(server.starts_with("http://127.0.0.1:"));
     let store = Arc::new(Keyring {
         writable,
@@ -1111,7 +1171,7 @@ fn check_session_storage(writable: bool) {
             assert!(store.writes.lock().unwrap().is_empty());
             chat.authenticate(
                 "demo",
-                &std::env::var("BLABBRR_DEMO_PASSWORD").unwrap(),
+                &std::env::var("BLABBRR__DEMO_PASSWORD").unwrap(),
                 "",
                 Some(store.clone()),
             )
@@ -1485,7 +1545,6 @@ fn buffered_messages_match_individual_delivery_in_every_room() {
     for chat in [&single, &batch] {
         let north = &chat.sidebar.following[0];
         assert_eq!(north.server_badge.as_ref().unwrap().label, "21");
-        assert_eq!(north.folded_badge.as_ref().unwrap().label, "21");
         assert_eq!(chat.sidebar.networks_badge.as_ref().unwrap().label, "21");
     }
     assert_eq!(

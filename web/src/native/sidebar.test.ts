@@ -28,7 +28,7 @@ it("sends one changed channel without repeating the room list or topic", () => {
   expect(patch.sidebar).toBeUndefined()
   expect(patch).toMatchObject({
     edits: [{ index: 50, channel: { newest: 2, badge: { label: "1" } } }],
-    badges: { mentions: 1, networksBadge: { label: "101" }, sections: { 1: { foldedBadge: { label: "101" } } } },
+    badges: { mentions: 1, networksBadge: { label: "101" }, sections: { 1: { serverBadge: null } } },
   })
   expect(JSON.stringify(patch)).not.toContain("News for room")
   expect(JSON.stringify(roomChanges(next, next))).toBe("{}")
@@ -41,6 +41,9 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
   for (const update of [
     (s: State) => edit(s, 22, { mentions: 5, unread: 13 }),
     (s: State) => edit(s, 22, { muted: true }),
+    (s: State) => edit(s, 22, { muted: false }),
+    (s: State) => edit(s, 22, { unread: 0, mentions: 0 }),
+    (s: State) => edit(s, 22, { unread: 1 }),
     (s: State) => edit(s, 23, { pinned: true }),
     (s: State) => edit(s, 23, { unread: 8, mentions: 2 }),
     (s: State) => edit(s, 24, { closed: true }),

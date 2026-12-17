@@ -126,7 +126,7 @@ async function operatorSignIn() {
   assert.equal((await forwarded).postDataJSON().text, "/mo")
   await page.locator(".row", { hasText: "Unknown command" }).first().waitFor()
 
-  const address = "127.0.0.1:" + process.env.BLABBRR_SIM_PORT
+  const address = "127.0.0.1:" + process.env.BLABBRR__SIM_PORT
   assert.match(address, /^127\.0\.0\.1:\d+$/)
   const added = await page.request.post(origin + "/api/networks", { headers: writeHeaders, maxRedirects: 0,
     data: { preset: "custom", values: { nick: "chime" }, channels: ["#op-proof"], joinAnnounce: false, address, tls: false } })

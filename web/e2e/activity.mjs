@@ -243,6 +243,77 @@ function failingHistory() {
   }
 }
 
+function removedProvider() {
+  return (path, res) => {
+    if (path === "/api/auth/me") res.writeHead(401).end('{"error":"Sign in again."}')
+    else if (path === "/api/auth/check-setup") res.end(JSON.stringify({ setupRequired: false, mode: "none", oidcAvailable: false, autoRedirect: false }))
+    else return false
+    return true
+  }
+}
+
+async function passwordlessAccount(url) {
+  const { browser, page } = await openHistory(url, ".gate-card .setup-hint")
+  try {
+    const gate = page.locator(".gate-card")
+    const hint = await gate.locator(".setup-hint").textContent()
+    assert.equal(hint, "Sign-in is unavailable.")
+    assert.equal(await gate.locator("input, button").count(), 0)
+    return { hint }
+  } finally {
+    await browser.close()
+  }
+}
+
+function providerSession() {
+  let signedIn = true
+  return (path, res) => {
+    const policy = { mode: "oidc", oidc: true, oidcAvailable: false, autoRedirect: true }
+    if (path === "/api/auth/logout") {
+      signedIn = false
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/auth/me") {
+      if (signedIn) res.end(JSON.stringify({ ...policy, username: "fox", method: "oidc" }))
+      else res.writeHead(401).end('{"error":"Sign in again."}')
+    } else if (path === "/api/auth/check-setup") {
+      res.end(JSON.stringify({ ...policy, setupRequired: false, oidcAvailable: res.req.url.endsWith("?retry=true") }))
+    } else return false
+    return true
+  }
+}
+
+async function providerAccount(url) {
+  const { browser, page } = await openHistory(url, ".composer")
+  try {
+    const settings = await openSettings(page, "account")
+    const method = await settings.locator(".settings-section[data-section='account'] .settings-hint").textContent()
+    assert.match(method, /OpenID Connect/)
+    assert.equal(await settings.locator(".account-form").count(), 0)
+    await settings.getByRole("button", { name: "Sign out" }).click()
+    const gate = page.locator(".gate-card")
+    const status = await gate.getByRole("status").textContent()
+    assert.match(status, /unavailable/)
+    assert.equal(await gate.locator("input[name=password]").count(), 0)
+    const retry = gate.getByRole("button", { name: "Try again" })
+    const views = []
+    for (const width of [1280, 640, 639, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      const boxes = await retry.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return { "retry-provider": [x, y, width, height], password: null, login: null }
+      })
+      views.push({ width, boxes })
+    }
+    await retry.click()
+    await gate.getByRole("button", { name: "Sign in with OpenID Connect" }).waitFor()
+    assert.equal(await gate.locator("input[name=password]").count(), 0)
+    return { method, status, views }
+  } finally {
+    await browser.close()
+  }
+}
+
 function expiringSession() {
   let stream
   let locked = false
@@ -1760,6 +1831,104 @@ async function replyKeys(url) {
   }
 }
 
+function cleanupStream() {
+  const stream = controlledStream([north])
+  const requests = []
+  let version = 0
+  let checks = 0
+  let held
+  const respond = (path, res) => {
+    if (path === "/advance") {
+      if (held) {
+        held.resolve()
+        held = undefined
+      } else {
+        held = Promise.withResolvers()
+        const room = north.buffers[version === 30 ? 1 : 0]
+        for (let i = 0; i < 10; i++) stream.emit("buffer", { ...room, historyVersion: ++version })
+      }
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/storage/cleanup") {
+      const state = ++checks === 1 ? "running" : "done"
+      res.end(JSON.stringify({ id: "batch", state, removed: version, total: 40 }))
+    } else if (path === "/api/search") {
+      const params = new URL(res.req.url, "http://fixture").searchParams
+      const q = params.get("q")
+      const before = params.get("before")
+      requests.push([q, version, before])
+      const ids = version >= 20 ? [83, 82] : [84, 83, 82]
+      const remaining = q === "is:mention 81" ? [81] : ids.filter(id => !before || id < Number(before))
+      const hits = remaining.slice(0, 2).map(id => messages[id - 1])
+      const next = q === "is:mention 81" ? undefined : hits.at(-1)?.id ?? 80
+      const answer = () => res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits, next, empty: false }))
+      if (held && (q === "is:mention" || version === 40)) {
+        assert.ok(checks >= 2, "Search refreshed while cleanup was still running")
+        stream.emit("buffer", { ...north.buffers[1], historyVersion: version === 40 ? version : 0, mentions: version })
+        void held.promise.then(answer)
+      } else answer()
+    } else return stream(path, res)
+    return true
+  }
+  return Object.assign(respond, {
+    verify: () => assert.deepEqual(requests, [
+      ["is:mention", 0, null], ["is:mention", 0, "83"],
+      ["is:mention", 10, null], ["is:mention", 10, "83"],
+      ["is:mention", 20, null], ["is:mention", 20, "82"],
+      ["is:mention", 30, null], ["is:mention 81", 30, null], ["is:mention 81", 40, null],
+    ]),
+  })
+}
+
+async function searchCleanup(url) {
+  const { browser, page } = await openHistory(url, ".stage-head")
+  try {
+    await page.getByRole("button", { name: "Show mentions of you" }).click()
+    const input = page.getByRole("searchbox", { name: "Search history" })
+    const hits = page.locator(".hit-text")
+    const selected = page.locator('.hit[aria-selected="true"] .hit-text')
+    await page.getByRole("button", { name: "Show older results" }).click()
+    await hits.nth(2).waitFor()
+    await input.press("ArrowDown")
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    assert.deepEqual(await selected.allTextContents(), ["Line 83"])
+    await input.press("ArrowDown")
+    await input.press("ArrowDown")
+    await input.press("ArrowUp")
+    assert.ok(await page.locator(".search-results .more").isDisabled())
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor({ state: "hidden" })
+    assert.deepEqual(await hits.allTextContents(), ["Line 84", "Line 83", "Line 82"])
+    assert.deepEqual(await selected.allTextContents(), ["Line 83"])
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    await input.press("ArrowUp")
+    await input.press("Enter")
+    await hits.first().dispatchEvent("click")
+    assert.ok(await input.isVisible())
+    await input.press("ArrowDown")
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor({ state: "hidden" })
+    assert.deepEqual(await hits.allTextContents(), ["Line 83", "Line 82"])
+    assert.deepEqual(await selected.allTextContents(), ["Line 83"])
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    await input.fill("81")
+    await page.getByText("Line 81", { exact: true }).and(hits).waitFor()
+    await advance(url)
+    assert.deepEqual(await selected.allTextContents(), ["Line 81"])
+    await advance(url)
+    await page.locator(".search-scope[data-busy]").waitFor()
+    await input.press("Enter")
+    await input.waitFor({ state: "hidden", timeout: 2000 })
+    await advance(url)
+    return {}
+  } finally {
+    await browser.close()
+  }
+}
+
 async function searchEdits(url) {
   const phone = await openHistory(url, ".stage-head", "meridian", { hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
   try {
@@ -2952,7 +3121,9 @@ function deviceStream(unreadChannel) {
   const changes = [Promise.withResolvers(), Promise.withResolvers()]
   let submitted = 0
   let answered = 0
-  return (path, res) => {
+  let expired = false
+  let refused = 0
+  const respond = (path, res) => {
     if (path === "/api/auth/password") {
       const index = submitted++
       void changes[index].promise.then(() => {
@@ -2960,12 +3131,22 @@ function deviceStream(unreadChannel) {
         res.end(JSON.stringify(index ? { username: "fox" } : { error: "The password change was refused" }))
       })
     } else if (path === "/advance") {
-      changes[answered++].resolve()
+      if (answered < changes.length) changes[answered++].resolve()
+      else expired = true
       res.writeHead(204)
       res.end()
+    } else if (path === "/api/auth/me" && expired) {
+      refused++
+      res.writeHead(401)
+      res.end('{"error":"Sign in again."}')
+      if (refused === 2) expired = false
     } else return stream(path, res)
     return true
   }
+  respond.verify = () => {
+    if (submitted) assert.equal(refused, 2, "the queued alert and the tap both checked the expired session")
+  }
+  return respond
 }
 
 async function devicePermission(url) {
@@ -3157,7 +3338,7 @@ async function measure(url) {
         const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
         return dates.map((date) => [locale, style, date, formatter.format(Date.parse(date))])
       })), { styles: dateFormats, ...calendar })
-    await checkNative("blabbrr-core", "dates::matches_intl", { BLABBRR_DATES: JSON.stringify(samples) })
+    await checkNative("blabbrr-core", "dates::matches_intl", { BLABBRR__DATES: JSON.stringify(samples) })
     return { unread, marker, latest, views }
   } finally {
     await browser.close()
@@ -3853,7 +4034,7 @@ async function run(test, read, steps, lines = messages, history) {
   failure = history?.()
   if (relay) relay = relayHistory()
   await checkNative("blabbrr-desktop", "tests::" + test, {
-    BLABBRR_DEMO_PORT: String(port), BLABBRR_DEMO_PASSWORD: "", BLABBRR_ACTIVITY: JSON.stringify(layout),
+    BLABBRR__DEMO_PORT: String(port), BLABBRR__DEMO_PASSWORD: "", BLABBRR__ACTIVITY: JSON.stringify(layout),
   })
   stageStream?.verify?.()
   stageStream = undefined
@@ -3866,6 +4047,8 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("passwordless_account", passwordlessAccount, removedProvider)
+  await run("provider_account", providerAccount, providerSession)
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
@@ -3965,6 +4148,7 @@ try {
   may = []
   roster = undefined
   await run("search_edits", searchEdits, [channel])
+  await run("search_cleanup", searchCleanup, cleanupStream)
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
@@ -4004,7 +4188,7 @@ try {
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
     failure = replyHistory()
     await checkNative("blabbrr-desktop", "tests::" + test, {
-      BLABBRR_DEMO_PORT: String(server.address().port), BLABBRR_DEMO_PASSWORD: "",
+      BLABBRR__DEMO_PORT: String(server.address().port), BLABBRR__DEMO_PASSWORD: "",
     })
   }
 } finally {

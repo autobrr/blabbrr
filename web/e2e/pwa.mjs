@@ -1,4 +1,4 @@
-import { activeWorker, baseUrl, demoNick, openPage, openSettings } from "./browser.mjs"
+import { activeWorker, baseUrl, demoNick, openPage, openSettings, owner } from "./browser.mjs"
 import { makePhone, workerOf } from "./push.mjs"
 import { visitLounge } from "./visitor.mjs"
 
@@ -317,7 +317,8 @@ try {
   check(target !== null, "an old message that is not on screen was found to notify about")
   if (target !== null) {
     const worker = await workerOf(context, page, origin)
-    const note = { title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
+    const { session } = await (await context.request.get(key)).json()
+    const note = { session, title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
     const landed = async (label, destination = target) => {
       const visible = await page.waitForFunction(({ buffer, message }) => {
         const row = document.querySelector(`.row[data-row="m${message}"][data-flash]`)
@@ -608,6 +609,30 @@ try {
     const fallback = await worker.shown()
     await worker.dismiss()
     check(fallback !== null && fallback.title === "blabbrr", "a push that cannot be read still shows a plain notification", JSON.stringify(fallback))
+
+    const account = await openSettings(page, "account")
+    await account.getByRole("button", { name: "Sign out" }).click()
+    await page.locator(".gate-title").waitFor()
+    await worker.push(JSON.stringify(note))
+    check(await worker.left() === 0, "a queued push stays hidden after sign-out")
+    await worker.dismiss()
+    await page.evaluate(() => {
+      window.permissionRequests = 0
+      Notification.requestPermission = async () => { window.permissionRequests++; return "granted" }
+    })
+    await page.getByLabel("Username").fill(owner.username)
+    await page.getByLabel("Password", { exact: true }).fill(owner.password)
+    const registered = page.waitForResponse(response => response.url() === key + "/devices" && response.request().method() === "PUT", { timeout: 5000 }).catch(() => null)
+    await page.getByRole("button", { name: "Sign in" }).click()
+    await page.waitForSelector(".row[data-row]")
+    check((await registered)?.status() === 204 && await page.evaluate(() => window.permissionRequests === 0), "sign-in registers the existing subscription without asking for permission")
+    await worker.push(JSON.stringify(note))
+    check(await worker.left() === 0, "a new sign-in cannot display an earlier session's push")
+    await worker.dismiss()
+    const renewed = await (await context.request.get(key)).json()
+    await worker.push(JSON.stringify({ ...note, session: renewed.session }))
+    check((await worker.shown())?.body === note.body, "a new push reaches the signed-in browser")
+    await worker.dismiss()
   }
 
   await openSettings(page, "notifications")
