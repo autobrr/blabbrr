@@ -179,6 +179,8 @@ function SectionBody({ section, editor, onQuiet, onJump, onAddNetwork, onEditNet
       )
     case "networks":
       return <NetworkSettings onAdd={onAddNetwork} onEdit={onEditNetwork} onRemove={onRemoveNetwork} />
+    case "uploads":
+      return <PreferenceControls section="uploads" />
     case "storage":
       return <StorageSettings />
     case "account":

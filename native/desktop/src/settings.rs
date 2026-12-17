@@ -88,6 +88,7 @@ impl Window {
                 Section::Interface => &chrome::PANELS,
                 Section::Notifications => &chrome::BELL,
                 Section::Networks => &chrome::SERVER,
+                Section::Uploads => &chrome::JUMP_UPLOADS,
                 Section::Storage => &chrome::JUMP_STORAGE,
                 Section::Account => &chrome::USER,
             };
@@ -170,7 +171,7 @@ impl Window {
             body = body.padding(rem).gap(0.75 * rem);
         }
         match section {
-            Section::Chat => {
+            Section::Chat | Section::Uploads => {
                 body = self.preference_controls(body, section, panel);
             }
             Section::Interface => {
@@ -251,7 +252,9 @@ impl Window {
                 }
             }
         }
-        if let (Section::Chat | Section::Interface, Some(problem)) = (section, &panel.problem) {
+        if let (Section::Chat | Section::Interface | Section::Uploads, Some(problem)) =
+            (section, &panel.problem)
+        {
             body = body.child(feedback("preferences-error", problem, rem));
         }
         body

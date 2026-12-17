@@ -2,7 +2,7 @@ import type { Preferences, PreferencesChange } from "@/protocol"
 
 type Setting = Exclude<keyof PreferencesChange, "neverPreview" | "doNotDisturbUntil">
 type Control<K extends Setting> = {
-  section: "chat" | "interface"
+  section: "chat" | "interface" | "uploads"
   title: string
   hint: string
   choices: Record<`${Preferences[K]}`, string>

@@ -48,6 +48,7 @@ export function settingsSummaries({ preferences, networks, username }: Profile, 
     interface: `${textLabels[size]} text. Muted networks ${preferences.gatherMuted ? "gathered at the end" : "left in place"}.`,
     notifications: `${pings}. ${deviceLabels[device]}.`,
     networks: networkSummary(networks),
+    uploads: "Image settings and destinations",
     storage: "History, retention and channel types",
     account: username === null ? "Your account" : `Signed in as ${username}`,
   } satisfies Record<SettingsSection, string>
