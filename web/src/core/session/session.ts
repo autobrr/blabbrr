@@ -1160,7 +1160,8 @@ export function createSession(options: SessionOptions): Session {
           else if (owner === accountRevision) patch({ notice: expired() })
         } catch (error) {
           if (owner !== accountRevision) return
-          patch({ notice: refused(error) ? expired() : uploadProblem(file.name, error) })
+          const alreadyExpired = state.auth === "locked" && error instanceof ApiError && error.failure === "unauthorized"
+          patch({ notice: alreadyExpired || refused(error) ? expired() : uploadProblem(file.name, error) })
         }
       })
     }

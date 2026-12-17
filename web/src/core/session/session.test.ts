@@ -2377,6 +2377,20 @@ describe("uploads", () => {
     expect(built.session.getState().uploads.size).toBe(0)
   })
 
+  it("keeps the remaining file count when another room's upload detects expiry first", async () => {
+    const built = await started([])
+    const first = built.session.attach(1, [file("a.png"), file("b.png")], () => undefined)
+    const second = built.session.attach(2, [file("c.png")], () => undefined)
+    await built.flush()
+    built.uploads[1]!.reject(new ApiError("unauthorized", "sign in first", 401))
+    await second
+    expect(built.session.getState().auth).toBe("locked")
+    built.uploads[0]!.reject(new ApiError("unauthorized", "sign in first", 401))
+    await first
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    expect(built.session.getState()).toMatchObject({ auth: "open", notice: "Sign in again to upload a.png and 1 more." })
+  })
+
   it("says so when a file arrives after the sign-in has expired, and keeps its link out of the draft", async () => {
     const built = await started([])
     const links: string[] = []
