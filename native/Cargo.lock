@@ -405,6 +405,7 @@ name = "blabbrr-core"
 version = "0.1.0"
 dependencies = [
  "blabbrr-heic",
+ "bytes",
  "cc",
  "chrono",
  "icu_calendar",

@@ -3026,6 +3026,7 @@ let may = []
 let stageStream
 let failure
 const fileHost = "https://files.example.test/pub/"
+const movedHost = "https://moved.example.test/pub/"
 let uploadLimit = 0
 let uploadBase = fileHost
 let uploads = []
@@ -3034,11 +3035,22 @@ let heldUpload
 let cancelledUpload
 
 async function takeUpload(req, res) {
-  const name = new URL(req.url, "http://fixture").searchParams.get("name")
+  const query = new URL(req.url, "http://fixture").searchParams
+  const name = query.get("name")
+  const approved = query.get("readBase")
+  assert.equal(query.get("configuration"), approved === fileHost ? "first" : "second")
+  if (approved !== uploadBase) {
+    assert.equal(approved, fileHost)
+    assert.equal(uploadBase, movedHost)
+    assert.equal(name, "panel-cases.json")
+    res.writeHead(409, { "Content-Type": "application/json" })
+    return res.end(JSON.stringify({ code: "destination_changed" }))
+  }
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const bytes = Buffer.concat(chunks)
   const size = bytes.length
+  if (uploadBase === movedHost) assert.deepEqual(bytes, readFileSync(new URL("./panel-cases.json", import.meta.url)))
   if (name === "image.png") assert.deepEqual(bytes, readFileSync(new URL("../public/icon-192.png", import.meta.url)))
   if (name === "clip.mov") assert.equal(bytes.toString(), "original video")
   if (req.headers["content-type"]?.startsWith("image/")) {
@@ -3072,7 +3084,7 @@ async function takeUpload(req, res) {
   }
   const saved = name.replaceAll(" ", "-")
   res.writeHead(201)
-  res.end(JSON.stringify({ url: fileHost + "uploads/k3wq9d2mzp7abc5x/" + encodeURIComponent(saved), name: saved, size }))
+  res.end(JSON.stringify({ url: uploadBase + "uploads/k3wq9d2mzp7abc5x/" + encodeURIComponent(saved), name: saved, size }))
 }
 
 async function checkDisplayP3(images) {
@@ -3106,7 +3118,7 @@ function uploadStream(start) {
   const steps = [
     phase("stopped"), phase("ready"),
     cancel.received.promise, phase("stopped"), cancel.closed.promise, phase("ready"),
-    held.promise, Promise.resolve(() => { uploadBase = "chat" }),
+    held.promise, Promise.resolve(() => { uploadBase = movedHost }), Promise.resolve(() => { uploadBase = "chat" }),
   ]
   return (path, res) => {
     if (res.req.method === "POST") assert(!path.endsWith("/messages"), "an attachment sent a chat message")
@@ -3142,7 +3154,7 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": {
-      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: uploadBase, limit: uploadLimit } : { status: "disabled", limit: 0 }
+      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: uploadBase, configuration: uploadBase === fileHost ? "first" : "second", limit: uploadLimit } : { status: "disabled", limit: 0 }
       return res.end(JSON.stringify({ username: "fox", uploadLimit, localHosting }))
     }
     case "/api/preferences":
@@ -3977,6 +3989,19 @@ async function composerUploads(url) {
     await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await field.inputValue(), "spruce draft")
     await advance(url)
+    await field.press("End")
+    const refused = page.waitForResponse(response => response.url().includes("/api/uploads?") && response.status() === 409)
+    await drop(field, ["panel-cases.json"])
+    await refused
+    await action("Allow uploads").waitFor()
+    assert.equal(await field.inputValue(), "spruce draft")
+    assert.equal(uploads.at(-1).name, "notices.mjs")
+    const moved = await approve("Allow uploads", [url + "/", movedHost + "uploads/"])
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value.includes("panel-cases.json"))
+    const resumed = await field.inputValue()
+    assert.equal(resumed, "spruce draft " + movedHost + "uploads/k3wq9d2mzp7abc5x/panel-cases.json ")
+    await field.fill("spruce draft")
+    await advance(url)
     const refreshed = page.waitForResponse(response => response.url().endsWith("/api/auth/me"))
     await page.evaluate(() => window.dispatchEvent(new Event("online")))
     await refreshed
@@ -3991,9 +4016,9 @@ async function composerUploads(url) {
     assert.deepEqual(uploads, [
       ...["picker-keys.json", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
       { name: "image.png", size: image.length }, { name: "clip.mov", size: video.buffer.length },
-      ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
+      ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
-    return { menu, imageModes, destination, original, changed, control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
+    return { menu, imageModes, destination, original, moved, resumed, changed, control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
   } finally {
     await browser.close()
   }

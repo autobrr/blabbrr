@@ -1568,7 +1568,7 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
     let upload = chat
         .effects
         .iter()
-        .position(|e| matches!(e, Effect::Http { path, file: Some(file), timeout_ms: 600000, .. } if path == "/api/uploads?name=cat.png" && file == "upload:1"))
+        .position(|e| matches!(e, Effect::Http { path, file: Some(file), timeout_ms: 600000, .. } if path == "/api/uploads?name=cat.png&readBase=unverified&configuration=unverified" && file == "upload:1"))
         .unwrap_or_else(|| panic!("{:?}", chat.effects));
     let Effect::Http { id, .. } = chat.effects.remove(upload) else {
         unreachable!()

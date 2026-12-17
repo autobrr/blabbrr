@@ -308,7 +308,7 @@ const signInPolicy = {
   autoRedirect: z.boolean().optional(),
 }
 const localHosting = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("enabled"), limit: z.number().int().positive(), readBase: z.union([z.literal("chat"), z.string().regex(/^https?:\/\/[^/]+\//i)]) }),
+  z.object({ status: z.literal("enabled"), limit: z.number().int().positive(), configuration: z.string().min(1).optional(), readBase: z.union([z.literal("chat"), z.string().regex(/^https?:\/\/[^/]+\//i)]) }),
   z.object({ status: z.enum(["disabled", "unavailable", "full"]), limit: z.literal(0), readBase: z.string().optional() }),
 ])
 export const account = z.object({

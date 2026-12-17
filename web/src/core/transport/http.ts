@@ -75,7 +75,7 @@ const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
 const slowestUploadBytesPerSecond = 32_000
 
-export type ApiFailure = "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
+export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
 
 export class ApiError extends Error {
   readonly failure: ApiFailure
@@ -208,7 +208,7 @@ export type Api = {
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
   readonly removeDestination: (version: UploadVersion) => Promise<undefined>
-  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, readBase?: string, external?: { destination: Destination; current(): boolean }) => Promise<Uploaded>
+  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, hosting?: { readBase: string; configuration?: string }, external?: { destination: Destination; current(): boolean }) => Promise<Uploaded>
 }
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
@@ -296,6 +296,9 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
 async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
   const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
   if (status < 200 || status >= 300) {
+    if (status === 409 && path.startsWith("/api/uploads?") && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "destination_changed") {
+      throw new ApiError("destinationChanged", "The upload destination changed.", status)
+    }
     if (status === 409 && path.startsWith("/api/upload-destinations/")) {
       throw new ApiError("rejected", "The destination changed or is unavailable. Check it in Settings.", status)
     }
@@ -427,7 +430,7 @@ export function createApi(options: ApiOptions = {}): Api {
       return request(change.version ? "PUT" : "POST", "/api/upload-destinations" + (change.version ? "/" + change.version.id : ""), destination, { body: change, sensitive: true })
     },
     removeDestination: version => request("DELETE", "/api/upload-destinations/" + version.id, nothing, { body: version }),
-    upload: async ({ name, size, file, cleaned, type }, onCancel, readBase, external) => {
+    upload: async ({ name, size, file, cleaned, type }, onCancel, hosting, external) => {
       const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)
       if (external) {
         const { version, service, uploadBase, readBase } = external.destination
@@ -455,7 +458,9 @@ export function createApi(options: ApiOptions = {}): Api {
         }
         return { url: readBase + filename, size, name }
       }
-      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, size, mediaType: cleaned, timeoutMs, onCancel })
+      const readBase = hosting?.readBase
+      const query = new URLSearchParams({ name, readBase: readBase ?? "unverified", configuration: hosting?.configuration ?? "unverified" })
+      const saved = await request("POST", `/api/uploads?${query.toString()}`, uploaded, { file, size, mediaType: cleaned, timeoutMs, onCancel })
       const whole = /^https?:\/\//i.test(saved.url)
       const base = readBase === "chat" ? "" : readBase
       const path = base === undefined && whole ? saved.url.slice(saved.url.lastIndexOf("/uploads/") + 1) : saved.url.slice(base?.length ?? 0)

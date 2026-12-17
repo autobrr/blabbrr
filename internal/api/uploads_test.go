@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,7 +77,7 @@ func uploadServer(t *testing.T, limit int64, config Config) (http.Handler, http.
 	t.Cleanup(func() { _ = files.Close() })
 	parts.Uploads = files
 	raw := New(parts, config)
-	return signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw
+	return signedIn{next: raw, cookie: setUp(t, raw, config.Public.ChatAddress(config.Base.Path()))}, raw
 }
 
 func TestAnUploadedFileIsServedToAnyoneWhoHasItsLink(t *testing.T) {
@@ -267,6 +268,52 @@ func TestUploadLinksStartAtThePublicAddressOrFollowTheBasePath(t *testing.T) {
 	for _, bad := range []string{"chat.example.com", "ftp://chat.example.com/", "https://", "/blabbrr/", "https://user:secret@chat.example.com/", "https://chat.example.com/?x=1", "https://chat.example.com/?", "https://chat.example.com/#top", "https://chat .example.com/"} {
 		if parsed, err := ParsePublic(bad, ""); !errors.Is(err, ErrBadPublic) {
 			t.Errorf("ParsePublic(%q) gave %+v (%v), want it refused", bad, parsed, err)
+		}
+	}
+}
+
+func TestUploadRequiresTheApprovedHostingBeforeReadingTheFile(t *testing.T) {
+	const chat = "https://chat.test/"
+	var previous string
+	for _, files := range []string{"", "https://files.test/pub/", "https://files.test/other/"} {
+		public, err := ParsePublic(chat, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		member, _ := uploadServer(t, uploadLimit, Config{Public: public})
+		me := send(t, member, http.MethodGet, chat+"api/auth/me", nil)
+		var account struct {
+			Local struct {
+				ReadBase      string `json:"readBase"`
+				Configuration string `json:"configuration"`
+			} `json:"localHosting"`
+		}
+		if err := json.Unmarshal(me.Body.Bytes(), &account); err != nil {
+			t.Fatal(err)
+		}
+		revision := account.Local.Configuration
+		if revision == "" || revision == previous {
+			t.Fatalf("expected a distinct hosting revision, got %q", revision)
+		}
+		previous = revision
+		path := chat + "api/uploads?name=note"
+		base := "&readBase=" + url.QueryEscape(account.Local.ReadBase)
+		version := "&configuration=" + revision
+		for _, identity := range []string{
+			base, version, base + "&configuration=old", "&readBase=chat" + version,
+			base + base + version, base + version + version,
+			"&readBase=&configuration=", "&readBase=%zz&configuration=%zz",
+		} {
+			reads := 0
+			response := send(t, member, http.MethodPost, path+identity, counted{strings.NewReader("words"), &reads})
+			if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"code":"destination_changed"`) || reads != 0 {
+				t.Fatalf("%q got %d %s after %d reads", identity, response.Code, response.Body.String(), reads)
+			}
+		}
+		for _, identity := range []string{base + version, ""} {
+			if saved := put(t, member, path+identity, "words"); !strings.HasPrefix(saved.URL, account.Local.ReadBase+"uploads/") {
+				t.Fatalf("unexpected link %q", saved.URL)
+			}
 		}
 	}
 }

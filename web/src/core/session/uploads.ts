@@ -21,7 +21,7 @@ type Item = {
     | { kind: "choice"; source: Attachment; prompt: Extract<UploadPrompt, { kind: "image" }> }
     | { kind: "alternative"; source: Attachment; output: Attachment; prompt: Extract<UploadPrompt, { kind: "format" }> }
     | { kind: "ready"; output: Attachment; warnOriginal: boolean; confirmed?: boolean; failed?: boolean; prompt?: Exclude<UploadPrompt, { kind: "image" | "format" }> }
-    | { kind: "sending" | "refused"; output: Attachment }
+    | { kind: "sending" | "refused" | "changed"; output: Attachment }
 }
 type Queue = {
   items: Item[]
@@ -34,6 +34,7 @@ export function createUploads(
   state: () => SessionState,
   patch: (change: Partial<SessionState>) => void,
   requestFailure: () => (error: unknown) => boolean,
+  refreshHosting: () => void,
   { uploadDevice: device, prepareUpload: prepare = file => Promise.resolve(file), image }: SessionOptions,
   newTag: () => string,
 ) {
@@ -65,7 +66,7 @@ export function createUploads(
     if (hosting.status !== "enabled") return false
     const key = "blabbrr.upload." + JSON.stringify([device.site, state().username, "built-in"])
     try {
-      return device.approval(key, hosting.readBase, save)
+      return device.approval(key, JSON.stringify([hosting.readBase, hosting.configuration]), save)
     } catch {
       return false
     }
@@ -115,6 +116,8 @@ export function createUploads(
 
   function reconcile(routesChanged: boolean) {
     const { buffers, localHosting } = state()
+    const refused = routesChanged && [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "changed")
+    const stillValid = (route: Route) => !(refused && route.local) && available(route, state())
     for (const [room, queue] of rooms) {
       if (!buffers.some(b => b.id === room && !b.closed)) {
         const sending = queue.items[0]?.phase.kind === "sending"
@@ -124,16 +127,25 @@ export function createUploads(
         const previous = queue.items[0]
         const batches = new Set(queue.items.map(item => item.batch))
         for (const batch of batches) {
-          if (batch.route ? available(batch.route, state()) : batch.choices.every(choice => available(choice, state()))) batches.delete(batch)
+          if (batch.route ? stillValid(batch.route) : batch.choices.every(stillValid)) batches.delete(batch)
         }
         if (batches.size) {
+          const before = queue.items.length
           queue.items = queue.items.filter(item => {
+            if (item.phase.kind === "changed") {
+              if (localHosting.limit > 0) {
+                const route = { local: localHosting }
+                item.batch = { route, choices: [route] }
+                return true
+              }
+              if (localHosting.status === "checking" || localHosting.status === "full" || localHosting.status === "unavailable") return true
+            }
             if (!batches.has(item.batch)) return true
             item.abort?.()
             finish(item)
             return false
           })
-          patch({ notice: previous?.phase.kind === "sending" && batches.has(previous.batch)
+          if (queue.items.length < before) patch({ notice: previous?.phase.kind === "sending" && batches.has(previous.batch)
             ? "Upload settings changed. The file may already be public."
             : "Upload settings changed. Uploads were stopped." })
           publish(room, queue)
@@ -248,6 +260,10 @@ export function createUploads(
       return prepareImage(room, queue, item, output)
     }
     const current = state().localHosting
+    const changed = item.phase.kind === "changed"
+    if (item.phase.kind === "changed" && current.limit > 0) {
+      item.phase = { kind: "ready", output: item.phase.output, warnOriginal: false }
+    }
     if (item.phase.kind !== "ready" || current.status === "checking") return
     if (!available(route, state())) {
       drop(room, queue)
@@ -259,7 +275,7 @@ export function createUploads(
       patch({ notice: `${name} is larger than the ${sizeLabel(current.limit)} this server takes.` })
     } else if (item.phase.prompt) {
       return
-    } else if (!item.phase.confirmed && !approved(route, false)) {
+    } else if (changed || (!item.phase.confirmed && !approved(route, false))) {
       const base = current.status === "enabled" ? current.readBase : null
       item.phase.prompt = route.external
         ? { id: ++attempt, kind: "external", browser: device.browser !== false, name: route.external.name, uploadBase: route.external.uploadBase, readBase: route.external.readBase }
@@ -275,7 +291,7 @@ export function createUploads(
       const confirmed = item.phase.confirmed
       item.phase = { kind: "sending", output: file }
       try {
-        const saved = await api.upload(file, abort => { item.abort = abort }, current.status === "enabled" ? current.readBase : undefined, route.external && {
+        const saved = await api.upload(file, abort => { item.abort = abort }, route.local?.status === "enabled" ? route.local : undefined, route.external && {
           destination: route.external,
           current: () => queue.items[0] === item && state().localHosting.status !== "checking" && available(route, state()) && (confirmed || approved(route, false)),
         })
@@ -284,6 +300,12 @@ export function createUploads(
         item.attached(saved.url)
       } catch (error) {
         if (queue.items[0] !== item) return
+        if (route.local && error instanceof ApiError && error.failure === "destinationChanged") {
+          item.abort = undefined
+          item.phase = { kind: "changed", output: file }
+          refreshHosting()
+          return
+        }
         if (error instanceof ApiError && error.failure === "unauthorized") item.phase = { kind: "refused", output: file }
         if (refused(error)) return
         if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) {
