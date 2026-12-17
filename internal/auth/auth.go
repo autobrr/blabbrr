@@ -307,9 +307,13 @@ func (a *Accounts) CheckSession(ctx context.Context, id string) (Session, error)
 	return a.eligible(ctx, id, session)
 }
 
+func (a *Accounts) AllowsSession(session domain.SignInSession) bool {
+	return a.allows(session.Method, session.Identity, session.HasPassword) &&
+		sameStamp(Pass(session.Stamp), session.AccountStamp) && a.now().UnixMilli() < int64(session.Expires)
+}
+
 func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignInSession) (Session, error) {
-	allowed := a.allows(session.Method, session.Identity, session.HasPassword)
-	if !allowed || !sameStamp(Pass(session.Stamp), session.AccountStamp) || a.now().UnixMilli() >= int64(session.Expires) {
+	if !a.AllowsSession(session) {
 		if err := a.RevokeSession(ctx, id); err != nil {
 			return Session{}, err
 		}
