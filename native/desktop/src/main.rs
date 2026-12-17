@@ -20,6 +20,7 @@ mod composer;
 mod confirmation;
 mod conversation;
 mod drawer;
+mod frame;
 mod gate;
 mod history;
 mod media;
@@ -78,6 +79,7 @@ struct Window {
     alerts: alerts::Alerts,
     device: Option<Box<dyn alerts::Device>>,
     tray: tray::Tray,
+    frame: frame::Watch,
     notices: notices::Notices,
     copied: HashMap<u64, f64>,
     flash: Option<message::Flash>,
@@ -118,6 +120,8 @@ impl Window {
         self.focused = focused;
         if focused {
             self.check_device(tx);
+        } else {
+            self.save_frame();
         }
         self.read();
     }
@@ -831,6 +835,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 }
 
 fn app() -> App<Window> {
+    let demo = env::var_os("BLABBRR__DEMO_PASSWORD").is_some();
+    let opening = frame::Frame::opening(&if cfg!(test) || demo {
+        json!({})
+    } else {
+        account::saved_settings()
+    });
     let app = App::new(AppSpec {
         fonts: theme::FONTS,
         poll: Some(|s: &mut Window, now, tx| {
@@ -841,11 +851,14 @@ fn app() -> App<Window> {
             s.poll_flash(now, tx);
             s.poll_notices(now, tx) || preview || copied || permission || search
         }),
-        ..AppSpec::new("blabbrr", (1140., 760.), Window::default, view)
+        ..AppSpec::new("blabbrr", opening.size, Window::default, view)
     })
     .on_focus(Window::focus_changed)
     .on_visibility(|s, visible, _| {
         s.hidden = !visible;
+        if !visible {
+            s.save_frame();
+        }
         if s.chat.auth == Auth::Open {
             s.chat.apply(json!({"op":"visibility","visible":visible}));
             s.read();
@@ -857,14 +870,17 @@ fn app() -> App<Window> {
         }
     })
     .on_key_capture(Window::panel_shortcut)
+    .maximized(opening.maximized)
+    .on_window_geometry(Window::window_geometry)
     .on_close_request(Window::close_requested)
+    .on_quit(|s, _| s.save_frame())
     .turn_scope(|_| {}, Window::refresh_tray)
     .chrome(rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
     });
     let handle = app.handle();
-    if !cfg!(test) && env::var_os("BLABBRR__DEMO_PASSWORD").is_none() {
+    if !cfg!(test) && !demo {
         account::notifications(handle.clone())
     }
     app.init(move || Window::initialize(handle))
