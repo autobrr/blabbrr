@@ -94,6 +94,7 @@ var custom = Preset{
 }
 
 type Setup struct {
+	Name   string
 	Values map[string]string
 	// Secrets holds the values that the invite commands name as ${secret:name}.
 	Secrets      map[string]string
@@ -210,6 +211,13 @@ func (p Preset) Plan(setup Setup) (domain.NetworkConfig, error) {
 	name := p.Name
 	if p.ID == CustomID {
 		name = host
+		if strings.TrimSpace(setup.Name) != "" {
+			typed, ok := domain.CleanNetworkName(setup.Name)
+			if !ok {
+				return domain.NetworkConfig{}, fmt.Errorf("%w: keep the network's name on one line, within 64 characters", ErrInvalid)
+			}
+			name = typed
+		}
 	}
 	config := domain.NetworkConfig{
 		Name:    name,

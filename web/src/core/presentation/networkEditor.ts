@@ -10,7 +10,7 @@ type State = "none" | "saved" | "unreadable"
 
 export type Invite = { key: number; value: string; id?: string }
 
-export type Draft = Pick<NetworkSettings, "address" | "tls" | "nick" | "account" | "website"> & {
+export type Draft = Pick<NetworkSettings, "name" | "address" | "tls" | "nick" | "account" | "website"> & {
   accountPassword: string | null
   serverPassword: string | null
   invites: Invite[]
@@ -24,9 +24,9 @@ const secretKey = "secret-"
 type PasswordKey = "accountPassword" | "serverPassword"
 
 export function initial(settings: NetworkSettings): Draft {
-  const { address, tls, nick, account, website, inviteCommands, invites } = settings
+  const { name, address, tls, nick, account, website, inviteCommands, invites } = settings
   return {
-    address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
+    name, address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
     inviteBase: invites?.map(({ id }) => id) ?? [],
     inviteRevision: settings.inviteRevision ?? "",
     invites: invites?.map(({ id, template }, key) => ({ key, id, value: template ?? "" })) ?? inviteCommands.map((value, key) => ({ key, value })),
@@ -53,6 +53,7 @@ function names(draft: Draft): string[] {
 type InviteEdit = { id?: string; text?: string }
 
 export type Change = {
+  name: string
   address: string
   tls: boolean
   nick: string
@@ -69,6 +70,7 @@ export type Change = {
 
 export function change(draft: Draft): Change {
   const edit = {
+    name: draft.name.trim(),
     address: draft.address.trim(),
     tls: draft.tls,
     nick: draft.nick.trim(),
@@ -150,6 +152,7 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
     ? ` Command ${pending[0]} runs once and disappears after sending.`
     : ` Commands ${list(pending)} run once and disappear after sending.`
   const fields = [
+    { kind: "text", key: "name", label: "Name", required: true, hint: "What blabbrr calls this network in the sidebar and in Settings." },
     { kind: "text", key: "address", label: "Server", required: true, hint: "The address and port, like irc.example.org:6697." },
     { kind: "check", key: "tls", label: "Use an encrypted connection (TLS)" },
     { kind: "text", key: "nick", label: "Nick", required: true },
@@ -186,8 +189,8 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
 }
 
 function invalid(draft: Draft, used: readonly string[], known: ReadonlyMap<string, State>) {
-  for (const key of ["address", "nick"] as const) {
-    if (!draft[key]) return { field: key, reason: "Fill in this field." }
+  for (const key of ["name", "address", "nick"] as const) {
+    if (!draft[key].trim()) return { field: key, reason: "Fill in this field." }
   }
   for (const row of draft.invites) {
     if (!draft.legacy && /\$\{secret:[^}]*$/.test(row.value)) {

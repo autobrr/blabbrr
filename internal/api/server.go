@@ -556,6 +556,7 @@ func (s *Server) presets(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Preset       string            `json:"preset"`
+		Name         string            `json:"name"`
 		Values       map[string]string `json:"values"`
 		Secrets      map[string]string `json:"secrets"`
 		Channels     []string          `json:"channels"`
@@ -577,7 +578,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	if body.TLS != nil {
 		preset.TLS = *body.TLS
 	}
-	config, err := preset.Plan(presets.Setup{Values: body.Values, Secrets: body.Secrets, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
+	config, err := preset.Plan(presets.Setup{Name: body.Name, Values: body.Values, Secrets: body.Secrets, Channels: body.Channels, JoinAnnounce: body.JoinAnnounce})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -609,6 +610,7 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Name            string               `json:"name"`
 		Address         string               `json:"address"`
 		TLS             bool                 `json:"tls"`
 		Nick            string               `json:"nick"`
@@ -630,6 +632,7 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
+		Name:            body.Name,
 		Address:         body.Address,
 		TLS:             body.TLS,
 		Nick:            body.Nick,

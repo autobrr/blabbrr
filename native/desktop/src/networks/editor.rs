@@ -7,6 +7,7 @@ impl Form {
         let password =
             |key: &str| (!self.on(&format!("clear-{key}"))).then(|| self.get(key).to_owned());
         NetworkDraft {
+            name: self.get("name").into(),
             address: self.get("address").into(),
             nick: self.get("nick").into(),
             tls: self.on("tls"),
@@ -49,6 +50,7 @@ impl Window {
             self.form.error = "Network unavailable".into();
             return;
         };
+        self.form.set("name", draft.name);
         self.form.set("address", draft.address);
         self.form.set("account", draft.account);
         self.form.set("nick", draft.nick);

@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 type (
 	NetworkID int64
@@ -333,6 +337,14 @@ func Fold(name string) string {
 
 func IsChannelName(target string) bool {
 	return target != "" && strings.ContainsRune("#&!+", rune(target[0]))
+}
+
+func CleanNetworkName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 64 || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) {
+		return "", false
+	}
+	return name, true
 }
 
 type ChannelConfig struct {

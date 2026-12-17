@@ -41,3 +41,23 @@ it("includes the feed command only while joining the feed and preserves channel 
   expect(request(draft).values).toEqual(values)
   expect(request(draft).secrets).toEqual({ irc_key: "sample" })
 })
+
+it("names another network only when the person types a name", () => {
+  const custom = preset.parse({
+    id: "custom", name: "Another network", network: "Any IRC server", tls: true, address: "",
+    chat: [], announce: [], fields: [{ name: "nick", label: "Nick", required: true }],
+  })
+  const draft = initial(custom)
+  draft.fields.address = "irc.example.test:6697"
+  draft.fields["field-nick"] = "fox"
+  expect(panel(draft, false, String).main.map(({ key }) => key)).toEqual(["address", "tls", "setup-name", "field-nick", "setup-channels"])
+  expect(panel(draft, false, String).invalid).toBeUndefined()
+  expect(request(draft)).not.toHaveProperty("name")
+  draft.fields["setup-name"] = "  Friends  "
+  expect(request(draft).name).toBe("Friends")
+  const listed = initial(tracker)
+  listed.fields["setup-name"] = "Friends"
+  expect(request(listed)).not.toHaveProperty("name")
+  const view = panel(listed, false, String)
+  expect([...view.main, ...view.more].map(({ key }) => key)).not.toContain("setup-name")
+})

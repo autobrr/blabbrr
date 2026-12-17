@@ -209,6 +209,26 @@ func TestAnotherNetworkIsPlannedFromAServerAndANick(t *testing.T) {
 		}
 	}
 	custom.Address = "irc.example.invalid:6697"
+	named, err := custom.Plan(Setup{Name: "  Friends  ", Values: map[string]string{FieldNick: "reader"}})
+	if err != nil || named.Name != "Friends" {
+		t.Errorf("a setup named Friends planned %q (%v), want the typed name without the padding", named.Name, err)
+	}
+	for _, name := range []string{"two\nlines", "two\u2028lines", "two\u2029paragraphs", strings.Repeat("n", 65)} {
+		if _, err := custom.Plan(Setup{Name: name, Values: map[string]string{FieldNick: "reader"}}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a setup named %q gave %v, want a refusal", name, err)
+		}
+	}
+	listed, err := Find(catalog.Presets[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, field := range listed.Fields {
+		values[field.Name] = "reader"
+	}
+	if kept, err := listed.Plan(Setup{Name: "Friends", Values: values}); err != nil || kept.Name != listed.Name {
+		t.Errorf("a listed tracker set up with a name planned %q (%v), want its own name %q", kept.Name, err, listed.Name)
+	}
 	if _, err := custom.Plan(Setup{Values: map[string]string{}}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a setup without a nick gave %v, want a refusal", err)
 	}

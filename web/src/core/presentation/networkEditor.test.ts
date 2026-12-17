@@ -20,6 +20,16 @@ const secrets = (view: ReturnType<typeof panel>) => view.fields.flatMap((field) 
 const rows = (view: ReturnType<typeof panel>) => view.fields.flatMap((field) => (field.kind === "invites" ? field.rows : []))
 
 describe("editing a network", () => {
+  it("renames a network without reconnecting and requires a name", () => {
+    const draft = initial(current)
+    expect(panel(current, draft, false).fields[0]).toMatchObject({ kind: "text", key: "name", label: "Name", required: true })
+    draft.name = "  Friends  "
+    expect(change(draft).name).toBe("Friends")
+    expect(panel(current, draft, false)).toMatchObject({ action: "Save", invalid: null })
+    draft.name = "  "
+    expect(panel(current, draft, false).invalid?.field).toBe("name")
+  })
+
   it("keeps a saved command by its id and never needs its text", () => {
     const draft = initial(current)
     expect(draft.invites.map(({ value }) => value)).toEqual(["bot join ${secret:irc_key}", "", ""])

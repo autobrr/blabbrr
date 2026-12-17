@@ -98,6 +98,7 @@ export type SendBody = { follow?: true; text: string; clientTag: string; replyTo
 
 export type NetworkSetup = {
   preset: string
+  name?: string
   values: Record<string, string>
   secrets?: Record<string, string>
   channels: string[]
@@ -107,6 +108,7 @@ export type NetworkSetup = {
 }
 
 export type NetworkEdit = {
+  name: string
   address: string
   tls: boolean
   nick: string
