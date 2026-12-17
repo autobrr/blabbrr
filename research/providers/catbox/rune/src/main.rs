@@ -163,23 +163,27 @@ fn build_multipart_delete(boundary: &str, userhash: &str, files: &str) -> Vec<u8
     body
 }
 
-fn build_rune_client(timeout_secs: u64) -> Result<Client, reqwest::Error> {
+fn build_rune_client(timeout_secs: u64, user_agent: Option<&str>) -> Result<Client, reqwest::Error> {
     // Mirrors native/core/src/transport.rs uploader configuration:
     // no_proxy, no redirects, no cookies, rustls-tls.
-    Client::builder()
+    let mut builder = Client::builder()
         .no_proxy()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(6))
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
+        .timeout(Duration::from_secs(timeout_secs));
+    if let Some(ua) = user_agent {
+        builder = builder.user_agent(ua);
+    }
+    builder.build()
 }
 
 async fn verify_signed_out_get(
     url: &str,
     expected_sha256: &str,
     expected_len: usize,
+    user_agent: Option<&str>,
 ) -> Result<RetrievalCheck, String> {
-    let client = build_rune_client(20).map_err(|e| e.to_string())?;
+    let client = build_rune_client(20, user_agent).map_err(|e| e.to_string())?;
     let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
     let content_type = resp
@@ -213,6 +217,16 @@ fn has_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
 
+fn format_err_chain(e: &reqwest::Error) -> String {
+    let mut parts = Vec::new();
+    let mut cur: Option<&dyn std::error::Error> = Some(e);
+    while let Some(err) = cur {
+        parts.push(err.to_string());
+        cur = err.source();
+    }
+    parts.join(" -> ")
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = env::args().collect();
@@ -238,6 +252,7 @@ async fn main() {
         std::process::exit(2);
     }
 
+    let user_agent = arg_val(&args, "--user-agent");
     let userhash = env::var("CATBOX_USERHASH").ok().filter(|v| !v.is_empty());
     let boundary = format!(
         "----BlabbrrCatboxEval{}",
@@ -281,7 +296,8 @@ async fn main() {
                 &mime,
                 &file_bytes,
             );
-            let client = build_rune_client(timeout_secs).expect("build reqwest client");
+            let client = build_rune_client(timeout_secs, user_agent.as_deref())
+                .expect("build reqwest client");
             let mode = if userhash.is_some() {
                 "account"
             } else {
@@ -314,7 +330,7 @@ async fn main() {
                         reason: Some(if e.is_timeout() {
                             "timeout".to_string()
                         } else {
-                            "connection_or_transport_error".to_string()
+                            format!("transport_error: {}", format_err_chain(&e))
                         }),
                         body_preview: None,
                         set_cookie_present: false,
@@ -420,7 +436,9 @@ async fn main() {
             };
 
             if verify_get && let Some(ref url) = raw_url {
-                match verify_signed_out_get(url, &sha256, payload_bytes).await {
+                match verify_signed_out_get(url, &sha256, payload_bytes, user_agent.as_deref())
+                    .await
+                {
                     Ok(check) => out.retrieval = Some(check),
                     Err(err) => {
                         out.reason = Some(format!("retrieval_error:{err}"));
@@ -478,7 +496,8 @@ async fn main() {
                 std::process::exit(2);
             });
             let body = build_multipart_delete(&boundary, &hash, &files);
-            let client = build_rune_client(20).expect("build reqwest client");
+            let client = build_rune_client(20, user_agent.as_deref())
+                .expect("build reqwest client");
             let resp = client
                 .post(endpoint)
                 .header(
@@ -504,6 +523,14 @@ async fn main() {
                 }))
                 .unwrap()
             );
+        }
+        "get-public" => {
+            let client = build_rune_client(15, user_agent.as_deref())
+                .expect("build reqwest client");
+            match client.get(endpoint).send().await {
+                Ok(r) => println!("status={} ct={:?}", r.status(), r.headers().get(header::CONTENT_TYPE)),
+                Err(e) => println!("error={}", format_err_chain(&e)),
+            }
         }
         _ => {
             eprintln!("Unknown subcommand: {subcmd}");

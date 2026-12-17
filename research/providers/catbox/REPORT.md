@@ -7,9 +7,14 @@
 
 ## Verdict
 
-**Unresolved — withheld pending Phase 2 live authorization.**
+**Unsuitable** for voluntary direct uploads across both blabbrr clients.
 
-Per [#152](https://github.com/autobrr/blabbrr/issues/152) and [#51](https://github.com/autobrr/blabbrr/issues/51), API documentation and offline mocks cannot establish whether the browser can read a live cross-origin upload response or how Catbox behaves on real direct HTTPS transfers. Phase 1 (terms review, API review, and offline dual-client harness verification) is complete. No files have been uploaded to Catbox.
+### Summary of Decision
+
+1. **Web client blocked by missing CORS (`Access-Control-Allow-Origin`) — with an orphan-upload hazard:** Live direct HTTPS `POST https://catbox.moe/user/api.php` from Chromium on a separate local origin transmitted the file without a preflight (CORS-safelisted `multipart/form-data`), received **`HTTP 200 OK` with no `Access-Control-Allow-Origin` header**, and was blocked by Chromium (`TypeError: Failed to fetch` / `MissingAllowOriginHeader`). The web app cannot read the returned public link, and failed browser attempts still upload and orphan the user's file publicly on Catbox for up to 2 years of inactivity without returning a URL or offering API deletion.
+2. **Server relay is out of scope:** Per [#51](https://github.com/autobrr/blabbrr/issues/51) and [#152](https://github.com/autobrr/blabbrr/issues/152), both clients must upload directly without a blabbrr server relay. Because direct browser uploads cannot read responses, Catbox fails the dual-client requirement.
+3. **Rune works only with an explicit `User-Agent`:** Rune's current `reqwest` uploader (`native/core/src/transport.rs`) omits `User-Agent`, which Catbox's nginx immediately drops with a TLS unexpected EOF (nginx `444`). Once an explicit `User-Agent` is supplied, Rune anonymous uploads, strict link validation, signed-out retrieval (`files.catbox.moe`), and blocked-extension refusal (`HTTP 412`) all succeed.
+4. **Compounding operational/policy drawbacks:** Non-commercial-only terms without written approval; anonymous uploads cannot be deleted via API (2-year idle retention, $5/file manual removal fee); `userhash` is an unscoped full-account credential (grants delete and album edits); widespread ISP/DNS blocks documented in Catbox's own FAQ.
 
 ---
 
@@ -68,10 +73,9 @@ From <https://catbox.moe/tools.php>, <https://catbox.moe/>, <https://catbox.moe/
   - If ever integrated, it must be stored encrypted at rest, never returned in ordinary settings reads, never logged/cached/inserted into drafts or IRC, and accompanied by a warning equivalent to Zipline's full-account token warning in [#51](https://github.com/autobrr/blabbrr/issues/51).
 - **Plain-text API errors on HTTP 200:**
   - Catbox returns plain text (not JSON) and can return error strings on HTTP 200 (as well as 412/400/500). Clients must strictly validate the trimmed response body as a single-line `https://files.catbox.moe/<filename>` URL with no credentials, query, fragment, or control characters, rejecting any non-matching 2xx text as an API failure.
-- **Browser CORS & orphan-upload hazard (unverified live — Phase 2 critical check):**
+- **Browser CORS & orphan-upload hazard (verified live in Phase 2 — see Section 4):**
   - A `POST` with `multipart/form-data` and no custom headers is a CORS-safelisted ("simple") request — browsers send the upload **without an `OPTIONS` preflight**.
-  - If `https://catbox.moe/user/api.php` does not return `Access-Control-Allow-Origin` matching the web app's origin (or `*`), Chromium will **still transmit the file bytes** to Catbox and then **block JavaScript from reading the response URL**, creating an orphaned public file on Catbox with no link returned to the user.
-  - Observation during Phase 1 public-page header inspection: a plain `GET https://catbox.moe/user/api.php` returned `HTTP/1.1 412 Precondition Failed` with **no `Access-Control-Allow-Origin` header**. While `POST` behavior must be verified live in Phase 2, this is a strong early signal that direct browser uploads may be unreadable cross-origin.
+  - Because `https://catbox.moe/user/api.php` omits `Access-Control-Allow-Origin`, Chromium **still transmits the file bytes** (Catbox returns `HTTP 200 OK`) and then **blocks JavaScript from reading the response URL** (`MissingAllowOriginHeader`), creating an orphaned public file on Catbox with no link returned to the user.
 
 ---
 
@@ -102,12 +106,32 @@ Both live entrypoints refuse non-loopback requests unless explicitly invoked wit
 
 ---
 
-## 4. Phase 2 Live Verification Plan (Awaiting Owner Authorization)
+## 4. Phase 2 Live Field Evidence (Authorized 2026-12-17)
 
-No live uploads have been performed. To resolve the verdict with real-client evidence, Phase 2 requires owner authorization for the following minimal live test plan:
+Executed anonymously (no `userhash`) with explicit owner authorization, using freshly generated 852-byte 16×16 random RGB PNGs (zero metadata, unique bytes per upload) and one 16-byte synthetic text `.exe` refusal probe. All live URLs, filenames, SHA-256 hashes, and residual exposure records are kept privately in `0600` files under `~/.cache/agent-scratch/blabbrr-providers/catbox/`.
 
-- **Payload:** Freshly generated ~852-byte 16×16 random RGB PNG with zero metadata (unique random bytes per upload to avoid Catbox deduplication).
-- **Uploads (anonymous first, default):** **2 uploads total** to `https://catbox.moe/user/api.php` (`reqtype=fileupload`, no `userhash`) — **1** from Chromium on a separate local loopback origin (`http://127.0.0.1:<port>`) and **1** from the Rune Rust harness — plus 1 signed-out `GET` per readable public link to verify byte-for-byte SHA-256 identity, `Content-Type`, cookies, and redirects, plus 1 blocked-extension refusal check (`.exe`, 16-byte synthetic text, rejected without storing).
-- **Retention & removal (anonymous):** Anonymous uploads **cannot be deleted via API** (`deletefiles` requires `userhash`); they remain publicly accessible at `https://files.catbox.moe/<id>.png` until **2 years of inactivity** (manual removal costs $5/file per FAQ). If Catbox omits CORS headers, the Chromium POST may still upload an anonymous file whose URL JS cannot read (the harness records CDP status privately in scratch).
-- **Account hash (optional):** Not required for anonymous evaluation. However, if soup prefers clean deletion of test files (and wants account-mode `userhash` + `deletefiles` verified too), providing a disposable `userhash` allows deleting uploaded test PNGs immediately via `reqtype=deletefiles` and verifying HTTP 404 afterward (0 residual exposure, provided unique random bytes avoid deduplication).
-- **Sanitization:** All live URLs, filenames, SHA-256 hashes, and residual exposure records will be stored privately under `~/.cache/agent-scratch/blabbrr-providers/catbox/` (mode `0600`) and kept completely out of `REPORT.md` and git commits.
+### Per-Client Results
+
+| Client | Test | Outcome | Observed Evidence (Sanitized) |
+| --- | --- | --- | --- |
+| **Web (Chromium, separate loopback origin `http://127.0.0.1:<port>`)** | Anonymous 852 B PNG `POST https://catbox.moe/user/api.php` (`mode: "cors"`, `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `redirect: "error"`) | **FAIL (unreadable response + orphan upload)** | 1 request sent (no `OPTIONS` preflight, no chat `Cookie`, no `Referer`). CDP `Network.responseReceivedExtraInfo` for the exact upload `requestId` recorded **`statusCode: 200`**, `Content-Type: text/html; charset=UTF-8`, `Set-Cookie` present, `Location` absent, **`Access-Control-Allow-Origin: null`**. Chromium rejected JS read with `TypeError: Failed to fetch` (CDP `net::ERR_FAILED`, `corsError: "MissingAllowOriginHeader"`). Signed-out retrieval could not run from browser JS because the returned URL was hidden. |
+| **Rune (`reqwest 0.12.28` / `rustls-tls`, no `User-Agent`, matching current `native/core/src/transport.rs`)** | Anonymous 852 B PNG & 16 B `.exe` `POST https://catbox.moe/user/api.php` (also confirmed on read-only `GET https://catbox.moe/legal.php` and `curl -H "User-Agent:"`) | **FAIL (connection dropped before PHP)** | `peer closed connection without sending TLS close_notify` (nginx `444` drop on missing/empty `User-Agent`). No file stored. |
+| **Rune (`reqwest 0.12.28` / `rustls-tls`, explicit `User-Agent: blabbrr-eval/0.1`)** | Anonymous 852 B PNG `POST https://catbox.moe/user/api.php` + signed-out `GET` of returned `files.catbox.moe` link | **PASS** | Upload returned `HTTP 200 OK`, `Set-Cookie` present (ignored — no cookie store), no `Location` redirect; plain-text body passed strict `https://files.catbox.moe/<id>.png` validation. Fresh signed-out, no-cookie, no-redirect `GET` returned `HTTP 200 OK`, `Content-Type: image/png`, no `Set-Cookie`, no `Location`, `Content-Length: 852`, exact SHA-256 byte match. |
+| **Rune (`reqwest 0.12.28` / `rustls-tls`, explicit `User-Agent: blabbrr-eval/0.1`)** | Blocked-extension refusal probe (`blocked-probe.exe`, 16 B synthetic plain text) | **PASS (refused cleanly)** | Returned `HTTP 412 Precondition Failed` with plain-text body `"Bad file type! exe isn't allowed!"` (no file stored). |
+
+### Cleanup & Residual Exposure
+
+- **Anonymous uploads cannot be deleted via API** (`reqtype=deletefiles` requires a `userhash`; manual removal of anonymous uploads costs $5/file per FAQ).
+- **Residual exposure (recorded privately in `0600` scratch `residual-exposure.json`):**
+  - 1 anonymous 852-byte random PNG (zero metadata) uploaded by Rune, publicly accessible on `files.catbox.moe` for up to **2 years of inactivity** from the 2026-12-17 verification GET.
+  - 1 anonymous 852-byte random PNG (zero metadata) transmitted by Chromium (`HTTP 200` observed in CDP before CORS blocked JS from reading the URL), orphaned publicly on Catbox for up to **2 years of inactivity**.
+  - 0 stored objects from the `.exe` probe (refused `HTTP 412`) or no-`User-Agent` attempts (dropped before PHP).
+
+---
+
+## 5. Additional Finds & Follow-Ups
+
+1. **Rune `reqwest` uploader omits `User-Agent` (`native/core/src/transport.rs`):** `Connection::connect` builds `uploader` with `reqwest::Client::builder()` without `.user_agent(...)`. Hosts behind nginx rules that drop empty `User-Agent` headers (such as Catbox, returning TLS unexpected EOF / nginx `444`) will fail from Rune unless an explicit `User-Agent` is set. Worth considering when wiring external uploaders in Rune (no production edits made in this research task).
+2. **Catbox `userhash` is an unscoped account-wide credential:** Grants upload, `deletefiles`, and full album mutation (`createalbum`/`editalbum`/`deletealbum`). Account-mode testing was intentionally skipped per owner direction (option A, anonymous only) since missing CORS already renders Catbox unsuitable for direct web uploads.
+3. **Widespread regional/ISP/DNS blocks:** Catbox's FAQ documents ongoing blocks affecting Australia, Comcast/xFi/SecurityEdge, Spectrum SecurityEdge, Rogers Advanced Security, Verizon DNS, Quad9 (`9.9.9.9`), Iran, Afghanistan, and Turkey.
+4. **No re-evaluation warranted unless Catbox adds CORS:** If Catbox later adds `Access-Control-Allow-Origin` on `POST https://catbox.moe/user/api.php`, re-evaluation would still need to weigh the non-commercial ToS restriction, 2-year undeletable anonymous retention, unscoped `userhash`, and ISP blocks.

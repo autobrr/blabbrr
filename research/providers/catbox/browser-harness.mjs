@@ -129,6 +129,7 @@ export async function launchChromium(appUrl) {
       const netEvents = {
         requests: [],
         responses: [],
+        responsesExtra: [],
         failures: [],
       };
       const reqListener = (p) => {
@@ -158,6 +159,21 @@ export async function launchChromium(appUrl) {
           });
         }
       };
+      const resExtraListener = (p) => {
+        const hdrs = {};
+        for (const [k, v] of Object.entries(p.headers || {})) {
+          hdrs[k.toLowerCase()] = v;
+        }
+        netEvents.responsesExtra.push({
+          requestId: p.requestId,
+          statusCode: p.statusCode,
+          accessControlAllowOrigin: hdrs["access-control-allow-origin"] || null,
+          contentType: hdrs["content-type"] || null,
+          contentLength: hdrs["content-length"] || null,
+          setCookiePresent: Boolean(hdrs["set-cookie"]),
+          locationPresent: Boolean(hdrs["location"]),
+        });
+      };
       const failListener = (p) => {
         netEvents.failures.push({
           requestId: p.requestId,
@@ -170,6 +186,7 @@ export async function launchChromium(appUrl) {
 
       cdp.on("Network.requestWillBeSent", reqListener);
       cdp.on("Network.responseReceived", resListener);
+      cdp.on("Network.responseReceivedExtraInfo", resExtraListener);
       cdp.on("Network.loadingFailed", failListener);
 
       const evalRes = await cdp.send("Runtime.evaluate", {
@@ -182,6 +199,7 @@ export async function launchChromium(appUrl) {
       for (const [ev, fn] of [
         ["Network.requestWillBeSent", reqListener],
         ["Network.responseReceived", resListener],
+        ["Network.responseReceivedExtraInfo", resExtraListener],
         ["Network.loadingFailed", failListener],
       ]) {
         const arr = cdp.listeners.get(ev) || [];
@@ -297,6 +315,7 @@ async function runLiveCli() {
       cdpRequestHadCookie: result.network.requests.some((r) => Boolean(r.headers?.Cookie || r.headers?.cookie)),
       cdpRequestHadReferer: result.network.requests.some((r) => Boolean(r.headers?.Referer || r.headers?.referer)),
       cdpResponses: result.network.responses.map(({ requestId, ...rest }) => rest),
+      cdpResponsesExtra: result.network.responsesExtra.map(({ requestId, ...rest }) => rest),
       cdpFailures: result.network.failures.map(({ requestId, ...rest }) => rest),
       retrieval,
       privateRecordPath: privatePath,
