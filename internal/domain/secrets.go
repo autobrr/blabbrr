@@ -219,9 +219,14 @@ func SecretReferences(template string) []string {
 	}
 }
 
+const slashInviteProblem = "slash commands can't run here. Enter the bot's nick and message without /msg"
+
 // CheckInvite reports what is wrong with a command a person entered, whether a template or a whole command.
 func CheckInvite(command string) error {
 	bot, text, found := strings.Cut(strings.TrimSpace(command), " ")
+	if strings.HasPrefix(bot, "/") {
+		return errors.New(slashInviteProblem)
+	}
 	if !found || strings.TrimSpace(text) == "" || strings.ContainsAny(command, "\r\n\x00") {
 		return errors.New("an invite command is the bot's nick, a space and the message")
 	}
@@ -306,6 +311,9 @@ func (c NetworkConfig) inviteLine(invite InviteCommand) (command, problem string
 		return "", problem
 	}
 	command = strings.TrimSpace(command)
+	if strings.HasPrefix(command, "/") {
+		return "", slashInviteProblem
+	}
 	if _, text, found := strings.Cut(command, " "); !found || strings.TrimSpace(text) == "" {
 		return "", "it needs the bot's nick, a space and the message"
 	}

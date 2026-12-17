@@ -198,6 +198,30 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     }
   })
 
+  it("keeps setup in place on resize but reveals the submit button above the keyboard", () => {
+    const { viewport, focus, host } = phone(844)
+    followVisibleHeight(host)
+    const gate = document.createElement("main")
+    gate.className = "gate"
+    const form = document.createElement("form")
+    const field = focus("input")
+    gate.append(form)
+    form.append(field)
+    gate.getBoundingClientRect = () => new DOMRect(0, 0, 320, viewport.height)
+    form.getBoundingClientRect = () => new DOMRect(16, 16, 288, 438.61)
+    field.getBoundingClientRect = () => new DOMRect(16, 172, 288, 36)
+
+    host.document.documentElement.clientHeight = 420
+    host.innerHeight = 420
+    viewport.height = 420
+    host.dispatchEvent(new Event("resize"))
+    expect(gate.scrollTop).toBe(0)
+
+    viewport.height = 360
+    viewport.dispatchEvent(new Event("resize"))
+    expect(gate.scrollTop).toBe(95)
+  })
+
   it("keeps the next field and its focus ring in its own sheet while the keyboard stays open", () => {
     const { viewport, focus, host } = phone(844)
     followVisibleHeight(host)

@@ -20,6 +20,20 @@ func TestInviteReferencesMustBeComplete(t *testing.T) {
 	}
 }
 
+func TestSavedSlashCommandsNeverBecomeMessageTargets(t *testing.T) {
+	var config NetworkConfig
+	config.AddPrivateInvite(" /oper reader disposable-password", false)
+	config.AddInvite("/msg OperServ login ${secret:key}", true)
+	config.Secrets.Put(InviteSecretField("key"), "disposable-key")
+	for _, once := range []bool{false, true} {
+		config.AddInvite("Gate invite /room", once)
+		lines, problems := config.InviteLines(once)
+		if !slices.Equal(lines, []string{"Gate invite /room"}) || len(problems) != 1 || !strings.Contains(problems[0], "without /msg") || strings.Contains(problems[0], "disposable-") {
+			t.Fatalf("once=%v: want only the valid bot message and one redacted error", once)
+		}
+	}
+}
+
 func TestInviteExpansionFitsOneLine(t *testing.T) {
 	var config NetworkConfig
 	config.AddInvite("Gate ${secret:k}${secret:k}", true)

@@ -981,6 +981,12 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 	if code, _ = call(http.MethodPut, path, invites); code != http.StatusBadRequest {
 		t.Errorf("a stale key replacement answered %d, want the whole edit rejected", code)
 	}
+	for _, command := range []string{" /msg OperServ login disposable-key", "/mode +R", "/oper reader disposable-password", "/sajoin #chat"} {
+		change := `{"address":"` + started.irc.Addr() + `","nick":"ignored","inviteRevision":"` + read.InviteRevision + `","invites":[{"text":"` + command + `"}]}`
+		if code, body = call(http.MethodPut, path, change); code != http.StatusBadRequest || !strings.Contains(body, "without /msg") || strings.Contains(body, "disposable-") {
+			t.Fatalf("a slash command answered %d, want instructions for sending a bot message without repeating the command", code)
+		}
+	}
 	if code, body = call(http.MethodPut, path, `{"address":"`+started.irc.Addr()+`","nick":"reader","inviteRevision":"`+read.InviteRevision+`","invites":[{"id":"c1","text":"Gate enter\nQUIT ${secret:irc_key}"}],"inviteSecrets":{"irc_key":"disposable-next"}}`); code != http.StatusBadRequest || strings.Contains(body, "disposable-") {
 		t.Fatalf("a command over two lines answered %d %s, want a refusal that repeats no value", code, body)
 	}
