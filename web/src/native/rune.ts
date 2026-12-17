@@ -206,9 +206,13 @@ type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
 const api = createApi({
   site: () => site,
-  exchange: (method, path, { body, file, session: change }, timeoutMs) => new Promise((resolve, reject) => {
+  exchange: (method, path, { body, file, size, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
-    effects.push({ kind: "http", id, method, path, body, file, session: change, timeoutMs })
+    effects.push({ kind: "http", id, method, path, body, file, size, session: change, timeoutMs })
+    onCancel?.(() => {
+      outstanding.delete(id)
+      reject(new Error("cancelled"))
+    })
     outstanding.set(id, (response) => {
       if (response.status === 0) reject(new ApiError("offline", "The server cannot be reached."))
       else if (response.status === -1) reject(new ApiError("timeout", "The server took too long to answer."))
@@ -235,7 +239,8 @@ type Input =
   | { op: "visibility"; visible: boolean }
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
-  | { op: "attach"; room: number; files: { path: string; name: string; size: number }[] }
+  | { op: "cancelUpload"; room: number }
+  | { op: "attach"; room: number; retry: number | null; files: { path: string; name: string; size: number }[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
@@ -431,14 +436,16 @@ export function input(raw: string) {
     case "command":
       session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
       return
+    case "cancelUpload": session.cancelUpload(event.room); return
     case "attach": {
       const { room } = event
-      const files = event.files.map(({ path, name, size }) => ({ name, size, file: path }))
+      const files = event.files.map(({ path, name, size }) => ({
+        name, size, file: path, release: () => effects.push({ kind: "released", paths: [path] }),
+      }))
       void session.attach(room, files, (link) => {
         composer.edited(room)
         effects.push({ kind: "attached", room, link })
-      })
-        .finally(() => effects.push({ kind: "released", paths: event.files.map((file) => file.path) }))
+      }, event.retry ?? undefined)
       return
     }
     case "pause": session.pause(event.room, event.minutes); return
@@ -662,7 +669,7 @@ function answer(request: QueryInput) {
           }
         })
       : []
-    const account = panel.shown === "account" ? accountPanel(state.username, state.method, state.access.mode) : null
+    const account = panel.shown === "account" ? accountPanel(state.username, state.method, state.access.mode, state.uploads.size) : null
     const device = () => {
       switch (request.device) {
         case "blocked": return { hint: "Notifications are blocked for blabbrr on this device.", action: null }

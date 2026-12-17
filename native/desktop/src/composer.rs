@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::{AttachControl, Attached, Attachment, ComposerBody, ReplyBar};
+use blabbrr_core::{AttachControl, Attached, Attachment, ComposerBody, ReplyBar, TransferControls};
 use std::path::PathBuf;
 
 impl Window {
@@ -58,7 +58,7 @@ impl Window {
     pub(super) fn drop_files(&mut self, paths: &[PathBuf]) {
         if let Some(room) = self.takes_files() {
             let files = paths.iter().cloned().map(Attachment::Path).collect();
-            self.chat.attach(room, files);
+            self.chat.attach(room, files, None);
         }
     }
     fn paste_files(&mut self, content: &rune::ClipboardContent) -> bool {
@@ -84,26 +84,40 @@ impl Window {
                 .map(Attachment::Path)
                 .collect()
         };
-        self.chat.attach(room, files);
+        self.chat.attach(room, files, None);
         true
     }
     fn pick_files(&mut self, tx: &mut Tx) {
         let Some(room) = self.chat.active else {
             return;
         };
+        let session = self.session;
         tx.open_files(
             rune::FileDialogOptions::default(),
-            move |s: &mut Window, result, tx| {
-                match result {
-                    Ok(Some(paths)) => s
-                        .chat
-                        .attach(room, paths.into_iter().map(Attachment::Path).collect()),
-                    Ok(None) => {}
-                    Err(_) => s.chat.problem = "Couldn’t open the file chooser.".into(),
-                }
-                tx.focus("composer", false);
-            },
+            move |s: &mut Window, result, tx| s.picked_files(session, room, result, None, tx),
         );
+    }
+    fn picked_files(
+        &mut self,
+        session: u64,
+        room: u64,
+        result: rune::FileDialogFilesResult,
+        retry: Option<u64>,
+        tx: &mut Tx,
+    ) {
+        if self.session != session {
+            return;
+        }
+        match result {
+            Ok(Some(paths)) => self.chat.attach(
+                room,
+                paths.into_iter().map(Attachment::Path).collect(),
+                retry,
+            ),
+            Ok(None) => {}
+            Err(_) => self.chat.problem = "Couldn’t open the file chooser.".into(),
+        }
+        tx.focus("composer", false);
     }
     pub(super) fn place_link(&mut self, Attached { room, link }: Attached) {
         if self.chat.active == Some(room) {
@@ -280,30 +294,46 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         } else {
             "rejoin"
         };
-        let mut off = footer(col()).child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(0.75 * rem)
-                .child(
-                    settings::body_text(
-                        panel_data.note.as_deref().unwrap_or_default(),
-                        0.8125 * rem,
-                        400.,
-                        dim(),
-                    )
-                    .key("composer-note")
-                    .min_w(0.)
-                    .wrap(),
+        let mut actions = row()
+            .w_full()
+            .center_y()
+            .gap(0.75 * rem)
+            .child(
+                settings::body_text(
+                    panel_data.note.as_deref().unwrap_or_default(),
+                    0.8125 * rem,
+                    400.,
+                    dim(),
                 )
-                .child(
-                    settings::settings_button(key, &panel_data.action, false, rem)
-                        .disabled(panel_data.disabled)
-                        .h(2. * rem)
-                        .px(0.75 * rem + 1.)
-                        .on_press(|s: &mut Window| s.chat.resume_conversation()),
-                ),
-        );
+                .key("connection-note")
+                .min_w(0.)
+                .wrap(),
+            )
+            .child(
+                settings::settings_button(key, &panel_data.action, false, rem)
+                    .disabled(panel_data.disabled)
+                    .h(2. * rem)
+                    .px(0.75 * rem + 1.)
+                    .on_press(|s: &mut Window| s.chat.resume_conversation()),
+            );
+        let mut off = footer(col());
+        let transfer = panel_data
+            .transfer
+            .zip(s.chat.active)
+            .map(|(control, room)| upload_status(control, room, width, rem, key));
+        if width - 2. * layout::GUTTER >= layout::REPLYWIDE {
+            if let Some(status) = transfer {
+                actions = actions
+                    .child(el().w(1.).h(rem).fill(edge()))
+                    .child(status.min_w(0.).flex_basis(0.).grow(1.));
+            }
+            off = off.child(actions);
+        } else {
+            off = off.child(actions);
+            if let Some(status) = transfer {
+                off = off.child(status);
+            }
+        }
         if let Some(reason) = panel_data.error {
             off = off.child(refusal(&reason, rem));
         }
@@ -379,14 +409,9 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .grow(1.)
         .min_w(0.);
     let mut body = footer(col());
+    let wide = width - 2. * layout::GUTTER >= layout::REPLYWIDE;
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
-        body = body.child(reply_bar(
-            s,
-            &bar,
-            target,
-            width - 2. * layout::GUTTER >= layout::REPLYWIDE,
-            rem,
-        ));
+        body = body.child(reply_bar(s, &bar, target, wide, rem));
     }
     let mut compose = row().key("compose-row").w_full().items_end().gap(rem * 0.5);
     if let Some(control) = &attach {
@@ -396,7 +421,9 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     if let Some(reason) = panel_data.error {
         body = body.child(refusal(&reason, rem));
     }
-    if let Some(note) = panel_data.note {
+    if let (Some(control), Some(room)) = (panel_data.transfer, s.chat.active) {
+        body = body.child(upload_status(control, room, width, rem, "composer"));
+    } else if let Some(note) = panel_data.note {
         body = body.child(
             settings::body_text(&note, 0.8125 * rem, 400., blue())
                 .w_full()
@@ -406,4 +433,65 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         );
     }
     body
+}
+
+fn upload_status(
+    control: TransferControls,
+    room: u64,
+    width: f32,
+    rem: f32,
+    focus: &'static str,
+) -> El {
+    let width = width - 2. * layout::GUTTER;
+    let ink = if control.attempt.is_some() {
+        danger_ink()
+    } else if focus == "connect" {
+        dim()
+    } else {
+        blue()
+    };
+    let text = if width >= layout::REPLYWIDE {
+        &control.note
+    } else {
+        control.compact.as_deref().unwrap_or(&control.note)
+    };
+    let gap = if control.attempt.is_some() { 0.5 } else { 0. };
+    let choose = 6.;
+    let buttons = 2. + gap + if control.retry.is_some() { choose } else { 0. };
+    let message = settings::body_text(text, 0.8125 * rem, 400., ink)
+        .min_w(0.)
+        .wrap()
+        .key("composer-note")
+        .role("status")
+        .max_w((width - buttons).max(0.) * rem)
+        .mr(gap * rem);
+    let mut status = row().w_full().center_y().child(message);
+    if let (Some(retry), Some(attempt)) = (control.retry, control.attempt) {
+        status = status.child(
+            settings::button_base("upload-retry", &retry, blue(), rem)
+                .px(0.)
+                .size(choose * rem, 2. * rem)
+                .shrink_by(0.)
+                .hover(hover())
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    let session = s.session;
+                    tx.open_file(
+                        rune::FileDialogOptions::default(),
+                        move |s: &mut Window, result, tx| {
+                            let files = result.map(|path| path.map(|file| vec![file]));
+                            s.picked_files(session, room, files, Some(attempt), tx)
+                        },
+                    );
+                }),
+        );
+    }
+    status.child(
+        chrome::button("upload-stop", &control.stop, &chrome::CLOSE)
+            .size(2. * rem, 2. * rem)
+            .shrink_by(0.)
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                s.chat.cancel_upload(room);
+                tx.focus(focus, false);
+            }),
+    )
 }

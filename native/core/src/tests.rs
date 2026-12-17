@@ -1511,6 +1511,7 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
             name: "cat.png".into(),
             bytes: vec![1, 2, 3],
         }],
+        None,
     );
     let upload = chat
         .effects
@@ -1543,6 +1544,48 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
         .attach_link("café", None, "https://chat.example/a.png")
         .unwrap();
     assert_eq!(placed.text, "café https://chat.example/a.png ");
+}
+
+#[test]
+fn cancelled_upload_releases_its_handle_once_and_ignores_a_late_link() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/"}));
+    let me = chat.http("/auth/me");
+    let hosting = json!({"status":"enabled","limit":1024,"readBase":"https://files.example/pub/"});
+    chat.response(me, json!({"username":"fox","localHosting":hosting}));
+    chat.frame("snapshot", snapshot(6));
+    let file = || Attachment::Bytes {
+        name: "a.txt".into(),
+        bytes: vec![1],
+    };
+    chat.attach(3, vec![file(), file()], None);
+    let old = chat.http("/api/uploads");
+    chat.cancel_upload(3);
+    let next = chat.http("/api/uploads");
+    let releases = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Released { paths } => Some(paths.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(releases(&chat), ["upload:1"]);
+    let link = "https://files.example/pub/uploads/k3wq9d2mzp7abc5x/a.txt";
+    let saved = json!({"url":link,"name":"a.txt","size":1});
+    assert!(
+        chat.http_result(old, 201, saved.clone())
+            .attached
+            .is_empty()
+    );
+    let change = chat.http_result(next, 201, saved);
+    assert!(matches!(&change.attached[..], [Attached {room: 3, link: url}] if url == link));
+    assert_eq!(releases(&chat), ["upload:1", "upload:2"]);
 }
 
 #[test]

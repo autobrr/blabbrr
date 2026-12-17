@@ -1,11 +1,18 @@
+import type { UploadProgress } from "@/protocol"
+
 export const attachment = {
   label: "Attach a file",
   hint: "Attach a file, or paste or drop one",
 } as const
 
-export type UploadProgress = { readonly name: string; readonly index: number; readonly total: number }
+export type { UploadProgress }
 
-export function uploadNote(progress: UploadProgress): string {
+export function uploadNote(progress: UploadProgress, compact = false): string {
+  if ("failure" in progress) {
+    if (progress.failure === "prepare") return `Couldn’t prepare ${progress.name}. Choose the file again.`
+    const warning = `${progress.name} may be public.`
+    return compact ? warning : `Couldn’t confirm the upload of ${progress.name}. It may be public.`
+  }
   return progress.total === 1
     ? `Uploading ${progress.name}…`
     : `Uploading ${progress.name} (${progress.index} of ${progress.total})…`

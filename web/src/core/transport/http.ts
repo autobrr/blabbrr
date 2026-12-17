@@ -203,7 +203,7 @@ export type Api = {
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
-  readonly upload: (file: Attachment) => Promise<Uploaded>
+  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, readBase?: string) => Promise<Uploaded>
 }
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
@@ -216,7 +216,7 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { onCancel?: (abort: () => void) => void; size?: number; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
@@ -224,8 +224,14 @@ export type ApiOptions = { readonly root?: string; readonly site?: () => string;
 
 function browserExchange({ root = "", fetch: request = (input, init) => fetch(input, init) }: ApiOptions): Exchange {
   return async (method, path, options, timeoutMs) => {
+    if (options.file instanceof Blob && options.file.size !== options.size) {
+      throw new ApiError("rejected", "the file size changed. Choose the file again")
+    }
     const timeout = AbortSignal.timeout(timeoutMs)
-    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+    const controller = options.onCancel && new AbortController()
+    if (controller) options.onCancel?.(() => controller.abort())
+    const external = controller?.signal ?? options.signal
+    const signal = external ? AbortSignal.any([external, timeout]) : timeout
     let response: Response
     try {
       response = await request(`${root}${path}`, {
@@ -233,7 +239,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
         signal,
         credentials: "same-origin",
         mode: options.sensitive ? "same-origin" : undefined,
-        redirect: options.sensitive ? "error" : undefined,
+        redirect: options.sensitive || options.file !== undefined ? "error" : undefined,
         ...(options.file === undefined ? {
           headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -381,10 +387,17 @@ export function createApi(options: ApiOptions = {}): Api {
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
-    upload: async ({ name, size, file }) => {
+    upload: async ({ name, size, file }, onCancel, readBase) => {
       const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)
-      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, timeoutMs })
-      return { ...saved, url: /^https?:\/\//i.test(saved.url) ? saved.url : `${options.site?.() ?? ""}${saved.url}` }
+      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, size, timeoutMs, onCancel })
+      const whole = /^https?:\/\//i.test(saved.url)
+      const base = readBase === "chat" ? "" : readBase
+      const path = base === undefined && whole ? saved.url.slice(saved.url.lastIndexOf("/uploads/") + 1) : saved.url.slice(base?.length ?? 0)
+      if ((base !== undefined && (!saved.url.startsWith(base) || saved.size !== size)) ||
+          !/^uploads\/[a-z0-9]+\/[^/?#\\\s\p{Cc}]+$/iu.test(path) || /[\s\p{Cc}]/u.test(saved.url)) {
+        throw new ApiError("malformed", "The server did not return a file link.")
+      }
+      return { ...saved, url: whole ? saved.url : `${options.site?.() ?? ""}${saved.url}` }
     },
   }
 }

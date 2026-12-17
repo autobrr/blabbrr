@@ -418,7 +418,11 @@ Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
 
-blabbrr uploads the file to your server and puts a link in the message box. Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
+blabbrr adds the link at the cursor in your draft. If you switch chats, the link goes at the end of the draft in the original chat.
+
+If you cancel an upload, sign out during a transfer or lose the server’s reply, the file may already be public. After a lost reply, **Choose again** opens the file picker so you can retry.
+
+Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
 
 - blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
 - Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR__PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.

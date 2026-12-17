@@ -21,3 +21,7 @@ See [Share files](../README.md#share-files) for a single-host proxy example. Rol
 Set [`--uploads-url`](uploads.md) or `BLABBRR__UPLOADS_URL` to share files without including the chat address in links. This requires a separate explicit `--public-url` for chat and leaves hosting off until you opt in.
 
 Switching hosts breaks old file links. Update proxy rules, monitors and saved Rune addresses before restarting. Only the configured chat hostname and port will reach chat, even when file hosting is off.
+
+### File uploads in chat
+
+In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.

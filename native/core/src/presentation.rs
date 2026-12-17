@@ -188,7 +188,17 @@ pub struct MentionHighlight {
 }
 
 #[derive(Deserialize, Clone)]
+pub struct TransferControls {
+    pub note: String,
+    pub attempt: Option<u64>,
+    pub compact: Option<String>,
+    pub stop: String,
+    pub retry: Option<String>,
+}
+
+#[derive(Deserialize, Clone)]
 pub struct ComposerPanel {
+    pub transfer: Option<TransferControls>,
     pub note: Option<String>,
     pub error: Option<String>,
     pub action: String,

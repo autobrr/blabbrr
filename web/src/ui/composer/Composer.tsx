@@ -6,7 +6,7 @@ import { completeNick, completionNames, insertMention, composerPanel, draftReply
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
-import { useLookups } from "../kit"
+import { useLookups, useSession } from "../kit"
 import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, useDraft } from "./drafts"
@@ -23,10 +23,12 @@ type Props = {
 
 export function Composer({ drafts, buffer, members, network, timeline, uploads }: Props) {
   const lookups = useLookups()
+  const session = useSession()
   const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const replacement = useRef<HTMLInputElement>(null)
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
   const [pointed, setPointed] = useState<MentionPoint | null>(null)
@@ -84,6 +86,37 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
     </p>
   )
 
+  const transfer = panel.transfer
+  const status = transfer && (
+    <div className="upload-status" data-failed={transfer.attempt !== null}>
+      <p className="composer-note" role="status">
+        {transfer.compact ? (
+          <>
+            <span className="upload-compact">{transfer.compact}</span>
+            <span className="upload-wide">{transfer.note}</span>
+          </>
+        ) : transfer.note}
+      </p>
+      {transfer.retry && (
+        <>
+          <input key={transfer.attempt} ref={replacement} type="file" hidden onChange={({ currentTarget }) => {
+            const file = currentTarget.files?.[0]
+            if (file) void drafts.attach(buffer.id, [file], transfer.attempt)
+            currentTarget.value = ""
+            resumeTyping()
+          }} />
+          <button type="button" className="upload-retry" onClick={() => replacement.current?.click()}>{transfer.retry}</button>
+        </>
+      )}
+      <button type="button" className="icon-button" aria-label={transfer.stop} title={transfer.stop} onClick={() => {
+        session.cancelUpload(buffer.id)
+        resumeTyping()
+      }}>
+        <X size={16} aria-hidden />
+      </button>
+    </div>
+  )
+
   if (panel.kind !== "write") {
     return (
       <div className="composer-off">
@@ -98,6 +131,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
           {panel.action}
         </Button>
         {refused}
+        {status}
       </div>
     )
   }
@@ -333,11 +367,11 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
         </button>
       </div>
       {refused}
-      {panel.note !== null && (
+      {status ?? (panel.note !== null && (
         <p className="composer-note" role="status">
           {panel.note}
         </p>
-      )}
+      ))}
     </form>
   )
 }

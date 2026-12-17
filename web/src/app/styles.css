@@ -1869,6 +1869,7 @@
 
   .composer {
     container: composer / inline-size;
+    grid-template-columns: minmax(0, 1fr);
     position: relative;
     display: grid;
     gap: 0.4rem;
@@ -2053,12 +2054,54 @@
     color: var(--accent-ink);
   }
 
+  .upload-status {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .upload-wide {
+    display: none;
+  }
+
+  .upload-status .composer-note {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
+  .upload-status[data-failed="true"] .composer-note {
+    margin-inline-end: 0.5rem;
+    color: var(--danger-ink);
+  }
+
+  .upload-status .icon-button {
+    inline-size: 2rem;
+    block-size: 2rem;
+  }
+
+  .upload-retry {
+    flex: none;
+    width: 6rem;
+    white-space: nowrap;
+    height: 2rem;
+    border-radius: var(--radius-md);
+    color: var(--accent-ink);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .upload-retry:hover {
+    background: var(--hover);
+  }
+
   .composer-refusal {
     font-size: 0.8125rem;
     color: var(--danger-ink);
   }
 
   .composer-off {
+    container: composer / inline-size;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2069,6 +2112,12 @@
 
   .composer-off .composer-note {
     padding: 0;
+  }
+
+  @container composer (width < 36rem) {
+    .composer-off .upload-status {
+      flex-basis: 100%;
+    }
   }
 
   .composer-off .composer-refusal {
@@ -2108,6 +2157,22 @@
   }
 
   @container composer (min-width: 36rem) {
+    .composer-off .upload-status::before {
+      content: "";
+      flex: none;
+      block-size: 1rem;
+      margin-inline-end: 0.75rem;
+      border-inline-start: 1px solid var(--border);
+    }
+
+    .upload-compact {
+      display: none;
+    }
+
+    .upload-wide {
+      display: inline;
+    }
+
     .reply-bar {
       grid-template-columns: auto minmax(0, 1fr) auto auto;
       grid-template-areas: "icon main quote close";

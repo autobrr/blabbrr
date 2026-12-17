@@ -7,7 +7,6 @@ use reqwest::{
 use serde_json::json;
 use std::{
     collections::HashMap,
-    fs::File,
     io::{BufRead, BufReader, Read},
     sync::{Arc, Weak, mpsc},
     thread,
@@ -34,7 +33,9 @@ pub(crate) struct Connection {
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
     store: Option<Arc<dyn SessionStore>>,
-    held: HashMap<String, Arc<Attachment>>,
+    held: HashMap<String, Attachment>,
+    transfers: HashMap<String, tokio::sync::oneshot::Sender<()>>,
+    uploader: reqwest::Client,
 }
 
 pub fn same_server(left: &str, right: &str) -> bool {
@@ -151,6 +152,13 @@ impl Connection {
             timer,
             stream: None,
             held: HashMap::new(),
+            transfers: HashMap::new(),
+            uploader: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(6))
+                .build()
+                .map_err(|_| "Couldn’t start the upload client")?,
         };
         let target = Arc::downgrade(&connection.notify);
         thread::spawn(move || {
@@ -205,7 +213,7 @@ impl Connection {
         });
     }
     pub fn hold(&mut self, handle: String, file: Attachment) {
-        self.held.insert(handle, Arc::new(file));
+        self.held.insert(handle, file);
     }
     pub fn schedule(&self, delay: Option<u64>) {
         let _ = self.timer.send(delay);
@@ -217,6 +225,7 @@ impl Connection {
             Effect::Released { paths } => {
                 for path in paths {
                     self.held.remove(&path);
+                    self.transfers.remove(&path);
                 }
             }
             Effect::Result { id, error, value } => {
@@ -260,9 +269,14 @@ impl Connection {
                 path,
                 body,
                 file,
+                size,
                 timeout_ms,
                 session,
             } => {
+                if let Some(handle) = file {
+                    self.upload(id, handle, &path, size, Duration::from_millis(timeout_ms));
+                    return;
+                }
                 let mut req = self
                     .client
                     .request(
@@ -274,37 +288,20 @@ impl Connection {
                 if let Some(body) = body {
                     req = req.json(&body)
                 }
-                let upload = file.map(|handle| self.held.get(&handle).cloned());
                 let target = Arc::downgrade(&self.notify);
                 let pending = session
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
                 thread::spawn(move || {
-                    let req = match upload {
-                        None => Some(req),
-                        Some(file) => file.and_then(|file| {
-                            let req = req
-                                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
-                            match &*file {
-                                Attachment::Path(path) => std::fs::metadata(path)
-                                    .ok()
-                                    .filter(|meta| meta.is_file())
-                                    .and_then(|_| File::open(path).ok())
-                                    .map(|f| req.body(f)),
-                                Attachment::Bytes { bytes, .. } => Some(req.body(bytes.clone())),
-                            }
-                        }),
-                    };
-                    let (status, body) = match req.map(|req| req.send()) {
-                        Some(Ok(mut r)) => {
+                    let (status, body) = match req.send() {
+                        Ok(mut r) => {
                             let mut body = String::new();
                             if r.read_to_string(&mut body).is_err() {
                                 body.clear();
                             }
                             (i32::from(r.status().as_u16()), body)
                         }
-                        Some(Err(e)) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
-                        None => (-2, String::new()),
+                        Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
                     };
                     let Some(send) = target.upgrade() else { return };
                     if let Some((change, store, api, jar)) = pending
@@ -318,12 +315,94 @@ impl Connection {
             }
         }
     }
+    fn upload(
+        &mut self,
+        id: u64,
+        handle: String,
+        path: &str,
+        size: Option<u64>,
+        timeout: Duration,
+    ) {
+        let url = Url::parse(&self.url(path)).expect("validated API path");
+        let mut request = self
+            .uploader
+            .post(url.clone())
+            .header("X-Requested-With", "blabbrr")
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(timeout);
+        if let Some(cookie) = self.jar.cookies(&url) {
+            request = request.header(reqwest::header::COOKIE, cookie);
+        }
+        let file = self.held.remove(&handle);
+        let (cancel, stopped) = tokio::sync::oneshot::channel();
+        self.transfers.insert(handle, cancel);
+        let target = Arc::downgrade(&self.notify);
+        thread::spawn(move || {
+            let result = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(async {
+                    tokio::select! {
+                        biased;
+                        _ = stopped => None,
+                        answer = send_file(request, file, size) => Some(answer),
+                    }
+                }),
+                Err(_) => Some((0, String::new())),
+            };
+            if let (Some((status, body)), Some(send)) = (result, target.upgrade()) {
+                send(Event::Input(Input::Response { id, status, body }));
+            }
+        });
+    }
     fn url(&self, path: &str) -> String {
         format!(
             "{}/{}",
             self.api,
             path.strip_prefix("/api/").expect("shared client API path")
         )
+    }
+}
+
+async fn send_file(
+    request: reqwest::RequestBuilder,
+    file: Option<Attachment>,
+    size: Option<u64>,
+) -> (i32, String) {
+    let unreadable = (-2, String::new());
+    let Some(size) = size else { return unreadable };
+    let body = match file {
+        Some(Attachment::Path(path)) => {
+            if !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
+                return unreadable;
+            }
+            let Ok(file) = tokio::fs::File::open(path).await else {
+                return unreadable;
+            };
+            if !file
+                .metadata()
+                .await
+                .is_ok_and(|m| m.is_file() && m.len() == size)
+            {
+                return unreadable;
+            }
+            reqwest::Body::from(file)
+        }
+        Some(Attachment::Bytes { bytes, .. }) if bytes.len() as u64 == size => bytes.into(),
+        _ => return unreadable,
+    };
+    match request
+        .header(reqwest::header::CONTENT_LENGTH, size)
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(response) => (
+            i32::from(response.status().as_u16()),
+            response.text().await.unwrap_or_default(),
+        ),
+        Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
     }
 }
 
@@ -407,6 +486,43 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releasing_uploads_frees_held_files_and_interrupts_only_their_transfers() {
+        let mut connection = Connection::connect(
+            Login {
+                server: "http://127.0.0.1/".into(),
+                store: None,
+                preferred: None,
+            },
+            |_| {},
+        )
+        .unwrap();
+        connection.hold(
+            "queued".into(),
+            Attachment::Bytes {
+                name: "a.txt".into(),
+                bytes: vec![1],
+            },
+        );
+        let (cancel, mut stopped) = tokio::sync::oneshot::channel();
+        connection.transfers.insert("sending".into(), cancel);
+        let (other, mut waiting) = tokio::sync::oneshot::channel();
+        connection.transfers.insert("other".into(), other);
+        connection.perform(Effect::Released {
+            paths: vec!["queued".into(), "sending".into()],
+        });
+        assert!(connection.held.is_empty());
+        assert_eq!(connection.transfers.len(), 1);
+        assert_eq!(
+            stopped.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+        assert_eq!(
+            waiting.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+    }
 
     #[test]
     fn a_refused_stream_goes_back_to_the_session_that_opened_it() {
