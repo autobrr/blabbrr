@@ -424,7 +424,7 @@ export type UploadPrompt =
   | { readonly id: number; readonly kind: "external"; readonly service: string; readonly name: string; readonly uploadBase: string; readonly readBase: string; readonly browser: boolean }
   | { readonly id: number; readonly kind: "destination"; readonly chatServer: string; readonly publicBase: string | null }
   | { readonly id: number; readonly kind: "original"; readonly name: string; readonly failed?: boolean }
-export type UploadProgress = { readonly attempt: number; readonly failure: "prepare" | "unconfirmed"; readonly name: string } | { readonly name: string; readonly index: number; readonly total: number; readonly prompt?: UploadPrompt }
+export type UploadProgress = { readonly attempt: number; readonly failure: "prepare" | "unconfirmed" | "publicUrlMismatch"; readonly name: string } | { readonly name: string; readonly index: number; readonly total: number; readonly prompt?: UploadPrompt }
 export type Attachment = { readonly name: string; readonly size: number; readonly file: unknown; readonly type?: string; readonly cleaned?: `image/${Preferences["imageFormat"]}`; readonly header?: readonly number[]; readonly release?: () => void }
 export type SetupState = z.infer<typeof setupState>
 export const quoteModes = ["auto", "always", "never"] as const
