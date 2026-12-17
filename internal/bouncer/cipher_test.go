@@ -107,6 +107,19 @@ func TestAMessageWrittenUnderAKeyIsNotSentInTheClearOnceTheKeyIsGone(t *testing.
 			t.Fatalf("%q written under a key that is gone gave %v, want it refused", text, err)
 		}
 	}
+	if _, err := started.bouncer.SetConnected(ctx, lounge.Network, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: "written while away", ClientTag: "sealed-away", Sealed: true}); !errors.Is(err, ErrOffline) {
+		t.Fatalf("a message written under a key for a network that is not connected gave %v, want it held as offline", err)
+	}
+	if _, err := started.bouncer.SetConnected(ctx, lounge.Network, true); err != nil {
+		t.Fatal(err)
+	}
+	started.waitFor(t, "the network ready again", func(event domain.Event) bool {
+		changed, ok := event.(domain.NetworkChanged)
+		return ok && changed.Status.Phase == domain.PhaseReady
+	})
 	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
 	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: lounge.ID, Text: "under the key again", ClientTag: "sealed-again", Sealed: true}); err != nil {
 		t.Fatal(err)
