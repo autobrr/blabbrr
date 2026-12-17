@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Catbox Direct Upload Evaluation Harness</title>
+</head>
+<body>
+  <h1>Catbox Direct Upload Evaluation Harness</h1>
+  <pre id="status">ready</pre>
+  <script>
+    function validateCatboxUrl(rawBody, expectedOrigin, expectedPathPrefix) {
+      if (typeof rawBody !== "string") return { ok: false, reason: "non_string_body" };
+      const trimmed = rawBody.trim();
+      if (!trimmed) return { ok: false, reason: "empty_body" };
+      if (/[\r\n\x00-\x1f\x7f]/.test(trimmed)) return { ok: false, reason: "control_or_multiline" };
+      let parsed;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        return { ok: false, reason: "not_a_url", text: trimmed.slice(0, 120) };
+      }
+      const expected = new URL(expectedOrigin);
+      if (parsed.protocol !== expected.protocol) return { ok: false, reason: "unexpected_scheme" };
+      if (parsed.username || parsed.password) return { ok: false, reason: "embedded_credentials" };
+      if (parsed.origin !== expected.origin) return { ok: false, reason: "unexpected_origin" };
+      if (parsed.search || parsed.hash) return { ok: false, reason: "unexpected_query_or_fragment" };
+      if (!parsed.pathname.startsWith(expectedPathPrefix)) return { ok: false, reason: "unexpected_path_prefix" };
+      const remainder = parsed.pathname.slice(expectedPathPrefix.length);
+      if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$/.test(remainder)) {
+        return { ok: false, reason: "unexpected_filename_shape" };
+      }
+      return { ok: true, url: parsed.href, filename: remainder };
+    }
+
+    window.runCatboxUpload = async function runCatboxUpload(opts) {
+      const {
+        endpoint,
+        expectedReadOrigin,
+        expectedReadPathPrefix,
+        filename,
+        mimeType,
+        bytesBase64,
+        userhash,
+        abortAfterMs,
+      } = opts;
+
+      const bin = atob(bytesBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mimeType || "application/octet-stream" });
+
+      const form = new FormData();
+      form.append("reqtype", "fileupload");
+      if (userhash) {
+        form.append("userhash", userhash);
+      }
+      form.append("fileToUpload", blob, filename);
+
+      const controller = new AbortController();
+      let timer = null;
+      if (typeof abortAfterMs === "number" && abortAfterMs >= 0) {
+        timer = setTimeout(() => controller.abort(), abortAfterMs);
+      }
+
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          body: form,
+          mode: "cors",
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          redirect: "error",
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          return {
+            outcome: "http_error",
+            status: res.status,
+            readable: true,
+            bodyPreview: text.slice(0, 120),
+          };
+        }
+        const validated = validateCatboxUrl(text, expectedReadOrigin, expectedReadPathPrefix);
+        if (!validated.ok) {
+          return {
+            outcome: "http_200_invalid_body",
+            status: res.status,
+            readable: true,
+            reason: validated.reason,
+            bodyPreview: text.slice(0, 120),
+          };
+        }
+        return {
+          outcome: "ok",
+          status: res.status,
+          readable: true,
+          url: validated.url,
+          filename: validated.filename,
+        };
+      } catch (err) {
+        return {
+          outcome: err && err.name === "AbortError" ? "aborted" : "fetch_error",
+          readable: false,
+          errorName: err ? err.name : "Error",
+          errorMessage: err ? String(err.message) : String(err),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+  </script>
+</body>
+</html>
