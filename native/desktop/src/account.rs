@@ -250,7 +250,7 @@ pub fn notifications(handle: rune::AppHandle<Window>) {
                 handle.focus()
             }
             let session = session.to_owned();
-            handle.update(move |s, tx| s.open_notification(&session, room, id, tx));
+            handle.update(move |s, _| s.open_notification(&session, room, id));
         }
     });
 }

@@ -30,13 +30,13 @@ func (s *Store) KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (do
 }
 
 func (s *Store) PushDevices(ctx context.Context) ([]domain.PushDevice, error) {
-	rows, err := s.writer.QueryContext(ctx, `SELECT endpoint, p256dh, auth FROM push_devices ORDER BY added, endpoint`)
+	rows, err := s.writer.QueryContext(ctx, `SELECT endpoint, p256dh, auth, sign_in_id FROM push_devices ORDER BY added, endpoint`)
 	if err != nil {
 		return nil, fmt.Errorf("list the push devices: %w", err)
 	}
 	devices, err := collect(rows, func(rows *sql.Rows) (domain.PushDevice, error) {
 		var device domain.PushDevice
-		err := rows.Scan(&device.Endpoint, &device.P256dh, &device.Auth)
+		err := rows.Scan(&device.Endpoint, &device.P256dh, &device.Auth, &device.SessionID)
 		return device, err
 	})
 	if err != nil {
@@ -61,15 +61,21 @@ func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, ad
 		return fmt.Errorf("begin saving a push device: %w", err)
 	}
 	defer rollback(tx)
-	_, err = tx.ExecContext(ctx,
-		`INSERT INTO push_devices (endpoint, p256dh, auth, added) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, added = excluded.added`,
-		device.Endpoint, device.P256dh, auth, added)
+	result, err := tx.ExecContext(ctx,
+		`INSERT INTO push_devices (endpoint, p256dh, auth, added, sign_in_id)
+		 SELECT ?, ?, ?, ?, ?5 WHERE ?5 = '' OR EXISTS (SELECT 1 FROM sessions WHERE sign_in_id = ?5)
+		 ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, added = excluded.added, sign_in_id = excluded.sign_in_id`,
+		device.Endpoint, device.P256dh, auth, added, device.SessionID)
 	if err != nil {
 		return fmt.Errorf("save a push device: %w", err)
 	}
+	if saved, err := changedOne(result, "save a push device"); err != nil {
+		return err
+	} else if !saved {
+		return ErrNotFound
+	}
 	_, err = tx.ExecContext(ctx,
-		`DELETE FROM push_devices WHERE endpoint NOT IN (SELECT endpoint FROM push_devices ORDER BY added DESC, endpoint LIMIT ?)`, keep)
+		`DELETE FROM push_devices WHERE endpoint NOT IN (SELECT endpoint FROM push_devices ORDER BY sign_in_id != '' DESC, added DESC, endpoint LIMIT ?)`, keep)
 	if err != nil {
 		return fmt.Errorf("drop the oldest push devices: %w", err)
 	}
@@ -79,9 +85,14 @@ func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, ad
 	return nil
 }
 
-func (s *Store) DropPushDevice(ctx context.Context, endpoint string) error {
-	if _, err := s.writer.ExecContext(ctx, `DELETE FROM push_devices WHERE endpoint = ?`, endpoint); err != nil {
+func (s *Store) DropPushDevice(ctx context.Context, endpoint, sessionID string) error {
+	if _, err := s.writer.ExecContext(ctx, `DELETE FROM push_devices WHERE endpoint = ? AND sign_in_id = ?`, endpoint, sessionID); err != nil {
 		return fmt.Errorf("drop a push device: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) RenewPushSession(ctx context.Context, previous, current string) error {
+	_, err := s.writer.ExecContext(ctx, `UPDATE push_devices SET sign_in_id = ? WHERE sign_in_id = ?`, current, previous)
+	return err
 }

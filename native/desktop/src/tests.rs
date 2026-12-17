@@ -8330,6 +8330,14 @@ fn device_permission() {
     let (requests, incoming) = channel();
     let (posted, delivered) = channel();
     let (silenced, sounds) = channel();
+    let receive = |rt: &mut Runtime<Window>| {
+        let received = Cell::new(None);
+        wait_for(rt, |_| {
+            received.set(delivered.try_recv().ok());
+            received.get().is_some()
+        });
+        received.get()
+    };
     let muted = Cell::new(false);
     let next = |ask| {
         let (asked, response) = incoming.try_recv().expect("missing permission query");
@@ -8344,10 +8352,10 @@ fn device_permission() {
     rt.state.settings["background"] = json!(true);
     let restored = "saved login";
     rt.state.settings["notificationSession"] = json!(restored);
-    rt.update(|s, tx| {
+    rt.update(|s, _| {
         assert!(!s.chat.synced);
-        s.open_notification(restored, 3, 10, tx);
-        s.open_notification(restored, 3, 33, tx);
+        s.open_notification(restored, 3, 10);
+        s.open_notification(restored, 3, 33);
     });
     wait_for(&mut rt, |s| {
         s.chat.synced && !s.chat.lines.is_empty() && !s.chat.loading
@@ -8373,13 +8381,13 @@ fn device_permission() {
     click(&mut rt, "room-4");
     replace_input(&mut rt, "composer", "keep this");
     click(&mut rt, "settings");
-    rt.update(|s, tx| {
-        s.open_notification("expired login", 3, 42, tx);
-        s.open_notification(restored, 999, 42, tx);
-    });
-    assert_eq!(rt.state.screen, Screen::Settings);
-    assert_eq!(rt.state.chat.active, Some(4));
-    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
+    for (session, room) in [("expired login", 3), (restored, 999)] {
+        rt.update(|s, _| s.open_notification(session, room, 42));
+        wait_for(&mut rt, |s| s.alerts.opening.is_none());
+        assert_eq!(rt.state.screen, Screen::Settings);
+        assert_eq!(rt.state.chat.active, Some(4));
+    }
+    rt.update(|s, _| s.open_notification(restored, 3, 42));
     wait_until(&mut rt, |rt| rt.find("line-42").is_some());
     assert_eq!(rt.state.screen, Screen::None);
     assert_eq!(rt.state.chat.active, Some(3));
@@ -8403,9 +8411,9 @@ fn device_permission() {
         replace_input(&mut rt, "password-input-1", "fixture replacement");
         replace_input(&mut rt, "password-input-2", "fixture replacement");
         click(&mut rt, "save-password");
-        rt.update(|s, tx| s.open_notification(restored, 3, line, tx));
+        rt.update(|s, _| s.open_notification(restored, 3, line));
+        wait_for(&mut rt, |s| s.chat.flash == Some(line));
         assert_eq!(rt.state.screen, Screen::None);
-        assert_eq!(rt.state.chat.flash, Some(line));
         advance_fixture();
         wait_until(&mut rt, |rt| {
             rt.elements()
@@ -8552,7 +8560,7 @@ fn device_permission() {
     next(false)(Permission::Provisional);
     compare(&mut rt, "on");
     assert_eq!(
-        delivered.try_recv().ok(),
+        receive(&mut rt),
         Some(87),
         "only the latest waiting message should be delivered"
     );
@@ -8593,7 +8601,7 @@ fn device_permission() {
     next(false)(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
-        delivered.try_recv().ok(),
+        receive(&mut rt),
         Some(90),
         "stalled permission read blocked delivery"
     );
@@ -8606,11 +8614,7 @@ fn device_permission() {
     let retry = next(false);
     slow(Permission::Allowed);
     rt.frame(0.016);
-    assert_eq!(
-        delivered.try_recv().ok(),
-        Some(91),
-        "slow permission read starved"
-    );
+    assert_eq!(receive(&mut rt), Some(91), "slow permission read starved");
     retry(Permission::Denied);
     compare(&mut rt, "on");
 
@@ -8625,7 +8629,7 @@ fn device_permission() {
     next(false)(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
-        delivered.try_recv().ok(),
+        receive(&mut rt),
         Some(93),
         "fresh alert expired with an earlier one"
     );
@@ -8669,6 +8673,28 @@ fn device_permission() {
         delivered.try_recv().is_err(),
         "posted after muting the room"
     );
+    rt.state
+        .chat
+        .channels
+        .iter_mut()
+        .find(|room| room.id == 3)
+        .unwrap()
+        .muted = false;
+    notify(&mut rt, 97);
+    let expired = next(false);
+    advance_fixture();
+    expired(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(
+        delivered.try_recv().is_err(),
+        "posted before checking the expired session"
+    );
+    rt.update(|s, _| s.open_notification(restored, 3, 42));
+    wait_for(&mut rt, |s| {
+        s.alerts.opening.is_none() && s.alerts.delivery.is_none()
+    });
+    assert_eq!(rt.state.screen, Screen::Settings, "a late tap opened chat");
+    assert!(delivered.try_recv().is_err(), "posted after access ended");
     click(&mut rt, "notifications");
     click(&mut rt, "notifications");
     let late = next(true);
@@ -8722,7 +8748,7 @@ fn device_permission() {
     assert!(rt.state.settings["notificationSession"].is_null());
     rt.state.sign_out();
     let current = next(false);
-    rt.update(|s, tx| s.open_notification(restored, 3, 42, tx));
+    rt.update(|s, _| s.open_notification(restored, 3, 42));
     stale(Permission::Allowed);
     rt.frame(0.016);
     assert_eq!(
@@ -8738,6 +8764,18 @@ fn device_permission() {
     });
     assert_ne!(rt.state.settings["notificationSession"], restored);
     assert!(rt.state.chat.flash.is_none(), "tap crossed sign-out");
+    rt.window_focus(false);
+    rt.state.settings["notifications"] = json!(true);
+    rt.state.settings["silent"] = json!(true);
+    notify(&mut rt, 98);
+    let queued = next(false);
+    rt.state.session_expired();
+    queued(Permission::Allowed);
+    rt.frame(0.016);
+    assert!(delivered.try_recv().is_err(), "posted after expiry");
+    assert_eq!(rt.state.settings["notifications"], true);
+    assert_eq!(rt.state.settings["silent"], true);
+    assert!(rt.state.settings["notificationSession"].is_null());
 }
 
 fn visit_room(rt: &mut Runtime<Window>, id: u64) {

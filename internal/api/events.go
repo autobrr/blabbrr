@@ -2,8 +2,10 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,6 +24,16 @@ const (
 	eventWriteTimeout = 10 * time.Second
 	replayLimit       = 2000
 )
+
+func PushEligibility(accounts *auth.Accounts) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, id string) (bool, error) {
+		_, err := accounts.CheckSession(ctx, id)
+		if errors.Is(err, auth.ErrRefused) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+}
 
 type sessionOutput struct {
 	request  *http.Request

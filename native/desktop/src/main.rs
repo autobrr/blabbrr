@@ -141,6 +141,8 @@ impl Window {
                             }
                         }
                     }
+                } else if self.notification_response(id, result.is_ok(), tx) {
+                    return;
                 } else if let Some(key) = self.media_response(id) {
                     self.save_card(key, result.unwrap_or_default())
                 } else {

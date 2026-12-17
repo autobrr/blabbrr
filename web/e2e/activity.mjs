@@ -3043,7 +3043,9 @@ function deviceStream(unreadChannel) {
   const changes = [Promise.withResolvers(), Promise.withResolvers()]
   let submitted = 0
   let answered = 0
-  return (path, res) => {
+  let expired = false
+  let refused = 0
+  const respond = (path, res) => {
     if (path === "/api/auth/password") {
       const index = submitted++
       void changes[index].promise.then(() => {
@@ -3051,12 +3053,22 @@ function deviceStream(unreadChannel) {
         res.end(JSON.stringify(index ? { username: "fox" } : { error: "The password change was refused" }))
       })
     } else if (path === "/advance") {
-      changes[answered++].resolve()
+      if (answered < changes.length) changes[answered++].resolve()
+      else expired = true
       res.writeHead(204)
       res.end()
+    } else if (path === "/api/auth/me" && expired) {
+      refused++
+      res.writeHead(401)
+      res.end('{"error":"Sign in again."}')
+      if (refused === 2) expired = false
     } else return stream(path, res)
     return true
   }
+  respond.verify = () => {
+    if (submitted) assert.equal(refused, 2, "the queued alert and the tap both checked the expired session")
+  }
+  return respond
 }
 
 async function devicePermission(url) {
