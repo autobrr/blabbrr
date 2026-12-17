@@ -189,6 +189,7 @@ fn composer_uploads() {
             rt.settle_all();
             rt.frame(0.016);
             compare_boxes(rt, &rt.elements(), &case["boxes"], width);
+            assert_eq!(note(rt).as_deref(), case["note"].as_str());
         }
     };
     rt.drop_files(

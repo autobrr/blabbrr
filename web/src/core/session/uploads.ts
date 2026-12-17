@@ -1,4 +1,4 @@
-import type { Attachment, BufferId } from "@/protocol"
+import type { Attachment, BufferId, UploadProgress } from "@/protocol"
 
 import { ApiError, type Api } from "../transport"
 import type { Session, SessionOptions, SessionState } from "./session"
@@ -14,7 +14,7 @@ type Item = {
 type Queue = {
   destination: Hosting
   items: Item[]
-  failures: { name: string; message: string; uncertain: boolean }[]
+  failures: Extract<UploadProgress, { failure: string }>[]
   done: number
 }
 
@@ -39,7 +39,7 @@ export function createUploads(
     if (current) {
       uploads.set(room, { name: current.file.name, index: queue.done + 1, total: queue.done + queue.items.length })
     } else if (failure) {
-      uploads.set(room, { failure: failure.message })
+      uploads.set(room, failure)
     } else {
       rooms.delete(room)
       uploads.delete(room)
@@ -64,7 +64,7 @@ export function createUploads(
   }
 
   function mayBePublic() {
-    return [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "sending" || queue.failures.some(f => f.uncertain))
+    return [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "sending" || queue.failures.some(f => f.failure === "unconfirmed"))
   }
 
   function clear() {
@@ -111,7 +111,7 @@ export function createUploads(
         output = await prepare(item.file, abort => { item.abort = abort })
       } catch {
         if (queue.items[0] === item) {
-          queue.failures.push({ name: item.file.name, uncertain: false, message: `Couldn’t prepare ${item.file.name}. Choose the file again.` })
+          queue.failures.push({ name: item.file.name, failure: "prepare" })
           advance(room, queue)
         }
         return
@@ -145,7 +145,7 @@ export function createUploads(
         if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) {
           patch({ notice: uploadProblem(file.name, error) })
         } else {
-          queue.failures.push({ name: item.file.name, uncertain: true, message: `${file.name} may already be public. No upload confirmation arrived.` })
+          queue.failures.push({ name: item.file.name, failure: "unconfirmed" })
         }
       }
     }

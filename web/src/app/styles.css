@@ -2057,7 +2057,10 @@
   .upload-status {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+  }
+
+  .upload-wide {
+    display: none;
   }
 
   .upload-status .composer-note {
@@ -2066,6 +2069,7 @@
   }
 
   .upload-status[data-failed="true"] .composer-note {
+    margin-inline-end: 0.5rem;
     color: var(--danger-ink);
   }
 
@@ -2076,7 +2080,8 @@
 
   .upload-retry {
     flex: none;
-    width: 4rem;
+    width: 6rem;
+    white-space: nowrap;
     height: 2rem;
     border-radius: var(--radius-md);
     color: var(--accent-ink);
@@ -2144,6 +2149,14 @@
   }
 
   @container composer (min-width: 36rem) {
+    .upload-compact {
+      display: none;
+    }
+
+    .upload-wide {
+      display: inline;
+    }
+
     .reply-bar {
       grid-template-columns: auto minmax(0, 1fr) auto auto;
       grid-template-areas: "icon main quote close";

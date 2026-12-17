@@ -405,7 +405,7 @@ export type PresetField = z.infer<typeof presetField>
 export type PresetCatalog = z.infer<typeof presetCatalog>
 export type Account = z.infer<typeof account>
 export type Uploaded = z.infer<typeof uploaded>
-export type UploadProgress = { readonly failure: string } | { readonly name: string; readonly index: number; readonly total: number }
+export type UploadProgress = { readonly failure: "prepare" | "unconfirmed"; readonly name: string } | { readonly name: string; readonly index: number; readonly total: number }
 export type Attachment = { readonly name: string; readonly size: number; readonly file: unknown; readonly release?: () => void }
 export type SetupState = z.infer<typeof setupState>
 export const quoteModes = ["auto", "always", "never"] as const

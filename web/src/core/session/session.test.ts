@@ -2639,7 +2639,7 @@ describe("uploads", () => {
     await done
     expect(links).toEqual([link("second").url])
     expect(built.uploads).toHaveLength(2)
-    expect(progress(built)).toEqual({ failure: "first may already be public. No upload confirmation arrived." })
+    expect(progress(built)).toEqual({ name: "first", failure: "unconfirmed" })
     expect(progress(built, 2)).toBeUndefined()
     built.session.cancelUpload(1)
     expect(progress(built)).toBeUndefined()

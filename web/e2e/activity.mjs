@@ -3687,7 +3687,7 @@ async function composerUploads(url) {
     await toast.filter({ hasText: "activity.mjs" }).waitFor()
     const large = await toast.textContent()
     const status = page.locator(".composer .composer-note")
-    const retry = page.getByRole("button", { name: "Retry…" })
+    const retry = page.getByRole("button", { name: "Choose again" })
     const stop = page.locator(".upload-status button:last-child")
     const layouts = async () => {
       const result = []
@@ -3697,15 +3697,23 @@ async function composerUploads(url) {
         const boxes = { "upload-stop": await box(stop) }
         if (await retry.count()) boxes["upload-retry"] = await box(retry)
         for (const [x, y, w, h] of Object.values(boxes)) assert(x >= 0 && x + w <= width && y + h <= 800, JSON.stringify({ width, boxes }))
-        result.push({ width, boxes })
+        const note = await status.innerText()
+        if (boxes["upload-retry"]) {
+          const [x, , w, h] = boxes["upload-retry"]
+          assert.equal(boxes["upload-stop"][0], x + w)
+          assert.equal(h, 32)
+          assert.equal(note, width === 320 || width === 390 ? "calendar.json may be public." : "Couldn’t confirm the upload. calendar.json may be public.")
+          if (width === 390) assert((await box(status))[3] <= 24)
+        }
+        result.push({ width, boxes, note })
       }
       return result
     }
     await drop(field, ["calendar.json", "panel-cases.json"])
     const mixed = await reads(pasted + link("panel-cases.json") + " ")
     await retry.waitFor()
-    const failed = await status.textContent()
-    assert.match(failed, /calendar.json.*may already be public/)
+    const failed = await status.innerText()
+    assert.match(failed, /calendar.json may be public/)
     assert.deepEqual(uploads.slice(sent).map(upload => upload.name), ["calendar.json", "panel-cases.json"])
     const failures = await layouts()
     const again = page.waitForEvent("filechooser")
@@ -3714,7 +3722,7 @@ async function composerUploads(url) {
     const retried = await reads(mixed + link("calendar.json") + " ")
     await drop(field, ["calendar.json"])
     await retry.waitFor()
-    assert.equal(await status.textContent(), failed)
+    assert.equal(await status.innerText(), failed)
     assert.equal(await stop.getAttribute("aria-label"), "Dismiss")
     await stop.click()
     await status.waitFor({ state: "hidden" })

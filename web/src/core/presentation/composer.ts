@@ -82,8 +82,11 @@ export function composerPanel(
     disabled: running || text.trim() === "",
     attach: !server && uploads.limit > 0 ? attachment : null,
     transfer: uploads.progress === null ? null : "failure" in uploads.progress
-      ? { stop: "Dismiss", retry: uploads.limit > 0 ? "Retry…" : null }
-      : { stop: "Cancel upload", retry: null },
+      ? {
+          stop: "Dismiss", retry: uploads.limit > 0 ? "Choose again" : null,
+          compact: uploads.progress.failure === "unconfirmed" ? uploadNote(uploads.progress, true) : null,
+        }
+      : { stop: "Cancel upload", retry: null, compact: null },
     note: uploads.progress !== null ? uploadNote(uploads.progress)
       : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`
       : operator ? operatorHint : null,

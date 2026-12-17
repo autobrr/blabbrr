@@ -336,7 +336,14 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
       {refused}
       {panel.transfer ? (
         <div className="upload-status" data-failed={panel.transfer.retry !== null}>
-          <p className="composer-note" role="status">{panel.note}</p>
+          <p className="composer-note" role="status">
+            {panel.transfer.compact ? (
+              <>
+                <span className="upload-compact">{panel.transfer.compact}</span>
+                <span className="upload-wide">{panel.note}</span>
+              </>
+            ) : panel.note}
+          </p>
           {panel.transfer.retry && (
             <button type="button" className="upload-retry" onClick={() => picker.current?.click()}>{panel.transfer.retry}</button>
           )}

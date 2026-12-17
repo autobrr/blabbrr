@@ -383,14 +383,9 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .grow(1.)
         .min_w(0.);
     let mut body = footer(col());
+    let wide = width - 2. * layout::GUTTER >= layout::REPLYWIDE;
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
-        body = body.child(reply_bar(
-            s,
-            &bar,
-            target,
-            width - 2. * layout::GUTTER >= layout::REPLYWIDE,
-            rem,
-        ));
+        body = body.child(reply_bar(s, &bar, target, wide, rem));
     }
     let mut compose = row().key("compose-row").w_full().items_end().gap(rem * 0.5);
     if let Some(control) = &attach {
@@ -406,20 +401,33 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             .as_ref()
             .is_some_and(|c| c.retry.is_some());
         let ink = if failed { danger_ink() } else { blue() };
-        let message = settings::body_text(&note, 0.8125 * rem, 400., ink)
+        let compact = panel_data
+            .transfer
+            .as_ref()
+            .and_then(|c| c.compact.as_deref());
+        let text = if wide {
+            &note
+        } else {
+            compact.unwrap_or(&note)
+        };
+        let message = settings::body_text(text, 0.8125 * rem, 400., ink)
             .min_w(0.)
             .wrap()
             .key("composer-note")
             .role("status");
         if let (Some(control), Some(room)) = (panel_data.transfer, s.chat.active) {
-            let buttons = if failed { 6.5 } else { 2.25 };
-            let message = message.max_w((width - 2. * layout::GUTTER - buttons).max(0.) * rem);
-            let mut status = row().w_full().center_y().gap(0.25 * rem).child(message);
+            let gap = if failed { 0.5 } else { 0. };
+            let choose = 6.;
+            let buttons = 2. + if failed { choose + gap } else { 0. };
+            let message = message
+                .max_w((width - 2. * layout::GUTTER - buttons).max(0.) * rem)
+                .mr(gap * rem);
+            let mut status = row().w_full().center_y().child(message);
             if let Some(retry) = control.retry {
                 status = status.child(
                     settings::button_base("upload-retry", &retry, blue(), rem)
                         .px(0.)
-                        .size(4. * rem, 2. * rem)
+                        .size(choose * rem, 2. * rem)
                         .shrink_by(0.)
                         .hover(hover())
                         .on_press(Window::pick_files),

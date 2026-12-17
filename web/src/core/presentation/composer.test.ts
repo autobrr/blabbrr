@@ -52,6 +52,14 @@ it("offers to attach a file only where a message can carry its link", () => {
   expect(composerPanel({ ...room, kind: "server" }, ready, "", false, taking).attach).toBeNull()
 })
 
+it("keeps the file name and exposure warning in the compact upload notice", () => {
+  expect(composerPanel(room, ready, "", false, { limit: 10, progress: { name: "cat.png", failure: "unconfirmed" } }))
+    .toMatchObject({
+      note: "Couldn’t confirm the upload. cat.png may be public.",
+      transfer: { retry: "Choose again", stop: "Dismiss", compact: "cat.png may be public." },
+    })
+})
+
 it("names the file on its way up ahead of any word on the connection", () => {
   const upload = (index: number, total: number) => ({ limit: 1, progress: { name: "cat.png", index, total } })
   expect(composerPanel(room, ready, "", false, upload(1, 1)).note).toBe("Uploading cat.png…")

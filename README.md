@@ -418,7 +418,7 @@ In a channel or private chat, attach a file with the paperclip button next to th
 
 blabbrr adds the link at the cursor in your draft. If you switch chats, the link goes at the end of the draft in the original chat.
 
-If you cancel an upload, sign out during a transfer or lose the server’s reply, the file may already be public. After a lost reply, **Retry…** opens the file picker so you can choose the file again.
+If you cancel an upload, sign out during a transfer or lose the server’s reply, the file may already be public. After a lost reply, **Choose again** opens the file picker so you can retry.
 
 Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
 
