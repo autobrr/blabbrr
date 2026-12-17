@@ -691,6 +691,13 @@ fn zipline_uploads() {
     edit_click(&mut rt, "destination-edit-0");
     assert_eq!(rt.state.form.get("destination-apiKey"), "");
     assert_eq!(rt.state.form.get("destination-readBase"), public);
+    assert!(rt.elements().iter().any(|el| {
+        !el.exiting
+            && el.text.as_deref()
+                == Some(
+                    "If Zipline returns links on a different address from the upload URL, enter it here. Leave blank to use the upload origin. Set any custom domain in Zipline too. Changing either URL clears the token and resets approval.",
+                )
+    }));
     let (_, token) = rt.find("destination-apiKey").unwrap();
     let (_, clear) = rt.find("mark-destination-clear").unwrap();
     assert!(
@@ -757,6 +764,42 @@ fn zipline_uploads() {
             std::fs::write(dir.join("rune-link"), rt.state.draft.text.trim()).unwrap();
         }
     }
+    let note = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("composer-note"))
+            .and_then(|e| e.text)
+    };
+    let wrong = dir.join("wrong.txt");
+    let lost = dir.join("lost.txt");
+    std::fs::write(&wrong, "wrong").unwrap();
+    std::fs::write(&lost, "lost").unwrap();
+    rt.drop_files(vec![wrong, lost], Some(rt.find("composer").unwrap()));
+    wait_until(&mut rt, |rt| rt.find("upload-route-0").is_some());
+    click(&mut rt, "upload-route-0");
+    for _ in 0..2 {
+        wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+        click(&mut rt, "upload-confirm");
+    }
+    wait_until(&mut rt, |rt| rt.find("upload-retry").is_some());
+    let mismatch = "Zipline accepted wrong.txt, but the link did not match the Public file URL. The file can already be public. Update the Public file URL in Settings.";
+    assert_eq!(note(&rt).as_deref(), Some(mismatch));
+    rt.set_viewport((390., 840.), 1.);
+    rt.frame(0.016);
+    assert_eq!(note(&rt).as_deref(), Some(mismatch));
+    rt.set_viewport((1280., 840.), 1.);
+    rt.frame(0.016);
+    click(&mut rt, "upload-stop");
+    assert_eq!(
+        note(&rt).as_deref(),
+        Some("Couldn’t confirm the upload of lost.txt. It may be public.")
+    );
+    click(&mut rt, "upload-stop");
+    assert_eq!(note(&rt), None);
+    assert_eq!(
+        rt.state.draft.text.trim(),
+        format!("{public}Bob's%20photo.txt")
+    );
 }
 
 #[test]

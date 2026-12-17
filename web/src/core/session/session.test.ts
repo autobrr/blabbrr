@@ -3379,6 +3379,22 @@ describe("uploads", () => {
     expect(progress(built)).toBeUndefined()
   })
 
+  it("keeps a Zipline public file URL mismatch distinct from unconfirmed uploads and still warns on sign-out", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const done = built.session.attach(1, [file("first"), file("second")], url => links.push(url))
+    await built.flush()
+    built.uploads[0]!.reject(new ApiError("publicUrlMismatch", "outside"))
+    await built.flush()
+    built.uploads[1]!.resolve(link("second"))
+    await done
+    expect(links).toEqual([link("second").url])
+    expect(progress(built)).toMatchObject({ name: "first", failure: "publicUrlMismatch" })
+    const leaving = built.session.signOut()
+    expect(built.session.getState().notice).toContain("may already be public")
+    await leaving
+  })
+
   it("only clears the selected warning when its explicit replacement succeeds", async () => {
     const built = await started([])
     const links: string[] = []

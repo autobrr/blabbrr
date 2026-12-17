@@ -38,6 +38,8 @@ Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads
 
 Add [Gofile](uploads.md#gofile) in **Settings → Uploads** without an API key. Servers that enable external uploads without a provider allowlist now include `gofile`. Each upload creates a separate public download page with no guaranteed lifetime. Signed-in devices reuse one guest account.
 
+If Zipline returns a link outside the Public file URL, both clients warn that the file can already be public and point to that setting.
+
 ### File uploads in chat
 
 Each device now asks you to approve the upload destination. With an updated server and client, a change to the built-in file address or configuration revision stops the upload before storage and prompts you again with your draft and file intact. Older clients omit the destination details, so the server cannot check their approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.

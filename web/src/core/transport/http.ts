@@ -77,7 +77,7 @@ const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
 const slowestUploadBytesPerSecond = 32_000
 
-export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
+export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "publicUrlMismatch"
 
 export class ApiError extends Error {
   readonly failure: ApiFailure
@@ -465,18 +465,25 @@ export function createApi(options: ApiOptions = {}): Api {
         }, timeoutMs).catch(() => {
           throw new ApiError("malformed", "The service didn’t confirm the upload.")
         })
-        if ("guest" in transfer) {
-          const result = transfer.guest(status, payload)
-          if (!result || !external.current("result")) throw new ApiError("malformed", "The service didn’t confirm the upload.")
-          if (result.error !== undefined) throw new ApiError("rejected", result.error)
-          const saved = { url: result.url, size, name }
-          if (!result.initialize) return saved
+        const linked = transfer.link(status, payload)
+        if (!linked.ok && linked.reason === "refused") throw new ApiError("rejected", linked.message)
+        if (status === 401 || status === 403) throw new ApiError("rejected", host.authError)
+        if (status === 413) throw new ApiError("rejected", host.sizeError)
+        if (status === 400 || status === 415) throw new ApiError("rejected", host.fileError)
+        if (!linked.ok) {
+          throw linked.reason === "publicUrlMismatch"
+            ? new ApiError("publicUrlMismatch", "Zipline returned a link outside the Public file URL.")
+            : new ApiError("malformed", "The service didn’t confirm the upload.")
+        }
+        if (service === "gofile" && !external.current("result")) throw new ApiError("malformed", "Upload settings changed.")
+        const saved = { url: linked.url, size, name }
+        if (linked.guest) {
           const notice = "Could not save the Gofile guest account. Your file uploaded and the link was kept."
-          if (!result.token) return { ...saved, notice }
+          if (!linked.guest.token) return { ...saved, notice }
           try {
             checkTransport("saving the guest account")
             await request("POST", `/api/upload-destinations/${version.id}/guest`, nothing, {
-              sensitive: true, onCancel, body: { version, token: result.token },
+              sensitive: true, onCancel, body: { version, token: linked.guest.token },
             })
           } catch (error) {
             if (error instanceof ApiError && [401, 403, 409].includes(error.status)) {
@@ -488,14 +495,8 @@ export function createApi(options: ApiOptions = {}): Api {
               : notice }
           }
           if (!external.current("result")) throw new ApiError("malformed", "Upload settings changed.")
-          return saved
         }
-        if (status === 401 || status === 403) throw new ApiError("rejected", host.authError)
-        if (status === 413) throw new ApiError("rejected", host.sizeError)
-        if (status === 400 || status === 415) throw new ApiError("rejected", host.fileError)
-        const url = transfer.link(status, payload)
-        if (!url) throw new ApiError("malformed", "The service didn’t confirm the upload.")
-        return { url, size, name }
+        return saved
       }
       const readBase = hosting?.readBase
       const query = new URLSearchParams({ name, readBase: readBase ?? "unverified", configuration: hosting?.configuration ?? "unverified" })

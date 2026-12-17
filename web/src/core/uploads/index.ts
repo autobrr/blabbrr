@@ -1,4 +1,4 @@
-import { chibisafeResult, gofileRead, gofileResult, gofileUpload, guestToken, ziplineResult, type Destination, type UploadGrant } from "@/protocol"
+import { chibisafeResult, gofileRead, gofileResult, gofileUpload, guestToken, validAddress, ziplineResult, type Destination, type UploadGrant } from "@/protocol"
 
 export const s3MaxBytes = 5 * 1024 ** 3
 
@@ -12,6 +12,10 @@ export function receivingAddress(d: Pick<Destination, "service" | "uploadBase" |
 }
 
 export type ProviderUpload = { disposition: string } | { name: string; header: "X-API-Key" | "Authorization" | null; key: string }
+export type UploadLinkResult =
+  | { readonly ok: true; readonly url: string; readonly guest?: { readonly token?: string } }
+  | { readonly ok: false; readonly reason: "malformed" | "publicUrlMismatch" }
+  | { readonly ok: false; readonly reason: "refused"; readonly message: string }
 
 function normalizeOrigin(url: string) {
   return url.replace(/^https:\/\/[a-z0-9.:[\]-]+\//i, origin => origin.toLowerCase().replace(/:443\/$/, "/"))
@@ -37,10 +41,13 @@ export const uploadServices = [
       return {
         url: grant.uploadBase + "api/v1/upload",
         provider: { name, header: "X-API-Key", key: grant.apiKey } satisfies ProviderUpload,
-        link(status: number, payload: unknown) {
-          if (status !== 200 && status !== 201) return
+        link(status: number, payload: unknown): UploadLinkResult {
+          if (status !== 200 && status !== 201) return { ok: false, reason: "malformed" }
           const result = chibisafeResult.safeParse(payload)
-          if (result.success && !result.data.filename.includes(grant.apiKey)) return grant.readBase + result.data.filename
+          if (result.success && !result.data.filename.includes(grant.apiKey)) {
+            return { ok: true, url: grant.readBase + result.data.filename }
+          }
+          return { ok: false, reason: "malformed" }
         },
       }
     },
@@ -54,7 +61,7 @@ export const uploadServices = [
     form: {
       optionalRead: true, placeholder: "Token saved", clear: "Clear saved token",
       uploadHint: "Enter the Zipline base address. Leave off /api/upload.",
-      readHint: "Leave blank to use the upload origin. Configure any custom domain in Zipline too.",
+      readHint: "If Zipline returns links on a different address from the upload URL, enter it here. Leave blank to use the upload origin. Set any custom domain in Zipline too.",
       editHint: "Changing either URL clears the token and resets approval.",
       secret: "Token", secretHint: "A token grants full account access. Use a dedicated, limited account. The server operator and signed-in devices can access the encrypted token.",
       missing: "Token required", unreadable: "Replace unreadable token",
@@ -66,20 +73,28 @@ export const uploadServices = [
       return {
         url: grant.uploadBase + "api/upload",
         provider: { name, header: "Authorization", key: grant.token } satisfies ProviderUpload,
-        link(status: number, payload: unknown) {
-          if (status !== 200) return
+        link(status: number, payload: unknown): UploadLinkResult {
+          if (status !== 200) return { ok: false, reason: "malformed" }
           const result = ziplineResult.safeParse(payload)
-          if (!result.success) return
+          if (!result.success) return { ok: false, reason: "malformed" }
           const [file] = result.data.files
-          if (file.name.includes(grant.token) || file.url.includes(grant.token)) return
+          if (file.name.includes(grant.token) || file.url.includes(grant.token)) return { ok: false, reason: "malformed" }
           const base = normalizeOrigin(grant.readBase)
           const url = normalizeOrigin(file.url)
-          if (!url.startsWith(base) || /\/(?:api|dashboard)(?:\/|$)/i.test(url.slice("https://".length))) return
-          const prefix = /^https:\/\/[^/]+\/$/.test(base) && url.startsWith(base + "u/") ? base + "u/" : base
-          const leaf = url.slice(prefix.length)
-          if (!leaf || leaf === "." || leaf === "..") return
-          if (leaf !== encodeURIComponent(file.name) && leaf !== encodeURIComponent(file.name.replace(/\.[^.]+$/, ""))) return
-          return file.url
+          const slash = url.lastIndexOf("/")
+          if (slash < "https://".length) return { ok: false, reason: "malformed" }
+          const dir = url.slice(0, slash + 1)
+          const leaf = url.slice(slash + 1)
+          if (!leaf || leaf === "." || leaf === "..") return { ok: false, reason: "malformed" }
+          if (leaf !== encodeURIComponent(file.name) && leaf !== encodeURIComponent(file.name.replace(/\.[^.]+$/, ""))) {
+            return { ok: false, reason: "malformed" }
+          }
+          if (!validAddress(dir) || /\/(?:api|dashboard)(?:\/|$)/i.test(url.slice("https://".length))) {
+            return { ok: false, reason: "malformed" }
+          }
+          const prefix = /^https:\/\/[^/]+\/$/.test(base) && dir === base + "u/" ? base + "u/" : base
+          if (dir !== prefix) return { ok: false, reason: "publicUrlMismatch" }
+          return { ok: true, url: file.url }
         },
       }
     },
@@ -109,7 +124,9 @@ export const uploadServices = [
       const link = grant.readBase + match[1]
       return {
         url: grant.putUrl, provider: { disposition: grant.disposition },
-        link(status: number) { if (status === 200) return link },
+        link(status: number): UploadLinkResult {
+          return status === 200 ? { ok: true, url: link } : { ok: false, reason: "malformed" }
+        },
       }
     },
     authError: "check the bucket credentials, region and permissions in Settings",
@@ -133,20 +150,21 @@ export const uploadServices = [
       return {
         url: gofileUpload + "uploadfile",
         provider: { name, header: token ? "Authorization" : null, key: token ? "Bearer " + token : "" } satisfies ProviderUpload,
-        guest(status: number, payload: unknown) {
+        link(status: number, payload: unknown): UploadLinkResult {
           const code = payload && typeof payload === "object" && "status" in payload ? payload.status : null
-          if (code === "error-limits") return { error: "Gofile storage is full" }
-          if (code === "error-rateLimit" || status === 429) return { error: "Gofile is busy. Try again later" }
-          if (code === "error-token" || status === 401) return { error: token ? authError : fileError }
-          if (status === 413) return { error: sizeError }
-          if (status === 400 || status === 403 || status === 415) return { error: fileError }
-          if (status !== 200) return
+          if (code === "error-limits") return { ok: false, reason: "refused", message: "Gofile storage is full" }
+          if (code === "error-rateLimit" || status === 429) return { ok: false, reason: "refused", message: "Gofile is busy. Try again later" }
+          if (code === "error-token" || status === 401) return { ok: false, reason: "refused", message: token ? authError : fileError }
+          if (status === 413) return { ok: false, reason: "refused", message: sizeError }
+          if (status === 400 || status === 403 || status === 415) return { ok: false, reason: "refused", message: fileError }
+          if (status !== 200) return { ok: false, reason: "malformed" }
           const result = gofileResult.safeParse(payload)
-          if (!result.success) return
+          if (!result.success) return { ok: false, reason: "malformed" }
           const { downloadPage: url, parentFolderCode, guestToken: returned } = result.data.data
           if (url !== gofileRead + parentFolderCode || (token && url.includes(token)) ||
-              (typeof returned === "string" && returned && url.includes(returned))) return
-          return { url, initialize: !token, token: guestToken.safeParse(returned).data }
+              (typeof returned === "string" && returned && url.includes(returned))) return { ok: false, reason: "malformed" }
+          if (token) return { ok: true, url }
+          return { ok: true, url, guest: { token: guestToken.safeParse(returned).data } }
         },
       }
     },
