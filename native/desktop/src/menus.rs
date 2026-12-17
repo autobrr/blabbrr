@@ -123,14 +123,22 @@ impl Window {
         })
     }
 
-    pub fn overlay_layer(&self, root: El, width: f32, height: f32) -> El {
+    /// A confirmation covers the client area in `root`. A menu opens at a point in the window,
+    /// so it goes over `frame`, which adds the title bar blabbrr draws above `root`.
+    pub fn overlay_layer(
+        &self,
+        root: El,
+        frame: impl FnOnce(El) -> El,
+        width: f32,
+        height: f32,
+    ) -> El {
         let menu = match &self.overlay {
-            None => return root,
+            None => return frame(root),
             Some(Overlay::Confirm {
                 room, nick, draft, ..
             }) => {
                 let prompt = self.chat.moderation_prompt(*room, nick, draft);
-                return root.child(self.confirmation(width, height, prompt));
+                return frame(root.child(self.confirmation(width, height, prompt)));
             }
             Some(Overlay::Member { room, nick, point }) => {
                 self.member_menu(menu(format!("moderate-{nick}")), *room, nick, *point)
@@ -143,7 +151,7 @@ impl Window {
             }) => {
                 let room = *room;
                 let Some(options) = self.chat.preview_options(room, site) else {
-                    return root;
+                    return frame(root);
                 };
                 let menu = menu(format!("preview-{id}")).on_close(|s: &mut Window| {
                     s.overlay = None;
@@ -204,7 +212,7 @@ impl Window {
             Some(Overlay::Room { id, point }) => {
                 let id = *id;
                 let Some(actions) = self.chat.room_menu(id) else {
-                    return root;
+                    return frame(root);
                 };
                 commands(
                     menu(format!("conversation-{id}"))
@@ -241,6 +249,6 @@ impl Window {
             .padding(inset + 1.)
             .separator_spacing(inset, inset)
             .build_overlay(&kit, &mut layer);
-        root.children(layer)
+        frame(root).children(layer)
     }
 }

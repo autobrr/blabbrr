@@ -5,8 +5,8 @@ use blabbrr_core::{
 };
 use chrono::Local;
 use rune::{
-    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, PointerButton, ScrollSpec, TextEdit, TextStyle, Tx, col,
-    el, row, spacer, text,
+    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, PointerButton, ScrollSpec, TextEdit,
+    TextStyle, Tx, col, el, row, spacer, text,
 };
 use std::{collections::HashMap, env};
 
@@ -39,6 +39,7 @@ mod search;
 mod settings;
 mod stage;
 mod theme;
+mod titlebar;
 mod topic;
 mod tray;
 use blabbrr_core::{
@@ -80,6 +81,8 @@ struct Window {
     device: Option<Box<dyn alerts::Device>>,
     tray: tray::Tray,
     frame: frame::Watch,
+    /// Whether this window opened asking Rune for blabbrr's own title bar.
+    own_titlebar: bool,
     notices: notices::Notices,
     copied: HashMap<u64, f64>,
     flash: Option<message::Flash>,
@@ -344,12 +347,23 @@ impl Window {
         }
         self.show(Screen::None, tx);
     }
+    /// Dialogs, menus and upload prompts keep the conversation where it is.
+    fn travels(&self) -> bool {
+        self.chat.auth == Auth::Open
+            && self.screen == Screen::None
+            && self.overlay.is_none()
+            && self.chat.upload.is_none()
+    }
+    fn can_travel(&self, back: bool) -> bool {
+        self.travels()
+            && if back {
+                self.chat.can_back
+            } else {
+                self.chat.can_forward
+            }
+    }
     fn travel(&mut self, back: bool, tx: &mut Tx) -> bool {
-        if self.chat.auth != Auth::Open
-            || self.screen != Screen::None
-            || self.overlay.is_some()
-            || self.chat.upload.is_some()
-        {
+        if !self.travels() {
             return false;
         }
         let previous = self.chat.active;
@@ -686,10 +700,33 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         })
         .flatten();
     let fonts = theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
-    if s.chat.auth != Auth::Open {
-        return s.gate(cx.window_size()).child(fonts);
+    // Rune reports a height only where its frame replaced the desktop's title bar.
+    let bar = cx.chrome_insets();
+    let strip = bar.height > 0.;
+    let (width, height) = (cx.window_size().0, cx.window_size().1 - bar.height);
+    if strip {
+        cx.titlebar_height(titlebar::height(s.rem()));
+        cx.caption_color(sidebar_colors().fg);
     }
-    let width = cx.window_size().0;
+    let outlined = strip && !cx.is_maximized() && !cx.is_full_screen();
+    let framed = |body: El| {
+        if !strip {
+            return body;
+        }
+        let frame = col()
+            .w_full()
+            .h_full()
+            .child(titlebar::view(s, bar, width))
+            .child(body);
+        if outlined {
+            frame.child(titlebar::outline())
+        } else {
+            frame
+        }
+    };
+    if s.chat.auth != Auth::Open {
+        return framed(s.gate((width, height)).h(height)).child(fonts);
+    }
     let drawer = s.screen != Screen::None;
     let sides = s.side_panels(width);
     let channels = sides.channels == Placement::Dock;
@@ -733,12 +770,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .child(timeline(s, compact));
             chat = s.timeline_jumps(chat);
             if let Some(panel) = suggestions {
-                chat = chat.child(mentions::popup(
-                    panel,
-                    transcript,
-                    cx.window_size().1,
-                    s.rem(),
-                ));
+                chat = chat.child(mentions::popup(panel, transcript, height, s.rem()));
             }
             main.on_drop_files(|s: &mut Window, paths, _| s.drop_files(paths))
                 .child(chat)
@@ -762,7 +794,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     };
     let mut root = row()
         .w_full()
-        .h_full()
+        .h(height)
         .fill(bg())
         .on_key_preview(Window::key)
         .on_button(|s: &mut Window, button, tx| match button {
@@ -779,11 +811,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     if channels {
         root = root
-            .child(chrome::sidebar(s).key("sidebar"))
+            .child(chrome::sidebar(s, !strip).key("sidebar"))
             .child(el().w(1.).h_full().fill(sidebar_colors().border))
     }
     let side = if drawer {
-        s.side_overlay(width, sides)
+        s.side_overlay(width, sides, strip)
     } else {
         None
     };
@@ -815,32 +847,27 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         }))
     }
     if let Some(panel) = appearance {
-        root = root.child(s.appearance_panel(&panel, width, cx.window_size().1))
+        root = root.child(s.appearance_panel(&panel, width, height))
     } else if let Some((_, panel)) = side {
         root = root.child(panel);
     } else if drawer {
-        root = root.child(s.dialog(width, cx.window_size().1, sides))
+        root = root.child(s.dialog(width, height, sides))
     }
     if !drawer
         && s.overlay.is_none()
         && let Some(prompt) = &s.chat.upload
     {
-        root = root.child(s.upload_dialog(prompt, [width, cx.window_size().1]));
+        root = root.child(s.upload_dialog(prompt, [width, height]));
     }
     if let Some(region) = s.notices.view(width, s.rem()) {
         root = root.child(region);
     }
-    s.overlay_layer(root, width, cx.window_size().1)
-        .child(fonts)
+    s.overlay_layer(root, framed, width, height).child(fonts)
 }
 
 fn app() -> App<Window> {
-    let demo = env::var_os("BLABBRR__DEMO_PASSWORD").is_some();
-    let opening = frame::Frame::opening(&if cfg!(test) || demo {
-        json!({})
-    } else {
-        account::saved_settings()
-    });
+    let saved = account::opening_settings();
+    let opening = frame::Frame::opening(&saved);
     let app = App::new(AppSpec {
         fonts: theme::FONTS,
         poll: Some(|s: &mut Window, now, tx| {
@@ -879,11 +906,15 @@ fn app() -> App<Window> {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
     });
+    let app = match titlebar::declared(&saved) {
+        Some(titlebar) => app.titlebar(titlebar),
+        None => app,
+    };
     let handle = app.handle();
-    if !cfg!(test) && !demo {
+    if !cfg!(test) && account::demo().is_none() {
         account::notifications(handle.clone())
     }
-    app.init(move || Window::initialize(handle))
+    app.init(move || Window::initialize(handle, saved))
 }
 
 const APP_ID: &str = "org.autobrr.blabbrr";

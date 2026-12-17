@@ -184,6 +184,7 @@ export type Session = {
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   readonly open: (buffer: BufferId) => void
   readonly travel: (back: boolean) => boolean
+  readonly canTravel: (back: boolean) => boolean
   readonly followChannel: (source: BufferId, channel: string) => void
   readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
@@ -1225,21 +1226,26 @@ export function createSession(options: SessionOptions): Session {
     considerRead(buffer)
   }
 
-  const travel = (back: boolean) => {
+  const waypoint = (back: boolean) => {
     const step = back ? -1 : 1
     for (let at = trailAt + step; at >= 0 && at < trail.length; at += step) {
       const room = trail[at]
-      if (room === undefined || room === state.active || bufferOf(room)?.closed !== false) continue
-      trailAt = at
-      travelling = true
-      try {
-        open(room)
-      } finally {
-        travelling = false
-      }
-      return true
+      if (room !== undefined && room !== state.active && bufferOf(room)?.closed === false) return { at, room }
     }
-    return false
+    return null
+  }
+
+  const travel = (back: boolean) => {
+    const next = waypoint(back)
+    if (!next) return false
+    trailAt = next.at
+    travelling = true
+    try {
+      open(next.room)
+    } finally {
+      travelling = false
+    }
+    return true
   }
 
   const jump = (buffer: BufferId, id: MessageId, unread = false) => {
@@ -1344,6 +1350,7 @@ export function createSession(options: SessionOptions): Session {
       open(buffer)
     },
     travel,
+    canTravel: (back) => waypoint(back) !== null,
     followChannel(source, channel) {
       if (!bufferOf(source) || !/^#[^\s,:\p{Cc}]+$/u.test(channel)) return
       const connection = stream

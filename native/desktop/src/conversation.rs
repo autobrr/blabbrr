@@ -203,9 +203,17 @@ impl Window {
             return true;
         }
         let history = if cfg!(target_os = "macos") {
-            (Key::Command('['), Key::Command(']'), ev.mods.cmd && !ev.mods.alt)
+            (
+                Key::Command('['),
+                Key::Command(']'),
+                ev.mods.cmd && !ev.mods.alt,
+            )
         } else {
-            (Key::Left, Key::Right, ev.mods.alt && !ev.mods.cmd && !ev.mods.logo)
+            (
+                Key::Left,
+                Key::Right,
+                ev.mods.alt && !ev.mods.cmd && !ev.mods.logo,
+            )
         };
         if history.2 && !ev.mods.shift && (ev.key == history.0 || ev.key == history.1) {
             return self.travel(ev.key == history.0, tx);

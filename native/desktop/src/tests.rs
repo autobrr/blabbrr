@@ -8,6 +8,7 @@ mod direct;
 mod provider;
 mod sidebar;
 mod storage;
+mod strip;
 mod transfers;
 
 fn focused_window(size: (f32, f32)) -> Runtime<Window> {
@@ -2117,6 +2118,68 @@ fn inspect_closing(rt: &mut Runtime<Window>, width: f32) {
     check(rt, false, &kept);
 }
 
+fn inspect_titlebar_choice(rt: &mut Runtime<Window>, width: f32) {
+    if !titlebar::offered() {
+        assert!(
+            rt.find("title-bar").is_none(),
+            "offered a title bar at {width}"
+        );
+        return;
+    }
+    let later = "blabbrr’s title bar has Back, Forward and Jump to. A change takes effect the next time blabbrr starts.";
+    let restart = "Restart blabbrr to change the title bar.";
+    let check = |rt: &mut Runtime<Window>, on: bool, hint: &str| {
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} at {width}"))
+        };
+        let group = find("title-bar");
+        assert_eq!(group.role, "group");
+        assert_eq!(group.label.as_deref(), Some("Title bar"));
+        assert_eq!(
+            find("title-bar-title").text.as_deref(),
+            group.label.as_deref()
+        );
+        assert_eq!(find("title-bar-hint").text.as_deref(), Some(hint));
+        assert_eq!(group.description.as_deref(), Some(hint));
+        assert!(
+            group.rect[1] > find("tray").rect[1],
+            "above Closing the window"
+        );
+        let choices: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "radio")
+            .map(|e| (e.label.clone().unwrap(), e.item_selected))
+            .collect();
+        assert_eq!(
+            choices,
+            [("System".to_owned(), !on), ("blabbrr".to_owned(), on)],
+            "title bar choices at {width}"
+        );
+        assert_eq!(rt.state.settings["titlebar"] == true, on);
+    };
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("drawer"));
+    check(rt, false, later);
+    click(rt, "title-bar-true");
+    check(rt, true, restart);
+    assert!(
+        rt.find("titlebar").is_none(),
+        "the open window changed frames"
+    );
+    rt.state.own_titlebar = true;
+    rt.update(|s, _| s.version += 1);
+    check(rt, true, later);
+    click(rt, "title-bar-false");
+    check(rt, false, restart);
+    rt.state.own_titlebar = false;
+    rt.update(|s, _| s.version += 1);
+    check(rt, false, later);
+}
+
 fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
     for view in at_widths(measured, &[1280, 640, 639, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
@@ -2303,6 +2366,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
             }
             if title == "Interface" {
                 inspect_closing(rt, width);
+                inspect_titlebar_choice(rt, width);
             }
             if small {
                 click(rt, "sections");
