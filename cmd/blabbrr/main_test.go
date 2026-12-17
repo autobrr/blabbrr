@@ -156,3 +156,70 @@ func TestOIDCStartupPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("BLABBRR__DATA_DIR", data)
+	t.Setenv("BLABBRR__OIDC_ENABLED", "true")
+	t.Setenv("BLABBRR__OIDC_ISSUER", "http://127.0.0.1:1")
+	t.Setenv("BLABBRR__OIDC_CLIENT_ID", "chat")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET", "fixture")
+	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "http://127.0.0.1:7478/api/auth/oidc/callback")
+	if _, err := runBlabbrr(t, "", "create-user", "--username", "visitor", "--password", "wrong person"); err == nil {
+		t.Fatal("create-user claimed a fresh OIDC installation")
+	}
+	ctx := t.Context()
+	open := func() *history.Store {
+		t.Helper()
+		store, err := history.Open(ctx, filepath.Join(data, databaseName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	start := func() {
+		t.Helper()
+		if _, err := runBlabbrr(t, "", "serve", "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "missing port") {
+			t.Fatalf("server did not reach listen with discovery unavailable: %v", err)
+		}
+	}
+	start()
+	store := open()
+	if err := seedDemo(ctx, store, "127.0.0.1:1", "silt", 51); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveMentionWords(ctx, []string{"maple"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	t.Setenv("BLABBRR__OIDC_ENABLED", "false")
+	start()
+	if _, err := runBlabbrr(t, "", "create-user", "--username", "visitor", "--password", "wrong person"); err == nil {
+		t.Fatal("removing OIDC reopened setup")
+	}
+	out, err := runBlabbrr(t, "a local password\n", "change-password")
+	if err != nil || !strings.Contains(out, `"blabbrr"`) {
+		t.Fatalf("recovery without a username: %q, %v", out, err)
+	}
+	if _, err := runBlabbrr(t, "", "change-password", "--new-password", "another password"); err != nil {
+		t.Fatalf("reset without a username: %v", err)
+	}
+	store = open()
+	defer store.Close(ctx)
+	accounts := auth.New(store, auth.Options{})
+	if _, _, err := accounts.SignIn(ctx, auth.Credentials{Username: "blabbrr", Password: "another password"}); err != nil {
+		t.Fatal(err)
+	}
+	if networks, err := store.Networks(ctx); err != nil || len(networks) != 1 || networks[0].Config.Nick != "silt" || networks[0].Config.Secrets.AccountPassword != demoAccountPass {
+		t.Fatalf("lost the saved network or its credentials: %v", err)
+	}
+	if words, err := store.MentionWords(ctx); err != nil || len(words) != 1 || words[0] != "maple" {
+		t.Fatalf("lost mention words: %v", err)
+	}
+	if head, err := store.Reader().Head(ctx); err != nil || head < 51 {
+		t.Fatalf("history after recovery ends at %d: %v", head, err)
+	}
+}

@@ -243,6 +243,28 @@ function failingHistory() {
   }
 }
 
+function removedProvider() {
+  return (path, res) => {
+    if (path === "/api/auth/me") res.writeHead(401).end('{"error":"Sign in again."}')
+    else if (path === "/api/auth/check-setup") res.end(JSON.stringify({ setupRequired: false, mode: "none", oidcAvailable: false, autoRedirect: false }))
+    else return false
+    return true
+  }
+}
+
+async function passwordlessAccount(url) {
+  const { browser, page } = await openHistory(url, ".gate-card .setup-hint")
+  try {
+    const gate = page.locator(".gate-card")
+    const hint = await gate.locator(".setup-hint").textContent()
+    assert.equal(hint, "Sign-in is unavailable.")
+    assert.equal(await gate.locator("input, button").count(), 0)
+    return { hint }
+  } finally {
+    await browser.close()
+  }
+}
+
 function providerSession() {
   let signedIn = true
   return (path, res) => {
@@ -4018,6 +4040,7 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await run("passwordless_account", passwordlessAccount, removedProvider)
   await run("provider_account", providerAccount, providerSession)
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)

@@ -373,10 +373,16 @@ type Network struct {
 	Position int
 }
 
+const NoLocalPassword = "!"
+
 type Account struct {
 	Username     string
 	PasswordHash string
 	Stamp        string
+}
+
+func (a Account) HasPassword() bool {
+	return a.PasswordHash != "" && a.PasswordHash != NoLocalPassword
 }
 
 type SignInMethod string

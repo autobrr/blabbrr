@@ -129,12 +129,17 @@ func (a *Accounts) allows(method domain.SignInMethod, id domain.SignInIdentity, 
 }
 
 func (a *Accounts) ApplyPolicy(ctx context.Context) error {
+	if a.options.OIDC.issuer != "" {
+		if _, err := a.store.CreateAccount(ctx, domain.Account{Username: "blabbrr", PasswordHash: domain.NoLocalPassword, Stamp: rand.Text()}); err != nil {
+			return err
+		}
+	}
 	account, found, err := a.store.Account(ctx)
 	if err != nil {
 		return err
 	}
 	return a.store.RetainSessions(ctx, func(method domain.SignInMethod, id domain.SignInIdentity) bool {
-		return found && a.allows(method, id, account.PasswordHash != "")
+		return found && a.allows(method, id, account.HasPassword())
 	})
 }
 
@@ -171,7 +176,7 @@ func (a *Accounts) SignInMode(ctx context.Context) (SignInMode, error) {
 	if !found && a.options.OIDC.issuer == "" && !a.options.DisableBuiltInLogin {
 		return Setup, nil
 	}
-	return a.Mode(account.PasswordHash != ""), nil
+	return a.Mode(account.HasPassword()), nil
 }
 
 func (a *Accounts) Ready(ctx context.Context) (bool, error) {
@@ -220,7 +225,7 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil {
 		return Holder{}, "", err
 	}
-	if !a.passwordAllowed(account.PasswordHash != "") {
+	if !a.passwordAllowed(account.HasPassword()) {
 		return Holder{}, "", ErrRefused
 	}
 	matched, err := matches(given.Password, account)
@@ -330,7 +335,7 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 	if err != nil {
 		return "", err
 	}
-	if !a.passwordAllowed(account.PasswordHash != "") || !sameStamp(pass, account.Stamp) {
+	if !a.passwordAllowed(account.HasPassword()) || !sameStamp(pass, account.Stamp) {
 		return "", ErrRefused
 	}
 	matched, err := matches(current, account)
@@ -342,6 +347,11 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 		return "", ErrWrongPassword
 	}
 	return a.replace(ctx, account, next)
+}
+
+func (a *Accounts) Holder(ctx context.Context) (Holder, error) {
+	account, err := a.account(ctx)
+	return Holder{Username: account.Username, HasPassword: account.HasPassword()}, err
 }
 
 func (a *Accounts) ResetPassword(ctx context.Context, username, next string) error {

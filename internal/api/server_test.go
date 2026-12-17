@@ -120,6 +120,13 @@ func startRig(t *testing.T, config Config) rig {
 
 func startRigOn(t *testing.T, config Config, network simnet.Options, log zerolog.Logger) rig {
 	t.Helper()
+	r := freshRig(t, config, network, log)
+	r.handler = signedIn{next: r.raw, cookie: setUp(t, r.raw, config.Base.Path())}
+	return r
+}
+
+func freshRig(t *testing.T, config Config, network simnet.Options, log zerolog.Logger) rig {
+	t.Helper()
 	ctx := t.Context()
 	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
 	irc, err := simnet.Listen(ctx, "127.0.0.1:0", network)
@@ -156,7 +163,7 @@ func startRigOn(t *testing.T, config Config, network simnet.Options, log zerolog
 	parts := newParts(t, store, chat, site)
 	parts.Log = log
 	raw := New(parts, config)
-	return rig{store: store, notifier: parts.Notifier, handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
+	return rig{store: store, notifier: parts.Notifier, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
 }
 
 func (r rig) joinLounge(t *testing.T) {
