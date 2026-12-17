@@ -31,6 +31,7 @@ export function useModeration(buffer: Buffer | null, channel: string, byAccount:
   const close = () => setPending(current => current === asking ? null : current)
 
   return {
+    open: asking !== null,
     cancel: () => setPending(null),
     onAsk: (question: Asking) => {
       if (buffer) setPending({ ...question, buffer: buffer.id })

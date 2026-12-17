@@ -148,7 +148,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const live = useSessionState((state) => state.link === "live")
   const upload = panel === null && !operator ? uploadDialog(uploading) : null
   const confirming = upload !== null
-  const chatting = panel === null && operator === null && !confirming
+  const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
+  const moderation = useModeration(buffer, name, members.byAccount)
+  const chatting = panel === null && operator === null && !confirming && !moderation.open
 
   const travel = useCallback((back: boolean) => {
     if (session.travel(back)) showPane.current?.("chat")
@@ -319,8 +321,6 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   )
   const channelSettings = buffer?.kind === "channel" && !buffer.closed ? () => setPanel({ kind: "channel", buffer: buffer.id }) : null
   const location = network === null ? null : networkLocation(network, buffer?.kind === "server", live)
-  const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
-  const moderation = useModeration(buffer, name, members.byAccount)
   const followNotification = useEffectEvent(() => {
     if (document.hidden || !session.followNotification()) return
     dismissActionMenus()
