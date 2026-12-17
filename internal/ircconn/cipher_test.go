@@ -763,6 +763,45 @@ func TestAKickLeavesTheTopicToBeReadAgainAndStillOpensWithANewKey(t *testing.T) 
 	}
 }
 
+func TestAnEncryptedTopicStillOnItsWayIsForgottenOnLeavingAndReconnecting(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "readable", TopicBy: "zeph", TopicLocked: true}}})
+	server.Join("zeph", "#chat")
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: map[string]domain.CipherKey{"#chat": vaultKey}, Channels: []ircconn.Channel{{Name: "#chat"}}})
+	waitTopic(t, sink, "#chat", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "readable" })
+	refused := func(joins int) {
+		t.Helper()
+		seen, err := session.TopicSealed("#chat")
+		if err != nil || seen.Sealed {
+			t.Fatalf("after %d joins the topic state reads %+v, %v, want a plain topic", joins, seen, err)
+		}
+		seen.Encrypts = true
+		if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: sealed(t, vaultKey, "proposed")}, seen); err == nil {
+			t.Fatal("a topic from someone who may not set it in a locked channel went through")
+		}
+		if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
+			t.Fatalf("after an encrypted topic went out the topic state reads %+v, %v", now, err)
+		}
+	}
+	joined := func(what string, joins int) {
+		t.Helper()
+		sink.waitFor(t, what, func(lines []ircconn.Line, _ []ircconn.Status) bool { return selfJoins(lines, "#chat") == joins })
+		sink.settled(t, session)
+	}
+	refused(1)
+	server.Part("silt", "#chat", "")
+	sink.waitFor(t, "own part of #chat", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		return slices.ContainsFunc(lines, func(line ircconn.Line) bool { return line.Kind == domain.KindPart && line.Self })
+	})
+	session.Join(ircconn.Channel{Name: "#chat"})
+	joined("the join after leaving", 2)
+	refused(2)
+	server.DropConnections()
+	joined("the join after the reconnect", 3)
+	if now, err := session.TopicSealed("#chat"); err != nil || now.Sealed {
+		t.Fatalf("after the reconnect the topic state reads %+v, %v, want a plain topic", now, err)
+	}
+}
+
 func TestAnEncryptedTopicThatWentOutCountsUntilTheChannelSaysOtherwise(t *testing.T) {
 	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "readable", TopicBy: "zeph", TopicLocked: true}}})
 	server.Join("zeph", "#chat")
