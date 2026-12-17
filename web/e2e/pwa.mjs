@@ -230,19 +230,23 @@ try {
   check(await page.evaluate(() => navigator.serviceWorker.controller !== null), "the service worker installs and takes over the page")
 
   const shared = await page.evaluate(async () => {
-    const answer = await fetch("api/uploads?name=note.txt", { method: "POST", headers: { "X-Requested-With": "blabbrr" }, body: "kept on the server" })
+    const answer = await fetch("api/uploads?name=note", { method: "POST", headers: { "X-Requested-With": "blabbrr" }, body: "kept on the server" })
     return new URL((await answer.json()).url, document.baseURI).href
   })
   const viewer = await context.newPage()
   await viewer.goto(shared)
   const opened = await viewer.locator("body").textContent()
+  for (const path of ["/uploads", "/uploads/", "/uploads/missing", "/uploads/extra/path/segments"]) {
+    const response = await viewer.goto(origin + path)
+    check(response.status() === 404 && !response.request().redirectedFrom(), "upload paths never fall back to chat", path)
+  }
   await viewer.close()
   await page.reload()
   await page.waitForSelector(".row[data-row]")
   await page.waitForFunction(async () => (await (await caches.open("pages")).keys()).length > 0, null, { timeout: 10_000 })
   const kept = await page.evaluate(async () => (await (await caches.open("pages")).keys()).map((request) => new URL(request.url).pathname))
   check(
-    opened === "kept on the server" && kept.includes("/") && !kept.some((path) => path.includes("/uploads/")),
+    opened === "kept on the server" && kept.includes("/") && !kept.some((path) => path.startsWith("/uploads")),
     "an uploaded file opened from the installed app is not stored with the app's pages",
     JSON.stringify(kept),
   )
@@ -265,6 +269,12 @@ try {
   check(blocking.length === 0, "Chrome finds nothing that stops an install", blocking.join(", "))
 
   await context.setOffline(true)
+  const missing = await context.newPage()
+  for (const path of ["/uploads", "/uploads/a/b/c", "/%75ploads/unknown"]) {
+    const response = await missing.goto(origin + path).catch(() => null)
+    check(!response?.ok(), "offline upload navigation never opens the cached app", path)
+  }
+  await missing.close()
   await page.reload()
   const offlineShell = await page
     .waitForSelector(".gate-card", { timeout: 10_000 })

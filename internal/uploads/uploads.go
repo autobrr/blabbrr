@@ -69,10 +69,15 @@ type File struct {
 }
 
 func Open(dir string, limit int64) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create uploads folder: %w", err)
+	if limit > 0 {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("create uploads folder: %w", err)
+		}
 	}
 	root, err := os.OpenRoot(dir)
+	if limit <= 0 && errors.Is(err, os.ErrNotExist) {
+		return &Store{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open uploads folder: %w", err)
 	}
@@ -82,17 +87,25 @@ func Open(dir string, limit int64) (*Store, error) {
 		return nil, fmt.Errorf("read uploads folder: %w", err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), staged) {
+		if token, ok := strings.CutPrefix(entry.Name(), staged); ok && entry.IsDir() && validToken(token) {
 			if err := root.RemoveAll(entry.Name()); err != nil {
 				_ = root.Close()
 				return nil, fmt.Errorf("clear an unfinished upload: %w", err)
 			}
 		}
 	}
-	return &Store{root: root, limit: max(limit, 0)}, nil
+	if limit <= 0 {
+		return &Store{}, root.Close()
+	}
+	return &Store{root: root, limit: limit}, nil
 }
 
-func (s *Store) Close() error { return s.root.Close() }
+func (s *Store) Close() error {
+	if s.root == nil {
+		return nil
+	}
+	return s.root.Close()
+}
 
 func (s *Store) Limit() int64 { return s.limit }
 
@@ -148,6 +161,9 @@ func (s *Store) write(name string, body io.Reader, track func(*os.File)) (int64,
 }
 
 func (s *Store) Open(token, name string) (File, error) {
+	if s.limit == 0 {
+		return File{}, ErrOff
+	}
 	if !validToken(token) || name == "" || name != CleanName(name) {
 		return File{}, ErrNotFound
 	}

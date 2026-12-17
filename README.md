@@ -25,6 +25,8 @@ For access from other devices, put blabbrr behind an HTTPS reverse proxy and run
 
 **Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
 
+**Breaking change for file links.** Before you stop the server, [choose whether to keep hosting files](#share-files). The upgrade turns off new uploads and takes old links offline unless you opt in with a positive limit. See the [release notes](docs/release-notes.md).
+
 **Breaking change for existing servers.** Before running the new binary or restarting, rename every `BLABBRR_` or `SNUG_` environment variable to use `BLABBRR__` and keep its value. blabbrr ignores the old names, and a different data directory can make your server look empty.
 
 | Old name | New name |
@@ -404,13 +406,69 @@ SQLite may need extra space while it builds the indexes. It reuses freed pages f
 
 ## Share files
 
+`blabbrr serve` and `blabbrr demo` start with file uploads off on both new and upgraded servers. When uploads stay off, blabbrr refuses new uploads and returns `404` for existing upload links. blabbrr has no read-only mode for older links.
+
+Existing files in `data/uploads` stay on disk when uploads are off. blabbrr still counts them in storage totals and budgets, and `storage backup` still includes them. Browsers, proxies and devices that already opened a link can keep cached copies.
+
+Update Rune on every desktop before re-enabling uploads. Older Rune versions send original files without the new prompts. This release still uploads originals immediately, so check the file and its metadata before attaching it.
+
+Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true`, and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT`. The per-file limit defaults to `25` MB. Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` keeps uploads off and overrides `--uploads-enabled` and `BLABBRR__UPLOADS_ENABLED=true` in both `serve` and `demo`. Starting the server at the same public address with uploads on restores existing links.
+
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
 
 blabbrr uploads the file to your server and puts a link in the message box. Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
 
 - blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
-- Uploads default to 25 MB per file (`--upload-limit` in MB or `BLABBRR__UPLOAD_LIMIT`; `--upload-limit 0` turns them off). Reverse proxies must accept request bodies that large. nginx stops at 1 MB without `client_max_body_size`.
 - Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR__PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
+
+This single-host example serves blabbrr under `/blabbrr/` with a `25` MB file limit.
+
+```sh
+./blabbrr serve \
+  --base-url /blabbrr/ \
+  --public-url https://example.com/blabbrr/ \
+  --secure-cookies \
+  --uploads-enabled \
+  --upload-limit 25
+```
+
+Match that subpath and file limit in nginx, with separate rate limits for `POST /api/uploads` and `GET /uploads/`. Drop `/blabbrr` from the `location` paths, `--base-url` and `--public-url` if you serve blabbrr at the domain root.
+
+```nginx
+# Place limit_req_zone in the http block
+limit_req_zone $binary_remote_addr zone=blabbrr_upload:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=blabbrr_download:10m rate=30r/m;
+
+# Add these locations to the existing HTTPS server block
+
+location = /blabbrr/api/uploads {
+    client_max_body_size 25m;
+    limit_req zone=blabbrr_upload burst=5 nodelay;
+    limit_req_status 429;
+    proxy_pass http://127.0.0.1:7478;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+location /blabbrr/uploads/ {
+    limit_req zone=blabbrr_download burst=20 nodelay;
+    limit_req_status 429;
+    proxy_pass http://127.0.0.1:7478;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+location /blabbrr/ {
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_pass http://127.0.0.1:7478;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
 
 ## Development
 

@@ -59,16 +59,16 @@ func (s *Server) methods(mode auth.SignInMode) signInReply {
 
 type holderReply struct {
 	signInReply
-	Method      domain.SignInMethod `json:"method"`
-	Username    string              `json:"username"`
-	UploadLimit int64               `json:"uploadLimit"`
+	Method       domain.SignInMethod `json:"method"`
+	Username     string              `json:"username"`
+	LocalHosting localHosting        `json:"localHosting"`
+	UploadLimit  int64               `json:"uploadLimit"`
 }
 
 func (s *Server) holder(holder auth.Holder, method domain.SignInMethod) holderReply {
 	result := holderReply{Username: holder.Username, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
-	if s.uploads != nil {
-		result.UploadLimit = s.uploads.Limit()
-	}
+	result.LocalHosting = s.hosting()
+	result.UploadLimit = result.LocalHosting.Limit
 	return result
 }
 
@@ -146,6 +146,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	session := sessionOf(r.Context())
 	respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
 }

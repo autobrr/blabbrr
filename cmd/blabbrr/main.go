@@ -54,6 +54,7 @@ type settings struct {
 	SecureCookies                               bool
 	PushContact                                 string
 	PublicURL                                   string
+	UploadsEnabled                              bool
 	UploadLimit                                 string
 	StorageBudget, UploadBudget, StorageReserve string
 }
@@ -90,7 +91,8 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/")
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at")
-	root.PersistentFlags().Int("upload-limit", 25, "largest file that can be uploaded, in megabytes; 0 turns uploads off")
+	root.PersistentFlags().Bool("uploads-enabled", false, "accept uploads and serve public file links. Off by default even after upgrades. Enable before restart to keep old links working")
+	root.PersistentFlags().Int("upload-limit", 25, "largest file in MB when hosting is enabled. Zero disables uploads and public links")
 	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited")
 	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit")
 	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports")
@@ -109,6 +111,7 @@ func rootCommand() *cobra.Command {
 			SecureCookies:      config.GetBool("secure-cookies"),
 			PushContact:        config.GetString("push-contact"),
 			PublicURL:          config.GetString("public-url"),
+			UploadsEnabled:     config.GetBool("uploads-enabled"),
 			UploadLimit:        config.GetString("upload-limit"),
 			StorageBudget:      config.GetString("storage-budget"),
 			UploadBudget:       config.GetString("upload-budget"),
@@ -178,10 +181,17 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err != nil {
 		return err
 	}
+	if !config.UploadsEnabled {
+		limit = 0
+	}
 	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), limit)
-	if err != nil {
+	switch {
+	case err != nil && limit == 0:
+		log.Warn().Err(err).Msg("could not clean up unfinished uploads")
+		files = &uploads.Store{}
+	case err != nil:
 		log.Warn().Err(err).Msg("file sharing unavailable, check the uploads folder and restart blabbrr")
-	} else {
+	default:
 		defer func() {
 			if err := files.Close(); err != nil {
 				log.Error().Err(err).Msg("closing the uploads folder failed")

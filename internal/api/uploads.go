@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"io"
 	"mime"
@@ -22,6 +23,29 @@ const (
 	uploadIdle   = time.Minute
 	uploadRate   = 32_000
 )
+
+type localHosting struct {
+	Status   string `json:"status"`
+	ReadBase string `json:"readBase,omitempty"`
+	Limit    int64  `json:"limit"`
+}
+
+func (s *Server) hosting() localHosting {
+	if s.uploads == nil {
+		return localHosting{Status: "unavailable"}
+	}
+	if s.uploads.Limit() == 0 {
+		return localHosting{Status: "disabled"}
+	}
+	base := cmp.Or(s.public.address, "chat")
+	if s.disk != nil {
+		switch state := s.disk.UploadState(); state {
+		case "unavailable", "full":
+			return localHosting{Status: state, ReadBase: base}
+		}
+	}
+	return localHosting{Status: "enabled", Limit: s.uploads.Limit(), ReadBase: base}
+}
 
 type uploadReply struct {
 	URL  string `json:"url"`

@@ -6,6 +6,7 @@ fn composer_transfers() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("text-84").is_some());
+    assert!(rt.find("attach").is_none());
     replace_input(&mut rt, "composer", "maple draft");
     rt.update(|_, tx| tx.request_paste());
     let requests = rt.take_paste_requests();
@@ -28,11 +29,27 @@ fn composer_transfers() {
         Some(rune::ClipboardContent::new("new draft"))
     ));
     rt.frame(0.016);
-    rt.drop_text(" with tea ☕\nsecond line", rt.find("composer"));
+    rt.drop_text(
+        " https://example.test/ ☕\nsecond line",
+        rt.find("composer"),
+    );
     rt.frame(0.016);
     assert_eq!(rt.state.draft.text, web["draft"]);
     click(&mut rt, "room-3");
     wait_until(&mut rt, |rt| rt.find("text-84").is_some());
+    assert_eq!(rt.state.draft.text, "maple draft");
+    edit_click(&mut rt, "composer");
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    let image = std::fs::read("web/public/icon-192.png").unwrap();
+    rt.complete_paste(
+        requests[0].id,
+        Some(
+            rune::ClipboardContent::default()
+                .with_image(rune::ClipboardImage::from_png(image).unwrap()),
+        ),
+    );
+    rt.frame(0.016);
     assert_eq!(rt.state.draft.text, "maple draft");
     for key in ["composer", "text-84"] {
         rt.drop_files(

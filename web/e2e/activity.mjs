@@ -1389,6 +1389,7 @@ async function composerTransfers(url) {
         })
       }
     }
+    assert.equal(await page.locator(".composer .attach, .composer input[type=file]").count(), 0)
     await field.fill("new draft")
     await field.selectText()
     await page.keyboard.press("ControlOrMeta+c")
@@ -1406,12 +1407,18 @@ async function composerTransfers(url) {
     assert.equal(await field.inputValue(), "")
     await field.press("ControlOrMeta+v")
     assert.equal(await field.inputValue(), "new draft")
-    const text = { items: [{ mimeType: "text/plain", data: " with tea ☕\nsecond line" }] }
+    const text = { items: [{ mimeType: "text/plain", data: " https://example.test/ ☕\nsecond line" }] }
     await drop(field, text)
     const draft = await field.inputValue()
-    assert.equal(draft, "new draft with tea ☕\nsecond line")
+    assert.equal(draft, "new draft https://example.test/ ☕\nsecond line")
     await room("maple").click()
     await page.locator(".stage-title h1", { hasText: "maple" }).waitFor()
+    assert.equal(await field.inputValue(), "maple draft")
+    await field.evaluate(node => {
+      const data = new DataTransfer()
+      data.items.add(new File(["image"], "image.png", { type: "image/png" }))
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    })
     assert.equal(await field.inputValue(), "maple draft")
     const files = { files: [fileURLToPath(new URL("./picker-keys.json", import.meta.url))] }
     for (const target of [field, page.locator('[data-row="m84"] .text')]) {
@@ -3073,7 +3080,10 @@ const server = createServer((req, res) => {
   res.setHeader("Content-Type", "application/json")
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
-    case "/api/auth/me": return res.end(JSON.stringify({ username: "fox", uploadLimit }))
+    case "/api/auth/me": {
+      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: "chat", limit: uploadLimit } : { status: "disabled", limit: 0 }
+      return res.end(JSON.stringify({ username: "fox", uploadLimit, localHosting }))
+    }
     case "/api/preferences":
     case "/api/buffers/3/previews":
     case "/api/buffers/4/previews": return saveSetting(req, res, path)
@@ -4101,6 +4111,7 @@ try {
     messages.map(line => line.id === head ? { ...line, text: "hey [coppercomet], hello Spruce" } : line))
   await run("sidebar::unread_badges", unreadBadges, badgeStream)
   await run("transfers::composer_transfers", composerTransfers, [{ ...north, buffers: [north.buffers[0], directRoom] }])
+  assert.deepEqual(uploads, [])
   uploadLimit = 64 << 10
   let web
   await run("transfers::composer_uploads", async (url) => web = await composerUploads(url), () => uploadStream({ ...north, buffers: [north.buffers[0], directRoom] }))

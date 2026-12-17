@@ -19,3 +19,11 @@ _Avoid_ separate blabbrr user
 **Sign-in session**
 
 Access granted to one device through a supported sign-in method. It can expire or be revoked independently of other sessions.
+
+**Built-in file hosting**
+
+File sharing where the blabbrr server stores files and serves them through public links.
+
+**Account upload destination**
+
+An external service configured for the blabbrr account. Its settings and credentials are shared across the account’s devices.

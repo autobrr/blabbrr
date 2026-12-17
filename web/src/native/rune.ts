@@ -525,7 +525,7 @@ export function drain() {
   const result = JSON.stringify({
     composer: !last || command !== last.command || active !== last.state.active || networks !== last.state.networks ||
       room?.name !== last.room?.name || room?.kind !== last.room?.kind || room?.network !== last.room?.network ||
-      room?.closed !== last.room?.closed || state.uploadLimit !== last.state.uploadLimit ||
+      room?.closed !== last.room?.closed || state.localHosting.limit !== last.state.localHosting.limit ||
       state.uploads !== last.state.uploads || state.auth !== last.state.auth || state.username !== last.state.username,
     roster: rosterChanged ? {
       state: roster.state,
@@ -774,7 +774,7 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { limit: state.uploadLimit, progress: state.uploads.get(room.id) ?? null })
+    const panel = composerPanel(room, network, request.text, running, { limit: state.localHosting.limit, progress: state.uploads.get(room.id) ?? null })
     return { ...panel, error: refusal, reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) } }
   }
   if (request.kind === "people" || request.kind === "moderation") {

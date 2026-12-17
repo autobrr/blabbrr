@@ -147,7 +147,7 @@ type failing struct{}
 
 func (failing) Read([]byte) (int, error) { return 0, errCutOff }
 
-func TestUploadsCanBeTurnedOffAndOldLinksKeepWorking(t *testing.T) {
+func TestTurningOffUploadsHidesOldLinksUntilReenabled(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "uploads")
 	first, err := Open(dir, 1<<20)
 	if err != nil {
@@ -163,25 +163,39 @@ func TestUploadsCanBeTurnedOffAndOldLinksKeepWorking(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "tmp-abcdefghijklmnop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "tmp-abcdefghijklmnop", "partial"), []byte("unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, limit := range []int64{0, -5} {
 		off, err := Open(dir, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if names := kept(t, dir); len(names) != 1 || names[0] != saved.Token {
+			t.Fatalf("disabled startup kept %v, want only the completed upload", names)
+		}
 		if _, err := off.Save("more.txt", strings.NewReader("hello"), nil); !errors.Is(err, ErrOff) || off.Limit() != 0 {
 			t.Errorf("with the limit %d a save gave %v and the limit reads %d, want uploads off", limit, err, off.Limit())
 		}
-		file, err := off.Open(saved.Token, saved.Name)
-		if err != nil {
-			t.Fatalf("with the limit %d the old file gave %v, want it served", limit, err)
-		}
-		_ = file.Close()
-		if names := kept(t, dir); len(names) != 1 || names[0] != saved.Token {
-			t.Errorf("the folder holds %v, want the old upload and no unfinished one", names)
+		if _, err := off.Open(saved.Token, saved.Name); !errors.Is(err, ErrOff) {
+			t.Fatalf("with the limit %d the old file gave %v, want uploads off", limit, err)
 		}
 		if err := off.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	again, err := Open(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	file, err := again.Open(saved.Token, saved.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if names := kept(t, dir); len(names) != 1 || names[0] != saved.Token {
+		t.Errorf("the folder holds %v, want the old upload and no unfinished one", names)
 	}
 }
 
@@ -281,6 +295,30 @@ func TestACleanedNameStaysTheSameWhenCleanedAgain(t *testing.T) {
 		once := CleanName(typed.String())
 		if again := CleanName(once); again != once || once == "" || len(once) > maxNameLength || strings.ContainsAny(once, "/\\ %\x00") {
 			t.Fatalf("CleanName(%q) = %q, and cleaned again %q: want one safe name that stays put", typed.String(), once, again)
+		}
+	}
+}
+
+func TestDisabledStartupLeavesUnrelatedFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"tmp-archive/keep", "tmp-abcdefghijklmnop"}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := Open(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, name := range names {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != "keep" {
+			t.Fatalf("startup changed %s: %q, %v", name, data, err)
 		}
 	}
 }

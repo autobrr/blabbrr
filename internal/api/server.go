@@ -178,8 +178,10 @@ func New(parts Parts, config Config) http.Handler {
 			})
 		})
 	})
-	site.Get("/uploads/{token}/{name}", server.uploaded)
-	site.Head("/uploads/{token}/{name}", server.uploaded)
+	if server.uploads == nil || server.uploads.Limit() > 0 {
+		site.Get("/uploads/{token}/{name}", server.uploaded)
+		site.Head("/uploads/{token}/{name}", server.uploaded)
+	}
 	site.NotFound(server.serveWeb)
 	if config.Base.prefix() == "" {
 		return site
@@ -746,6 +748,10 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/uploads" || strings.HasPrefix(r.URL.Path, "/uploads/") {
+		respondError(w, http.StatusNotFound, "no such file")
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		respondError(w, http.StatusNotFound, "no such endpoint")
 		return

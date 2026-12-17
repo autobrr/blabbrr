@@ -66,7 +66,14 @@ func (r Report) available() int64 {
 	return left
 }
 
+type uploadProbe struct {
+	done  chan struct{}
+	state string
+}
+
 type Budget struct {
+	probeMu          guard.Mutex
+	probe            *uploadProbe
 	dir              string
 	database         string
 	bounds           Limits
@@ -157,6 +164,33 @@ func (b *Budget) Report() (Report, error) {
 		r.Growth = b.history[0].growth(time.Now(), r)
 	}
 	return r, err
+}
+
+// UploadState bounds the wait for account replies. A filesystem call cannot
+// be cancelled, so callers share a single probe until it actually returns.
+func (b *Budget) UploadState() string {
+	b.probeMu.Lock()
+	p := b.probe
+	if p == nil {
+		p = &uploadProbe{done: make(chan struct{}), state: "unavailable"}
+		b.probe = p
+		go func() {
+			if report, err := b.Report(); err == nil {
+				p.state = report.State()
+			}
+			b.probeMu.Lock()
+			b.probe = nil
+			close(p.done)
+			b.probeMu.Unlock()
+		}()
+	}
+	b.probeMu.Unlock()
+	select {
+	case <-p.done:
+		return p.state
+	case <-time.After(250 * time.Millisecond):
+		return "unavailable"
+	}
 }
 
 func (b *Budget) usage() (Report, error) {

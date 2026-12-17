@@ -51,6 +51,11 @@ const maxResendMs = 15_000
 export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable"
 export type Link = "idle" | StreamStatus
 
+const hostingRetryMs = 30_000
+const checkingHosting = { status: "checking", limit: 0 } as const
+const hostingFor = (account: Account) =>
+  account.localHosting ?? { status: "legacy" as const, limit: account.uploadLimit }
+
 export type Upload = { readonly name: string; readonly index: number; readonly total: number }
 
 type OperatorPrompt = {
@@ -84,7 +89,7 @@ export type SessionState = {
   }
   readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
-  readonly uploadLimit: number
+  readonly localHosting: ReturnType<typeof hostingFor> | typeof checkingHosting
   readonly uploads: ReadonlyMap<BufferId, Upload>
   readonly link: Link
   readonly offline: boolean
@@ -221,7 +226,7 @@ const initial: SessionState = {
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   method: null,
   username: null,
-  uploadLimit: 0,
+  localHosting: checkingHosting,
   uploads: new Map(),
   link: "idle",
   offline: false,
@@ -284,6 +289,12 @@ export function createSession(options: SessionOptions): Session {
   let renewal: { request: Promise<Account>; recheck: boolean } | undefined
   let accessProbe: Promise<SetupState> | undefined
   let accountProbe: Promise<Account> | undefined
+  let hostingRetry: Cancel | undefined
+  const waitingUploads = new Set<(ready: boolean) => void>()
+  const releaseUploads = (ready: boolean) => {
+    for (const resolve of waitingUploads) resolve(ready)
+    waitingUploads.clear()
+  }
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
   let openedNotifications = 0
@@ -486,6 +497,8 @@ export function createSession(options: SessionOptions): Session {
     renewal = undefined
     accessProbe = undefined
     accountProbe = undefined
+    hostingRetry?.()
+    releaseUploads(false)
     quietTimer?.()
     quietTimer = null
     orderSave = null
@@ -954,25 +967,57 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const retryHosting = () => {
+    hostingRetry?.()
+    const { status } = state.localHosting
+    if (state.link === "live" && (status === "checking" || status === "full" || status === "unavailable")) {
+      hostingRetry = later(() => { void checkSession() }, hostingRetryMs)
+    }
+  }
+
   const checkSession = async () => {
-    if (renewal || accountProbe) return
+    if (renewal) {
+      renewal.recheck = true
+      return
+    }
+    if (accountProbe) return
+    hostingRetry?.()
     const probe = api.me()
     accountProbe = probe
     try {
       const account = await probe
-      if (accountProbe === probe && state.auth === "open") patch({ access: accessFor(account), method: account.method ?? "password" })
+      if (accountProbe === probe && state.auth === "open") {
+        patch({
+          access: accessFor(account), method: account.method ?? "password",
+          localHosting: state.link === "live" ? hostingFor(account) : checkingHosting,
+        })
+        if (state.link === "live") releaseUploads(true)
+      }
     } catch (error) {
       if (accountProbe === probe && error instanceof ApiError && error.failure === "unauthorized") lock("expired")
     } finally {
-      if (accountProbe === probe) accountProbe = undefined
+      if (accountProbe === probe) {
+        accountProbe = undefined
+        retryHosting()
+      }
     }
   }
 
   const onStatus = (status: StreamStatus) => {
     const was = state.link
+    if (status === "reconnecting") {
+      hostingRetry?.()
+      patch({ localHosting: checkingHosting })
+    }
     updateLink(status)
     if (status === "live" && was !== "live") {
-      if (was === "reconnecting") resume()
+      if (was === "reconnecting") {
+        accountProbe = undefined
+        void checkSession()
+        resume()
+      } else {
+        retryHosting()
+      }
       for (const buffer of state.timelines.keys()) {
         dispatch(buffer, { type: "retry" })
       }
@@ -986,9 +1031,9 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const connect = (account: Account) => {
-    const { username, uploadLimit } = account
+    const { username } = account
     if (state.username !== null && state.username !== username) clearAccount()
-    patch({ auth: "open", username, uploadLimit, access: accessFor(account), method: account.method ?? "password", active: state.synced ? state.active : null })
+    patch({ auth: "open", username, localHosting: hostingFor(account), access: accessFor(account), method: account.method ?? "password", active: state.synced ? state.active : null })
     stream ??= options.openStream({ onEvent, onStatus, pendingRenewal: () => renewal?.request })
   }
 
@@ -1177,12 +1222,15 @@ export function createSession(options: SessionOptions): Session {
 
   const attach: Session["attach"] = (buffer, files, attached) => {
     if (files.length === 0 || state.auth !== "open") return Promise.resolve()
-    if (state.uploadLimit <= 0) {
-      patch({ notice: "Uploads are turned off on this server." })
+    const hosting = state.localHosting
+    if (hosting.limit <= 0) {
+      const disabled = hosting.status === "disabled" || hosting.status === "legacy"
+      patch({ notice: disabled ? "Uploads are turned off on this server." : "Uploads are unavailable right now." })
       return Promise.resolve()
     }
     const owner = accountRevision
-    const mine = () => owner === accountRevision && state.auth === "open"
+    const connection = stream
+    const mine = () => owner === accountRevision && state.auth === "open" && connection === stream
     const queue = uploadQueues.get(buffer) ?? { total: 0, done: 0, tail: Promise.resolve() }
     uploadQueues.set(buffer, queue)
     queue.total += files.length
@@ -1190,8 +1238,18 @@ export function createSession(options: SessionOptions): Session {
       queue.tail = queue.tail.then(async () => {
         queue.done++
         if (!mine()) return
-        if (file.size > state.uploadLimit) {
-          patch({ notice: `${file.name} is larger than the ${sizeLabel(state.uploadLimit)} this server takes.` })
+        while (state.localHosting.status === "checking") {
+          const ready = await new Promise<boolean>(resolve => waitingUploads.add(resolve))
+          if (!ready || !mine()) return
+        }
+        const current = state.localHosting
+        if (current.limit === 0 || current.status !== hosting.status ||
+          (current.status === "enabled" && hosting.status === "enabled" && current.readBase !== hosting.readBase)) {
+          patch({ notice: `Upload settings changed. ${file.name} was not uploaded.` })
+          return
+        }
+        if (file.size > current.limit) {
+          patch({ notice: `${file.name} is larger than the ${sizeLabel(current.limit)} this server takes.` })
           return
         }
         showUpload(buffer, { name: file.name, index: queue.done, total: queue.total })
@@ -1203,7 +1261,7 @@ export function createSession(options: SessionOptions): Session {
         try {
           const saved = await api.upload(file)
           if (mine()) attached(saved.url)
-          else if (owner === accountRevision) patch({ notice: expired() })
+          else if (owner === accountRevision && state.auth === "locked") patch({ notice: expired() })
         } catch (error) {
           if (owner !== accountRevision) return
           const alreadyExpired = state.auth === "locked" && error instanceof ApiError && error.failure === "unauthorized"
@@ -1280,7 +1338,7 @@ export function createSession(options: SessionOptions): Session {
       } finally {
         if (renewal === pending) {
           renewal = undefined
-          if (pending.recheck || state.link === "reconnecting") void checkSession()
+          if (pending.recheck || state.link === "reconnecting" || state.localHosting === checkingHosting) void checkSession()
         }
       }
     },

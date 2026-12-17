@@ -48,7 +48,10 @@ impl Window {
         let room = self.chat.channel().filter(|c| c.kind != "server")?.id;
         matches!(
             self.chat.composer("", None)?.body,
-            ComposerBody::Write { .. }
+            ComposerBody::Write {
+                attach: Some(_),
+                ..
+            }
         )
         .then_some(room)
     }
@@ -62,6 +65,9 @@ impl Window {
         if !content.text().is_empty() {
             return false;
         }
+        let Some(room) = self.takes_files() else {
+            return false;
+        };
         let files: Vec<_> = if content.files().is_empty() {
             let Some(image) = content.image() else {
                 return false;
@@ -77,9 +83,6 @@ impl Window {
                 .cloned()
                 .map(Attachment::Path)
                 .collect()
-        };
-        let Some(room) = self.takes_files() else {
-            return false;
         };
         self.chat.attach(room, files);
         true
