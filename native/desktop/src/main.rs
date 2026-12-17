@@ -29,6 +29,7 @@ mod message;
 mod moderation;
 mod networks;
 mod notices;
+mod oidc;
 mod palette;
 mod pending;
 mod picker;
@@ -50,13 +51,23 @@ use theme::*;
 include!(concat!(env!("BLABBRR__BINDINGS"), "/desktop.rs"));
 
 #[derive(Default)]
+enum SignIn {
+    #[default]
+    Idle,
+    Browser(oidc::Attempt),
+    Submitting,
+}
+
+#[derive(Default)]
 struct Window {
     chat: Chat,
     media: media::Media,
     hovered_link: Option<(conversation::LinkSource, usize)>,
     focused_link: Option<(conversation::LinkSource, usize)>,
     handle: Option<rune::AppHandle<Window>>,
-    signing_in: bool,
+    sign_in: SignIn,
+    #[cfg(test)]
+    test_store: Option<std::sync::Arc<dyn blabbrr_core::SessionStore>>,
     demo: bool,
     session: u64,
     signing_out: Option<u64>,
@@ -154,7 +165,7 @@ impl Window {
                 if self.chat.auth == Auth::Open {
                     self.session_expired();
                 }
-                self.signing_in = false;
+                self.sign_in = SignIn::Idle;
                 self.form.error = reason;
                 tx.scroll_into_view("gate-feedback");
                 return;

@@ -4,6 +4,7 @@ use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 mod conversations;
 mod direct;
+mod provider;
 mod sidebar;
 mod storage;
 mod transfers;
@@ -4304,7 +4305,7 @@ fn inspect_client(rt: &mut Runtime<Window>) {
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     assert!(
-        rt.state.signing_in || rt.state.chat.auth == Auth::Open,
+        rt.state.submitting() || rt.state.chat.auth == Auth::Open,
         "Return must submit the sign-in form"
     );
     wait_for(rt, |s| {
@@ -4953,7 +4954,13 @@ fn provider_account() {
     }
     click(&mut rt, "retry-provider");
     wait_until(&mut rt, |rt| rt.find("retry-provider").is_none());
-    assert!(text(&rt, "gate-oidc").unwrap().contains("OpenID Connect"));
+    assert!(rt.find("sign-in-oidc").is_some());
+    assert!(rt.take_url_requests().is_empty());
+    assert!(rt.find("remember").is_some());
+    click(&mut rt, "sign-in-oidc");
+    assert_eq!(rt.take_url_requests().len(), 1);
+    click(&mut rt, "cancel-oidc");
+    assert!(rt.find("sign-in-oidc").is_some());
     assert!(rt.find("password").is_none() && rt.find("login").is_none());
 }
 
@@ -5069,7 +5076,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
     let reject = |rt: &mut Runtime<Window>, i: usize| {
         click(rt, "login");
         let error = &web["errors"][i];
-        assert!(!rt.state.signing_in);
+        assert!(!rt.state.submitting());
         assert_eq!(rt.state.form.error, error["reason"].as_str().unwrap());
         assert!(
             rt.elements()
@@ -5093,7 +5100,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
         assert!(!rt.state.form.on("remember"));
         replace_input(rt, "password", "refused");
         click(rt, "login");
-        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+        wait_for(rt, |s| !s.submitting() && !s.form.error.is_empty());
         assert_eq!(rt.state.chat.auth, Auth::Locked);
         assert!(rt.state.form.error.contains("wrong username or password"));
         assert_eq!(rt.state.form.get("username"), "demo");
@@ -5105,7 +5112,7 @@ fn inspect_gate(rt: &mut Runtime<Window>, web: &Value, setup: bool) {
     }
     rt.key(Key::Enter.into());
     rt.frame(0.016);
-    assert!(rt.state.signing_in);
+    assert!(rt.state.submitting());
     assert!(
         rt.elements()
             .iter()
@@ -8846,14 +8853,14 @@ fn visit_room(rt: &mut Runtime<Window>, id: u64) {
 }
 
 fn sign_in_again(rt: &mut Runtime<Window>, refused: bool) {
-    wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.signing_in);
+    wait_for(rt, |s| s.chat.auth == Auth::Locked && !s.submitting());
     assert!(rt.state.draft.text.is_empty() && rt.state.reply.is_none());
     replace_input(rt, "username", "fox");
     replace_input(rt, "password", "local fixture");
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     if refused {
-        wait_for(rt, |s| !s.signing_in && !s.form.error.is_empty());
+        wait_for(rt, |s| !s.submitting() && !s.form.error.is_empty());
     } else {
         wait_for(rt, |s| s.chat.synced && s.chat.auth == Auth::Open);
     }

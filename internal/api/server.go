@@ -61,6 +61,7 @@ type Config struct {
 }
 
 type Server struct {
+	rune      *oidc.RuneGrants
 	oidc      *oidc.Provider
 	disk      *capacity.Budget
 	chat      *bouncer.Bouncer
@@ -107,6 +108,9 @@ func New(parts Parts, config Config) http.Handler {
 	site.Route("/api", func(api chi.Router) {
 		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith)
 		if server.oidc != nil {
+			server.rune = server.oidc.NewRuneGrants()
+			api.With(middleware.Timeout(requestTimeout)).Get("/auth/oidc/rune", server.startRune)
+			api.With(middleware.Timeout(requestTimeout)).Post("/auth/oidc/rune/redeem", server.redeemRune)
 			api.With(middleware.Timeout(requestTimeout)).Get("/auth/oidc/start", server.startOIDC)
 			api.With(middleware.Timeout(requestTimeout)).Get(callbackRoute, server.completeOIDC)
 		}
@@ -410,7 +414,7 @@ func (s *Server) networkIcon(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	_, _ = w.Write(picture) //nolint:gosec // G705: the bytes are a PNG that icons.Picture drew, sent as image/png with nosniff and a policy that runs nothing
+	_, _ = w.Write(picture)
 }
 
 func (s *Server) members(w http.ResponseWriter, r *http.Request) {

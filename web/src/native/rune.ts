@@ -377,7 +377,16 @@ export function input(raw: string) {
     case "cancelOperator": session.cancelOperator(); return
     case "retryProvider": void session.retryProvider(); return
     case "authenticate": {
-      const mode = session.getState().auth
+      const { auth: mode, access } = session.getState()
+      if ("code" in event.login) {
+        const provider = gatePanel("locked", false, access).oidc
+        if (mode !== "locked" || !provider) {
+          effects.push({ kind: "refused", error: provider?.failed ?? unavailable.message })
+          return
+        }
+        void session.signIn(event.login).catch(() => effects.push({ kind: "refused", error: provider.failed }))
+        return
+      }
       if (mode !== "locked" && mode !== "setup") return
       const { username, password } = event.login
       const login = mode === "setup" ? session.setUp({ username, password }) : session.signIn(event.login)

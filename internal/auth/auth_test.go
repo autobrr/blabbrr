@@ -354,7 +354,7 @@ func TestSignInIdentitiesShareOneAccountAndKeepIndependentSessions(t *testing.T)
 	all := withPolicy("", "")
 	signIn := func(identity domain.SignInIdentity) string {
 		t.Helper()
-		pass, err := all.SignInOIDC(ctx, identity)
+		_, pass, err := all.SignInOIDC(ctx, identity)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -384,10 +384,10 @@ func TestSignInIdentitiesShareOneAccountAndKeepIndependentSessions(t *testing.T)
 	if _, err := email.CheckSession(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := email.SignInOIDC(ctx, domain.SignInIdentity{Issuer: issuer, Subject: "owner@example.test"}); !errors.Is(err, ErrRefused) {
+	if _, _, err := email.SignInOIDC(ctx, domain.SignInIdentity{Issuer: issuer, Subject: "owner@example.test"}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("subject as email: %v", err)
 	}
-	if _, err := one.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://other.example.test", Subject: "Case"}); !errors.Is(err, ErrRefused) {
+	if _, _, err := one.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://other.example.test", Subject: "Case"}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("wrong issuer: %v", err)
 	}
 	*now = all.SessionDeadline()
@@ -478,9 +478,9 @@ func TestOIDCStartupCreatesOneAccountWithoutAPassword(t *testing.T) {
 	if ready, err := oidc.Ready(ctx); err != nil || !ready {
 		t.Fatalf("no account before the first visit: %v", err)
 	}
-	pass, err := oidc.SignInOIDC(ctx, id)
-	if err != nil {
-		t.Fatal(err)
+	holder, pass, err := oidc.SignInOIDC(ctx, id)
+	if err != nil || holder.HasPassword || holder.Username != "blabbrr" {
+		t.Fatalf("passwordless sign-in: %v, %v", holder, err)
 	}
 	if err := oidc.StartOIDCSession(ctx, "device", pass, id, []byte("device"), oidc.SessionDeadline()); err != nil {
 		t.Fatal(err)

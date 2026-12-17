@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"uuid"
 
+	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/oidc"
 )
@@ -27,9 +28,15 @@ func (s *Server) attemptCookie(name, value string, age int) *http.Cookie {
 }
 
 func (s *Server) returnToChat(w http.ResponseWriter, r *http.Request, options oidc.Options, failure string) {
-	query := url.Values{"signin": {"complete"}}
 	if failure != "" {
 		s.log.Warn().Str("reason", failure).Msg("OpenID Connect sign-in failed")
+	}
+	if options.Rune != nil {
+		returnRune(w, r, options.Rune, "")
+		return
+	}
+	query := url.Values{"signin": {"complete"}}
+	if failure != "" {
 		query.Set("signin", "failed")
 	}
 	if !options.Remember {
@@ -46,8 +53,6 @@ func (s *Server) returnToChat(w http.ResponseWriter, r *http.Request, options oi
 }
 
 func (s *Server) startOIDC(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	query := r.URL.Query()
 	options := oidc.Options{
 		Remember: query.Get("remember") == "true",
@@ -57,6 +62,12 @@ func (s *Server) startOIDC(w http.ResponseWriter, r *http.Request) {
 	if tab, err := uuid.Parse(query.Get("tab")); err == nil {
 		options.Tab = tab
 	}
+	s.beginOIDC(w, r, options)
+}
+
+func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, options oidc.Options) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	ready, err := s.accounts.Ready(r.Context())
 	if err != nil || !ready || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		s.returnToChat(w, r, options, "sign-in unavailable")
@@ -90,18 +101,33 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 		s.returnToChat(w, r, result.Options, err.Error())
 		return
 	}
-	pass, err := s.accounts.SignInOIDC(r.Context(), result.Identity)
+	_, pass, err := s.accounts.SignInOIDC(r.Context(), result.Identity)
 	if err != nil {
 		s.returnToChat(w, r, result.Options, "account access denied")
 		return
 	}
-	ctx := context.WithValue(r.Context(), identityKey{}, result.Identity)
+	if result.Rune != nil {
+		code := s.rune.Issue(result.Rune.Challenge, result.Identity)
+		if code == "" {
+			s.returnToChat(w, r, result.Options, "too many pending desktop sign-ins")
+			return
+		}
+		returnRune(w, r, result.Rune, code)
+		return
+	}
+	s.saveOIDCSession(w, r, result.Identity, pass, result.Remember, func(w http.ResponseWriter, r *http.Request) {
+		s.returnToChat(w, r, result.Options, "")
+	})
+}
+
+func (s *Server) saveOIDCSession(w http.ResponseWriter, r *http.Request, identity domain.SignInIdentity, pass auth.Pass, remember bool, done http.HandlerFunc) {
+	ctx := context.WithValue(r.Context(), identityKey{}, identity)
 	s.sessions.LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.holdPass(w, r, pass) {
 			return
 		}
-		s.sessions.RememberMe(r.Context(), result.Remember)
-		s.returnToChat(w, r, result.Options, "")
+		s.sessions.RememberMe(r.Context(), remember)
+		done(w, r)
 	})).ServeHTTP(w, r.WithContext(ctx))
 }
 

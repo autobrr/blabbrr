@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
+hex = "0.4"
+httparse = "1"
+ring = "0.17"
+url = "2"
 blabbrr-core = { path = "../core" }
 chrono = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

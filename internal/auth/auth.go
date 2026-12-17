@@ -256,15 +256,15 @@ func (a *Accounts) StartSession(ctx context.Context, token string, pass Pass, da
 	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.Password, domain.SignInIdentity{}, data, expiry)
 }
 
-func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentity) (Pass, error) {
+func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentity) (Holder, Pass, error) {
 	if !a.options.OIDC.admits(identity) {
-		return "", ErrRefused
+		return Holder{}, "", ErrRefused
 	}
 	account, err := a.account(ctx)
 	if err != nil {
-		return "", err
+		return Holder{}, "", err
 	}
-	return Pass(account.Stamp), nil
+	return Holder{Username: account.Username, HasPassword: account.HasPassword()}, Pass(account.Stamp), nil
 }
 
 func (a *Accounts) StartOIDCSession(ctx context.Context, token string, pass Pass, identity domain.SignInIdentity, data []byte, expiry time.Time) error {

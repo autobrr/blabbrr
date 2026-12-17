@@ -25,6 +25,7 @@ case ${1:-} in
         shift
         exec "$@"
         ;;
+    oidc) unset BLABBRR__DEMO_PASSWORD; shift; exec "$@" ;;
     startup) shift; exec "$@" ;;
     browser)
         shift
