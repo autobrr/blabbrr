@@ -142,11 +142,24 @@ pub(super) struct Watch {
     written: Option<Frame>,
 }
 
+impl Watch {
+    /// Records that `settings` reached the file. Every successful settings write calls this, as
+    /// each one carries the current frame.
+    pub(super) fn wrote(&mut self, settings: &Value) {
+        self.written = Frame::read(settings);
+    }
+
+    /// Whether the frame in `settings` differs from the one in the file.
+    fn unsaved(&self, settings: &Value) -> bool {
+        Frame::read(settings) != self.written
+    }
+}
+
 impl Window {
     pub(super) fn window_geometry(&mut self, geometry: WindowGeometry, tx: &mut Tx) -> bool {
         let saved = Frame::read(&self.settings);
         if !std::mem::replace(&mut self.frame.opened, true) {
-            self.frame.written = saved;
+            self.frame.wrote(&self.settings);
         }
         let sample = Sample::from(geometry);
         // A Wayland window has no display until the compositor maps it.
@@ -169,10 +182,8 @@ impl Window {
     /// Writes the frame to the settings file when it changed. Runs when the window loses focus,
     /// hides and quits, rather than on every step of a drag.
     pub(super) fn save_frame(&mut self) {
-        let current = Frame::read(&self.settings);
-        if current != self.frame.written {
+        if self.frame.unsaved(&self.settings) {
             self.persist();
-            self.frame.written = current;
         }
     }
 }
@@ -278,6 +289,21 @@ mod tests {
         assert_eq!(Frame::observe(Some(SAVED), full), Some(SAVED));
         assert_eq!(Frame::observe(Some(SAVED), sample(0., 0.)), Some(SAVED));
         assert_eq!(Frame::observe(None, sample(0., 0.)), None);
+    }
+
+    #[test]
+    fn saves_a_frame_another_settings_write_overtook() {
+        let restored = json!({ SETTING: SAVED.value() });
+        let maximized = json!({ SETTING: Frame { maximized: true, ..SAVED }.value() });
+        let mut watch = Watch::default();
+        watch.wrote(&restored);
+        assert!(!watch.unsaved(&restored));
+        assert!(watch.unsaved(&maximized));
+        // Switching channels writes the settings while the window is maximized.
+        watch.wrote(&maximized);
+        assert!(!watch.unsaved(&maximized));
+        // Restoring the window must reach the file again.
+        assert!(watch.unsaved(&restored));
     }
 
     #[test]

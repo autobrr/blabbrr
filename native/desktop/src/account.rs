@@ -73,6 +73,8 @@ impl Window {
             .is_err()
         {
             self.chat.problem = "Couldn’t save settings".into()
+        } else {
+            self.frame.wrote(&self.settings);
         }
     }
     pub fn initialize(handle: rune::AppHandle<Self>) -> Self {
