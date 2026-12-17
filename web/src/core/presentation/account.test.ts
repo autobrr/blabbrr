@@ -56,6 +56,6 @@ it("shows password changes only to a device signed in with an allowed password",
 
 it("warns before sign-out without showing a filename or carrying anything into the next account", () => {
   const account = accountPanel("silt", "password", "password", 1)
-  expect(account.signedIn).toContain("may already be public")
+  expect(account.signedIn).toContain("Files may stay public after you sign out.")
   expect(accountPanel("mira", "password", "password", 0).signedIn).not.toContain("public")
 })

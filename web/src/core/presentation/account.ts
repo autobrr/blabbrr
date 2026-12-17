@@ -25,7 +25,7 @@ export function accountPanel(username: string | null, method: Account["method"] 
     change: "Change password",
     changing: "Changing the password",
     device: "This device",
-    signedIn: `You are signed in${who} with ${how}.` + (uploads > 0 ? " Uploaded files may already be public." : ""),
+    signedIn: `You are signed in${who} with ${how}.` + (uploads > 0 ? " Files may stay public after you sign out." : ""),
     logout: "Sign out",
     leaving: "Signing out",
   }

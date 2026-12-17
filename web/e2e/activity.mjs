@@ -3734,7 +3734,7 @@ async function composerUploads(url) {
     assert.equal(await status.innerText(), failed)
     const account = await openSettings(page, "account")
     const warning = await account.locator(".setting").last().locator(".settings-hint").innerText()
-    assert.match(warning, /may already be public/)
+    assert(warning.includes("Files may stay public after you sign out."))
     assert(!warning.includes("calendar.json"))
     await dismissPanel(page, "settings")
     const disconnected = async () => {
