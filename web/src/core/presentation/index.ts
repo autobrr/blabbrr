@@ -32,7 +32,7 @@ export { backToChat, drag, nearest, position, paneWheel, type Pane } from "./pan
 export { panels, layout, sidePanels, groupLabels, messageLabels, sections, textSizes, textLabels, type TextSize } from "./layout"
 export { controlsFor } from "./controls"
 export { copyTranscript, createCopyFeedback, type TranscriptLine } from "./transcript"
-export { appendSearchFilter, searchPage, searchTips, searchKeys, searchPanel, searchPlan, type SearchScope, type SearchStatus } from "./search"
+export { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, searchTips, searchKeys, searchPanel, searchPlan, type SearchScope, type SearchStatus } from "./search"
 export { highlight } from "./highlight"
 export { scheduleFlashEnd, targetMemory } from "./target"
 export { initialSojuLogin, sojuLogin, sojuPicker, importedNetworks } from "./soju"

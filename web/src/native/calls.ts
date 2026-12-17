@@ -2,7 +2,8 @@ import type { directMove, networkEditor, networkSetup } from "@/core/presentatio
 import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
-export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju"> & {
+export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
+  search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
   openConversation: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
@@ -39,7 +40,7 @@ export const calls = {
   linkPreview: ["Preview", "u64", "String"],
   setRelay: ["Relay", "u64", "String", "bool"],
   replyPlan: ["Reply", "u64", "QuoteMode"],
-  search: ["Search", "String", "Option<u64>", "Option<u64>"],
+  search: ["Search", "String", "Option<u64>", "Option<u64>", "u64"],
   presets: ["Presets"],
   addNetwork: ["Create", "SetupDraft"],
   networkSettings: ["Network", "u64"],

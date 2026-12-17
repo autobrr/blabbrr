@@ -7510,6 +7510,96 @@ fn mention_focus() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs holds search replies during history cleanup"]
+fn search_cleanup() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-84").is_some());
+    click(&mut rt, "more");
+    wait_until(&mut rt, |rt| rt.find("hit-82").is_some());
+    click(&mut rt, "filter");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    #[track_caller]
+    fn selected(rt: &Runtime<Window>) {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("hit-83") && e.item_selected)
+        );
+    }
+    fn refresh(rt: &mut Runtime<Window>, version: u64) {
+        advance_fixture();
+        wait_for(rt, |s| {
+            s.chat
+                .channels
+                .iter()
+                .any(|room| room.history_version == version)
+        });
+        assert!(rt.state.form.busy.is_none());
+        rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);
+        if version == 10 {
+            wait_for(rt, |s| s.form.refresh_at.is_some() && s.form.busy.is_none());
+            rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);
+        }
+        wait_for(rt, |s| {
+            s.chat
+                .channels
+                .iter()
+                .any(|room| room.id == 4 && room.mentions == version)
+        });
+        assert!(rt.state.form.busy.is_some());
+    }
+    selected(&rt);
+    refresh(&mut rt, 10);
+    selected(&rt);
+    rt.key(Key::Down.into());
+    rt.key(Key::Down.into());
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    selected(&rt);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.form.busy.is_none());
+    selected(&rt);
+    assert!(rt.find("hit-84").is_some() && rt.find("hit-82").is_some());
+
+    refresh(&mut rt, 20);
+    rt.key(Key::Up.into());
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Search);
+    click(&mut rt, "hit-84");
+    assert_eq!(rt.state.screen, Screen::Search);
+    click(&mut rt, "filter");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    selected(&rt);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.form.busy.is_none());
+    assert!(rt.find("hit-84").is_none() && rt.find("hit-82").is_some());
+    selected(&rt);
+
+    refresh(&mut rt, 30);
+    let old = rt.state.form.busy.unwrap().0;
+    let page = rt.state.form.data.clone();
+    let (x, y) = rt.find("hit-82").unwrap();
+    rt.key(Key::Text("81".into()).into());
+    rt.pointer_move(x, y);
+    wait_until(&mut rt, |rt| rt.find("hit-81").is_some());
+    assert_eq!(rt.state.form.selected, 0);
+    advance_fixture();
+    rt.update(|s, tx| s.respond(old, Ok(page), tx));
+    rt.frame(0.016);
+    assert!(rt.find("hit-81").is_some() && rt.find("hit-83").is_none());
+    refresh(&mut rt, 40);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+    advance_fixture();
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs checks typing after search edits"]
 fn search_edits() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
