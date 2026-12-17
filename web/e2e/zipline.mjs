@@ -118,7 +118,7 @@ async function chromium() {
     await button("Save").click()
     await panel.getByRole("article", { name: "Team" }).waitFor()
     await button("Edit").click()
-    await panel.getByText(/Leave blank to use the upload origin.*resets approval/).waitFor()
+    await panel.getByText(/different address from the upload URL.*Leave blank to use the upload origin.*resets approval/).waitFor()
     const token = await field("Token").boundingBox()
     const clear = panel.getByRole("checkbox", { name: "Clear saved token" })
     const box = await clear.boundingBox()
@@ -160,7 +160,15 @@ async function chromium() {
     assert.equal(await draft.inputValue(), "")
     await attach("web", "wrong", "lost", "redirect", "cors", "second")
     await button("Choose again").waitFor()
-    assert.match(await page.locator(".composer").innerText(), /wrong.txt.*may be public/)
+    assert.equal(
+      await page.locator(".upload-status .composer-note").innerText(),
+      "Zipline accepted wrong.txt, but the link did not match the Public file URL. The file can already be public. Update the Public file URL in Settings.",
+    )
+    await page.locator('.composer button[aria-label="Dismiss"]').click()
+    assert.equal(
+      await page.locator(".upload-status .composer-note").innerText(),
+      "Couldn’t confirm the upload of lost.txt. It may be public.",
+    )
     assert.deepEqual((await draft.inputValue()).trim().split(/\s+/), ["web", "second"].map(name => readBase + "u/" + name + ".txt"))
     assert.deepEqual(received, ["cancel", "denied", "blocked", "web", "wrong", "lost", "redirect", "cors", "second"])
     assert.ok(!(await page.locator("body").innerText()).includes(marker))
@@ -174,7 +182,7 @@ try {
   await chromium()
   await run(process.argv.slice(2), {}, line => console.log(line))
   assert.equal(readFileSync(file("rune-link"), "utf8"), readBase + "Bob's%20photo.txt")
-  assert.deepEqual(received.slice(9), ["rune"])
+  assert.deepEqual(received.slice(9), ["rune", "wrong", "lost"])
 } finally {
   provider.close()
   provider.closeAllConnections()

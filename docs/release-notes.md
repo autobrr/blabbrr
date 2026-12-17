@@ -34,6 +34,8 @@ Switching hosts breaks old file links. Update proxy rules, monitors and saved Ru
 
 Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline` and `s3`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
 
+If Zipline returns a link outside the Public file URL, both clients warn that the file can already be public and point to that setting.
+
 ### File uploads in chat
 
 Each device now asks you to approve the upload destination. With an updated server and client, a change to the built-in file address or configuration revision stops the upload before storage and prompts you again with your draft and file intact. Older clients omit the destination details, so the server cannot check their approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.

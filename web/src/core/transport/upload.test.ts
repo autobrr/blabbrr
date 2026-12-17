@@ -240,9 +240,12 @@ it("only gives Zipline the approved token and accepts one public file under its 
   }
   expect(transfers).toBe(1)
   answer = grant
-  for (url of ["http://get.test/files/abc.webp", "https://put.test/zip/api/upload", "https://user@get.test/files/abc.webp", "https://get.test/files2/abc.webp",
+  for (url of ["http://get.test/files/abc.webp", "https://put.test/zip/api/upload", "https://user@get.test/files/abc.webp",
     "https://get.test/files/%2e%2e/abc.webp", readBase + "abc.webp?token=secret-marker", readBase + "abc.webp#x", readBase + "abc.webp\n", readBase + "other.webp"]) {
     await expect(send()).rejects.toMatchObject({ failure: "malformed" })
+  }
+  for (url of ["https://get.test/files2/abc.webp", "https://get.test/u/abc.webp", "https://get.test/files/sub/abc.webp"]) {
+    await expect(send()).rejects.toMatchObject({ failure: "publicUrlMismatch" })
   }
   for (filename of ["2026-12-17_22:14:44.txt", "A cute cat.txt", "猫.png"]) {
     url = "https://GET.test/files/" + encodeURIComponent(filename)
@@ -254,17 +257,58 @@ it("only gives Zipline the approved token and accepts one public file under its 
   }
   destination.readBase = grant.readBase = "https://get.test/"
   filename = "abc.webp"
-  for (url of ["https://get.test/api/abc.webp", "https://get.test/dashboard/abc.webp", "https://get.test/other/abc.webp"]) {
+  for (url of ["https://get.test/api/abc.webp", "https://get.test/dashboard/abc.webp"]) {
     await expect(send()).rejects.toMatchObject({ failure: "malformed" })
   }
+  url = "https://get.test/other/abc.webp"
+  await expect(send()).rejects.toMatchObject({ failure: "publicUrlMismatch" })
   url = "https://get.test/u/abc"
   expect((await send()).url).toBe(url)
+  status = 201
+  await expect(send()).rejects.toMatchObject({ failure: "malformed" })
   status = 401
   await expect(send()).rejects.toThrow("Zipline token")
   status = 400
   await expect(send()).rejects.toThrow("file type")
   status = 413
   await expect(send()).rejects.toThrow("size limit")
+})
+
+it("reports a public file URL mismatch when Zipline returns a valid link on another domain", async () => {
+  const endpoint = {
+    version: { id: "tailnet", configuration: "first", credential: "one" },
+    service: "zipline",
+    uploadBase: "https://zipline.example.ts.net/",
+    readBase: "https://zipline.example.ts.net/",
+  }
+  const grant = { ...endpoint, token: "synthetic-token" }
+  const destination = { ...endpoint, name: "Zipline", allowed: true, credential: "saved" as const }
+  let url = "https://files.example.com/u/photo.webp"
+  const api = createApi({
+    site: () => "https://chat.example.com/",
+    fetch: target => {
+      if (target === "/api/upload-destinations/tailnet/grant") return Promise.resolve(Response.json(grant))
+      return Promise.resolve(Response.json({ files: [{ name: "photo.webp", url }] }))
+    },
+  })
+  const file = { name: "photo.webp", size: 3, file: new Blob(["abc"]) }
+  const send = () => api.upload(file, undefined, undefined, { destination, current: () => true })
+  for (url of [
+    "https://files.example.com/u/photo.webp",
+    "https://files.example.com/u/photo",
+    "https://files.example.com/photo.webp",
+  ]) {
+    await expect(send()).rejects.toMatchObject({ failure: "publicUrlMismatch" })
+  }
+  for (url of [
+    "http://files.example.com/u/photo.webp",
+    "https://files.example.com/api/photo.webp",
+    "https://files.example.com/dashboard/photo.webp",
+    "https://files.example.com/u/other.webp",
+    "https://files.example.com/u/photo.webp?token=synthetic-token",
+  ]) {
+    await expect(send()).rejects.toMatchObject({ failure: "malformed" })
+  }
 })
 
 it.each([

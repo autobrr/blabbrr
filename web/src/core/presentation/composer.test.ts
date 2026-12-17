@@ -68,6 +68,14 @@ it("keeps the file name and exposure warning in the compact upload notice", () =
     })
 })
 
+it("points to the Public file URL setting when Zipline returns a link outside it", () => {
+  expect(composerPanel(room, ready, "", false, { limit: 10, progress: { attempt: 7, name: "cat.png", failure: "publicUrlMismatch" } }))
+    .toMatchObject({
+      note: "Zipline accepted cat.png, but the link did not match the Public file URL. The file can already be public. Update the Public file URL in Settings.",
+      transfer: { retry: "Choose again", stop: "Dismiss", compact: null },
+    })
+})
+
 it("names the file on its way up ahead of any word on the connection", () => {
   const upload = (index: number, total: number) => ({ limit: 1, progress: { name: "cat.png", index, total } })
   expect(composerPanel(room, ready, "", false, upload(1, 1)).note).toBe("Uploading cat.png…")
