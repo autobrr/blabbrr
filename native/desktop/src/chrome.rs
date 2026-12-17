@@ -236,7 +236,8 @@ pub fn brand(rem: f32, ink: Color) -> El {
         )
 }
 
-pub fn sidebar(s: &Window) -> El {
+/// `jump` leaves the Jump to row out where the title bar already offers it.
+pub fn sidebar(s: &Window, jump: bool) -> El {
     let rem = s.rem();
     let inset = layout::SIDEINSET * rem;
     let count = s.chat.sidebar.mentions;
@@ -265,10 +266,10 @@ pub fn sidebar(s: &Window) -> El {
         .child(
             col()
                 .gap(2.)
-                .child(
+                .children(jump.then(|| {
                     tool(rem, "jump-to", "Jump to", &ARROW, Some(layout::JUMP_KEY))
-                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Jump, tx)),
-                )
+                        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Jump, tx))
+                }))
                 .child(
                     tool(
                         rem,

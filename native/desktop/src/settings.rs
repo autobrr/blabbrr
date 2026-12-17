@@ -201,6 +201,9 @@ impl Window {
                 body = body.child(setting(0, &text.title, &text.hint, rem).child(sizes));
                 body = self.preference_controls(body, section, panel);
                 body = body.child(self.close_setting());
+                if titlebar::offered() {
+                    body = body.child(self.titlebar_setting());
+                }
             }
             Section::Notifications => {
                 if let Some(alerts) = &panel.alerts {
@@ -379,35 +382,30 @@ impl Window {
 
     /// Lives on this device, so it sits apart from the preferences shared with the web client.
     fn close_setting(&self) -> El {
-        let rem = self.rem();
-        let kept = self.tray_enabled();
-        let mut choices = chrome::radios("tray-options", tray::TITLE)
-            .w_full()
-            .h(9. * layout::SPACING * rem);
-        for (i, (on, name)) in [(false, tray::QUIT.to_owned()), (true, tray::keep())]
-            .into_iter()
-            .enumerate()
-        {
-            choices = choices.child(
-                chrome::Segment::Preference
-                    .render(&format!("tray-{on}"), &name, on == kept, rem, i, 2)
-                    .on_press(move |s: &mut Window| s.set_tray(on)),
-            );
-        }
-        let hint = tray::hint(kept, self.tray.host);
-        described(
-            titled("tray", "tray-title", true, tray::TITLE, rem),
-            "tray-hint",
-            &hint,
-            rem,
+        device_choice(
+            "tray",
+            tray::TITLE,
+            &tray::hint(self.tray_enabled(), self.tray.host),
+            [tray::QUIT, &tray::keep()],
+            self.tray_enabled(),
+            self.rem(),
+            Window::set_tray,
         )
-        .child(choices)
+    }
+    fn titlebar_setting(&self) -> El {
+        let chosen = titlebar::chosen(&self.settings);
+        device_choice(
+            "title-bar",
+            titlebar::TITLE,
+            titlebar::hint(chosen, self.own_titlebar),
+            [titlebar::SYSTEM, titlebar::OWN],
+            chosen,
+            self.rem(),
+            Window::set_titlebar,
+        )
     }
     fn size_index(&self) -> usize {
-        self.settings["size"]
-            .as_u64()
-            .unwrap_or(layout::DEFAULT_SIZE) as usize
-            % SIZES.len()
+        size_index(&self.settings)
     }
     pub fn rem(&self) -> f32 {
         SIZES[self.size_index()]
@@ -418,6 +416,44 @@ impl Window {
     pub fn indent(&self) -> f32 {
         (layout::GUTTER + layout::TIME + layout::NICK + 2. * layout::GAP) * self.rem()
     }
+}
+
+fn size_index(settings: &Value) -> usize {
+    settings["size"].as_u64().unwrap_or(layout::DEFAULT_SIZE) as usize % SIZES.len()
+}
+
+/// The text size a window opens with, before it has state to ask.
+pub(super) fn rem_of(settings: &Value) -> f32 {
+    SIZES[size_index(settings)]
+}
+
+/// A choice between two that this device keeps, keyed `key`, with `off` first.
+fn device_choice(
+    key: &str,
+    title: &str,
+    hint: &str,
+    [off, on]: [&str; 2],
+    chosen: bool,
+    rem: f32,
+    set: fn(&mut Window, bool),
+) -> El {
+    let mut choices = chrome::radios(&format!("{key}-options"), title)
+        .w_full()
+        .h(9. * layout::SPACING * rem);
+    for (i, (value, name)) in [(false, off), (true, on)].into_iter().enumerate() {
+        choices = choices.child(
+            chrome::Segment::Preference
+                .render(&format!("{key}-{value}"), name, value == chosen, rem, i, 2)
+                .on_press(move |s: &mut Window| set(s, value)),
+        );
+    }
+    described(
+        titled(key, &format!("{key}-title"), true, title, rem),
+        &format!("{key}-hint"),
+        hint,
+        rem,
+    )
+    .child(choices)
 }
 
 fn network_button(key: &str, title: &str, glyph: &'static rune::Icon, ink: Color, rem: f32) -> El {
