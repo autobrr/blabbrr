@@ -770,12 +770,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .child(timeline(s, compact));
             chat = s.timeline_jumps(chat);
             if let Some(panel) = suggestions {
-                chat = chat.child(mentions::popup(
-                    panel,
-                    transcript,
-                    height,
-                    s.rem(),
-                ));
+                chat = chat.child(mentions::popup(panel, transcript, height, s.rem()));
             }
             main.on_drop_files(|s: &mut Window, paths, _| s.drop_files(paths))
                 .child(chat)
