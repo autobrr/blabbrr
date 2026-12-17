@@ -2,7 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { appendSearchFilter, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import { appendSearchFilter, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
@@ -52,12 +52,12 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const room = scope?.id ?? null
   const [where, setWhere] = useState<SearchScope>(() => searchPlan("", room, request.scope ?? lastPlace.read()).where)
   const [text, setText] = useState(request.text)
-  const [cursor, setCursor] = useState(0)
+  const [cursor, setCursor] = useState<MessageId | null>(null)
   const revision = useRef(0)
   const edit = (value: string) => {
     revision.current++
     setText(value)
-    setCursor(0)
+    setCursor(null)
   }
   const [now] = useState(() => Date.now())
   const listId = useId()
@@ -72,19 +72,20 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const { places, asked, inside } = plan
   const here = scope === null ? "" : placeName(scope, networks)
 
-  const history = buffers.filter(buffer => buffer.historyVersion && (inside === null || inside === buffer.id))
-    .map(buffer => [buffer.id, buffer.historyVersion].join("/")).sort().join(",")
+  const versions = searchHistory(buffers, inside)
+  const history = { versions, key: JSON.stringify(versions) }
   const search = useInfiniteQuery({
-    queryKey: ["search", asked, inside, history],
-    queryFn: ({ pageParam, signal }) => {
+    queryKey: ["search", asked, inside],
+    queryFn: async ({ pageParam, signal }) => {
       const started = revision.current
-      return searchPage(pageParam, before => lookups.search(asked, inside, before, signal), () => signal.aborted || started !== revision.current)
+      const page = await searchPage(pageParam, before => lookups.search(asked, inside, before, signal), () => signal.aborted || started !== revision.current)
+      return { ...page, history: pageParam === null ? history : undefined }
     },
     initialPageParam: null as MessageId | null,
     getNextPageParam: (last) => last.next ?? null,
     enabled: asked !== "",
-    placeholderData: (data, previous) => previous?.queryKey[3] === history ? data : undefined,
-    staleTime: 5_000,
+    placeholderData: data => data?.pages[0]?.history?.key === history.key ? data : undefined,
+    staleTime: query => query.state.data?.pages[0]?.history?.key === history.key ? 5_000 : 0,
     retry: false,
   })
 
@@ -102,10 +103,19 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     query: first?.query ?? null,
   })
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
-  const active = Math.min(cursor, Math.max(hits.length - 1, 0))
-  const busy = asked !== "" && (search.isFetching || text.trim() !== settled)
+  const active = Math.max(0, hits.findIndex(hit => hit.id === cursor))
   const stale = text.trim() !== settled || search.isPlaceholderData
+  const busy = asked !== "" && (search.isFetching || stale)
   const selected = body.kind === "hits" && !stale ? hits[active] : undefined
+  if (selected && selected.id !== cursor) setCursor(selected.id)
+
+  const { refetch } = search
+  const refresh = first !== undefined && first.history?.key !== history.key && !busy && !search.isError
+  useEffect(() => {
+    if (!refresh) return
+    const timer = setTimeout(() => void refetch(), layout.searchRefreshMs)
+    return () => clearTimeout(timer)
+  }, [refresh, history.key, refetch])
 
   useEffect(() => {
     if (selected !== undefined) {
@@ -115,13 +125,16 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
 
   const choose = (next: SearchScope) => {
     setWhere(next)
-    setCursor(0)
+    setCursor(null)
     if (next !== "mentions") {
       lastPlace.write(next)
     }
   }
 
-  const pick = (hit: Message) => onJump(hit.buffer, hit.id)
+  const canOpen = (hit: Message) => !stale && first?.history?.versions[hit.buffer] === history.versions[hit.buffer]
+  const pick = (hit: Message) => {
+    if (canOpen(hit)) onJump(hit.buffer, hit.id)
+  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
@@ -141,10 +154,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
       if (active >= hits.length - 1 && search.hasNextPage && !search.isFetchingNextPage) {
         void search.fetchNextPage()
       }
-      setCursor(Math.min(active + 1, Math.max(hits.length - 1, 0)))
+      setCursor(hits[active + 1]?.id ?? selected.id)
     } else if (event.key === "ArrowUp") {
       event.preventDefault()
-      setCursor(Math.max(active - 1, 0))
+      setCursor(hits[active - 1]?.id ?? selected.id)
     } else if (event.key === "Enter") {
       event.preventDefault()
       pick(selected)
@@ -264,10 +277,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
                       id={`${listId}-${hit.id}`}
                       role="option"
                       aria-selected={index === active && !stale}
-                      aria-disabled={stale}
+                      aria-disabled={!canOpen(hit)}
                       data-index={index}
                       className="hit"
-                      onPointerMove={stale ? undefined : () => setCursor(index)}
+                      onPointerMove={stale ? undefined : () => setCursor(hit.id)}
                       onClick={stale ? undefined : () => pick(hit)}
                     >
                       <p className="hit-meta">

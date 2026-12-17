@@ -65,6 +65,7 @@ import {
   roomMenu,
   roomMoves,
   searchPlan,
+  searchHistory,
   searchPage,
   appendMention,
   appendSearchFilter,
@@ -266,9 +267,10 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
       editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
-      search: async (text, scope, before) => {
+      search: async (text, scope, before, pages) => {
         const version = ++searchVersion
-        const result = await searchPage(before, cursor => api.search(text, scope, cursor), () => searchVersion !== version)
+        const history = searchHistory(session.getState().buffers, scope)
+        const result = await searchPage(before, cursor => api.search(text, scope, cursor), () => searchVersion !== version, pages)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
         const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
@@ -277,6 +279,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
           ...result,
           hits: result.hits.map((hit) => ({
             ...hit,
+            historyVersion: history[hit.buffer],
             dayLabel: dayLabel(hit.ts, now),
             time: clockTime(hit.ts),
             place: names.get(hit.buffer) ?? "another channel",
