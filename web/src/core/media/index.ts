@@ -28,4 +28,4 @@ export function originalMedia({ name, type, header = [] }: Attachment) {
 }
 
 export { alternatives, imageJob, limits, type ImageJob, type PrepareImage } from "./policy"
-export { checkProfile, cleanPng, inspect, isLossyWebp } from "./container"
+export { checkProfile, cleanJpeg, cleanPng, cleanWebp, inspect } from "./container"

@@ -1,4 +1,4 @@
-import { checkProfile, cleanPng, inspect, isLossyWebp, limits, type ImageJob } from "@/core/media"
+import { checkProfile, cleanJpeg, cleanPng, cleanWebp, inspect, limits, type ImageJob } from "@/core/media"
 
 function transparent(bitmap: ImageBitmap) {
   const strip = new OffscreenCanvas(bitmap.width, Math.min(128, bitmap.height))
@@ -58,19 +58,15 @@ async function render(file: Blob, job: ImageJob) {
     const buffer = await encoded?.arrayBuffer()
     if (context.isContextLost?.()) throw Error("Canvas lost")
     try {
-      if (job.format === "jpeg") {
-        if (!encoded || !buffer || new DataView(buffer).getUint16(0) !== 0xffd8) return "unavailable"
-        const info = inspect(new Uint8Array(buffer), 0)
-        if (info.end !== buffer.byteLength || info.width !== width || info.height !== height) return "unavailable"
-        return encoded.slice(0, encoded.size, type)
-      }
+      if (job.format === "jpeg") return buffer ? new Blob([cleanJpeg(buffer, width, height)], { type }) : "unavailable"
       if (job.format === "png") return buffer ? new Blob([cleanPng(buffer, width, height)], { type }) : "unavailable"
-      if (encoded && buffer && isLossyWebp(buffer, width, height)) return encoded.slice(0, encoded.size, type)
+      const webp = buffer && cleanWebp(buffer, width, height)
+      if (webp) return new Blob([webp], { type })
       const { encode } = await import("./webp")
       const fallback = await encode(ctx.getImageData(0, 0, width, height), job.quality)
       if (context.isContextLost?.()) throw Error("Canvas lost")
-      if (!isLossyWebp(fallback, width, height)) return "unavailable"
-      return new Blob([fallback], { type })
+      const cleaned = cleanWebp(fallback, width, height)
+      return cleaned ? new Blob([cleaned], { type }) : "unavailable"
     } catch {
       if (context.isContextLost?.()) throw Error("Canvas lost")
       return "unavailable"

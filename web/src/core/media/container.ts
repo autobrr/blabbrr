@@ -21,7 +21,21 @@ export function checkProfile(profile: Uint8Array) {
   }
 }
 
-function jpeg(bytes: Uint8Array, view: DataView) {
+type Range = [start: number, end: number]
+
+function strip(bytes: Uint8Array<ArrayBuffer>, remove: Range[]) {
+  if (!remove.length) return bytes
+  let read = 0, written = 0
+  for (const [start, end] of remove) {
+    bytes.copyWithin(written, read, start)
+    written += start - read
+    read = end
+  }
+  bytes.copyWithin(written, read)
+  return bytes.subarray(0, written + bytes.length - read)
+}
+
+function jpeg(bytes: Uint8Array, view: DataView, remove?: Range[]) {
   let width = 0, height = 0, scans = 0
   const profiles: Uint8Array[] = []
   let parts = 0, length = 0
@@ -46,6 +60,10 @@ function jpeg(bytes: Uint8Array, view: DataView) {
     }
     const size = view.getUint16(at)
     requireImage(size >= 2 && at + size <= bytes.length)
+    if (remove && (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef))) {
+      const jfif = marker === 0xe0 && size >= 16 && tag(view, at + 2) === "JFIF" && view.getUint8(at + 6) === 0
+      if (!jfif) remove.push([at - 2, at + size])
+    }
     if (marker === 0xe2 && size >= 16 && String.fromCharCode(...bytes.subarray(at + 2, at + 14)) === "ICC_PROFILE\0") {
       const index = view.getUint8(at + 14)
       parts ||= view.getUint8(at + 15)
@@ -119,7 +137,7 @@ function png(view: DataView, keep?: (start: number, end: number) => void) {
   throw Error("Incomplete PNG")
 }
 
-function webp(view: DataView) {
+function webp(view: DataView, remove?: Range[]) {
   const end = view.getUint32(4, true) + 8
   requireImage(tag(view, 0) === "RIFF" && end <= view.byteLength && tag(view, 8) === "WEBP")
   let width = 0, height = 0, lossy = false, frame = false
@@ -129,6 +147,7 @@ function webp(view: DataView) {
     const data = at + 8
     at = data + n + (n & 1)
     requireImage(at <= end && chunk !== "ANIM" && chunk !== "ANMF")
+    if (remove && !["VP8X", "ALPH", "VP8 ", "VP8L"].includes(chunk)) remove.push([data - 8, at])
     if (chunk === "ICCP") checkProfile(new Uint8Array(view.buffer, view.byteOffset + data, n))
     if (chunk === "VP8X") {
       requireImage(data === 20 && n === 10 && !(view.getUint8(data) & 2))
@@ -163,6 +182,16 @@ export function inspect(bytes: Uint8Array, edge: number) {
   return { width, height, end, profile, x: Math.max(1, Math.round(width * scale)), y: Math.max(1, Math.round(height * scale)) }
 }
 
+export function cleanJpeg(buffer: ArrayBuffer, width: number, height: number) {
+  const view = new DataView(buffer)
+  requireImage(buffer.byteLength <= limits.bytes && view.getUint16(0) === 0xffd8)
+  const bytes = new Uint8Array(buffer)
+  const remove: Range[] = []
+  const size = jpeg(bytes, view, remove)
+  requireImage(size.end === buffer.byteLength && size.width === width && size.height === height)
+  return strip(bytes, remove)
+}
+
 export function cleanPng(buffer: ArrayBuffer, width: number, height: number) {
   const view = new DataView(buffer)
   requireImage(tag(view, 0) === "\x89PNG")
@@ -176,12 +205,17 @@ export function cleanPng(buffer: ArrayBuffer, width: number, height: number) {
   return bytes.subarray(0, length)
 }
 
-export function isLossyWebp(buffer: ArrayBuffer, width: number, height: number) {
+export function cleanWebp(buffer: ArrayBuffer, width: number, height: number) {
   try {
     const view = new DataView(buffer)
-    const result = webp(view)
-    return result.lossy && result.end === buffer.byteLength && result.width === width && result.height === height
+    const remove: Range[] = []
+    const result = webp(view, remove)
+    if (!result.lossy || result.end !== buffer.byteLength || result.width !== width || result.height !== height) return null
+    const bytes = strip(new Uint8Array(buffer), remove)
+    view.setUint32(4, bytes.length - 8, true)
+    if (tag(view, 12) === "VP8X") view.setUint8(20, view.getUint8(20) & 0x10)
+    return bytes
   } catch {
-    return false
+    return null
   }
 }
