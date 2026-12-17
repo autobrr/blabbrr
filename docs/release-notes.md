@@ -24,6 +24,6 @@ Switching hosts breaks old file links. Update proxy rules, monitors and saved Ru
 
 ### File uploads in chat
 
-Each device now asks you to approve the upload destination. Changing the public file address requires a new approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. You also confirm each image and video because blabbrr uploads the original file without removing metadata.
+Each device now asks you to approve the upload destination. Clients ask again when they learn the public file address changed. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The clients ask you to confirm files they recognize as images or videos. They can miss renamed or unusual formats. Neither client strips metadata.
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.

@@ -14,7 +14,7 @@ export function uploadDialog(progress: UploadProgress | null) {
   if (prompt.kind === "original") {
     return {
       ...actions, title: "Upload original file?", action: "Original file",
-      warning: "The original can reveal your location, filename and device data. blabbrr uploads it unchanged.",
+      warning: "The original can reveal your location, filename and device data. blabbrr doesn’t remove metadata.",
       details: [{ label: "File", value: prompt.name }],
     }
   }

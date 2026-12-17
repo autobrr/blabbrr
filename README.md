@@ -418,7 +418,7 @@ Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
 
-On the first upload from each device, blabbrr asks you to approve the chat server and public file address. The approval stays on that device. If local storage is unavailable, blabbrr asks each time. For each image or video, choose **Original file** to upload it unchanged or **Cancel** to skip it.
+On the first upload from each device, blabbrr asks you to approve the chat server and public file address. The approval stays on that device, and blabbrr asks again when the client learns the public file address changed. If local storage is unavailable, blabbrr asks each time. For each file the client recognizes as an image or video, choose **Original file** to upload it with its metadata or **Cancel** to skip it. Clients can miss renamed or unusual formats and upload them without that prompt.
 
 blabbrr adds the link at the cursor in your draft. If you switch chats, the link goes at the end of the draft in the original chat.
 

@@ -395,8 +395,24 @@ fn inspect(
     path: &std::path::Path,
     opened: mpsc::Sender<(std::fs::File, Option<std::time::SystemTime>)>,
 ) -> std::io::Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
-    let modified = file.metadata()?.modified().ok();
+    let not_regular =
+        || std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected a regular file");
+    if !path.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(not_regular());
+    }
+    let modified = metadata.modified().ok();
     let mut bytes = Vec::new();
     (&mut file).take(512).read_to_end(&mut bytes)?;
     file.rewind()?;
@@ -535,10 +551,9 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn releasing_uploads_frees_held_files_and_interrupts_only_their_transfers() {
+    fn upload_connection() -> (Connection, mpsc::Receiver<(u64, i32, String)>) {
         let (send, received) = mpsc::channel();
-        let mut connection = Connection::connect(
+        let connection = Connection::connect(
             Login {
                 server: "http://127.0.0.1/".into(),
                 store: None,
@@ -551,6 +566,36 @@ mod tests {
             },
         )
         .unwrap();
+        (connection, received)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspection_refuses_a_queued_file_replaced_by_a_pipe_without_a_writer() {
+        let path = std::env::temp_dir().join(format!("blabbrr-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"photo").unwrap();
+        let (mut connection, received) = upload_connection();
+        connection.hold("queued".into(), Attachment::Path(path.clone()));
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        connection.perform(Effect::Inspect {
+            id: 21,
+            handle: "queued".into(),
+        });
+        let result = received.recv_timeout(Duration::from_secs(3));
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap(), (21, -2, "null".into()));
+    }
+
+    #[test]
+    fn releasing_uploads_frees_held_files_and_interrupts_only_their_transfers() {
+        let (mut connection, received) = upload_connection();
         connection.hold(
             "queued".into(),
             Attachment::Bytes {
