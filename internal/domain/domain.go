@@ -381,9 +381,19 @@ type Account struct {
 
 type SignInMethod string
 
-const Password SignInMethod = "password"
+const (
+	Password SignInMethod = "password"
+	OIDC     SignInMethod = "oidc"
+)
+
+type SignInIdentity struct {
+	Issuer        string
+	Subject       string
+	VerifiedEmail string
+}
 
 type SignInSession struct {
+	Identity     SignInIdentity
 	Method       SignInMethod
 	Stamp        string
 	Expires      UnixMilli

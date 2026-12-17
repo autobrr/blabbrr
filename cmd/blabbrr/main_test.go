@@ -105,3 +105,14 @@ func TestAnUploadLimitThatIsNotAWholeNumberOfMegabytesStopsTheServer(t *testing.
 		t.Fatalf("serve with BLABBRR__UPLOAD_LIMIT=25MB said %q %v, want it to stop and name the value", out, err)
 	}
 }
+
+func TestOIDCRequiresThePublicCallbackUnderTheBasePath(t *testing.T) {
+	t.Setenv("BLABBRR__OIDC_ENABLED", "true")
+	t.Setenv("BLABBRR__OIDC_ISSUER", "https://login.example.test")
+	t.Setenv("BLABBRR__OIDC_CLIENT_ID", "chat")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET", "fixture")
+	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "https://chat.example.test/api/auth/oidc/callback")
+	if _, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--base-url", "/chat/", "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "redirect URL") {
+		t.Fatal("wrong public callback was not refused at startup")
+	}
+}

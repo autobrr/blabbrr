@@ -5,7 +5,10 @@ import { run } from "./fixtures.mjs"
 const required = {
   archtest: ["TestEveryChannelSendCanGiveUp", "TestStuckSendsAreFound"],
   simnet: ["TestChurnKeepsDemoRoles"],
-  api: ["TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory"],
+  api: [
+    "TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory",
+    "TestOIDCSignIn",
+  ],
   push: [
     "TestWithNoDeviceNothingIsSentAndNothingFails",
     "TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest",

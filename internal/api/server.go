@@ -25,6 +25,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/moderation"
+	"github.com/s0up4200/blabbrr/internal/oidc"
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/push"
@@ -39,6 +40,7 @@ const (
 )
 
 type Parts struct {
+	OIDC     *oidc.Provider
 	Chat     *bouncer.Bouncer
 	History  *history.Reader
 	Accounts *auth.Accounts
@@ -58,6 +60,7 @@ type Config struct {
 }
 
 type Server struct {
+	oidc      *oidc.Provider
 	disk      *capacity.Budget
 	chat      *bouncer.Bouncer
 	history   *history.Reader
@@ -79,9 +82,10 @@ func New(parts Parts, config Config) http.Handler {
 	sessions.Cookie.Path = config.Base.Path()
 	sessions.Cookie.HttpOnly = true
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
-	sessions.Cookie.Secure = config.SecureCookies
+	sessions.Cookie.Secure = config.SecureCookies || (parts.OIDC != nil && parts.OIDC.Secure())
 	sessions.Cookie.Persist = false
 	server := &Server{
+		oidc:      parts.OIDC,
 		disk:      config.Storage,
 		chat:      parts.Chat,
 		history:   parts.History,
@@ -99,16 +103,20 @@ func New(parts Parts, config Config) http.Handler {
 	site := chi.NewRouter()
 	site.Use(middleware.Recoverer)
 	site.Route("/api", func(api chi.Router) {
-		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith, sessions.LoadAndSave)
+		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith)
+		if server.oidc != nil {
+			api.With(middleware.Timeout(requestTimeout)).Get("/auth/oidc/start", server.startOIDC)
+			api.With(middleware.Timeout(requestTimeout)).Get(callbackRoute, server.completeOIDC)
+		}
 		api.Group(func(public chi.Router) {
-			public.Use(middleware.Timeout(requestTimeout))
+			public.Use(sessions.LoadAndSave, middleware.Timeout(requestTimeout))
 			public.Get("/auth/check-setup", server.checkSetup)
 			public.Post("/auth/setup", server.setup)
 			public.Post("/auth/login", server.login)
 			public.Post("/auth/logout", server.logout)
 		})
 		api.Group(func(private chi.Router) {
-			private.Use(server.requireSession)
+			private.Use(sessions.LoadAndSave, server.requireSession)
 			private.Get("/events", server.events)
 			private.Post("/uploads", server.upload)
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.previewRetention)
