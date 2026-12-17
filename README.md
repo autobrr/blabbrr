@@ -19,7 +19,7 @@ make build
 
 Open <http://127.0.0.1:7478> and sign in. Each server supports one account. On a password-only install, the first visitor can claim it if you skip `create-user`.
 
-For a fresh install with OpenID Connect, skip `create-user` and let the server create the `blabbrr` account without a password at startup. If you remove the provider, run `./blabbrr change-password` with the server's data directory and key settings to set a password and sign out every device.
+To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenID Connect guide](docs/oidc.md). Every admitted identity shares this installation's single blabbrr account, so restrict access in both your provider and blabbrr before exposing the server. On a fresh OIDC install, skip `create-user` so blabbrr creates the account without a password at startup. If you remove the provider, [set a password from the command line](docs/oidc.md#recover-a-passwordless-server-or-reset-a-forgotten-password) to regain access.
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
 
