@@ -611,7 +611,17 @@ func TestSayTracksLabelsAndReplyTagsAcrossUpstreamChanges(t *testing.T) {
 func TestSayCanUseLabelsFirstOfferedAfterSignIn(t *testing.T) {
 	for _, kind := range []network{echoOnly, {name: "no batch or labels", lacks: []string{"batch", "labeled-response"}}} {
 		t.Run(kind.name, func(t *testing.T) {
-			server, session, sink := chatting(t, kind, simnet.Options{Rewrite: strings.ToUpper}, 2*time.Second)
+			server, session, sink := chatting(t, kind, simnet.Options{Rewrite: strings.ToUpper, MessageReplies: func(target, label string) []string {
+				if target != "#blocked" {
+					return nil
+				}
+				return []string{
+					"@label=" + label + " :irc.test BATCH +bad labeled-response",
+					"@batch=bad :irc.test NOTE PRIVMSG RULES #blocked :read the rules",
+					"@batch=bad :irc.test FAIL PRIVMSG CANNOT_SEND #blocked :blocked",
+					":irc.test BATCH -bad",
+				}
+			}}, 2*time.Second)
 			server.Offer(kind.lacks...)
 			server.Say("zeph", "#chat", "ready")
 			sink.waitFor(t, "new capabilities", hasLine(func(l ircconn.Line) bool { return l.Text == "ready" }))
@@ -626,10 +636,14 @@ func TestSayCanUseLabelsFirstOfferedAfterSignIn(t *testing.T) {
 			if err != nil || len(sent) != 1 || sent[0].Text != "HELLO" {
 				t.Fatalf("newly batched echo: %+v (%v)", sent, err)
 			}
-			sent, err = session.Say(t.Context(), "#closed", "again", ircconn.SayOptions{})
-			refused, ok := errors.AsType[ircconn.RefusedError](err)
-			if !ok || !errors.Is(err, ircconn.ErrRefused) || refused.Target != "#closed" || refused.Reason != "Cannot send to channel" || len(sent) != 0 {
-				t.Fatalf("wanted only a pinned refusal, got %+v (%v)", sent, err)
+			for target, reason := range map[string]string{"#closed": "Cannot send to channel", "#blocked": "blocked"} {
+				start := time.Now()
+				sent, err := session.Say(t.Context(), target, "again", ircconn.SayOptions{})
+				refused, ok := errors.AsType[ircconn.RefusedError](err)
+				if took := time.Since(start); took > time.Second || !ok || !errors.Is(err, ircconn.ErrRefused) ||
+					refused.Target != target || refused.Reason != reason || len(sent) != 0 {
+					t.Fatalf("wanted only a pinned refusal for %s, got %+v (%v) after %v", target, sent, err, took)
+				}
 			}
 			lines := sink.settled(t, session)
 			for _, line := range lines {
@@ -641,6 +655,41 @@ func TestSayCanUseLabelsFirstOfferedAfterSignIn(t *testing.T) {
 				t.Fatalf("extra copies: %+v", extra)
 			}
 		})
+	}
+}
+
+func TestOverlappingNotesToYourselfKeepTheirOwnIDs(t *testing.T) {
+	first := make(chan struct{})
+	var earlier string
+	_, session, sink := chatting(t, modern, simnet.Options{MessageReplies: func(target, label string) []string {
+		if target != "silt" || label == "" {
+			return nil
+		}
+		if earlier == "" {
+			earlier = label
+			close(first)
+			return []string{}
+		}
+		const note = " :silt!u@host PRIVMSG silt :note"
+		return []string{
+			"@label=" + label + ";msgid=B" + note, "@msgid=B" + note,
+			"@label=" + earlier + ";msgid=A" + note, "@msgid=A" + note,
+		}
+	}}, 2*time.Second)
+	var flight sync.WaitGroup
+	var a []ircconn.Line
+	var errA error
+	flight.Go(func() { a, errA = session.Say(t.Context(), "silt", "note", ircconn.SayOptions{}) })
+	select {
+	case <-first:
+	case <-time.After(waitLimit):
+		t.Fatal("the first note never reached the server")
+	}
+	b, errB := session.Say(t.Context(), "silt", "note", ircconn.SayOptions{})
+	flight.Wait()
+	extra := ownTalk(sink.settled(t, session))
+	if errA != nil || errB != nil || len(a) != 1 || len(b) != 1 || a[0].MsgID != "A" || b[0].MsgID != "B" || len(extra) != 0 {
+		t.Fatalf("wanted A and B once each, got %+v (%v), %+v (%v) and %+v", a, errA, b, errB, extra)
 	}
 }
 

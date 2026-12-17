@@ -59,6 +59,9 @@ type Options struct {
 	NickLength   int
 	ListLimit    int
 	AwayLimit    int
+
+	// MessageReplies replaces normal delivery when it returns a non-nil script.
+	MessageReplies func(target, label string) []string
 }
 
 type Upstream struct {
@@ -890,6 +893,14 @@ func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(H
 	label := ""
 	if present, value := message.GetTag("label"); present && c.caps["labeled-response"] && c.caps["batch"] {
 		label = value
+	}
+	if reply := s.options.MessageReplies; reply != nil {
+		if lines := reply(message.Params[0], label); lines != nil {
+			for _, line := range lines {
+				s.rawLocked(c, line)
+			}
+			return Heard{}, nil
+		}
 	}
 	var (
 		answers  []ircmsg.Message

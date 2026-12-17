@@ -62,8 +62,9 @@ type receipt struct {
 }
 
 type responseLabel struct {
-	name  string
-	batch string
+	name    string
+	batch   string
+	refusal *ircmsg.Message
 }
 
 type awaited struct {
@@ -168,7 +169,7 @@ func (s *Session) claim(message ircmsg.Message) bool {
 func (s *Session) claimedLocked(command, target, payload, id string) int {
 	plain := Plain(payload)
 	recent := time.Now().Add(-echoMemory)
-	quiet, late, hidden := -1, -1, -1
+	pending, quiet, late, hidden := -1, -1, -1, -1
 	for index, entry := range s.awaited {
 		if entry.command != command || entry.target != target {
 			continue
@@ -179,7 +180,7 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 			}
 			continue
 		}
-		if entry.label != nil && !s.caps[echoCap] {
+		if pending >= 0 || entry.label != nil && !s.caps[echoCap] {
 			continue
 		}
 		if !entry.waiting && !entry.private && entry.sent.Before(recent) {
@@ -188,7 +189,8 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 		same := entry.payload == payload || Plain(entry.payload) == plain
 		switch {
 		case same && entry.waiting && entry.result != nil:
-			return index
+			// A later entry can already own this ID through its labeled echo.
+			pending = index
 		case same && entry.waiting && quiet < 0:
 			quiet = index
 		case same && !entry.waiting && late < 0:
@@ -197,7 +199,7 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 			hidden = index
 		}
 	}
-	for _, index := range []int{quiet, late, hidden} {
+	for _, index := range []int{pending, quiet, late, hidden} {
 		if index >= 0 {
 			return index
 		}
@@ -298,28 +300,43 @@ func (s *Session) onLabelFrame(_ string, message ircmsg.Message, err error) {
 	if err != nil {
 		return
 	}
-	if message.Command != "BATCH" {
-		if message.HasTag("label") && !message.HasTag("batch") && (message.Command == "ACK" || message.Command == "FAIL" || numeric(message)) {
+	_, batch := message.GetTag("batch")
+	if message.Command != "BATCH" && batch == "" {
+		if message.HasTag("label") && (message.Command == "ACK" || message.Command == "FAIL" || numeric(message)) {
 			s.claimLabel(&ircevent.Batch{Message: message})
 		}
 		return
 	}
-	if len(message.Params) == 0 {
+	if len(message.Params) == 0 || message.Command != "BATCH" && !refuses(message) {
 		return
 	}
 	_, label := message.GetTag("label")
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, entry := range s.awaited {
-		if entry.label == nil || entry.label.name == "" {
+		response := entry.label
+		if response == nil || response.name == "" {
 			continue
 		}
-		if id, start := strings.CutPrefix(message.Params[0], "+"); start && label == entry.label.name {
-			entry.label.batch = id
-		} else if message.Params[0] == "-"+entry.label.batch {
-			entry.label.batch = ""
+		// ircevent assembles batches only when negotiated at sign-in. Keep
+		// the first refusal in case no batch callback runs before the close.
+		switch {
+		case message.Command != "BATCH":
+			if batch == response.batch && response.refusal == nil {
+				response.refusal = &message
+			}
+		case label == response.name && strings.HasPrefix(message.Params[0], "+"):
+			response.batch = message.Params[0][1:]
+		case message.Params[0] == "-"+response.batch:
+			response.batch = ""
+			if response.refusal != nil {
+				entry.label = nil
+				s.mu.Unlock()
+				s.onLabeled(entry, &ircevent.Batch{Message: *response.refusal})
+				return
+			}
 		}
 	}
+	s.mu.Unlock()
 }
 
 func (s *Session) claimLabel(answer *ircevent.Batch) bool {
