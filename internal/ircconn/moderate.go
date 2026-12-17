@@ -32,7 +32,7 @@ func (s *Session) ModerateAfter(ctx context.Context, channel string, action mode
 	}
 	var (
 		allowed func() bool
-		sent    func(moderation.Step)
+		sent    func(moderation.Step) func()
 	)
 	if action.Kind == moderation.Topic {
 		if strings.TrimSpace(action.Text) != "" {
@@ -130,7 +130,7 @@ func (s *Session) seat(channel, nick string) moderation.Seat {
 	return moderation.Seat{Channel: channel, Joined: seat.Joined, Me: seat.Me, Them: them}
 }
 
-func (s *Session) perform(ctx context.Context, step moderation.Step, allowed func() bool, sent func(moderation.Step)) error {
+func (s *Session) perform(ctx context.Context, step moderation.Step, allowed func() bool, sent func(moderation.Step) func()) error {
 	pending := &waiter{step: step, answer: make(chan error, 1)}
 	s.mu.Lock()
 	s.waiters = append(s.waiters, pending)
@@ -144,9 +144,10 @@ func (s *Session) perform(ctx context.Context, step moderation.Step, allowed fun
 		s.mu.Unlock()
 		return ErrTopicChanged
 	}
+	var forget func()
 	err := s.conn.Send(step.Command, step.Params...)
 	if err == nil && sent != nil {
-		sent(step)
+		forget = sent(step)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -156,6 +157,11 @@ func (s *Session) perform(ctx context.Context, step moderation.Step, allowed fun
 	defer timer.Stop()
 	select {
 	case err := <-pending.answer:
+		if err != nil && forget != nil {
+			s.mu.Lock()
+			forget()
+			s.mu.Unlock()
+		}
 		return err
 	case <-timer.C:
 		return step.Unanswered()

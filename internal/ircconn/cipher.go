@@ -55,11 +55,13 @@ type ciphers struct {
 	keys    map[string]held
 	topics  map[string]string
 	sent    map[string][]outgoing
+	queued  uint64
 	asking  map[string]*exchange
 	answers *rate.Limiter
 }
 
 type outgoing struct {
+	id     uint64
 	text   string
 	sealed bool
 }
@@ -128,7 +130,7 @@ func (s *Session) OpenTopic(channel string) (domain.Topic, bool) {
 
 func (s *Session) topicText(channel, text string) (string, bool) {
 	s.mu.Lock()
-	s.recordTopicLocked(domain.Fold(channel), text)
+	s.recordTopicLocked(domain.Fold(channel), text, false)
 	s.mu.Unlock()
 	return s.opened(channel, text)
 }
@@ -141,43 +143,58 @@ func (s *Session) opened(channel, text string) (string, bool) {
 func (s *Session) topicChanged(channel, text string, self bool) (string, bool) {
 	folded := domain.Fold(channel)
 	s.mu.Lock()
-	s.echoedLocked(folded, text, self)
-	s.recordTopicLocked(folded, text)
+	s.recordTopicLocked(folded, text, s.echoedLocked(folded, text, self))
 	s.mu.Unlock()
 	return s.opened(channel, text)
 }
 
-func (s *Session) echoedLocked(folded, text string, self bool) {
+func (s *Session) echoedLocked(folded, text string, self bool) bool {
 	if !self {
 		delete(s.ciphers.sent, folded)
-		return
+		return false
 	}
 	queue := s.ciphers.sent[folded]
 	index := slices.IndexFunc(queue, func(out outgoing) bool { return out.text == text || text != "" && strings.HasPrefix(out.text, text) })
-	switch {
-	case index < 0:
-	case index == len(queue)-1:
+	if index < 0 {
+		return false
+	}
+	sealed := queue[index].sealed
+	if index == len(queue)-1 {
 		delete(s.ciphers.sent, folded)
-	default:
+	} else {
 		s.ciphers.sent[folded] = queue[index+1:]
+	}
+	return sealed
+}
+
+func (s *Session) topicSent(channel string, sealed bool) func(moderation.Step) func() {
+	folded := domain.Fold(channel)
+	return func(step moderation.Step) func() {
+		if step.Command != "TOPIC" || len(step.Params) < 2 {
+			return nil
+		}
+		return s.queueTopicLocked(folded, step.Params[len(step.Params)-1], sealed)
 	}
 }
 
-func (s *Session) topicSent(channel string, sealed bool) func(moderation.Step) {
-	folded := domain.Fold(channel)
-	return func(step moderation.Step) {
-		if step.Command != "TOPIC" || len(step.Params) < 2 || !s.ciphers.keys[folded].keyed() {
-			return
+func (s *Session) queueTopicLocked(folded, text string, sealed bool) func() {
+	if !s.ciphers.keys[folded].keyed() {
+		return nil
+	}
+	queue := s.ciphers.sent[folded]
+	if len(queue) >= sentMemory {
+		drop := max(slices.IndexFunc(queue, func(out outgoing) bool { return !out.sealed }), 0)
+		queue = slices.Delete(queue, drop, drop+1)
+	}
+	s.ciphers.queued++
+	id := s.ciphers.queued
+	s.ciphers.sent[folded] = append(queue, outgoing{id: id, text: text, sealed: sealed})
+	return func() {
+		if queue := slices.DeleteFunc(s.ciphers.sent[folded], func(out outgoing) bool { return out.id == id }); len(queue) > 0 {
+			s.ciphers.sent[folded] = queue
+		} else {
+			delete(s.ciphers.sent, folded)
 		}
-		text, queue := step.Params[len(step.Params)-1], s.ciphers.sent[folded]
-		if sealed && len(queue) == 0 && s.ciphers.topics[folded] == text {
-			return
-		}
-		if len(queue) >= sentMemory {
-			drop := max(slices.IndexFunc(queue, func(out outgoing) bool { return !out.sealed }), 0)
-			queue = slices.Delete(queue, drop, drop+1)
-		}
-		s.ciphers.sent[folded] = append(queue, outgoing{text: text, sealed: sealed})
 	}
 }
 
@@ -185,8 +202,8 @@ func (s *Session) sealedOnItsWayLocked(folded string) bool {
 	return slices.ContainsFunc(s.ciphers.sent[folded], func(out outgoing) bool { return out.sealed })
 }
 
-func (s *Session) recordTopicLocked(folded, text string) {
-	if fish.Sealed(text) {
+func (s *Session) recordTopicLocked(folded, text string, sealed bool) {
+	if sealed || fish.Sealed(text) {
 		s.ciphers.topics[folded] = text
 	} else {
 		delete(s.ciphers.topics, folded)

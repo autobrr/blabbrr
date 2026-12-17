@@ -845,6 +845,37 @@ describe("session", () => {
     }
   })
 
+  it("lets a message held for a reconnect fail like any other and be discarded", async () => {
+    const built = await started([], { blowfish: true, buffers: [buffer(1, { cipher: "cbc" })] })
+    built.session.send(1, { text: "under the key", quote: "auto" })
+    built.sends[0]?.reject(new ApiError("offline", "offline"))
+    await built.flush()
+    built.link("reconnecting")
+    built.runTimers()
+    await built.flush()
+    const held = built.session.getState().timelines.get(1)?.pending[0]
+    expect(held?.status).toBe("waiting")
+    expect(held?.error).toContain("Try again once it is back")
+    for (let attempt = 0; attempt < 6; attempt++) {
+      built.runTimers()
+      await built.flush()
+    }
+    expect(built.sends).toHaveLength(1)
+    expect(built.session.getState().timelines.get(1)?.pending[0]?.status).toBe("failed")
+    expect(built.session.discard(1, "tag-1")).toBe(true)
+  })
+
+  it("treats a command behind an invisible leading character as a command", async () => {
+    const older = await started([])
+    await expect(older.session.command(1, "\u0085/setkey cbc:secret")).rejects.toThrow("does not keep Blowfish keys")
+    expect(older.sends).toHaveLength(0)
+    const current = await started([], { blowfish: true })
+    const saving = current.session.command(1, "\u0085/setkey cbc:secret")
+    expect(current.sends[0]?.body.text).toBe("/setkey cbc:secret")
+    current.sends[0]?.resolve({ messages: [], partial: false })
+    await saving
+  })
+
   it("gives up after a bounded number of attempts", async () => {
     const built = await started([])
     built.session.send(1, { text: "anyone", quote: "never" })

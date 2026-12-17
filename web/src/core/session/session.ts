@@ -832,6 +832,8 @@ export function createSession(options: SessionOptions): Session {
         keysKept = event.snapshot.blowfish ?? false
         for (const [tag, held] of [...heldSends]) {
           heldSends.delete(tag)
+          resends.get(tag)?.cancel()
+          resends.delete(tag)
           transmit(held.buffer, tag, held.attempt)
         }
         refreshQuiet()
@@ -955,8 +957,13 @@ export function createSession(options: SessionOptions): Session {
     }
     dispatch(buffer, { type: "resend", tag })
     if (pending.sealed && keysKept !== true) {
-      if (keysKept === null) heldSends.set(tag, { buffer, attempt })
-      else dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: blowfishUnsupported })
+      if (keysKept === false || attempt >= sendAttempts) {
+        dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: keysKept === false ? blowfishUnsupported : blowfishWaiting })
+        return
+      }
+      dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: blowfishWaiting })
+      heldSends.set(tag, { buffer, attempt })
+      retryLater(buffer, tag, attempt)
       return
     }
     const sealed = pending.sealed ? { sealed: true as const } : {}
@@ -988,14 +995,19 @@ export function createSession(options: SessionOptions): Session {
           return
         }
         dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
-        const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
-        const cancel = later(() => {
-          resends.delete(tag)
-          transmit(buffer, tag, attempt + 1)
-        }, delay)
-        resends.set(tag, { buffer, attempt: attempt + 1, cancel })
+        retryLater(buffer, tag, attempt)
       },
     )
+  }
+
+  const retryLater = (buffer: BufferId, tag: string, attempt: number) => {
+    const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
+    const cancel = later(() => {
+      resends.delete(tag)
+      heldSends.delete(tag)
+      transmit(buffer, tag, attempt + 1)
+    }, delay)
+    resends.set(tag, { buffer, attempt: attempt + 1, cancel })
   }
 
   const enter = (buffer: BufferId) => {
@@ -1048,7 +1060,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const command = async (buffer: BufferId, text: string, follow?: true) => {
-    const line = text.trimStart()
+    const line = text.replace(/^[\p{White_Space}\uFEFF]+/u, "")
     if (line === "") {
       return
     }

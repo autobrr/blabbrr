@@ -134,6 +134,6 @@ export function recallable(text: string, room: string) {
 }
 
 export function isCommand(text: string): boolean {
-  const line = text.trimStart()
+  const line = text.replace(/^[\p{White_Space}\uFEFF]+/u, "")
   return line.startsWith("/") && !line.startsWith("//") && !/^\/me(\s|$)/i.test(line)
 }

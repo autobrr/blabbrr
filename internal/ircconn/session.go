@@ -759,6 +759,9 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	if err := s.conn.SendRaw(line); err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
+	if strings.EqualFold(message.Command, "TOPIC") && len(message.Params) > 1 && message.Params[1] == "" {
+		s.queueTopicLocked(domain.Fold(s.unprefixedLocked(message.Params[0], marks)), "", false)
+	}
 	s.expectRawLocked(message)
 	return nil
 }

@@ -839,19 +839,20 @@ func TestAnOwnClearAfterAnEncryptedTopicTheServerCutAndKeptQuietAboutMakesLaterE
 }
 
 func TestAnEncryptedTopicStillOnItsWayIsForgottenOnLeavingAndReconnecting(t *testing.T) {
-	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "readable", TopicBy: "zeph", TopicLocked: true}}})
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "readable", TopicBy: "zeph"}}})
 	server.Join("zeph", "#chat")
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: map[string]domain.CipherKey{"#chat": vaultKey}, Channels: []ircconn.Channel{{Name: "#chat"}}})
 	waitTopic(t, sink, "#chat", "the readable topic", func(topic domain.Topic) bool { return topic.Text == "readable" })
-	refused := func(joins int) {
+	server.HoldTopics()
+	onItsWay := func(joins int) {
 		t.Helper()
 		seen, err := session.TopicSealed("#chat")
 		if err != nil || seen.Sealed {
 			t.Fatalf("after %d joins the topic state reads %+v, %v, want a plain topic", joins, seen, err)
 		}
 		seen.Encrypts = true
-		if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: sealed(t, vaultKey, "proposed")}, seen); err == nil {
-			t.Fatal("a topic from someone who may not set it in a locked channel went through")
+		if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: sealed(t, vaultKey, "proposed")}, seen); !errors.Is(err, moderation.ErrNoAnswer) {
+			t.Fatalf("an encrypted topic the server holds back gave %v, want no answer yet", err)
 		}
 		if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
 			t.Fatalf("after an encrypted topic went out the topic state reads %+v, %v", now, err)
@@ -862,14 +863,14 @@ func TestAnEncryptedTopicStillOnItsWayIsForgottenOnLeavingAndReconnecting(t *tes
 		sink.waitFor(t, what, func(lines []ircconn.Line, _ []ircconn.Status) bool { return selfJoins(lines, "#chat") == joins })
 		sink.settled(t, session)
 	}
-	refused(1)
+	onItsWay(1)
 	server.Part("silt", "#chat", "")
 	sink.waitFor(t, "own part of #chat", func(lines []ircconn.Line, _ []ircconn.Status) bool {
 		return slices.ContainsFunc(lines, func(line ircconn.Line) bool { return line.Kind == domain.KindPart && line.Self })
 	})
 	session.Join(ircconn.Channel{Name: "#chat"})
 	joined("the join after leaving", 2)
-	refused(2)
+	onItsWay(2)
 	server.DropConnections()
 	joined("the join after the reconnect", 3)
 	if now, err := session.TopicSealed("#chat"); err != nil || now.Sealed {
@@ -891,6 +892,18 @@ func TestAnEncryptedTopicThatWentOutCountsUntilTheChannelSaysOtherwise(t *testin
 	if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: sealed(t, vaultKey, "proposed")}, encrypting); err == nil {
 		t.Fatal("a topic from someone who may not set it in a locked channel went through")
 	}
+	if now, err := session.TopicSealed("#chat"); err != nil || now.Sealed {
+		t.Fatalf("an encrypted topic the server refused made the state %+v, %v, want it plain", now, err)
+	}
+	server.Mode("zeph", "#chat", "+o", "silt")
+	sink.settled(t, session)
+	server.HoldTopics()
+	if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: "first, readable"}, seen); !errors.Is(err, moderation.ErrNoAnswer) {
+		t.Fatalf("a plain topic the server holds back gave %v, want no answer yet", err)
+	}
+	if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: sealed(t, vaultKey, "proposed")}, encrypting); !errors.Is(err, moderation.ErrNoAnswer) {
+		t.Fatalf("an encrypted topic the server holds back gave %v, want no answer yet", err)
+	}
 	if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
 		t.Fatalf("after an encrypted topic went out the topic state reads %+v, %v, want it encrypted", now, err)
 	}
@@ -898,7 +911,7 @@ func TestAnEncryptedTopicThatWentOutCountsUntilTheChannelSaysOtherwise(t *testin
 		t.Fatal(err)
 	}
 	if topic, reread := session.OpenTopic("#chat"); reread {
-		t.Fatalf("saving the key again showed %+v, a topic the server refused", topic)
+		t.Fatalf("saving the key again showed %+v, a topic the server has not set yet", topic)
 	}
 	if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: "in the clear"}, seen); !errors.Is(err, ircconn.ErrTopicChanged) {
 		t.Fatalf("a plain topic decided on before the encrypted one went out gave %v", err)
@@ -913,13 +926,15 @@ func TestAnEncryptedTopicThatWentOutCountsUntilTheChannelSaysOtherwise(t *testin
 	if topic, _ := sink.lastTopic("#chat"); topic.Text != "readable" {
 		t.Fatalf("the topic shown is %+v, want the one the server kept", topic)
 	}
-	server.Mode("zeph", "#chat", "+o", "silt")
-	if err := session.Quote(t.Context(), "TOPIC #chat :"); err != nil {
-		t.Fatal(err)
-	}
-	waitTopic(t, sink, "#chat", "the topic the user cleared", func(topic domain.Topic) bool { return topic.Text == "" })
+	server.ReleaseTopics(1)
+	waitTopic(t, sink, "#chat", "the plain topic sent first", func(topic domain.Topic) bool { return topic.Text == "first, readable" })
 	if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
 		t.Fatalf("the echo of an earlier own topic change made the state %+v, %v, want the encrypted topic still on its way", now, err)
+	}
+	server.ReleaseTopics(1)
+	waitTopic(t, sink, "#chat", "the encrypted topic, read", func(topic domain.Topic) bool { return topic.Text == "proposed" })
+	if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
+		t.Fatalf("the encrypted topic in place reads %+v, %v", now, err)
 	}
 	server.SetTopic("zeph", "#chat", "plain again")
 	waitTopic(t, sink, "#chat", "a plain topic from the operator", func(topic domain.Topic) bool { return topic.Text == "plain again" })

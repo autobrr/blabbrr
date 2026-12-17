@@ -74,16 +74,15 @@ func TestOwnTopicEchoesCountInTheOrderTheTopicsWentOut(t *testing.T) {
 	fresh := func() *Session {
 		return &Session{sink: &topicSink{}, ciphers: newCiphers(map[string]domain.CipherKey{"#chat": channelKey})}
 	}
-	sent := func(s *Session, channel, text string, sealed bool) {
+	sent := func(s *Session, channel, text string, sealed bool) func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.topicSent(channel, sealed)(moderation.Step{Command: "TOPIC", Params: []string{channel, text}})
+		return s.topicSent(channel, sealed)(moderation.Step{Command: "TOPIC", Params: []string{channel, text}})
 	}
 	changed := func(s *Session, text string, self bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.echoedLocked("#chat", text, self)
-		s.recordTopicLocked("#chat", text)
+		s.recordTopicLocked("#chat", text, s.echoedLocked("#chat", text, self))
 	}
 	onItsWay := func(s *Session, channel string) bool {
 		s.mu.Lock()
@@ -147,12 +146,46 @@ func TestOwnTopicEchoesCountInTheOrderTheTopicsWentOut(t *testing.T) {
 			t.Fatalf("after the echo of the first plain topic %v is on its way, want the second", queue)
 		}
 	})
-	t.Run("an encrypted topic that is already the topic waits for no echo when nothing else is on its way", func(t *testing.T) {
+	t.Run("an encrypted topic equal to the current one is matched by its own echo, not by a later one", func(t *testing.T) {
 		s := fresh()
 		changed(s, plan, false)
 		sent(s, "#chat", plan, true)
+		sent(s, "#chat", "", false)
+		sent(s, "#chat", plan, true)
+		changed(s, plan, true)
+		changed(s, "", true)
+		if !onItsWay(s, "#chat") {
+			t.Fatal("the echo of the first unchanged topic took the encrypted topic sent after the clear")
+		}
+		changed(s, plan, true)
 		if onItsWay(s, "#chat") {
-			t.Fatal("the topic already in place was counted as on its way, a server that sends no TOPIC for it would keep it so")
+			t.Fatal("the echo of the last encrypted topic left it counted")
+		}
+	})
+	t.Run("a topic the server refused no longer counts", func(t *testing.T) {
+		s := fresh()
+		forget := sent(s, "#chat", plan, true)
+		sent(s, "#chat", "", false)
+		s.mu.Lock()
+		forget()
+		s.mu.Unlock()
+		if onItsWay(s, "#chat") {
+			t.Fatal("a refused encrypted topic still counted")
+		}
+		if queue := s.ciphers.sent["#chat"]; len(queue) != 1 || queue[0].text != "" {
+			t.Fatalf("after the refusal %v is on its way, want only the clear", queue)
+		}
+	})
+	t.Run("an own encrypted topic the server cut below a readable length still counts as encrypted", func(t *testing.T) {
+		s := fresh()
+		sent(s, "#chat", plan, true)
+		changed(s, plan[:12], true)
+		if kept := s.ciphers.topics["#chat"]; kept != plan[:12] {
+			t.Fatalf("the cut echo of an own encrypted topic is kept as %q, want it counted as encrypted", kept)
+		}
+		changed(s, plan[:12], false)
+		if _, kept := s.ciphers.topics["#chat"]; kept {
+			t.Fatal("the same short text from someone else counted as encrypted")
 		}
 	})
 	t.Run("a long run of unechoed topics keeps an encrypted one counted and stays bounded", func(t *testing.T) {

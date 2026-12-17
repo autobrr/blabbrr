@@ -55,6 +55,7 @@ describe("isCommand", () => {
   it("runs slash commands and sends lines and actions as chat", () => {
     expect(isCommand("/join #help")).toBe(true)
     expect(isCommand("  /msg NickServ help")).toBe(true)
+    expect(isCommand("\u0085/setkey cbc:secret")).toBe(true)
     expect(isCommand("/part")).toBe(true)
     expect(isCommand("/me waves")).toBe(false)
     expect(isCommand("/ME waves")).toBe(false)

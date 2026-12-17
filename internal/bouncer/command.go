@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
@@ -86,6 +87,9 @@ func operatorInput(text string) bool {
 }
 
 func parseCommand(text string, buffer domain.Buffer) (command, error) {
+	if trimmed := strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }); strings.HasPrefix(trimmed, "/") {
+		text = trimmed
+	}
 	if operatorInput(text) {
 		return command{}, fmt.Errorf("%w: %w", ErrInvalid, ircconn.ErrOperatorPrompt)
 	}

@@ -97,6 +97,7 @@ type Server struct {
 	heard    func(Heard)
 	holding  bool
 	held     []func()
+	topics   *[]func()
 }
 
 type channel struct {
@@ -387,6 +388,28 @@ func (s *Server) ReleaseAnswers() {
 	s.held = nil
 }
 
+func (s *Server) HoldTopics() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topics == nil {
+		s.topics = &[]func(){}
+	}
+}
+
+func (s *Server) ReleaseTopics(count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topics == nil {
+		return
+	}
+	count = min(count, len(*s.topics))
+	changes := (*s.topics)[:count]
+	*s.topics = (*s.topics)[count:]
+	for _, change := range changes {
+		change()
+	}
+}
+
 func (s *Server) deliver(nick, command, target, text string, tags map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -600,7 +623,12 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 		s.answerLocked(c, "", ircmsg.MakeMessage(nil, serverName, code, c.nick, text))
 	case "TOPIC":
-		if c.registered && len(params) > 0 {
+		switch {
+		case !c.registered || len(params) == 0:
+		case s.topics != nil && len(params) > 1:
+			kept := slices.Clone(params)
+			*s.topics = append(*s.topics, func() { s.topicLocked(c, kept) })
+		default:
 			s.topicLocked(c, params)
 		}
 	case "MODE":
