@@ -3,7 +3,11 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strconv"
+	"uuid"
 
+	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/oidc"
 )
 
@@ -20,26 +24,49 @@ func (s *Server) attemptCookie(value string, age int) *http.Cookie {
 	}
 }
 
-func (s *Server) oidcFailed(w http.ResponseWriter, r *http.Request, reason string) {
-	s.log.Warn().Str("reason", reason).Msg("OpenID Connect sign-in failed")
-	http.Redirect(w, r, s.base.Path()+"?signin=failed", http.StatusSeeOther)
+func (s *Server) returnToChat(w http.ResponseWriter, r *http.Request, options oidc.Options, failure string) {
+	query := url.Values{"signin": {"complete"}}
+	if failure != "" {
+		s.log.Warn().Str("reason", failure).Msg("OpenID Connect sign-in failed")
+		query.Set("signin", "failed")
+	}
+	if !options.Remember {
+		query.Set("remember", "false")
+	}
+	if options.Tab != uuid.Nil() {
+		query.Set("tab", options.Tab.String())
+	}
+	if options.Buffer > 0 && options.Message > 0 {
+		query.Set("buffer", strconv.FormatInt(int64(options.Buffer), 10))
+		query.Set("message", strconv.FormatInt(int64(options.Message), 10))
+	}
+	http.Redirect(w, r, s.base.Path()+"?"+query.Encode(), http.StatusSeeOther)
 }
 
 func (s *Server) startOIDC(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	query := r.URL.Query()
+	options := oidc.Options{
+		Remember: query.Get("remember") == "true",
+		Buffer:   queryID[domain.BufferID](query.Get("buffer")),
+		Message:  queryID[domain.MessageID](query.Get("message")),
+	}
+	if tab, err := uuid.Parse(query.Get("tab")); err == nil {
+		options.Tab = tab
+	}
 	ready, err := s.accounts.Ready(r.Context())
 	if err != nil || !ready || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		s.oidcFailed(w, r, "sign-in unavailable")
+		s.returnToChat(w, r, options, "sign-in unavailable")
 		return
 	}
-	location, binding, err := s.oidc.Begin(r.Context(), r.URL.Query().Get("remember") == "true")
+	location, binding, err := s.oidc.Begin(r.Context(), options)
 	if err != nil {
-		s.oidcFailed(w, r, err.Error())
+		s.returnToChat(w, r, options, err.Error())
 		return
 	}
 	http.SetCookie(w, s.attemptCookie(binding, int(oidc.AttemptLifetime.Seconds())))
-	http.Redirect(w, r, location, http.StatusSeeOther) //nolint:gosec // G710: Begin takes the destination only from the configured issuer’s discovery document
+	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
 func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +74,7 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	cookie, err := r.Cookie("blabbrr_oidc")
 	if err != nil {
-		s.oidcFailed(w, r, "missing sign-in cookie")
+		s.returnToChat(w, r, oidc.Options{}, "missing sign-in cookie")
 		return
 	}
 	http.SetCookie(w, s.attemptCookie("", -1))
@@ -58,12 +85,12 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.oidc.Complete(r.Context(), cookie.Value, q.Get("state"), code)
 	if err != nil {
-		s.oidcFailed(w, r, err.Error())
+		s.returnToChat(w, r, result.Options, err.Error())
 		return
 	}
 	pass, err := s.accounts.SignInOIDC(r.Context(), result.Identity)
 	if err != nil {
-		s.oidcFailed(w, r, "account access denied")
+		s.returnToChat(w, r, result.Options, "account access denied")
 		return
 	}
 	ctx := context.WithValue(r.Context(), identityKey{}, result.Identity)
@@ -72,7 +99,7 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.sessions.RememberMe(r.Context(), result.Remember)
-		http.Redirect(w, r, s.base.Path(), http.StatusSeeOther)
+		s.returnToChat(w, r, result.Options, "")
 	})).ServeHTTP(w, r.WithContext(ctx))
 }
 
