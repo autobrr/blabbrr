@@ -136,7 +136,7 @@ fn displays() -> Vec<(f32, f32)> {
 pub(super) struct Watch {
     /// Whether the window has reported its first sample since launch.
     opened: bool,
-    /// Whether the window has been checked against the displays since launch.
+    /// Whether the window has been checked against the displays since launch, at its own size.
     fitted: bool,
     /// The frame last written to the settings file.
     written: Option<Frame>,
@@ -162,11 +162,12 @@ impl Window {
             self.frame.wrote(&self.settings);
         }
         let sample = Sample::from(geometry);
-        // A Wayland window has no display until the compositor maps it.
+        // A Wayland window has no display until the compositor maps it. A window that opens
+        // maximized or full screen is fitted once it returns to its own size.
         if geometry.has_output
-            && !std::mem::replace(&mut self.frame.fitted, true)
             && !sample.maximized
             && !sample.full_screen
+            && !std::mem::replace(&mut self.frame.fitted, true)
             && let Some(size) = fit(sample.size, &displays())
         {
             tx.resize_window_instant(size);
