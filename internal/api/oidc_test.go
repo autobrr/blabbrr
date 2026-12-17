@@ -225,7 +225,7 @@ func TestOIDCSignIn(t *testing.T) {
 			t.Fatal("no provider offered")
 		}
 		callback := authorize(t, b, p, name)
-		if next := follow(t, b, callback.String()); next.String() != server.URL+b.base {
+		if next := follow(t, b, callback.String()); next.String() != server.URL+b.base+"?signin=complete" {
 			t.Fatal("did not return to chat")
 		}
 		if !strings.Contains(b.expect("shared account", http.MethodGet, "api/auth/me", "", 200), `"username":"silt"`) {
@@ -238,6 +238,32 @@ func TestOIDCSignIn(t *testing.T) {
 	a.expect("sign out one device", http.MethodPost, "api/auth/logout", "", 204)
 	a.expect("signed out", http.MethodGet, "api/auth/me", "", 401)
 	b.expect("still signed in", http.MethodGet, "api/auth/me", "", 200)
+}
+
+func TestOIDCReturnsToTheRequestedMessage(t *testing.T) {
+	started := startRig(t, Config{})
+	server, p := oidcServer(t, started, "Ada", "")
+	const target = "buffer=12&message=345"
+	for _, tc := range []struct{ query, name, want string }{
+		{target, "Ada", target + "&remember=false&signin=complete"},
+		{target, "cancel", target + "&remember=false&signin=failed"},
+		{target, "Bryn", target + "&remember=false&signin=failed"},
+		{"message=345", "Ada", "remember=false&signin=complete"},
+		{"buffer=12&message=-3", "Ada", "remember=false&signin=complete"},
+		{"return=https://example.test/&buffer=12&message=345", "Ada", target + "&remember=false&signin=complete"},
+	} {
+		b := newBrowser(t, server, "/chat/")
+		start := server.URL + b.base + "api/auth/oidc/start?remember=false&" + tc.query
+		location := follow(t, b, start)
+		if location.Query().Has("buffer") || location.Query().Has("message") || location.Query().Get("redirect_uri") != p.callback {
+			t.Fatal("sent a chat destination to the provider")
+		}
+		callback := follow(t, b, location.String()+"&login_hint="+tc.name)
+		next := follow(t, b, callback.String()+"&buffer=8&message=9")
+		if next.String() != server.URL+b.base+"?"+tc.want {
+			t.Errorf("%s returned to %s, want /chat/?%s", tc.name, next.RequestURI(), tc.want)
+		}
+	}
 }
 
 func TestOIDCCallbackRequiresOneVerifiedIdentity(t *testing.T) {
@@ -263,19 +289,50 @@ func TestOIDCCallbackRequiresOneVerifiedIdentity(t *testing.T) {
 		for _, name := range rule.refused {
 			b := newBrowser(t, server, "/chat/")
 			callback := authorize(t, b, provider, name)
-			refused(t, b, callback, name)
+			refused(t, b, callback, name, true)
 		}
 	}
 }
 
-func refused(t *testing.T, b browser, callback *url.URL, name string) {
+func refused(t *testing.T, b browser, callback *url.URL, name string, remember bool) {
 	t.Helper()
 	next := follow(t, b, callback.String())
-	if next.String() != b.server.URL+b.base+"?signin=failed" {
+	want := "?signin=failed"
+	if !remember {
+		want = "?remember=false&signin=failed"
+	}
+	if next.String() != b.server.URL+b.base+want {
 		t.Fatalf("%s did not return to sign-in", name)
 	}
 	b.expect(name, http.MethodGet, "api/auth/me", "", 401)
 	b.expect(name, http.MethodGet, "api/events", "", 401)
+}
+
+func TestOIDCTabsKeepIndependentAttempts(t *testing.T) {
+	started := startRig(t, Config{})
+	server, p := oidcServer(t, started, "", "")
+	b := newBrowser(t, server, "/chat/")
+	first := authorize(t, b, p, "cancel")
+	second := authorize(t, b, p, "Ada")
+	refused(t, b, first, "first tab cancelled", true)
+	follow(t, b, second.String())
+	b.expect("second tab completed", http.MethodGet, "api/auth/me", "", 200)
+}
+
+func TestOIDCExpiredAttemptKeepsTheMessageForRetry(t *testing.T) {
+	started := startRig(t, Config{})
+	server, p := oidcServer(t, started, "", "")
+	b := newBrowser(t, server, "/chat/")
+	start := server.URL + b.base + "api/auth/oidc/start?remember=true&buffer=3&message=7"
+	location := follow(t, b, start)
+	callback := follow(t, b, location.String()+"&login_hint=Ada")
+	p.offset.Store(int64(oidc.AttemptLifetime + time.Second))
+	authorize(t, newBrowser(t, server, "/chat/"), p, "Bryn")
+	next := follow(t, b, callback.String())
+	if next.String() != server.URL+b.base+"?buffer=3&message=7&signin=failed" {
+		t.Errorf("expired attempt returned to %s", next.RequestURI())
+	}
+	b.expect("expired attempt", http.MethodGet, "api/auth/me", "", 401)
 }
 
 func TestOIDCAttemptsAreBoundToOneBrowserAndExpire(t *testing.T) {
@@ -284,21 +341,21 @@ func TestOIDCAttemptsAreBoundToOneBrowserAndExpire(t *testing.T) {
 	first := newBrowser(t, server, "/chat/")
 	other := newBrowser(t, server, "/chat/")
 	callback := authorize(t, first, p, "Ada")
-	refused(t, other, callback, "another browser")
+	refused(t, other, callback, "another browser", false)
 	binding := first.client.Jar.Cookies(callback)
 	follow(t, first, callback.String())
 	first.expect("first completion", http.MethodGet, "api/auth/me", "", 200)
 	first.expect("logout", http.MethodPost, "api/auth/logout", "", 204)
 	first.client.Jar.SetCookies(callback, binding)
-	refused(t, first, callback, "repeated completion")
+	refused(t, first, callback, "repeated completion", false)
 	next := authorize(t, first, p, "Ada")
 	if next.Query().Get("state") == callback.Query().Get("state") {
 		t.Fatal("state was reused")
 	}
-	refused(t, first, callback, "wrong state")
+	refused(t, first, callback, "wrong state", false)
 	next = authorize(t, first, p, "Ada")
 	p.offset.Store(int64(oidc.AttemptLifetime))
-	refused(t, first, next, "expired attempt")
+	refused(t, first, next, "expired attempt", true)
 }
 
 func TestOIDCDiscoveryIsLimitedBeforeContactingTheProvider(t *testing.T) {

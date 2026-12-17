@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -21,6 +22,13 @@ import (
 )
 
 const AttemptLifetime = 5 * time.Minute
+
+// A late return can restore the chat link for retry, but cannot sign in.
+const ReturnLifetime = AttemptLifetime + 5*time.Minute
+
+type Binding struct {
+	State, Value string
+}
 
 type Config struct {
 	Issuer, ClientID, ClientSecret, RedirectURL string
@@ -37,11 +45,24 @@ type Provider struct {
 	starts    *rate.Limiter
 }
 
+type RuneReturn struct {
+	Port             uint16
+	State, Challenge string
+}
+
+type Options struct {
+	Rune     *RuneReturn
+	Tab      uuid.UUID
+	Remember bool
+	Buffer   domain.BufferID
+	Message  domain.MessageID
+}
+
 type attempt struct {
 	provider               *oidc.Provider
 	state, nonce, verifier string
-	expires                time.Time
-	remember               bool
+	started                time.Time
+	options                Options
 }
 
 func New(config Config, callbackPath string) (*Provider, error) {
@@ -142,52 +163,67 @@ func (p *Provider) load(ctx context.Context) (*oidc.Provider, error) {
 	return provider, nil
 }
 
-func (p *Provider) Begin(ctx context.Context, remember bool) (location, binding string, err error) {
+func (p *Provider) Begin(ctx context.Context, options Options) (location string, binding Binding, err error) {
 	if !p.starts.AllowN(p.config.Now(), 1) {
-		return "", "", errors.New("too many sign-in attempts")
+		return "", Binding{}, errors.New("too many sign-in attempts")
 	}
 	provider, err := p.discover(ctx)
 	if err != nil {
-		return "", "", err
+		return "", Binding{}, err
 	}
 	now := p.config.Now()
-	a := attempt{provider: provider, state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier(), expires: now.Add(AttemptLifetime), remember: remember}
-	binding = rand.Text()
+	a := attempt{provider: provider, state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier(), started: now, options: options}
+	binding = Binding{State: a.state, Value: rand.Text()}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	maps.DeleteFunc(p.pending, func(_ string, old attempt) bool { return !now.Before(old.expires) })
-	if len(p.pending) >= 1024 {
-		return "", "", errors.New("too many pending attempts")
+	const maxPending = 1024
+	lifetime := ReturnLifetime
+	if len(p.pending) >= maxPending {
+		lifetime = AttemptLifetime
 	}
-	p.pending[binding] = a
+	maps.DeleteFunc(p.pending, func(_ string, old attempt) bool {
+		return !now.Before(old.started.Add(lifetime))
+	})
+	if len(p.pending) >= maxPending {
+		return "", Binding{}, errors.New("too many pending attempts")
+	}
+	p.pending[binding.Value] = a
 	config := p.oauth(provider)
 	return config.AuthCodeURL(a.state, oidc.Nonce(a.nonce), oauth2.S256ChallengeOption(a.verifier)), binding, nil
 }
 
 type Result struct {
+	Options
 	Identity domain.SignInIdentity
-	Remember bool
 }
 
 func (p *Provider) Complete(ctx context.Context, binding, state, code string) (Result, error) {
 	p.mu.Lock()
 	a, ok := p.pending[binding]
-	delete(p.pending, binding)
+	matched := ok && state == a.state
+	if matched {
+		delete(p.pending, binding)
+	}
 	p.mu.Unlock()
-	if !ok || state != a.state || code == "" || !p.config.Now().Before(a.expires) {
-		return Result{}, errors.New("invalid, cancelled or expired attempt")
+	now := p.config.Now()
+	if !matched || !now.Before(a.started.Add(ReturnLifetime)) {
+		return Result{}, errors.New("invalid attempt")
+	}
+	result := Result{Options: a.options}
+	if code == "" || !now.Before(a.started.Add(AttemptLifetime)) {
+		return result, errors.New("cancelled or expired attempt")
 	}
 	ctx = oidc.ClientContext(ctx, client)
 	config := p.oauth(a.provider)
 	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(a.verifier))
 	if err != nil {
-		return Result{}, errors.New("token exchange failed")
+		return result, errors.New("token exchange failed")
 	}
 	raw, _ := token.Extra("id_token").(string)
 	verifier := a.provider.Verifier(&oidc.Config{ClientID: config.ClientID, Now: p.config.Now})
 	id, err := verifier.Verify(ctx, raw)
 	if err != nil || id.Issuer != p.config.Issuer || id.Subject == "" || id.Nonce != a.nonce || id.IssuedAt.IsZero() || id.IssuedAt.After(p.config.Now().Add(time.Minute)) {
-		return Result{}, errors.New("invalid ID token")
+		return result, errors.New("invalid ID token")
 	}
 	var claims struct {
 		Email           string `json:"email"`
@@ -195,10 +231,10 @@ func (p *Provider) Complete(ctx context.Context, binding, state, code string) (R
 		AuthorizedParty string `json:"azp"`
 	}
 	if id.Claims(&claims) != nil || ((len(id.Audience) > 1 || claims.AuthorizedParty != "") && claims.AuthorizedParty != config.ClientID) {
-		return Result{}, errors.New("invalid ID token claims")
+		return result, errors.New("invalid ID token claims")
 	}
 	if id.AccessTokenHash != "" && id.VerifyAccessToken(token.AccessToken) != nil {
-		return Result{}, errors.New("invalid access token hash")
+		return result, errors.New("invalid access token hash")
 	}
 	identity := domain.SignInIdentity{Issuer: id.Issuer, Subject: id.Subject}
 	if claims.Verified && claims.Email != "" {
@@ -206,11 +242,12 @@ func (p *Provider) Complete(ctx context.Context, binding, state, code string) (R
 	} else if a.provider.UserInfoEndpoint() != "" {
 		info, err := a.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
 		if err != nil || info.Subject != id.Subject {
-			return Result{}, errors.New("UserInfo verification failed")
+			return result, errors.New("UserInfo verification failed")
 		}
 		if info.EmailVerified {
 			identity.VerifiedEmail = info.Email
 		}
 	}
-	return Result{Identity: identity, Remember: a.remember}, nil
+	result.Identity = identity
+	return result, nil
 }

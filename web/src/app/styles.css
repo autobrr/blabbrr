@@ -3065,6 +3065,15 @@
     inline-size: min(22rem, 100%);
   }
 
+  .gate-fields {
+    display: grid;
+    gap: inherit;
+  }
+
+  .gate-fields[inert] {
+    opacity: 0.5;
+  }
+
   .gate-title {
     font-size: 1.25rem;
     font-weight: 700;

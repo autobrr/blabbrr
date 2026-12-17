@@ -80,6 +80,9 @@ export function gatePanel(mode: GateMode, checking: boolean, access: Access = { 
     action: access.oidcAvailable ? "Sign in with OpenID Connect" : access.retrying ? "Checking…" : unavailable.retry,
     unavailable: access.oidcAvailable ? undefined : "OpenID Connect is unavailable.",
     failed: "OpenID Connect sign-in failed. Try again.",
+    blocked: "Allow pop-ups for blabbrr and try again.",
+    waiting: "Use the new tab to finish signing in.",
+    cancel: "Cancel",
     webOnly: "Use a browser to sign in with OpenID Connect.",
   } : undefined
   return {

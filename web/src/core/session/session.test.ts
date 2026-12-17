@@ -1748,6 +1748,27 @@ describe("IRC operator sign-in", () => {
 describe("signing in", () => {
   const signedOut = () => Promise.reject(new ApiError("unauthorized", "sign in first", 401))
 
+  it("keeps the requested message through sign-in and a provider retry", async () => {
+    const { session, emit, flush } = rig([message(5, { buffer: 2 })], {
+      me: signedOut,
+      setupState: (retry) => Promise.resolve({ setupRequired: false, mode: "both", oidcAvailable: !!retry }),
+    })
+    session.queueNotification(2, 5)
+    session.start()
+    await flush()
+    await session.retryProvider()
+    expect(session.getState().notification).toEqual({ buffer: 2, message: 5 })
+    expect(session.followNotification()).toBe(false)
+    await session.signIn({ username: "silt", password: "example", rememberMe: false })
+    emit({
+      type: "snapshot", resumed: false,
+      snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 5, preferences: defaultPreferences },
+    })
+    expect(session.followNotification()).toBe(true)
+    await flush()
+    expect(session.getState().timelines.get(2)?.target?.row).toBe(5)
+  })
+
   it("offers the configured provider on arrival and after signing out", async () => {
     for (const me of [signedOut, () => Promise.resolve({ username: "silt", uploadLimit, oidc: true })]) {
       const built = rig([], { me, setupState: () => Promise.resolve({ setupRequired: false, oidc: true }) })

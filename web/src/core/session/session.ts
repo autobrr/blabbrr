@@ -324,7 +324,7 @@ export function createSession(options: SessionOptions): Session {
       network?.phase !== "ready" || network.connection !== prompt.connection || (prompt.awaitingGrant && network.operator))) {
       next = { ...next, operatorPrompt: null }
     }
-    if (next.notification && (next.auth === "locked" || next.auth === "setup")) next = { ...next, notification: null }
+    if (next.notification && next.auth === "setup") next = { ...next, notification: null }
     if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
       const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
       state = { ...next, roster: next.auth === "open" ? roster.select(room, next.roster) : roster.clear() }
@@ -541,7 +541,11 @@ export function createSession(options: SessionOptions): Session {
       preferred = state.active
       book = replaced(emptyBook, book.saved)
       parked = new Map(interruptedSends())
-      patch({ synced: false, timelines: new Map(), method: null })
+      const { notification } = state
+      patch({
+        synced: false, timelines: new Map(), method: null,
+        notification: notification && { buffer: notification.buffer, message: notification.message },
+      })
     }
     void refreshAccess()
   }
@@ -1313,7 +1317,7 @@ export function createSession(options: SessionOptions): Session {
       jump(buffer, id, unread)
     },
     queueNotification(buffer, message) {
-      if (state.auth === "locked" || state.auth === "setup") return
+      if (state.auth === "setup" || (state.auth === "locked" && state.username === null)) return
       patch({ notification: { buffer, message } })
     },
     followNotification() {
