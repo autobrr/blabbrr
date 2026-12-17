@@ -844,11 +844,14 @@ fn app() -> App<Window> {
     app.init(move || Window::initialize(handle))
 }
 
+const APP_ID: &str = "org.autobrr.blabbrr";
+
 fn main() {
     if env::args_os().nth(1).as_deref() == Some("--font-licenses".as_ref()) {
         print!("{}", theme::LICENSES);
         return;
     }
+    rune::set_app_id(APP_ID);
     #[cfg(not(target_os = "macos"))]
     rune::set_app_icon(include_bytes!("../../../web/public/icon-512.png").as_slice())
         .expect("bundled blabbrr icon");

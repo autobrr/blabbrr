@@ -272,10 +272,7 @@ impl Window {
     }
 }
 pub fn notifications(handle: rune::AppHandle<Window>) {
-    let _ = rune_notify::register(&rune_notify::Identity::new(
-        "org.autobrr.blabbrr",
-        "blabbrr",
-    ));
+    let _ = rune_notify::register(&rune_notify::Identity::new(APP_ID, "blabbrr"));
     let observer = handle.clone();
     rune_notify::on_permission_change(move |_| {
         observer.update(|s, tx| s.check_device(tx));

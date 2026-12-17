@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=blabbrr
+Comment=Chat on IRC
+Exec=blabbrr
+Icon=org.autobrr.blabbrr
+Categories=Network;IRCClient;
+StartupWMClass=org.autobrr.blabbrr
+Terminal=false
+X-GNOME-UsesNotifications=true
