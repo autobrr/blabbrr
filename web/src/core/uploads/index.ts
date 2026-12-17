@@ -1,0 +1,81 @@
+import { chibisafeResult, ziplineResult, type UploadGrant } from "@/protocol"
+
+export type ProviderUpload = { name: string; header: "X-API-Key" | "Authorization"; key: string }
+
+function normalizeOrigin(url: string) {
+  return url.replace(/^https:\/\/[a-z0-9.:[\]-]+\//i, origin => origin.toLowerCase().replace(/:443\/$/, "/"))
+}
+
+export const uploadServices = [
+  {
+    id: "chibisafe", label: "Chibisafe",
+    linkHint: "The service operator and anyone with a direct link can open the file before Send.",
+    sizeError: "the file exceeds the service’s size limit",
+    form: {
+      optionalRead: false, placeholder: "Key saved", clear: "Clear saved key",
+      uploadHint: "Enter the Chibisafe v7 base address. Leave off /api/v1/upload.",
+      readHint: "Use the base address for public file links.",
+      editHint: "Changing either URL clears the key and resets approval.",
+      secret: "Upload-only API key", secretHint: "blabbrr encrypts the key. The server operator and signed-in devices can access it.",
+      missing: "API key required", unreadable: "Replace unreadable key",
+      required: "Enter an upload-only API key.", invalid: "Check the API key for spaces or invalid characters.",
+      moved: "Save the new addresses first, then edit the destination to add a key.",
+    },
+    request(grant: UploadGrant, name: string) {
+      if (grant.service !== "chibisafe") return
+      return {
+        url: grant.uploadBase + "api/v1/upload",
+        provider: { name, header: "X-API-Key", key: grant.apiKey } satisfies ProviderUpload,
+        link(status: number, payload: unknown) {
+          if (status !== 200 && status !== 201) return
+          const result = chibisafeResult.safeParse(payload)
+          if (result.success && !result.data.filename.includes(grant.apiKey)) return grant.readBase + result.data.filename
+        },
+      }
+    },
+    authError: "check the upload key in Settings",
+    fileError: "the service refused the file",
+  },
+  {
+    id: "zipline", label: "Zipline",
+    linkHint: "The service operator and anyone with a link can open the file before Send. Zipline links can open a preview page.",
+    sizeError: "check the Zipline file size limit and remaining storage",
+    form: {
+      optionalRead: true, placeholder: "Token saved", clear: "Clear saved token",
+      uploadHint: "Enter the Zipline base address. Leave off /api/upload.",
+      readHint: "Leave blank to use the upload origin. Configure any custom domain in Zipline too.",
+      editHint: "Changing either URL clears the token and resets approval.",
+      secret: "Token", secretHint: "A token grants full account access. Use a dedicated, limited account. The server operator and signed-in devices can access the encrypted token.",
+      missing: "Token required", unreadable: "Replace unreadable token",
+      required: "Enter a Zipline token.", invalid: "Check the token for spaces or invalid characters.",
+      moved: "Save the new addresses first, then edit the destination to add a token.",
+    },
+    request(grant: UploadGrant, name: string) {
+      if (grant.service !== "zipline") return
+      return {
+        url: grant.uploadBase + "api/upload",
+        provider: { name, header: "Authorization", key: grant.token } satisfies ProviderUpload,
+        link(status: number, payload: unknown) {
+          if (status !== 200) return
+          const result = ziplineResult.safeParse(payload)
+          if (!result.success) return
+          const [file] = result.data.files
+          if (file.name.includes(grant.token) || file.url.includes(grant.token)) return
+          const route = normalizeOrigin(grant.readBase)
+          const prefix = route.indexOf("/", 8) === route.length - 1 ? route + "u/" : route
+          const url = normalizeOrigin(file.url)
+          if (!url.startsWith(prefix) || /\/(?:api|dashboard)\//i.test(prefix.slice(8))) return
+          const leaf = url.slice(prefix.length)
+          if (!leaf || (leaf !== encodeURIComponent(file.name) && leaf !== encodeURIComponent(file.name.replace(/\.[^.]+$/, "")))) return
+          return file.url
+        },
+      }
+    },
+    authError: "check the Zipline token in Settings",
+    fileError: "Zipline refused this file or file type",
+  },
+] as const
+
+export function uploadService(id: string) {
+  return uploadServices.find(service => service.id === id)
+}

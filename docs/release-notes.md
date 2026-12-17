@@ -22,9 +22,9 @@ Set [`--uploads-url`](uploads.md) or `BLABBRR__UPLOADS_URL` to share files witho
 
 Switching hosts breaks old file links. Update proxy rules, monitors and saved Rune addresses before restarting. Only the configured chat hostname and port will reach chat, even when file hosting is off.
 
-### Direct uploads to Chibisafe
+### Direct external uploads
 
-Enable direct Chibisafe v7 uploads with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits, and optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS`. Add named destinations in **Settings → Uploads** with upload-only API keys and approve each device before upload. See [Before attaching a file](uploads.md#before-attaching-a-file) for key access, privacy and CORS proxy requirements.
+Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe` and `zipline`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
 
 ### File uploads in chat
 

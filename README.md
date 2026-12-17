@@ -410,7 +410,7 @@ SQLite may need extra space while it builds the indexes. It reuses freed pages f
 
 ## Share files
 
-You can [upload directly to Chibisafe v7](docs/uploads.md#before-attaching-a-file) without hosting files on blabbrr. Set `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true`, then add a destination in **Settings → Uploads**.
+You can [upload directly to Chibisafe v7 or Zipline](docs/uploads.md#before-attaching-a-file) without hosting files on blabbrr. Set `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true`, then add a destination in **Settings → Uploads**.
 
 ### Built-in file hosting
 

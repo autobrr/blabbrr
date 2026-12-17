@@ -2453,6 +2453,26 @@ describe("uploads", () => {
   }
   const collection = (...destinations: typeof photos[]) => ({ services: ["chibisafe"], destinations })
 
+  it("withdraws Zipline when a capability refresh disables it and leaves the draft alone", async () => {
+    const built = await connect()
+    const zip = { ...photos, service: "zipline" }
+    built.emit({ type: "destinations", list: { services: ["zipline"], destinations: [zip] } })
+    const links: string[] = []
+    const done = built.session.attach(1, [file("one"), file("two")], url => links.push(url))
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "external", service: "zipline", readBase: zip.readBase })
+    built.session.answerUpload(1, prompt(built).id, true)
+    expect(built.uploads).toHaveLength(1)
+    built.emit({ type: "destinations", list: collection(zip) })
+    await done
+    expect(built.uploads[0]?.aborted).toBe(true)
+    built.uploads[0]!.resolve(link("one"))
+    await built.flush()
+    expect(built.uploads).toHaveLength(1)
+    expect(links).toEqual([])
+  })
+
   it("keeps the draft and explains a transport refusal before requesting a key", async () => {
     let calls = 0
     const { upload, saveDestination } = createApi({

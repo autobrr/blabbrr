@@ -4,7 +4,10 @@ use super::*;
 pub enum Editor {
     #[default]
     Closed,
-    Edit(Value),
+    Edit {
+        saved: Value,
+        service: String,
+    },
     Remove(Value),
 }
 
@@ -17,13 +20,20 @@ impl Window {
         self.form.error.clear();
     }
 
-    fn edit_destination(&mut self, draft: Value, tx: &mut Tx) {
+    fn set_destination(&mut self, draft: Value) {
         self.close_destination();
         for field in ["name", "uploadBase", "readBase"] {
             self.form
                 .set(&format!("destination-{field}"), string(&draft[field]));
         }
-        self.form.destination = Editor::Edit(draft["saved"].clone());
+        self.form.destination = Editor::Edit {
+            saved: draft["saved"].clone(),
+            service: string(&draft["service"]).to_owned(),
+        };
+    }
+
+    fn edit_destination(&mut self, draft: Value, tx: &mut Tx) {
+        self.set_destination(draft);
         tx.focus("destination-name", false);
         tx.scroll_into_view("destination-name");
     }
@@ -32,7 +42,8 @@ impl Window {
         let call = match &self.form.destination {
             Editor::Closed => return,
             Editor::Remove(saved) => Call::RemoveDestination(saved["version"].clone()),
-            Editor::Edit(saved) => Call::SaveDestination(json!({
+            Editor::Edit { saved, service } => Call::SaveDestination(json!({
+                "service":service,
                 "saved":saved,
                 "name":self.form.get("destination-name"),
                 "uploadBase":self.form.get("destination-uploadBase"),
@@ -59,8 +70,12 @@ impl Window {
             "destination-heading",
             true,
             match &self.form.destination {
-                Editor::Edit(saved) if saved.is_null() => &p.new_title,
-                Editor::Edit(_) => &p.edit_title,
+                Editor::Edit { saved, .. } if saved.is_null() => &p.new_title,
+                Editor::Edit { service, .. } => p
+                    .forms
+                    .iter()
+                    .find(|f| f.id == *service)
+                    .map_or(&p.title, |f| &f.edit_title),
                 _ => &p.title,
             },
             rem,
@@ -77,8 +92,8 @@ impl Window {
                 section = section.child(note(&p.hint));
                 for (i, item) in p.rows.iter().enumerate() {
                     let saved = &item.draft["saved"];
-                    let mut buttons = group().gap(0.25 * rem);
-                    if saved["allowed"] == true {
+                    let mut buttons = row().gap(0.25 * rem);
+                    if item.editable {
                         let edit = item.draft.clone();
                         buttons = buttons.child(
                             network_button(
@@ -113,43 +128,33 @@ impl Window {
                         stack()
                             .key(format!("destination-row-{i}"))
                             .px(0.25 * rem + 1.)
-                            .py(0.75 * rem + 1.)
-                            .gap(0.375 * rem)
+                            .pt(0.375 * rem + 1.)
+                            .pb(0.75 * rem + 1.)
+                            .gap(0.)
                             .border(1., edge())
                             .radius(radius_md(rem))
                             .child(
-                                stack()
-                                    .px(0.5 * rem)
-                                    .gap(0.)
+                                group()
+                                    .pl(0.5 * rem)
                                     .child(
                                         body_text(string(&saved["name"]), rem, 700., foreground())
+                                            .min_w(0.)
+                                            .grow(1.)
                                             .wrap_anywhere(),
                                     )
-                                    .child(
-                                        group()
-                                            .gap(0.375 * rem)
-                                            .child(
-                                                el().size(0.55 * rem, 0.55 * rem).radius(rem).fill(
-                                                    if item.ready {
-                                                        Color::TRANSPARENT
-                                                    } else {
-                                                        dim()
-                                                    },
-                                                ),
-                                            )
-                                            .child(
-                                                body_text(&item.status, 0.8125 * rem, 400., dim())
-                                                    .min_w(0.)
-                                                    .grow(1.)
-                                                    .wrap_anywhere(),
-                                            ),
-                                    ),
+                                    .child(buttons),
                             )
-                            .child(buttons),
+                            .child(
+                                row().w_full().px(0.5 * rem).child(
+                                    body_text(&item.status, 0.8125 * rem, 400., dim())
+                                        .w_full()
+                                        .wrap_anywhere(),
+                                ),
+                            ),
                     );
                 }
-                if let Some(add) = &p.add {
-                    let draft = p.initial.clone();
+                if let (Some(add), Some(first)) = (&p.add, p.forms.first()) {
+                    let draft = first.initial.clone();
                     section = section.child(
                         row().w_full().child(
                             network_button(
@@ -177,14 +182,54 @@ impl Window {
                 fields = fields.child(note(&format!("{} {}", p.confirm, string(&saved["name"]))));
                 &p.remove
             }
-            Editor::Edit(saved) => {
-                for field in &p.fields {
+            Editor::Edit { saved, service } => {
+                let Some(form) = p.forms.iter().find(|f| f.id == *service) else {
+                    return section.child(
+                        settings_button("destination-cancel", &p.cancel, false, rem)
+                            .on_press(|s: &mut Window| s.close_destination()),
+                    );
+                };
+                if saved.is_null() && p.forms.len() > 1 {
+                    let mut choices = chrome::radios("destination-services", &p.service_label)
+                        .w_full()
+                        .h(9. * layout::SPACING * rem);
+                    for (i, option) in p.forms.iter().enumerate() {
+                        let active = option.id == *service;
+                        let initial = option.initial.clone();
+                        let choice = chrome::Segment::Preference
+                            .render(
+                                &format!("destination-service-{}", option.id),
+                                &option.label,
+                                active,
+                                rem,
+                                i,
+                                p.forms.len(),
+                            )
+                            .disabled(busy);
+                        let choice = if active {
+                            choice
+                                .gap(0.5 * rem)
+                                .child(rune::icon(&chrome::CHECK, rem).color(selection_ink()))
+                        } else {
+                            choice
+                        };
+                        choices = choices.child(choice.on_press(move |s: &mut Window| {
+                            if !active {
+                                let mut draft = initial.clone();
+                                draft["name"] = json!(s.form.get("destination-name"));
+                                s.set_destination(draft);
+                            }
+                        }));
+                    }
+                    fields = fields.child(choices);
+                }
+                for field in &form.fields {
                     let key = format!("destination-{}", field.id);
                     let mut input = self.form_input(&key, &field.label, small);
                     if field.id == "apiKey" {
                         input = input.secure();
                         if saved["credential"] == "saved" && !self.form.on("destination-clear") {
-                            input = input.placeholder(&p.placeholder, dim());
+                            input = input.placeholder(&form.placeholder, dim());
                         }
                     }
                     let mut group = stack()
@@ -216,7 +261,7 @@ impl Window {
                     fields = fields.child(
                         self.form_check(
                             "destination-clear",
-                            &p.clear,
+                            &form.clear,
                             self.form.on("destination-clear"),
                         )
                         .disabled(busy)

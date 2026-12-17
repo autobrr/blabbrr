@@ -43,9 +43,37 @@ type PreparedUpload struct {
 type UploadGrant struct {
 	Endpoint UploadEndpoint
 	APIKey   string `json:"-"`
+	Token    string `json:"-"`
 }
 
 type UploadPolicy map[string]UploadLimits
+
+var uploadServices = map[string]struct {
+	defaultReadOrigin bool
+	grant             func(UploadEndpoint, string) UploadGrant
+}{
+	"chibisafe": {grant: func(e UploadEndpoint, key string) UploadGrant { return UploadGrant{Endpoint: e, APIKey: key} }},
+	"zipline":   {defaultReadOrigin: true, grant: func(e UploadEndpoint, token string) UploadGrant { return UploadGrant{Endpoint: e, Token: token} }},
+}
+
+func SupportedUploads() UploadPolicy {
+	policy := make(UploadPolicy, len(uploadServices))
+	for id := range uploadServices {
+		policy[id] = UploadLimits{}
+	}
+	return policy
+}
+
+func (e UploadEndpoint) DefaultReadBase() string {
+	if !uploadServices[e.Service].defaultReadOrigin {
+		return ""
+	}
+	u, err := url.Parse(e.UploadBase)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/"
+}
 
 type UploadLimits struct {
 	MaxBytes   int64
@@ -215,7 +243,8 @@ func (d *UploadDestinations) Grant(ctx context.Context, session string, v Upload
 		return UploadGrant{}, err
 	}
 	rule, ok := d.policy[r.Endpoint.Service]
-	if !ok || r.Endpoint.Service != "chibisafe" || !rule.accepts(file) {
+	service := uploadServices[r.Endpoint.Service]
+	if !ok || service.grant == nil || !rule.accepts(file) {
 		return UploadGrant{}, ErrUploadRefused
 	}
 	key, err := d.store.keys.Open(r.scope(), r.sealed)
@@ -225,7 +254,7 @@ func (d *UploadDestinations) Grant(ctx context.Context, session string, v Upload
 	if err := tx.Commit(); err != nil {
 		return UploadGrant{}, err
 	}
-	return UploadGrant{Endpoint: r.Endpoint, APIKey: key}, nil
+	return service.grant(r.Endpoint, key), nil
 }
 
 func storedUploadKeys(ctx context.Context, db queryer) ([]uploadRow, error) {
@@ -241,6 +270,7 @@ func storedUploadKeys(ctx context.Context, db queryer) ([]uploadRow, error) {
 }
 
 type UploadEdit struct {
+	KeepService bool
 	MakeDefault bool
 	Endpoint    *UploadEndpoint
 	Name        *string
@@ -268,7 +298,7 @@ func (d *UploadDestinations) Edit(ctx context.Context, session string, v UploadV
 		r.Name = *edit.Name
 	}
 	if edit.Endpoint != nil && *edit.Endpoint != r.Endpoint {
-		if edit.APIKey != nil {
+		if edit.APIKey != nil || (edit.KeepService && edit.Endpoint.Service != r.Endpoint.Service) {
 			return UploadDestination{}, false, ErrUploadRefused
 		}
 		r.Endpoint = *edit.Endpoint

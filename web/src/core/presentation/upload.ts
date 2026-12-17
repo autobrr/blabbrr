@@ -1,5 +1,7 @@
 import type { ImageMode, OptimizedImage, UploadProgress } from "@/protocol"
 
+import { uploadService } from "../uploads"
+
 export const attachment = {
   label: "Attach a file",
   hint: "Attach a file, or paste or drop one",
@@ -39,7 +41,11 @@ export function uploadDialog(progress: UploadProgress | null, menu = false) {
   }
   if (prompt.kind === "external") return {
     ...actions, title: "Upload to this service?", action: "Allow uploads",
-    warning: "The service operator and anyone with a direct link can open the file before Send. The service sets expiry and limits and sees your IP address." + (prompt.browser ? " Your browser may also reveal your chat host." : ""),
+    warning: [
+      uploadService(prompt.service)?.linkHint,
+      "The service sets expiry and limits and sees your IP address.",
+      prompt.browser && "Your browser may also reveal your chat host.",
+    ].filter(Boolean).join(" "),
     details: [{ label: "Destination", value: prompt.name }, { label: "Upload URL", value: prompt.uploadBase }, { label: "Public file URL", value: prompt.readBase }],
   }
   if (prompt.kind === "image") return {

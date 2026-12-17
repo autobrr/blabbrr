@@ -15,12 +15,13 @@ const fonts = [
 
 export const modules = {
   protocol: { imports: [], packages: ["zod"] },
-  "core/transport": { imports: ["protocol"], packages: [] },
+  "core/uploads": { imports: ["protocol"], packages: [] },
+  "core/transport": { imports: ["core/uploads", "protocol"], packages: [] },
   "core/timeline": { imports: ["protocol"], packages: [] },
   "core/preferences": { imports: ["protocol"], packages: [] },
-  "core/presentation": { imports: ["core/roster", "protocol", "core/timeline"], packages: [] },
+  "core/presentation": { imports: ["core/uploads", "core/roster", "protocol", "core/timeline"], packages: [] },
   "core/media": { imports: ["protocol"], packages: ["magic-bytes.js"] },
-  "core/session": { imports: ["core/media", "protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
+  "core/session": { imports: ["core/uploads", "core/media", "protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
   "core/alerts": { imports: [], packages: [] },
   "core/roster": { imports: ["protocol"], packages: [] },
   "ui/primitives": { imports: [], packages: components },
