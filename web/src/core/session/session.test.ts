@@ -2639,10 +2639,44 @@ describe("uploads", () => {
     await done
     expect(links).toEqual([link("second").url])
     expect(built.uploads).toHaveLength(2)
-    expect(progress(built)).toEqual({ name: "first", failure: "unconfirmed" })
+    expect(progress(built)).toMatchObject({ name: "first", failure: "unconfirmed" })
     expect(progress(built, 2)).toBeUndefined()
     built.session.cancelUpload(1)
     expect(progress(built)).toBeUndefined()
+  })
+
+  it("only clears the selected warning when its explicit replacement succeeds", async () => {
+    const built = await started([])
+    const links: string[] = []
+    const add = (retry?: number, size = 3) => built.session.attach(1, [file("map.pdf", size)], url => links.push(url), retry)
+    const first = add()
+    await built.flush()
+    built.uploads[0]!.reject(new Error("lost"))
+    await first
+    const warned = progress(built)
+    if (!warned || !("failure" in warned)) throw new Error("No warning")
+    const ordinary = add()
+    await built.flush()
+    built.uploads[1]!.resolve(link("ordinary"))
+    await ordinary
+    expect(progress(built)).toEqual(warned)
+    await add(warned.attempt, uploadLimit + 1)
+    expect(progress(built)).toEqual(warned)
+    const retry = add(warned.attempt)
+    await built.flush()
+    built.uploads[2]!.resolve(link("replacement"))
+    await retry
+    expect(progress(built)).toBeUndefined()
+    const another = add()
+    await built.flush()
+    built.uploads[3]!.reject(new Error("lost again"))
+    await another
+    const newer = progress(built)
+    expect(newer).not.toEqual(warned)
+    await add(warned.attempt)
+    expect(progress(built)).toEqual(newer)
+    expect(built.uploads).toHaveLength(4)
+    expect(links).toEqual([link("ordinary").url, link("replacement").url])
   })
 
   it("reports a refusal during password renewal without suggesting the file is public", async () => {

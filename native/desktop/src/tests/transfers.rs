@@ -206,12 +206,12 @@ fn composer_uploads() {
     rt.frame(0.016);
     rt.key(Key::Enter.into());
     rt.frame(0.016);
-    assert!(rt.file_dialog_multiple());
-    rt.resolve_file_dialog_files(None).unwrap();
+    assert!(!rt.file_dialog_multiple());
+    rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.016);
     assert_eq!(note(&rt).as_deref(), web["failed"].as_str());
     click(&mut rt, "upload-retry");
-    rt.resolve_file_dialog_files(Some(vec!["web/e2e/calendar.json".into()]))
+    rt.resolve_file_dialog(Some("web/e2e/calendar.json".into()))
         .unwrap();
     wait_for(&mut rt, |s| s.draft.text == web["retried"]);
     rt.drop_files(
@@ -219,9 +219,28 @@ fn composer_uploads() {
         Some(rt.find("composer").unwrap()),
     );
     wait_until(&mut rt, |rt| rt.find("upload-retry").is_some());
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Account");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == web["warning"].as_str())
+    );
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    let disconnected = |rt: &mut Runtime<Window>| {
+        advance_fixture();
+        wait_until(rt, |rt| rt.find("connect").is_some());
+        assert!(rt.find("composer").is_none());
+        assert!(rt.find("upload-retry").is_none());
+    };
+    disconnected(&mut rt);
+    layouts(&mut rt, &web["stoppedFailures"]);
     assert_eq!(note(&rt).as_deref(), web["failed"].as_str());
     click(&mut rt, "upload-stop");
     assert_eq!(note(&rt), None);
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("composer").is_some());
     assert_eq!(rt.state.draft.text, web["retried"]);
     rt.drop_files(
         vec!["web/e2e/browser.mjs".into()],
@@ -230,9 +249,14 @@ fn composer_uploads() {
     wait_until(&mut rt, |rt| rt.find("upload-stop").is_some());
     advance_fixture();
     layouts(&mut rt, &web["pending"]);
+    disconnected(&mut rt);
+    layouts(&mut rt, &web["stoppedPending"]);
+    assert_eq!(note(&rt).as_deref(), Some("Uploading browser.mjs…"));
     click(&mut rt, "upload-stop");
     advance_fixture();
     assert_eq!(note(&rt), None);
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("composer").is_some());
     assert_eq!(rt.state.draft.text, web["retried"]);
     rt.drop_files(
         vec!["web/e2e/notices.mjs".into()],

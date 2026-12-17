@@ -9,7 +9,7 @@ export type DraftState = { readonly text: string; readonly replyTo: PendingReply
 const blank: DraftState = { text: "", replyTo: null, quote: "auto" }
 
 type Port = Parameters<typeof createComposer>[0] & {
-  attach(buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void): Promise<void>
+  attach(buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number): Promise<void>
 }
 
 export function createDrafts(port: Port) {
@@ -60,7 +60,7 @@ export function createDrafts(port: Port) {
     if (focus === "now") input.current?.focus({ preventScroll: true })
   }
 
-  function attach(buffer: BufferId, files: readonly File[]) {
+  function attach(buffer: BufferId, files: readonly File[], retry?: number) {
     return port.attach(buffer, files.map((file) => ({ name: file.name, size: file.size, file })), (link) => {
       const { text } = read(buffer)
       const field = shown === buffer ? input.current : null
@@ -68,7 +68,7 @@ export function createDrafts(port: Port) {
       placed = field ? { buffer, text: next.text, caret: next.caret } : null
       if (field) caretMoved?.(next.caret)
       change(buffer, { text: next.text })
-    })
+    }, retry)
   }
 
   function onCaret(listener: (caret: number) => void) {

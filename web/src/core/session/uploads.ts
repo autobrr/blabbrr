@@ -6,6 +6,7 @@ import type { Session, SessionOptions, SessionState } from "./session"
 type Hosting = SessionState["localHosting"]
 type Item = {
   file: Attachment
+  retry?: number
   attached: (url: string) => void
   finish: () => void
   abort?: () => void
@@ -30,6 +31,7 @@ export function createUploads(
   requestFailure: () => (error: unknown) => boolean,
   prepare: NonNullable<SessionOptions["prepareUpload"]> = file => Promise.resolve(file),
 ) {
+  let attempt = 0
   const rooms = new Map<BufferId, Queue>()
 
   function publish(room: BufferId, queue: Queue) {
@@ -111,7 +113,7 @@ export function createUploads(
         output = await prepare(item.file, abort => { item.abort = abort })
       } catch {
         if (queue.items[0] === item) {
-          queue.failures.push({ name: item.file.name, failure: "prepare" })
+          queue.failures.push({ attempt: ++attempt, name: item.file.name, failure: "prepare" })
           advance(room, queue)
         }
         return
@@ -137,7 +139,9 @@ export function createUploads(
       item.phase = { kind: "sending", output: file }
       try {
         const saved = await api.upload(file, abort => { item.abort = abort }, current.status === "enabled" ? current.readBase : undefined)
-        if (queue.items[0] === item) item.attached(saved.url)
+        if (queue.items[0] !== item) return
+        if (item.retry !== undefined && item.retry === queue.failures[0]?.attempt) queue.failures.shift()
+        item.attached(saved.url)
       } catch (error) {
         if (queue.items[0] !== item) return
         if (error instanceof ApiError && error.failure === "unauthorized") item.phase = { kind: "refused", output: file }
@@ -145,14 +149,14 @@ export function createUploads(
         if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) {
           patch({ notice: uploadProblem(file.name, error) })
         } else {
-          queue.failures.push({ name: item.file.name, failure: "unconfirmed" })
+          queue.failures.push({ attempt: ++attempt, name: item.file.name, failure: "unconfirmed" })
         }
       }
     }
     if (queue.items[0] === item) advance(room, queue)
   }
 
-  const attach: Session["attach"] = async (room, files, attached) => {
+  const attach: Session["attach"] = async (room, files, attached, retry) => {
     const { auth, localHosting, buffers } = state()
     if (!files.length || auth !== "open" || !buffers.some(b => b.id === room && !b.closed && b.kind !== "server") || localHosting.limit <= 0) {
       for (const file of files) file.release?.()
@@ -162,12 +166,16 @@ export function createUploads(
       }
       return
     }
-    const queue: Queue = rooms.get(room) ?? { destination: localHosting, items: [], failures: [], done: 0 }
+    const existing = rooms.get(room)
+    if (retry !== undefined && (files.length !== 1 || existing?.failures[0]?.attempt !== retry || existing.items.length)) {
+      for (const file of files) file.release?.()
+      return
+    }
+    const queue: Queue = existing ?? { destination: localHosting, items: [], failures: [], done: 0 }
     rooms.set(room, queue)
     const idle = queue.items.length === 0
-    if (idle && files.some(file => file.name === queue.failures[0]?.name)) queue.failures.shift()
     const done = files.map(file => new Promise<void>(resolve => {
-      queue.items.push({ file, attached, finish: resolve, phase: { kind: "waiting" } })
+      queue.items.push({ file, retry, attached, finish: resolve, phase: { kind: "waiting" } })
     }))
     publish(room, queue)
     const first = queue.items[0]

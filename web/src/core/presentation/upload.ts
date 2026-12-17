@@ -11,7 +11,7 @@ export function uploadNote(progress: UploadProgress, compact = false): string {
   if ("failure" in progress) {
     if (progress.failure === "prepare") return `Couldn’t prepare ${progress.name}. Choose the file again.`
     const warning = `${progress.name} may be public.`
-    return compact ? warning : `Couldn’t confirm the upload. ${warning}`
+    return compact ? warning : `Couldn’t confirm the upload of ${progress.name}. It may be public.`
   }
   return progress.total === 1
     ? `Uploading ${progress.name}…`

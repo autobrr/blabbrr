@@ -57,14 +57,22 @@ export function composerPanel(
 ) {
   const phase = network?.phase ?? "connecting"
   const name = network?.name ?? "This network"
+  const progress = uploads.progress
+  const transfer = progress === null ? null : "failure" in progress
+    ? {
+        note: uploadNote(progress), stop: "Dismiss", attempt: progress.attempt,
+        retry: uploads.limit > 0 && phase !== "stopped" ? "Choose again" : null,
+        compact: progress.failure === "unconfirmed" ? uploadNote(progress, true) : null,
+      }
+    : { note: uploadNote(progress), stop: "Cancel upload", attempt: null, retry: null, compact: null }
   if (phase === "stopped") {
-    return { kind: "connect", note: `${name} is disconnected.`, action: "Connect", disabled: running } as const
+    return { kind: "connect", transfer, note: `${name} is disconnected.`, action: "Connect", disabled: running } as const
   }
   if (buffer.closed && buffer.kind === "query") {
-    return { kind: "rejoin", note: `Your chat with ${buffer.name} is closed.`, action: "Reopen chat", command: "/query", disabled: running } as const
+    return { kind: "rejoin", transfer: null, note: `Your chat with ${buffer.name} is closed.`, action: "Reopen chat", command: "/query", disabled: running } as const
   }
   if (buffer.closed) {
-    return { kind: "rejoin", note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
+    return { kind: "rejoin", transfer: null, note: `You left ${buffer.name}.`, action: "Join again", command: `/join ${buffer.name}`, disabled: running } as const
   }
   const server = buffer.kind === "server"
   const operator = operatorCommand(text)
@@ -81,13 +89,8 @@ export function composerPanel(
     hint: "Send (Enter)",
     disabled: running || text.trim() === "",
     attach: !server && uploads.limit > 0 ? attachment : null,
-    transfer: uploads.progress === null ? null : "failure" in uploads.progress
-      ? {
-          stop: "Dismiss", retry: uploads.limit > 0 ? "Choose again" : null,
-          compact: uploads.progress.failure === "unconfirmed" ? uploadNote(uploads.progress, true) : null,
-        }
-      : { stop: "Cancel upload", retry: null, compact: null },
-    note: uploads.progress !== null ? uploadNote(uploads.progress)
+    transfer,
+    note: transfer !== null ? transfer.note
       : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`
       : operator ? operatorHint : null,
   } as const

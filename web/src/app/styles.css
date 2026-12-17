@@ -2055,6 +2055,7 @@
   }
 
   .upload-status {
+    min-width: 0;
     display: flex;
     align-items: center;
   }
@@ -2100,6 +2101,7 @@
   }
 
   .composer-off {
+    container: composer / inline-size;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2110,6 +2112,12 @@
 
   .composer-off .composer-note {
     padding: 0;
+  }
+
+  @container composer (width < 36rem) {
+    .composer-off .upload-status {
+      flex-basis: 100%;
+    }
   }
 
   .composer-off .composer-refusal {
@@ -2149,6 +2157,14 @@
   }
 
   @container composer (min-width: 36rem) {
+    .composer-off .upload-status::before {
+      content: "";
+      flex: none;
+      block-size: 1rem;
+      margin-inline-end: 0.75rem;
+      border-inline-start: 1px solid var(--border);
+    }
+
     .upload-compact {
       display: none;
     }

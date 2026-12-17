@@ -193,7 +193,7 @@ export type Session = {
   readonly cancelOperator: () => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
   readonly cancelUpload: (room: BufferId) => void
-  readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void) => Promise<void>
+  readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
@@ -1381,8 +1381,8 @@ export function createSession(options: SessionOptions): Session {
     command,
     signInOperator,
     cancelOperator: () => patch({ operatorPrompt: null }),
-    attach(room, files, attached) {
-      if (!leaving && stream) return transfers.attach(room, files, attached)
+    attach(room, files, attached, retry) {
+      if (!leaving && stream) return transfers.attach(room, files, attached, retry)
       for (const file of files) file.release?.()
       return Promise.resolve()
     },

@@ -52,10 +52,18 @@ it("offers to attach a file only where a message can carry its link", () => {
   expect(composerPanel({ ...room, kind: "server" }, ready, "", false, taking).attach).toBeNull()
 })
 
+it("keeps cancel and dismiss available while IRC is stopped without enabling chat", () => {
+  const network = { ...ready, phase: "stopped" } as const
+  expect(composerPanel(room, network, "", false, { limit: 10, progress: { name: "a.txt", index: 1, total: 1 } }))
+    .toMatchObject({ kind: "connect", action: "Connect", transfer: { note: "Uploading a.txt…", stop: "Cancel upload" } })
+  expect(composerPanel(room, network, "", false, { limit: 10, progress: { attempt: 7, name: "a.txt", failure: "unconfirmed" } }))
+    .toMatchObject({ kind: "connect", transfer: { compact: "a.txt may be public.", stop: "Dismiss", retry: null } })
+})
+
 it("keeps the file name and exposure warning in the compact upload notice", () => {
-  expect(composerPanel(room, ready, "", false, { limit: 10, progress: { name: "cat.png", failure: "unconfirmed" } }))
+  expect(composerPanel(room, ready, "", false, { limit: 10, progress: { attempt: 7, name: "cat.png", failure: "unconfirmed" } }))
     .toMatchObject({
-      note: "Couldn’t confirm the upload. cat.png may be public.",
+      note: "Couldn’t confirm the upload of cat.png. It may be public.",
       transfer: { retry: "Choose again", stop: "Dismiss", compact: "cat.png may be public." },
     })
 })

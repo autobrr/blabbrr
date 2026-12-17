@@ -1511,6 +1511,7 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
             name: "cat.png".into(),
             bytes: vec![1, 2, 3],
         }],
+        None,
     );
     let upload = chat
         .effects
@@ -1560,7 +1561,7 @@ fn cancelled_upload_releases_its_handle_once_and_ignores_a_late_link() {
         name: "a.txt".into(),
         bytes: vec![1],
     };
-    chat.attach(3, vec![file(), file()]);
+    chat.attach(3, vec![file(), file()], None);
     let old = chat.http("/api/uploads");
     chat.cancel_upload(3);
     let next = chat.http("/api/uploads");

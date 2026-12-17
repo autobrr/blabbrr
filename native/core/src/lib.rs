@@ -18,7 +18,7 @@ pub use presentation::{
     PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
     SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
     SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, ThemeMode, TrackerPicker, Trackers, Unavailable,
+    SojuRow, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
 };
 pub mod storage;
 mod transport;
@@ -884,7 +884,7 @@ impl Chat {
     pub fn cancel_upload(&mut self, room: u64) {
         self.apply(json!({"op":"cancelUpload", "room":room}));
     }
-    pub fn attach(&mut self, room: u64, files: Vec<Attachment>) {
+    pub fn attach(&mut self, room: u64, files: Vec<Attachment>, retry: Option<u64>) {
         let files: Vec<Value> = files
             .into_iter()
             .map(|file| {
@@ -905,7 +905,7 @@ impl Chat {
                 json!({"path":handle,"name":name,"size":size})
             })
             .collect();
-        self.apply(json!({"op":"attach","room":room,"files":files}));
+        self.apply(json!({"op":"attach","room":room,"files":files,"retry":retry}));
     }
     pub fn command(&mut self, room: u64, text: &str) -> bool {
         self.apply(json!({"op":"command","room":room,"text":text}))

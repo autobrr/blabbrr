@@ -189,6 +189,8 @@ pub struct MentionHighlight {
 
 #[derive(Deserialize, Clone)]
 pub struct TransferControls {
+    pub note: String,
+    pub attempt: Option<u64>,
     pub compact: Option<String>,
     pub stop: String,
     pub retry: Option<String>,

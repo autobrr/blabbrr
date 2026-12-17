@@ -240,7 +240,7 @@ type Input =
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "cancelUpload"; room: number }
-  | { op: "attach"; room: number; files: { path: string; name: string; size: number }[] }
+  | { op: "attach"; room: number; retry: number | null; files: { path: string; name: string; size: number }[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
@@ -445,7 +445,7 @@ export function input(raw: string) {
       void session.attach(room, files, (link) => {
         composer.edited(room)
         effects.push({ kind: "attached", room, link })
-      })
+      }, event.retry ?? undefined)
       return
     }
     case "pause": session.pause(event.room, event.minutes); return
@@ -669,7 +669,7 @@ function answer(request: QueryInput) {
           }
         })
       : []
-    const account = panel.shown === "account" ? accountPanel(state.username, state.method, state.access.mode) : null
+    const account = panel.shown === "account" ? accountPanel(state.username, state.method, state.access.mode, state.uploads.size) : null
     const device = () => {
       switch (request.device) {
         case "blocked": return { hint: "Notifications are blocked for blabbrr on this device.", action: null }

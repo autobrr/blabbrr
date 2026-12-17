@@ -16,7 +16,7 @@ const fields = [
   { name: "again", label: "New password again", autoComplete: "new-password", minLength: minPasswordLength, hint: undefined },
 ] as const
 
-export function accountPanel(username: string | null, method: Account["method"] | null, mode: Mode) {
+export function accountPanel(username: string | null, method: Account["method"] | null, mode: Mode, uploads = 0) {
   const how = method === "oidc" ? "OpenID Connect" : "your password"
   const who = username === null ? "" : ` as ${username}`
   return {
@@ -25,7 +25,7 @@ export function accountPanel(username: string | null, method: Account["method"] 
     change: "Change password",
     changing: "Changing the password",
     device: "This device",
-    signedIn: `You are signed in${who} with ${how}.`,
+    signedIn: `You are signed in${who} with ${how}.` + (uploads > 0 ? " Uploaded files may already be public." : ""),
     logout: "Sign out",
     leaving: "Signing out",
   }

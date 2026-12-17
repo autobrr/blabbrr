@@ -3056,7 +3056,14 @@ function uploadStream(start) {
   const stream = controlledStream([start])
   const held = heldUpload = Promise.withResolvers()
   const cancel = cancelledUpload = { received: Promise.withResolvers(), closed: Promise.withResolvers() }
-  const steps = [cancel.received.promise, cancel.closed.promise, held.promise]
+  const network = start.networks[0]
+  let revision = network.revision
+  const phase = phase => Promise.resolve(() => stream.emit("network", { ...network, phase, revision: ++revision }))
+  const steps = [
+    phase("stopped"), phase("ready"),
+    cancel.received.promise, phase("stopped"), cancel.closed.promise, phase("ready"),
+    held.promise,
+  ]
   return (path, res) => {
     if (res.req.method === "POST") assert(!path.endsWith("/messages"), "an attachment sent a chat message")
     if (path !== "/advance") return stream(path, res)
@@ -3686,7 +3693,7 @@ async function composerUploads(url) {
     await drop(field, ["activity.mjs"])
     await toast.filter({ hasText: "activity.mjs" }).waitFor()
     const large = await toast.textContent()
-    const status = page.locator(".composer .composer-note")
+    const status = page.locator(".upload-status .composer-note")
     const retry = page.getByRole("button", { name: "Choose again" })
     const stop = page.locator(".upload-status button:last-child")
     const layouts = async () => {
@@ -3702,7 +3709,7 @@ async function composerUploads(url) {
           const [x, , w, h] = boxes["upload-retry"]
           assert.equal(boxes["upload-stop"][0], x + w)
           assert.equal(h, 32)
-          assert.equal(note, width === 320 || width === 390 ? "calendar.json may be public." : "Couldn’t confirm the upload. calendar.json may be public.")
+          assert.equal(note, width === 320 || width === 390 ? "calendar.json may be public." : "Couldn’t confirm the upload of calendar.json. It may be public.")
           if (width === 390) assert((await box(status))[3] <= 24)
         }
         result.push({ width, boxes, note })
@@ -3713,24 +3720,45 @@ async function composerUploads(url) {
     const mixed = await reads(pasted + link("panel-cases.json") + " ")
     await retry.waitFor()
     const failed = await status.innerText()
-    assert.match(failed, /calendar.json may be public/)
+    assert.match(failed, /calendar\.json.*may be public/)
     assert.deepEqual(uploads.slice(sent).map(upload => upload.name), ["calendar.json", "panel-cases.json"])
     const failures = await layouts()
     const again = page.waitForEvent("filechooser")
     await retry.press("Enter")
-    await (await again).setFiles(fixture("calendar.json"))
+    const choice = await again
+    assert(!choice.isMultiple())
+    await choice.setFiles(fixture("calendar.json"))
     const retried = await reads(mixed + link("calendar.json") + " ")
     await drop(field, ["calendar.json"])
     await retry.waitFor()
     assert.equal(await status.innerText(), failed)
+    const account = await openSettings(page, "account")
+    const warning = await account.locator(".setting").last().locator(".settings-hint").innerText()
+    assert.match(warning, /may already be public/)
+    assert(!warning.includes("calendar.json"))
+    await dismissPanel(page, "settings")
+    const disconnected = async () => {
+      await advance(url)
+      await page.locator(".composer-off button", { hasText: "Connect" }).waitFor()
+      assert.equal(await field.count(), 0)
+      assert.equal(await retry.count(), 0)
+    }
+    await disconnected()
+    assert.equal(await status.innerText(), failed)
     assert.equal(await stop.getAttribute("aria-label"), "Dismiss")
+    const stoppedFailures = await layouts()
     await stop.click()
     await status.waitFor({ state: "hidden" })
+    await advance(url)
     assert.equal(await field.inputValue(), retried)
     await drop(field, ["browser.mjs"])
     await advance(url)
     assert.equal(await stop.getAttribute("aria-label"), "Cancel upload")
     const pending = await layouts()
+    await disconnected()
+    const stoppedPending = await layouts()
+    assert.equal(await status.innerText(), "Uploading browser.mjs…")
+    assert.equal(await stop.getAttribute("aria-label"), "Cancel upload")
     await page.setViewportSize({ width: 390, height: 800 })
     await page.locator(".panes").waitFor()
     const [x, y, w, h] = await box(stop)
@@ -3740,6 +3768,7 @@ async function composerUploads(url) {
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: false })
     await advance(url)
     await status.waitFor({ state: "hidden" })
+    await advance(url)
     assert.equal(await field.inputValue(), retried)
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.locator(".panes").waitFor({ state: "detached" })
@@ -3766,7 +3795,7 @@ async function composerUploads(url) {
       { name: "image.png", size: image.length },
       ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
-    return { control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, note, maple, requests: uploads.splice(0) }
+    return { control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
   } finally {
     await browser.close()
   }
