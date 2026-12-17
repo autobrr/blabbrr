@@ -41,8 +41,9 @@ const provider = createServer(tls, async (req, res) => {
   }
   if (content === "cors") res.removeHeader("Access-Control-Allow-Origin")
   if (content === "redirect") return res.writeHead(307, { Location: "/wrong" }).end()
-  const name = content + ".txt"
-  const url = (content === "wrong" ? base : readBase) + "u/" + name
+  const name = content === "rune" ? "Bob's photo.txt" : content + ".txt"
+  const route = content === "rune" ? "" : "u/"
+  const url = (content === "wrong" ? base : readBase) + route + encodeURIComponent(name)
   res.end(JSON.stringify({ files: [{ name, url }], url: base + "api/upload" }))
 })
 provider.listen(0, "127.0.0.1")
@@ -153,7 +154,7 @@ async function chromium() {
 try {
   await chromium()
   await run(process.argv.slice(2), {}, line => console.log(line))
-  assert.equal(readFileSync(file("rune-link"), "utf8"), readBase + "u/rune.txt")
+  assert.equal(readFileSync(file("rune-link"), "utf8"), readBase + "Bob's%20photo.txt")
   assert.deepEqual(received.slice(9), ["rune"])
 } finally {
   provider.close()

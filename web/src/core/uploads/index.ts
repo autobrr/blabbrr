@@ -61,12 +61,13 @@ export const uploadServices = [
           if (!result.success) return
           const [file] = result.data.files
           if (file.name.includes(grant.token) || file.url.includes(grant.token)) return
-          const route = normalizeOrigin(grant.readBase)
-          const prefix = route.indexOf("/", 8) === route.length - 1 ? route + "u/" : route
+          const base = normalizeOrigin(grant.readBase)
           const url = normalizeOrigin(file.url)
-          if (!url.startsWith(prefix) || /\/(?:api|dashboard)\//i.test(prefix.slice(8))) return
+          if (!url.startsWith(base) || /\/(?:api|dashboard)(?:\/|$)/i.test(url.slice("https://".length))) return
+          const prefix = /^https:\/\/[^/]+\/$/.test(base) && url.startsWith(base + "u/") ? base + "u/" : base
           const leaf = url.slice(prefix.length)
-          if (!leaf || (leaf !== encodeURIComponent(file.name) && leaf !== encodeURIComponent(file.name.replace(/\.[^.]+$/, "")))) return
+          if (!leaf || leaf === "." || leaf === "..") return
+          if (leaf !== encodeURIComponent(file.name) && leaf !== encodeURIComponent(file.name.replace(/\.[^.]+$/, ""))) return
           return file.url
         },
       }

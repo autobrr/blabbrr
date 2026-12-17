@@ -254,7 +254,7 @@ it("only gives Zipline the approved token and accepts one public file under its 
   }
   destination.readBase = grant.readBase = "https://get.test/"
   filename = "abc.webp"
-  for (url of ["https://get.test/api/abc.webp", "https://get.test/dashboard/abc.webp", "https://get.test/abc.webp"]) {
+  for (url of ["https://get.test/api/abc.webp", "https://get.test/dashboard/abc.webp", "https://get.test/other/abc.webp"]) {
     await expect(send()).rejects.toMatchObject({ failure: "malformed" })
   }
   url = "https://get.test/u/abc"
@@ -265,4 +265,25 @@ it("only gives Zipline the approved token and accepts one public file under its 
   await expect(send()).rejects.toThrow("file type")
   status = 413
   await expect(send()).rejects.toThrow("size limit")
+})
+
+it.each([
+  ["abc.txt", "abc.txt"],
+  ["Bob's photo.txt", "u/Bob's%20photo.txt"],
+  ["#1 + new! 🐈.txt", "%231%20%2B%20new!%20%F0%9F%90%88.txt"],
+])("accepts Zipline’s signed-out link for %s on the approved origin", async (name, path) => {
+  const endpoint = {
+    version: { id: "p", configuration: "first", credential: "one" },
+    service: "zipline", uploadBase: "https://put.test/", readBase: "https://get.test:443/",
+  }
+  const grant = { ...endpoint, token: "synthetic-token" }
+  const destination = { ...endpoint, name: "Team", allowed: true, credential: "saved" as const }
+  const url = "https://get.test/" + path
+  const api = createApi({ site: () => "https://chat.test/", fetch: target => {
+    if (target === "/api/upload-destinations/p/grant") return Promise.resolve(Response.json(grant))
+    expect(target).toBe("https://put.test/api/upload")
+    return Promise.resolve(Response.json({ files: [{ name, url }] }))
+  } })
+  const file = { name, size: 3, file: new Blob(["abc"]) }
+  expect(await api.upload(file, undefined, undefined, { destination, current: () => true })).toEqual({ name, size: 3, url })
 })

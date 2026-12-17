@@ -8,7 +8,7 @@ export const uploadGrant = z.union([
 ])
 export type UploadGrant = z.infer<typeof uploadGrant>
 export const chibisafeResult = z.object({ filename: z.string().regex(/^[a-z0-9_-][a-z0-9_.-]*$/i) })
-const filename = z.string().regex(/^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.: ()[\]-]*$/u)
+const filename = z.string().min(1).regex(/^[^/\\\p{Cc}\p{Cs}]+$/u).refine(name => !/%[0-9a-f]{2}/i.test(name))
 export const ziplineResult = z.object({ files: z.tuple([z.object({ name: filename, url: z.string() })]) })
 
 export const destination = endpoint.extend({
