@@ -17,9 +17,11 @@ func (b Base) OIDCCallback() string { return b.Path() + "api" + callbackRoute }
 
 type identityKey struct{}
 
-func (s *Server) attemptCookie(value string, age int) *http.Cookie {
+const attemptPrefix = "blabbrr_oidc_"
+
+func (s *Server) attemptCookie(name, value string, age int) *http.Cookie {
 	return &http.Cookie{ //nolint:gosec // G124: Secure is mandatory for HTTPS, only loopback callbacks allow HTTP
-		Name: "blabbrr_oidc", Value: value, Path: s.base.OIDCCallback(), MaxAge: age,
+		Name: name, Value: value, Path: s.base.OIDCCallback(), MaxAge: age,
 		Secure: s.sessions.Cookie.Secure, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	}
 }
@@ -65,20 +67,20 @@ func (s *Server) startOIDC(w http.ResponseWriter, r *http.Request) {
 		s.returnToChat(w, r, options, err.Error())
 		return
 	}
-	http.SetCookie(w, s.attemptCookie(binding, int(oidc.AttemptLifetime.Seconds())))
+	http.SetCookie(w, s.attemptCookie(attemptPrefix+binding.State, binding.Value, int(oidc.ReturnLifetime.Seconds())))
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
 func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	cookie, err := r.Cookie("blabbrr_oidc")
+	q := r.URL.Query()
+	cookie, err := r.Cookie(attemptPrefix + q.Get("state"))
 	if err != nil {
 		s.returnToChat(w, r, oidc.Options{}, "missing sign-in cookie")
 		return
 	}
-	http.SetCookie(w, s.attemptCookie("", -1))
-	q := r.URL.Query()
+	http.SetCookie(w, s.attemptCookie(cookie.Name, "", -1))
 	code := q.Get("code")
 	if q.Has("error") || len(q["state"]) != 1 || len(q["code"]) != 1 {
 		code = ""

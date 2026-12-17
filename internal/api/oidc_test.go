@@ -303,6 +303,33 @@ func refused(t *testing.T, b browser, callback *url.URL, name string, remember b
 	b.expect(name, http.MethodGet, "api/events", "", 401)
 }
 
+func TestOIDCTabsKeepIndependentAttempts(t *testing.T) {
+	started := startRig(t, Config{})
+	server, p := oidcServer(t, started, "", "")
+	b := newBrowser(t, server, "/chat/")
+	first := authorize(t, b, p, "cancel")
+	second := authorize(t, b, p, "Ada")
+	refused(t, b, first, "first tab cancelled", true)
+	follow(t, b, second.String())
+	b.expect("second tab completed", http.MethodGet, "api/auth/me", "", 200)
+}
+
+func TestOIDCExpiredAttemptKeepsTheMessageForRetry(t *testing.T) {
+	started := startRig(t, Config{})
+	server, p := oidcServer(t, started, "", "")
+	b := newBrowser(t, server, "/chat/")
+	start := server.URL + b.base + "api/auth/oidc/start?remember=true&buffer=3&message=7"
+	location := follow(t, b, start)
+	callback := follow(t, b, location.String()+"&login_hint=Ada")
+	p.offset.Store(int64(oidc.AttemptLifetime + time.Second))
+	authorize(t, newBrowser(t, server, "/chat/"), p, "Bryn")
+	next := follow(t, b, callback.String())
+	if next.String() != server.URL+b.base+"?buffer=3&message=7&signin=failed" {
+		t.Errorf("expired attempt returned to %s", next.RequestURI())
+	}
+	b.expect("expired attempt", http.MethodGet, "api/auth/me", "", 401)
+}
+
 func TestOIDCAttemptsAreBoundToOneBrowserAndExpire(t *testing.T) {
 	started := startRig(t, Config{})
 	server, p := oidcServer(t, started, "", "")

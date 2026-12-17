@@ -23,6 +23,13 @@ import (
 
 const AttemptLifetime = 5 * time.Minute
 
+// A late return can restore the chat link for retry, but cannot sign in.
+const ReturnLifetime = AttemptLifetime + 5*time.Minute
+
+type Binding struct {
+	State, Value string
+}
+
 type Config struct {
 	Issuer, ClientID, ClientSecret, RedirectURL string
 	Now                                         func() time.Time
@@ -54,7 +61,7 @@ type Options struct {
 type attempt struct {
 	provider               *oidc.Provider
 	state, nonce, verifier string
-	expires                time.Time
+	started                time.Time
 	options                Options
 }
 
@@ -156,24 +163,26 @@ func (p *Provider) load(ctx context.Context) (*oidc.Provider, error) {
 	return provider, nil
 }
 
-func (p *Provider) Begin(ctx context.Context, options Options) (location, binding string, err error) {
+func (p *Provider) Begin(ctx context.Context, options Options) (location string, binding Binding, err error) {
 	if !p.starts.AllowN(p.config.Now(), 1) {
-		return "", "", errors.New("too many sign-in attempts")
+		return "", Binding{}, errors.New("too many sign-in attempts")
 	}
 	provider, err := p.discover(ctx)
 	if err != nil {
-		return "", "", err
+		return "", Binding{}, err
 	}
 	now := p.config.Now()
-	a := attempt{provider: provider, state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier(), expires: now.Add(AttemptLifetime), options: options}
-	binding = rand.Text()
+	a := attempt{provider: provider, state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier(), started: now, options: options}
+	binding = Binding{State: a.state, Value: rand.Text()}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	maps.DeleteFunc(p.pending, func(_ string, old attempt) bool { return !now.Before(old.expires) })
+	maps.DeleteFunc(p.pending, func(_ string, old attempt) bool {
+		return !now.Before(old.started.Add(ReturnLifetime))
+	})
 	if len(p.pending) >= 1024 {
-		return "", "", errors.New("too many pending attempts")
+		return "", Binding{}, errors.New("too many pending attempts")
 	}
-	p.pending[binding] = a
+	p.pending[binding.Value] = a
 	config := p.oauth(provider)
 	return config.AuthCodeURL(a.state, oidc.Nonce(a.nonce), oauth2.S256ChallengeOption(a.verifier)), binding, nil
 }
@@ -186,13 +195,17 @@ type Result struct {
 func (p *Provider) Complete(ctx context.Context, binding, state, code string) (Result, error) {
 	p.mu.Lock()
 	a, ok := p.pending[binding]
-	delete(p.pending, binding)
+	matched := ok && state == a.state
+	if matched {
+		delete(p.pending, binding)
+	}
 	p.mu.Unlock()
-	if !ok || state != a.state {
+	now := p.config.Now()
+	if !matched || !now.Before(a.started.Add(ReturnLifetime)) {
 		return Result{}, errors.New("invalid attempt")
 	}
 	result := Result{Options: a.options}
-	if code == "" || !p.config.Now().Before(a.expires) {
+	if code == "" || !now.Before(a.started.Add(AttemptLifetime)) {
 		return result, errors.New("cancelled or expired attempt")
 	}
 	ctx = oidc.ClientContext(ctx, client)
