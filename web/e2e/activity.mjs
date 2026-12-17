@@ -3701,6 +3701,7 @@ async function imageSettings(url) {
     await page.getByRole("button", { name: "Allow uploads" }).click()
     await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".jpeg "))
     await page.setViewportSize({ width: 390, height: 800 })
+    await page.locator(".panes .composer textarea").waitFor()
     const dialog = page.locator('[data-panel="upload"]')
     for (const label of ["Cancel", "Use PNG"]) {
       await paste("../public/icon-192.png")
