@@ -691,6 +691,14 @@ fn zipline_uploads() {
     edit_click(&mut rt, "destination-edit-0");
     assert_eq!(rt.state.form.get("destination-apiKey"), "");
     assert_eq!(rt.state.form.get("destination-readBase"), public);
+    let (_, token) = rt.find("destination-apiKey").unwrap();
+    let (_, clear) = rt.find("mark-destination-clear").unwrap();
+    assert!(
+        (26.0..=38.0).contains(&(token - clear)),
+        "token and clear centres: {token}, {clear}"
+    );
+    edit_click(&mut rt, "destination-clear");
+    assert!(rt.state.form.on("destination-clear"));
     edit_click(&mut rt, "destination-cancel");
     edit_click(&mut rt, "destination-add");
     replace_input(&mut rt, "destination-apiKey", "other-key");
@@ -713,6 +721,14 @@ fn zipline_uploads() {
     );
     assert_eq!(rt.state.form.get("destination-apiKey"), "");
     compare_destination_fields(&mut rt, dir.join("zipline.json"), 6);
+    let (centre, _) = rt.find("destination-service-zipline").unwrap();
+    let [left, _, width, _] = rt
+        .elements()
+        .iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Zipline"))
+        .unwrap()
+        .rect;
+    assert!((left + width / 2. - centre).abs() <= 1.);
     replace_input(&mut rt, "destination-name", "Local");
     replace_input(&mut rt, "destination-uploadBase", &base);
     replace_input(&mut rt, "destination-apiKey", &read("fixture-token"));

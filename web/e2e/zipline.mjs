@@ -91,6 +91,14 @@ async function chromium() {
         const node = document.querySelector('[data-panel="settings"]')
         return innerWidth === width && node?.querySelector(`.settings[data-view="${view}"]`) && !node.getAnimations().length
       }, { width, view: width < 640 ? "section" : "split" })
+      const offset = await zip.evaluate(option => {
+        const label = document.createRange()
+        label.selectNodeContents(option.firstChild)
+        const text = label.getBoundingClientRect()
+        const button = option.getBoundingClientRect()
+        return (text.left + text.right - button.left - button.right) / 2
+      })
+      assert.ok(Math.abs(offset) <= 1, `Zipline label off centre by ${offset}px at ${width}px`)
       const fields = {}
       for (const [id, control] of [
         ["service-chibisafe", chibi], ["service-zipline", zip], ["name", field("Name")], ["uploadBase", field("Upload URL")],
@@ -100,6 +108,7 @@ async function chromium() {
         assert.ok(x > 0 && x + w < width)
         fields["destination-" + id] = [x, w, h]
       }
+      assert.ok(Math.abs(fields["destination-service-chibisafe"][1] - fields["destination-service-zipline"][1]) <= 1)
       layout.push({ width, fields })
     }
     writeFileSync(file("zipline.json"), JSON.stringify(layout))
@@ -108,6 +117,16 @@ async function chromium() {
     await field("Token").fill(marker)
     await button("Save").click()
     await panel.getByRole("article", { name: "Team" }).waitFor()
+    await button("Edit").click()
+    await panel.getByText(/Leave blank to use the upload origin.*resets approval/).waitFor()
+    const token = await field("Token").boundingBox()
+    const clear = panel.getByRole("checkbox", { name: "Clear saved token" })
+    const box = await clear.boundingBox()
+    const gap = token.y - box.y - box.height
+    assert.ok(gap >= 0 && gap <= 12, `Clear saved token is ${gap}px from Token`)
+    await clear.tap()
+    assert.ok(await field("Token").isDisabled())
+    await button("Cancel").tap()
     await button("Add a destination").click()
     for (const [label, value] of [["Name", "Other"], ["Upload URL", base], ["Public file URL", base], ["Upload-only API key", "other-key"]]) await field(label).fill(value)
     await button("Save").click()

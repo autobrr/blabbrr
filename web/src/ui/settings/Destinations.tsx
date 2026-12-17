@@ -73,7 +73,12 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
             if (next) setDraft({ ...next.initial, name: draft.name })
           }}
         >
-          {panel.forms.map(({ id, label }) => <ToggleGroupItem key={id} value={id} className="min-w-0 flex-1 px-1.5 min-h-9">{label}{id === service.id && <Check aria-hidden />}</ToggleGroupItem>)}
+          {panel.forms.map(({ id, label }) => (
+            <ToggleGroupItem key={id} value={id} className="min-h-9 min-w-0 flex-1 gap-2 px-3 data-[state=on]:pr-0 data-[state=on]:pl-6">
+              {label}
+              {id === service.id && <Check className="text-primary" aria-hidden />}
+            </ToggleGroupItem>
+          ))}
         </ToggleGroup>}
         {service.fields.map(field => {
           const { id, label } = field
@@ -84,7 +89,13 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
           }
           return (
             <div className="form-field" key={id}>
-              <Label htmlFor={props.id}>{label}</Label>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <Label htmlFor={props.id}>{label}</Label>
+                {id === "apiKey" && draft.saved && draft.saved.credential !== "none" && <Label>
+                  <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true, apiKey: "" })} />
+                  {service.clear}
+                </Label>}
+              </div>
               {id === "apiKey"
                 ? <SecretInput {...props} revealable={false} placeholder={!draft.clear && draft.saved?.credential === "saved" ? service.placeholder : ""} />
                 : <TextInput {...props} required={!("optional" in field && field.optional)} />}
@@ -92,10 +103,6 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
             </div>
           )
         })}
-        {draft.saved && draft.saved.credential !== "none" && <Label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true, apiKey: "" })} />
-          {service.clear}
-        </Label>}
       </>}
       <footer className="sheet-foot mt-1 px-0 pb-3">
         {work.kind === "refused" && <p className="form-error" role="alert" data-shown="">{work.reason}</p>}

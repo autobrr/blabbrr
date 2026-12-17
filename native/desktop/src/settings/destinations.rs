@@ -208,10 +208,12 @@ impl Window {
                             .disabled(busy);
                         let choice = if active {
                             choice
+                                .pl(1.5 * rem)
+                                .pr(0.)
                                 .gap(0.5 * rem)
-                                .child(rune::icon(&chrome::CHECK, rem).color(selection_ink()))
+                                .child(rune::icon(&chrome::CHECK, rem).color(primary()))
                         } else {
-                            choice
+                            choice.px(0.75 * rem)
                         };
                         choices = choices.child(choice.on_press(move |s: &mut Window| {
                             if !active {
@@ -232,20 +234,33 @@ impl Window {
                             input = input.placeholder(&form.placeholder, dim());
                         }
                     }
-                    let mut group = stack()
-                        .gap(0.25 * rem)
-                        .child(
-                            label(&field.label, 0.875 * rem, 500., foreground())
-                                .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem)),
-                        )
-                        .child(
-                            input
-                                .disabled(
-                                    busy || field.id == "apiKey"
-                                        && self.form.on("destination-clear"),
-                                )
-                                .on_submit(Self::submit_destination),
+                    let mut heading = row().w_full().center_y().flex_wrap().gap(0.75 * rem).child(
+                        label(&field.label, 0.875 * rem, 500., foreground())
+                            .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
+                            .grow(1.),
+                    );
+                    if field.id == "apiKey" && !saved.is_null() && saved["credential"] != "none" {
+                        heading = heading.child(
+                            self.form_check(
+                                "destination-clear",
+                                &form.clear,
+                                self.form.on("destination-clear"),
+                            )
+                            .w_fit()
+                            .disabled(busy)
+                            .on_press(|s: &mut Window| {
+                                s.form.flip("destination-clear");
+                                s.form.fields.remove("destination-apiKey");
+                            }),
                         );
+                    }
+                    let mut group = stack().gap(0.25 * rem).child(heading).child(
+                        input
+                            .disabled(
+                                busy || field.id == "apiKey" && self.form.on("destination-clear"),
+                            )
+                            .on_submit(Self::submit_destination),
+                    );
                     let hint = if saved.is_null() {
                         field.hint.as_ref()
                     } else {
@@ -256,20 +271,6 @@ impl Window {
                             group.child(body_text(hint, 0.7 * rem, 400., dim()).w_full().wrap());
                     }
                     fields = fields.child(group);
-                }
-                if !saved.is_null() && saved["credential"] != "none" {
-                    fields = fields.child(
-                        self.form_check(
-                            "destination-clear",
-                            &form.clear,
-                            self.form.on("destination-clear"),
-                        )
-                        .disabled(busy)
-                        .on_press(|s: &mut Window| {
-                            s.form.flip("destination-clear");
-                            s.form.fields.remove("destination-apiKey");
-                        }),
-                    );
                 }
                 &p.save
             }

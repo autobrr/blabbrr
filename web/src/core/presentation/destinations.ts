@@ -43,11 +43,12 @@ export function destinationChange(draft: DestinationDraft): DestinationChange {
 
 export function destinationPanel(list: DestinationList) {
   const forms = uploadServices.filter(service => list.services.includes(service.id)).map(({ id, label, form }) => ({
-    id, label, editTitle: "Edit " + label, initial: destinationDraft(id), placeholder: form.placeholder, clear: form.clear,
+    id, label, editTitle: "Edit " + label, initial: destinationDraft(id),
+    placeholder: form.placeholder + ". Type to replace it.", clear: form.clear,
     fields: [
       { id: "name", label: "Name" },
       { id: "uploadBase", label: "Upload URL", hint: form.uploadHint },
-      { id: "readBase", label: form.optionalRead ? "Public file URL (optional)" : "Public file URL", optional: form.optionalRead, hint: form.readHint, editHint: form.editHint },
+      { id: "readBase", label: form.optionalRead ? "Public file URL (optional)" : "Public file URL", optional: form.optionalRead, hint: form.readHint, editHint: form.readHint + " " + form.editHint },
       { id: "apiKey", label: form.secret, hint: form.secretHint },
     ] as const,
   }))
@@ -55,7 +56,7 @@ export function destinationPanel(list: DestinationList) {
   return {
     title: "Destinations", newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
     forms, serviceLabel: "Upload service", add: forms.length ? "Add a destination" : null,
-    hint: list.destinations.length ? "Each service sets file limits, allowed types and expiry." : "No upload destinations yet. Add one to share files from this device.",
+    hint: list.destinations.length ? "Each service sets file limits and expiry." : "No upload destinations yet. Add one to share files from this device.",
     edit: "Edit", remove: "Remove", confirm: "Remove destination?", cancel: "Cancel", save: "Save",
     rows: list.destinations.map(saved => {
       const service = uploadService(saved.service)
