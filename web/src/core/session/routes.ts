@@ -23,8 +23,10 @@ export function available(route: Route, { localHosting, destinations }: SessionS
   if (d) return destinations.destinations.some(next =>
     sameVersion(next.version, d.version) && next.service === d.service && next.uploadBase === d.uploadBase && next.readBase === d.readBase && usable(destinations, next))
   const saved = route.local
-  return localHosting.status === "checking" || (localHosting.limit > 0 && saved.status === localHosting.status &&
-    (saved.status !== "enabled" || localHosting.status !== "enabled" || saved.readBase === localHosting.readBase))
+  if (localHosting.status === "checking") return true
+  if (!localHosting.limit || saved.status !== localHosting.status) return false
+  return saved.status !== "enabled" || (localHosting.status === "enabled" &&
+    saved.readBase === localHosting.readBase && saved.configuration === localHosting.configuration)
 }
 
 export function uploadAccess(state: Pick<SessionState, "localHosting" | "destinations">): "ready" | "setup" | "off" {

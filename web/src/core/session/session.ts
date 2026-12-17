@@ -1045,6 +1045,12 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const refreshHosting = () => {
+    accountProbe = undefined
+    patch({ localHosting: checkingHosting })
+    void checkSession()
+  }
+
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     if (status === "reconnecting") {
@@ -1282,7 +1288,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const transfers = createUploads(api, () => state, patch, requestFailure, options, newTag)
+  const transfers = createUploads(api, () => state, patch, requestFailure, refreshHosting, options, newTag)
 
   return {
     subscribe(listener) {

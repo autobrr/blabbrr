@@ -1,5 +1,6 @@
 use crate::images::{self, Prepared};
 use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input};
+use bytes::Bytes;
 use reqwest::{
     Url,
     blocking::{Client, Response},
@@ -60,10 +61,22 @@ enum Held {
 #[derive(Clone)]
 enum Source {
     File(Arc<std::fs::File>, Option<std::time::SystemTime>),
-    Bytes(Arc<Vec<u8>>),
+    Bytes(Bytes),
 }
 
 impl Held {
+    fn for_upload(&mut self) -> Option<Self> {
+        match self {
+            Self::Path(path) => Some(Self::Path(path.clone())),
+            Self::Ready(source) => Some(Self::Ready(source.clone())),
+            Self::Pending { opened, .. } => {
+                let source = opened.try_recv().ok()?;
+                *self = Self::Ready(source.clone());
+                Some(Self::Ready(source))
+            }
+        }
+    }
+
     fn source(self) -> Option<Source> {
         match self {
             Self::Ready(source) => Some(source),
@@ -74,7 +87,7 @@ impl Held {
 }
 
 impl Source {
-    fn read_image(self, size: u64) -> Option<Arc<Vec<u8>>> {
+    fn read_image(self, size: u64) -> Option<Bytes> {
         match self {
             Self::Bytes(bytes) => (bytes.len() as u64 == size).then_some(bytes),
             #[cfg(unix)]
@@ -86,7 +99,7 @@ impl Source {
                 }
                 let mut read = vec![0; usize::try_from(size).ok()?];
                 file.read_exact_at(&mut read, 0).ok()?;
-                Some(Arc::new(read))
+                Some(read.into())
             }
             #[cfg(not(unix))]
             Self::File(..) => None,
@@ -298,7 +311,7 @@ impl Connection {
     pub fn hold(&mut self, handle: String, file: Attachment) {
         let held = match file {
             Attachment::Path(path) => Held::Path(path),
-            Attachment::Bytes { bytes, .. } => Held::Ready(Source::Bytes(Arc::new(bytes))),
+            Attachment::Bytes { bytes, .. } => Held::Ready(Source::Bytes(bytes.into())),
         };
         self.held.insert(handle, held);
     }
@@ -373,7 +386,7 @@ impl Connection {
                             Prepared::Unavailable => Some(json!("unavailable")),
                             Prepared::Clean(bytes) => {
                                 let length = bytes.len() as u64;
-                                ready.send(Source::Bytes(Arc::new(bytes))).ok()?;
+                                ready.send(Source::Bytes(bytes.into())).ok()?;
                                 Some(json!(length))
                             }
                         }
@@ -519,7 +532,11 @@ impl Connection {
             (request, None)
         };
         let request = request.timeout(timeout);
-        let file = self.held.remove(&handle);
+        let file = if multipart.is_none() {
+            self.held.get_mut(&handle).and_then(Held::for_upload)
+        } else {
+            self.held.remove(&handle)
+        };
         let (cancel, stopped) = tokio::sync::oneshot::channel();
         self.transfers.insert(handle, cancel);
         let target = Arc::downgrade(&self.notify);
@@ -585,36 +602,38 @@ async fn send_file(
 ) -> (i32, String) {
     let unreadable = (-2, String::new());
     let Some(size) = size else { return unreadable };
-    let body =
-        match file {
-            Some(Held::Path(path)) if size == 0 => {
-                if !tokio::fs::metadata(path)
+    let body = match file {
+        Some(Held::Path(path)) if size == 0 => {
+            if !tokio::fs::metadata(path)
+                .await
+                .is_ok_and(|m| m.is_file() && m.len() == 0)
+            {
+                return unreadable;
+            }
+            Vec::new().into()
+        }
+        file => match file.and_then(Held::source) {
+            Some(Source::Bytes(bytes)) if bytes.len() as u64 == size => bytes.into(),
+            Some(Source::File(file, modified)) => {
+                let Ok(mut file) = Arc::try_unwrap(file).or_else(|file| file.try_clone()) else {
+                    return unreadable;
+                };
+                if file.rewind().is_err() {
+                    return unreadable;
+                }
+                let file = tokio::fs::File::from_std(file);
+                if !file
+                    .metadata()
                     .await
-                    .is_ok_and(|m| m.is_file() && m.len() == 0)
+                    .is_ok_and(|m| m.is_file() && m.len() == size && m.modified().ok() == modified)
                 {
                     return unreadable;
                 }
-                Vec::new().into()
+                reqwest::Body::from(file)
             }
-            file => match file.and_then(Held::source) {
-                Some(Source::Bytes(bytes)) if bytes.len() as u64 == size => {
-                    Arc::unwrap_or_clone(bytes).into()
-                }
-                Some(Source::File(file, modified)) => {
-                    let Ok(file) = Arc::try_unwrap(file).or_else(|file| file.try_clone()) else {
-                        return unreadable;
-                    };
-                    let file = tokio::fs::File::from_std(file);
-                    if !file.metadata().await.is_ok_and(|m| {
-                        m.is_file() && m.len() == size && m.modified().ok() == modified
-                    }) {
-                        return unreadable;
-                    }
-                    reqwest::Body::from(file)
-                }
-                _ => return unreadable,
-            },
-        };
+            _ => return unreadable,
+        },
+    };
     let external = multipart.is_some();
     let request = if let Some((name, media_type)) = multipart {
         let part = reqwest::multipart::Part::stream_with_length(body, size).file_name(name);
@@ -773,6 +792,52 @@ mod tests {
     }
 
     #[test]
+    fn empty_file_reaches_the_server_again_after_a_destination_change() {
+        use std::{io::Write, net::TcpListener};
+
+        let (mut connection, received) = upload_connection();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        let path = std::env::temp_dir().join(format!("blabbrr-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, []).unwrap();
+        connection.hold("empty".into(), Attachment::Path(path.clone()));
+        let server = thread::spawn(move || {
+            for status in ["409 Conflict", "400 Bad Request"] {
+                let (mut client, _) = listener.accept().unwrap();
+                client
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                for line in BufReader::new(&client).lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(
+                    client,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        for status in [409, 400] {
+            connection.upload(
+                1,
+                "empty".into(),
+                "/api/uploads",
+                Some(0),
+                (None, None),
+                Duration::from_secs(3),
+            );
+            assert_eq!(
+                received.recv_timeout(Duration::from_secs(5)).unwrap().1,
+                status
+            );
+        }
+        server.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn original_upload_still_works_during_and_after_a_stopped_conversion() {
         use std::{io::Write, net::TcpListener};
 
@@ -875,7 +940,7 @@ mod tests {
         else {
             panic!("expected original bytes");
         };
-        assert_eq!(original.as_slice(), image);
+        assert_eq!(original.as_ref(), image);
         connection.perform(convert());
         assert_eq!(received.recv_timeout(Duration::from_secs(3)).unwrap().1, -2);
         assert!(connection.held.is_empty());
