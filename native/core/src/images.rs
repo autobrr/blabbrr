@@ -2,7 +2,7 @@ use image::{
     DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits, RgbaImage,
     codecs::png::PngEncoder, imageops::FilterType,
 };
-use moxcms::{ColorProfile, Layout, TransformOptions};
+use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use rquickjs::{Context, Function, Object, Runtime, TypedArray};
 use serde::Deserialize;
 use std::io::Cursor;
@@ -74,9 +74,10 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
     }
     if let Some(icc) = profile {
         let source = ColorProfile::new_from_slice(&icc).ok()?;
-        if source
-            .cicp
-            .is_some_and(|c| matches!(c.transfer_characteristics as u8, 16 | 18))
+        if source.color_space != DataColorSpace::Rgb
+            || source
+                .cicp
+                .is_some_and(|c| matches!(c.transfer_characteristics as u8, 16 | 18))
         {
             return None;
         }
@@ -143,5 +144,42 @@ fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
         let bytes = std::slice::from_raw_parts(output, size).to_vec();
         libwebp_sys::WebPFree(output.cast());
         (!bytes.is_empty()).then_some(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
+
+    #[test]
+    fn refuses_cmyk_profiles_on_decoded_rgba_pixels() {
+        let mut profile = ColorProfile::new_srgb();
+        profile.color_space = DataColorSpace::Cmyk;
+        profile.cicp = None;
+        profile.lut_a_to_b_perceptual = Some(LutWarehouse::Lut(LutDataType {
+            num_input_channels: 4,
+            num_output_channels: 3,
+            num_clut_grid_points: 2,
+            matrix: Matrix3d::IDENTITY,
+            num_input_table_entries: 2,
+            num_output_table_entries: 2,
+            input_table: LutStore::Store16([0, u16::MAX].repeat(4)),
+            clut_table: LutStore::Store16(vec![0; 16 * 3]),
+            output_table: LutStore::Store16([0, u16::MAX].repeat(3)),
+            lut_type: LutType::Lut16,
+        }));
+        let mut jpeg = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        encoder.set_icc_profile(profile.encode().unwrap()).unwrap();
+        encoder
+            .write_image(&[255, 0, 0], 1, 1, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let job = Job {
+            format: Format::Png,
+            edge: 0,
+            quality: 85,
+        };
+        assert!(prepare(&jpeg, job, || false).is_none());
     }
 }
