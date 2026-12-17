@@ -10,11 +10,23 @@ const PLACE: &str = if cfg!(target_os = "macos") {
     "tray"
 };
 
+pub(super) trait Icon {
+    fn set_menu(&self, menu: Vec<TrayItem>);
+}
+
+impl Icon for rune::Tray {
+    fn set_menu(&self, menu: Vec<TrayItem>) {
+        rune::Tray::set_menu(self, menu)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Tray {
-    icon: Option<rune::Tray>,
+    pub(super) icon: Option<Box<dyn Icon>>,
     /// Whether the desktop shows the icon. Without it a hidden window could not be reopened.
     pub(super) host: Option<bool>,
+    /// The mute and notification state the icon's menu was last built from.
+    menu: Option<(bool, bool)>,
 }
 
 pub(super) const TITLE: &str = "Closing the window";
@@ -57,7 +69,6 @@ fn install(handle: rune::AppHandle<Window>, menu: Vec<TrayItem>) -> Result<rune:
     rune::Tray::new(spec, move |event| match event {
         TrayEvent::Activate { token: Some(token) } => handle.activate(token),
         TrayEvent::Activate { token: None } => handle.open(),
-        TrayEvent::MenuOpened => handle.update(|s, _| s.sync_tray()),
         TrayEvent::Menu(id) => handle.update(move |s, tx| s.tray_pick(&id, tx)),
         TrayEvent::HostChanged(shown) => handle.update(move |s, _| s.tray_host(shown)),
         _ => {}
@@ -80,26 +91,45 @@ impl Window {
         }
     }
 
-    /// Adds or removes the icon to match the saved choice and refreshes its menu.
+    /// Adds or removes the icon to match the saved choice.
     pub(super) fn sync_tray(&mut self) {
         if !self.tray_enabled() {
             self.tray = Tray::default();
-            return;
-        }
-        let menu = menu(
-            self.settings["silent"] == true,
-            self.device_state() == blabbrr_core::DeviceState::On,
-        );
-        if let Some(icon) = &self.tray.icon {
-            icon.set_menu(menu);
-        } else if !cfg!(test)
+        } else if self.tray.icon.is_none()
+            && !cfg!(test)
             && let Some(handle) = self.handle.clone()
         {
-            self.tray.icon = install(handle, menu).ok();
-            self.tray.host = match &self.tray.icon {
-                Some(icon) => icon.host_shown(),
-                None => Some(false),
+            let (muted, alerts) = self.tray_menu();
+            self.tray = match install(handle, menu(muted, alerts)) {
+                Ok(icon) => Tray {
+                    host: icon.host_shown(),
+                    icon: Some(Box::new(icon)),
+                    menu: Some((muted, alerts)),
+                },
+                Err(_) => Tray {
+                    host: Some(false),
+                    ..Default::default()
+                },
             };
+        }
+    }
+
+    fn tray_menu(&self) -> (bool, bool) {
+        (
+            self.settings["silent"] == true,
+            self.device_state() == blabbrr_core::DeviceState::On,
+        )
+    }
+
+    /// Runs after every turn, so the menu is current before it opens. The platforms build the
+    /// popup from the last menu they were given and cannot wait for a refresh.
+    pub(super) fn refresh_tray(&mut self) {
+        let state = self.tray_menu();
+        if let Some(icon) = &self.tray.icon
+            && self.tray.menu != Some(state)
+        {
+            icon.set_menu(menu(state.0, state.1));
+            self.tray.menu = Some(state);
         }
     }
 

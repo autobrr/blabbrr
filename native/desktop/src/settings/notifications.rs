@@ -9,7 +9,6 @@ impl Window {
         self.settings["silent"] = json!(self.settings["silent"] != true);
         self.version += 1;
         self.persist();
-        self.sync_tray();
     }
 
     fn edit_pings(&mut self, action: PingAction<'_>, tx: &mut Tx) {

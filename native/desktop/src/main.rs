@@ -838,6 +838,7 @@ fn app() -> App<Window> {
     })
     .on_key_capture(Window::panel_shortcut)
     .on_close_request(Window::close_requested)
+    .turn_scope(|_| {}, Window::refresh_tray)
     .chrome(rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
