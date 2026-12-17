@@ -5,7 +5,7 @@
 - **Issue:** [autobrr/blabbrr#153](https://github.com/autobrr/blabbrr/issues/153)
 - **Base revision:** `f865d76a014f56f13bca9a094747558c9ce12cc3` (`origin/main`)
 - **Environment:** Linux (`beelink`), Chromium `159.0.8154.58`, Node `v26.14.0`, Rust/Cargo `1.100.1` (`reqwest 0.12.28`, `rustls-tls`)
-- **Dates:** Phase 1 & Phase 2 executed 2026-12-17 (live probes 13:53–13:57 UTC)
+- **Dates:** Phase 1 & Phase 2 executed 2026-12-17 (live probes 13:53–13:57 UTC; retry 15:09 UTC)
 
 ## Verdict
 
@@ -13,7 +13,7 @@
 
 ImgBB publishes an official API (`POST https://api.imgbb.com/1/upload`), its terms do not prohibit voluntary user-initiated self-hosted personal uploads (with major license/privacy caveats below), and live Phase 2 probes proved that `api.imgbb.com` accepts the API key in the `multipart/form-data` body and returns `Access-Control-Allow-Origin: *` on HTTP 400 JSON responses readable from Chromium on a separate origin.
 
-However, **every authenticated live upload attempt failed** with HTTP `400`, `code: 100`, `"Imgbb is currently down for maintenance."` across Chromium, Rune (`reqwest`), and the exact documented base64 `POST` example over a 4-minute window (13:53–13:57 UTC) while `https://imgbb.com/` served HTTP `200 OK` without a maintenance banner. Because no live `200 OK` upload succeeded, success-response CORS readability, public link validation, signed-out retrieval, format/byte preservation, non-image API enforcement, and `expiration` auto-deletion remain **unproven**. Per #153, a recommendation must be withheld.
+However, **every authenticated live upload attempt failed** with HTTP `400`, `code: 100`, `"Imgbb is currently down for maintenance."` across two separate windows 76 minutes apart (13:53–13:57 UTC and retry at 15:09 UTC), covering Chromium, Rune (`reqwest`), and the exact documented base64 `POST` example while `https://imgbb.com/` served HTTP `200 OK` without a maintenance banner. Because no live `200 OK` upload succeeded, success-response CORS readability, public link validation, signed-out retrieval, format/byte preservation, non-image API enforcement, and `expiration` auto-deletion remain **unproven**. Per #153, a recommendation must be withheld.
 
 ---
 
@@ -74,9 +74,9 @@ Zero production code was modified. `node research/providers/imgbb/run-offline-ch
 
 ---
 
-## 4. Phase 2 Authorized Live Evidence (2026-12-17, 13:53–13:57 UTC)
+## 4. Phase 2 Authorized Live Evidence (2026-12-17, 13:53–13:57 UTC & 15:09 UTC Retry)
 
-Executed with explicit user authorization and a privately supplied 32-char hex ImgBB API key (`request_secret` `delivery: "file"`, deleted immediately afterward).
+Executed with explicit user authorization and privately supplied 32-char hex ImgBB API keys (`request_secret` `delivery: "file"`, each deleted immediately afterward).
 
 | Probe (UTC) | Client | Payload & key placement | HTTP | `ACAO` | `Set-Cookie` | Redirect | Readable in client? | ImgBB JSON error |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -87,8 +87,10 @@ Executed with explicit user authorization and a privately supplied 32-char hex I
 | 13:53:14 | Chromium (`http://127.0.0.1:<port>`) | 1,108 B random PNG, synthetic invalid key in query | `400` | `*` (CORS) | `0` | No | **Yes** (`responseType: "cors"`) | `code: 100`, `"Invalid API v1 key."` |
 | 13:56 | Rune (`reqwest 0.12`/`rustls-tls`) | 34 B lossless WebP, `expiration=120`, `key` in form body | `400` | `*` | `0` | No | **Yes** | `code: 100`, `"Imgbb is currently down for maintenance."` |
 | 13:57 | Node `fetch` sanity check | Documented base64 1×1 GIF from `api.imgbb.com`, `expiration=120`, `key` in query | `400` | `*` | `0` | No | **Yes** | `code: 100`, `"Imgbb is currently down for maintenance."` |
+| 15:09:36 | Chromium (`http://127.0.0.1:<port>`) | 1,108 B random PNG, `expiration=120`, `key` in form body (retry) | `400` | `*` (CORS) | `0` | No | **Yes** (`responseType: "cors"`) | `code: 100`, `"Imgbb is currently down for maintenance."` |
+| 15:09:36 | Rune (`reqwest 0.12`/`rustls-tls`) | 34 B lossless WebP, `expiration=120`, `key` in form body (retry) | `400` | `*` | `0` | No | **Yes** | `code: 100`, `"Imgbb is currently down for maintenance."` |
 
-Control observation at 13:55:43 UTC: `GET https://imgbb.com/` returned `HTTP/2 200` with no maintenance notice.
+Control observation at 13:55:43 UTC: `GET https://imgbb.com/` returned `HTTP/2 200` with no maintenance notice. The 15:09 UTC retry stopped immediately after one form-body attempt per client as instructed.
 
 ### Key findings from Phase 2
 

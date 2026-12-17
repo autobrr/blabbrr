@@ -74,11 +74,14 @@ try {
     return JSON.parse(stdout)
   }
 
-  // 1. Chromium (separate local origin): ~1 KB PNG, try key in multipart form body first.
+  // 1. Chromium (separate local origin): ~1 KB PNG, key in multipart form body.
   const browserForm = await runBrowser(["--key-placement", "form", "--kind", "png", "--expiration", String(expiration)])
+  const isMaintenance = (msg) => typeof msg === "string" && /maintenance/i.test(msg)
+  const browserHitMaintenance = isMaintenance(browserForm?.probe?.parsed?.providerError?.message)
+
   let browserQuery = null
   let effectiveKeyPlacement = "form"
-  if (!browserForm.probe.ok && browserForm.probe.httpStatus === 400) {
+  if (!browserForm.probe.ok && browserForm.probe.httpStatus === 400 && !browserHitMaintenance) {
     effectiveKeyPlacement = "query"
     browserQuery = await runBrowser(["--key-placement", "query", "--kind", "png", "--expiration", String(expiration)])
   }
@@ -104,6 +107,7 @@ try {
   ]
   if (effectiveKeyPlacement === "query") runeArgs.push("--key-in-query")
   const runeWebp = await runRune(runeArgs)
+  const runeHitMaintenance = isMaintenance(runeWebp?.providerError?.message)
 
   // Read private URL from last record to verify signed-out retrieval from Rune reqwest
   const privateLines = fs.existsSync(privateOut)
@@ -129,60 +133,66 @@ try {
     runeSignedOutViewer = await runRune(["fetch", "--url-file", urlFile])
   }
 
-  // 3. Expected refusal: 32-byte plain text file via Rune (expiration=60 safety net)
-  const txtPath = path.join(tmpDir, "probe.txt")
-  fs.writeFileSync(txtPath, "blabbrr-imgbb-non-image-probe\n")
-  const nonImageArgs = [
-    "upload",
-    "--endpoint",
-    "https://api.imgbb.com/1/upload",
-    "--file",
-    txtPath,
-    "--mime",
-    "text/plain",
-    "--key-file",
-    keyFile,
-    "--expiration",
-    "60",
-    "--private-out",
-    privateOut,
-  ]
-  if (effectiveKeyPlacement === "query") nonImageArgs.push("--key-in-query")
-  const runeNonImage = await runRune(nonImageArgs)
-
-  // 4. Expected refusal: invalid synthetic key via Chromium (checks CORS & error JSON on 400)
-  const badKeyPath = path.join(tmpDir, "invalid.key")
-  fs.writeFileSync(badKeyPath, "invalid-synthetic-key-probe\n", { mode: 0o600 })
-  const { stdout: badKeyStdout } = await execFileAsync(
-    process.execPath,
-    [
-      path.join(__dirname, "browser-probe.mjs"),
-      "--live",
-      "--allow-live",
+  // Stop after one attempt per client if the API is still down for maintenance.
+  let runeNonImage = null
+  let browserBadKey = null
+  if (!(browserHitMaintenance && runeHitMaintenance)) {
+    // 3. Expected refusal: 30-byte plain text file via Rune (expiration=60 safety net)
+    const txtPath = path.join(tmpDir, "probe.txt")
+    fs.writeFileSync(txtPath, "blabbrr-imgbb-non-image-probe\n")
+    const nonImageArgs = [
+      "upload",
+      "--endpoint",
+      "https://api.imgbb.com/1/upload",
+      "--file",
+      txtPath,
+      "--mime",
+      "text/plain",
       "--key-file",
-      badKeyPath,
-      "--key-placement",
-      effectiveKeyPlacement,
-      "--kind",
-      "png",
+      keyFile,
       "--expiration",
       "60",
-    ],
-    { encoding: "utf8" },
-  )
-  const browserBadKey = JSON.parse(badKeyStdout)
+      "--private-out",
+      privateOut,
+    ]
+    if (effectiveKeyPlacement === "query") nonImageArgs.push("--key-in-query")
+    runeNonImage = await runRune(nonImageArgs)
 
-  // 5. Wait for expiration and verify post-expiry status on both uploaded images
+    // 4. Expected refusal: invalid synthetic key via Chromium (checks CORS & error JSON on 400)
+    const badKeyPath = path.join(tmpDir, "invalid.key")
+    fs.writeFileSync(badKeyPath, "invalid-synthetic-key-probe\n", { mode: 0o600 })
+    const { stdout: badKeyStdout } = await execFileAsync(
+      process.execPath,
+      [
+        path.join(__dirname, "browser-probe.mjs"),
+        "--live",
+        "--allow-live",
+        "--key-file",
+        badKeyPath,
+        "--key-placement",
+        effectiveKeyPlacement,
+        "--kind",
+        "png",
+        "--expiration",
+        "60",
+      ],
+      { encoding: "utf8" },
+    )
+    browserBadKey = JSON.parse(badKeyStdout)
+  }
+
+  // 5. Wait for expiration and verify post-expiry status on any uploaded images
   let postExpiryChecks = null
-  if (!skipExpiryWait) {
+  const browserRecord = [...privateLines].reverse().find((r) => r.client === "chromium-separate-origin" && r.privateLinks?.url)
+  const storedTargets = [
+    ["browser-png", browserForm.probe.ok || browserQuery?.probe?.ok ? browserRecord : null],
+    ["rune-webp", runeWebp.ok ? runeRecord : null],
+  ].filter(([, rec]) => Boolean(rec?.privateLinks))
+
+  if (!skipExpiryWait && storedTargets.length > 0) {
     await new Promise((r) => setTimeout(r, waitExpiryMs))
     postExpiryChecks = []
-    const browserRecord = [...privateLines].reverse().find((r) => r.client === "chromium-separate-origin" && r.privateLinks?.url)
-    for (const [label, rec] of [
-      ["browser-png", browserRecord],
-      ["rune-webp", runeRecord],
-    ]) {
-      if (!rec?.privateLinks) continue
+    for (const [label, rec] of storedTargets) {
       const entry = { label }
       for (const field of ["url", "url_viewer"]) {
         if (!rec.privateLinks[field]) continue
