@@ -13,6 +13,7 @@ import { TooltipProvider } from "@/ui/primitives"
 import { AppNotices, AppShell } from "@/ui/shell"
 import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
 
+import { browserSignIn } from "./oidc"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
 
@@ -35,7 +36,8 @@ const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
 const session = createSession({ api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered })
-followNotifications(session, asked)
+const signIn = await browserSignIn(session)
+if (signIn) followNotifications(session, asked)
 const alerts = createAlerts({ api, port: browserPushPort() })
 let previous = remembered
 let live = false
@@ -56,18 +58,22 @@ if (root === null) {
   throw new Error("index.html has no #root element")
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queries}>
-      <ServicesProvider services={{ session, lookups: api, alerts }}>
-        <ThemeProvider controller={theme}>
-          <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
-            <AppShell />
-            <AppNotices />
-          </TooltipProvider>
-        </ThemeProvider>
-      </ServicesProvider>
-    </QueryClientProvider>
-  </StrictMode>,
-)
-registerServiceWorker()
+if (signIn === null) {
+  window.close()
+} else {
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={queries}>
+        <ServicesProvider services={{ session, lookups: api, alerts, signIn }}>
+          <ThemeProvider controller={theme}>
+            <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
+              <AppShell />
+              <AppNotices />
+            </TooltipProvider>
+          </ThemeProvider>
+        </ServicesProvider>
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+  registerServiceWorker()
+}

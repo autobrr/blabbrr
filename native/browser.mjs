@@ -20,7 +20,7 @@ const known = [...paired, ...helpers, ...external, ...suites].map(name => name +
 const files = globSync("**/*.{mjs,js,cjs,ts,mts,cts}", { cwd: "web/e2e" })
 assert.deepEqual(known.sort(), files.sort(), "Register every browser scenario in native/browser.mjs")
 
-const variants = new Map([["scroll", "--phone"], ["themes", "--phone"]])
+const variants = new Map([["oidc", "--auto"], ["scroll", "--phone"], ["themes", "--phone"]])
 if (process.env.BLABBRR__TEST_WEBKIT === "1") variants.set("viewport", "--webkit")
 const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--still"], ["members", "--quiet"], ["menus", "--quiet"], ["quotes", "--quiet"], ["runs", "--still"], ["scroll", "--quiet"], ["topics", "--still"]])
 const labels = new Map([["colours", "colour"], ["networks", "network"], ["themes", "theme"]])
@@ -31,6 +31,7 @@ const large = new Set(["panes", "scroll", "chat", "search"])
 async function check(name, variant, env = {}) {
   const id = [name, variant].filter(Boolean).join(" ")
   const demo = ["bash", "native/demo.sh"]
+  if (variant === "--auto") demo.push("--base")
   if (options.has(name)) demo.push(options.get(name))
   if (!large.has(name) && name !== "account") demo.push("--small")
   const command = [...demo, "bash", "native/check.sh", "browser", name]
@@ -50,7 +51,12 @@ async function check(name, variant, env = {}) {
 async function scenario(name, env) {
   if (name === "oidc") {
     const port = env?.BLABBRR__DEMO_PORT ?? process.env.BLABBRR__DEMO_PORT ?? 7495
-    return withProvider(`http://127.0.0.1:${port}/api/auth/oidc/callback`, config => check(name, undefined, { ...env, ...config }))
+    for (const variant of [undefined, variants.get(name)]) {
+      const base = variant ? "/irc/blabbrr/" : "/"
+      await withProvider(`http://127.0.0.1:${port}${base}api/auth/oidc/callback`, config =>
+        check(name, variant, { ...env, ...config, BLABBRR__OIDC_AUTO_REDIRECT: String(!!variant) }))
+    }
+    return
   }
   if (variants.has(name)) await check(name, variants.get(name), env)
   await check(name, undefined, env)

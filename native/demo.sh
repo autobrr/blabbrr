@@ -13,7 +13,8 @@ done
 address=127.0.0.1:$BLABBRR__DEMO_PORT
 base=/
 demo=(./blabbrr demo)
-if [[ ${1:-} == --account ]]; then
+if [[ ${1:-} == --account || ${1:-} == --base ]]; then
+    layout=$1
     shift
     base=/irc/blabbrr/
 elif [[ ${1:-} == --quiet ]]; then
@@ -54,7 +55,7 @@ fi
 
 password=$(openssl rand -hex 20)
 seed=250000
-if [[ $base != / ]]; then
+if [[ ${layout:-} == --account ]]; then
     seed=5000
 elif [[ ${1:-} == --fresh ]]; then
     shift
