@@ -2566,6 +2566,47 @@ describe("uploads", () => {
     expect(built.settings).toEqual([])
   })
 
+  it.each(["unavailable", "rejected", "empty"])("stops a transparent image selected for JPEG when the PNG fallback is %s", async failure => {
+    let released = 0
+    const image = { ...file("private.png"), header: [137, 80, 78, 71, 13, 10, 26, 10], release: () => { released++ } }
+    const formats: string[] = []
+    const built = await connectedImages((_, job) => {
+      formats.push(job.format)
+      if (job.format === "jpeg") return Promise.resolve("transparent")
+      if (failure === "rejected") return Promise.reject(Error("PNG failed"))
+      return Promise.resolve(failure === "empty" ? file("empty", 0) : "unavailable")
+    })
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 1, imageFormat: "jpeg" } })
+    const batch = built.session.attach(1, [image], () => undefined)
+    await built.flush()
+    expect(formats).toEqual(["jpeg", "png"])
+    expect(progress(built)).toMatchObject({ name: image.name, failure: "prepare" })
+    await batch
+    expect(built.uploads).toHaveLength(0)
+    expect(released).toBe(1)
+    built.session.cancelUpload(1)
+    expect(progress(built)).toBeUndefined()
+  })
+
+  it("asks where to retry after a failed transparent PNG loses its chosen destination", async () => {
+    const built = await connectedImages((_, job) => Promise.resolve(job.format === "jpeg" ? "transparent" : "unavailable"))
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 1, imageFormat: "jpeg" } })
+    built.emit({ type: "destinations", list: collection(photos) })
+    const image = { ...file("private.png"), header: [137, 80, 78, 71, 13, 10, 26, 10] }
+    const batch = built.session.attach(1, [image], () => undefined)
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await batch
+    const failure = progress(built)
+    if (!failure || !("attempt" in failure)) throw Error("No retry")
+    expect(failure.failure).toBe("prepare")
+    built.emit({ type: "destinations", list: collection() })
+    const retry = built.session.attach(1, [image], () => undefined, failure.attempt)
+    expect(prompt(built)).toMatchObject({ kind: "route", names: ["Built-in hosting"] })
+    built.session.answerUpload(1, prompt(built).id, false)
+    await retry
+    expect(built.uploads).toHaveLength(0)
+  })
+
   it("offers a working full-size encoder when both PNG and WebP are unavailable", async () => {
     const built = await connectedImages((_, job) => {
       if (job.format !== "jpeg") return Promise.resolve("unavailable")

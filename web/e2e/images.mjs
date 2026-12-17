@@ -35,7 +35,21 @@ try {
     assert.equal(response.headers()["content-type"], "image/" + format)
     const bytes = await response.body()
     assert(!bytes.includes("SYNTH_GPS"))
-    if (format === "webp") assert(bytes.includes("VP8 "))
+    if (format === "webp") {
+      assert.equal(bytes.readUInt32LE(4) + 8, bytes.length)
+      const chunks = []
+      for (let at = 12; at < bytes.length;) {
+        const size = bytes.readUInt32LE(at + 4)
+        chunks.push(bytes.toString("ascii", at, at + 4))
+        at += 8 + size + (size & 1)
+      }
+      assert.deepEqual(chunks, ["VP8X", "ALPH", "VP8 "])
+      assert.equal(bytes[20], 0x10, "only the alpha flag is set")
+    } else if (format === "png") {
+      for (let at = 8; at < bytes.length; at += 12 + bytes.readUInt32BE(at)) {
+        assert(["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].includes(bytes.toString("ascii", at + 4, at + 8)))
+      }
+    }
     const pixels = await page.evaluate(async url => {
       const image = await createImageBitmap(await (await fetch(url)).blob())
       const canvas = new OffscreenCanvas(image.width, image.height)
@@ -106,6 +120,15 @@ try {
       const bytes = await (await context.request.get(url)).body()
       assert.equal(bytes.readUInt16BE(), 0xffd8)
       assert(!bytes.includes("Exif") && !bytes.includes("xmpmeta"))
+      for (let at = 2; bytes[at + 1] !== 0xda; at += 2 + bytes.readUInt16BE(at + 2)) {
+        assert.equal(bytes[at], 0xff)
+        const marker = bytes[at + 1]
+        assert.notEqual(marker, 0xfe)
+        if (marker >= 0xe0 && marker <= 0xef) {
+          assert.equal(marker, 0xe0)
+          assert.equal(bytes.toString("ascii", at + 4, at + 9), "JFIF\0")
+        }
+      }
       sizes.push(bytes.length)
     }
     assert(sizes[1] > sizes[0])

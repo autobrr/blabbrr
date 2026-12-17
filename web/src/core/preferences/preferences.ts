@@ -35,7 +35,8 @@ export function asked(book: Book, change: PreferencesChange): Step {
 export function answered(book: Book, outcome: Outcome): Step {
   const settled = "saved" in outcome ? heard(book, outcome.saved) : { ...book, problem: outcome.problem }
   const imageKeys = ["imageMode", "imageFormat", "imageQuality", "imageEdge"] as const
-  const missed = "saved" in outcome && imageKeys.some(key => book.sending?.[key] !== undefined && book.sending[key] !== outcome.saved[key])
+  const missed = "saved" in outcome && imageKeys.some(key =>
+    book.queued?.[key] === undefined && book.sending?.[key] !== undefined && book.sending[key] !== outcome.saved[key])
   const problem = missed ? "The server didn’t save your image settings. Check that it’s up to date." : settled.problem
   return { book: { ...settled, problem, sending: book.queued, queued: null }, send: book.queued }
 }
