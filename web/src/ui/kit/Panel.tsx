@@ -14,7 +14,7 @@ type Props = {
 }
 
 const frame =
-  "top-(--panel-gap) flex max-h-[min(46rem,calc(100dvh-2*var(--panel-gap)))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-none max-sm:top-[var(--visible-top,0px)] max-sm:h-[var(--visible-height,100dvh)] max-sm:max-h-none max-sm:w-screen max-sm:rounded-none max-sm:border-0"
+  "top-(--panel-gap) flex max-h-[min(46rem,calc(100dvh-2*var(--panel-gap)))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-none max-sm:top-[var(--visible-top,0px)] max-sm:h-[var(--visible-height,100dvh)] max-sm:max-h-none max-sm:w-screen max-sm:rounded-none max-sm:border-0 max-sm:transition-none"
 
 export function Panel({ open, onClose, name, title, children }: Props) {
   const small = !useMediaQuery("(min-width: " + String(layout.split) + "rem)")

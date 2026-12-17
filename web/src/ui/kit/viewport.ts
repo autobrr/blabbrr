@@ -21,9 +21,16 @@ function revealField(field: Element) {
   const container = field.closest(".sheet-body, .gate, [data-slot='alert-dialog-content']")
   if (!container) return
   const bounds = container.getBoundingClientRect()
-  const input = field.getBoundingClientRect()
-  if (input.top < bounds.top) container.scrollTop += Math.floor(input.top - bounds.top)
-  else if (input.bottom > bounds.bottom) container.scrollTop += Math.ceil(input.bottom - bounds.bottom)
+  const style = getComputedStyle(container)
+  const top = bounds.top + (parseFloat(style.scrollPaddingTop) || 0)
+  const bottom = bounds.bottom - (parseFloat(style.scrollPaddingBottom) || 0)
+  const group = field.closest(".form-field")?.getBoundingClientRect()
+  const input = group && group.height <= bottom - top ? group : field.getBoundingClientRect()
+  const form = field.closest("form")
+  const end = form && container.contains(form) ? form.getBoundingClientRect().bottom : input.bottom
+  const target = end - input.top <= bottom - top ? end : input.bottom
+  if (input.top < top) container.scrollTop += Math.floor(input.top - top)
+  else if (target > bottom) container.scrollTop += Math.ceil(target - bottom)
 }
 
 export function followVisibleHeight(host: Host): () => void {
@@ -35,7 +42,7 @@ export function followVisibleHeight(host: Host): () => void {
   const style = host.document.body.style
   const standalone = host.matchMedia("(display-mode: standalone)").matches
   let shown = 0
-  const update = () => {
+  const update = (event?: Event) => {
     const field = host.document.activeElement
     const editing = field?.matches(typedIn) === true
     const layoutHeight = page.clientHeight || host.innerHeight
@@ -45,7 +52,7 @@ export function followVisibleHeight(host: Host): () => void {
     style.setProperty(keyboardHeightProperty, `${covered}px`)
     const top = viewport.scale <= 1 ? Math.min(covered, Math.max(0, viewport.offsetTop)) : 0
     style.setProperty(visibleTopProperty, `${top}px`)
-    if (height < shown && viewport.scale <= 1 && editing) {
+    if (viewport.scale <= 1 && editing && (height < shown || (covered > 0 && event?.type === "focusin"))) {
       revealField(field)
     }
     shown = height
@@ -55,8 +62,8 @@ export function followVisibleHeight(host: Host): () => void {
   const { signal } = controller
   host.addEventListener("pageshow", update, { signal })
   host.addEventListener("resize", update, { signal })
+  host.addEventListener("focusin", update, { signal })
   if (standalone) {
-    host.addEventListener("focusin", update, { signal })
     host.addEventListener("focusout", update, { signal })
     host.addEventListener("visibilitychange", update, { capture: true, signal })
   }

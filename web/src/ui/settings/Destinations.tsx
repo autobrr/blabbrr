@@ -52,7 +52,7 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
   const [work, run] = useWork()
   const busy = work.kind === "checking"
   return (
-    <form ref={form} className="grid gap-3" aria-busy={busy} onSubmit={event => {
+    <form ref={form} className="grid gap-3" autoComplete="off" aria-busy={busy} onSubmit={event => {
       event.preventDefault()
       run(async () => {
         if ("remove" in action) await session.submitForm(session.removeDestination(action.remove.version))

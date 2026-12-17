@@ -1,4 +1,4 @@
-import { openPage } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, context, page, problems } = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
@@ -286,6 +286,34 @@ check(homeScreen.foot === "46px" && homeScreen.composer === "43.6px", "on the Ho
 check(keyboard.foot === "12px" && keyboard.composer === "9.6px", "with the keyboard up, the pinned button and the composer sit right on the keyboard, with no room left for the hidden home bar", JSON.stringify(keyboard))
 await page.getByRole("button", { name: "Close", exact: true }).click()
 await setup.waitFor({ state: "detached" })
+
+const settings = await openSettings(page, "uploads")
+await settings.getByRole("button", { name: "Add a destination" }).tap()
+await settle()
+await fieldsZoomFree("in the destination editor")
+const key = settings.getByLabel("Upload-only API key")
+await key.fill("fixture-key")
+const keyMasked = await key.evaluate(field => field.type === "text" && field.autocomplete === "off" &&
+  field.form.autocomplete === "off" && field.hasAttribute("data-1p-ignore") &&
+  getComputedStyle(field).getPropertyValue("-webkit-text-security") === "disc")
+check(keyMasked, "the destination key is masked and opts out of password managers like a network key")
+for (const label of ["Upload URL", "Public file URL", "Upload-only API key"]) {
+  const field = settings.getByLabel(label, { exact: true })
+  await field.evaluate(input => input.focus({ preventScroll: true }))
+  await iosKeyboard(360, 60)
+  await settle()
+  const position = await field.evaluate(input => {
+    const body = input.closest(".sheet-body").getBoundingClientRect()
+    const rect = input.closest(".form-field").getBoundingClientRect()
+    return { top: rect.top, bottom: rect.bottom, start: body.top, end: body.bottom, focused: document.activeElement === input, page: window.scrollY }
+  })
+  check(position.focused && position.page === 0 && position.start >= 60 && position.end <= 420 &&
+    position.top >= position.start && position.bottom <= position.end, label + " and its help stay above the phone keyboard", JSON.stringify(position))
+}
+const save = await settings.getByRole("button", { name: "Save", exact: true }).boundingBox()
+check(save.y >= 60 && save.y + save.height <= 420, "Save stays above the keyboard when entering the key", JSON.stringify(save))
+await iosKeyboard(null)
+await dismissPanel(page, "settings")
 
 await page.setViewportSize({ width: 375, height: 667 })
 if ((await page.locator(".panes[data-shown='start']").count()) === 0) {

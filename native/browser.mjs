@@ -35,6 +35,7 @@ async function check(name, variant, env = {}) {
   if (options.has(name)) demo.push(options.get(name))
   if (!large.has(name) && name !== "account") demo.push("--small")
   if (name === "images") env = { ...env, BLABBRR__UPLOAD_LIMIT: "1" }
+  if (name === "phone") env = { ...env, BLABBRR__EXTERNAL_UPLOADS_ENABLED: "true" }
   const command = [...demo, "bash", "native/check.sh", "browser", name]
   if (variant) command.push(variant)
   const receipts = []
