@@ -39,6 +39,7 @@ mod settings;
 mod stage;
 mod theme;
 mod topic;
+mod tray;
 use blabbrr_core::{
     PendingReply, QuoteMode, RoleMark,
     layout::{self, Placement},
@@ -49,6 +50,8 @@ use serde_json::{Value, json};
 use theme::*;
 
 include!(concat!(env!("BLABBRR__BINDINGS"), "/desktop.rs"));
+
+const ICON: &[u8] = include_bytes!("../../../web/public/icon-512.png");
 
 #[derive(Default)]
 enum SignIn {
@@ -74,6 +77,7 @@ struct Window {
     changing_password: Option<(u64, String)>,
     alerts: alerts::Alerts,
     device: Option<Box<dyn alerts::Device>>,
+    tray: tray::Tray,
     notices: notices::Notices,
     copied: HashMap<u64, f64>,
     flash: Option<message::Flash>,
@@ -833,6 +837,8 @@ fn app() -> App<Window> {
         }
     })
     .on_key_capture(Window::panel_shortcut)
+    .on_close_request(Window::close_requested)
+    .turn_scope(|_| {}, Window::refresh_tray)
     .chrome(rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
@@ -853,8 +859,7 @@ fn main() {
     }
     rune::set_app_id(APP_ID);
     #[cfg(not(target_os = "macos"))]
-    rune::set_app_icon(include_bytes!("../../../web/public/icon-512.png").as_slice())
-        .expect("bundled blabbrr icon");
+    rune::set_app_icon(ICON).expect("bundled blabbrr icon");
     app().run();
 }
 
