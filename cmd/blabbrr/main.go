@@ -29,7 +29,6 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/icons"
-	"github.com/s0up4200/blabbrr/internal/oidc"
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
@@ -46,9 +45,7 @@ const (
 )
 
 type settings struct {
-	OIDCEnabled                                 bool
-	OIDC                                        oidc.Config
-	AllowedSubject, AllowedEmail                string
+	OIDC                                        oidcSettings
 	HistoryCompression                          string
 	Listen                                      string
 	DataDir                                     string
@@ -99,25 +96,11 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports")
 	root.PersistentFlags().String("history-compression", "all", "compress older history on the server and during import (all, announce or off)")
 	root.PersistentFlags().String("public-url", "", "whole address other people open this server at, with any path, used in links to uploaded files; defaults to the address you opened it at")
-	root.PersistentFlags().Bool("oidc-enabled", false, "offer OpenID Connect sign-in to the existing account")
-	root.PersistentFlags().String("oidc-issuer", "", "OpenID Connect issuer URL")
-	root.PersistentFlags().String("oidc-client-id", "", "registered client ID")
-	root.PersistentFlags().String("oidc-client-secret", "", "registered client secret")
-	root.PersistentFlags().String("oidc-redirect-url", "", "public callback URL ending in /api/auth/oidc/callback")
-	root.PersistentFlags().String("oidc-allowed-subject", "", "restrict sign-in to this exact provider subject")
-	root.PersistentFlags().String("oidc-allowed-email", "", "restrict sign-in to this verified email address")
+	oidcFlags(root.PersistentFlags())
 	bind(root.PersistentFlags())
 	load := func() settings {
 		return settings{
-			OIDCEnabled: config.GetBool("oidc-enabled"),
-			OIDC: oidc.Config{
-				Issuer:       config.GetString("oidc-issuer"),
-				ClientID:     config.GetString("oidc-client-id"),
-				ClientSecret: config.GetString("oidc-client-secret"),
-				RedirectURL:  config.GetString("oidc-redirect-url"),
-			},
-			AllowedSubject:     config.GetString("oidc-allowed-subject"),
-			AllowedEmail:       config.GetString("oidc-allowed-email"),
+			OIDC:               loadOIDC(config),
 			HistoryCompression: config.GetString("history-compression"),
 			Listen:             config.GetString("listen"),
 			DataDir:            config.GetString("data-dir"),
@@ -180,22 +163,11 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err != nil {
 		return err
 	}
-	var provider *oidc.Provider
-	var policy auth.OIDCPolicy
-	if config.OIDCEnabled {
-		provider, err = oidc.New(config.OIDC, base.OIDCCallback())
-		if err != nil {
-			return err
-		}
-		policy, err = auth.NewOIDCPolicy(config.OIDC.Issuer, config.AllowedSubject, config.AllowedEmail)
-		if err != nil {
-			return err
-		}
-		if config.AllowedSubject == "" && config.AllowedEmail == "" {
-			log.Warn().Msg("Everyone the provider admits to this client can read the same private chats and use the same IRC connections.")
-		}
-	}
 	public, err := api.ParsePublic(config.PublicURL)
+	if err != nil {
+		return err
+	}
+	provider, options, err := config.OIDC.configure(base, public, log)
 	if err != nil {
 		return err
 	}
@@ -264,7 +236,10 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		}
 	}
 	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
-	accounts := auth.New(store, auth.Options{OIDC: policy})
+	accounts := auth.New(store, options)
+	if err := accounts.ApplyPolicy(ctx); err != nil {
+		return fmt.Errorf("apply sign-in policy: %w", err)
+	}
 	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{CheckSession: api.PushEligibility(accounts), Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
 	if err != nil {
 		return err
@@ -286,6 +261,9 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	}
 
 	group, groupCtx := errgroup.WithContext(ctx)
+	if provider != nil {
+		group.Go(func() error { return provider.Run(groupCtx) })
+	}
 	group.Go(func() error { return chat.Run(groupCtx) })
 	group.Go(func() error {
 		return store.Checkpoint(groupCtx, func(err error) {

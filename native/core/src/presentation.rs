@@ -711,7 +711,7 @@ pub struct ExampleLine {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountPanel {
-    pub fields: [PasswordInput; 3],
+    pub fields: Vec<PasswordInput>,
     pub password: String,
     pub change: String,
     pub changing: String,
@@ -1548,8 +1548,17 @@ pub struct GatePanel {
     pub hint: Option<String>,
     pub fields: Vec<GateInput>,
     pub remember: Option<String>,
-    pub action: String,
+    pub action: Option<String>,
+    pub oidc: Option<ProviderAction>,
     pub disabled: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAction {
+    pub action: String,
+    pub unavailable: Option<String>,
+    pub web_only: String,
 }
 
 #[derive(Deserialize, Debug)]

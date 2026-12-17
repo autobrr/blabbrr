@@ -220,6 +220,7 @@ const api = createApi({
 
 type Input =
   | { op: "start"; preferred: number | null; site: string }
+  | { op: "retryProvider" }
   | { op: "authenticate"; login: SignIn }
   | { op: "operator"; name: string; password: string }
   | { op: "cancelOperator" }
@@ -374,6 +375,7 @@ export function input(raw: string) {
     case "restoreSends": { session.restoreSends(event.sends); return; }
     case "operator": void session.signInOperator(event.name, event.password); return
     case "cancelOperator": session.cancelOperator(); return
+    case "retryProvider": void session.retryProvider(); return
     case "authenticate": {
       const mode = session.getState().auth
       if (mode !== "locked" && mode !== "setup") return
@@ -628,7 +630,7 @@ function answer(request: QueryInput) {
   if (request.kind === "gate" || request.kind === "gateProblem") {
     const mode = session.getState().auth
     if (mode !== "locked" && mode !== "setup") return null
-    if (request.kind === "gate") return gatePanel(mode, request.checking)
+    if (request.kind === "gate") return gatePanel(mode, request.checking, session.getState().access)
     const problem = gateProblem(mode, request.lengths, request.same)
     return problem ? { invalid: problem } : "valid"
   }
@@ -651,7 +653,7 @@ function answer(request: QueryInput) {
           }
         })
       : []
-    const account = panel.shown === "account" ? accountPanel(state.username) : null
+    const account = panel.shown === "account" ? accountPanel(state.username, state.method, state.access.mode) : null
     const device = () => {
       switch (request.device) {
         case "blocked": return { hint: "Notifications are blocked for blabbrr on this device.", action: null }

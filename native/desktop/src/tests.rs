@@ -4896,6 +4896,44 @@ fn window_focus_during_sign_in() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies an OpenID Connect session and a discovery outage"]
+fn provider_account() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.synced);
+    let text = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+    };
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Account");
+    assert_eq!(
+        text(&rt, "setting-hint-0").as_deref(),
+        web["method"].as_str()
+    );
+    assert!(rt.find("save-password").is_none());
+    edit_click(&mut rt, "logout");
+    wait_until(&mut rt, |rt| rt.find("retry-provider").is_some());
+    assert_eq!(text(&rt, "gate-oidc").as_deref(), web["status"].as_str());
+    let views = web["views"].as_array().unwrap();
+    assert_eq!(views.len(), 5);
+    for view in views {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        compare_boxes(&rt, &rt.elements(), &view["boxes"], width);
+    }
+    click(&mut rt, "retry-provider");
+    wait_until(&mut rt, |rt| rt.find("retry-provider").is_none());
+    assert!(text(&rt, "gate-oidc").unwrap().contains("OpenID Connect"));
+    assert!(rt.find("password").is_none() && rt.find("login").is_none());
+}
+
+#[test]
 #[ignore = "make rune-check starts an empty local server"]
 fn account_with_the_demo() {
     let web: Value = serde_json::from_str(

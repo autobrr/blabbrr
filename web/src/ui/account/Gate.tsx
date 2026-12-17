@@ -12,18 +12,19 @@ export function Gate({ mode }: { readonly mode: GateMode }) {
   const [draft, setDraft] = useState({ username: "", password: "", again: "" })
   const [remember, setRemember] = useState(true)
   const [work, run] = useWork()
-  const provider = useSessionState((state) => state.oidc)
-  const panel = gatePanel(mode, work.kind === "checking", provider)
-  const [failed] = useState(() => provider && new URLSearchParams(location.search).get("signin") === "failed")
+  const access = useSessionState((state) => state.access)
+  const panel = gatePanel(mode, work.kind === "checking", access)
+  const [failed, setFailed] = useState(() => panel.oidc !== undefined && new URLSearchParams(location.search).get("signin") === "failed")
   useEffect(() => {
     if (!failed) return
     const url = new URL(location.href)
     url.searchParams.delete("signin")
     history.replaceState(history.state, "", url)
   }, [failed])
-  const problem = work.kind === "refused" ? work.reason : failed ? panel.oidc?.failed : undefined
+  const problem = work.kind === "refused" ? work.reason : failed && !panel.oidc?.unavailable ? panel.oidc?.failed : undefined
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (!panel.action || panel.disabled) return
     const form = event.currentTarget
     run(async () => {
       const { password, again } = draft
@@ -62,16 +63,23 @@ export function Gate({ mode }: { readonly mode: GateMode }) {
             <span>{panel.remember}</span>
           </Label>
         )}
-        <p className="form-error" role="alert" data-shown={problem ? "" : undefined}>
-          {problem ?? " "}
-        </p>
-        <Button type="submit" disabled={panel.disabled}>{panel.action}</Button>
+        {(panel.action || problem) && (
+          <p className="form-error" role="alert" data-shown={problem ? "" : undefined}>
+            {problem ?? " "}
+          </p>
+        )}
+        {panel.action && <Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}
+        {panel.oidc?.unavailable && <p className="setup-hint" role="status">{panel.oidc.unavailable}</p>}
         {panel.oidc && (
           <Button
             type="button"
-            variant="outline"
+            variant={panel.action ? "outline" : "default"}
             disabled={panel.disabled}
-            onClick={() => location.assign(new URL(`api/auth/oidc/start?remember=${remember}`, document.baseURI))}
+            onClick={() => {
+              setFailed(false)
+              if (panel.oidc?.unavailable) void session.retryProvider()
+              else location.assign(new URL(`api/auth/oidc/start?remember=${remember}`, document.baseURI))
+            }}
           >
             {panel.oidc.action}
           </Button>

@@ -13,7 +13,9 @@ export function AccountSettings() {
   const username = useSessionState((state) => state.username)
   const passwordId = useId()
   const deviceId = useId()
-  const panel = accountPanel(username)
+  const method = useSessionState((state) => state.method)
+  const mode = useSessionState((state) => state.access.mode)
+  const panel = accountPanel(username, method, mode)
   const [draft, setDraft] = useState(empty)
   const [changing, change] = useWork()
   const [leaving, leave] = useWork()
@@ -37,27 +39,29 @@ export function AccountSettings() {
 
   return (
     <>
-      <section className="setting" aria-labelledby={passwordId}>
-        <h3 id={passwordId}>{panel.password}</h3>
-        <form className="account-form" aria-busy={changing.kind === "checking"} onSubmit={submit}>
-          <input type="text" name="username" autoComplete="username" value={username ?? ""} readOnly hidden />
-          {panel.fields.map(({ name, ...field }) => (
-            <Field
-              key={name}
-              {...field}
-              type="password"
-              value={draft[name]}
-              onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
-            />
-          ))}
-          <p className="form-error" role="alert" data-shown={changing.kind === "refused" ? "" : undefined}>
-            {changing.kind === "refused" ? changing.reason : " "}
-          </p>
-          <Button type="submit" disabled={changing.kind === "checking"}>
-            {changing.kind === "checking" ? panel.changing : panel.change}
-          </Button>
-        </form>
-      </section>
+      {panel.fields.length > 0 && (
+        <section className="setting" aria-labelledby={passwordId}>
+          <h3 id={passwordId}>{panel.password}</h3>
+          <form className="account-form" aria-busy={changing.kind === "checking"} onSubmit={submit}>
+            <input type="text" name="username" autoComplete="username" value={username ?? ""} readOnly hidden />
+            {panel.fields.map(({ name, ...field }) => (
+              <Field
+                key={name}
+                {...field}
+                type="password"
+                value={draft[name]}
+                onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
+              />
+            ))}
+            <p className="form-error" role="alert" data-shown={changing.kind === "refused" ? "" : undefined}>
+              {changing.kind === "refused" ? changing.reason : " "}
+            </p>
+            <Button type="submit" disabled={changing.kind === "checking"}>
+              {changing.kind === "checking" ? panel.changing : panel.change}
+            </Button>
+          </form>
+        </section>
+      )}
       <section className="setting" aria-labelledby={deviceId}>
         <h3 id={deviceId}>{panel.device}</h3>
         <p className="settings-hint">{panel.signedIn}</p>

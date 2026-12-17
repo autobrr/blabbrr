@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,5 +115,44 @@ func TestOIDCRequiresThePublicCallbackUnderTheBasePath(t *testing.T) {
 	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "https://chat.example.test/api/auth/oidc/callback")
 	if _, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--base-url", "/chat/", "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "redirect URL") {
 		t.Fatal("wrong public callback was not refused at startup")
+	}
+}
+
+func TestOIDCStartupPolicy(t *testing.T) {
+	t.Setenv("BLABBRR__OIDC_ISSUER", "https://login.example.test")
+	t.Setenv("BLABBRR__OIDC_CLIENT_ID", "chat")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET", "direct-fixture")
+	t.Setenv("BLABBRR__OIDC_REDIRECT_URL", "https://chat.example.test/api/auth/oidc/callback")
+	t.Setenv("BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN", "true")
+	for _, test := range []struct {
+		flags []string
+		want  string
+	}{
+		{nil, "oidc-enabled"},
+		{[]string{"--oidc-enabled", "--oidc-allowed-email=a@example.test", "--oidc-allowed-subject=A"}, "only one"},
+		{[]string{"--oidc-enabled", "--public-url=https://other.example.test/"}, "redirect URL"},
+		{[]string{"--oidc-enabled", "--oidc-client-id="}, "client ID"},
+		{[]string{"--oidc-enabled", "--oidc-client-secret="}, "client secret"},
+		{[]string{"--oidc-enabled", "--oidc-issuer="}, "issuer"},
+		{[]string{"--oidc-enabled", "--oidc-redirect-url="}, "redirect URL"},
+	} {
+		args := []string{"serve", "--data-dir", t.TempDir(), "--listen", "invalid"}
+		out, err := runBlabbrr(t, "", append(args, test.flags...)...)
+		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(out, "direct-fixture") {
+			t.Errorf("expected a safe startup refusal naming %s", test.want)
+		}
+	}
+	t.Setenv("BLABBRR__OIDC_ENABLED", "true")
+	file := filepath.Join(t.TempDir(), "mounted")
+	t.Setenv("BLABBRR__OIDC_CLIENT_SECRET_FILE", file)
+	for _, contents := range []string{"", " \n"} {
+		if contents != "" {
+			if err := os.WriteFile(file, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := runBlabbrr(t, "", "serve", "--data-dir", t.TempDir(), "--listen", "invalid"); err == nil || !strings.Contains(err.Error(), "secret file") {
+			t.Fatal("configured file must take precedence even when missing or empty")
+		}
 	}
 }

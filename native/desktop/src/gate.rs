@@ -66,9 +66,9 @@ impl Window {
                         .on_press(Self::submit_gate),
                 );
         }
-        let (action, disabled) = if self.chat.auth == Auth::Server {
+        let (action, disabled, oidc) = if self.chat.auth == Auth::Server {
             card = card.child(self.gate_field("server", "Server URL", false, None, small));
-            ("Continue".to_owned(), false)
+            (Some("Continue".to_owned()), false, None)
         } else if let Some(panel) = self.chat.gate_panel(self.signing_in) {
             card = card.child(
                 text(panel.title)
@@ -95,7 +95,9 @@ impl Window {
                     small,
                 ));
             }
-            if let Some(title) = panel.remember {
+            if let Some(title) = panel.remember
+                && panel.action.is_some()
+            {
                 let checked = self.form.on("remember");
                 card = card.child(
                     group()
@@ -117,7 +119,7 @@ impl Window {
                         .on_press(|s: &mut Window| s.form.flip("remember")),
                 );
             }
-            (panel.action, panel.disabled)
+            (panel.action, panel.disabled, panel.oidc)
         } else {
             return card.child(feedback(
                 "gate-feedback",
@@ -125,17 +127,41 @@ impl Window {
                 rem,
             ));
         };
-        card.child(if self.form.error.is_empty() {
-            el().key("gate-feedback").w_full().h(1.3 * 0.875 * rem)
-        } else {
-            feedback("gate-feedback", &self.form.error, rem)
-        })
-        .child(
-            settings_button("login", &action, true, rem)
-                .w_full()
-                .disabled(disabled)
-                .on_press(Self::submit_gate),
-        )
+        if let Some(title) = &action {
+            card = card
+                .child(if self.form.error.is_empty() {
+                    el().key("gate-feedback").w_full().h(1.3 * 0.875 * rem)
+                } else {
+                    feedback("gate-feedback", &self.form.error, rem)
+                })
+                .child(
+                    settings_button("login", title, true, rem)
+                        .w_full()
+                        .disabled(disabled)
+                        .on_press(Self::submit_gate),
+                );
+        }
+        if let Some(provider) = oidc {
+            let message = provider.unavailable.as_ref().unwrap_or(&provider.web_only);
+            card = card.child(
+                body_text(message, 0.875 * rem, 400., dim())
+                    .key("gate-oidc")
+                    .role("status")
+                    .wrap()
+                    .w_full(),
+            );
+            if provider.unavailable.is_some() {
+                card = card.child(
+                    settings_button("retry-provider", &provider.action, action.is_none(), rem)
+                        .w_full()
+                        .disabled(disabled)
+                        .on_press(|s: &mut Window| {
+                            s.chat.apply(json!({"op":"retryProvider"}));
+                        }),
+                );
+            }
+        }
+        card
     }
 
     pub(super) fn gate(&self, (width, height): (f32, f32)) -> El {
@@ -161,9 +187,10 @@ impl Window {
             .focusable(true)
             .cursor(Cursor::Pointer)
             .gap(0.5 * rem)
-            .center()
-            .max_w((width - 2. * rem).max(0.))
-            .h(2. * rem)
+            .items_center()
+            .w((layout::GATEWIDTH * rem).min((width - 2. * rem).max(0.)))
+            .h(2.5 * rem)
+            .pt(0.5 * rem)
             .disabled(self.signing_in)
             .child(
                 label(server, 0.8125 * rem, 400., dim())
@@ -185,7 +212,7 @@ impl Window {
             .child(
                 spacer()
                     .h(0.)
-                    .min_h(2. * rem)
+                    .min_h(2.5 * rem)
                     .w_full()
                     .justify_center()
                     .child(change),

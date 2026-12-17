@@ -75,3 +75,7 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.base.Path(), http.StatusSeeOther)
 	})).ServeHTTP(w, r.WithContext(ctx))
 }
+
+func (p Public) MatchesCallback(callback string) bool {
+	return p.address == "" || p.link("api"+callbackRoute) == callback
+}

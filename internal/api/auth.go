@@ -41,14 +41,31 @@ type credentialsBody struct {
 	RememberMe bool   `json:"rememberMe"`
 }
 
-type holderReply struct {
-	OIDC        bool   `json:"oidc,omitzero"`
-	Username    string `json:"username"`
-	UploadLimit int64  `json:"uploadLimit"`
+type signInReply struct {
+	Mode          auth.SignInMode `json:"mode"`
+	OIDC          bool            `json:"oidc,omitzero"`
+	OIDCAvailable bool            `json:"oidcAvailable"`
+	AutoRedirect  bool            `json:"autoRedirect"`
 }
 
-func (s *Server) holder(holder auth.Holder) holderReply {
-	result := holderReply{Username: holder.Username, OIDC: s.oidc != nil}
+func (s *Server) methods(mode auth.SignInMode) signInReply {
+	return signInReply{
+		Mode:          mode,
+		OIDC:          mode == auth.OIDCOnly || mode == auth.Both,
+		OIDCAvailable: s.oidc != nil && s.oidc.Available(),
+		AutoRedirect:  s.accounts.AutoRedirect(),
+	}
+}
+
+type holderReply struct {
+	signInReply
+	Method      domain.SignInMethod `json:"method"`
+	Username    string              `json:"username"`
+	UploadLimit int64               `json:"uploadLimit"`
+}
+
+func (s *Server) holder(holder auth.Holder, method domain.SignInMethod) holderReply {
+	result := holderReply{Username: holder.Username, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
 	if s.uploads != nil {
 		result.UploadLimit = s.uploads.Limit()
 	}
@@ -56,16 +73,19 @@ func (s *Server) holder(holder auth.Holder) holderReply {
 }
 
 func (s *Server) checkSetup(w http.ResponseWriter, r *http.Request) {
-	ready, err := s.accounts.Ready(r.Context())
+	mode, err := s.accounts.SignInMode(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	reply := map[string]bool{"setupRequired": !ready}
-	if ready && s.oidc != nil {
-		reply["oidc"] = true
+	if s.oidc != nil && r.URL.Query().Get("retry") == "true" {
+		s.oidc.Retry(r.Context())
 	}
-	respond(w, http.StatusOK, reply)
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, struct {
+		signInReply
+		SetupRequired bool `json:"setupRequired"`
+	}{s.methods(mode), mode == auth.Setup})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +123,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder aut
 		return
 	}
 	s.sessions.RememberMe(r.Context(), remember)
-	respond(w, status, s.holder(holder))
+	respond(w, status, s.holder(holder, domain.Password))
 }
 
 func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, pass auth.Pass) bool {
@@ -126,7 +146,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	respond(w, http.StatusOK, s.holder(sessionOf(r.Context()).Holder))
+	session := sessionOf(r.Context())
+	respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +173,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if s.holdPass(w, r, pass) {
 		session := sessionOf(r.Context())
 		// Writing the response commits the replacement session through scs.
-		respond(w, http.StatusOK, s.holder(session.Holder))
+		respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
 		s.notifier.RenewSession(context.WithoutCancel(r.Context()), session.SessionID, auth.SessionID(s.sessions.Token(r.Context())))
 	}
 }

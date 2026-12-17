@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -26,10 +28,13 @@ type Config struct {
 }
 
 type Provider struct {
-	config  Config
-	mu      guard.Mutex
-	pending map[string]attempt
-	starts  *rate.Limiter
+	available atomic.Bool
+	discovery singleflight.Group
+	retry     chan struct{}
+	config    Config
+	mu        guard.Mutex
+	pending   map[string]attempt
+	starts    *rate.Limiter
 }
 
 type attempt struct {
@@ -51,7 +56,7 @@ func New(config Config, callbackPath string) (*Provider, error) {
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	return &Provider{config: config, pending: make(map[string]attempt), starts: rate.NewLimiter(2, 32)}, nil
+	return &Provider{config: config, retry: make(chan struct{}, 1), pending: make(map[string]attempt), starts: rate.NewLimiter(2, 32)}, nil
 }
 
 func validURL(raw string) bool {
@@ -72,17 +77,78 @@ func (p *Provider) oauth(provider *oidc.Provider) oauth2.Config {
 	return oauth2.Config{ClientID: p.config.ClientID, ClientSecret: p.config.ClientSecret, RedirectURL: p.config.RedirectURL, Endpoint: provider.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "email"}}
 }
 
+func (p *Provider) Available() bool { return p.available.Load() }
+
+func (p *Provider) Run(ctx context.Context) error {
+	for ctx.Err() == nil {
+		if !p.Available() {
+			_, _ = p.discover(ctx)
+		}
+		if p.Available() {
+			select {
+			case <-ctx.Done():
+			case <-p.retry:
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Provider) Retry(ctx context.Context) {
+	if !p.Available() && p.starts.AllowN(p.config.Now(), 1) {
+		_, _ = p.discover(ctx)
+	}
+}
+
+func (p *Provider) discover(ctx context.Context) (*oidc.Provider, error) {
+	result := p.discovery.DoChan("discovery", func() (any, error) {
+		discovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), client.Timeout)
+		defer cancel()
+		provider, err := p.load(discovery)
+		wasAvailable := p.available.Swap(err == nil)
+		if wasAvailable && err != nil {
+			select {
+			case p.retry <- struct{}{}:
+			default:
+			}
+		}
+		return provider, err
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case reply := <-result:
+		if reply.Err != nil {
+			return nil, reply.Err
+		}
+		return reply.Val.(*oidc.Provider), nil
+	}
+}
+
+func (p *Provider) load(ctx context.Context) (*oidc.Provider, error) {
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), p.config.Issuer)
+	if err != nil {
+		return nil, errors.New("discovery failed")
+	}
+	var endpoints oidc.ProviderConfig
+	if provider.Claims(&endpoints) != nil || !validURL(endpoints.AuthURL) || !validURL(endpoints.TokenURL) || !validURL(endpoints.JWKSURL) || (endpoints.UserInfoURL != "" && !validURL(endpoints.UserInfoURL)) {
+		return nil, errors.New("invalid provider endpoints")
+	}
+	return provider, nil
+}
+
 func (p *Provider) Begin(ctx context.Context, remember bool) (location, binding string, err error) {
 	if !p.starts.AllowN(p.config.Now(), 1) {
 		return "", "", errors.New("too many sign-in attempts")
 	}
-	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), p.config.Issuer)
+	provider, err := p.discover(ctx)
 	if err != nil {
-		return "", "", errors.New("discovery failed")
-	}
-	var endpoints oidc.ProviderConfig
-	if provider.Claims(&endpoints) != nil || !validURL(endpoints.AuthURL) || !validURL(endpoints.TokenURL) || !validURL(endpoints.JWKSURL) || (endpoints.UserInfoURL != "" && !validURL(endpoints.UserInfoURL)) {
-		return "", "", errors.New("invalid provider endpoints")
+		return "", "", err
 	}
 	now := p.config.Now()
 	a := attempt{provider: provider, state: rand.Text(), nonce: rand.Text(), verifier: oauth2.GenerateVerifier(), expires: now.Add(AttemptLifetime), remember: remember}
