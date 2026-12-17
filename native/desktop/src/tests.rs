@@ -4923,10 +4923,30 @@ fn account_with_the_demo() {
     inspect_gate(&mut rt, &web["setup"], true);
     wait_for(&mut rt, |s| s.chat.synced);
     assert!(rt.state.form.get("again").is_empty());
+
+    let mut other = focused_window((1280., 800.));
+    other.frame(0.016);
+    replace_input(&mut other, "server", &server);
+    other.key(Key::Enter.into());
+    wait_for(&mut other, |s| s.chat.auth == Auth::Locked);
+    replace_input(&mut other, "username", "demo");
+    replace_input(&mut other, "password", "abcdefgh");
+    other.key(Key::Enter.into());
+    wait_for(&mut other, |s| s.chat.synced && !s.chat.lines.is_empty());
+
     click(&mut rt, "settings");
     click(&mut rt, "section-Account");
     edit_click(&mut rt, "logout");
     wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    replace_input(&mut other, "composer", "Still here after sign-out");
+    other.key(Key::Enter.into());
+    wait_for(&mut other, |s| {
+        s.chat.pending.is_empty()
+            && s.chat
+                .lines
+                .iter()
+                .any(|m| m.text == "Still here after sign-out")
+    });
     click(&mut rt, "change-server");
     assert!(rt.find("password").is_none());
     assert!(rt.state.form.get("username").is_empty());

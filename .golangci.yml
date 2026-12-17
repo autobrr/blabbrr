@@ -165,7 +165,7 @@ linters:
             - golang.org/x/time/rate
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "auth reads and writes the account through auth.Store, which main fills with the history store, so that the account rules run in a test with any store" }
-            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "auth knows nothing of HTTP or cookies; api keeps the auth.Pass in the session and asks auth.Accounts.Check on each request" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "auth knows nothing of HTTP or cookies; api keeps the auth.Pass in the session and asks auth.Accounts.Resume on each request" }
         passwords-are-hashed-only-in-auth:
           files: [$all, "!**/internal/auth/**"]
           deny:

@@ -379,6 +379,18 @@ type Account struct {
 	Stamp        string
 }
 
+type SignInMethod string
+
+const Password SignInMethod = "password"
+
+type SignInSession struct {
+	Method       SignInMethod
+	Stamp        string
+	Expires      UnixMilli
+	Username     string
+	AccountStamp string
+}
+
 type PushKeys struct {
 	Private string
 	Public  string

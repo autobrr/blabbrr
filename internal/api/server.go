@@ -32,18 +32,17 @@ import (
 )
 
 const (
-	requestTimeout  = 15 * time.Second
-	searchTimeout   = 3 * time.Second
-	maxBodyBytes    = 64 << 10
-	sessionLifetime = 30 * 24 * time.Hour
-	SessionCookie   = "snug_user_session"
+	requestTimeout = 15 * time.Second
+	searchTimeout  = 3 * time.Second
+	maxBodyBytes   = 64 << 10
+	SessionCookie  = "snug_user_session"
 )
 
 type Parts struct {
 	Chat     *bouncer.Bouncer
 	History  *history.Reader
 	Accounts *auth.Accounts
-	Logins   scs.Store
+	Logins   scs.CtxStore
 	Notifier *push.Notifier
 	Uploads  *uploads.Store
 	Web      fs.FS
@@ -75,8 +74,7 @@ type Server struct {
 
 func New(parts Parts, config Config) http.Handler {
 	sessions := scs.New()
-	sessions.Store = parts.Logins
-	sessions.Lifetime = sessionLifetime
+	sessions.Store = loginStore{parts.Logins, sessions.Codec, parts.Accounts}
 	sessions.Cookie.Name = SessionCookie
 	sessions.Cookie.Path = config.Base.Path()
 	sessions.Cookie.HttpOnly = true
