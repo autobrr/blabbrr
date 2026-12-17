@@ -101,7 +101,7 @@ rune-remaining:
 parity-shared: check-env web-deps
 	node --test native/browser-jobs.test.mjs
 	cd web && node scripts/lint/presentation.mjs
-	node native/server.mjs
+	bash native/with-soju.sh node native/server.mjs
 	$(MAKE) lint-web
 	cargo fmt --manifest-path native/Cargo.toml --all --check
 	cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings

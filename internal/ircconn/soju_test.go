@@ -1,0 +1,121 @@
+package ircconn_test
+
+import (
+	"bytes"
+	"context"
+	"debug/buildinfo"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+func TestSayThroughSojuWithoutUpstreamLabels(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Lacks: []string{"message-tags", "labeled-response", "echo-message"}})
+	server.Join("zeph", "#chat")
+	address := startSoju(t, server.Addr())
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{
+		Address: address, Nick: "silt", Account: "silt/sim", AccountPassword: "disposable", RequireSASL: true,
+		Channels: []ircconn.Channel{{Name: "#chat"}},
+	}, sink)
+	t.Cleanup(session.Stop)
+	sink.waitFor(t, "join through soju", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindJoin && line.Self && line.Target == "#chat"
+	}))
+	heard := hearing(t, server)
+	start := time.Now()
+	sent, err := session.Say(t.Context(), "#chat", "hello", ircconn.SayOptions{})
+	took := time.Since(start)
+	heard("the message through soju")
+	server.Say("zeph", "#chat", "received")
+	sink.waitFor(t, "a reply through soju", hasLine(func(line ircconn.Line) bool { return line.Nick == "zeph" && line.Text == "received" }))
+	sink.mu.Lock()
+	extra := ownTalk(sink.lines)
+	sink.mu.Unlock()
+	if err != nil || len(sent) != 1 || sent[0].Text != "hello" || took > 2*time.Second || len(extra) != 0 {
+		t.Fatalf("send returned %+v (%v) after %v, extra copies: %+v", sent, err, took, extra)
+	}
+}
+
+func startSoju(t *testing.T, upstream string) string {
+	t.Helper()
+	binary, err := exec.LookPath("soju")
+	if err != nil {
+		if os.Getenv("BLABBRR__REQUIRE_SOJU") == "1" {
+			t.Fatal(err)
+		}
+		t.Skip("soju v0.11.1 is not installed")
+	}
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil || info.Main.Version != "v0.11.1" {
+		t.Fatal("need soju v0.11.1")
+	}
+	dir := t.TempDir()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	config := "listen irc+insecure://" + address + "\nlisten unix+admin://admin\nhostname soju.test\n"
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), binary, "-config", "config")
+	cmd.Dir, cmd.Stderr = dir, &log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Log(log.String())
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	tick := time.Tick(25 * time.Millisecond)
+	wait := func(state string) {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("soju did not become ready: %s", state)
+		case <-tick:
+		}
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "admin")); err == nil {
+			break
+		}
+		wait("admin socket")
+	}
+	control := func(args ...string) string {
+		ctl := exec.CommandContext(ctx, "sojuctl", "-config", "config")
+		ctl.Args = append(ctl.Args, args...)
+		ctl.Dir = dir
+		out, err := ctl.CombinedOutput()
+		if err != nil {
+			t.Fatalf("sojuctl: %v: %s", err, out)
+		}
+		return string(out)
+	}
+	control("user", "create", "-username", "silt", "-password", "disposable")
+	control("user", "run", "silt", "network", "create", "-name", "sim", "-addr", "irc+insecure://"+upstream)
+	for {
+		status := control("user", "run", "silt", "network", "status")
+		if strings.Contains(status, "[connected") {
+			return address
+		}
+		wait(status)
+	}
+}

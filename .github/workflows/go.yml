@@ -6,6 +6,7 @@ on:
       - ".github/workflows/go.yml"
       - ".golangci.yml"
       - "Makefile"
+      - "native/with-soju.sh"
       - "go.mod"
       - "go.sum"
       - "**/*.go"
@@ -35,7 +36,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make backend
-      - run: make test-go
+      - run: bash native/with-soju.sh make test-go
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
         with:
           version: v2.15.0

@@ -453,6 +453,9 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 		}
 	}
 	connection := ircconn.Config{
+		OnMissedEcho: func() {
+			b.log.Warn().Str("network", config.Name).Msg("send timed out after a matching message from this nick went unclaimed")
+		},
 		Username: config.Username, Realname: config.Realname, RequireSASL: config.FromSoju != "" && config.Account != "" && config.Secrets.AccountPassword != "",
 		Address:         config.Address,
 		TLS:             config.TLS,
