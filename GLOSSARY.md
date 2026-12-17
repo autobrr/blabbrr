@@ -36,6 +36,10 @@ A hostname reserved for publicly serving files stored by blabbrr, separate from 
 
 The service selected to receive a file and supply the link for the message draft.
 
+**Default upload destination**
+
+The destination used for pasted and dropped files unless the person explicitly chooses another destination.
+
 **Destination approval**
 
 A device’s confirmation that a specific destination may receive files.

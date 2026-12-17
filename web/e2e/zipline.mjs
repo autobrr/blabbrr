@@ -61,7 +61,7 @@ async function chromium() {
   const field = name => page.getByLabel(name, { exact: true })
   const panel = page.locator('[data-panel="settings"]')
   const draft = page.locator(".composer textarea")
-  const choose = page.getByRole("button", { name: /^Team ·/ })
+  const choose = page.getByRole("button", { name: /^Team / })
   const attach = async (...files) => {
     await page.locator(".composer input[type=file]").first().setInputFiles(files.map(text => ({
       name: text + ".txt", mimeType: "text/plain", buffer: Buffer.from(text),

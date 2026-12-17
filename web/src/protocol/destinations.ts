@@ -14,7 +14,7 @@ export const ziplineResult = z.object({ files: z.tuple([z.object({ name: filenam
 export const destination = endpoint.extend({
   name: z.string(), service: z.string(), allowed: z.boolean(), credential: z.enum(["none", "saved", "unreadable"]),
 })
-export const destinationList = z.object({ services: z.array(z.string()), destinations: z.array(destination) })
+export const destinationList = z.object({ default: z.string().optional(), services: z.array(z.string()), destinations: z.array(destination) })
 export type DestinationList = z.infer<typeof destinationList>
 export type Destination = z.infer<typeof destination>
 export type UploadVersion = z.infer<typeof version>

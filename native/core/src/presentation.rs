@@ -1667,6 +1667,8 @@ impl Chat {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DestinationPanel {
+    pub set_default: String,
+    pub selected: String,
     pub forms: Vec<DestinationForm>,
     pub service_label: String,
     pub new_title: String,
@@ -1701,7 +1703,11 @@ pub struct DestinationField {
 }
 #[derive(Deserialize)]
 pub struct DestinationRow {
+    pub name: String,
+    pub selected: bool,
+    pub target: Option<Value>,
     pub editable: bool,
+    #[serde(default)]
     pub draft: Value,
     pub status: String,
 }

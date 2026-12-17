@@ -1,4 +1,4 @@
-import { chibisafeResult, ziplineResult, type UploadGrant } from "@/protocol"
+import { validAddress, type Account, type Destination, type DestinationList, chibisafeResult, ziplineResult, type UploadGrant } from "@/protocol"
 
 export type ProviderUpload = { name: string; header: "X-API-Key" | "Authorization"; key: string }
 
@@ -8,7 +8,7 @@ function normalizeOrigin(url: string) {
 
 export const uploadServices = [
   {
-    id: "chibisafe", label: "Chibisafe",
+    id: "chibisafe", label: "Chibisafe", linkType: "Direct link",
     linkHint: "The service operator and anyone with a direct link can open the file before Send.",
     sizeError: "the file exceeds the service’s size limit",
     form: {
@@ -37,7 +37,7 @@ export const uploadServices = [
     fileError: "the service refused the file",
   },
   {
-    id: "zipline", label: "Zipline",
+    id: "zipline", label: "Zipline", linkType: "Link may open a preview",
     linkHint: "The service operator and anyone with a link can open the file before Send. Zipline links can open a preview page.",
     sizeError: "check the Zipline file size limit and remaining storage",
     form: {
@@ -79,4 +79,31 @@ export const uploadServices = [
 
 export function uploadService(id: string) {
   return uploadServices.find(service => service.id === id)
+}
+
+export type Hosting = NonNullable<Account["localHosting"]> | { status: "checking" | "legacy"; limit: number }
+export type Route = { local: Hosting; external?: undefined } | { external: Destination; local?: undefined }
+
+export function usable(list: DestinationList, d: Destination) {
+  return d.allowed && d.credential === "saved" && !!uploadService(d.service) && list.services.includes(d.service) &&
+    validAddress(d.uploadBase) && validAddress(d.readBase)
+}
+
+export const builtIn = "built-in"
+
+export function routeId(route: Route) {
+  return route.external?.version.id ?? builtIn
+}
+
+export function routeDetails(route: Route) {
+  if (route.external) {
+    const service = uploadService(route.external.service)
+    return [service?.label, service?.linkType].join(" · ")
+  }
+  return `${sizeLabel(route.local.limit)} · Direct link · No automatic expiry`
+}
+
+export function sizeLabel(bytes: number): string {
+  const megabyte = 1 << 20
+  return bytes >= megabyte ? `${Math.floor(bytes / megabyte)} MB` : `${bytes} bytes`
 }

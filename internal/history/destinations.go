@@ -32,7 +32,6 @@ type UploadDestination struct {
 	Endpoint   UploadEndpoint
 	Credential domain.SecretState
 	Allowed    bool
-	Default    bool
 }
 
 type PreparedUpload struct {
@@ -125,13 +124,12 @@ func (r uploadRow) scope() encryption.Scope {
 	return encryption.Scope{Table: "upload_destinations", Column: "api_key", Row: v.ID + "|" + v.Configuration + "|" + v.Credential + "|" + r.endpointJSON}
 }
 
-const selectUploads = `SELECT id, name, endpoint, configuration_revision, credential_revision, api_key,
- id IS (SELECT destination FROM upload_default WHERE id=1) FROM upload_destinations`
+const selectUploads = `SELECT id, name, endpoint, configuration_revision, credential_revision, api_key FROM upload_destinations`
 
 func scanUpload(row interface{ Scan(...any) error }) (uploadRow, error) {
 	var r uploadRow
 	v := &r.Version
-	if err := row.Scan(&v.ID, &r.Name, &r.endpointJSON, &v.Configuration, &v.Credential, &r.sealed, &r.Default); err != nil {
+	if err := row.Scan(&v.ID, &r.Name, &r.endpointJSON, &v.Configuration, &v.Credential, &r.sealed); err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal([]byte(r.endpointJSON), &r.Endpoint); err != nil {
@@ -152,23 +150,59 @@ func (d *UploadDestinations) status(r uploadRow) UploadDestination {
 	return r.UploadDestination
 }
 
-func (d *UploadDestinations) List(ctx context.Context, session string) ([]UploadDestination, error) {
+type UploadCollection struct {
+	Default      string
+	Destinations []UploadDestination
+}
+
+func (d *UploadDestinations) List(ctx context.Context, session string) (UploadCollection, error) {
 	tx, err := d.begin(ctx, d.store.reader, session)
 	if err != nil {
-		return nil, err
+		return UploadCollection{}, err
 	}
 	defer rollback(tx)
+	var list UploadCollection
+	err = tx.QueryRowContext(ctx, "SELECT destination FROM upload_default WHERE id=1").Scan(&list.Default)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return UploadCollection{}, err
+	}
 	rows, err := tx.QueryContext(ctx, selectUploads+" ORDER BY rowid")
 	if err != nil {
-		return nil, err
+		return UploadCollection{}, err
 	}
-	return collect(rows, func(rows *sql.Rows) (UploadDestination, error) {
+	list.Destinations, err = collect(rows, func(rows *sql.Rows) (UploadDestination, error) {
 		r, err := scanUpload(rows)
 		if err != nil {
 			return UploadDestination{}, err
 		}
 		return d.status(r), nil
 	})
+	return list, err
+}
+
+const BuiltIn = "built-in"
+
+func (d *UploadDestinations) SetDefault(ctx context.Context, session string, v UploadVersion) error {
+	tx, err := d.begin(ctx, d.store.writer, session)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	if v.ID != BuiltIn {
+		r, err := currentUpload(ctx, tx, v)
+		if err != nil {
+			return err
+		}
+		destination := d.status(r)
+		if !destination.Allowed || destination.Credential != domain.SecretSaved {
+			return ErrUploadRefused
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO upload_default(id,destination) VALUES(1,?)
+ ON CONFLICT(id) DO UPDATE SET destination=excluded.destination`, v.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func validUploadBase(base string) bool {
@@ -271,7 +305,6 @@ func storedUploadKeys(ctx context.Context, db queryer) ([]uploadRow, error) {
 
 type UploadEdit struct {
 	KeepService bool
-	MakeDefault bool
 	Endpoint    *UploadEndpoint
 	Name        *string
 	APIKey      *string `json:"-"`
@@ -316,23 +349,13 @@ func (d *UploadDestinations) Edit(ctx context.Context, session string, v UploadV
 			return UploadDestination{}, false, err
 		}
 	}
-	setDefault := edit.MakeDefault && !r.Default
-	if !renamed && v == r.Version && !setDefault {
+	if !renamed && v == r.Version {
 		return d.status(r), false, nil
 	}
-	if renamed || v != r.Version {
-		_, err = tx.ExecContext(ctx, `UPDATE upload_destinations SET name=?,endpoint=?,configuration_revision=?,credential_revision=?,api_key=?
+	_, err = tx.ExecContext(ctx, `UPDATE upload_destinations SET name=?,endpoint=?,configuration_revision=?,credential_revision=?,api_key=?
  WHERE id=?`, r.Name, r.endpointJSON, r.Version.Configuration, r.Version.Credential, r.sealed, v.ID)
-		if err != nil {
-			return UploadDestination{}, false, err
-		}
-	}
-	if setDefault {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO upload_default(id,destination) VALUES(1,?)
- ON CONFLICT(id) DO UPDATE SET destination=excluded.destination`, v.ID); err != nil {
-			return UploadDestination{}, false, err
-		}
-		r.Default = true
+	if err != nil {
+		return UploadDestination{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return UploadDestination{}, false, err

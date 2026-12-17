@@ -149,7 +149,7 @@ export type SessionOptions = {
     | "saveLogging"
     | "setChannelType"
     | "confirmRetention"
-    | "saveDestination" | "removeDestination"
+    | "saveDestination" | "removeDestination" | "setUploadDefault"
     | "saveMentionWords"
     | "changePreferences"
     | "upload"
@@ -235,6 +235,7 @@ export type Session = {
   readonly setChannelType: Api["setChannelType"]
   readonly confirmRetention: Api["confirmRetention"]
   readonly saveDestination: Api["saveDestination"]
+  readonly setUploadDefault: Api["setUploadDefault"]
   readonly removeDestination: Api["removeDestination"]
   readonly saveMentionWords: (words: readonly string[]) => Promise<readonly string[]>
   readonly changePreferences: (change: PreferencesChange) => void
@@ -591,7 +592,7 @@ export function createSession(options: SessionOptions): Session {
       patch({
         notice: exposed ? "Your sign-in expired. A file may already be public. Sign in to check your draft."
           : interrupted ? "Your sign-in expired. Sign in and choose your files again." : null,
-        synced: false, timelines: new Map(), method: null,
+        synced: false, timelines: new Map(), method: null, destinations: initial.destinations,
         notification: notification && { buffer: notification.buffer, message: notification.message },
       })
     }
@@ -1656,6 +1657,13 @@ export function createSession(options: SessionOptions): Session {
     setChannelType: (buffer, type) => api.setChannelType(buffer, type),
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),
     saveDestination: api.saveDestination,
+    async setUploadDefault(version) {
+      const { destinations } = state
+      await api.setUploadDefault(version)
+      if (state.destinations === destinations && state.auth === "open") {
+        patch({ destinations: { ...destinations, default: version.id } })
+      }
+    },
     removeDestination: api.removeDestination,
     saveMentionWords: (words) => api.saveMentionWords(words),
     changePreferences: (change) => settle(asked(book, change)),
