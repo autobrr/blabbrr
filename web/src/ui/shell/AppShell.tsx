@@ -119,7 +119,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     return state.networks.find((entry) => entry.id === open?.network) ?? null
   })
   const mentions = useSessionState((state) => mentionCount(state.buffers))
-  const uploadLimit = useSessionState((state) => state.uploadLimit)
+  const uploadLimit = useSessionState((state) => state.localHosting.limit)
   const uploading = useSessionState((state) => (state.active === null ? null : (state.uploads.get(state.active) ?? null)))
   const uploads = useMemo(() => ({ limit: uploadLimit, progress: uploading }), [uploadLimit, uploading])
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
@@ -324,8 +324,8 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     })
   }
 
-  const writing = content.kind === "conversation" && buffer !== null ? composerPanel(buffer, network, "", false) : null
-  const takesFiles = writing?.kind === "write" && !writing.server
+  const writing = content.kind === "conversation" && buffer !== null ? composerPanel(buffer, network, "", false, uploads) : null
+  const takesFiles = writing?.kind === "write" && writing.attach !== null
   const stage = (
     <main
       className="stage"

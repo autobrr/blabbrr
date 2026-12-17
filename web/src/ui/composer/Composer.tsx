@@ -309,7 +309,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
             const files = [...event.clipboardData.files]
             if (server || files.length === 0 || event.clipboardData.getData("text/plain") !== "") return
             event.preventDefault()
-            void drafts.attach(buffer.id, files)
+            if (panel.attach) void drafts.attach(buffer.id, files)
           }}
           onChange={(event) => {
             setPointed(null)

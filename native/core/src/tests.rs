@@ -1442,6 +1442,46 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
 }
 
 #[test]
+fn reconnect_refreshes_hosting_after_a_failed_probe() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    let paperclip = |chat: &mut Chat| {
+        matches!(
+            chat.composer("", None).unwrap().body,
+            ComposerBody::Write {
+                attach: Some(_),
+                ..
+            }
+        )
+    };
+    chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/blabbrr/"}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox","uploadLimit":1024}));
+    chat.frame("snapshot", snapshot(6));
+    assert!(paperclip(&mut chat));
+    for enabled in [false, true] {
+        chat.input(json!({"op":"network"}));
+        assert!(!paperclip(&mut chat));
+        let probe = chat.http("/auth/me");
+        chat.http_result(probe, 503, json!(null));
+        chat.input(json!({"op":"tick"}));
+        chat.frame("snapshot", snapshot(6));
+        assert!(!paperclip(&mut chat));
+        let refresh = chat.http("/auth/me");
+        let hosting = if enabled {
+            json!({"status":"enabled","limit":1024,"readBase":"chat"})
+        } else {
+            json!({"status":"disabled","limit":0})
+        };
+        chat.response(refresh, json!({"username":"fox","localHosting":hosting}));
+        assert_eq!(paperclip(&mut chat), enabled);
+        assert_eq!(chat.link, Link::Live);
+    }
+}
+
+#[test]
 fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
     let mut chat = Chat {
         model: Some(Model::new().unwrap()),

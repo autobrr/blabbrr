@@ -44,7 +44,7 @@ export async function checkNative(crate, test, env, demo) {
   const flags = { oidc: ["--small"], startup: ["--small"], gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
   const setup = demo ? ["bash", "native/demo.sh", ...(flags[demo] ?? []), "bash", "native/check.sh", demo] : []
   let matches = 0
-  await run([...setup, ...command], env, (line) => {
+  await run([...setup, ...command], { ...env, BLABBRR__UPLOADS_ENABLED: String(demo === "chat") }, (line) => {
     console.log(line)
     if (line === "test " + test + " ... ok") matches++
   })

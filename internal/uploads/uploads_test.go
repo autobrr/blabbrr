@@ -147,7 +147,7 @@ type failing struct{}
 
 func (failing) Read([]byte) (int, error) { return 0, errCutOff }
 
-func TestUploadsCanBeTurnedOffAndOldLinksKeepWorking(t *testing.T) {
+func TestTurningOffUploadsHidesOldLinksUntilReenabled(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "uploads")
 	first, err := Open(dir, 1<<20)
 	if err != nil {
@@ -171,17 +171,25 @@ func TestUploadsCanBeTurnedOffAndOldLinksKeepWorking(t *testing.T) {
 		if _, err := off.Save("more.txt", strings.NewReader("hello"), nil); !errors.Is(err, ErrOff) || off.Limit() != 0 {
 			t.Errorf("with the limit %d a save gave %v and the limit reads %d, want uploads off", limit, err, off.Limit())
 		}
-		file, err := off.Open(saved.Token, saved.Name)
-		if err != nil {
-			t.Fatalf("with the limit %d the old file gave %v, want it served", limit, err)
-		}
-		_ = file.Close()
-		if names := kept(t, dir); len(names) != 1 || names[0] != saved.Token {
-			t.Errorf("the folder holds %v, want the old upload and no unfinished one", names)
+		if _, err := off.Open(saved.Token, saved.Name); !errors.Is(err, ErrOff) {
+			t.Fatalf("with the limit %d the old file gave %v, want uploads off", limit, err)
 		}
 		if err := off.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	again, err := Open(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	file, err := again.Open(saved.Token, saved.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if names := kept(t, dir); len(names) != 1 || names[0] != saved.Token {
+		t.Errorf("the folder holds %v, want the old upload and no unfinished one", names)
 	}
 }
 

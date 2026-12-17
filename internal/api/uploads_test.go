@@ -192,8 +192,32 @@ func TestAnUploadOverTheLimitIsRefusedWithTheLimit(t *testing.T) {
 	}
 }
 
+func checkHosting(t *testing.T, member http.Handler, base, status, readBase string, limit int64) {
+	t.Helper()
+	me := send(t, member, http.MethodGet, base+"api/auth/me", nil)
+	var reply struct {
+		UploadLimit int64 `json:"uploadLimit"`
+		Local       struct {
+			Status   string `json:"status"`
+			ReadBase string `json:"readBase"`
+			Limit    int64  `json:"limit"`
+		} `json:"localHosting"`
+	}
+	if err := json.Unmarshal(me.Body.Bytes(), &reply); err != nil || reply.Local.Status != status || reply.Local.ReadBase != readBase || reply.Local.Limit != limit || reply.UploadLimit != limit {
+		t.Errorf("want %s, %q and %d bytes, got %s (%v)", status, readBase, limit, me.Body.String(), err)
+	}
+}
+
 func TestUploadsCanBeTurnedOff(t *testing.T) {
-	member, _ := uploadServer(t, 0, Config{})
+	member, visitor := uploadServer(t, 0, Config{})
+	checkHosting(t, member, "/", "disabled", "", 0)
+	for _, path := range []string{"/uploads", "/uploads/", "/uploads/report", "/uploads/abcdefghijklmnop/report", "/uploads/other/sub/path"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			if got := send(t, visitor, method, path, nil, "Range", "bytes=0-1"); got.Code != http.StatusNotFound {
+				t.Errorf("%s %s got %d, want 404", method, path, got.Code)
+			}
+		}
+	}
 	if answer := send(t, member, http.MethodPost, "/api/uploads?name=a.txt", strings.NewReader("words")); answer.Code != http.StatusForbidden || !strings.Contains(answer.Body.String(), `"uploads are turned off on this server"`) {
 		t.Fatalf("an upload to a server with uploads off answered %d %s, want 403 and the reason", answer.Code, answer.Body.String())
 	}
@@ -208,6 +232,7 @@ func TestUploadLinksStartAtThePublicAddressOrFollowTheBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	member, _ := uploadServer(t, uploadLimit, Config{Public: public})
+	checkHosting(t, member, "/", "enabled", "https://chat.example.com/irc/", uploadLimit)
 	if saved := put(t, member, "/api/uploads?name=a.txt", "words"); !strings.HasPrefix(saved.URL, "https://chat.example.com/irc/uploads/") || !strings.HasSuffix(saved.URL, "/a.txt") {
 		t.Fatalf("with a public address the link is %q, want it to start there", saved.URL)
 	}
@@ -217,6 +242,7 @@ func TestUploadLinksStartAtThePublicAddressOrFollowTheBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested, stranger := uploadServer(t, uploadLimit, Config{Base: base})
+	checkHosting(t, nested, "/blabbrr/", "enabled", "chat", uploadLimit)
 	saved := put(t, nested, "/blabbrr/api/uploads?name=a.txt", "words")
 	if !strings.HasPrefix(saved.URL, "uploads/") {
 		t.Fatalf("under a base path the link is %q, want it relative to the client", saved.URL)

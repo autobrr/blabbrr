@@ -69,6 +69,9 @@ type File struct {
 }
 
 func Open(dir string, limit int64) (*Store, error) {
+	if limit <= 0 {
+		return &Store{}, nil
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create uploads folder: %w", err)
 	}
@@ -89,10 +92,15 @@ func Open(dir string, limit int64) (*Store, error) {
 			}
 		}
 	}
-	return &Store{root: root, limit: max(limit, 0)}, nil
+	return &Store{root: root, limit: limit}, nil
 }
 
-func (s *Store) Close() error { return s.root.Close() }
+func (s *Store) Close() error {
+	if s.root == nil {
+		return nil
+	}
+	return s.root.Close()
+}
 
 func (s *Store) Limit() int64 { return s.limit }
 
@@ -148,6 +156,9 @@ func (s *Store) write(name string, body io.Reader, track func(*os.File)) (int64,
 }
 
 func (s *Store) Open(token, name string) (File, error) {
+	if s.limit == 0 {
+		return File{}, ErrOff
+	}
 	if !validToken(token) || name == "" || name != CleanName(name) {
 		return File{}, ErrNotFound
 	}

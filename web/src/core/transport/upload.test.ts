@@ -63,3 +63,17 @@ it("gives a large file more time, enough for a slow line", async () => {
   for (const size of [1, 19_200_000, 19_200_001, 2_000_000_000]) await api.upload({ name: "film.mkv", size, file: 1 })
   expect(waits).toEqual([600_000, 600_000, 601_000, 62_500_000])
 })
+
+it("keeps local hosting distinct from a legacy limit and fails closed on unknown policy", async () => {
+  const read = (localHosting?: unknown) => createApi({
+    exchange: () => Promise.resolve({ status: 200, payload: { username: "silt", uploadLimit: 256, localHosting } }),
+  }).me()
+  expect((await read()).localHosting).toBeUndefined()
+  for (const readBase of ["chat", "https://example.test/irc/"]) {
+    const policy = { status: "enabled", limit: 32, readBase }
+    expect((await read(policy)).localHosting).toEqual(policy)
+  }
+  for (const invalid of [null, { status: "enabled", limit: 32 }, { status: "unknown", limit: 32 }]) {
+    expect((await read(invalid)).localHosting).toEqual({ status: "unavailable", limit: 0 })
+  }
+})

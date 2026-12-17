@@ -86,6 +86,7 @@ func TestBudgetRejectsAnUploadWithoutReadingOrDeletingHistory(t *testing.T) {
 		t.Fatalf("unbounded body escaped reservation: %d", response.Code)
 	}
 	put(t, member, url, "xy")
+	checkHosting(t, member, "/", "full", "chat", 0)
 	data := send(t, member, http.MethodGet, "/api/storage", nil)
 	if data.Code != 200 || !strings.Contains(data.Body.String(), `"files":7`) || !strings.Contains(data.Body.String(), `"pressure":"full"`) {
 		t.Fatalf("storage %d %v", data.Code, data.Body.String())
@@ -138,6 +139,7 @@ func TestUnavailableUploadCountBlocksUploadsAndKeepsSettingsUsable(t *testing.T)
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	checkHosting(t, member, "/", "enabled", "chat", 12)
 	put(t, member, "/api/uploads?name=resumed", "upload")
 }
 
@@ -151,6 +153,7 @@ func TestUnavailableUploadStoreKeepsTheAccountAndStorageOpen(t *testing.T) {
 	parts.Uploads = nil
 	raw := New(parts, Config{})
 	member := signedIn{next: raw, cookie: setUp(t, raw, "/")}
+	checkHosting(t, member, "/", "unavailable", "", 0)
 	for _, item := range []struct {
 		method, path string
 		want         int

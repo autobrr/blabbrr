@@ -38,7 +38,7 @@ async function check(name, variant, env = {}) {
   if (variant) command.push(variant)
   const receipts = []
   console.log("Running " + id)
-  await run(command, env, line => {
+  await run(command, { ...env, BLABBRR__UPLOADS_ENABLED: String(name === "chat" || name === "pwa") }, line => {
     console.log(line)
     if (line.endsWith(" check passed")) receipts.push(line)
   })

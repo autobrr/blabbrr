@@ -2332,6 +2332,111 @@ describe("uploads", () => {
   const link = (name: string): Uploaded => ({ url: `https://chat.example/uploads/k3wq9d2mzp7abc5x/${name}`, name, size: 3 })
   const progress = (built: Rig, room = 1) => built.session.getState().uploads.get(room)
 
+  it("rechecks a temporary storage refusal while chat stays connected", async () => {
+    let full = true
+    const built = await started([], {}, { me: () => Promise.resolve(full
+      ? { username: "silt", uploadLimit: 0, localHosting: { status: "full", limit: 0, readBase: "chat" } }
+      : { username: "silt", uploadLimit }) })
+    expect(built.session.getState().localHosting.limit).toBe(0)
+    full = false
+    built.runTimers()
+    await built.flush()
+    expect(built.session.getState().localHosting.limit).toBe(uploadLimit)
+  })
+
+  it("waits for a retry of the live check and resumes at the same destination without resending", async () => {
+    let calls = 0
+    const built = await started([], {}, { me: () => {
+      if (++calls === 3) return Promise.reject(new ApiError("offline", "offline"))
+      return Promise.resolve({ username: "silt", uploadLimit, localHosting: { status: "enabled", limit: 80, readBase: "chat" } })
+    } })
+    const links: string[] = []
+    const done = built.session.attach(1, [file("first"), file("second")], url => links.push(url))
+    await built.flush()
+    built.link("reconnecting")
+    await built.flush()
+    built.link("live")
+    built.uploads[0]!.resolve(link("first"))
+    await built.flush()
+    expect(built.uploads).toHaveLength(1)
+    expect(links).toEqual([link("first").url])
+    built.runTimers()
+    await built.flush()
+    expect(built.uploads.map(upload => upload.file.name)).toEqual(["first", "second"])
+    built.uploads[1]!.resolve(link("second"))
+    await done
+    expect(links).toEqual([link("first").url, link("second").url])
+  })
+
+  it("keeps a completed link but never redirects a queued file when the read address changes", async () => {
+    let readBase = "chat"
+    const built = await started([], {}, { me: () => Promise.resolve({
+      username: "silt", uploadLimit, localHosting: { status: "enabled", limit: uploadLimit, readBase },
+    }) })
+    const links: string[] = []
+    const done = built.session.attach(1, [file("first"), file("queued")], url => links.push(url))
+    await built.flush()
+    built.link("reconnecting")
+    readBase = "https://example.test/other/"
+    built.link("live")
+    await built.flush()
+    built.uploads[0]!.resolve(link("first"))
+    await done
+    expect(links).toEqual([link("first").url])
+    expect(built.uploads).toHaveLength(1)
+    expect(built.session.getState().notice).toContain("queued")
+  })
+
+  it("uses only the fresh policy when a reconnect probe returns late", async () => {
+    const stale = Promise.withResolvers<{ username: string; uploadLimit: number }>()
+    let calls = 0
+    const built = await started([], {}, { me: () => {
+      if (++calls === 2) return stale.promise
+      if (calls === 1) return Promise.resolve({ username: "silt", uploadLimit, localHosting: { status: "disabled", limit: 0 } })
+      return Promise.resolve({ username: "silt", uploadLimit: 0, localHosting: { status: "enabled", limit: 12, readBase: "chat" } })
+    } })
+    await built.session.attach(1, [file("off")], () => undefined)
+    expect(built.uploads).toEqual([])
+    built.link("reconnecting")
+    built.link("live")
+    await built.flush()
+    stale.resolve({ username: "silt", uploadLimit: 0 })
+    await built.flush()
+    expect(built.session.getState().localHosting).toEqual({ status: "enabled", limit: 12, readBase: "chat" })
+    const done = built.session.attach(1, [file("on")], () => undefined)
+    await built.flush()
+    expect(built.uploads).toHaveLength(1)
+    built.uploads[0]!.resolve(link("on"))
+    await done
+  })
+
+  it("suspends uploads across a failed probe and checks hosting again when the stream returns", async () => {
+    const ready = Promise.withResolvers<{ username: string; uploadLimit: number }>()
+    let calls = 0
+    const built = await started([], {}, { me: () => {
+      if (++calls === 1) return Promise.resolve({ username: "silt", uploadLimit })
+      if (calls === 2) return Promise.reject(new ApiError("offline", "offline"))
+      return ready.promise
+    } })
+    const links: string[] = []
+    const batch = built.session.attach(1, [file("first"), file("queued")], url => links.push(url))
+    await built.flush()
+    built.link("reconnecting")
+    await built.flush()
+    built.link("live")
+    built.uploads[0]!.resolve(link("first"))
+    await built.flush()
+    expect(built.uploads).toHaveLength(1)
+    expect(links).toEqual([link("first").url])
+    expect(calls).toBe(3)
+    ready.resolve({ username: "silt", uploadLimit: 0 })
+    await batch
+    expect(built.session.getState().notice).toContain("queued")
+    await built.session.attach(1, [file("after")], url => links.push(url))
+    expect(built.uploads).toHaveLength(1)
+    expect(built.session.getState().auth).toBe("open")
+  })
+
   it("sends files one at a time and hands back each link as it is ready", async () => {
     const built = await started([])
     const links: string[] = []
@@ -2415,7 +2520,7 @@ describe("uploads", () => {
     await built.flush()
     await built.session.attach(1, [file("a.png")], () => { throw new Error("no link was expected") })
     expect(built.uploads).toEqual([])
-    expect(built.session.getState()).toMatchObject({ uploadLimit: 0, notice: "Uploads are turned off on this server." })
+    expect(built.session.getState()).toMatchObject({ localHosting: { limit: 0 }, notice: "Uploads are turned off on this server." })
     expect(built.session.getState().uploads.size).toBe(0)
   })
 
@@ -2468,7 +2573,7 @@ describe("uploads", () => {
     const done = built.session.attach(1, [file("a.png"), file("b.png")], (url) => links.push(url))
     await built.flush()
     await built.session.signOut()
-    expect(built.session.getState()).toMatchObject({ uploadLimit: 0, auth: "locked" })
+    expect(built.session.getState()).toMatchObject({ localHosting: { limit: 0 }, auth: "locked" })
     expect(built.session.getState().uploads.size).toBe(0)
     built.uploads[0]?.resolve(link("a.png"))
     await done
@@ -2478,7 +2583,7 @@ describe("uploads", () => {
     expect(built.session.getState().uploads.size).toBe(0)
 
     await built.session.signIn({ username: "mira", password: "hunter22", rememberMe: false })
-    expect(built.session.getState().uploadLimit).toBe(uploadLimit)
+    expect(built.session.getState().localHosting.limit).toBe(uploadLimit)
     const next = built.session.attach(1, [file("c.png")], (url) => links.push(url))
     await built.flush()
     expect(progress(built)).toEqual({ name: "c.png", index: 1, total: 1 })

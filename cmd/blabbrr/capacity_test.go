@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -39,7 +40,7 @@ func TestHistoryStartsEvenWhenTheUploadFolderCannotOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := errors.New("history opened")
-	settings := settings{DataDir: dir, UploadLimit: "5"}
+	settings := settings{DataDir: dir, UploadsEnabled: true, UploadLimit: "5"}
 	err := run(t.Context(), settings, hooks{beforeStart: func(ctx context.Context, s *history.Store, _ zerolog.Logger) error {
 		if _, err := s.Reader().Head(ctx); err != nil {
 			return err
@@ -51,5 +52,32 @@ func TestHistoryStartsEvenWhenTheUploadFolderCannotOpen(t *testing.T) {
 	}
 	if contents, err := os.ReadFile(path); err != nil || string(contents) != "leave me alone" {
 		t.Fatalf("replaced unreadable uploads path: %q, %v", contents, err)
+	}
+}
+
+func TestHostingRequiresOptInAndPositiveLimit(t *testing.T) {
+	for _, test := range []struct {
+		env   string
+		flags []string
+		open  bool
+	}{
+		{"", nil, false},
+		{"", []string{"--upload-limit", "25"}, false},
+		{"true", []string{"--upload-limit", "0"}, false},
+		{"true", []string{"--uploads-enabled=false"}, false},
+		{"true", nil, true},
+		{"", []string{"--uploads-enabled"}, true},
+	} {
+		dir := t.TempDir()
+		t.Setenv("BLABBRR__UPLOADS_ENABLED", test.env)
+		t.Setenv("BLABBRR__UPLOAD_LIMIT", "")
+		root := rootCommand()
+		root.SetArgs(append([]string{"serve", "--data-dir", dir, "--listen", "invalid"}, test.flags...))
+		if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "missing port") {
+			t.Fatalf("want to reach listener, got %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "uploads")); (err == nil) != test.open || err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%+v: uploads folder: %v", test, err)
+		}
 	}
 }

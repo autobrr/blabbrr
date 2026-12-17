@@ -297,7 +297,17 @@ const signInPolicy = {
   oidcAvailable: z.boolean().optional(),
   autoRedirect: z.boolean().optional(),
 }
-export const account = z.object({ ...signInPolicy, method: z.enum(["password", "oidc"]).optional(), username: z.string().min(1), uploadLimit: z.number().int().nonnegative().catch(0) })
+const localHosting = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("enabled"), limit: z.number().int().positive(), readBase: z.union([z.literal("chat"), z.string().regex(/^https?:\/\/[^/]+\//i)]) }),
+  z.object({ status: z.enum(["disabled", "unavailable", "full"]), limit: z.literal(0), readBase: z.string().optional() }),
+])
+export const account = z.object({
+  ...signInPolicy,
+  method: z.enum(["password", "oidc"]).optional(),
+  username: z.string().min(1),
+  uploadLimit: z.number().int().nonnegative().catch(0),
+  localHosting: localHosting.optional().catch({ status: "unavailable", limit: 0 }),
+})
 export const uploaded = z.object({ url: z.string().min(1), name: z.string().min(1), size: z.number().int().positive() })
 export const setupState = z.object({ setupRequired: z.boolean(), ...signInPolicy })
 export const resetNotice = z.object({ head: id })
