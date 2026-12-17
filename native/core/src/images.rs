@@ -232,6 +232,30 @@ fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn converts_bt709_heic_grays_to_srgb_without_an_icc_profile() {
+        let ramp = include_bytes!("../../../web/src/core/media/bt709.test.heic");
+        let job = Job {
+            format: Format::Png,
+            quality: 100,
+            edge: 0,
+        };
+        let Some(Prepared::Clean(bytes)) = prepare(ramp, job, || false) else {
+            panic!("expected a cleaned PNG")
+        };
+        let image = image::load_from_memory(&bytes).unwrap().into_rgb8();
+        let ffmpeg_srgb = [0, 31, 48, 79, 110, 140, 198, 255];
+        for (i, expected) in ffmpeg_srgb.into_iter().enumerate() {
+            let rgb = image.get_pixel(16 + i as u32 * 32, 32).0;
+            assert!(
+                rgb.iter().all(|v| v.abs_diff(expected) <= 1),
+                "{rgb:?} should be {expected}"
+            );
+        }
+    }
+
     #[test]
     fn prepares_all_eight_heic_orientations_and_preserves_alpha() {
         let render = |bytes: &[u8], format| {
