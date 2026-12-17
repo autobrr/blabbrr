@@ -41,7 +41,14 @@ type ConnectEdit struct {
 	Destination      *struct {
 		Address string `json:"address"`
 		TLS     bool   `json:"tls"`
+		Account string `json:"account"`
+		Nick    string `json:"nick"`
 	} `json:"destination"`
+}
+
+func (edit *ConnectEdit) confirms(c *domain.NetworkConfig) bool {
+	d := edit.Destination
+	return d != nil && d.Address == c.Address && d.TLS == c.TLS && d.Account == c.Account && d.Nick == c.Nick
 }
 
 func connectSettings(c domain.NetworkConfig) ConnectSettings {
@@ -63,10 +70,15 @@ func connectSettings(c domain.NetworkConfig) ConnectSettings {
 }
 
 func applyConnect(c *domain.NetworkConfig, before domain.NetworkConfig, edit *ConnectEdit) error {
-	changed := before.Address != c.Address || before.TLS != c.TLS
+	changed := before.Address != c.Address || before.TLS != c.TLS || before.Account != c.Account ||
+		before.Secrets.ServerPassword != c.Secrets.ServerPassword ||
+		strings.Contains(c.Account, "/") && before.Secrets.AccountPassword != c.Secrets.AccountPassword ||
+		before.Nick != c.Nick && (strings.Contains(before.Nick, "/") || strings.Contains(c.Nick, "/"))
 	old := before.OnConnect
-	if changed && len(old.Rows) > 0 && (edit == nil || len(edit.Rows) > 0 && (edit.Destination == nil || edit.Destination.Address != c.Address || edit.Destination.TLS != c.TLS)) {
-		return errors.New("confirm the new server and TLS setting for On connect")
+	if changed && len(old.Rows) > 0 && (edit == nil || len(edit.Rows) > 0) {
+		if edit == nil || !edit.confirms(c) {
+			return errors.New("confirm the server and sign-in settings for On connect")
+		}
 	}
 	if edit == nil {
 		if changed {

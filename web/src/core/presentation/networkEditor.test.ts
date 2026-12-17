@@ -224,7 +224,7 @@ it("asks again for the exact new destination and leaves saved values out of the 
   expect(view.invalid).toBeNull()
   expect(view.clears).toMatchObject({ address: "confirmDestination", tls: "confirmDestination", saveOperator: "connect-oper_password" })
   const plan = change(draft).onConnect
-  expect(plan?.destination).toEqual({ address: draft.address, tls: true })
+  expect(plan?.destination).toEqual({ address: draft.address, tls: true, account: draft.account, nick: draft.nick })
   expect(plan?.operatorPassword).toBeUndefined()
   expect(plan?.rows[0]).toEqual({ id: "bot" })
 })
@@ -243,4 +243,18 @@ it("places password consent under its field and removes the password when consen
   expect(panel(network, draft, false).invalid?.field).toBe("saveOperator")
   draft.connectEnabled = false
   expect(change(draft).onConnect).toMatchObject({ saveOperator: false })
+})
+
+it("requires fresh consent before saved commands follow a changed bouncer login", () => {
+  const network: NetworkSettings = { ...current, account: "alice/one", onConnect: { enabled: true, saveOperator: true, operator: "saved", revision: "v4", secrets: {},
+    rows: [{ id: "auth", template: "/oper alex ${secret:oper_password}", state: "none" }],
+  } }
+  for (const edit of [{ account: "alice/two" }, { serverPassword: "alice/two:disposable" }, { accountPassword: null }, { nick: "alice/two" }]) {
+    const draft = { ...initial(network), ...edit }
+    expect(panel(network, draft, false).invalid?.field).toBe("confirmDestination")
+    draft.confirmDestination = true
+    expect(panel(network, draft, false).invalid).toBeNull()
+    expect(change(draft).onConnect?.destination).toMatchObject({ account: draft.account, nick: draft.nick })
+    expect(panel(network, draft, false).clears).toMatchObject({ account: "confirmDestination", serverPassword: "confirmDestination", nick: "confirmDestination", accountPassword: "confirmDestination" })
+  }
 })

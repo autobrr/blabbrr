@@ -124,3 +124,58 @@ func TestOnConnectWaitsForThisConnectionsOperatorReply(t *testing.T) {
 		}
 	}
 }
+
+func TestOnConnectNeedsConfirmationToChangeBouncerNetworks(t *testing.T) {
+	signedIn := make(chan struct{}, 4)
+	r := startRigOn(t, Config{}, simnet.Options{
+		Accounts:  map[string]string{"alice": "disposable-login"},
+		Operators: map[string]string{"alex": "disposable-password"},
+		Upstreams: []simnet.Upstream{{Name: "one"}, {Name: "two"}},
+		Received: func(line string) {
+			if strings.HasPrefix(line, "OPER ") {
+				select {
+				case signedIn <- struct{}{}:
+				case <-t.Context().Done():
+				}
+			}
+		},
+	}, zerolog.Nop())
+	r.joinLounge(t)
+	server := httptest.NewServer(r.handler)
+	defer server.Close()
+	client := newBrowser(t, server, "")
+	edit := func(account, extra string, want int) {
+		t.Helper()
+		a := client.call("PUT", "/api/networks/1", `{"address":"`+r.irc.Addr()+`","nick":"reader","account":"`+account+`"`+extra+`}`)
+		if a.status != want || strings.Contains(a.body, "disposable-") {
+			t.Fatalf("edit returned %d, want %d without credentials", a.status, want)
+		}
+	}
+	wait := func() {
+		t.Helper()
+		select {
+		case <-signedIn:
+		case <-time.After(waitLimit):
+			t.Fatal("missing approved sign-in")
+		}
+	}
+	edit("alice/one", `,"accountPassword":"disposable-login","onConnect":{"enabled":true,"saveOperator":true,"operatorPassword":"disposable-password","rows":[{"text":"/oper alex ${secret:oper_password}"}]}`, 200)
+	wait()
+	settings, err := r.chat.NetworkSettings(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := settings.OnConnect
+	keep := `,"onConnect":{"enabled":true,"saveOperator":true,"revision":"` + saved.Revision + `","rows":[{"id":"` + saved.Rows[0].ID + `"}]`
+	edit("alice/two", "", 400)
+	edit("alice/two", keep+`}`, 400)
+	edit("alice/one", `,"serverPassword":"alice/two:disposable-login"`, 400)
+	edit("alice/one", `,"accountPassword":""`, 400)
+	confirm := func(account string) string {
+		return keep + `,"destination":{"address":"` + r.irc.Addr() + `","tls":false,"nick":"reader","account":"` + account + `"}}`
+	}
+	edit("alice/two", confirm("alice/one"), 400)
+	edit("alice/two", confirm("alice/two"), 200)
+	wait()
+	edit("alice/one", confirm("alice/one"), 400)
+}

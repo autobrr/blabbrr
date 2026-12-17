@@ -63,10 +63,10 @@ function secretValue(draft: networkEditor.Draft, key: string): string {
   return (key.startsWith(named) ? networkEditor.namedSecret(draft, key.slice(named.length)) : draft[key as "accountPassword" | "serverPassword"]) ?? ""
 }
 
-function setSecret(draft: networkEditor.Draft, key: string, value: string | null): networkEditor.Draft {
-  if (key.startsWith(connect)) return { ...draft, connectSecrets: { ...draft.connectSecrets, [key.slice(connect.length)]: value } }
-  if (!key.startsWith(named)) return { ...draft, [key]: value }
-  return { ...draft, secrets: { ...draft.secrets, [key.slice(named.length)]: value } }
+function secretPatch(draft: networkEditor.Draft, key: string, value: string | null): Partial<networkEditor.Draft> {
+  if (key.startsWith(connect)) return { connectSecrets: { ...draft.connectSecrets, [key.slice(connect.length)]: value } }
+  if (!key.startsWith(named)) return { [key]: value }
+  return { secrets: { ...draft.secrets, [key.slice(named.length)]: value } }
 }
 
 type Saving = { readonly kind: "idle" } | { readonly kind: "saving" } | { readonly kind: "failed"; readonly reason: string }
@@ -84,7 +84,7 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
     let next = { ...draft, ...patch }
     for (const key of Object.keys(patch)) {
       const clear = panel.clears[key]
-      if (clear) next = clear.startsWith(connect) ? setSecret(next, clear, "") : { ...next, [clear]: false }
+      if (clear) next = clear.startsWith(connect) ? { ...next, ...secretPatch(next, clear, "") } : { ...next, [clear]: false }
     }
     setDraft(next)
   }
@@ -194,14 +194,14 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
                   <div className="secret-row">
                     <SecretInput
                       id={id} value={value} revealable={!!value} disabled={field.disabled} placeholder={field.placeholder}
-                      onChange={(event) => setDraft(setSecret(draft, field.key, event.target.value))}
+                      onChange={(event) => update(secretPatch(draft, field.key, event.target.value))}
                     />
                     {field.toggle && (
                       <Button
                         type="button" variant="ghost" size="icon" aria-label={field.toggle} title={field.toggle}
                         onClick={() => {
                           if ("consent" in field && field.consent) update({ [field.consent]: field.disabled })
-                          else setDraft(setSecret(draft, field.key, field.disabled ? "" : null))
+                          else update(secretPatch(draft, field.key, field.disabled ? "" : null))
                         }}
                       >
                         {field.disabled ? <Undo2 aria-hidden /> : <X aria-hidden />}

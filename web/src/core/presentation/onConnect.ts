@@ -39,8 +39,7 @@ export function connectValue(draft: Draft, name: string) {
 export function connectResets(draft: Draft): Record<string, string> {
   const resets: Record<string, string> = {}
   if (draft.confirmDestination) {
-    resets.address = "confirmDestination"
-    resets.tls = "confirmDestination"
+    for (const key of ["address", "tls", "account", "nick", "serverPassword", "accountPassword"]) resets[key] = "confirmDestination"
   }
   if (draft.saveOperator) resets.saveOperator = "connect-" + operator
   return resets
@@ -57,7 +56,7 @@ export function connectChange(draft: Draft): ConnectChange | undefined {
   return {
     revision: draft.connectRevision, enabled: draft.connectEnabled, saveOperator, secrets,
     operatorPassword: saveOperator ? connectValue(draft, operator) || undefined : undefined,
-    destination: draft.confirmDestination ? { address: draft.address.trim(), tls: draft.tls } : undefined,
+    destination: draft.confirmDestination ? { address: draft.address.trim(), tls: draft.tls, account: draft.account.trim(), nick: draft.nick.trim() } : undefined,
     rows: draft.commands.map(({ id, value }) => ({ id, text: value || undefined })),
   }
 }
@@ -70,8 +69,12 @@ export function connectChanged(plan: Settings | undefined, edit: ReturnType<type
 }
 
 function moved(settings: NetworkSettings, draft: Draft) {
-  return !!settings.onConnect?.rows.length && draft.commands.length > 0 &&
-    (settings.address !== draft.address.trim() || settings.tls !== draft.tls)
+  if (!settings.onConnect?.rows.length || !draft.commands.length) return false
+  const nick = draft.nick.trim()
+  const account = draft.account.trim()
+  return settings.address !== draft.address.trim() || settings.tls !== draft.tls || settings.account !== account ||
+    draft.serverPassword !== "" || (account.includes("/") && draft.accountPassword !== "") ||
+    (settings.nick !== nick && (nick.includes("/") || settings.nick.includes("/")))
 }
 
 function check(key: "connectEnabled" | "saveOperator" | "confirmDestination", label: string, hint: string) {
@@ -122,7 +125,7 @@ export function connectFields(settings: NetworkSettings, draft: Draft) {
     fields.push(secret(operator, plan.operator))
     fields.push(check("saveOperator", "Save and reuse IRC operator password", "blabbrr encrypts it. Uncheck to delete it."))
   }
-  if (moved(settings, draft)) fields.push(check("confirmDestination", "Keep commands and secrets on the new connection", "Check the server address and TLS setting before you confirm."))
+  if (moved(settings, draft)) fields.push(check("confirmDestination", "Keep commands and secrets on the new connection", "Check the server, TLS and sign-in settings. A bouncer login can select another IRC network."))
   return fields
 }
 
@@ -195,6 +198,6 @@ export function invalidConnect(settings: NetworkSettings, draft: Draft) {
     }
     if (!fits(line) || /[\r\n\0]/.test(line)) return problem("The command and its keys must fit on one IRC line.")
   }
-  if (moved(settings, draft) && !draft.confirmDestination) return { field: "confirmDestination", reason: "Confirm the new server and TLS setting for On connect." }
+  if (moved(settings, draft) && !draft.confirmDestination) return { field: "confirmDestination", reason: "Confirm the server and sign-in settings for On connect." }
   return null
 }

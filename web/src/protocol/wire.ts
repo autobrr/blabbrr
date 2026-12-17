@@ -404,7 +404,7 @@ export type ConnectChange = {
   saveOperator: boolean
   secrets: Record<string, string>
   operatorPassword?: string
-  destination?: { address: string; tls: boolean }
+  destination?: { address: string; tls: boolean; account: string; nick: string }
   rows: { id?: string; text?: string }[]
 }
 

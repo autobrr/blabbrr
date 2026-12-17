@@ -268,6 +268,13 @@ impl Window {
         if matches!(self.screen, Screen::Network(_)) {
             let field = key.to_owned();
             input = input.on_input_change(move |s: &mut Window, _| {
+                if s.form.on("confirmDestination")
+                    && let Screen::Network(id) = s.screen
+                    && let Some(form) = s.network_editor(id).and_then(|panel| panel.form)
+                    && let Some(clear) = form.clears.get(&field)
+                {
+                    s.form.fields.remove(clear);
+                }
                 if let Some(value) = s.form.fields.get_mut(&field)
                     && value.text.is_empty()
                 {
@@ -524,7 +531,8 @@ impl Window {
                     .border_sides([0., 0., 0., 1.], edge());
             }
             let mut field = self.network_input(&key, &name, &placeholder, secret, disabled, small);
-            if let Some(clear) = form.clears.get(&key).cloned() {
+            let clear = form.clears.get(&key).cloned();
+            if !secret && let Some(clear) = clear.clone() {
                 field = field.on_input_change(move |s: &mut Window, _| {
                     s.form.fields.remove(&clear);
                 });
@@ -540,6 +548,9 @@ impl Window {
                         .size(2.25 * rem, 2.25 * rem)
                         .on_press(move |s: &mut Window| {
                             s.form.fields.remove(&key);
+                            if let Some(clear) = &clear {
+                                s.form.fields.remove(clear);
+                            }
                             if let Some(check) = &consent {
                                 s.form.flip(check);
                             } else {
