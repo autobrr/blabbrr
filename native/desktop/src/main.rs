@@ -415,6 +415,10 @@ fn role_label(mark: &RoleMark, size: f32) -> El {
         .help(&mark.title)
 }
 
+fn speaker_ink(nick: &str, mine: bool) -> Color {
+    if mine { foreground() } else { nick_color(nick) }
+}
+
 fn nick_color(nick: &str) -> Color {
     let hash = nick
         .to_lowercase()
@@ -526,7 +530,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
     let size = layout.size;
     let rem = layout.rem;
     let mut author = row().min_w(0.);
-    let action = m.kind == "action";
+    let action = item.inline_author.is_some();
     if item.lead && (compact || !action) {
         if let Some(mark) = &item.mark {
             author = author.child(
@@ -537,21 +541,12 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
             );
         }
         author = author.child(
-            label(
-                &m.nick,
-                size,
-                700.,
-                if m.mine {
-                    foreground()
-                } else {
-                    nick_color(&m.nick)
-                },
-            )
-            .font(layout.style(size, 700.))
-            .key(format!("author-{id}"))
-            .truncate()
-            .help_when_truncated(&m.nick)
-            .selectable_text(!action),
+            label(&m.nick, size, 700., speaker_ink(&m.nick, m.mine))
+                .font(layout.style(size, 700.))
+                .key(format!("author-{id}"))
+                .truncate()
+                .help_when_truncated(&m.nick)
+                .selectable_text(!action),
         );
         if action {
             author = author.inert().opacity(0.);

@@ -94,10 +94,14 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           </button>
         )}
         <p className="text">
-          {message.kind === "action" && (
-            <span className="action-nick">
+          {body.inlineAuthor && (
+            <span
+              className="action-nick nick-ref"
+              data-self={body.inlineAuthor.self ? "" : undefined}
+              style={{ "--hue": nickHue(body.inlineAuthor.name) } as CSSProperties}
+            >
               <RoleSymbol role={message.role} />
-              {message.nick}{" "}
+              {body.inlineAuthor.name}{" "}
             </span>
           )}
           {messagePieces(body)}
