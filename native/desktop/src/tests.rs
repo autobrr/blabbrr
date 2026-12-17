@@ -3801,7 +3801,7 @@ fn inspect_network_groups(rt: &mut Runtime<Window>, web: &Value) {
                 .find(|e| !e.exiting && e.key.as_ref() == Some(key))
                 .unwrap();
             assert_eq!(button.expanded, state.as_bool(), "expanded state of {key}");
-            assert_eq!(rt.find(&active).is_some(), state.as_bool().unwrap());
+            assert!(rt.find(&active).is_some());
         }
     }
     option(rt, "messages");
@@ -6013,6 +6013,13 @@ fn sidebar_read_network() {
         rt.frame(0.016);
         assert_focused(&rt, key);
     }
+    click(&mut rt, "fold-1");
+    click(&mut rt, "fold-2");
+    assert!(rt.find("room-3").unwrap().1 < rt.find("room-4").unwrap().1);
+    assert!(rt.find("room-5").is_some());
+    assert!(rt.find("room-6").is_none());
+    click(&mut rt, "fold-1");
+    click(&mut rt, "fold-2");
     assert_eq!(open(&mut rt), web["before"]);
     compare_network_menu_style(&mut rt, &web["style"]);
     click(&mut rt, "network-action-Read");

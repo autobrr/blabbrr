@@ -110,6 +110,7 @@ type SidebarEntry = {
   readonly buffer: Buffer
   readonly peers: readonly Buffer[]
   readonly index: number
+  readonly visibleWhenFolded: boolean
 }
 
 function totalBadge(rooms: readonly Buffer[]) {
@@ -146,20 +147,22 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     for (const kind of ["channel", "query"]) {
       const peers = own.filter((room) => room.kind === kind)
       peers.forEach((buffer, index) => {
-        const entry = { network, buffer, peers, index }
+        const visibleWhenFolded = buffer.id === active || (!network.muted && waiting(buffer))
+        const entry = { network, buffer, peers, index, visibleWhenFolded }
         if (gather && network.muted) rooms.push(entry)
         else if (buffer.pinned) pinned.push(entry)
         else if (kind === "query") direct.push(entry)
         else rooms.push(entry)
       })
     }
-    const contents = rooms.map(entry => entry.buffer)
-    if (server) contents.unshift(server)
-    if (!network.muted) inNetworks.push(...contents)
+    if (!network.muted) {
+      if (server) inNetworks.push(server)
+      for (const { buffer } of rooms) inNetworks.push(buffer)
+    }
     return {
       network, detail: network.phase === "waiting" ? network.detail : undefined,
       dot: phaseDots[network.phase], tooltip: phaseTooltip(network),
-      server, rooms, foldedBadge: totalBadge(contents), serverBadge: server ? roomBadge(server) : null,
+      server, rooms, serverBadge: server ? roomBadge(server) : null,
       unread: own.filter(behind).map((room) => room.id),
       up: group[index - 1]?.id, down: group[index + 1]?.id,
       holdsActive: own.some((room) => room.id === active),

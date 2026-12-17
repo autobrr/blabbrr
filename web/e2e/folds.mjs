@@ -40,7 +40,7 @@ const layout = await section.locator(".network-row").evaluate((row) => {
 check(layout.first && layout.foldRight <= layout.nameLeft && layout.opacity === "1", "the fold button comes first, left of the network name, and is always in sight", JSON.stringify(layout))
 check(layout.rooms.length > 0 && layout.rooms.every((left) => left === layout.nameLeft), "channel names line up with the network’s mark", JSON.stringify(layout))
 
-const shownRooms = ".network-rooms .tuck-row:not([data-tucked]) .room"
+const shownRooms = ".network-rooms .room:visible"
 const settled = () => section.evaluate((part) => Promise.all(part.getAnimations({ subtree: true }).map((animation) => animation.finished)))
 if (guest) {
   guest.send("PRIVMSG #lounge :a line to keep in view")
@@ -50,12 +50,14 @@ if (guest) {
   await section.locator(".network-rooms .room:not([aria-current]):not([data-muted]) .badge").first().waitFor()
 }
 const count = await section.locator(".network-rooms .room .badge").evaluateAll(nodes => nodes.reduce((sum, node) => sum + Number(node.textContent), 0))
+const expected = await section.locator(".room[aria-current], .room[data-unread]").locator(".room-name").allTextContents()
 await fold.click()
 await settled()
-check((await fold.getAttribute("aria-expanded")) === "false", "pressing it hides the network's channels")
-check(await section.locator(shownRooms).count() === 0, "folding hides the entire list, including active and unread channels")
-const folded = await section.locator(".network-head .badge").textContent()
-check(folded === String(count) && count > 0, "the network shows the total unread count for the hidden channels", folded)
+check((await fold.getAttribute("aria-expanded")) === "false", "pressing it collapses the network")
+const shown = await section.locator(shownRooms).locator(".room-name").allTextContents()
+check(expected.length >= 2 && JSON.stringify(shown) === JSON.stringify(expected),
+  "folding keeps the open and unread channels in order", JSON.stringify({ expected, shown }))
+check(await section.locator(".network-head .badge").count() === 0, "the network shows no channel total")
 check(await page.locator(".stage-title h1").textContent() === "#help", "folding leaves the open chat alone")
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/folds-desktop.png` })
@@ -87,14 +89,20 @@ check(clipped === 0, "the unfolded list is not cut off when the slide ends", `${
 
 const blink = await section.evaluate(async (part) => {
   const rows = [...part.querySelectorAll(".network-rooms .tuck-row")]
+  const kept = rows.filter(row => row.querySelector(".room[aria-current], .room[data-unread]"))
+  const hidden = rows.filter(row => !kept.includes(row))
+  const heights = kept.map(row => row.getBoundingClientRect().height)
   part.querySelector(".network-fold").click()
   await new Promise(resolve => requestAnimationFrame(resolve))
   const transitions = rows.flatMap(row => row.getAnimations())
   const longest = Math.max(0, ...transitions.map(t => t.effect.getComputedTiming().endTime))
+  const animated = kept.some(row => row.getAnimations().length > 0)
   await Promise.all(transitions.map(t => t.finished))
-  return { longest, heights: rows.map(row => row.getBoundingClientRect().height) }
+  const steady = kept.every((row, i) => row.getBoundingClientRect().height === heights[i] && getComputedStyle(row).opacity === "1")
+  return { longest, animated, steady, hidden: hidden.map(row => row.getBoundingClientRect().height) }
 })
-check(blink.heights.length > 0 && blink.longest <= 400 && blink.heights.every(height => height === 0),
+check(!blink.animated && blink.steady, "the open and unread rows stay visible throughout the slide", JSON.stringify(blink))
+check(blink.hidden.length > 0 && blink.longest <= 400 && blink.hidden.every(height => height === 0),
   "folding finishes within 400ms and leaves no gaps", JSON.stringify(blink))
 await fold.click()
 await settled()
@@ -112,12 +120,21 @@ check((await fold.getAttribute("aria-expanded")) === "false", "a folded network 
 await fold.click()
 const heading = page.locator('[data-group="following"] .list-label')
 await heading.click()
-check(!await section.isVisible() && await heading.locator(".badge").textContent() === folded, "the Networks heading carries the unread total when closed")
+check(!await section.isVisible() && await heading.locator(".badge").textContent() === String(count) && count > 0, "the Networks heading carries the unread total when closed")
 await page.reload()
 await heading.waitFor()
 check(await heading.getAttribute("aria-expanded") === "false", "the Networks section stays closed on reload")
 await heading.click()
 check(await section.isVisible() && await fold.getAttribute("aria-expanded") === "true", "opening Networks preserves each network's own fold state")
+if (guest) {
+  await fold.click()
+  await settled()
+  await section.locator(shownRooms).filter({ hasText: "#lounge" }).click()
+  await section.locator(".room:has-text('#lounge')[aria-current]:not([data-unread])").waitFor()
+  await settled()
+  check(await section.locator(shownRooms).count() === 1 && await section.locator(".room:has-text('#help')").isHidden(),
+    "reading the unread channel keeps it visible and hides the channel you left")
+}
 await browser.close()
 
 const phone = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
@@ -136,6 +153,8 @@ check(rowHeight.row === rowHeight.content, "the bigger touch targets do not make
 check((await phoneFold.evaluate((button) => getComputedStyle(button).opacity)) === "1", "on a touch screen the fold button is always in sight")
 await phoneFold.tap()
 check((await phoneFold.getAttribute("aria-expanded")) === "false", "a tap folds the network on a phone")
+await phoneSection.locator(".room[data-muted]").first().waitFor({ state: "hidden" })
+check(await phoneSection.locator(".room[aria-current]").isVisible(), "the open channel stays visible on a phone")
 await phoneFold.hover()
 const tapped = await phoneFold.evaluate((button) => {
   for (const animation of button.getAnimations()) {
