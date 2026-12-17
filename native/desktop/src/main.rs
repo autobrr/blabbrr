@@ -916,7 +916,7 @@ fn app() -> App<Window> {
         None => app,
     };
     let handle = app.handle();
-    if !cfg!(test) && !account::demo() {
+    if !cfg!(test) && account::demo().is_none() {
         account::notifications(handle.clone())
     }
     app.init(move || Window::initialize(handle, saved))

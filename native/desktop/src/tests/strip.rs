@@ -187,6 +187,13 @@ pub(super) fn strip(rt: &mut Runtime<Window>, to: u64, query: u64) {
     replace_input(rt, "composer", "kept behind the strip");
     click(rt, "history-forward");
     assert_eq!(rt.state.chat.active, Some(query), "a dimmed arrow moved");
+    assert_focused(rt, "composer");
+    // A press on the empty strip moves the window and leaves typing alone.
+    let (x, y) = (rect(rt, "titlebar-jump")[0] - 24., STRIP / 2.);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_focused(rt, "composer");
     click(rt, "history-back");
     wait_for(rt, |s| s.chat.active == Some(to));
     assert_eq!(ways(rt), [true, true]);
@@ -223,6 +230,22 @@ pub(super) fn strip(rt: &mut Runtime<Window>, to: u64, query: u64) {
     );
     assert_eq!(rt.state.screen, Screen::None);
     assert_eq!(ways(rt), [true, false]);
+
+    // A confirmation may be waiting on its request. It holds the whole window, the strip too.
+    rt.update(|s, _| {
+        s.overlay = Some(menus::Overlay::Confirm {
+            room: query,
+            nick: "someone".into(),
+            draft: Default::default(),
+            restore_header: false,
+        })
+    });
+    rt.frame(0.016);
+    click(rt, "titlebar-jump");
+    assert_eq!(rt.state.screen, Screen::None, "Jump to replaced a prompt");
+    assert!(rt.state.overlay.is_some(), "Jump to dropped a prompt");
+    rt.update(|s, _| s.overlay = None);
+    rt.frame(0.016);
 
     for narrow in [639., 320.] {
         rt.set_viewport((narrow, height), 1.);

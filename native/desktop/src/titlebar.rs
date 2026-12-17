@@ -106,7 +106,8 @@ fn jump(rem: f32, width: f32) -> El {
 }
 
 /// The strip also moves the window. Its controls take the pointer only and Tab passes them by;
-/// the keys reach Back, Forward and Jump to from anywhere.
+/// the keys reach Back, Forward and Jump to from anywhere. A press on it leaves typing where
+/// it was.
 pub(super) fn view(s: &Window, insets: rune::ChromeInsets, width: f32) -> El {
     let rem = s.rem();
     let side = sidebar_colors();
@@ -116,6 +117,7 @@ pub(super) fn view(s: &Window, insets: rune::ChromeInsets, width: f32) -> El {
         .w_full()
         .h(insets.height - 1.)
         .items_center()
+        .preserve_focus_on_press(true)
         .window_drag();
     if s.chat.auth == Auth::Open {
         let gap = 0.25 * rem;

@@ -23,14 +23,16 @@ impl SessionStore for Keyring {
     }
 }
 
-pub(super) fn demo() -> bool {
-    env::var_os("BLABBRR__DEMO_PASSWORD").is_some()
+/// The password the demo signs in with. One reading decides both the settings the window opens
+/// with and whether it may save them.
+pub(super) fn demo() -> Option<String> {
+    env::var("BLABBRR__DEMO_PASSWORD").ok()
 }
 
 /// The settings the window opens with. The demo keeps to its own and leaves the saved file
 /// alone; `BLABBRR__DEMO_TITLEBAR` opens it with blabbrr's title bar.
 pub(super) fn opening_settings() -> Value {
-    if demo() {
+    if demo().is_some() {
         return json!({
             "theme": "meridian",
             "light": false,
@@ -99,7 +101,7 @@ impl Window {
             settings,
             ..Default::default()
         };
-        if let Ok(password) = env::var("BLABBRR__DEMO_PASSWORD") {
+        if let Some(password) = demo() {
             let port = env::var("BLABBRR__DEMO_PORT")
                 .ok()
                 .and_then(|v| v.parse::<u16>().ok())
