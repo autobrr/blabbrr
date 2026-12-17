@@ -162,7 +162,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/core/session/**", "src/core/alerts/**"],
+    files: ["src/core/session/**", "src/core/alerts/**", "src/core/media/**"],
     ignores: ["**/*.test.ts"],
     rules: { "no-restricted-globals": ["error", ...serverCalls, ...browserState] },
   },

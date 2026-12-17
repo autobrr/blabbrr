@@ -1,4 +1,4 @@
-import { openPage, withMessageActions } from "./browser.mjs"
+import { openPage, signIn, withMessageActions } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, context, page, problems } = await openPage()
@@ -286,6 +286,8 @@ await box.fill(`the graph ${stamp}:`)
 const chooser = page.waitForEvent("filechooser")
 await page.getByRole("button", { name: "Attach a file" }).click()
 await (await chooser).setFiles({ name: "My graph (1).png", mimeType: "image/png", buffer: picture })
+await page.getByRole("button", { name: "Allow uploads" }).click()
+await page.getByRole("button", { name: "Original file" }).click()
 await page.waitForFunction(() => /\/uploads\/[a-z2-7]{16}\/My-graph-1-\.png $/.test(document.querySelector(".composer textarea").value), null, { timeout: 10_000 })
 const attached = await box.inputValue()
 const link = attached.slice(`the graph ${stamp}: `.length).trim()
@@ -325,12 +327,12 @@ check(
   "the name list closes once the cursor has moved past the link",
 )
 const shared = both.trim()
-const postedLinks = () => page.evaluate(
+const postedLinks = (a = link, b = pasted) => page.evaluate(
   async ([buffer, first, second]) => {
     const recent = await (await fetch(`/api/buffers/${buffer}/messages?limit=200`)).json()
     return recent.messages.filter(message => message.text.includes(first) || message.text.includes(second)).map(message => message.text)
   },
-  [bufferId, link, pasted],
+  [bufferId, a, b],
 )
 check((await postedLinks()).length === 0, "neither attachment reaches IRC before Send")
 await page.keyboard.press("Enter")
@@ -347,6 +349,48 @@ check(
 const onIrc = await postedLinks()
 check(onIrc.length === 1 && onIrc[0] === shared, "IRC got one line with the two links", `${onIrc.length} on the server`)
 await shot("upload-sent")
+
+const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, serviceWorkers: "block" })
+await signIn(phone)
+const touch = await phone.newPage()
+const transfers = []
+touch.on("request", request => {
+  if (new URL(request.url()).pathname.endsWith("/api/uploads")) transfers.push(request)
+})
+await touch.addInitScript(() => {
+  for (const method of ["getItem", "setItem"]) {
+    const original = Storage.prototype[method]
+    Storage.prototype[method] = function (key, ...args) {
+      if (key.startsWith("blabbrr.upload.")) throw new DOMException("Blocked", "SecurityError")
+      return original.call(this, key, ...args)
+    }
+  }
+})
+await touch.goto(new URL("?buffer=" + bufferId, page.url()).href)
+const choose = async () => {
+  const opening = touch.waitForEvent("filechooser")
+  await touch.getByRole("button", { name: "Attach a file" }).tap()
+  await (await opening).setFiles({ name: "renamed.bin", mimeType: "application/octet-stream", buffer: picture })
+  await touch.getByRole("button", { name: "Allow uploads" }).waitFor()
+}
+const cancel = touch.getByRole("alertdialog").getByRole("button", { name: "Cancel" })
+await choose()
+await cancel.tap()
+await choose()
+await touch.getByRole("button", { name: "Allow uploads" }).tap()
+await touch.getByRole("button", { name: "Original file" }).waitFor()
+await cancel.tap()
+await choose()
+await touch.getByRole("button", { name: "Allow uploads" }).tap()
+await touch.getByRole("button", { name: "Original file" }).waitFor()
+check(transfers.length === 0, "a second device with blocked storage asks every time and sends nothing on either cancellation")
+await touch.getByRole("button", { name: "Original file" }).tap()
+await touch.waitForFunction(() => document.querySelector(".composer textarea").value.includes("/renamed.bin"))
+const renamed = (await touch.locator(".composer textarea").inputValue()).trim()
+const downloaded = await phone.request.get(renamed)
+check(transfers.length === 1 && downloaded.ok() && (await downloaded.body()).equals(picture), "touch approval uploads the renamed image unchanged exactly once")
+check((await postedLinks(renamed, renamed)).length === 0, "approving an original by touch leaves the link out of IRC")
+await phone.close()
 
 await page.click(".add-network")
 const setupPanel = page.locator("[data-panel='setup']")

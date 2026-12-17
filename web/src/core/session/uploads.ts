@@ -1,5 +1,6 @@
-import type { Attachment, BufferId, UploadProgress } from "@/protocol"
+import type { Attachment, BufferId, UploadProgress, UploadPrompt } from "@/protocol"
 
+import { originalMedia } from "../media"
 import { ApiError, type Api } from "../transport"
 import type { Session, SessionOptions, SessionState } from "./session"
 
@@ -10,7 +11,10 @@ type Item = {
   attached: (url: string) => void
   finish: () => void
   abort?: () => void
-  phase: { kind: "waiting" | "preparing" } | { kind: "ready" | "sending" | "refused"; output: Attachment }
+  phase:
+    | { kind: "waiting" | "preparing" }
+    | { kind: "ready"; output: Attachment; approval: "pending" | UploadPrompt["kind"] | UploadPrompt }
+    | { kind: "sending" | "refused"; output: Attachment }
 }
 type Queue = {
   destination: Hosting
@@ -29,17 +33,29 @@ export function createUploads(
   state: () => SessionState,
   patch: (change: Partial<SessionState>) => void,
   requestFailure: () => (error: unknown) => boolean,
+  device: SessionOptions["uploadDevice"],
   prepare: NonNullable<SessionOptions["prepareUpload"]> = file => Promise.resolve(file),
 ) {
   let attempt = 0
   const rooms = new Map<BufferId, Queue>()
+
+  function approved(hosting: Hosting, save: boolean) {
+    if (hosting.status !== "enabled") return false
+    const key = "blabbrr.upload." + JSON.stringify([device.site, state().username, "built-in"])
+    try {
+      return device.approval(key, hosting.readBase, save)
+    } catch {
+      return false
+    }
+  }
 
   function publish(room: BufferId, queue: Queue) {
     const uploads = new Map(state().uploads)
     const current = queue.items[0]
     const failure = queue.failures[0]
     if (current) {
-      uploads.set(room, { name: current.file.name, index: queue.done + 1, total: queue.done + queue.items.length })
+      const prompt = current.phase.kind === "ready" && typeof current.phase.approval === "object" ? current.phase.approval : undefined
+      uploads.set(room, { name: current.file.name, prompt, index: queue.done + 1, total: queue.done + queue.items.length })
     } else if (failure) {
       uploads.set(room, failure)
     } else {
@@ -123,7 +139,7 @@ export function createUploads(
         return
       }
       item.abort = undefined
-      item.phase = { kind: "ready", output }
+      item.phase = { kind: "ready", output, approval: "pending" }
     }
     const current = state().localHosting
     if (item.phase.kind !== "ready" || current.status === "checking") return
@@ -134,6 +150,17 @@ export function createUploads(
     const file = item.phase.output
     if (file.size > current.limit) {
       patch({ notice: `${file.name} is larger than the ${sizeLabel(current.limit)} this server takes.` })
+    } else if (typeof item.phase.approval === "object") {
+      return
+    } else if (item.phase.approval === "pending" && !approved(current, false)) {
+      const base = current.status === "enabled" ? current.readBase : null
+      item.phase.approval = { id: ++attempt, kind: "destination", chatServer: device.site, publicBase: base === "chat" ? device.site : base }
+      publish(room, queue)
+      return
+    } else if (item.phase.approval !== "original" && originalMedia(file)) {
+      item.phase.approval = { id: ++attempt, kind: "original", name: file.name }
+      publish(room, queue)
+      return
     } else {
       const refused = requestFailure()
       item.phase = { kind: "sending", output: file }
@@ -197,7 +224,22 @@ export function createUploads(
     }
   }
 
-  return { attach, cancel, clear, reconcile, mayBePublic }
+  const answer: Session["answerUpload"] = (room, id, accept) => {
+    const queue = rooms.get(room)
+    const item = queue?.items[0]
+    if (!queue || !item || item.phase.kind !== "ready" || typeof item.phase.approval !== "object" || item.phase.approval.id !== id) return
+    if (!accept) {
+      advance(room, queue)
+      return
+    }
+    const { kind } = item.phase.approval
+    if (kind === "destination") approved(queue.destination, true)
+    item.phase = { kind: "ready", output: item.phase.output, approval: kind }
+    publish(room, queue)
+    void run(room, queue, item)
+  }
+
+  return { attach, cancel, answer, clear, reconcile, mayBePublic }
 }
 
 const megabyte = 1 << 20

@@ -1513,6 +1513,20 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
         }],
         None,
     );
+    let prompt = chat.upload.as_ref().unwrap();
+    assert!(prompt.warning.contains("cannot verify"));
+    assert_eq!(prompt.details[0].value, "https://chat.example/blabbrr/");
+    assert_eq!(prompt.details[1].value, "Unverified");
+    chat.answer_upload(prompt.id, true);
+    let prompt = chat.upload.as_ref().unwrap();
+    assert_eq!(prompt.action, "Original file");
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { file: Some(_), .. }))
+    );
+    chat.answer_upload(prompt.id, true);
     let upload = chat
         .effects
         .iter()
@@ -1562,8 +1576,10 @@ fn cancelled_upload_releases_its_handle_once_and_ignores_a_late_link() {
         bytes: vec![1],
     };
     chat.attach(3, vec![file(), file()], None);
+    chat.answer_upload(chat.upload.as_ref().unwrap().id, true);
     let old = chat.http("/api/uploads");
     chat.cancel_upload(3);
+    chat.answer_upload(chat.upload.as_ref().unwrap().id, true);
     let next = chat.http("/api/uploads");
     let releases = |chat: &Chat| {
         chat.effects

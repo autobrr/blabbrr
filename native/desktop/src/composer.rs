@@ -44,6 +44,62 @@ impl Window {
 }
 
 impl Window {
+    pub(super) fn upload_dialog(&self, prompt: &blabbrr_core::UploadDialog, size: [f32; 2]) -> El {
+        let rem = self.rem();
+        let id = prompt.id;
+        let dismiss = |s: &mut Window, tx: &mut Tx| {
+            if let Some(prompt) = &s.chat.upload {
+                s.answer_upload(prompt.id, false, tx);
+            }
+        };
+        let mut dialog = self.alert_dialog(
+            "upload-dialog",
+            size,
+            &prompt.title,
+            &prompt.warning,
+            dismiss,
+        );
+        for (index, detail) in prompt.details.iter().enumerate() {
+            let line = |value: &str, weight, color| {
+                text(value.to_owned())
+                    .wrap()
+                    .color(color)
+                    .font(TextStyle::new(0.875 * rem, weight).lh(1.25 * rem))
+            };
+            let fields = row().gap(0.75 * rem);
+            dialog = dialog.field(
+                fields
+                    .w_full()
+                    .child(line(&detail.label, 500., foreground()))
+                    .child(
+                        line(&detail.value, 400., dim())
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap_anywhere()
+                            .key(format!("upload-value-{index}")),
+                    ),
+            );
+        }
+        let cancel = settings::settings_button("upload-cancel", &prompt.cancel, false, rem)
+            .on_mount(|_: &mut Window, tx| tx.focus("upload-cancel", false))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_upload(id, false, tx));
+        let confirm = settings::settings_button("upload-confirm", &prompt.action, true, rem)
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_upload(id, true, tx));
+        dialog.finish(cancel, None, Some(confirm))
+    }
+
+    fn answer_upload(&mut self, id: u64, accept: bool, tx: &mut Tx) {
+        self.chat.answer_upload(id, accept);
+        tx.focus(
+            if self.chat.upload.is_some() {
+                "upload-cancel"
+            } else {
+                "composer"
+            },
+            false,
+        );
+    }
+
     fn takes_files(&self) -> Option<u64> {
         let room = self.chat.channel().filter(|c| c.kind != "server")?.id;
         matches!(

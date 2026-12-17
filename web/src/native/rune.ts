@@ -72,6 +72,7 @@ import {
   appendSearchFilter,
   insertMention,
   insertLink,
+  uploadDialog,
   composerPanel,
   createComposer,
   createCopyFeedback,
@@ -117,6 +118,7 @@ import { roomChanges } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
+declare function uploadApproval(key: string, version: string, save: boolean): boolean
 declare function newTag(): string
 
 let next = 0
@@ -239,8 +241,9 @@ type Input =
   | { op: "visibility"; visible: boolean }
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
+  | { op: "answerUpload"; room: number; id: number; accept: boolean }
   | { op: "cancelUpload"; room: number }
-  | { op: "attach"; room: number; retry: number | null; files: { path: string; name: string; size: number }[] }
+  | { op: "attach"; room: number; retry: number | null; files: { path: string; name: string; size: number; header: number[] | null }[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
@@ -351,6 +354,22 @@ export function input(raw: string) {
       site = event.site
       session = createSession({
         api, newTag, preferred: event.preferred,
+        prepareUpload: (attachment, onCancel) => {
+          if (attachment.header || !attachment.size) return Promise.resolve(attachment)
+          return new Promise((resolve, reject) => {
+            const id = ++next
+            effects.push({ kind: "inspect", id, handle: attachment.file })
+            onCancel(() => {
+              outstanding.delete(id)
+              reject(new Error("cancelled"))
+            })
+            outstanding.set(id, ({ payload }) => {
+              if (!Array.isArray(payload)) reject(new Error("unreadable"))
+              else resolve({ ...attachment, header: payload, release: undefined })
+            })
+          })
+        },
+        uploadDevice: { site, approval: (key, version, save) => typeof uploadApproval === "function" && uploadApproval(key, version, save) },
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
       composer = createComposer(session)
@@ -436,11 +455,12 @@ export function input(raw: string) {
     case "command":
       session.command(event.room, event.text).catch((error: unknown) => { problem = failed(error) })
       return
+    case "answerUpload": session.answerUpload(event.room, event.id, event.accept); return
     case "cancelUpload": session.cancelUpload(event.room); return
     case "attach": {
       const { room } = event
-      const files = event.files.map(({ path, name, size }) => ({
-        name, size, file: path, release: () => effects.push({ kind: "released", paths: [path] }),
+      const files = event.files.map(({ path, name, size, header }) => ({
+        name, size, header: header ?? undefined, file: path, release: () => effects.push({ kind: "released", paths: [path] }),
       }))
       void session.attach(room, files, (link) => {
         composer.edited(room)
@@ -551,6 +571,7 @@ export function drain() {
     target: landing, flash,
     view: state !== previous ? {
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
+      upload: active === null ? null : uploadDialog(state.uploads.get(active) ?? null),
       operator: state.operatorPrompt && operatorPanel(state.operatorPrompt),
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},

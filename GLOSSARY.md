@@ -35,3 +35,7 @@ A hostname reserved for publicly serving files stored by blabbrr, separate from 
 **Upload destination**
 
 The service selected to receive a file and supply the link for the message draft.
+
+**Destination approval**
+
+A device’s confirmation that a specific destination may receive files.

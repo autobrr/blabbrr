@@ -7,7 +7,7 @@ use reqwest::{
 use serde_json::json;
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek},
     sync::{Arc, Weak, mpsc},
     thread,
     time::Duration,
@@ -25,6 +25,11 @@ pub struct Login {
     pub preferred: Option<u64>,
 }
 
+enum Held {
+    Selected(Attachment),
+    Inspected(mpsc::Receiver<(std::fs::File, Option<std::time::SystemTime>)>),
+}
+
 pub(crate) struct Connection {
     client: Client,
     api: String,
@@ -33,7 +38,7 @@ pub(crate) struct Connection {
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
     store: Option<Arc<dyn SessionStore>>,
-    held: HashMap<String, Attachment>,
+    held: HashMap<String, Held>,
     transfers: HashMap<String, tokio::sync::oneshot::Sender<()>>,
     uploader: reqwest::Client,
 }
@@ -213,7 +218,7 @@ impl Connection {
         });
     }
     pub fn hold(&mut self, handle: String, file: Attachment) {
-        self.held.insert(handle, file);
+        self.held.insert(handle, Held::Selected(file));
     }
     pub fn schedule(&self, delay: Option<u64>) {
         let _ = self.timer.send(delay);
@@ -222,6 +227,27 @@ impl Connection {
         match effect {
             Effect::Refused { error } => (self.notify)(Event::LoginFailed(error)),
             Effect::Attached(_) => {}
+            Effect::Inspect { id, handle } => {
+                let (opened, file) = mpsc::channel();
+                let selected = self
+                    .held
+                    .get_mut(&handle)
+                    .map(|held| std::mem::replace(held, Held::Inspected(file)));
+                let target = Arc::downgrade(&self.notify);
+                thread::spawn(move || {
+                    let header = match selected {
+                        Some(Held::Selected(Attachment::Path(path))) => inspect(&path, opened).ok(),
+                        _ => None,
+                    };
+                    if let Some(send) = target.upgrade() {
+                        send(Event::Input(Input::Response {
+                            id,
+                            status: if header.is_some() { 200 } else { -2 },
+                            body: json!(header).to_string(),
+                        }));
+                    }
+                });
+            }
             Effect::Released { paths } => {
                 for path in paths {
                     self.held.remove(&path);
@@ -365,31 +391,53 @@ impl Connection {
     }
 }
 
+fn inspect(
+    path: &std::path::Path,
+    opened: mpsc::Sender<(std::fs::File, Option<std::time::SystemTime>)>,
+) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(path)?;
+    let modified = file.metadata()?.modified().ok();
+    let mut bytes = Vec::new();
+    (&mut file).take(512).read_to_end(&mut bytes)?;
+    file.rewind()?;
+    let _ = opened.send((file, modified));
+    Ok(bytes)
+}
+
 async fn send_file(
     request: reqwest::RequestBuilder,
-    file: Option<Attachment>,
+    file: Option<Held>,
     size: Option<u64>,
 ) -> (i32, String) {
     let unreadable = (-2, String::new());
     let Some(size) = size else { return unreadable };
     let body = match file {
-        Some(Attachment::Path(path)) => {
-            if !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
-                return unreadable;
-            }
-            let Ok(file) = tokio::fs::File::open(path).await else {
+        Some(Held::Inspected(opened)) => {
+            let Ok((file, modified)) = opened.try_recv() else {
                 return unreadable;
             };
+            let file = tokio::fs::File::from_std(file);
             if !file
                 .metadata()
                 .await
-                .is_ok_and(|m| m.is_file() && m.len() == size)
+                .is_ok_and(|m| m.is_file() && m.len() == size && m.modified().ok() == modified)
             {
                 return unreadable;
             }
             reqwest::Body::from(file)
         }
-        Some(Attachment::Bytes { bytes, .. }) if bytes.len() as u64 == size => bytes.into(),
+        Some(Held::Selected(Attachment::Path(path))) if size == 0 => {
+            if !tokio::fs::metadata(path)
+                .await
+                .is_ok_and(|m| m.is_file() && m.len() == 0)
+            {
+                return unreadable;
+            }
+            Vec::new().into()
+        }
+        Some(Held::Selected(Attachment::Bytes { bytes, .. })) if bytes.len() as u64 == size => {
+            bytes.into()
+        }
         _ => return unreadable,
     };
     match request
@@ -489,13 +537,18 @@ mod tests {
 
     #[test]
     fn releasing_uploads_frees_held_files_and_interrupts_only_their_transfers() {
+        let (send, received) = mpsc::channel();
         let mut connection = Connection::connect(
             Login {
                 server: "http://127.0.0.1/".into(),
                 store: None,
                 preferred: None,
             },
-            |_| {},
+            move |event| {
+                if let Event::Input(Input::Response { id, status, body }) = event {
+                    send.send((id, status, body)).unwrap();
+                }
+            },
         )
         .unwrap();
         connection.hold(
@@ -522,6 +575,15 @@ mod tests {
             waiting.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         );
+        connection.perform(Effect::Inspect {
+            id: 17,
+            handle: "queued".into(),
+        });
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(3)).unwrap(),
+            (17, -2, "null".into())
+        );
+        assert!(connection.held.is_empty());
     }
 
     #[test]

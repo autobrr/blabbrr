@@ -3027,14 +3027,19 @@ let stageStream
 let failure
 const fileHost = "https://files.example.test/pub/"
 let uploadLimit = 0
+let uploadBase = fileHost
 let uploads = []
 let heldUpload
 let cancelledUpload
 
 async function takeUpload(req, res) {
   const name = new URL(req.url, "http://fixture").searchParams.get("name")
-  let size = 0
-  for await (const chunk of req) size += chunk.length
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const bytes = Buffer.concat(chunks)
+  const size = bytes.length
+  if (name === "image.png") assert.deepEqual(bytes, readFileSync(new URL("../public/icon-192.png", import.meta.url)))
+  if (name === "clip.mov") assert.equal(bytes.toString(), "original video")
   uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
   if (name === "browser.mjs") {
     res.once("close", cancelledUpload.closed.resolve)
@@ -3053,6 +3058,7 @@ async function takeUpload(req, res) {
 }
 
 function uploadStream(start) {
+  uploadBase = fileHost
   const stream = controlledStream([start])
   const held = heldUpload = Promise.withResolvers()
   const cancel = cancelledUpload = { received: Promise.withResolvers(), closed: Promise.withResolvers() }
@@ -3062,7 +3068,7 @@ function uploadStream(start) {
   const steps = [
     phase("stopped"), phase("ready"),
     cancel.received.promise, phase("stopped"), cancel.closed.promise, phase("ready"),
-    held.promise,
+    held.promise, Promise.resolve(() => { uploadBase = "chat" }),
   ]
   return (path, res) => {
     if (res.req.method === "POST") assert(!path.endsWith("/messages"), "an attachment sent a chat message")
@@ -3098,7 +3104,7 @@ const server = createServer((req, res) => {
   if (failure && (path === "/advance" || path.endsWith("/messages"))) return failure(req, res)
   switch (path) {
     case "/api/auth/me": {
-      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: fileHost, limit: uploadLimit } : { status: "disabled", limit: 0 }
+      const localHosting = uploadLimit > 0 ? { status: "enabled", readBase: uploadBase, limit: uploadLimit } : { status: "disabled", limit: 0 }
       return res.end(JSON.stringify({ username: "fox", uploadLimit, localHosting }))
     }
     case "/api/preferences":
@@ -3668,16 +3674,49 @@ async function composerUploads(url) {
     const control = { label: await attach.getAttribute("aria-label"), hint: await attach.getAttribute("title") }
     const boxes = { attach: await box(attach), field: await box(field), send: await box(page.locator(".composer .send")) }
 
+    const dialog = page.locator('[data-panel="upload"]')
+    const cancel = dialog.getByRole("button", { name: "Cancel" })
+    const approve = async (label, values) => {
+      const confirm = dialog.getByRole("button", { name: label })
+      await confirm.waitFor()
+      assert.equal(await cancel.evaluate(node => node === document.activeElement), true)
+      assert.deepEqual(await dialog.locator("p[dir=ltr]").allTextContents(), values)
+      const layouts = []
+      for (const width of [320, 390, 639, 640, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        layouts.push({ width, boxes: {
+          "upload-dialog": await box(dialog), "upload-cancel": await box(cancel), "upload-confirm": await box(confirm),
+          ...Object.fromEntries(await Promise.all(values.map(async (_, i) => ["upload-value-" + i, await box(dialog.locator("p[dir=ltr]").nth(i))]))),
+        } })
+      }
+      const title = await dialog.getByRole("heading").innerText()
+      const warning = await dialog.locator('[data-slot="alert-dialog-description"]').innerText()
+      await page.keyboard.press("Tab")
+      assert.equal(await confirm.evaluate(node => node === document.activeElement), true)
+      await page.keyboard.press("Enter")
+      await dialog.waitFor({ state: "detached" })
+      return { title, warning, layouts, label, values }
+    }
+    await drop(field, ["calendar.json"])
+    await cancel.waitFor()
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+    assert.deepEqual(uploads, [])
+    assert.equal(await field.inputValue(), "")
+
     await field.fill("look at this")
     await field.evaluate(node => node.setSelectionRange(4, 4))
     const chooser = page.waitForEvent("filechooser")
     await attach.click()
     await (await chooser).setFiles(fixture("picker-keys.json"))
+    const destination = await approve("Allow uploads", [url + "/", fileHost + "uploads/"])
     const picked = await reads("look " + link("picker-keys.json") + " at this")
     assert.equal(await field.evaluate(node => node.selectionStart), picked.length - " at this".length)
     assert.equal(await field.evaluate(node => node === document.activeElement), true)
 
-    await drop(page.locator('[data-row="m84"] .text'), ["panel-cases.json"])
+    await drop(page.locator('[data-row="m84"] .text'), ["../public/icon-192.png", "panel-cases.json"])
+    await dialog.getByText("icon-192.png").waitFor()
+    await cancel.click()
     const dropped = await reads("look " + link("picker-keys.json") + " " + link("panel-cases.json") + " at this")
 
     const image = [...readFileSync(fixture("../public/icon-192.png"))]
@@ -3687,7 +3726,15 @@ async function composerUploads(url) {
       data.items.add(new File([new Uint8Array(image)], "image.png", { type: "image/png" }))
       node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
     }, image)
-    const pasted = await reads(dropped + " " + link("image.png") + " ")
+    const original = await approve("Original file", ["image.png"])
+    const photo = await reads(dropped + " " + link("image.png") + " ")
+    const video = { name: "clip.mov", mimeType: "video/quicktime", buffer: Buffer.from("original video") }
+    await page.locator(".composer input[type=file]").setInputFiles([video, video])
+    await dialog.getByText("clip.mov").waitFor()
+    await cancel.click()
+    await dialog.getByText("clip.mov").waitFor()
+    await dialog.getByRole("button", { name: "Original file" }).click()
+    const pasted = await reads(photo + link("clip.mov") + " ")
     const sent = uploads.length
 
     await drop(field, ["activity.mjs"])
@@ -3789,13 +3836,24 @@ async function composerUploads(url) {
     await room("spruce").click()
     await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await field.inputValue(), "spruce draft")
+    await advance(url)
+    const refreshed = page.waitForResponse(response => response.url().endsWith("/api/auth/me"))
+    await page.evaluate(() => window.dispatchEvent(new Event("online")))
+    await refreshed
+    await attach.waitFor()
+    await drop(field, ["calendar.json"])
+    await dialog.getByText(url + "/", { exact: true }).waitFor()
+    const changed = await dialog.locator("p[dir=ltr]").allTextContents()
+    assert.deepEqual(changed, [url + "/"])
+    await cancel.click()
+    assert.equal(await field.inputValue(), "spruce draft")
     const sizes = Object.fromEntries(["picker-keys.json", "panel-cases.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => [name, statSync(fixture(name)).size]))
     assert.deepEqual(uploads, [
       ...["picker-keys.json", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
-      { name: "image.png", size: image.length },
+      { name: "image.png", size: image.length }, { name: "clip.mov", size: video.buffer.length },
       ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
-    return { control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
+    return { destination, original, changed, control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
   } finally {
     await browser.close()
   }
