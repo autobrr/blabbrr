@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "vite"
 
-export async function bundleRune() {
+export async function bundleRune(entry = "src/native/rune.ts") {
   const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
   const [bundle] = await build({
     configFile: false,
@@ -10,7 +10,7 @@ export async function bundleRune() {
     resolve: { alias: { "@": resolve("src") } },
     build: {
       rolldownOptions: { transform: { inject: { commandScore: [scorer, "commandScore"] } } },
-      lib: { entry: resolve("src/native/rune.ts"), name: "Blabbrr", formats: ["iife"] },
+      lib: { entry: resolve(entry), name: "Blabbrr", formats: ["iife"] },
       target: "esnext",
       write: false,
     },

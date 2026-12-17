@@ -41,7 +41,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"]): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -107,7 +107,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   }
   let tags = 0
   const session = createSession({
-    api, prepareUpload: prepare, uploadDevice: device,
+    api, prepareUpload: prepare, uploadDevice: device, image,
     openStream: (given) => {
       handlers = given
       return {
@@ -2361,6 +2361,114 @@ describe("uploads", () => {
     if (!current || !("prompt" in current) || !current.prompt) throw Error("No upload prompt")
     return current.prompt
   }
+
+  async function connectedImages(image: NonNullable<SessionOptions["image"]>, local = { site, approval: () => true }) {
+    const built = rig([], {}, undefined, undefined, local, image)
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 0, preferences: defaultPreferences } })
+    return built
+  }
+
+  const jpeg = { ...file("trip.jpg"), header: [255, 216, 255] }
+
+  it("keeps a picked batch separate from the next paste and never substitutes an original", async () => {
+    const built = await connectedImages((source, job) => {
+      if (job.format === "probe") return Promise.resolve(source)
+      if (job.format === "png") return Promise.resolve(file("large", uploadLimit + 1))
+      return Promise.reject(Error("conversion failed"))
+    })
+    built.session.imageMode("original")
+    const batch = built.session.attach(1, [jpeg, jpeg], () => undefined, undefined, true)
+    await built.flush()
+    const first = prompt(built)
+    expect(first.kind).toBe("image")
+    built.session.answerUpload(1, first.id, "resolution")
+    await built.flush()
+    expect(built.session.getState().notice).toContain("trip.jpg")
+    const second = prompt(built)
+    expect(second.kind).toBe("image")
+    built.session.answerUpload(1, first.id, "original")
+    built.session.answerUpload(1, second.id, "optimized")
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "original", failed: true })
+    expect(built.uploads).toEqual([])
+    built.session.answerUpload(1, prompt(built).id, false)
+    await batch
+    expect(built.session.getState().imageMode).toBe("original")
+    const pasted = built.session.attach(1, [jpeg], () => undefined)
+    await built.flush()
+    expect(prompt(built).kind).toBe("original")
+    built.session.answerUpload(1, prompt(built).id, true)
+    expect(built.uploads[0]!.file).toBe(jpeg)
+    built.uploads[0]!.resolve(link(jpeg.name))
+    await pasted
+  })
+
+  it("serializes image work across chats and checks approval again after conversion", async () => {
+    const ready = Promise.withResolvers<Attachment>()
+    let allowed = true
+    let calls = 0
+    const built = await connectedImages(() => {
+      calls++
+      return ready.promise
+    }, { site, approval: () => allowed })
+    void built.session.attach(1, [jpeg], () => undefined)
+    void built.session.attach(2, [jpeg], () => undefined)
+    await built.flush()
+    expect(calls).toBe(1)
+    allowed = false
+    built.session.cancelUpload(2)
+    ready.resolve(file("clean"))
+    await built.flush()
+    expect(calls).toBe(1)
+    expect(prompt(built).kind).toBe("destination")
+    expect(built.uploads).toEqual([])
+    built.session.cancelUpload(1)
+  })
+
+  it("checks a saved destination again after an original warning without repeating the warning", async () => {
+    let allowed = true
+    const built = await connectedImages(() => Promise.reject(Error("conversion failed")), { site, approval: () => allowed })
+    const done = built.session.attach(1, [jpeg], () => undefined)
+    await built.flush()
+    expect(prompt(built).kind).toBe("original")
+    allowed = false
+    built.session.answerUpload(1, prompt(built).id, true)
+    expect(built.uploads).toEqual([])
+    expect(prompt(built).kind).toBe("destination")
+    built.session.answerUpload(1, prompt(built).id, true)
+    expect(built.uploads[0]!.file).toBe(jpeg)
+    built.uploads[0]!.resolve(link(jpeg.name))
+    await done
+  })
+
+  it("uses the next image mode once for a whole drop, then returns to optimized", async () => {
+    const built = await connectedImages((_, policy) => Promise.resolve(file(policy.format, 3)))
+    const photo = { ...jpeg, size: uploadLimit + 1 }
+    built.session.imageMode("resolution")
+    const done = built.session.attach(1, [photo, file("notes.txt"), photo], () => undefined)
+    expect(built.session.getState().imageMode).toBeNull()
+    void built.session.attach(1, [photo], () => undefined)
+    for (const [index, format] of ["png", null, "png", "webp"].entries()) {
+      await built.flush()
+      const upload = built.uploads[index]!
+      if (format) {
+        expect(upload.file.type).toBe("image/" + format)
+        expect(upload.file.name.endsWith("." + format)).toBe(true)
+      } else expect(upload.file.name).toBe("notes.txt")
+      upload.resolve(link(upload.file.name))
+    }
+    await done
+    expect(built.uploads[0]!.file.name).not.toBe(built.uploads[2]!.file.name)
+    built.session.imageMode("original")
+    built.session.open(2)
+    expect(built.session.getState().imageMode).toBeNull()
+    built.session.imageMode("resolution")
+    await built.session.signOut()
+    expect(built.session.getState().imageMode).toBeNull()
+  })
 
   it("sends no bytes until this device approves the destination and each original in order", async () => {
     const built = await connect()

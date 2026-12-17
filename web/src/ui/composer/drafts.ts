@@ -9,7 +9,7 @@ export type DraftState = { readonly text: string; readonly replyTo: PendingReply
 const blank: DraftState = { text: "", replyTo: null, quote: "auto" }
 
 type Port = Parameters<typeof createComposer>[0] & {
-  attach(buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number): Promise<void>
+  attach(buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number, picked?: boolean): Promise<void>
 }
 
 export function createDrafts(port: Port) {
@@ -60,7 +60,7 @@ export function createDrafts(port: Port) {
     if (focus === "now") input.current?.focus({ preventScroll: true })
   }
 
-  function attach(buffer: BufferId, files: readonly File[], retry?: number) {
+  function attach(buffer: BufferId, files: readonly File[], retry?: number, picked?: boolean) {
     return port.attach(buffer, files.map((file) => ({ name: file.name, size: file.size, file })), (link) => {
       const { text } = read(buffer)
       const field = shown === buffer ? input.current : null
@@ -68,7 +68,7 @@ export function createDrafts(port: Port) {
       placed = field ? { buffer, text: next.text, caret: next.caret } : null
       if (field) caretMoved?.(next.caret)
       change(buffer, { text: next.text })
-    }, retry)
+    }, retry, picked)
   }
 
   function onCaret(listener: (caret: number) => void) {
@@ -92,7 +92,7 @@ export function createDrafts(port: Port) {
   }
 
   return {
-    commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
+    picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -104,5 +104,5 @@ export function useDraft(store: ReturnType<typeof createDrafts>, buffer: BufferI
   const draft = useSyncExternalStore(store.subscribe, () => store.read(buffer))
   const command = useSyncExternalStore(store.commands.subscribe, () => store.commands.state(buffer))
   const change = useCallback((patch: Partial<DraftState>) => store.change(buffer, patch), [store, buffer])
-  return { draft, input: store.input, change, clear: () => change(blank), ...command }
+  return { draft, input: store.input, picker: store.picker, change, clear: () => change(blank), ...command }
 }

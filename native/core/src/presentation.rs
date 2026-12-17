@@ -197,7 +197,14 @@ pub struct TransferControls {
 }
 
 #[derive(Deserialize, Clone)]
+pub struct NextImage {
+    pub note: String,
+    pub cancel: String,
+}
+
+#[derive(Deserialize, Clone)]
 pub struct ComposerPanel {
+    pub r#override: Option<NextImage>,
     pub transfer: Option<TransferControls>,
     pub note: Option<String>,
     pub error: Option<String>,

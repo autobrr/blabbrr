@@ -72,8 +72,8 @@ export const modules = {
   },
   native: { imports: ["core/roster", "core/presentation", "protocol", "core/transport", "core/session", "core/timeline"], packages: [] },
   app: {
-    imports: ["protocol", "core/transport", "core/session", "core/alerts", "ui/kit", "ui/primitives", "ui/theme", "ui/shell"],
-    packages: [...screen, ...fonts, "react-dom", "workbox-window", "virtual:pwa-register"],
+    imports: ["protocol", "core/media", "core/transport", "core/session", "core/alerts", "ui/kit", "ui/primitives", "ui/theme", "ui/shell"],
+    packages: [...screen, ...fonts, "@jsquash/webp", "react-dom", "workbox-window", "virtual:pwa-register"],
   },
 }
 

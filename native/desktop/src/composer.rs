@@ -80,16 +80,52 @@ impl Window {
                     ),
             );
         }
+        if !prompt.choices.is_empty() {
+            let mut choices = col().w_full().gap(0.5 * rem);
+            for choice in &prompt.choices {
+                let mode = choice.mode.clone();
+                choices = choices.child(
+                    settings::settings_button(
+                        &format!("upload-{mode}"),
+                        &choice.label,
+                        id != 0 && mode == "optimized",
+                        rem,
+                    )
+                    .w_full()
+                    .on_press(move |s: &mut Window, tx: &mut Tx| {
+                        s.chat.image_mode(id, Some(&mode));
+                        tx.focus(
+                            if s.chat.upload.is_some() {
+                                "upload-cancel"
+                            } else {
+                                "composer"
+                            },
+                            false,
+                        );
+                    }),
+                );
+            }
+            dialog = dialog.field(choices);
+        }
         let cancel = settings::settings_button("upload-cancel", &prompt.cancel, false, rem)
             .on_mount(|_: &mut Window, tx| tx.focus("upload-cancel", false))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_upload(id, false, tx));
-        let confirm = settings::settings_button("upload-confirm", &prompt.action, true, rem)
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_upload(id, true, tx));
-        dialog.finish(cancel, None, Some(confirm))
+        let confirm = (!prompt.action.is_empty()).then(|| {
+            settings::settings_button("upload-confirm", &prompt.action, true, rem)
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_upload(id, true, tx))
+        });
+        dialog.finish(cancel, None, confirm)
     }
 
     fn answer_upload(&mut self, id: u64, accept: bool, tx: &mut Tx) {
-        self.chat.answer_upload(id, accept);
+        if id == 0 {
+            self.chat.attachment_menu(false);
+            if accept {
+                self.pick_files(tx);
+            }
+        } else {
+            self.chat.answer_upload(id, accept);
+        }
         tx.focus(
             if self.chat.upload.is_some() {
                 "upload-cancel"
@@ -165,10 +201,11 @@ impl Window {
             return;
         }
         match result {
-            Ok(Some(paths)) => self.chat.attach(
+            Ok(Some(paths)) => self.chat.queue_files(
                 room,
                 paths.into_iter().map(Attachment::Path).collect(),
                 retry,
+                true,
             ),
             Ok(None) => {}
             Err(_) => self.chat.problem = "Couldn’t open the file chooser.".into(),
@@ -214,7 +251,10 @@ fn attach_button(control: &AttachControl, rem: f32) -> El {
                 .color(dim())
                 .group_color(foreground()),
         )
-        .on_press(Window::pick_files)
+        .on_press(|s: &mut Window, tx: &mut Tx| {
+            s.chat.attachment_menu(true);
+            tx.focus("upload-cancel", false);
+        })
 }
 
 fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
@@ -476,6 +516,29 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     body = body.child(compose.child(editor).child(send));
     if let Some(reason) = panel_data.error {
         body = body.child(refusal(&reason, rem));
+    }
+    if let Some(mode) = panel_data.r#override {
+        body = body.child(
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    settings::body_text(&mode.note, 0.8125 * rem, 400., blue())
+                        .min_w(0.)
+                        .wrap()
+                        .role("status"),
+                )
+                .child(
+                    settings::button_base("upload-clear-mode", &mode.cancel, blue(), rem)
+                        .w(6. * rem)
+                        .h(2. * rem)
+                        .hover(hover())
+                        .on_press(|s: &mut Window, tx: &mut Tx| {
+                            s.chat.image_mode(0, None);
+                            tx.focus("composer", false);
+                        }),
+                ),
+        );
     }
     if let (Some(control), Some(room)) = (panel_data.transfer, s.chat.active) {
         body = body.child(upload_status(control, room, width, rem, "composer"));

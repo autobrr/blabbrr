@@ -20,6 +20,7 @@ import {
   type SetupState,
   type Attachment,
   type UploadProgress,
+  type ImageMode,
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
@@ -37,6 +38,7 @@ import {
   type StreamHandlers,
   type StreamStatus,
 } from "../transport"
+import type { PrepareImage } from "../media"
 import { createUploads } from "./uploads"
 import { createRoster, type Roster } from "./roster"
 
@@ -90,6 +92,8 @@ export type SessionState = {
   readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
   readonly localHosting: ReturnType<typeof hostingFor> | typeof checkingHosting
+  readonly imageMode: ImageMode | null
+  readonly attachmentMenu: boolean
   readonly uploads: ReadonlyMap<BufferId, UploadProgress>
   readonly link: Link
   readonly offline: boolean
@@ -152,6 +156,7 @@ export type SessionOptions = {
     readonly site: string
     readonly approval: (key: string, version: string, save: boolean) => boolean
   }
+  readonly image?: PrepareImage
   readonly prepareUpload?: (file: Attachment, onCancel: (abort: Cancel) => void) => Promise<Attachment>
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
@@ -196,9 +201,11 @@ export type Session = {
   readonly signInOperator: (name: string, password: string) => Promise<void>
   readonly cancelOperator: () => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
-  readonly answerUpload: (room: BufferId, id: number, accept: boolean) => void
+  readonly attachmentMenu: (open: boolean) => void
+  readonly imageMode: (mode: ImageMode | null) => void
+  readonly answerUpload: (room: BufferId, id: number, accept: boolean | ImageMode) => void
   readonly cancelUpload: (room: BufferId) => void
-  readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number) => Promise<void>
+  readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number, picked?: boolean) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
@@ -234,6 +241,8 @@ const initial: SessionState = {
   method: null,
   username: null,
   localHosting: checkingHosting,
+  imageMode: null,
+  attachmentMenu: false,
   uploads: new Map(),
   link: "idle",
   offline: false,
@@ -329,6 +338,10 @@ export function createSession(options: SessionOptions): Session {
   const set = (next: SessionState) => {
     if (next === state) {
       return
+    }
+    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || next.localHosting.status === "disabled" ||
+        (next.buffers !== state.buffers && !next.buffers.some(room => room.id === next.active && !room.closed)))) {
+      next = { ...next, imageMode: null, attachmentMenu: false }
     }
     const checkUploads = next.buffers !== state.buffers || next.localHosting !== state.localHosting
     const prompt = next.operatorPrompt
@@ -1223,7 +1236,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const transfers = createUploads(api, () => state, patch, requestFailure, options.uploadDevice, options.prepareUpload)
+  const transfers = createUploads(api, () => state, patch, requestFailure, options, newTag)
 
   return {
     subscribe(listener) {
@@ -1386,8 +1399,10 @@ export function createSession(options: SessionOptions): Session {
     command,
     signInOperator,
     cancelOperator: () => patch({ operatorPrompt: null }),
-    attach(room, files, attached, retry) {
-      if (!leaving && stream) return transfers.attach(room, files, attached, retry)
+    attachmentMenu: open => patch({ attachmentMenu: open }),
+    imageMode: mode => patch({ imageMode: mode, attachmentMenu: false }),
+    attach(room, files, attached, retry, picked) {
+      if (!leaving && stream) return transfers.attach(room, files, attached, retry, picked)
       for (const file of files) file.release?.()
       return Promise.resolve()
     },

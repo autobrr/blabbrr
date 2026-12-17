@@ -1,4 +1,4 @@
-import type { UploadProgress } from "@/protocol"
+import type { ImageMode, UploadProgress } from "@/protocol"
 
 export const attachment = {
   label: "Attach a file",
@@ -7,14 +7,33 @@ export const attachment = {
 
 export type { UploadProgress }
 
-export function uploadDialog(progress: UploadProgress | null) {
+const modes = [
+  { mode: "optimized", label: "Optimized" },
+  { mode: "resolution", label: "Original resolution" },
+  { mode: "original", label: "Original file" },
+] as const
+
+export function nextImage(mode: ImageMode) {
+  return { note: `Next paste or drop here uses ${modes.find(choice => choice.mode === mode)?.label} for images.`, cancel: "Cancel" }
+}
+
+export function uploadDialog(progress: UploadProgress | null, menu = false) {
+  if (menu) return {
+    id: 0, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
+    warning: "Choose files from your device or pick a mode for images in your next paste or drop in this chat.",
+  }
   if (!progress || !("prompt" in progress) || !progress.prompt) return null
   const prompt = progress.prompt
-  const actions = { id: prompt.id, cancel: "Cancel" }
+  const actions = { id: prompt.id, cancel: "Cancel", choices: [] }
+  if (prompt.kind === "image") return {
+    ...actions, title: "Upload this image?", action: "", choices: modes,
+    warning: "Optimized (WebP, up to 2048 px) and Original resolution (PNG) remove metadata and convert HDR to SDR. Original file keeps all metadata.",
+    details: [{ label: "File", value: prompt.name }],
+  }
   if (prompt.kind === "original") {
     return {
       ...actions, title: "Upload original file?", action: "Original file",
-      warning: "The original can reveal your location, filename and device data. blabbrr doesn’t remove metadata.",
+      warning: (prompt.failed ? "blabbrr couldn’t clean this image safely. " : "") + "The original can reveal your location, filename and device data. blabbrr doesn’t remove metadata.",
       details: [{ label: "File", value: prompt.name }],
     }
   }

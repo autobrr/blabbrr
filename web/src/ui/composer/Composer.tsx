@@ -24,10 +24,9 @@ type Props = {
 export function Composer({ drafts, buffer, members, network, timeline, uploads }: Props) {
   const lookups = useLookups()
   const session = useSession()
-  const { draft, input, change, clear, running, refusal } = useDraft(drafts, buffer.id)
+  const { draft, input, picker, change, clear, running, refusal } = useDraft(drafts, buffer.id)
   const completion = useRef<Completion | null>(null)
   const caretTo = useRef<number | null>(null)
-  const picker = useRef<HTMLInputElement>(null)
   const replacement = useRef<HTMLInputElement>(null)
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
@@ -302,12 +301,12 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
               hidden
               tabIndex={-1}
               onChange={({ currentTarget }) => {
-                void drafts.attach(buffer.id, [...(currentTarget.files ?? [])])
+                void drafts.attach(buffer.id, [...(currentTarget.files ?? [])], undefined, true)
                 currentTarget.value = ""
                 resumeTyping()
               }}
             />
-            <button type="button" className="icon-button attach" aria-label={panel.attach.label} title={panel.attach.hint} onClick={() => picker.current?.click()}>
+            <button type="button" className="icon-button attach" aria-label={panel.attach.label} title={panel.attach.hint} onClick={() => session.attachmentMenu(true)}>
               <Paperclip size={18} aria-hidden />
             </button>
           </>
@@ -367,6 +366,15 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
         </button>
       </div>
       {refused}
+      {panel.override && (
+        <div className="upload-status">
+          <p className="composer-note" role="status">{panel.override.note}</p>
+          <button type="button" className="upload-retry" onClick={() => {
+            session.imageMode(null)
+            resumeTyping()
+          }}>{panel.override.cancel}</button>
+        </div>
+      )}
       {status ?? (panel.note !== null && (
         <p className="composer-note" role="status">
           {panel.note}

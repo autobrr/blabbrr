@@ -4,6 +4,7 @@ pub mod layout {
 }
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 mod dates;
+mod images;
 pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
@@ -267,6 +268,13 @@ pub struct PendingReply {
     rename_all_fields = "camelCase"
 )]
 enum Effect {
+    Image {
+        id: u64,
+        handle: String,
+        size: u64,
+        job: images::Job,
+        output: String,
+    },
     Inspect {
         id: u64,
         handle: String,
@@ -278,6 +286,7 @@ enum Effect {
         body: Option<Value>,
         file: Option<String>,
         size: Option<u64>,
+        media_type: Option<String>,
         timeout_ms: u64,
         session: Option<transport::SessionChange>,
     },
@@ -314,11 +323,18 @@ pub struct OperatorPanel {
 }
 
 #[derive(Deserialize)]
+pub struct ImageChoice {
+    pub mode: String,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
 pub struct UploadDialog {
     pub id: u64,
     pub title: String,
     pub warning: String,
     pub details: Vec<UploadDetail>,
+    pub choices: Vec<ImageChoice>,
     pub cancel: String,
     pub action: String,
 }
@@ -914,6 +930,16 @@ impl Chat {
                 .map_err(|e| e.to_string())
         })
     }
+    pub fn attachment_menu(&mut self, open: bool) {
+        self.apply(json!({"op":"attachmentMenu","open":open}));
+    }
+    pub fn image_mode(&mut self, id: u64, mode: Option<&str>) {
+        if id == 0 {
+            self.apply(json!({"op":"imageMode","mode":mode}));
+        } else if let Some(room) = self.active {
+            self.apply(json!({"op":"answerUpload", "room":room, "id":id, "accept":mode}));
+        }
+    }
     pub fn answer_upload(&mut self, id: u64, accept: bool) {
         if let Some(room) = self.active {
             self.apply(json!({"op":"answerUpload", "room":room, "id":id, "accept":accept}));
@@ -923,6 +949,15 @@ impl Chat {
         self.apply(json!({"op":"cancelUpload", "room":room}));
     }
     pub fn attach(&mut self, room: u64, files: Vec<Attachment>, retry: Option<u64>) {
+        self.queue_files(room, files, retry, false);
+    }
+    pub fn queue_files(
+        &mut self,
+        room: u64,
+        files: Vec<Attachment>,
+        retry: Option<u64>,
+        picked: bool,
+    ) {
         let files: Vec<Value> = files
             .into_iter()
             .map(|file| {
@@ -951,7 +986,7 @@ impl Chat {
                 json!({"path":handle,"name":name,"size":size,"header":header})
             })
             .collect();
-        self.apply(json!({"op":"attach","room":room,"files":files,"retry":retry}));
+        self.apply(json!({"op":"attach","room":room,"files":files,"retry":retry,"picked":picked}));
     }
     pub fn command(&mut self, room: u64, text: &str) -> bool {
         self.apply(json!({"op":"command","room":room,"text":text}))

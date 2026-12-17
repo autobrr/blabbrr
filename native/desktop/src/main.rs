@@ -853,6 +853,10 @@ fn app() -> App<Window> {
 const APP_ID: &str = "org.autobrr.blabbrr";
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some("--webp-licenses".as_ref()) {
+        print!("{}", include_str!("../../../web/public/webp-licenses.txt"));
+        return;
+    }
     if env::args_os().nth(1).as_deref() == Some("--font-licenses".as_ref()) {
         print!("{}", theme::LICENSES);
         return;

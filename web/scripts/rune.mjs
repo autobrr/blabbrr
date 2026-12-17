@@ -10,6 +10,8 @@ import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Gl
 
 const bundle = await bundleRune()
 await writeFile(process.argv[2], bundle.output[0].code)
+const media = await bundleRune("src/core/media/container.ts")
+await writeFile(resolve(process.argv[2], "../media.js"), media.output[0].code)
 
 const { dateFormats } = await import("../src/core/presentation/day.ts")
 const styles = Object.keys(dateFormats).map((name) => name[0].toUpperCase() + name.slice(1))

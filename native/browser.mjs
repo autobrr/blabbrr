@@ -11,7 +11,7 @@ const external = ["real-server"]
 // Chat also measures the time from Enter to the first painted message.
 const timing = ["panes", "scroll", "viewport", "chat"]
 const remaining = [
-  "account", "channel", "clicks", "colours", "docks", "folds", "interface", "marks", "members",
+  "account", "channel", "clicks", "colours", "docks", "folds", "images", "interface", "marks", "members",
   "menus", "moderation", "networks", "nicks", "oidc", "order", "phone", "picker", "pings", "previews",
   "pwa", "quotes", "relays", "runs", "search", "settings", "sidebar", "smoke", "themes", "topics",
 ]
@@ -34,11 +34,12 @@ async function check(name, variant, env = {}) {
   if (variant === "--auto") demo.push("--base")
   if (options.has(name)) demo.push(options.get(name))
   if (!large.has(name) && name !== "account") demo.push("--small")
+  if (name === "images") env = { ...env, BLABBRR__UPLOAD_LIMIT: "1" }
   const command = [...demo, "bash", "native/check.sh", "browser", name]
   if (variant) command.push(variant)
   const receipts = []
   console.log("Running " + id)
-  await run(command, { ...env, BLABBRR__UPLOADS_ENABLED: String(name === "chat" || name === "pwa") }, line => {
+  await run(command, { ...env, BLABBRR__UPLOADS_ENABLED: String(name === "chat" || name === "pwa" || name === "images") }, line => {
     console.log(line)
     if (line.endsWith(" check passed")) receipts.push(line)
   })

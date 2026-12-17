@@ -218,7 +218,7 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { onCancel?: (abort: () => void) => void; size?: number; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { onCancel?: (abort: () => void) => void; size?: number; mediaType?: string; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
@@ -246,7 +246,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
           headers: options.body === undefined ? requestedWith : { ...requestedWith, "Content-Type": "application/json" },
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
         } : {
-          headers: { ...requestedWith, "Content-Type": "application/octet-stream" },
+          headers: { ...requestedWith, "Content-Type": options.mediaType ?? "application/octet-stream" },
           body: options.file as BodyInit,
         }),
       })
@@ -389,9 +389,9 @@ export function createApi(options: ApiOptions = {}): Api {
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
-    upload: async ({ name, size, file }, onCancel, readBase) => {
+    upload: async ({ name, size, file, cleaned }, onCancel, readBase) => {
       const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)
-      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, size, timeoutMs, onCancel })
+      const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, size, mediaType: cleaned, timeoutMs, onCancel })
       const whole = /^https?:\/\//i.test(saved.url)
       const base = readBase === "chat" ? "" : readBase
       const path = base === undefined && whole ? saved.url.slice(saved.url.lastIndexOf("/uploads/") + 1) : saved.url.slice(base?.length ?? 0)

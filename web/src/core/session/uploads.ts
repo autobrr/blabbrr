@@ -1,19 +1,21 @@
-import type { Attachment, BufferId, UploadProgress, UploadPrompt } from "@/protocol"
+import type { Attachment, BufferId, ImageMode, UploadProgress, UploadPrompt } from "@/protocol"
 
-import { originalMedia } from "../media"
+import { imageJob, originalMedia, preferredImage, type ImageJob } from "../media"
 import { ApiError, type Api } from "../transport"
 import type { Session, SessionOptions, SessionState } from "./session"
 
 type Hosting = SessionState["localHosting"]
 type Item = {
   file: Attachment
+  mode: ImageMode | "choose"
   retry?: number
   attached: (url: string) => void
   finish: () => void
   abort?: () => void
   phase:
     | { kind: "waiting" | "preparing" }
-    | { kind: "ready"; output: Attachment; approval: "pending" | UploadPrompt["kind"] | UploadPrompt }
+    | { kind: "choice"; source: Attachment; prompt: Extract<UploadPrompt, { kind: "image" }> }
+    | { kind: "ready"; output: Attachment; warnOriginal: boolean; confirmed?: boolean; failed?: boolean; prompt?: Exclude<UploadPrompt, { kind: "image" }> }
     | { kind: "sending" | "refused"; output: Attachment }
 }
 type Queue = {
@@ -33,11 +35,24 @@ export function createUploads(
   state: () => SessionState,
   patch: (change: Partial<SessionState>) => void,
   requestFailure: () => (error: unknown) => boolean,
-  device: SessionOptions["uploadDevice"],
-  prepare: NonNullable<SessionOptions["prepareUpload"]> = file => Promise.resolve(file),
+  { uploadDevice: device, prepareUpload: prepare = file => Promise.resolve(file), image }: SessionOptions,
+  newTag: () => string,
 ) {
   let attempt = 0
   const rooms = new Map<BufferId, Queue>()
+
+  let processing = Promise.resolve()
+
+  function convert(item: Item, file: Attachment, job: ImageJob) {
+    let cancelled = false
+    item.abort = () => { cancelled = true }
+    const result = processing.then(() => {
+      if (!image || cancelled) throw Error("Image unavailable")
+      return image(file, job, abort => { item.abort = abort })
+    })
+    processing = result.then(() => undefined, () => undefined)
+    return result
+  }
 
   function approved(hosting: Hosting, save: boolean) {
     if (hosting.status !== "enabled") return false
@@ -54,7 +69,7 @@ export function createUploads(
     const current = queue.items[0]
     const failure = queue.failures[0]
     if (current) {
-      const prompt = current.phase.kind === "ready" && typeof current.phase.approval === "object" ? current.phase.approval : undefined
+      const prompt = "prompt" in current.phase ? current.phase.prompt : undefined
       uploads.set(room, { name: current.file.name, prompt, index: queue.done + 1, total: queue.done + queue.items.length })
     } else if (failure) {
       uploads.set(room, failure)
@@ -86,6 +101,7 @@ export function createUploads(
   }
 
   function clear() {
+    if (state().imageMode || state().attachmentMenu) patch({ imageMode: null, attachmentMenu: false })
     for (const [room, queue] of rooms) drop(room, queue)
   }
 
@@ -120,6 +136,40 @@ export function createUploads(
     if (next) void run(room, queue, next)
   }
 
+  async function prepareImage(room: BufferId, queue: Queue, item: Item, source: Attachment) {
+    item.phase = { kind: "preparing" }
+    const job = imageJob(source, item.mode)
+    if (job && image) {
+      try {
+        const output = await convert(item, source, job)
+        if (queue.items[0] !== item) {
+          if (output !== source) output.release?.()
+          return
+        }
+        if (job.format === "probe") {
+          item.phase = { kind: "choice", source, prompt: { id: ++attempt, kind: "image", name: source.name } }
+          publish(room, queue)
+          return
+        }
+        if (!output.size) {
+          output.release?.()
+          throw Error("Empty image")
+        }
+        const type = `image/${job.format}` as const
+        const cleaned = { ...output, name: newTag() + "." + job.format, type, cleaned: type }
+        item.phase = { kind: "ready", output: cleaned, warnOriginal: false }
+      } catch {
+        if (queue.items[0] !== item) return
+        item.phase = { kind: "ready", output: source, warnOriginal: true, failed: true }
+      } finally {
+        item.abort = undefined
+      }
+    } else {
+      item.phase = { kind: "ready", output: source, warnOriginal: originalMedia(source) }
+    }
+    void run(room, queue, item)
+  }
+
   async function run(room: BufferId, queue: Queue, item: Item) {
     if (state().localHosting.status === "checking") return
     if (item.phase.kind === "waiting") {
@@ -139,7 +189,7 @@ export function createUploads(
         return
       }
       item.abort = undefined
-      item.phase = { kind: "ready", output, approval: "pending" }
+      return prepareImage(room, queue, item, output)
     }
     const current = state().localHosting
     if (item.phase.kind !== "ready" || current.status === "checking") return
@@ -149,16 +199,17 @@ export function createUploads(
     }
     const file = item.phase.output
     if (file.size > current.limit) {
-      patch({ notice: `${file.name} is larger than the ${sizeLabel(current.limit)} this server takes.` })
-    } else if (typeof item.phase.approval === "object") {
+      const name = file.cleaned ? `The cleaned copy of ${item.file.name}` : item.file.name
+      patch({ notice: `${name} is larger than the ${sizeLabel(current.limit)} this server takes.` })
+    } else if (item.phase.prompt) {
       return
-    } else if (item.phase.approval === "pending" && !approved(current, false)) {
+    } else if (!item.phase.confirmed && !approved(current, false)) {
       const base = current.status === "enabled" ? current.readBase : null
-      item.phase.approval = { id: ++attempt, kind: "destination", chatServer: device.site, publicBase: base === "chat" ? device.site : base }
+      item.phase.prompt = { id: ++attempt, kind: "destination", chatServer: device.site, publicBase: base === "chat" ? device.site : base }
       publish(room, queue)
       return
-    } else if (item.phase.approval !== "original" && originalMedia(file)) {
-      item.phase.approval = { id: ++attempt, kind: "original", name: file.name }
+    } else if (item.phase.warnOriginal) {
+      item.phase.prompt = { id: ++attempt, kind: "original", name: file.name, failed: item.phase.failed }
       publish(room, queue)
       return
     } else {
@@ -183,7 +234,7 @@ export function createUploads(
     if (queue.items[0] === item) advance(room, queue)
   }
 
-  const attach: Session["attach"] = async (room, files, attached, retry) => {
+  const attach: Session["attach"] = async (room, files, attached, retry, picked) => {
     const { auth, localHosting, buffers } = state()
     if (!files.length || auth !== "open" || !buffers.some(b => b.id === room && !b.closed && b.kind !== "server") || localHosting.limit <= 0) {
       for (const file of files) file.release?.()
@@ -198,11 +249,14 @@ export function createUploads(
       for (const file of files) file.release?.()
       return
     }
+    const override = !picked && retry === undefined && room === state().active ? state().imageMode : null
+    if (override) patch({ imageMode: null })
+    const mode = picked || retry !== undefined ? "choose" : override ?? preferredImage
     const queue: Queue = existing ?? { destination: localHosting, items: [], failures: [], done: 0 }
     rooms.set(room, queue)
     const idle = queue.items.length === 0
     const done = files.map(file => new Promise<void>(resolve => {
-      queue.items.push({ file, retry, attached, finish: resolve, phase: { kind: "waiting" } })
+      queue.items.push({ file, mode, retry, attached, finish: resolve, phase: { kind: "waiting" } })
     }))
     publish(room, queue)
     const first = queue.items[0]
@@ -227,14 +281,29 @@ export function createUploads(
   const answer: Session["answerUpload"] = (room, id, accept) => {
     const queue = rooms.get(room)
     const item = queue?.items[0]
-    if (!queue || !item || item.phase.kind !== "ready" || typeof item.phase.approval !== "object" || item.phase.approval.id !== id) return
+    if (!queue || !item) return
+    if (item.phase.kind === "choice") {
+      if (item.phase.prompt.id !== id) return
+      if (accept === false) advance(room, queue)
+      else if (typeof accept === "string") {
+        item.mode = accept
+        void prepareImage(room, queue, item, item.phase.source)
+        publish(room, queue)
+      }
+      return
+    }
+    if (typeof accept !== "boolean" || item.phase.kind !== "ready" || item.phase.prompt?.id !== id) return
     if (!accept) {
       advance(room, queue)
       return
     }
-    const { kind } = item.phase.approval
-    if (kind === "destination") approved(queue.destination, true)
-    item.phase = { kind: "ready", output: item.phase.output, approval: kind }
+    if (item.phase.prompt.kind === "destination") {
+      approved(queue.destination, true)
+      item.phase.confirmed = true
+    } else {
+      item.phase.warnOriginal = false
+    }
+    item.phase.prompt = undefined
     publish(room, queue)
     void run(room, queue, item)
   }
