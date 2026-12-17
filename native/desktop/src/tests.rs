@@ -7535,6 +7535,18 @@ fn search_cleanup() {
             s.chat
                 .channels
                 .iter()
+                .any(|room| room.history_version == version)
+        });
+        assert!(rt.state.form.busy.is_none());
+        rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);
+        if version == 10 {
+            wait_for(rt, |s| s.form.refresh_at.is_some() && s.form.busy.is_none());
+            rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);
+        }
+        wait_for(rt, |s| {
+            s.chat
+                .channels
+                .iter()
                 .any(|room| room.id == 4 && room.mentions == version)
         });
         assert!(rt.state.form.busy.is_some());
