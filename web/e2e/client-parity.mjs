@@ -582,6 +582,8 @@ async function measureEditor(panel) {
     return { boxes, fields, invite: invite.value, inviteMasked: invite.hasAttribute("data-masked"), title: node.querySelector(".sheet-title").textContent, tls: node.querySelector(".form-check").textContent }
   })
   editor.save = await submit.textContent()
+  editor.inviteHint = await panel.locator(".invite-list small").textContent()
+  assert.match(editor.inviteHint, /without \/msg/)
   const website = panel.getByLabel("Website", { exact: true })
   await website.fill("irc.example.invalid")
   assert.equal(await submit.textContent(), editor.save)
@@ -622,6 +624,13 @@ async function measureEditor(panel) {
     assert.equal(await command.inputValue(), "bot join a|b")
     await panel.getByRole("button", { name: "Remove invite command 3" }).click()
   }
+  await command.fill("/msg OperServ login")
+  await submit.click()
+  const error = panel.locator(".form-error[data-shown]")
+  await error.filter({ hasText: "without /msg" }).waitFor({ timeout: 5000 })
+  editor.inviteError = await error.textContent()
+  assert.match(editor.inviteError, /Invite command 2 .*without \/msg/)
+  assert.doesNotMatch(editor.inviteError, /OperServ/)
   await panel.getByRole("button", { name: "Remove invite command 2" }).click()
   await command.waitFor({ state: "detached", timeout: 3000 })
   assert.equal(await submit.textContent(), editor.save)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Invite commands
+
+In **Edit network**, enter the bot’s nick and message without `/msg`, for example `Gate invite`. blabbrr skips saved rows that start with a slash and tells you which row to fix in the server tab.
+
 ### Breaking changes
 
 #### File uploads require explicit opt-in
