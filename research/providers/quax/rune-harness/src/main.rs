@@ -748,10 +748,13 @@ async fn run_live_probe(
     )
     .await;
 
-    let signed_out = if let Some(ref url) = out.url {
-        Some(verify_signed_out(url, payload).await?)
+    let (signed_out, signed_out_error) = if let Some(ref url) = out.url {
+        match verify_signed_out(url, payload).await {
+            Ok(check) => (Some(check), None),
+            Err(err) => (None, Some(err)),
+        }
     } else {
-        None
+        (None, None)
     };
 
     let home = env::var("HOME").unwrap_or_else(|_| "/tmp".into());
@@ -761,7 +764,7 @@ async fn run_live_probe(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let private_path = scratch_dir.join(format!("live-rune-{stamp}.json"));
+    let private_path = scratch_dir.join(format!("live-rune-{stamp}-{filename}.json"));
     let private_record = serde_json::json!({
         "timestamp_unix": stamp,
         "client": "rune-reqwest",
@@ -773,12 +776,32 @@ async fn run_live_probe(
         "payload_sha256": sha256_hex(payload),
         "outcome": out,
         "signed_out": signed_out,
+        "signed_out_error": signed_out_error,
     });
     fs::write(
         &private_path,
         serde_json::to_string_pretty(&private_record).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&private_path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let sanitized_headers: BTreeMap<String, String> = out
+        .headers
+        .iter()
+        .map(|(k, v)| {
+            let val = if k == "location" {
+                sanitize_url(v)
+            } else {
+                v.clone()
+            };
+            (k.clone(), val)
+        })
+        .collect();
 
     Ok(serde_json::json!({
         "client": "rune-reqwest",
@@ -791,14 +814,17 @@ async fn run_live_probe(
         "kind": out.kind,
         "status": out.status,
         "reason": out.reason,
+        "headers": sanitized_headers,
         "cors_header": out.headers.get("access-control-allow-origin"),
         "set_cookie": out.headers.get("set-cookie"),
         "content_type": out.headers.get("content-type"),
+        "body_preview": if out.ok { None } else { out.body_preview },
         "sanitized_url": out.url.as_deref().map(sanitize_url),
         "top_keys": out.top_keys,
         "file_keys": out.file_keys,
         "expiry_field": out.expiry_field,
         "signed_out": signed_out,
+        "signed_out_error": signed_out_error.map(|e| e.replace(out.url.as_deref().unwrap_or(""), "<redacted>")),
         "private_record_path": private_path.to_string_lossy(),
     }))
 }

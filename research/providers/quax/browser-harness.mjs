@@ -96,7 +96,7 @@ async function createCdpCapture(page) {
     entry.extraRequestHeaders = evt.headers ?? null
   })
 
-  cdp.on("Network.loadingFailed", (evt) => {
+  cdp.on("Network.loadingFailed", async (evt) => {
     const entry = traces.get(evt.requestId)
     if (!entry) return
     entry.failed = {
@@ -104,6 +104,16 @@ async function createCdpCapture(page) {
       canceled: evt.canceled ?? false,
       blockedReason: evt.blockedReason ?? null,
       corsErrorStatus: evt.corsErrorStatus ?? null,
+    }
+    if (!entry.bodyText) {
+      try {
+        const { body, base64Encoded } = await cdp.send("Network.getResponseBody", {
+          requestId: evt.requestId,
+        })
+        entry.bodyText = base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body
+      } catch {
+        // Expected when Chromium discards CORS-blocked response bodies
+      }
     }
   })
 
@@ -387,9 +397,17 @@ export async function runLiveProbe({ expiry = "1", filename = "probe.png", mimeT
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, "-")
     const privatePath = path.join(scratchDir, `live-browser-${stamp}.json`)
-    writeFileSync(privatePath, JSON.stringify(privateRecord, null, 2))
+    writeFileSync(privatePath, JSON.stringify(privateRecord, null, 2), { mode: 0o600 })
 
     await cdp.close()
+
+    const wireHeaders = wire[0]?.responseHeaders ?? wire[0]?.extraResponseHeaders ?? {}
+    const sanitizedWireHeaders = Object.fromEntries(
+      Object.entries(wireHeaders).map(([k, v]) => [
+        k.toLowerCase(),
+        k.toLowerCase() === "location" ? sanitizeUrlForReport(String(v)) : v,
+      ]),
+    )
 
     return {
       client: "chromium",
@@ -402,13 +420,10 @@ export async function runLiveProbe({ expiry = "1", filename = "probe.png", mimeT
       jsError: outcome.errorMessage ?? outcome.reason ?? null,
       wireRequestCount: wire.length,
       wireStatus: wire[0]?.responseStatus ?? null,
-      wireCorsHeader: wire[0]?.responseHeaders?.["access-control-allow-origin"]
-        ?? wire[0]?.responseHeaders?.["Access-Control-Allow-Origin"]
-        ?? null,
-      wireSetCookie: wire[0]?.responseHeaders?.["set-cookie"]
-        ?? wire[0]?.responseHeaders?.["Set-Cookie"]
-        ?? null,
-      wireCorsError: wire[0]?.failed?.corsErrorStatus ?? null,
+      wireHeaders: sanitizedWireHeaders,
+      wireCorsHeader: sanitizedWireHeaders["access-control-allow-origin"] ?? null,
+      wireSetCookie: sanitizedWireHeaders["set-cookie"] ?? null,
+      wireFailed: wire[0]?.failed ?? null,
       createdPublicFile: Boolean(privateUrl),
       sanitizedUrl: privateUrl ? sanitizeUrlForReport(privateUrl) : null,
       responseTopKeys: outcome.topKeys ?? null,
