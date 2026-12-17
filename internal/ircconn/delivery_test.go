@@ -386,15 +386,50 @@ func TestASendThatLosesItsConnectionStopsWaiting(t *testing.T) {
 }
 
 func TestAMessageToYourselfShowsOnce(t *testing.T) {
-	for _, kind := range []network{modern, echoOnly} {
+	for _, kind := range []network{modern, echoOnly, withdrawn, {name: "labels without ids", lacks: []string{"message-tags"}}} {
 		t.Run(kind.name, func(t *testing.T) {
-			_, session, sink := chatting(t, kind, simnet.Options{}, time.Minute)
+			server, session, sink := chatting(t, kind, simnet.Options{}, 2*time.Second)
 			sent, err := session.Say(t.Context(), "silt", "a note", ircconn.SayOptions{})
-			if err != nil || len(sent) != 1 || sent[0].MsgID == "" || sent[0].Target != "silt" {
+			if err != nil || len(sent) != 1 || (sent[0].MsgID != "") != kind.ids || sent[0].Target != "silt" {
 				t.Fatalf("sent = %+v (%v)", sent, err)
 			}
 			if extra := ownTalk(sink.settled(t, session)); len(extra) != 0 {
 				t.Fatalf("the delivered copy arrived as a second message: %+v", extra)
+			}
+			server.Say("silt", "silt", "a note")
+			if other := ownTalk(sink.settled(t, session)); len(other) != 1 || other[0].Text != "a note" || kind.ids && other[0].MsgID == sent[0].MsgID {
+				t.Fatalf("want the other client's identical note, got %+v", other)
+			}
+		})
+	}
+}
+
+func TestAnAwayReplyAloneConfirmsTheSend(t *testing.T) {
+	for _, kind := range []network{ackOnly, {name: "labels added after sign-in", lacks: []string{"echo-message", "labeled-response"}}} {
+		t.Run(kind.name, func(t *testing.T) {
+			var labeled atomic.Bool
+			server, session, sink := chatting(t, kind, simnet.Options{Received: func(line string) {
+				if strings.Contains(line, "PRIVMSG mira ") && strings.Contains(line, "label=") {
+					labeled.Store(true)
+				}
+			}}, 2*time.Second)
+			if slices.Contains(kind.lacks, "labeled-response") {
+				server.Offer("labeled-response")
+				server.Say("zeph", "#chat", "ready")
+				sink.waitFor(t, "new capabilities", hasLine(func(l ircconn.Line) bool { return l.Text == "ready" }))
+				sink.settled(t, session)
+			}
+			server.Hold("mira")
+			server.Away("mira", "gone fishing")
+			start := time.Now()
+			sent, err := session.Say(t.Context(), "mira", "hello", ircconn.SayOptions{})
+			took := time.Since(start)
+			extra := ownTalk(sink.settled(t, session))
+			if !labeled.Load() {
+				t.Fatal("the server never received a labeled message for mira")
+			}
+			if err != nil || len(sent) != 1 || sent[0].Target != "mira" || sent[0].Text != "hello" || took > time.Second || len(extra) != 0 {
+				t.Fatalf("send returned %+v (%v) after %v, extra copies: %+v", sent, err, took, extra)
 			}
 		})
 	}

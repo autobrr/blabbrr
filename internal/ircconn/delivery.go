@@ -72,6 +72,7 @@ type awaited struct {
 	payload   string
 	label     *responseLabel
 	echoID    string
+	selfCopy  bool
 	unclaimed bool
 	sent      time.Time
 	waiting   bool
@@ -152,7 +153,11 @@ func (s *Session) claim(message ircmsg.Message) bool {
 		return true
 	}
 	entry.echoID = id
-	if entry.label == nil || entry.label.name == "" || id == "" {
+	// A message to our own nick arrives both as a delivery and as an echo.
+	// Both copies belong to this send, in either order.
+	if entry.selfCopy {
+		entry.selfCopy = false
+	} else if entry.label == nil || entry.label.name == "" || id == "" {
 		s.awaited = slices.Delete(s.awaited, index, index+1)
 	}
 	s.mu.Unlock()
@@ -228,6 +233,7 @@ func (s *Session) dropAwaitedLocked() []*awaited {
 }
 
 func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration) (receipt, error) {
+	self := s.isSelf(target)
 	s.mu.Lock()
 	var tags map[string]string
 	if s.caps[tagsCap] && reply != "" {
@@ -240,15 +246,12 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
 	}
 	entry := &awaited{command: command, target: target, payload: payload, result: make(chan receipt, 1)}
+	entry.selfCopy = echoed && self
 	if labeled {
 		entry.label = &responseLabel{}
 	}
 	s.expectLocked(entry)
 	s.mu.Unlock()
-	var delivered *awaited
-	if echoed && s.isSelf(target) {
-		delivered = s.expect(&awaited{command: command, target: target, payload: payload})
-	}
 	var err error
 	if labeled {
 		err = s.sendLabeled(entry, tags, target)
@@ -256,7 +259,7 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 		err = s.conn.SendWithTags(tags, command, target, payload)
 	}
 	if err != nil {
-		s.unexpect(entry, delivered)
+		s.unexpect(entry)
 		return receipt{}, err
 	}
 	if patience > 0 {
@@ -295,13 +298,13 @@ func (s *Session) onLabelFrame(_ string, message ircmsg.Message, err error) {
 	if err != nil {
 		return
 	}
-	if message.Command == "ACK" || refuses(message) {
-		if !message.HasTag("batch") {
+	if message.Command != "BATCH" {
+		if message.HasTag("label") && !message.HasTag("batch") && (message.Command == "ACK" || message.Command == "FAIL" || numeric(message)) {
 			s.claimLabel(&ircevent.Batch{Message: message})
 		}
 		return
 	}
-	if message.Command != "BATCH" || len(message.Params) == 0 {
+	if len(message.Params) == 0 {
 		return
 	}
 	_, label := message.GetTag("label")
@@ -352,19 +355,18 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		rest     []ircmsg.Message
 	)
 	for message := range flattened(answer) {
+		got.answered = true
 		switch {
 		case message.Command == entry.command && s.isSelf(message.Nick()) && got.echo == nil:
-			got.echo, got.answered = &message, true
-		case message.Command == "ACK":
-			got.answered = true
+			got.echo = &message
 		case refuses(message):
 			refusals = append(refusals, message)
-		default:
+		case message.Command != "ACK":
 			rest = append(rest, message)
 		}
 	}
 	if got.echo == nil && len(refusals) > 0 {
-		got.answered, got.refused = true, true
+		got.refused = true
 		got.reason = strings.TrimSpace(refusals[0].Params[len(refusals[0].Params)-1])
 	}
 	if got.echo != nil {
@@ -372,8 +374,10 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		s.mu.Lock()
 		plainID := entry.echoID
 		entry.echoID = id
+		firstCopy := entry.selfCopy
+		entry.selfCopy = false
 		s.mu.Unlock()
-		if id == "" || plainID != "" {
+		if !firstCopy && (id == "" || plainID != "") {
 			s.unexpect(entry)
 		}
 		if id != "" && plainID != "" && plainID != id {
