@@ -21,6 +21,7 @@ export const modules = {
   "core/presentation": { imports: ["core/roster", "protocol", "core/timeline"], packages: [] },
   "core/session": { imports: ["protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
   "core/alerts": { imports: [], packages: [] },
+  "core/media": { imports: [], packages: [] },
   "core/roster": { imports: ["protocol"], packages: [] },
   "ui/primitives": { imports: [], packages: components },
   "ui/theme": { imports: ["ui/primitives", "core/presentation"], packages: screen },

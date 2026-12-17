@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>blabbrr Media Proof Harness</title>
+</head>
+<body>
+  <textarea id="draft">Draft message that must survive errors and cancellation.</textarea>
+  <script type="module">
+    const worker = new Worker("/web/worker.mjs", { type: "module" })
+    const pending = new Map()
+    let nextId = 1
+
+    worker.onmessage = (event) => {
+      const { id, result } = event.data
+      const entry = pending.get(id)
+      if (!entry) return
+      pending.delete(id)
+      entry.resolve(result)
+    }
+
+    worker.onerror = (err) => {
+      for (const [, entry] of pending) entry.reject(new Error(err.message || "Worker error"))
+      pending.clear()
+    }
+
+    function sendJob(payload) {
+      const id = nextId++
+      return {
+        id,
+        promise: new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject })
+          worker.postMessage({ type: "prepare", id, ...payload }, [payload.bytes])
+        }),
+      }
+    }
+
+    async function measureRafDuring(fn) {
+      let running = true
+      let frames = 0
+      let maxGapMs = 0
+      let last = performance.now()
+      const tick = (now) => {
+        const gap = now - last
+        if (gap > maxGapMs) maxGapMs = gap
+        last = now
+        frames++
+        if (running) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+      const value = await fn()
+      running = false
+      return { value, frames, maxGapMs: Number(maxGapMs.toFixed(2)) }
+    }
+
+    window.runProofCase = async ({ fixtureUrl, policy, forceWasm = false, simulateSilentPngFallback = false, sharpYuv = true }) => {
+      const resp = await fetch(fixtureUrl)
+      const rawBuf = await resp.arrayBuffer()
+      const inputBytes = rawBuf.byteLength
+      const { value: result, frames, maxGapMs } = await measureRafDuring(() => {
+        const job = sendJob({ bytes: rawBuf, policy, forceWasm, simulateSilentPngFallback, sharpYuv })
+        return job.promise
+      })
+      const draftIntact = document.getElementById("draft").value === "Draft message that must survive errors and cancellation."
+      const heapBytes = performance.memory ? performance.memory.usedJSHeapSize : null
+      if (result.ok && result.bytes) {
+        const b64 = await new Promise((resolve) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result).split(",")[1])
+          reader.readAsDataURL(new Blob([result.bytes]))
+        })
+        return {
+          ...result,
+          bytes: undefined,
+          bytesBase64: b64,
+          outputBytes: result.bytes.byteLength,
+          inputBytes,
+          rafFrames: frames,
+          maxRafGapMs: maxGapMs,
+          draftIntact,
+          heapBytes,
+        }
+      }
+      return {
+        ...result,
+        inputBytes,
+        rafFrames: frames,
+        maxRafGapMs: maxGapMs,
+        draftIntact,
+        heapBytes,
+      }
+    }
+
+    window.runBatchCancelTest = async ({ fixtureUrls, policy, cancelIndex = 1, forceWasm = false }) => {
+      const bufs = await Promise.all(fixtureUrls.map((u) => fetch(u).then((r) => r.arrayBuffer())))
+      const { value: results, frames, maxGapMs } = await measureRafDuring(async () => {
+        const jobs = bufs.map((b) => sendJob({ bytes: b, policy, forceWasm }))
+        for (let i = cancelIndex; i < jobs.length; i++) {
+          worker.postMessage({ type: "cancel", id: jobs[i].id })
+        }
+        return Promise.all(jobs.map((j) => j.promise))
+      })
+      return {
+        results: results.map((r) => ({
+          ok: r.ok,
+          code: r.code ?? null,
+          width: r.width ?? null,
+          height: r.height ?? null,
+          outputBytes: r.bytes ? r.bytes.byteLength : null,
+          elapsedMs: r.elapsedMs,
+        })),
+        rafFrames: frames,
+        maxRafGapMs: maxGapMs,
+        draftIntact: document.getElementById("draft").value === "Draft message that must survive errors and cancellation.",
+      }
+    }
+  </script>
+</body>
+</html>
