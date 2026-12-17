@@ -799,6 +799,14 @@ func TestAnEncryptedTopicThatWentOutCountsUntilTheChannelSaysOtherwise(t *testin
 	if topic, _ := sink.lastTopic("#chat"); topic.Text != "readable" {
 		t.Fatalf("the topic shown is %+v, want the one the server kept", topic)
 	}
+	server.Mode("zeph", "#chat", "+o", "silt")
+	if err := session.Quote(t.Context(), "TOPIC #chat :"); err != nil {
+		t.Fatal(err)
+	}
+	waitTopic(t, sink, "#chat", "the topic the user cleared", func(topic domain.Topic) bool { return topic.Text == "" })
+	if now, err := session.TopicSealed("#chat"); err != nil || !now.Sealed {
+		t.Fatalf("the echo of an earlier own topic change made the state %+v, %v, want the encrypted topic still on its way", now, err)
+	}
 	server.SetTopic("zeph", "#chat", "plain again")
 	waitTopic(t, sink, "#chat", "a plain topic from the operator", func(topic domain.Topic) bool { return topic.Text == "plain again" })
 	if now, err := session.TopicSealed("#chat"); err != nil || now.Sealed {

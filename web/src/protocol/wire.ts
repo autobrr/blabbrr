@@ -360,6 +360,7 @@ export type Moderation = {
   readonly on?: boolean
   readonly reason?: string
   readonly text?: string
+  readonly from?: string
 }
 export type MentionPreview = z.infer<typeof mentionPreview>
 export type MentionHit = MentionPreview["hits"][number]

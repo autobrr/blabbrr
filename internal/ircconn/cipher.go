@@ -53,17 +53,21 @@ type answered struct {
 type ciphers struct {
 	keys    map[string]held
 	topics  map[string]string
-	sent    map[string]bool
+	sent    map[string]string
+	opened  map[string][]string
 	asking  map[string]*exchange
 	answers *rate.Limiter
 }
 
-const statusMarks = "~&@%+"
+const (
+	statusMarks = "~&@%+"
+	openedKept  = 8
+)
 
 var spokenVerbs = []string{"PRIVMSG", "NOTICE", "CPRIVMSG", "CNOTICE", "WALLCHOPS", "WALLVOICES"}
 
 func newCiphers(keys map[string]domain.CipherKey) ciphers {
-	kept := ciphers{keys: make(map[string]held, len(keys)), topics: make(map[string]string), sent: make(map[string]bool), asking: make(map[string]*exchange), answers: rate.NewLimiter(rate.Every(2*time.Second), 3)}
+	kept := ciphers{keys: make(map[string]held, len(keys)), topics: make(map[string]string), sent: make(map[string]string), opened: make(map[string][]string), asking: make(map[string]*exchange), answers: rate.NewLimiter(rate.Every(2*time.Second), 3)}
 	for target, key := range keys {
 		cipher, err := cipherOf(key)
 		if key.Unreadable || err != nil {
@@ -113,19 +117,55 @@ func (s *Session) OpenTopic(channel string) (domain.Topic, bool) {
 	}
 	topic.Text, topic.Style = Styled(opened)
 	s.topics.known[folded] = topic
+	s.rememberLocked(folded, topic.Text)
 	return topic, true
 }
 
+func (s *Session) WasSealed(channel, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.ciphers.opened[domain.Fold(channel)], text)
+}
+
+func (s *Session) rememberLocked(folded, text string) {
+	opened := slices.DeleteFunc(s.ciphers.opened[folded], func(each string) bool { return each == text })
+	s.ciphers.opened[folded] = append(opened[max(0, len(opened)-openedKept+1):], text)
+}
+
+func (s *Session) remember(channel, raw, opened string) string {
+	if opened != raw {
+		text, _ := Styled(opened)
+		s.mu.Lock()
+		s.rememberLocked(domain.Fold(channel), text)
+		s.mu.Unlock()
+	}
+	return opened
+}
+
 func (s *Session) topicText(channel, text string) string {
+	s.mu.Lock()
+	s.recordTopicLocked(domain.Fold(channel), text)
+	s.mu.Unlock()
+	return s.remember(channel, text, s.unsealed(channel, text))
+}
+
+func (s *Session) topicChanged(channel, text string, self bool) string {
 	folded := domain.Fold(channel)
 	s.mu.Lock()
+	if sent, waiting := s.ciphers.sent[folded]; waiting && (!self || sent == text) {
+		delete(s.ciphers.sent, folded)
+	}
+	s.recordTopicLocked(folded, text)
+	s.mu.Unlock()
+	return s.remember(channel, text, s.unsealed(channel, text))
+}
+
+func (s *Session) recordTopicLocked(folded, text string) {
 	if fish.Sealed(text) {
 		s.ciphers.topics[folded] = text
 	} else {
 		delete(s.ciphers.topics, folded)
 	}
-	s.mu.Unlock()
-	return s.unsealed(channel, text)
 }
 
 type TopicState struct {
@@ -149,7 +189,8 @@ func (s *Session) TopicSealed(channel string) (TopicState, error) {
 		return seen, ErrTopicUnknown
 	}
 	_, sealed := s.ciphers.topics[folded]
-	seen.Sealed = sealed || s.ciphers.sent[folded]
+	_, sent := s.ciphers.sent[folded]
+	seen.Sealed = sealed || sent
 	return seen, nil
 }
 
@@ -169,20 +210,30 @@ func (s *Session) topicAllowed(channel string, seen TopicState) func() bool {
 			return true
 		}
 		_, sealed := s.ciphers.topics[folded]
-		return !sealed && !s.ciphers.sent[folded] && s.topicKnownLocked(folded)
+		_, sent := s.ciphers.sent[folded]
+		return !sealed && !sent && s.topicKnownLocked(folded)
 	}
 }
 
-func (s *Session) Unsealed(target, text string) (string, bool) {
-	if !fish.Sealed(text) {
-		return text, false
+func (s *Session) Reopened(channel, shown string) (domain.Topic, bool) {
+	folded := domain.Fold(channel)
+	s.mu.Lock()
+	raw, sealed := s.ciphers.topics[folded]
+	cipher := s.ciphers.keys[folded].cipher
+	s.mu.Unlock()
+	if !sealed || cipher == nil {
+		return domain.Topic{}, false
 	}
-	if cipher := s.cipherFor(target); cipher != nil {
-		if opened, err := cipher.Open(text); err == nil {
-			return opened, true
-		}
+	if text, _ := Styled(raw); text != shown {
+		return domain.Topic{}, false
 	}
-	return text, false
+	opened, err := cipher.Open(raw)
+	if err != nil {
+		return domain.Topic{}, false
+	}
+	var topic domain.Topic
+	topic.Text, topic.Style = Styled(opened)
+	return topic, true
 }
 
 func (s *Session) unreadableKeys() []string {
@@ -388,8 +439,13 @@ func (s *Session) sameKeysLocked(target, marks string, keys []domain.CipherKey) 
 }
 
 func (s *Session) unsealed(target, text string) string {
-	if opened, readable := s.Unsealed(target, text); readable {
-		return opened
+	if !fish.Sealed(text) {
+		return text
+	}
+	if cipher := s.cipherFor(target); cipher != nil {
+		if opened, err := cipher.Open(text); err == nil {
+			return opened
+		}
 	}
 	return text
 }

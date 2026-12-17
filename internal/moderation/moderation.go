@@ -58,6 +58,7 @@ type Action struct {
 	On     bool   `json:"on,omitzero"`
 	Reason string `json:"reason,omitempty"`
 	Text   string `json:"text,omitempty"`
+	From   string `json:"from,omitempty"`
 }
 
 type Person struct {

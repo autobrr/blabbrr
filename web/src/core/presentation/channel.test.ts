@@ -53,6 +53,11 @@ describe("topicEditor", () => {
     expect(topicEditor("Welcome", " New ", true, ["topic", "topicLock"]).request).toEqual({ kind: "topic", text: "New" })
   })
 
+  it("names the topic an edit started from only when the topic changed under it", () => {
+    expect(topicEditor("Welcome", "Welcome, all", false, ["topic"], "Welcome").request).toEqual({ kind: "topic", text: "Welcome, all" })
+    expect(topicEditor("", "the plan, and more", false, ["topic"], "the plan").request).toEqual({ kind: "topic", text: "the plan, and more", from: "the plan" })
+  })
+
   it("distinguishes clearing a topic from leaving it unchanged", () => {
     expect(topicEditor("Welcome", " Welcome ", false, ["topic"]).request).toBeNull()
     expect(topicEditor("Welcome", " ", false, ["topic"]).request).toEqual({ kind: "topic", text: "" })

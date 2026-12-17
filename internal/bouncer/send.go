@@ -183,6 +183,8 @@ func (b *Bouncer) offline(err error) error {
 		return ErrOffline
 	case errors.Is(err, ircconn.ErrEmpty):
 		return fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
+	case errors.Is(err, ircconn.ErrTooLong):
+		return fmt.Errorf("%w: the message is too long to send at once. Send it in shorter parts", ErrInvalid)
 	}
 	return err
 }

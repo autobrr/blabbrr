@@ -972,10 +972,7 @@ func (s *Session) onTopic(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindTopic, message.Params[1])
-	s.mu.Lock()
-	delete(s.ciphers.sent, domain.Fold(message.Params[0]))
-	s.mu.Unlock()
-	line.Text, line.Style = Styled(s.topicText(message.Params[0], line.Text))
+	line.Text, line.Style = Styled(s.topicChanged(message.Params[0], line.Text, line.Self))
 	line.Target = message.Params[0]
 	s.sink.Line(line)
 	s.setTopic(line.Target, domain.Topic{Text: line.Text, Style: line.Style, By: line.Nick, At: domain.UnixMilli(line.Time.UnixMilli())})

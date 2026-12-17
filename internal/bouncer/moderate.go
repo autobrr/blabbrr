@@ -89,7 +89,7 @@ func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channe
 			return Moderated{}, fmt.Errorf("%w: blabbrr has not read the topic of %s yet and cannot tell whether a new one has to be encrypted. Try again in a moment, or encrypt it with /topic+", ErrRefused, channel)
 		case err != nil:
 			return Moderated{}, b.offline(err)
-		case seen.Sealed:
+		case seen.Sealed, action.From != "" && seen.Key != (domain.CipherKey{}) && session.WasSealed(channel, action.From):
 			return b.sealTopic(ctx, network, channel, action.Text, &seen)
 		default:
 			return b.enact(ctx, session, network, channel, action, &seen)

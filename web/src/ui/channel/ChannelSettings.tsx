@@ -106,12 +106,13 @@ function Body({ id }: { readonly id: BufferId }) {
   )
 }
 
-function useDraft(current: string): readonly [string, (text: string) => void] {
+function useDraft(current: string): readonly [string, (text: string) => void, string] {
   const [draft, setDraft] = useState({ text: current, base: current })
-  if (channelSettings.followDraft(draft.base, draft.text, current)) {
+  const follow = channelSettings.followDraft(draft.base, draft.text, current)
+  if (follow) {
     setDraft({ text: current, base: current })
   }
-  return [draft.text, (text: string) => setDraft((was) => ({ ...was, text }))]
+  return [follow ? current : draft.text, (text: string) => setDraft((was) => ({ ...was, text })), follow ? current : draft.base]
 }
 
 function Failure({ change }: { readonly change: Change | undefined }) {
@@ -129,8 +130,8 @@ const stateOf = (change: Change | undefined) => ({
 
 function TopicField({ current, topicLock, may, change, act }: { readonly current: string; readonly topicLock: boolean; readonly may: readonly ModerationKind[]; readonly change: Change | undefined; readonly act: Act }) {
   const headingId = useId()
-  const [draft, setDraft] = useDraft(current)
-  const { locked, hint, placeholder, action, request } = topicEditor(current, draft, topicLock, may)
+  const [draft, setDraft, base] = useDraft(current)
+  const { locked, hint, placeholder, action, request } = topicEditor(current, draft, topicLock, may, base)
   const sending = change?.state === "sending"
   const save = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault()

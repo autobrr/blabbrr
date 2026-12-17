@@ -165,6 +165,45 @@ func TestAnEncryptedTopicThatWaitedBehindANewKeyIsKeptReadable(t *testing.T) {
 	}
 }
 
+func TestATopicThatOnlyLooksEncryptedOnceItsFormattingIsGoneIsNotOpened(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	lounge := started.bufferNamed(t, "#lounge")
+	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+	sealed := sealedWith(t, roomKey, "the plan")
+	started.server.SetTopic("zeph", "#lounge", "\x02"+sealed+"\x02")
+	started.waitFor(t, "the bold topic", func(event domain.Event) bool {
+		changed, ok := event.(domain.BufferChanged)
+		return ok && changed.Buffer.ID == lounge.ID && changed.Buffer.Topic.Text == sealed
+	})
+	generation, err := perform(ctx, started.bouncer, func(context.Context) (uint64, error) {
+		running, err := started.bouncer.running(lounge.Network)
+		if err != nil {
+			return 0, err
+		}
+		return running.generation, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	networkSink{bouncer: started.bouncer, ctx: ctx, id: lounge.Network, generation: generation}.Topic("#lounge", domain.Topic{Text: sealed, By: "zeph"})
+	if _, err := perform(ctx, started.bouncer, func(context.Context) (struct{}, error) { return struct{}{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if topic := started.bufferNamed(t, "#lounge").Topic.Text; topic != sealed {
+		t.Fatalf("a topic the session took as plain was stored as %q", topic)
+	}
+}
+
+func TestAnEncryptedMessageThatNeedsTooManyLinesIsRefusedAsTooLong(t *testing.T) {
+	started := startChat(t)
+	lounge := started.bufferNamed(t, "#lounge")
+	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+	if _, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: lounge.ID, Text: strings.Repeat("a", 3900), ClientTag: "long"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "too long to send at once") {
+		t.Fatalf("a message too long to encrypt gave %v, want it refused as too long", err)
+	}
+}
+
 func TestAnEncryptedTopicEditKeepsTheKeyItWasDecidedOn(t *testing.T) {
 	started := startChat(t)
 	lounge := started.bufferNamed(t, "#lounge")
@@ -808,6 +847,15 @@ func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
 		t.Fatalf("channel settings put %q on the wire over a sealed topic", text)
 	}
 	topicShown("the topic from channel settings, read", "edited in settings")
+	started.server.SetTopic("zeph", "#lounge", "")
+	topicShown("the topic cleared by someone else", "")
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "edited in settings, and more", From: "edited in settings"}); err != nil || !moderated.Confirmed {
+		t.Fatalf("an edit started from an encrypted topic gave %+v, %v", moderated, err)
+	}
+	if text := topicOnWire("an edit started from an encrypted topic that someone cleared meanwhile"); !strings.HasPrefix(text, "+OK *") || openedWith(t, roomKey, text) != "edited in settings, and more" {
+		t.Fatalf("an edit started from an encrypted topic put %q on the wire after the topic was cleared", text)
+	}
+	topicShown("the edit started from the encrypted topic, read", "edited in settings, and more")
 	for text, reason := range map[string]string{"two\nlines": "one line", strings.Repeat("long ", 50): "at most 208 bytes"} {
 		if _, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: text}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("%q over a sealed topic gave %v, want a refusal that says %q", text, err, reason)
@@ -827,6 +875,13 @@ func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
 
 	started.server.SetTopic("zeph", "#lounge", "open again")
 	topicShown("a plain topic from someone else", "open again")
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "settings over a plain topic", From: "a topic that never was"}); err != nil || !moderated.Confirmed {
+		t.Fatalf("an edit started from a topic that was never encrypted gave %+v, %v", moderated, err)
+	}
+	if text := topicOnWire("an edit started from a topic that was never encrypted"); text != "settings over a plain topic" {
+		t.Fatalf("an edit started from a topic that was never encrypted put %q on the wire, want the words as typed", text)
+	}
+	topicShown("the plain edit", "settings over a plain topic")
 	started.command(t, started.lounge, "/topic stays readable")
 	if text := topicOnWire("the plain topic"); text != "stays readable" {
 		t.Fatalf("/topic put %q on the wire, want the words as typed", text)
@@ -844,6 +899,13 @@ func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
 		t.Fatalf("/topic without a key put %q on the wire", text)
 	}
 	topicShown("the topic without a key", "no key left")
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "settings without a key", From: "the plan"}); err != nil || !moderated.Confirmed {
+		t.Fatalf("an edit started from an encrypted topic after the key was removed gave %+v, %v", moderated, err)
+	}
+	if text := topicOnWire("an edit started from an encrypted topic after the key was removed"); text != "settings without a key" {
+		t.Fatalf("an edit without a key put %q on the wire, want the words as typed", text)
+	}
+	topicShown("the edit without a key", "settings without a key")
 	started.command(t, started.lounge, "/setkey cbc:"+roomSecret)
 	if _, err := started.bouncer.Send(ctx, SendRequest{Buffer: started.lounge, Text: "/topic+ " + strings.Repeat("long ", 60), ClientTag: "topic-long"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "at most 208 bytes") {
 		t.Fatalf("a sealed topic longer than the network takes gave %v, want word of how long it can be", err)
