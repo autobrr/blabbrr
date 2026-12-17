@@ -308,6 +308,8 @@ If an older server reports `no such column: filename` after an upgrade, stop it.
 
 blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
 
+Migration 034 adds encrypted upload credentials shared by everyone who can sign in to the account, while destination names and addresses stay readable in the database and its backups. An operator with the database and key file can read those credentials, and a device that receives a reusable token can keep a copy even after sign-out.
+
 The key is a file. On first start blabbrr writes `blabbrr.key` to the data folder, readable by its owner alone. The key has nothing to do with your blabbrr password, and changing that password leaves it alone.
 
 Stop older servers and back up your data before upgrading. Keep backups made before encryption private. They can still contain readable credentials. If the upgrade stops partway through, close any other readers and restart blabbrr to finish it before compacting or importing history. You can still run `storage backup` first.
@@ -364,13 +366,13 @@ The command checks that it can read every credential before changing the key fil
 
 For a symbolic link, point `rotate-key` at the actual file. When the key file is a read-only secret, run `./blabbrr encryption generate-key`, put the new key on the first line of the secret with the old key below it, and restart. blabbrr re-encrypts everything on start.
 
-Rotation leaves autobrr grants and push subscriptions as they are. Changing a network's account or server password still revokes its grant.
+Rotation leaves upload destination revisions, autobrr grants and push subscriptions as they are. Changing a network's account or server password still revokes its grant.
 
 #### A missing or lost key
 
 blabbrr never replaces a key by itself. If the database holds encrypted values and the key file is gone, the server refuses to start and names the file. Put the file back or point `--encryption-key-file` at it.
 
-If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands and their values. Enter them again to replace them. Other settings, messages and uploads are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
+If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands and their values. Enter them again to replace them. Saved upload credentials also stay unreadable until you restore the original key or replace the credentials. Other settings, messages and uploaded files are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
 
 A value encrypted for one network does not open if someone moves it to another row, so a tampered database shows the same unreadable state.
 

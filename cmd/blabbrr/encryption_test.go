@@ -7,7 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 )
@@ -146,4 +151,109 @@ func keyLines(t *testing.T, path string) []string {
 		}
 	}
 	return keys
+}
+
+func TestUploadDestinationLostKeyRecovery(t *testing.T) {
+	ctx := t.Context()
+	data := t.TempDir()
+	path := filepath.Join(data, "blabbrr.db")
+	store, err := history.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := auth.New(store, auth.Options{})
+	_, pass, err := accounts.Create(ctx, auth.Credentials{Username: "ivy", Password: "disposable sign-in"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"phone", "desktop"} {
+		if err := accounts.StartSession(ctx, token, pass, []byte("session"), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phone, desktop := auth.SessionID("phone"), auth.SessionID("desktop")
+	policy := history.UploadPolicy{"chibisafe": {}}
+	service := bouncer.NewUploadDestinations(store, accounts, policy)
+	list, sub, err := service.Connect(ctx, desktop)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("first connect: %v", err)
+	}
+	defer sub.Close()
+	const marker = "disposable-upload-key"
+	endpoint := history.UploadEndpoint{Service: "chibisafe", UploadBase: "https://send.test", ReadBase: "https://read.test"}
+	saved, err := service.Add(ctx, phone, "Photos", endpoint, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-sub.Events():
+		if event != (domain.UploadDestinationsChanged{}) {
+			t.Fatal("expected a bare refresh notice")
+		}
+	default:
+		t.Fatal("missing invalidation")
+	}
+	if _, err := service.Edit(ctx, phone, saved.Version, history.UploadEdit{Name: new("Photos"), Endpoint: &endpoint}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sub.Events():
+		t.Fatal("unchanged settings triggered a refresh")
+	default:
+	}
+	sub.Close()
+	if err := store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(store.KeyFilePath(), filepath.Join(t.TempDir(), "lost.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := history.Open(ctx, path); !errors.Is(err, history.ErrKeyMissing) {
+		t.Fatalf("missing key: %v", err)
+	}
+	if _, err := runBlabbrr(t, "", "encryption", "generate-key", "--output", store.KeyFilePath()); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runBlabbrr(t, "", "encryption", "check", "--data-dir", data)
+	if err == nil || !strings.Contains(out, "Photos") || strings.Contains(out, marker) {
+		t.Fatal("check must name the unreadable credential without exposing it")
+	}
+	if _, err := runBlabbrr(t, "", "encryption", "rotate-key", "--data-dir", data); err == nil {
+		t.Fatal("rotated despite an unreadable credential")
+	}
+	recovered, err := history.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = recovered.Close(ctx) }()
+	var logs strings.Builder
+	logCredentials(zerolog.New(&logs), recovered)
+	if strings.Contains(logs.String(), marker) || !strings.Contains(logs.String(), "Photos") {
+		t.Fatal("startup log must identify only the affected destination")
+	}
+	service = bouncer.NewUploadDestinations(recovered, auth.New(recovered, auth.Options{}), policy)
+	renamed, err := service.Edit(ctx, phone, saved.Version, history.UploadEdit{Name: new("Images")})
+	if err != nil || renamed.Credential != domain.SecretUnreadable {
+		t.Fatalf("rename lost unreadable key: %v", err)
+	}
+	list, reconnected, err := service.Connect(ctx, desktop)
+	if err != nil || len(list) != 1 || list[0] != renamed {
+		t.Fatalf("reconnect: %v", err)
+	}
+	defer reconnected.Close()
+	file := history.PreparedUpload{Size: 100, MediaType: "image/png"}
+	if grant, err := service.Grant(ctx, desktop, saved.Version, file); err == nil || grant.APIKey != "" {
+		t.Fatal("granted an unreadable credential")
+	}
+	replaced, err := service.Edit(ctx, phone, saved.Version, history.UploadEdit{APIKey: new(marker + "-new")})
+	if err != nil || replaced.Credential != domain.SecretSaved {
+		t.Fatalf("replace lost key: %v", err)
+	}
+	grant, err := service.Grant(ctx, desktop, replaced.Version, file)
+	if err != nil || grant.APIKey != marker+"-new" {
+		t.Fatal("recovered grant failed")
+	}
+	if err := service.Remove(ctx, phone, replaced.Version); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -242,6 +242,8 @@ type MessagesRevised struct {
 	Messages []Message
 }
 
+type UploadDestinationsChanged struct{}
+
 type PreferencesChanged struct{ Preferences Preferences }
 
 type StatusMode string
@@ -311,16 +313,17 @@ func PreviewsShown(preferences Preferences, buffer Buffer) bool {
 	return preferences.LinkPreviews && buffer.Kind != BufferServer && !QuietByName(buffer.Name)
 }
 
-func (MessageAppended) event()    {}
-func (BufferChanged) event()      {}
-func (ReadChanged) event()        {}
-func (NetworkChanged) event()     {}
-func (NetworkRemoved) event()     {}
-func (BuffersOrdered) event()     {}
-func (NetworksOrdered) event()    {}
-func (MembersChanged) event()     {}
-func (MessagesRevised) event()    {}
-func (PreferencesChanged) event() {}
+func (MessageAppended) event()           {}
+func (BufferChanged) event()             {}
+func (ReadChanged) event()               {}
+func (NetworkChanged) event()            {}
+func (NetworkRemoved) event()            {}
+func (BuffersOrdered) event()            {}
+func (NetworksOrdered) event()           {}
+func (MembersChanged) event()            {}
+func (MessagesRevised) event()           {}
+func (UploadDestinationsChanged) event() {}
+func (PreferencesChanged) event()        {}
 
 var rfc1459Fold = strings.NewReplacer("[", "{", "]", "}", `\`, "|", "~", "^")
 

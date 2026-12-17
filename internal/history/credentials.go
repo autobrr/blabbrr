@@ -187,7 +187,15 @@ func sealedValues(ctx context.Context, db queryer) ([]sealedValue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the push devices: %w", err)
 	}
-	return append(values, devices...), nil
+	values = append(values, devices...)
+	uploads, err := storedUploadKeys(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("read upload credentials: %w", err)
+	}
+	for _, r := range uploads {
+		values = append(values, sealedValue{owner: "the API key of upload destination " + r.Name, scope: r.scope(), value: r.sealed})
+	}
+	return values, nil
 }
 
 type networkRow struct {
@@ -699,6 +707,21 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE push_devices SET auth = ? WHERE endpoint = ?`, next, device.Endpoint); err != nil {
 			return 0, fmt.Errorf("encrypt a push subscription again: %w", err)
+		}
+	}
+	uploads, err := storedUploadKeys(ctx, tx)
+	if err != nil {
+		return 0, fmt.Errorf("read upload credentials: %w", err)
+	}
+	for _, r := range uploads {
+		next, err := fresh(r.scope(), r.sealed)
+		if err != nil {
+			return 0, fmt.Errorf("re-encrypt upload credential: %w", err)
+		}
+		if next != r.sealed {
+			if _, err := tx.ExecContext(ctx, "UPDATE upload_destinations SET api_key=? WHERE id=?", next, r.Version.ID); err != nil {
+				return 0, fmt.Errorf("save re-encrypted upload credential: %w", err)
+			}
 		}
 	}
 	return changed, nil
