@@ -100,7 +100,24 @@ Control observation at 13:55:43 UTC: `GET https://imgbb.com/` returned `HTTP/2 2
 
 ---
 
-## 5. Cleanup & Residual Exposure
+## 5. External Research on Maintenance Error & Track Record
+
+Follow-up X and web research (2026-12-17) investigated why `POST https://api.imgbb.com/1/upload` returned HTTP `400`, `code: 100`, `"Imgbb is currently down for maintenance."` while `https://imgbb.com/` returned HTTP `200 OK`:
+
+- **Mechanism (Chevereto API path, not IP block or Pro paywall):**
+  - ImgBB runs Chevereto. In Chevereto's `route.api.php` ([Chevereto-Free 1.6.2](https://raw.githubusercontent.com/Chevereto/Chevereto-Free/1.6.2/app/routes/route.api.php)), `code: 100` is a generic pre-upload API v1 exception code (also used for `"Invalid API v1 key."`). Because invalid keys still fail with `"Invalid API v1 key."` while valid keys hit `"Imgbb is currently down for maintenance."`, the app is running key validation and then rejecting uploads at an API-side maintenance check/flag.
+  - This is distinct from ImgBB's historical IP/automation block, which returns `code: 103` (`"You have been forbidden to use this website."`, reported in [Make Community](https://community.make.com/t/imgbb-not-running/111062) on 2026-06-19 and [TheRealBarenziah/imgbb-uploader#18](https://github.com/TheRealBarenziah/imgbb-uploader/issues/18) on 2021-12-05).
+  - No announcement exists of a free-API shutdown or Pro gate. The "API Access" bullet on `imgbb.com/upgrade` has been unchanged since at least [2023-12-31 (Wayback)](https://web.archive.org/web/20231231211742/https://imgbb.com/), `api.imgbb.com` still documents free keys, and ToS has not changed since 2022-01-22.
+  - ImgBB operates no status page; `@imgbb_com` on X posted nothing about the 2026-12-17 outage.
+- **Precedent & December 2026 reliability:**
+  - The same string (`"Imgbb is currently down for maintenance."`) occurred during a ~24-hour full-site outage on 2023-02-01 ([outagedown.com](https://outagedown.com/web/imgbb.com)).
+  - On 2026-12-04 the homepage itself served a maintenance page ([gist](https://gist.github.com/tranchausky/b2ac26e5a6831951380315cc3f0d0526)), and users reported upload failures ("Internal upload error" / "Internal Server Error") on 2026-12-01, 05, 07, and 11 ([outagedown.com](https://outagedown.com/web/imgbb.com)) even while homepage monitors reported HTTP 200.
+  - Recurring user reports document hosted images intermittently serving a blue `"Service Unavailable"` placeholder due to slow/failing cold-storage fetches, with unanswered contact-form tickets ([r/imguralternatives Jun 2024](https://www.reddit.com/r/imguralternatives/comments/1ddpokb/imgbb_service_not_available/), [r/imguralternatives Nov 2026](https://www.reddit.com/r/imguralternatives/comments/1xlgko2/imgbb_having_issues/), [r/neocities Dec 2026](https://www.reddit.com/r/neocities/comments/1yiqyk9/what_are_yall_using_for_image_hosting_i_think_i/)).
+  - [corbindavenport/imageshare#31](https://github.com/corbindavenport/imageshare/issues/31) (2024-10-28) noted dropping ImgBB due to free-account API throttling.
+
+---
+
+## 6. Cleanup & Residual Exposure
 
 - **Stored objects on ImgBB:** **0** (every upload probe returned HTTP `400`; no public links or `delete_url`s were issued; `live-private.jsonl` was never written).
 - **API key file:** Deleted immediately after testing and verified absent (`rm -f` + `ls` ENOENT). Never printed, logged, or committed.
