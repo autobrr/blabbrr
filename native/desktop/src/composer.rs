@@ -189,16 +189,15 @@ impl Window {
             return false;
         };
         let image = content.image().filter(|_| content.files().is_empty());
-        let image_name = "image.png";
         if !self
             .chat
-            .uploads_paste(content.text(), content.files(), image.map(|_| image_name))
+            .uploads_paste(content.text(), content.files(), image.is_some())
         {
             return false;
         }
         let files = if let Some(image) = image {
             vec![Attachment::Bytes {
-                name: image_name.into(),
+                name: "image.png".into(),
                 bytes: image.png().to_vec(),
             }]
         } else {

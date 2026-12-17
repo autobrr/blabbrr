@@ -316,6 +316,16 @@ fn composer_uploads() {
     wait_for(&mut rt, |s| s.draft.text == web["pasted"]);
 
     replace_input(&mut rt, "composer", "");
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    let image = std::fs::read("web/public/icon-192.png").unwrap();
+    let content = rune::ClipboardContent::new("image.png")
+        .with_image(rune::ClipboardImage::from_png(image).unwrap());
+    assert!(rt.complete_paste(requests[0].id, Some(content)));
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "image.png");
+
+    replace_input(&mut rt, "composer", "");
     paste_copied_files(&mut rt, Some("just some text"));
     assert_eq!(rt.state.draft.text, "just some text");
     replace_input(&mut rt, "composer", "Files ");

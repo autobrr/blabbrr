@@ -4,7 +4,7 @@ export function composerPaste<T extends CopiedFile>({ files, text }: { files: T[
   const names = new Set(files.map(file => file.name))
   const paths = new Set(files.map(file => file.path))
   function namesFile(line: string) {
-    if (!line || names.has(line) || paths.has(line)) return true
+    if (names.has(line) || paths.has(line)) return true
     const uri = /^file:\/\/(?:localhost)?(\/[^?#]*)$/i.exec(line)
     if (!uri?.[1]) return false
     try {
@@ -13,6 +13,6 @@ export function composerPaste<T extends CopiedFile>({ files, text }: { files: T[
       return false
     }
   }
-  if (files.length && text.split(/\r\n?|\n/).every(namesFile)) return { kind: "upload", files } as const
+  if (files.length && (!text || text.match(/[^\r\n]+/g)?.every(namesFile))) return { kind: "upload", files } as const
   return { kind: "text", text } as const
 }
