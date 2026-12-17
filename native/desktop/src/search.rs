@@ -72,7 +72,6 @@ impl Window {
             self.form.refresh_at = None;
             self.form.busy = None;
             self.form.selected = 0;
-            self.form.search_pages = 1;
         }
         self.form.error.clear();
         let plan = self
@@ -87,19 +86,22 @@ impl Window {
         } else {
             None
         };
-        let pages = if load == Load::Refresh {
-            self.form.search_pages
+        let refresh_reads = if load == Load::Refresh {
+            self.form.data["reads"].as_u64().unwrap_or(1)
         } else {
-            1
+            0
         };
         self.form.search_load = load;
         self.fetch(
-            Call::Search(plan.asked, plan.inside, before, pages),
-            |s, mut page, _| {
+            Call::Search(plan.asked, plan.inside, before, refresh_reads),
+            |s, mut page, tx| {
                 match s.form.search_load {
                     Load::Query => s.form.selected = 0,
                     Load::More => {
-                        s.form.search_pages += 1;
+                        page["reads"] = Value::from(
+                            page["reads"].as_u64().unwrap_or(1)
+                                + s.form.data["reads"].as_u64().unwrap_or(1),
+                        );
                         let mut hits = s.form.data["hits"].take();
                         if let Some(hits) = hits.as_array_mut() {
                             hits.extend_from_slice(items(&page["hits"]));
@@ -107,6 +109,10 @@ impl Window {
                         page["hits"] = hits;
                     }
                     Load::Refresh => {
+                        if page.is_null() {
+                            s.history_changed(tx);
+                            return;
+                        }
                         let id = &s.form.data["hits"][s.form.selected]["id"];
                         s.form.selected = items(&page["hits"])
                             .iter()

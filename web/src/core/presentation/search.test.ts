@@ -105,8 +105,16 @@ it("refreshes the loaded pages together and stops before the next page", async (
   })
   const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
     .mockResolvedValueOnce(result(9)).mockResolvedValueOnce(progress(6)).mockResolvedValueOnce(result(3))
-  const page = await searchPage(null, read, () => false, 2)
+  const page = await searchPage(null, read, () => false, 3)
   expect(page.hits.map(hit => hit.id)).toEqual([9, 3])
   expect(page.next).toBe(3)
   expect(read.mock.calls).toEqual([[null], [9], [6]])
+})
+
+it("stops a refresh at the loaded range when all older matches were deleted", async () => {
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce(progress(9)).mockResolvedValueOnce(progress(6)).mockResolvedValueOnce(progress())
+  const page = await searchPage(null, read, () => false, 2)
+  expect(page.next).toBe(6)
+  expect(read.mock.calls).toEqual([[null], [9]])
 })

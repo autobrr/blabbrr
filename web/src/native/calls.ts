@@ -3,7 +3,7 @@ import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
 export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
-  search: (text: string, scope: number | null, before: number | null, pages: number) => ReturnType<Api["search"]>
+  search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
   openConversation: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>

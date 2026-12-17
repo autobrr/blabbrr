@@ -1757,6 +1757,7 @@ function cleanupStream() {
   const stream = controlledStream([north])
   const requests = []
   let version = 0
+  let checks = 0
   let held
   const respond = (path, res) => {
     if (path === "/advance") {
@@ -1770,19 +1771,33 @@ function cleanupStream() {
       }
       res.writeHead(204)
       res.end()
+    } else if (path === "/api/storage/cleanup") {
+      const state = ++checks === 1 ? "running" : "done"
+      res.end(JSON.stringify({ id: "batch", state, removed: version, total: 40 }))
     } else if (path === "/api/search") {
-      const q = new URL(res.req.url, "http://fixture").searchParams.get("q")
-      requests.push([q, version])
-      const ids = q === "is:mention 81" ? [81] : version >= 20 ? [83, 82] : [84, 83, 82]
-      const answer = () => res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: ids.map(id => messages[id - 1]), empty: false }))
-      if (held && (q === "is:mention" || version === 40)) void held.promise.then(answer)
-      else answer()
+      const params = new URL(res.req.url, "http://fixture").searchParams
+      const q = params.get("q")
+      const before = params.get("before")
+      requests.push([q, version, before])
+      const ids = version >= 20 ? [83, 82] : [84, 83, 82]
+      const remaining = q === "is:mention 81" ? [81] : ids.filter(id => !before || id < Number(before))
+      const hits = remaining.slice(0, 2).map(id => messages[id - 1])
+      const next = q === "is:mention 81" ? undefined : hits.at(-1)?.id ?? 80
+      const answer = () => res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits, next, empty: false }))
+      if (held && (q === "is:mention" || version === 40)) {
+        assert.ok(checks >= 2, "Search refreshed while cleanup was still running")
+        stream.emit("buffer", { ...north.buffers[1], historyVersion: version === 40 ? version : 0, mentions: version })
+        void held.promise.then(answer)
+      } else answer()
     } else return stream(path, res)
     return true
   }
   return Object.assign(respond, {
     verify: () => assert.deepEqual(requests, [
-      ["is:mention", 0], ["is:mention", 10], ["is:mention", 20], ["is:mention", 30], ["is:mention 81", 30], ["is:mention 81", 40],
+      ["is:mention", 0, null], ["is:mention", 0, "83"],
+      ["is:mention", 10, null], ["is:mention", 10, "83"],
+      ["is:mention", 20, null], ["is:mention", 20, "82"],
+      ["is:mention", 30, null], ["is:mention 81", 30, null], ["is:mention 81", 40, null],
     ]),
   })
 }
@@ -1794,7 +1809,8 @@ async function searchCleanup(url) {
     const input = page.getByRole("searchbox", { name: "Search history" })
     const hits = page.locator(".hit-text")
     const selected = page.locator('.hit[aria-selected="true"] .hit-text')
-    await hits.first().waitFor()
+    await page.getByRole("button", { name: "Show older results" }).click()
+    await hits.nth(2).waitFor()
     await input.press("ArrowDown")
     await advance(url)
     await page.locator(".search-scope[data-busy]").waitFor()

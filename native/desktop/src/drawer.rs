@@ -136,7 +136,6 @@ pub struct Form {
     pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
     pub(super) search_load: search::Load,
-    pub search_pages: u64,
     pub refresh_at: Option<f64>,
     pub error: String,
     pub busy: Option<(u64, Completion)>,

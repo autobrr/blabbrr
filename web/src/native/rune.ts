@@ -66,6 +66,7 @@ import {
   roomMoves,
   searchPlan,
   searchHistory,
+  searchCleanupRunning,
   searchPage,
   appendMention,
   appendSearchFilter,
@@ -267,16 +268,22 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
       editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
-      search: async (text, scope, before, pages) => {
+      search: async (text, scope, before, refreshReads) => {
         const version = ++searchVersion
+        if (refreshReads && (await searchCleanupRunning(api.cleanupStatus) || searchVersion !== version)) return null
         const history = searchHistory(session.getState().buffers, scope)
-        const result = await searchPage(before, cursor => api.search(text, scope, cursor), () => searchVersion !== version, pages)
+        let reads = 0
+        const result = await searchPage(before, cursor => {
+          reads++
+          return api.search(text, scope, cursor)
+        }, () => searchVersion !== version, refreshReads)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
         const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
         const now = Date.now()
         return {
           ...result,
+          reads,
           hits: result.hits.map((hit) => ({
             ...hit,
             historyVersion: history[hit.buffer],

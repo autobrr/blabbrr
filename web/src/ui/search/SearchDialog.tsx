@@ -1,8 +1,8 @@
-import { useInfiniteQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { appendSearchFilter, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
@@ -76,13 +76,19 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const history = { versions, key: JSON.stringify(versions) }
   const search = useInfiniteQuery({
     queryKey: ["search", asked, inside],
-    queryFn: async ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal, client, queryKey }) => {
       const started = revision.current
-      const page = await searchPage(pageParam, before => lookups.search(asked, inside, before, signal), () => signal.aborted || started !== revision.current)
-      return { ...page, history: pageParam === null ? history : undefined }
+      const cached = client.getQueryData<InfiniteData<{ reads: number }>>(queryKey)
+      const refreshReads = cached?.pages[pageParam.index]?.reads
+      let reads = 0
+      const page = await searchPage(pageParam.before, before => {
+        reads++
+        return lookups.search(asked, inside, before, signal)
+      }, () => signal.aborted || started !== revision.current, refreshReads)
+      return { ...page, reads, history: pageParam.index === 0 ? history : undefined }
     },
-    initialPageParam: null as MessageId | null,
-    getNextPageParam: (last) => last.next ?? null,
+    initialPageParam: { before: null as MessageId | null, index: 0 },
+    getNextPageParam: (last, pages) => last.next === undefined ? null : { before: last.next, index: pages.length },
     enabled: asked !== "",
     placeholderData: data => data?.pages[0]?.history?.key === history.key ? data : undefined,
     staleTime: query => query.state.data?.pages[0]?.history?.key === history.key ? 5_000 : 0,
@@ -113,9 +119,19 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const refresh = first !== undefined && first.history?.key !== history.key && !busy && !search.isError
   useEffect(() => {
     if (!refresh) return
-    const timer = setTimeout(() => void refetch(), layout.searchRefreshMs)
-    return () => clearTimeout(timer)
-  }, [refresh, history.key, refetch])
+    let cancelled = false
+    const check = async () => {
+      const running = await searchCleanupRunning(lookups.cleanupStatus)
+      if (cancelled) return
+      if (running) timer = setTimeout(() => void check(), layout.searchRefreshMs)
+      else void refetch()
+    }
+    let timer = setTimeout(() => void check(), layout.searchRefreshMs)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [refresh, history.key, refetch, lookups])
 
   useEffect(() => {
     if (selected !== undefined) {
