@@ -37,7 +37,7 @@ var (
 )
 
 type Store interface {
-	CreateSession(ctx context.Context, token, id, stamp string, data []byte, expiry time.Time) error
+	CreateSession(ctx context.Context, token, id, stamp string, method domain.SignInMethod, identity domain.SignInIdentity, data []byte, expiry time.Time) error
 	BindSession(ctx context.Context, token, id, stamp string) error
 	SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error)
 	RevokeSession(ctx context.Context, id string, identify func(string) string) error
@@ -63,11 +63,46 @@ type Session struct {
 	Method    domain.SignInMethod
 }
 
+type OIDCPolicy struct {
+	issuer, subject, email string
+}
+
+func NewOIDCPolicy(issuer, subject, email string) (OIDCPolicy, error) {
+	if issuer == "" {
+		return OIDCPolicy{}, errors.New("OpenID Connect needs an issuer")
+	}
+	if email != "" && subject != "" {
+		return OIDCPolicy{}, errors.New("set only one of oidc-allowed-email and oidc-allowed-subject")
+	}
+	return OIDCPolicy{issuer: issuer, subject: subject, email: foldASCIIEmail(email)}, nil
+}
+
+func foldASCIIEmail(email string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, email)
+}
+
+func (p OIDCPolicy) admits(identity domain.SignInIdentity) bool {
+	if p.issuer == "" || identity.Issuer != p.issuer || identity.Subject == "" {
+		return false
+	}
+	if p.subject != "" {
+		return identity.Subject == p.subject
+	}
+	return p.email == "" || foldASCIIEmail(identity.VerifiedEmail) == p.email
+}
+
 type Options struct {
-	Now func() time.Time
+	OIDC OIDCPolicy
+	Now  func() time.Time
 }
 
 type Accounts struct {
+	oidc     OIDCPolicy
 	store    Store
 	now      func() time.Time
 	mu       guard.Mutex
@@ -79,7 +114,7 @@ func New(store Store, options Options) *Accounts {
 	if now == nil {
 		now = time.Now
 	}
-	return &Accounts{store: store, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+	return &Accounts{store: store, oidc: options.OIDC, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
 }
 
 func (a *Accounts) Ready(ctx context.Context) (bool, error) {
@@ -150,7 +185,25 @@ func (a *Accounts) StartSession(ctx context.Context, token string, pass Pass, da
 	if token == "" || pass == "" {
 		return ErrRefused
 	}
-	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), data, expiry)
+	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.Password, domain.SignInIdentity{}, data, expiry)
+}
+
+func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentity) (Pass, error) {
+	if !a.oidc.admits(identity) {
+		return "", ErrRefused
+	}
+	account, err := a.account(ctx)
+	if err != nil {
+		return "", err
+	}
+	return Pass(account.Stamp), nil
+}
+
+func (a *Accounts) StartOIDCSession(ctx context.Context, token string, pass Pass, identity domain.SignInIdentity, data []byte, expiry time.Time) error {
+	if token == "" || pass == "" || !a.oidc.admits(identity) {
+		return ErrRefused
+	}
+	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.OIDC, identity, data, expiry)
 }
 
 func (a *Accounts) Resume(ctx context.Context, token string, pass Pass) (Session, error) {
@@ -187,7 +240,8 @@ func (a *Accounts) CheckSession(ctx context.Context, id string) (Session, error)
 }
 
 func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignInSession) (Session, error) {
-	if session.Method != domain.Password || !sameStamp(Pass(session.Stamp), session.AccountStamp) || a.now().UnixMilli() >= int64(session.Expires) {
+	allowed := session.Method == domain.Password || (session.Method == domain.OIDC && a.oidc.admits(session.Identity))
+	if !allowed || !sameStamp(Pass(session.Stamp), session.AccountStamp) || a.now().UnixMilli() >= int64(session.Expires) {
 		if err := a.RevokeSession(ctx, id); err != nil {
 			return Session{}, err
 		}

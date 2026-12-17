@@ -66,6 +66,7 @@ type OperatorPrompt = {
 export type SessionState = {
   readonly operatorPrompt: OperatorPrompt | null
   readonly auth: Auth
+  readonly oidc: boolean
   readonly username: string | null
   readonly uploadLimit: number
   readonly uploads: ReadonlyMap<BufferId, Upload>
@@ -200,6 +201,7 @@ export type Session = {
 const initial: SessionState = {
   operatorPrompt: null,
   auth: "checking",
+  oidc: false,
   username: null,
   uploadLimit: 0,
   uploads: new Map(),
@@ -490,7 +492,7 @@ export function createSession(options: SessionOptions): Session {
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
-    patch({ ...initial, auth: "locked" })
+    patch({ ...initial, auth: "locked", oidc: state.oidc })
   }
 
   const lock = (reason: "expired" | "signOut") => {
@@ -940,9 +942,9 @@ export function createSession(options: SessionOptions): Session {
     if (status === "reconnecting") void checkSession()
   }
 
-  const connect = ({ username, uploadLimit }: Account) => {
+  const connect = ({ username, uploadLimit, oidc = false }: Account) => {
     if (state.username !== null && state.username !== username) clearAccount()
-    patch({ auth: "open", username, uploadLimit, active: state.synced ? state.active : null })
+    patch({ auth: "open", username, uploadLimit, oidc, active: state.synced ? state.active : null })
     stream ??= options.openStream({ onEvent, onStatus, pendingRenewal: () => renewal?.request })
   }
 
@@ -1193,7 +1195,7 @@ export function createSession(options: SessionOptions): Session {
             return
           }
           api.setupState().then(
-            (setup) => patch({ auth: setup.setupRequired ? "setup" : "locked" }),
+            (setup) => patch({ auth: setup.setupRequired ? "setup" : "locked", oidc: setup.oidc === true }),
             () => patch({ auth: "unreachable" }),
           )
         },

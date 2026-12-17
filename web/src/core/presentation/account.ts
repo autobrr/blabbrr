@@ -64,9 +64,13 @@ const setup = {
 
 export const unavailable = { message: "The server did not answer.", retry: "Try again" } as const
 
-export function gatePanel(mode: GateMode, checking: boolean) {
+export function gatePanel(mode: GateMode, checking: boolean, provider = false) {
   const { busy, action, ...panel } = mode === "setup" ? setup : login
-  return { ...panel, action: checking ? busy : action, disabled: checking }
+  const oidc = mode === "locked" && provider ? {
+    action: "Sign in with OpenID Connect",
+    failed: "OpenID Connect sign-in failed. Try again.",
+  } : undefined
+  return { ...panel, oidc, action: checking ? busy : action, disabled: checking }
 }
 
 type GateLengths = Record<(typeof setup.fields)[number]["name"], number>

@@ -1,8 +1,8 @@
-import { useId, useState, type SubmitEvent } from "react"
+import { useEffect, useId, useState, type SubmitEvent } from "react"
 
 import { gatePanel, gateProblem, type GateMode } from "@/core/presentation"
 
-import { useSession } from "../kit"
+import { useSession, useSessionState } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 import { Field, nameInput, useWork } from "./fields"
 
@@ -12,7 +12,16 @@ export function Gate({ mode }: { readonly mode: GateMode }) {
   const [draft, setDraft] = useState({ username: "", password: "", again: "" })
   const [remember, setRemember] = useState(true)
   const [work, run] = useWork()
-  const panel = gatePanel(mode, work.kind === "checking")
+  const provider = useSessionState((state) => state.oidc)
+  const panel = gatePanel(mode, work.kind === "checking", provider)
+  const [failed] = useState(() => provider && new URLSearchParams(location.search).get("signin") === "failed")
+  useEffect(() => {
+    if (!failed) return
+    const url = new URL(location.href)
+    url.searchParams.delete("signin")
+    history.replaceState(history.state, "", url)
+  }, [failed])
+  const problem = work.kind === "refused" ? work.reason : failed ? panel.oidc?.failed : undefined
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = event.currentTarget
@@ -53,10 +62,20 @@ export function Gate({ mode }: { readonly mode: GateMode }) {
             <span>{panel.remember}</span>
           </Label>
         )}
-        <p className="form-error" role="alert" data-shown={work.kind === "refused" ? "" : undefined}>
-          {work.kind === "refused" ? work.reason : " "}
+        <p className="form-error" role="alert" data-shown={problem ? "" : undefined}>
+          {problem ?? " "}
         </p>
         <Button type="submit" disabled={panel.disabled}>{panel.action}</Button>
+        {panel.oidc && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={panel.disabled}
+            onClick={() => location.assign(new URL(`api/auth/oidc/start?remember=${remember}`, document.baseURI))}
+          >
+            {panel.oidc.action}
+          </Button>
+        )}
       </form>
     </main>
   )

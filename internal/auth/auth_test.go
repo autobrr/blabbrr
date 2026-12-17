@@ -332,3 +332,69 @@ func TestStartingASessionStoresTheLoginAndItsIdentityTogether(t *testing.T) {
 		t.Fatalf("session revoked before its first request gave %v", err)
 	}
 }
+
+func TestSignInIdentitiesShareOneAccountAndKeepIndependentSessions(t *testing.T) {
+	accounts, store, now := openAccounts(t)
+	ctx := t.Context()
+	if _, _, err := accounts.Create(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	const issuer = "https://login.example.test"
+	if _, err := NewOIDCPolicy(issuer, "Case", "owner@example.test"); err == nil {
+		t.Fatal("accepted both restrictions")
+	}
+	withPolicy := func(subject, email string) *Accounts {
+		t.Helper()
+		policy, err := NewOIDCPolicy(issuer, subject, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(store, Options{Now: func() time.Time { return *now }, OIDC: policy})
+	}
+	all := withPolicy("", "")
+	signIn := func(identity domain.SignInIdentity) string {
+		t.Helper()
+		pass, err := all.SignInOIDC(ctx, identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := rand.Text()
+		if err := all.StartOIDCSession(ctx, token, pass, identity, []byte("device"), all.SessionDeadline()); err != nil {
+			t.Fatal(err)
+		}
+		session, err := all.Resume(ctx, token, pass)
+		if err != nil || session.Username != owner.Username || session.Method != domain.OIDC {
+			t.Fatalf("resume: %v, %v", session, err)
+		}
+		return session.SessionID
+	}
+	first := signIn(domain.SignInIdentity{Issuer: issuer, Subject: "Case", VerifiedEmail: "owner@example.test"})
+	second := signIn(domain.SignInIdentity{Issuer: issuer, Subject: "case"})
+	one := withPolicy("Case", "")
+	if _, err := one.CheckSession(ctx, second); !errors.Is(err, ErrRefused) {
+		t.Fatalf("different case: %v", err)
+	}
+	if _, err := all.CheckSession(ctx, second); !errors.Is(err, ErrRefused) {
+		t.Fatalf("revoked session: %v", err)
+	}
+	if _, err := one.CheckSession(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	email := withPolicy("", "OWNER@example.test")
+	if _, err := email.CheckSession(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := email.SignInOIDC(ctx, domain.SignInIdentity{Issuer: issuer, Subject: "owner@example.test"}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("subject as email: %v", err)
+	}
+	if _, err := one.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://other.example.test", Subject: "Case"}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("wrong issuer: %v", err)
+	}
+	*now = all.SessionDeadline()
+	if _, err := all.CheckSession(ctx, first); !errors.Is(err, ErrRefused) {
+		t.Fatalf("expired session: %v", err)
+	}
+	if _, _, err := accounts.SignIn(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+}

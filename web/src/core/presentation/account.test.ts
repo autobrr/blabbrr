@@ -16,6 +16,12 @@ it("keeps setup fields and the remember choice separate during submission", () =
   }
 })
 
+it("offers OpenID Connect only when signing in to a configured account", () => {
+  expect(gatePanel("locked", false, true).oidc?.action).toBe("Sign in with OpenID Connect")
+  expect(gatePanel("locked", false).oidc).toBeUndefined()
+  expect(gatePanel("setup", false, true).oidc).toBeUndefined()
+})
+
 it("checks the first incomplete field and requires matching passwords only for setup", () => {
   for (const username of [0, 3]) for (const password of [0, 1, 7, 8, 9]) {
     for (const again of [0, 7, 8, 9]) for (const same of [true, false]) {

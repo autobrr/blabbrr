@@ -1748,6 +1748,16 @@ describe("IRC operator sign-in", () => {
 describe("signing in", () => {
   const signedOut = () => Promise.reject(new ApiError("unauthorized", "sign in first", 401))
 
+  it("offers the configured provider on arrival and after signing out", async () => {
+    for (const me of [signedOut, () => Promise.resolve({ username: "silt", uploadLimit, oidc: true })]) {
+      const built = rig([], { me, setupState: () => Promise.resolve({ setupRequired: false, oidc: true }) })
+      built.session.start()
+      await built.flush()
+      if (built.session.getState().auth === "open") await built.session.signOut()
+      expect(built.session.getState()).toMatchObject({ auth: "locked", oidc: true })
+    }
+  })
+
   it("asks for the account on a new server, and opens the chat as soon as it is made", async () => {
     const built = rig([], { me: signedOut, setupState: () => Promise.resolve({ setupRequired: true }) })
     built.session.start()

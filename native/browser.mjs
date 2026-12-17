@@ -3,6 +3,7 @@ import { globSync } from "node:fs"
 
 import { browserJobs } from "./browser-jobs.mjs"
 import { run } from "./fixtures.mjs"
+import { withProvider } from "./oidc.mjs"
 
 const paired = ["activity", "client-parity", "conversations", "direct", "gate", "storage"]
 const helpers = ["browser", "notices", "preview-cards", "push", "visitor"]
@@ -11,7 +12,7 @@ const external = ["real-server"]
 const timing = ["panes", "scroll", "viewport", "chat"]
 const remaining = [
   "account", "channel", "clicks", "colours", "docks", "folds", "interface", "marks", "members",
-  "menus", "moderation", "networks", "nicks", "order", "phone", "picker", "pings", "previews",
+  "menus", "moderation", "networks", "nicks", "oidc", "order", "phone", "picker", "pings", "previews",
   "pwa", "quotes", "relays", "runs", "search", "settings", "sidebar", "smoke", "themes", "topics",
 ]
 const suites = [...timing, ...remaining]
@@ -47,6 +48,10 @@ async function check(name, variant, env = {}) {
 }
 
 async function scenario(name, env) {
+  if (name === "oidc") {
+    const port = env?.BLABBRR__DEMO_PORT ?? process.env.BLABBRR__DEMO_PORT ?? 7495
+    return withProvider(`http://127.0.0.1:${port}/api/auth/oidc/callback`, config => check(name, undefined, { ...env, ...config }))
+  }
   if (variants.has(name)) await check(name, variants.get(name), env)
   await check(name, undefined, env)
 }

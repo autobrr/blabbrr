@@ -10,6 +10,7 @@ import (
 	"github.com/alexedwards/scs/v2"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 const passKey = "pass"
@@ -28,6 +29,9 @@ func (s loginStore) CommitCtx(ctx context.Context, token string, data []byte, ex
 		return err
 	}
 	pass, _ := values[passKey].(string)
+	if identity, ok := ctx.Value(identityKey{}).(domain.SignInIdentity); ok {
+		return s.accounts.StartOIDCSession(ctx, token, auth.Pass(pass), identity, data, expiry)
+	}
 	return s.accounts.StartSession(ctx, token, auth.Pass(pass), data, expiry)
 }
 
@@ -38,12 +42,13 @@ type credentialsBody struct {
 }
 
 type holderReply struct {
+	OIDC        bool   `json:"oidc,omitzero"`
 	Username    string `json:"username"`
 	UploadLimit int64  `json:"uploadLimit"`
 }
 
 func (s *Server) holder(holder auth.Holder) holderReply {
-	result := holderReply{Username: holder.Username}
+	result := holderReply{Username: holder.Username, OIDC: s.oidc != nil}
 	if s.uploads != nil {
 		result.UploadLimit = s.uploads.Limit()
 	}
@@ -56,7 +61,11 @@ func (s *Server) checkSetup(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, map[string]bool{"setupRequired": !ready})
+	reply := map[string]bool{"setupRequired": !ready}
+	if ready && s.oidc != nil {
+		reply["oidc"] = true
+	}
+	respond(w, http.StatusOK, reply)
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +130,10 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	if sessionOf(r.Context()).Method != domain.Password {
+		respondError(w, http.StatusForbidden, "Sign in with your password to change it.")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
