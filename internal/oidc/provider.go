@@ -176,10 +176,15 @@ func (p *Provider) Begin(ctx context.Context, options Options) (location string,
 	binding = Binding{State: a.state, Value: rand.Text()}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	const maxPending = 1024
+	lifetime := ReturnLifetime
+	if len(p.pending) >= maxPending {
+		lifetime = AttemptLifetime
+	}
 	maps.DeleteFunc(p.pending, func(_ string, old attempt) bool {
-		return !now.Before(old.started.Add(ReturnLifetime))
+		return !now.Before(old.started.Add(lifetime))
 	})
-	if len(p.pending) >= 1024 {
+	if len(p.pending) >= maxPending {
 		return "", Binding{}, errors.New("too many pending attempts")
 	}
 	p.pending[binding.Value] = a
