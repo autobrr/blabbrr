@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>blabbrr #140 HEIC Browser Proof Harness</title>
+</head>
+<body>
+  <pre id="status">ready</pre>
+  <script type="module">
+    let worker = null
+    let nextId = 1
+    const pending = new Map()
+
+    function ensureWorker() {
+      if (!worker) {
+        worker = new Worker("/heic-worker.mjs")
+        worker.onmessage = (e) => {
+          const { id, ...rest } = e.data
+          const p = pending.get(id)
+          if (p) {
+            pending.delete(id)
+            p.resolve(rest)
+          }
+        }
+        worker.onerror = (err) => {
+          for (const [, p] of pending) p.reject(new Error(err.message || "worker error"))
+          pending.clear()
+        }
+      }
+      return worker
+    }
+
+    function terminateWorker() {
+      if (worker) {
+        worker.terminate()
+        worker = null
+      }
+      for (const [, p] of pending) p.resolve({ ok: false, stage: "cancelled", error: "worker terminated" })
+      pending.clear()
+    }
+
+    window.probeNativeCapabilities = async (fixtureUrl) => {
+      const resp = await fetch(fixtureUrl)
+      const buf = await resp.arrayBuffer()
+      const blob = new Blob([buf], { type: "image/heic" })
+
+      let createImageBitmapOk = false
+      let createImageBitmapErr = null
+      try {
+        const bmp = await createImageBitmap(blob)
+        createImageBitmapOk = bmp.width > 0 && bmp.height > 0
+        bmp.close()
+      } catch (e) {
+        createImageBitmapErr = String(e)
+      }
+
+      let imgTagOk = false
+      let imgTagErr = null
+      try {
+        const url = URL.createObjectURL(blob)
+        await new Promise((resolve, reject) => {
+          const img = new Image()
+          img.onload = () => { imgTagOk = img.naturalWidth > 0; resolve() }
+          img.onerror = () => reject(new Error("img onerror"))
+          img.src = url
+        })
+        URL.revokeObjectURL(url)
+      } catch (e) {
+        imgTagErr = String(e)
+      }
+
+      const webCodecs = {}
+      if (typeof VideoDecoder !== "undefined" && VideoDecoder.isConfigSupported) {
+        for (const [label, codec] of [
+          ["hevc_main_8bit", "hev1.1.6.L93.B0"],
+          ["hevc_main10_10bit", "hev1.2.4.L120.90"],
+          ["hvc1_main_8bit", "hvc1.1.6.L93.B0"],
+        ]) {
+          try {
+            const s = await VideoDecoder.isConfigSupported({ codec })
+            webCodecs[label] = Boolean(s.supported)
+          } catch (e) {
+            webCodecs[label] = `error: ${e}`
+          }
+        }
+      } else {
+        webCodecs.available = false
+      }
+
+      return {
+        userAgent: navigator.userAgent,
+        createImageBitmapOk,
+        createImageBitmapErr,
+        imgTagOk,
+        imgTagErr,
+        webCodecs,
+      }
+    }
+
+    window.decodeFixtureInWorker = async (fixtureUrl, mode = "original") => {
+      const resp = await fetch(fixtureUrl)
+      const buf = await resp.arrayBuffer()
+      const w = ensureWorker()
+      const id = nextId++
+      return await new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject })
+        w.postMessage({ id, op: "decode", bytes: buf, mode }, [buf])
+      }).then((res) => {
+        if (res.pngBytes) {
+          // Convert Uint8Array to base64 for Playwright transport
+          const bytes = new Uint8Array(res.pngBytes)
+          let bin = ""
+          const chunk = 0x8000
+          for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+          }
+          res.pngBase64 = btoa(bin)
+          res.pngByteLength = bytes.length
+          delete res.pngBytes
+        }
+        return res
+      })
+    }
+
+    window.testCancellationAndRecovery = async (heavyUrl, lightUrl) => {
+      const resp1 = await fetch(heavyUrl)
+      const buf1 = await resp1.arrayBuffer()
+      const w = ensureWorker()
+      const id1 = nextId++
+      const p1 = new Promise((resolve, reject) => {
+        pending.set(id1, { resolve, reject })
+        w.postMessage({ id: id1, op: "decode", bytes: buf1, mode: "optimized" }, [buf1])
+      })
+      // Terminate worker mid-decode after 15 ms, then immediately decode a fresh fixture in a new worker!
+      await new Promise((r) => setTimeout(r, 15))
+      terminateWorker()
+      const cancelledRes = await p1
+      const recoveryRes = await window.decodeFixtureInWorker(lightUrl, "original")
+      return {
+        cancelled: cancelledRes,
+        recovered: {
+          ok: recoveryRes.ok,
+          width: recoveryRes.width,
+          height: recoveryRes.height,
+          decodeMs: recoveryRes.decodeMs,
+        },
+      }
+    }
+  </script>
+</body>
+</html>
