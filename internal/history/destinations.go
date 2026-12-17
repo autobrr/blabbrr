@@ -1,0 +1,322 @@
+package history
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"mime"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/encryption"
+)
+
+type UploadEndpoint struct {
+	Service, UploadBase, ReadBase string
+	Bucket, Region, Addressing    string
+}
+
+type UploadVersion struct {
+	ID, Configuration, Credential string
+}
+
+type UploadDestination struct {
+	Version    UploadVersion
+	Name       string
+	Endpoint   UploadEndpoint
+	Credential domain.SecretState
+	Allowed    bool
+	Default    bool
+}
+
+type PreparedUpload struct {
+	Size      int64
+	MediaType string
+}
+
+type UploadGrant struct {
+	Endpoint UploadEndpoint
+	APIKey   string `json:"-"`
+}
+
+type UploadPolicy map[string]UploadLimits
+
+type UploadLimits struct {
+	MaxBytes   int64
+	MediaTypes []string
+}
+
+type UploadDestinations struct {
+	store         *Store
+	allowsSession func(domain.SignInSession) bool
+	policy        UploadPolicy
+}
+
+var ErrUploadRefused = errors.New("upload destination unavailable or changed")
+
+func (s *Store) UploadDestinations(allowsSession func(domain.SignInSession) bool, policy UploadPolicy) *UploadDestinations {
+	rules := make(UploadPolicy, len(policy))
+	for service, rule := range policy {
+		rule.MediaTypes = slices.Clone(rule.MediaTypes)
+		rules[service] = rule
+	}
+	return &UploadDestinations{store: s, allowsSession: allowsSession, policy: rules}
+}
+
+func (d *UploadDestinations) begin(ctx context.Context, db *sql.DB, session string) (*sql.Tx, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	current, found, err := signInSession(ctx, tx, session)
+	if err != nil {
+		rollback(tx)
+		return nil, err
+	}
+	if session == "" || !found || d.allowsSession == nil || !d.allowsSession(current) {
+		rollback(tx)
+		return nil, ErrUploadRefused
+	}
+	return tx, nil
+}
+
+type uploadRow struct {
+	UploadDestination
+	endpointJSON string
+	sealed       string
+}
+
+func (r uploadRow) scope() encryption.Scope {
+	v := r.Version
+	return encryption.Scope{Table: "upload_destinations", Column: "api_key", Row: v.ID + "|" + v.Configuration + "|" + v.Credential + "|" + r.endpointJSON}
+}
+
+const selectUploads = `SELECT id, name, endpoint, configuration_revision, credential_revision, api_key,
+ id IS (SELECT destination FROM upload_default WHERE id=1) FROM upload_destinations`
+
+func scanUpload(row interface{ Scan(...any) error }) (uploadRow, error) {
+	var r uploadRow
+	v := &r.Version
+	if err := row.Scan(&v.ID, &r.Name, &r.endpointJSON, &v.Configuration, &v.Credential, &r.sealed, &r.Default); err != nil {
+		return r, err
+	}
+	err := json.Unmarshal([]byte(r.endpointJSON), &r.Endpoint)
+	return r, err
+}
+
+func (d *UploadDestinations) status(r uploadRow) UploadDestination {
+	_, r.Allowed = d.policy[r.Endpoint.Service]
+	r.Credential = domain.SecretNone
+	if r.sealed != "" {
+		r.Credential = domain.SecretSaved
+		if _, err := d.store.keys.Open(r.scope(), r.sealed); err != nil {
+			r.Credential = domain.SecretUnreadable
+		}
+	}
+	return r.UploadDestination
+}
+
+func (d *UploadDestinations) List(ctx context.Context, session string) ([]UploadDestination, error) {
+	tx, err := d.begin(ctx, d.store.reader, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rollback(tx)
+	rows, err := tx.QueryContext(ctx, selectUploads+" ORDER BY rowid")
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(rows *sql.Rows) (UploadDestination, error) {
+		r, err := scanUpload(rows)
+		if err != nil {
+			return UploadDestination{}, err
+		}
+		return d.status(r), nil
+	})
+}
+
+func validUploadBase(base string) bool {
+	u, err := url.Parse(base)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(base, "?#\\")
+}
+
+func (d *UploadDestinations) encodeEndpoint(endpoint UploadEndpoint) (string, error) {
+	if _, ok := d.policy[endpoint.Service]; !ok || !validUploadBase(endpoint.UploadBase) || !validUploadBase(endpoint.ReadBase) {
+		return "", ErrUploadRefused
+	}
+	blob, err := json.Marshal(endpoint)
+	return string(blob), err
+}
+
+func (d *UploadDestinations) Add(ctx context.Context, session, name string, endpoint UploadEndpoint, apiKey string) (UploadDestination, error) {
+	tx, err := d.begin(ctx, d.store.writer, session)
+	if err != nil {
+		return UploadDestination{}, err
+	}
+	defer rollback(tx)
+	if strings.TrimSpace(name) == "" {
+		return UploadDestination{}, ErrUploadRefused
+	}
+	blob, err := d.encodeEndpoint(endpoint)
+	if err != nil {
+		return UploadDestination{}, err
+	}
+	v := UploadVersion{ID: rand.Text(), Configuration: rand.Text(), Credential: rand.Text()}
+	r := uploadRow{Version: v, Name: name, Endpoint: endpoint, endpointJSON: blob}
+	r.sealed, err = d.store.keys.Seal(r.scope(), apiKey)
+	if err != nil {
+		return UploadDestination{}, err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO upload_destinations(id,name,endpoint,configuration_revision,credential_revision,api_key) VALUES (?,?,?,?,?,?)", v.ID, name, r.endpointJSON, v.Configuration, v.Credential, r.sealed)
+	if err != nil {
+		return UploadDestination{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return UploadDestination{}, err
+	}
+	return d.status(r), nil
+}
+
+func currentUpload(ctx context.Context, tx *sql.Tx, v UploadVersion) (uploadRow, error) {
+	r, err := scanUpload(tx.QueryRowContext(ctx, selectUploads+" WHERE id=?", v.ID))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && r.Version != v) {
+		return uploadRow{}, ErrUploadRefused
+	}
+	return r, err
+}
+
+func (limits UploadLimits) accepts(file PreparedUpload) bool {
+	if file.Size <= 0 || (limits.MaxBytes != 0 && file.Size > limits.MaxBytes) {
+		return false
+	}
+	kind, params, err := mime.ParseMediaType(file.MediaType)
+	if err != nil || len(params) != 0 || !strings.EqualFold(kind, file.MediaType) || !strings.Contains(kind, "/") || strings.Contains(kind, "*") {
+		return false
+	}
+	return len(limits.MediaTypes) == 0 || slices.ContainsFunc(limits.MediaTypes, func(allowed string) bool { return strings.EqualFold(allowed, kind) })
+}
+
+func (d *UploadDestinations) Grant(ctx context.Context, session string, v UploadVersion, file PreparedUpload) (UploadGrant, error) {
+	tx, err := d.begin(ctx, d.store.writer, session)
+	if err != nil {
+		return UploadGrant{}, err
+	}
+	defer rollback(tx)
+	r, err := currentUpload(ctx, tx, v)
+	if err != nil {
+		return UploadGrant{}, err
+	}
+	rule, ok := d.policy[r.Endpoint.Service]
+	if !ok || r.Endpoint.Service != "chibisafe" || !rule.accepts(file) {
+		return UploadGrant{}, ErrUploadRefused
+	}
+	key, err := d.store.keys.Open(r.scope(), r.sealed)
+	if err != nil || key == "" {
+		return UploadGrant{}, ErrUploadRefused
+	}
+	if err := tx.Commit(); err != nil {
+		return UploadGrant{}, err
+	}
+	return UploadGrant{Endpoint: r.Endpoint, APIKey: key}, nil
+}
+
+func storedUploadKeys(ctx context.Context, db queryer) ([]uploadRow, error) {
+	var exists bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='upload_destinations')").Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, selectUploads+" WHERE api_key != '' ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(rows *sql.Rows) (uploadRow, error) { return scanUpload(rows) })
+}
+
+type UploadEdit struct {
+	MakeDefault bool
+	Endpoint    *UploadEndpoint
+	Name        *string
+	APIKey      *string `json:"-"`
+}
+
+func (d *UploadDestinations) Edit(ctx context.Context, session string, v UploadVersion, edit UploadEdit) (UploadDestination, bool, error) {
+	tx, err := d.begin(ctx, d.store.writer, session)
+	if err != nil {
+		return UploadDestination{}, false, err
+	}
+	defer rollback(tx)
+	r, err := currentUpload(ctx, tx, v)
+	if err != nil {
+		return UploadDestination{}, false, err
+	}
+	if _, ok := d.policy[r.Endpoint.Service]; !ok {
+		return UploadDestination{}, false, ErrUploadRefused
+	}
+	renamed := edit.Name != nil && *edit.Name != r.Name
+	if renamed {
+		if strings.TrimSpace(*edit.Name) == "" {
+			return UploadDestination{}, false, ErrUploadRefused
+		}
+		r.Name = *edit.Name
+	}
+	if edit.Endpoint != nil && *edit.Endpoint != r.Endpoint {
+		if edit.APIKey != nil {
+			return UploadDestination{}, false, ErrUploadRefused
+		}
+		r.Endpoint = *edit.Endpoint
+		r.endpointJSON, err = d.encodeEndpoint(r.Endpoint)
+		if err != nil {
+			return UploadDestination{}, false, err
+		}
+		r.Version.Configuration = rand.Text()
+		r.sealed = ""
+	}
+	if edit.APIKey != nil {
+		r.Version.Credential = rand.Text()
+		r.sealed, err = d.store.keys.Seal(r.scope(), *edit.APIKey)
+		if err != nil {
+			return UploadDestination{}, false, err
+		}
+	}
+	setDefault := edit.MakeDefault && !r.Default
+	if !renamed && v == r.Version && !setDefault {
+		return d.status(r), false, nil
+	}
+	if renamed || v != r.Version {
+		_, err = tx.ExecContext(ctx, `UPDATE upload_destinations SET name=?,endpoint=?,configuration_revision=?,credential_revision=?,api_key=?
+ WHERE id=?`, r.Name, r.endpointJSON, r.Version.Configuration, r.Version.Credential, r.sealed, v.ID)
+		if err != nil {
+			return UploadDestination{}, false, err
+		}
+	}
+	if setDefault {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO upload_default(id,destination) VALUES(1,?)
+ ON CONFLICT(id) DO UPDATE SET destination=excluded.destination`, v.ID); err != nil {
+			return UploadDestination{}, false, err
+		}
+		r.Default = true
+	}
+	if err := tx.Commit(); err != nil {
+		return UploadDestination{}, false, err
+	}
+	return d.status(r), true, nil
+}
+
+func (d *UploadDestinations) Remove(ctx context.Context, session string, v UploadVersion) error {
+	tx, err := d.begin(ctx, d.store.writer, session)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	if _, err := currentUpload(ctx, tx, v); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM upload_destinations WHERE id=?", v.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
