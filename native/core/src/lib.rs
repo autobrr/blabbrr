@@ -368,6 +368,9 @@ pub struct View {
     near_older: bool,
     near_newer: bool,
     pub unseen: usize,
+    /// Whether a conversation opened earlier, or one left by going back, can be returned to.
+    pub can_back: bool,
+    pub can_forward: bool,
 }
 
 #[derive(Deserialize, Default)]

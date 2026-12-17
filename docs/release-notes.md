@@ -41,3 +41,11 @@ On networks without IRC message tags, blabbrr now confirms your message as soon 
 ### Desktop window size
 
 Rune now reopens at the size it had when you last used it, and maximized if you left it maximized. It saves the size when the window loses focus, hides or quits. If the saved size no longer fits on any display, Rune shrinks the window to fit. Full screen is not saved. The size is local to each computer and stays in `desktop.json` with the other desktop settings.
+
+### A title bar of its own on Linux
+
+On Linux, Rune can replace the desktop’s title bar with its own strip: Back and Forward arrows, a Jump to field and the window buttons. Under **Settings → Interface → Title bar**, choose **blabbrr**, then restart the app. The system title bar stays the default.
+
+The arrows step through the conversations you opened, like the mouse side buttons, and dim when there is nowhere to go. The strip follows the text size, and the sidebar leaves out its own Jump to row while the strip shows.
+
+With its own title bar the window has square corners and no drop shadow, so blabbrr outlines it unless it is maximized. Start Rune with `RUNE_LINUX_FRAME=0` to keep the system title bar whatever the setting says.

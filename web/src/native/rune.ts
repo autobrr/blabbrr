@@ -614,6 +614,7 @@ export function drain() {
       following: timeline?.following ?? true,
       nearOlder: timeline?.want.older ?? false, nearNewer: timeline?.want.newer ?? false,
       unseen: timeline?.unseen.count ?? 0,
+      canBack: session.canTravel(true), canForward: session.canTravel(false),
     } : undefined,
   })
   completed = undefined

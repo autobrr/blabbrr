@@ -23,8 +23,23 @@ impl SessionStore for Keyring {
     }
 }
 
-/// The desktop's saved settings, or an empty object when there are none.
-pub(super) fn saved_settings() -> Value {
+pub(super) fn demo() -> bool {
+    env::var_os("BLABBRR__DEMO_PASSWORD").is_some()
+}
+
+/// The settings the window opens with. The demo keeps to its own and leaves the saved file
+/// alone; `BLABBRR__DEMO_TITLEBAR` opens it with blabbrr's title bar.
+pub(super) fn opening_settings() -> Value {
+    if demo() {
+        return json!({
+            "theme": "meridian",
+            "light": false,
+            titlebar::SETTING: env::var_os("BLABBRR__DEMO_TITLEBAR").is_some(),
+        });
+    }
+    if cfg!(test) {
+        return json!({});
+    }
     config()
         .and_then(|p| fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -77,9 +92,11 @@ impl Window {
             self.frame.wrote(&self.settings);
         }
     }
-    pub fn initialize(handle: rune::AppHandle<Self>) -> Self {
+    pub fn initialize(handle: rune::AppHandle<Self>, settings: Value) -> Self {
         let mut s = Self {
             handle: Some(handle),
+            own_titlebar: titlebar::chosen(&settings),
+            settings,
             ..Default::default()
         };
         if let Ok(password) = env::var("BLABBRR__DEMO_PASSWORD") {
@@ -88,14 +105,12 @@ impl Window {
                 .and_then(|v| v.parse::<u16>().ok())
                 .unwrap_or(7495);
             s.demo = true;
-            s.settings = json!({"theme":"meridian","light":false});
             s.form.set("server", format!("http://127.0.0.1:{port}"));
             s.form.set("username", "demo");
             s.form.set("password", password);
             s.check_server();
         } else if !cfg!(test) {
             s.device = Some(Box::new(alerts::System));
-            s.settings = saved_settings();
             s.form.set("server", string(&s.settings["server"]));
             s.form.set("username", string(&s.settings["username"]));
             if !s.form.get("server").is_empty() {
@@ -128,6 +143,7 @@ impl Window {
             device: self.device.take(),
             tray: std::mem::take(&mut self.tray),
             frame: std::mem::take(&mut self.frame),
+            own_titlebar: self.own_titlebar,
             #[cfg(test)]
             test_store: self.test_store.take(),
             session: self.session + 1,

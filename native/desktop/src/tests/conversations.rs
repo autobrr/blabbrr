@@ -388,6 +388,7 @@ fn everyday_chat() {
     assert_eq!(rt.state.chat.active, Some(query));
     rt.key(Key::Escape.into());
     rt.frame(0.016);
+    strip::strip(rt, to, query);
     operator_sign_in(rt, &web, network, room);
 }
 
