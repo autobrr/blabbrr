@@ -121,7 +121,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const mentions = useSessionState((state) => mentionCount(state.buffers))
   const uploadLimit = useSessionState((state) => state.localHosting.limit)
   const uploading = useSessionState((state) => (state.active === null ? null : (state.uploads.get(state.active) ?? null)))
-  const uploads = useMemo(() => ({ limit: uploadLimit, progress: uploading }), [uploadLimit, uploading])
+  const menu = useSessionState(state => state.attachmentMenu)
+  const mode = useSessionState(state => state.imageMode)
+  const uploads = useMemo(() => ({ limit: uploadLimit, progress: uploading, mode }), [uploadLimit, uploading, mode])
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => {
@@ -146,7 +148,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   }, [session])
   const operator = useSessionState((state) => state.operatorPrompt)
   const live = useSessionState((state) => state.link === "live")
-  const upload = panel === null && !operator ? uploadDialog(uploading) : null
+  const upload = panel === null && !operator ? uploadDialog(uploading, menu) : null
   const confirming = upload !== null
   const chatting = panel === null && operator === null && !confirming
 
@@ -471,7 +473,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       )}
       {operator && <OperatorDialog prompt={operator} />}
       {upload && buffer && (
-        <AlertDialog key={`upload-${upload.id}`} open onOpenChange={open => !open && session.answerUpload(buffer.id, upload.id, false)}>
+        <AlertDialog key={`upload-${upload.id}`} open onOpenChange={open => !open && (menu ? session.attachmentMenu(false) : session.answerUpload(buffer.id, upload.id, false))}>
           <AlertDialogContent data-panel="upload" {...dialogFocus(() => touch ? null : drafts.input.current)}>
             <AlertDialogTitle>{upload.title}</AlertDialogTitle>
             <AlertDialogDescription>{upload.warning}</AlertDialogDescription>
@@ -481,9 +483,21 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
                 <p className="min-w-0 flex-1 text-muted-foreground" dir="ltr">{value}</p>
               </div>
             ))}
+            {upload.choices.length > 0 && (
+              <div className="grid gap-2">
+                {upload.choices.map(({ mode, label }) => (
+                  <Button key={mode} type="button" variant={!menu && mode === "optimized" ? "default" : "outline"} onClick={() => menu ? session.imageMode(mode) : session.answerUpload(buffer.id, upload.id, mode)}>{label}</Button>
+                ))}
+              </div>
+            )}
             <AlertDialogFooter>
               <AlertDialogCancel>{upload.cancel}</AlertDialogCancel>
-              <Button type="button" onClick={() => session.answerUpload(buffer.id, upload.id, true)}>{upload.action}</Button>
+              {upload.action && <Button type="button" onClick={() => {
+                if (menu) {
+                  session.attachmentMenu(false)
+                  drafts.picker.current?.click()
+                } else session.answerUpload(buffer.id, upload.id, true)
+              }}>{upload.action}</Button>}
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

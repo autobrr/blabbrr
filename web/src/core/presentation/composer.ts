@@ -1,8 +1,8 @@
 import { messagesOf, type Draft, type PendingReply, type Timeline } from "@/core/timeline"
-import { isConversational, operatorCommand, operatorHint, type Buffer, type BufferId, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
+import { isConversational, operatorCommand, operatorHint, type Buffer, type BufferId, type ImageMode, type Member, type Message, type NetworkId, type NetworkStatus, type QuoteMode } from "@/protocol"
 
 import { isCommand, recallable } from "./command"
-import { attachment, uploadNote, type UploadProgress } from "./upload"
+import { attachment, nextImage, uploadNote, type UploadProgress } from "./upload"
 
 export function recentSpeakers(timeline: Timeline | null) {
   return timeline === null ? [] : messagesOf(timeline).filter((message) => isConversational(message.kind) && !message.self).reverse()
@@ -53,7 +53,7 @@ export function composerPanel(
   network: Pick<NetworkStatus, "name" | "phase"> | null,
   text: string,
   running: boolean,
-  uploads: { readonly limit: number; readonly progress: UploadProgress | null } = { limit: 0, progress: null },
+  uploads: { readonly limit: number; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null } = { limit: 0, progress: null },
 ) {
   const phase = network?.phase ?? "connecting"
   const name = network?.name ?? "This network"
@@ -88,6 +88,7 @@ export function composerPanel(
     action: server ? "Run command" : "Send message",
     hint: "Send (Enter)",
     disabled: running || text.trim() === "",
+    override: uploads.mode ? nextImage(uploads.mode) : null,
     attach: !server && uploads.limit > 0 ? attachment : null,
     transfer,
     note: transfer !== null ? transfer.note

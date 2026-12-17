@@ -1,3 +1,4 @@
+use crate::images::{self, Prepared};
 use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input};
 use reqwest::{
     Url,
@@ -27,7 +28,45 @@ pub struct Login {
 
 enum Held {
     Selected(Attachment),
-    Inspected(mpsc::Receiver<(std::fs::File, Option<std::time::SystemTime>)>),
+    Inspected {
+        opened: mpsc::Receiver<Source>,
+        _lease: Arc<()>,
+    },
+}
+
+enum Source {
+    File(std::fs::File, Option<std::time::SystemTime>),
+    Bytes(Vec<u8>),
+}
+
+impl Held {
+    fn source(self) -> Option<Source> {
+        match self {
+            Self::Selected(Attachment::Bytes { bytes, .. }) => Some(Source::Bytes(bytes)),
+            Self::Inspected { opened, .. } => opened.try_recv().ok(),
+            _ => None,
+        }
+    }
+}
+
+impl Source {
+    fn read_image(&mut self, size: u64) -> Option<Vec<u8>> {
+        let data = match self {
+            Self::Bytes(bytes) => bytes.clone(),
+            Self::File(file, modified) => {
+                let meta = file.metadata().ok()?;
+                if meta.len() != size || meta.modified().ok() != *modified {
+                    return None;
+                }
+                let mut read = Vec::new();
+                let result = (&mut *file).take(size).read_to_end(&mut read);
+                file.rewind().ok()?;
+                result.ok()?;
+                read
+            }
+        };
+        (data.len() as u64 == size).then_some(data)
+    }
 }
 
 pub(crate) struct Connection {
@@ -229,10 +268,15 @@ impl Connection {
             Effect::Attached(_) => {}
             Effect::Inspect { id, handle } => {
                 let (opened, file) = mpsc::channel();
-                let selected = self
-                    .held
-                    .get_mut(&handle)
-                    .map(|held| std::mem::replace(held, Held::Inspected(file)));
+                let selected = self.held.get_mut(&handle).map(|held| {
+                    std::mem::replace(
+                        held,
+                        Held::Inspected {
+                            opened: file,
+                            _lease: Arc::new(()),
+                        },
+                    )
+                });
                 let target = Arc::downgrade(&self.notify);
                 thread::spawn(move || {
                     let header = match selected {
@@ -244,6 +288,67 @@ impl Connection {
                             id,
                             status: if header.is_some() { 200 } else { -2 },
                             body: json!(header).to_string(),
+                        }));
+                    }
+                });
+            }
+            Effect::Image {
+                id,
+                handle,
+                size,
+                job,
+                output,
+            } => {
+                let (restore, original) = mpsc::channel();
+                let (ready, opened) = mpsc::channel();
+                let lease = Arc::new(());
+                let token = Arc::downgrade(&lease);
+                let source = self.held.get_mut(&handle).map(|held| {
+                    std::mem::replace(
+                        held,
+                        Held::Inspected {
+                            opened: original,
+                            _lease: Arc::new(()),
+                        },
+                    )
+                });
+                if source.is_some() {
+                    self.held.insert(
+                        output,
+                        Held::Inspected {
+                            opened,
+                            _lease: lease,
+                        },
+                    );
+                }
+                let target = Arc::downgrade(&self.notify);
+                thread::spawn(move || {
+                    let result = source.and_then(Held::source).and_then(|mut source| {
+                        static CODEC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                        let _guard = CODEC.lock().unwrap_or_else(|e| e.into_inner());
+                        let stopped = || token.strong_count() == 0;
+                        if stopped() {
+                            return None;
+                        }
+                        let bytes = source.read_image(size);
+                        restore.send(source).ok()?;
+                        let bytes = bytes?;
+                        match std::panic::catch_unwind(|| images::prepare(&bytes, job, stopped))
+                            .ok()??
+                        {
+                            Prepared::Original => Some(size),
+                            Prepared::Clean(bytes) => {
+                                let length = bytes.len() as u64;
+                                ready.send(Source::Bytes(bytes)).ok()?;
+                                Some(length)
+                            }
+                        }
+                    });
+                    if let Some(send) = target.upgrade() {
+                        send(Event::Input(Input::Response {
+                            id,
+                            status: if result.is_some() { 200 } else { -2 },
+                            body: json!(result).to_string(),
                         }));
                     }
                 });
@@ -296,11 +401,19 @@ impl Connection {
                 body,
                 file,
                 size,
+                media_type,
                 timeout_ms,
                 session,
             } => {
                 if let Some(handle) = file {
-                    self.upload(id, handle, &path, size, Duration::from_millis(timeout_ms));
+                    self.upload(
+                        id,
+                        handle,
+                        &path,
+                        size,
+                        media_type,
+                        Duration::from_millis(timeout_ms),
+                    );
                     return;
                 }
                 let mut req = self
@@ -347,6 +460,7 @@ impl Connection {
         handle: String,
         path: &str,
         size: Option<u64>,
+        media_type: Option<String>,
         timeout: Duration,
     ) {
         let url = Url::parse(&self.url(path)).expect("validated API path");
@@ -354,7 +468,10 @@ impl Connection {
             .uploader
             .post(url.clone())
             .header("X-Requested-With", "blabbrr")
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                media_type.as_deref().unwrap_or("application/octet-stream"),
+            )
             .timeout(timeout);
         if let Some(cookie) = self.jar.cookies(&url) {
             request = request.header(reqwest::header::COOKIE, cookie);
@@ -391,10 +508,7 @@ impl Connection {
     }
 }
 
-fn inspect(
-    path: &std::path::Path,
-    opened: mpsc::Sender<(std::fs::File, Option<std::time::SystemTime>)>,
-) -> std::io::Result<Vec<u8>> {
+fn inspect(path: &std::path::Path, opened: mpsc::Sender<Source>) -> std::io::Result<Vec<u8>> {
     let not_regular =
         || std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected a regular file");
     if !path.metadata()?.is_file() {
@@ -416,7 +530,7 @@ fn inspect(
     let mut bytes = Vec::new();
     (&mut file).take(512).read_to_end(&mut bytes)?;
     file.rewind()?;
-    let _ = opened.send((file, modified));
+    let _ = opened.send(Source::File(file, modified));
     Ok(bytes)
 }
 
@@ -427,35 +541,35 @@ async fn send_file(
 ) -> (i32, String) {
     let unreadable = (-2, String::new());
     let Some(size) = size else { return unreadable };
-    let body = match file {
-        Some(Held::Inspected(opened)) => {
-            let Ok((file, modified)) = opened.try_recv() else {
-                return unreadable;
-            };
-            let file = tokio::fs::File::from_std(file);
-            if !file
-                .metadata()
-                .await
-                .is_ok_and(|m| m.is_file() && m.len() == size && m.modified().ok() == modified)
-            {
-                return unreadable;
+    let body =
+        match file {
+            Some(Held::Inspected { opened, .. }) => match opened.try_recv() {
+                Ok(Source::Bytes(bytes)) if bytes.len() as u64 == size => bytes.into(),
+                Ok(Source::File(file, modified)) => {
+                    let file = tokio::fs::File::from_std(file);
+                    if !file.metadata().await.is_ok_and(|m| {
+                        m.is_file() && m.len() == size && m.modified().ok() == modified
+                    }) {
+                        return unreadable;
+                    }
+                    reqwest::Body::from(file)
+                }
+                _ => return unreadable,
+            },
+            Some(Held::Selected(Attachment::Path(path))) if size == 0 => {
+                if !tokio::fs::metadata(path)
+                    .await
+                    .is_ok_and(|m| m.is_file() && m.len() == 0)
+                {
+                    return unreadable;
+                }
+                Vec::new().into()
             }
-            reqwest::Body::from(file)
-        }
-        Some(Held::Selected(Attachment::Path(path))) if size == 0 => {
-            if !tokio::fs::metadata(path)
-                .await
-                .is_ok_and(|m| m.is_file() && m.len() == 0)
-            {
-                return unreadable;
+            Some(Held::Selected(Attachment::Bytes { bytes, .. })) if bytes.len() as u64 == size => {
+                bytes.into()
             }
-            Vec::new().into()
-        }
-        Some(Held::Selected(Attachment::Bytes { bytes, .. })) if bytes.len() as u64 == size => {
-            bytes.into()
-        }
-        _ => return unreadable,
-    };
+            _ => return unreadable,
+        };
     match request
         .header(reqwest::header::CONTENT_LENGTH, size)
         .body(body)
@@ -591,6 +705,45 @@ mod tests {
         let result = received.recv_timeout(Duration::from_secs(3));
         std::fs::remove_file(path).unwrap();
         assert_eq!(result.unwrap(), (21, -2, "null".into()));
+    }
+
+    #[test]
+    fn cleaning_keeps_the_source_separate_and_cannot_reopen_a_released_handle() {
+        let (mut connection, received) = upload_connection();
+        let image = include_bytes!("../../../web/public/icon-192.png");
+        connection.hold(
+            "paste".into(),
+            Attachment::Bytes {
+                name: "private.png".into(),
+                bytes: image.to_vec(),
+            },
+        );
+        let convert = || Effect::Image {
+            id: 8,
+            handle: "paste".into(),
+            output: "clean".into(),
+            size: image.len() as u64,
+            job: serde_json::from_value(json!({"format":"webp", "edge":2048, "quality":85}))
+                .unwrap(),
+        };
+        connection.perform(convert());
+        let (_, status, size) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(status, 200);
+        let Some(Source::Bytes(output)) = connection.held.remove("clean").and_then(Held::source)
+        else {
+            panic!("expected cleaned bytes");
+        };
+        assert_eq!(size, output.len().to_string());
+        assert_eq!(&output[8..12], b"WEBP");
+        assert_eq!(image::load_from_memory(&output).unwrap().width(), 192);
+        let Some(Source::Bytes(original)) = connection.held.remove("paste").and_then(Held::source)
+        else {
+            panic!("expected original bytes");
+        };
+        assert_eq!(original, image);
+        connection.perform(convert());
+        assert_eq!(received.recv_timeout(Duration::from_secs(3)).unwrap().1, -2);
+        assert!(connection.held.is_empty());
     }
 
     #[test]

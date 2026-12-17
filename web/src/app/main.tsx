@@ -13,6 +13,7 @@ import { TooltipProvider } from "@/ui/primitives"
 import { AppNotices, AppShell } from "@/ui/shell"
 import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
 
+import { prepareImage } from "./image"
 import { browserSignIn } from "./oidc"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
@@ -38,6 +39,7 @@ const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
 const session = createSession({
   api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered,
+  image: prepareImage,
   async prepareUpload(attachment) {
     const file = attachment.file
     if (!(file instanceof Blob)) throw Error("Missing file")

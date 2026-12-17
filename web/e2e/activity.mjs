@@ -3029,6 +3029,7 @@ const fileHost = "https://files.example.test/pub/"
 let uploadLimit = 0
 let uploadBase = fileHost
 let uploads = []
+const cleaned = []
 let heldUpload
 let cancelledUpload
 
@@ -3040,7 +3041,22 @@ async function takeUpload(req, res) {
   const size = bytes.length
   if (name === "image.png") assert.deepEqual(bytes, readFileSync(new URL("../public/icon-192.png", import.meta.url)))
   if (name === "clip.mov") assert.equal(bytes.toString(), "original video")
-  uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
+  if (req.headers["content-type"]?.startsWith("image/")) {
+    assert.match(name, /^[a-f0-9-]{36}\.(png|webp)$/)
+    const format = name.split(".").at(-1)
+    assert.equal(req.headers["content-type"], "image/" + format)
+    if (format === "png") {
+      assert.equal(bytes.toString("ascii", 1, 4), "PNG")
+      assert.equal(bytes.readUInt32BE(16), 192)
+      assert.equal(bytes.readUInt32BE(20), 192)
+      assert(!bytes.includes("eXIf"))
+    } else {
+      assert.equal(bytes.toString("ascii", 8, 12), "WEBP")
+      assert(bytes.includes("VP8 "))
+    }
+    assert(size <= uploadLimit)
+    cleaned.push(format)
+  } else uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
   if (name === "browser.mjs") {
     res.once("close", cancelledUpload.closed.resolve)
     cancelledUpload.received.resolve()
@@ -3676,6 +3692,21 @@ async function composerUploads(url) {
 
     const dialog = page.locator('[data-panel="upload"]')
     const cancel = dialog.getByRole("button", { name: "Cancel" })
+    const action = name => dialog.getByRole("button", { name, exact: true })
+    const modeBoxes = async () => {
+      await action("Optimized").waitFor()
+      const cases = []
+      for (const width of [320, 390, 639, 640, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        cases.push({ width, boxes: {
+          "upload-dialog": await box(dialog), "upload-cancel": await box(cancel),
+          "upload-optimized": await box(action("Optimized")), "upload-resolution": await box(action("Original resolution")),
+          "upload-original": await box(action("Original file")),
+          ...(await action("Choose files").count() ? { "upload-confirm": await box(action("Choose files")) } : {}),
+        } })
+      }
+      return cases
+    }
     const approve = async (label, values) => {
       const confirm = dialog.getByRole("button", { name: label })
       await confirm.waitFor()
@@ -3708,17 +3739,30 @@ async function composerUploads(url) {
     await field.evaluate(node => node.setSelectionRange(4, 4))
     const chooser = page.waitForEvent("filechooser")
     await attach.click()
+    const menu = await modeBoxes()
+    await page.keyboard.press("Tab")
+    assert(await action("Choose files").evaluate(node => node === document.activeElement))
+    await page.keyboard.press("Enter")
     await (await chooser).setFiles(fixture("picker-keys.json"))
     const destination = await approve("Allow uploads", [url + "/", fileHost + "uploads/"])
     const picked = await reads("look " + link("picker-keys.json") + " at this")
     assert.equal(await field.evaluate(node => node.selectionStart), picked.length - " at this".length)
     assert.equal(await field.evaluate(node => node === document.activeElement), true)
 
+    const nextOriginal = async () => {
+      await attach.click()
+      await action("Original file").click()
+      await page.getByText("Next paste or drop here uses Original file for images.").waitFor()
+    }
+    await nextOriginal()
+    await page.locator(".upload-status button").click()
+    await nextOriginal()
     await drop(page.locator('[data-row="m84"] .text'), ["../public/icon-192.png", "panel-cases.json"])
     await dialog.getByText("icon-192.png").waitFor()
     await cancel.click()
     const dropped = await reads("look " + link("picker-keys.json") + " " + link("panel-cases.json") + " at this")
 
+    await nextOriginal()
     const image = [...readFileSync(fixture("../public/icon-192.png"))]
     await field.evaluate((node, image) => {
       node.setSelectionRange(node.value.length, node.value.length)
@@ -3735,6 +3779,15 @@ async function composerUploads(url) {
     await dialog.getByText("clip.mov").waitFor()
     await dialog.getByRole("button", { name: "Original file" }).click()
     const pasted = await reads(photo + link("clip.mov") + " ")
+    await field.fill("")
+    await drop(field, ["../public/icon-192.png"])
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".webp "))
+    await page.locator(".composer input[type=file]").setInputFiles(fixture("../public/icon-192.png"))
+    const imageModes = await modeBoxes()
+    await action("Original resolution").click()
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".png "))
+    assert.deepEqual(cleaned.splice(0), ["webp", "png"])
+    await field.fill(pasted)
     const sent = uploads.length
 
     await drop(field, ["activity.mjs"])
@@ -3853,7 +3906,7 @@ async function composerUploads(url) {
       { name: "image.png", size: image.length }, { name: "clip.mov", size: video.buffer.length },
       ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
-    return { destination, original, changed, control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
+    return { menu, imageModes, destination, original, changed, control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
   } finally {
     await browser.close()
   }
@@ -4265,6 +4318,7 @@ try {
   let web
   await run("transfers::composer_uploads", async (url) => web = await composerUploads(url), () => uploadStream({ ...north, buffers: [north.buffers[0], directRoom] }))
   assert.deepEqual(uploads, web.requests)
+  assert.deepEqual(cleaned.splice(0), ["webp", "png"])
   uploadLimit = 0
   await run("mention_focus", mentionFocus, [channel])
   await run("chat_controls", chatControls, [channel])

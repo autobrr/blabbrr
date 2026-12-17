@@ -10,6 +10,9 @@ test-clock = []
 
 [dependencies]
 chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+libwebp-sys = { version = "0.14.5", default-features = false, features = ["std"] }
+moxcms = "0.8.2"
 icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_locale_core = "2.4"
 icu_calendar = { version = "2.4", default-features = false }

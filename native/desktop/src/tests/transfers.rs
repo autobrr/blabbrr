@@ -140,6 +140,25 @@ fn composer_uploads() {
     assert_focused(&rt, "attach");
     rt.key(Key::Enter.into());
     rt.frame(0.016);
+    let modes = |rt: &mut Runtime<Window>, cases: &Value| {
+        wait_until(rt, |rt| rt.find("upload-optimized").is_some());
+        rt.frame(0.016);
+        assert_focused(rt, "upload-cancel");
+        for case in cases.as_array().unwrap() {
+            let width = case["width"].as_f64().unwrap() as f32;
+            rt.set_viewport((width, 800.), 1.);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            compare_boxes(rt, &rt.elements(), &case["boxes"], width);
+        }
+    };
+    modes(&mut rt, &web["menu"]);
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_focused(&rt, "upload-confirm");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
     assert!(rt.file_dialog_multiple());
     rt.resolve_file_dialog_files(Some(vec!["web/e2e/picker-keys.json".into()]))
         .unwrap();
@@ -150,6 +169,14 @@ fn composer_uploads() {
     assert_eq!(rt.state.draft.anchor, rt.state.draft.focus);
     assert_focused(&rt, "composer");
 
+    let next_original = |rt: &mut Runtime<Window>| {
+        click(rt, "attach");
+        click(rt, "upload-original");
+        wait_until(rt, |rt| rt.find("upload-clear-mode").is_some());
+    };
+    next_original(&mut rt);
+    click(&mut rt, "upload-clear-mode");
+    next_original(&mut rt);
     rt.drop_files(
         vec![
             "web/public/icon-192.png".into(),
@@ -160,6 +187,7 @@ fn composer_uploads() {
     wait_until(&mut rt, |rt| rt.find("upload-cancel").is_some());
     click(&mut rt, "upload-cancel");
     wait_for(&mut rt, |s| s.draft.text == web["dropped"]);
+    next_original(&mut rt);
 
     rt.update(|s, _| {
         s.draft.focus = s.draft.text.len();
@@ -194,6 +222,21 @@ fn composer_uploads() {
     std::fs::write(&clip, b"replaced video").unwrap();
     click(&mut rt, "upload-confirm");
     wait_for(&mut rt, |s| s.draft.text == web["pasted"]);
+
+    replace_input(&mut rt, "composer", "check");
+    rt.drop_files(
+        vec!["web/public/icon-192.png".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_for(&mut rt, |s| s.draft.text.ends_with(".webp "));
+    click(&mut rt, "attach");
+    click(&mut rt, "upload-confirm");
+    rt.resolve_file_dialog_files(Some(vec!["web/public/icon-192.png".into()]))
+        .unwrap();
+    modes(&mut rt, &web["imageModes"]);
+    click(&mut rt, "upload-resolution");
+    wait_for(&mut rt, |s| s.draft.text.ends_with(".png "));
+    replace_input(&mut rt, "composer", web["pasted"].as_str().unwrap());
 
     let notice = |rt: &mut Runtime<Window>, expected: &Value| {
         wait_for(rt, |s| {
@@ -378,6 +421,7 @@ fn composer_uploads() {
         name: "renamed.bin".into(),
         bytes: std::fs::read("web/public/icon-192.png").unwrap(),
     };
+    next_original(&mut rt);
     rt.update(|s, _| s.chat.attach(4, vec![image(), image()], None));
     wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
     assert_eq!(
