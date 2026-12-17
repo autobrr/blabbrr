@@ -23,5 +23,5 @@ it("says a desktop draft started from an encrypted topic after the topic changed
   topic = { text: "" }
   expect(channel.panel(drafts)?.topic.request).toEqual({ kind: "topic", text: "the plan, and more", sealed: true })
   topic = { text: "open" }
-  expect(channel.panel({ topic: { base: "open", text: "open, and more" } })?.topic.request).toEqual({ kind: "topic", text: "open, and more" })
+  expect(channel.panel({ topic: { base: "open", text: "open, and more" } })?.topic.request).toEqual({ kind: "topic", text: "open, and more", sealed: false })
 })

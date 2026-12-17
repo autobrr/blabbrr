@@ -220,7 +220,8 @@ Blowfish hides messages from the IRC network, not from your blabbrr server, whic
 - A saved key is not shown again. Enter it again to change its mode.
 - Blowfish keys are encrypted like the other [saved credentials](#protect-saved-credentials). If a key no longer opens with the current key file, blabbrr says so when it connects and refuses messages to that conversation until you save the key again or remove it.
 - A key for a private chat belongs to that nickname and does not follow a nick change.
-- The desktop app offers Blowfish keys only on a blabbrr server that keeps them. Update the server first; an older one would pass `/setkey` to IRC as a raw line, so the app refuses key commands there.
+- The desktop app offers Blowfish keys only on a blabbrr server that keeps them. Update the server first; an older one would pass `/setkey` to IRC as a raw line, so the app refuses key commands there. Messages written under a key wait until the server is back and has said that it keeps keys.
+- An older desktop app cannot say whether a topic edit in the channel settings started from an encrypted topic. On a channel with a key and a plain topic, the server refuses such an edit; update the app, or use `/topic`.
 - History copied from soju, Quassel or The Lounge stays as it was saved.
 - A message to part of a channel, such as `/msg @#channel`, or to several targets at once is refused while one of them has a key. Encrypted messages others send to part of a keyed channel appear in that channel. A conversation that names several channels, such as one opened with `/join #a,#b`, takes no key.
 - A message you wrote while a key was saved and that still waits to go out is refused once the key is gone. Try it again to send it unencrypted.

@@ -803,6 +803,41 @@ func TestAnEncryptedTopicTheServerKeepsQuietOrCutsDoesNotEncryptLaterEdits(t *te
 	}
 }
 
+func TestAnOwnClearAfterAnEncryptedTopicTheServerCutAndKeptQuietAboutMakesLaterEditsReadable(t *testing.T) {
+	server := startNetwork(t, simnet.Options{QuietTopics: true, TopicCut: 30, Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: sealed(t, vaultKey, "the plan"), TopicBy: "zeph"}}})
+	server.Join("zeph", "#chat")
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Keys: map[string]domain.CipherKey{"#chat": vaultKey}, Channels: []ircconn.Channel{{Name: "#chat"}}})
+	server.Mode("zeph", "#chat", "+o", "silt")
+	waitTopic(t, sink, "#chat", "the encrypted topic, read", func(topic domain.Topic) bool { return topic.Text == "the plan" || topic.Sealed })
+	sink.settled(t, session)
+	seen, err := session.TopicSealed("#chat")
+	if err != nil || !seen.Sealed {
+		t.Fatalf("the encrypted topic reads %+v, %v", seen, err)
+	}
+	seen.Encrypts = true
+	long := sealed(t, vaultKey, "a much longer plan that the server will cut short")
+	for attempt := range 2 {
+		if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: long}, seen); err != nil && !errors.Is(err, moderation.ErrNoAnswer) {
+			t.Fatal(err)
+		}
+		if attempt == 0 {
+			waitTopic(t, sink, "#chat", "the cut topic", func(topic domain.Topic) bool { return topic.By == "silt" })
+		}
+		sink.settled(t, session)
+	}
+	plain, err := session.TopicSealed("#chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic}, plain); err != nil && !errors.Is(err, moderation.ErrNoAnswer) {
+		t.Fatal(err)
+	}
+	waitTopic(t, sink, "#chat", "the topic the user cleared", func(topic domain.Topic) bool { return topic.Text == "" })
+	if now, err := session.TopicSealed("#chat"); err != nil || now.Sealed {
+		t.Fatalf("after the user cleared the topic it reads %+v, %v, want later edits readable", now, err)
+	}
+}
+
 func TestAnEncryptedTopicStillOnItsWayIsForgottenOnLeavingAndReconnecting(t *testing.T) {
 	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#chat", Topic: "readable", TopicBy: "zeph", TopicLocked: true}}})
 	server.Join("zeph", "#chat")

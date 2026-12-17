@@ -51,11 +51,11 @@ describe("topicEditor", () => {
     const locked = topicEditor("Welcome", "New", true, ["topic"])
     expect(locked.locked).toBe(true)
     expect(locked.request).toBeNull()
-    expect(topicEditor("Welcome", " New ", true, ["topic", "topicLock"]).request).toEqual({ kind: "topic", text: "New" })
+    expect(topicEditor("Welcome", " New ", true, ["topic", "topicLock"]).request).toEqual({ kind: "topic", text: "New", sealed: false })
   })
 
   it("says when an edit started from an encrypted topic", () => {
-    expect(topicEditor("Welcome", "Welcome, all", false, ["topic"]).request).toEqual({ kind: "topic", text: "Welcome, all" })
+    expect(topicEditor("Welcome", "Welcome, all", false, ["topic"]).request).toEqual({ kind: "topic", text: "Welcome, all", sealed: false })
     expect(topicEditor("", "the plan, and more", false, ["topic"], true).request).toEqual({ kind: "topic", text: "the plan, and more", sealed: true })
   })
 
@@ -69,6 +69,6 @@ describe("topicEditor", () => {
 
   it("distinguishes clearing a topic from leaving it unchanged", () => {
     expect(topicEditor("Welcome", " Welcome ", false, ["topic"]).request).toBeNull()
-    expect(topicEditor("Welcome", " ", false, ["topic"]).request).toEqual({ kind: "topic", text: "" })
+    expect(topicEditor("Welcome", " ", false, ["topic"]).request).toEqual({ kind: "topic", text: "", sealed: false })
   })
 })

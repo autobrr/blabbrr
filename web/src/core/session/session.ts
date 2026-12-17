@@ -1,5 +1,6 @@
 import {
   blowfishUnsupported,
+  blowfishWaiting,
   defaultPreferences,
   isConversational,
   keyCommand,
@@ -275,6 +276,9 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  const heldSends = new Map<string, { buffer: BufferId; attempt: number }>()
+  let keysKept: boolean | null = null
+  const keysRefusal = () => new Error(keysKept === null ? blowfishWaiting : blowfishUnsupported)
   const uploadQueues = new Map<BufferId, { total: number; done: number; tail: Promise<void> }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
@@ -462,6 +466,7 @@ export function createSession(options: SessionOptions): Session {
     stream = null
     for (const resend of resends.values()) resend.cancel()
     resends.clear()
+    heldSends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
   }
@@ -824,6 +829,11 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        keysKept = event.snapshot.blowfish ?? false
+        for (const [tag, held] of [...heldSends]) {
+          heldSends.delete(tag)
+          transmit(held.buffer, tag, held.attempt)
+        }
         refreshQuiet()
         restoreBookmarks(event.snapshot.bookmarks)
         if (!event.resumed) {
@@ -902,6 +912,7 @@ export function createSession(options: SessionOptions): Session {
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     updateLink(status)
+    if (status !== "live") keysKept = null
     if (status === "live" && was !== "live") {
       if (was === "reconnecting") resume()
       for (const buffer of state.timelines.keys()) {
@@ -943,6 +954,11 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     dispatch(buffer, { type: "resend", tag })
+    if (pending.sealed && keysKept !== true) {
+      if (keysKept === null) heldSends.set(tag, { buffer, attempt })
+      else dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: blowfishUnsupported })
+      return
+    }
     const sealed = pending.sealed ? { sealed: true as const } : {}
     api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote, ...sealed }).then(
       (result) => {
@@ -1036,7 +1052,7 @@ export function createSession(options: SessionOptions): Session {
     if (line === "") {
       return
     }
-    if (!state.blowfish && keyCommand(line)) throw new Error(blowfishUnsupported)
+    if (keysKept !== true && keyCommand(line)) throw keysRefusal()
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)
@@ -1464,7 +1480,7 @@ export function createSession(options: SessionOptions): Session {
       await api.setRelay(buffer, nick, relay)
     },
     async moderate(buffer, action) {
-      if (action.sealed && !state.blowfish) throw new Error(blowfishUnsupported)
+      if (action.sealed && keysKept !== true) throw keysRefusal()
       const connection = stream
       try {
         const result = await api.moderate(buffer, action)

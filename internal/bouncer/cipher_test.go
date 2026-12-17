@@ -577,9 +577,13 @@ func TestATopicEditWaitsUntilTheTopicOfAKeyedChannelIsKnown(t *testing.T) {
 	ctx := t.Context()
 	network := started.bufferNamed(t, "#lounge").Network
 	started.command(t, started.status, "/setkey #elsewhere cbc:"+roomSecret)
-	topic := moderation.Action{Kind: moderation.Topic, Text: "would this be sealed"}
-	if _, err := started.bouncer.moderate(ctx, network, "#elsewhere", topic); err == nil || !strings.Contains(err.Error(), "You are not in #elsewhere") {
-		t.Fatalf("a topic for a keyed channel the user is not in gave %v, want word that the user is not in it", err)
+	topic := moderation.Action{Kind: moderation.Topic, Text: "would this be sealed", Sealed: new(false)}
+	unsaid := topic
+	unsaid.Sealed = nil
+	for _, action := range []moderation.Action{topic, unsaid} {
+		if _, err := started.bouncer.moderate(ctx, network, "#elsewhere", action); err == nil || !strings.Contains(err.Error(), "You are not in #elsewhere") {
+			t.Fatalf("a topic for a keyed channel the user is not in gave %v, want word that the user is not in it", err)
+		}
 	}
 	started.server.WithholdNames("#hush")
 	started.command(t, started.status, "/setkey #hush cbc:"+roomSecret)
@@ -930,7 +934,7 @@ func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
 	started.server.SetTopic("zeph", "#lounge", "")
 	topicShown("the topic cleared by someone else", "")
 	topicMarked("the cleared topic", false)
-	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "edited in settings, and more", Sealed: true}); err != nil || !moderated.Confirmed {
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "edited in settings, and more", Sealed: new(true)}); err != nil || !moderated.Confirmed {
 		t.Fatalf("an edit started from an encrypted topic gave %+v, %v", moderated, err)
 	}
 	if text := topicOnWire("an edit started from an encrypted topic that someone cleared meanwhile"); !strings.HasPrefix(text, "+OK *") || openedWith(t, roomKey, text) != "edited in settings, and more" {
@@ -958,7 +962,10 @@ func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
 	started.server.SetTopic("zeph", "#lounge", "open again")
 	topicShown("a plain topic from someone else", "open again")
 	topicMarked("a plain topic from someone else", false)
-	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "settings over a plain topic"}); err != nil || !moderated.Confirmed {
+	if _, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "from an app that does not say"}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "Update the app") {
+		t.Fatalf("a settings edit over a plain topic from an app that cannot say where it started gave %v, want a refusal", err)
+	}
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "settings over a plain topic", Sealed: new(false)}); err != nil || !moderated.Confirmed {
 		t.Fatalf("an edit started from a plain topic gave %+v, %v", moderated, err)
 	}
 	if text := topicOnWire("an edit started from a plain topic"); text != "settings over a plain topic" {
@@ -982,7 +989,7 @@ func TestATopicIsSealedOnlyWhenAskedAndReadEitherWay(t *testing.T) {
 		t.Fatalf("/topic without a key put %q on the wire", text)
 	}
 	topicShown("the topic without a key", "no key left")
-	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "settings without a key", Sealed: true}); err != nil || !moderated.Confirmed {
+	if moderated, err := started.bouncer.Moderate(ctx, started.lounge, moderation.Action{Kind: moderation.Topic, Text: "settings without a key", Sealed: new(true)}); err != nil || !moderated.Confirmed {
 		t.Fatalf("an edit started from an encrypted topic after the key was removed gave %+v, %v", moderated, err)
 	}
 	if text := topicOnWire("an edit started from an encrypted topic after the key was removed"); text != "settings without a key" {

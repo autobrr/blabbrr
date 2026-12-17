@@ -232,7 +232,7 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		if rest == "" {
 			return command{}, fmt.Errorf("%w: write /topic and the new topic", ErrInvalid)
 		}
-		return moderate(buffer, verb, moderation.Action{Kind: moderation.Topic, Text: rest})
+		return moderate(buffer, verb, moderation.Action{Kind: moderation.Topic, Text: rest, Sealed: new(false)})
 	case "mode":
 		return modeCommand(buffer, rest)
 	case "invite":

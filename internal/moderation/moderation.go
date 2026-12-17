@@ -58,7 +58,7 @@ type Action struct {
 	On     bool   `json:"on,omitzero"`
 	Reason string `json:"reason,omitempty"`
 	Text   string `json:"text,omitempty"`
-	Sealed bool   `json:"sealed,omitzero"`
+	Sealed *bool  `json:"sealed,omitzero"`
 }
 
 type Person struct {

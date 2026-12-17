@@ -2,11 +2,13 @@ package ircconn
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/moderation"
 	"github.com/s0up4200/blabbrr/internal/roster"
 )
 
@@ -54,4 +56,123 @@ func TestATopicIsUnknownOnlyInAChannelTheUserIsIn(t *testing.T) {
 	if seen, err := s.TopicSealed("#gone"); err != nil || seen.Sealed || seen.Key != channelKey {
 		t.Fatalf("a channel the user is not in gave %+v, %v, want its key and nothing more", seen, err)
 	}
+}
+
+func TestOwnTopicEchoesCountInTheOrderTheTopicsWentOut(t *testing.T) {
+	cipher, err := cipherOf(channelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedText := func(text string) string {
+		t.Helper()
+		out, err := cipher.Seal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	fresh := func() *Session {
+		return &Session{sink: &topicSink{}, ciphers: newCiphers(map[string]domain.CipherKey{"#chat": channelKey})}
+	}
+	sent := func(s *Session, channel, text string, sealed bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.topicSent(channel, sealed)(moderation.Step{Command: "TOPIC", Params: []string{channel, text}})
+	}
+	changed := func(s *Session, text string, self bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.echoedLocked("#chat", text, self)
+		s.recordTopicLocked("#chat", text)
+	}
+	onItsWay := func(s *Session, channel string) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.sealedOnItsWayLocked(domain.Fold(channel))
+	}
+	plan := sealedText("the plan")
+
+	t.Run("a clear still on its way leaves the encrypted topic sent after it counted", func(t *testing.T) {
+		s := fresh()
+		changed(s, plan, false)
+		sent(s, "#chat", "", false)
+		sent(s, "#chat", plan, true)
+		changed(s, "", true)
+		if !onItsWay(s, "#chat") {
+			t.Fatal("the echo of the clear ended the wait for the encrypted topic sent after it")
+		}
+		changed(s, plan, true)
+		if onItsWay(s, "#chat") {
+			t.Fatal("the echo of the encrypted topic left it counted")
+		}
+	})
+	t.Run("an earlier plain topic that reads like the start of an encrypted one is matched first", func(t *testing.T) {
+		s := fresh()
+		secret := sealedText("secret")
+		sent(s, "#chat", "+OK", false)
+		sent(s, "#chat", secret, true)
+		changed(s, "+OK", true)
+		if !onItsWay(s, "#chat") {
+			t.Fatal("the echo of a plain +OK ended the wait for the encrypted topic sent after it")
+		}
+		changed(s, secret, true)
+		if onItsWay(s, "#chat") {
+			t.Fatal("the echo of the encrypted topic left it counted")
+		}
+	})
+	t.Run("an own change after an encrypted topic the server never echoed ends the wait", func(t *testing.T) {
+		s := fresh()
+		long := sealedText("a much longer plan that the server will cut short")
+		changed(s, long[:30], true)
+		sent(s, "#chat", long, true)
+		if !onItsWay(s, "#chat") {
+			t.Fatal("an encrypted topic that differs from the one kept was not counted")
+		}
+		sent(s, "#chat", "", false)
+		changed(s, "", true)
+		if onItsWay(s, "#chat") {
+			t.Fatal("the echo of a later clear left the unechoed encrypted topic counted")
+		}
+	})
+	t.Run("an echo drops the unechoed topics sent before it and keeps those sent after it", func(t *testing.T) {
+		s := fresh()
+		sent(s, "#chat", sealedText("never echoed"), true)
+		sent(s, "#chat", "first", false)
+		sent(s, "#chat", "second", false)
+		changed(s, "first", true)
+		if onItsWay(s, "#chat") {
+			t.Fatal("an encrypted topic sent before an echoed one still counted")
+		}
+		if queue := s.ciphers.sent["#chat"]; len(queue) != 1 || queue[0].text != "second" {
+			t.Fatalf("after the echo of the first plain topic %v is on its way, want the second", queue)
+		}
+	})
+	t.Run("an encrypted topic that is already the topic waits for no echo when nothing else is on its way", func(t *testing.T) {
+		s := fresh()
+		changed(s, plan, false)
+		sent(s, "#chat", plan, true)
+		if onItsWay(s, "#chat") {
+			t.Fatal("the topic already in place was counted as on its way, a server that sends no TOPIC for it would keep it so")
+		}
+	})
+	t.Run("a long run of unechoed topics keeps an encrypted one counted and stays bounded", func(t *testing.T) {
+		s := fresh()
+		sent(s, "#chat", plan, true)
+		for i := range 3 * sentMemory {
+			sent(s, "#chat", "plain "+strconv.Itoa(i), false)
+		}
+		if !onItsWay(s, "#chat") {
+			t.Fatal("plain topics without echoes pushed out the encrypted one")
+		}
+		if kept := len(s.ciphers.sent["#chat"]); kept > sentMemory {
+			t.Fatalf("%d topics are remembered, want at most %d", kept, sentMemory)
+		}
+	})
+	t.Run("a channel without a key remembers nothing", func(t *testing.T) {
+		s := fresh()
+		sent(s, "#open", "readable", false)
+		if _, kept := s.ciphers.sent["#open"]; kept {
+			t.Fatal("a topic for a channel without a key was remembered")
+		}
+	})
 }
