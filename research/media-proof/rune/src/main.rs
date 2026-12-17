@@ -244,11 +244,16 @@ fn encode_lossy_webp_libwebp(
 ) -> Result<Vec<u8>, String> {
     unsafe {
         let mut config = std::mem::zeroed::<libwebp_sys::WebPConfig>();
-        if libwebp_sys::WebPConfigInit(&mut config) == 0 {
-            return Err("WebPConfigInit failed".into());
+        if libwebp_sys::WebPConfigInitInternal(
+            &mut config,
+            libwebp_sys::WebPPreset::WEBP_PRESET_DEFAULT,
+            quality.clamp(1.0, 100.0),
+            libwebp_sys::WEBP_ENCODER_ABI_VERSION as _,
+        ) == 0
+        {
+            return Err("WebPConfigInitInternal failed".into());
         }
         config.lossless = 0;
-        config.quality = quality.clamp(1.0, 100.0);
         config.method = 4;
         config.use_sharp_yuv = if sharp_yuv { 1 } else { 0 };
         if libwebp_sys::WebPValidateConfig(&config) == 0 {
@@ -256,8 +261,12 @@ fn encode_lossy_webp_libwebp(
         }
 
         let mut picture = std::mem::zeroed::<libwebp_sys::WebPPicture>();
-        if libwebp_sys::WebPPictureInit(&mut picture) == 0 {
-            return Err("WebPPictureInit failed".into());
+        if libwebp_sys::WebPPictureInitInternal(
+            &mut picture,
+            libwebp_sys::WEBP_ENCODER_ABI_VERSION as _,
+        ) == 0
+        {
+            return Err("WebPPictureInitInternal failed".into());
         }
         picture.use_argb = 1;
         picture.width = width as i32;
@@ -338,6 +347,80 @@ fn resize_rgba(
     }
 }
 
+fn validate_container_complete(bytes: &[u8]) -> Result<(), (String, String, bool)> {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        let mut off = 2usize;
+        let mut saw_sos = false;
+        while off + 4 <= bytes.len() {
+            if bytes[off] != 0xff {
+                break;
+            }
+            while off + 1 < bytes.len() && bytes[off + 1] == 0xff {
+                off += 1;
+            }
+            if off + 1 >= bytes.len() {
+                break;
+            }
+            let marker = bytes[off + 1];
+            if marker == 0xda {
+                saw_sos = true;
+                off += 2;
+                break;
+            }
+            if marker == 0xd9 {
+                return Ok(());
+            }
+            if marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
+                off += 2;
+                continue;
+            }
+            if off + 4 > bytes.len() {
+                break;
+            }
+            let seg_len = u16::from_be_bytes([bytes[off + 2], bytes[off + 3]]) as usize;
+            if seg_len < 2 || off + 2 + seg_len > bytes.len() {
+                break;
+            }
+            off += 2 + seg_len;
+        }
+        if saw_sos && bytes[off..].windows(2).any(|w| w == [0xff, 0xd9]) {
+            return Ok(());
+        }
+        return Err((
+            "corrupt-input".into(),
+            "JPEG file is truncated (missing scan or EOI marker)".into(),
+            false,
+        ));
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut off = 8usize;
+        while off + 12 <= bytes.len() {
+            let len = u32::from_be_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+            let chunk = &bytes[off + 4..off + 8];
+            let next = off + 12 + len;
+            if next <= off || next > bytes.len() {
+                break;
+            }
+            if chunk == b"IEND" {
+                return Ok(());
+            }
+            off = next;
+        }
+        return Err((
+            "corrupt-input".into(),
+            "PNG file is truncated (missing IEND chunk)".into(),
+            false,
+        ));
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        let riff_size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        if riff_size < 4 || 8 + riff_size > bytes.len() {
+            return Err(("corrupt-input".into(), "WebP file is truncated".into(), false));
+        }
+    }
+    Ok(())
+}
+
 fn prepare_bytes(
     bytes: &[u8],
     policy: Policy,
@@ -377,6 +460,7 @@ fn prepare_bytes(
             true,
         ));
     }
+    validate_container_complete(bytes)?;
     let hdr_downgraded = has_jpeg_gain_map(bytes);
 
     let mut reader = ImageReader::new(Cursor::new(bytes))
@@ -407,9 +491,14 @@ fn prepare_bytes(
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
 
-    let (raw_w, raw_h) = reader
-        .into_dimensions()
-        .map_err(|e| ("corrupt-input".into(), e.to_string(), false))?;
+    let (raw_w, raw_h) = reader.into_dimensions().map_err(|e| match e {
+        image::ImageError::Limits(_) => (
+            "dimensions-too-large".into(),
+            e.to_string(),
+            false,
+        ),
+        other => ("corrupt-input".into(), other.to_string(), false),
+    })?;
     if raw_w == 0 || raw_h == 0 {
         return Err(("corrupt-input".into(), "Zero image dimensions".into(), false));
     }
@@ -453,7 +542,7 @@ fn prepare_bytes(
     }
 
     dyn_img.apply_orientation(orientation);
-    let mut rgba_img = dyn_img.to_rgba8();
+    let rgba_img = dyn_img.to_rgba8();
     let (src_w, src_h) = rgba_img.dimensions();
     let mut rgba = rgba_img.into_raw();
 
@@ -511,7 +600,7 @@ fn prepare_bytes(
         }
         Mode::OriginalResolution => {
             let mut out = Vec::new();
-            let enc = PngEncoder::new_with_compression(
+            let enc = PngEncoder::new_with_quality(
                 &mut out,
                 CompressionType::Fast,
                 FilterType::Adaptive,
@@ -686,6 +775,10 @@ fn main() {
     ));
     reports.push(run_case(&fixture_dir, &out_dir, "screenshot-text.png", "screenshot-png", orig_png, no_cancel()));
 
+    for q in [50.0f32, 70.0, 95.0] {
+        let p = Policy { quality: q, ..opt };
+        reports.push(run_case(&fixture_dir, &out_dir, "photo-12mp.jpg", &format!("photo-12mp-q{}", q as u32), p, no_cancel()));
+    }
     for (f, label) in [
         ("photo-12mp.jpg", "photo-12mp"),
         ("photo-24mp.jpg", "photo-24mp"),

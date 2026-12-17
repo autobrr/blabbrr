@@ -533,6 +533,78 @@ export function verifyEncodedBytes(
   }
 }
 
+export function validateContainerComplete(bytes: Uint8Array, container: InputContainer): PrepareFailure | null {
+  if (container === "jpeg") {
+    let off = 2
+    let sawSos = false
+    while (off + 4 <= bytes.length) {
+      if (bytes[off] !== 0xff) break
+      while (off + 1 < bytes.length && bytes[off + 1] === 0xff) off++
+      if (off + 1 >= bytes.length) break
+      const marker = bytes[off + 1] ?? 0
+      if (marker === 0xda) {
+        sawSos = true
+        off += 2
+        break
+      }
+      if (marker === 0xd9) return null
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        off += 2
+        continue
+      }
+      if (off + 4 > bytes.length) break
+      const segLen = ((bytes[off + 2] ?? 0) << 8) | (bytes[off + 3] ?? 0)
+      if (segLen < 2 || off + 2 + segLen > bytes.length) break
+      off += 2 + segLen
+    }
+    if (sawSos) {
+      for (let i = off; i + 1 < bytes.length; i++) {
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) return null
+      }
+    }
+    return {
+      ok: false,
+      code: "corrupt-input",
+      message: "JPEG file is truncated (missing scan or EOI marker).",
+      offerOriginal: false,
+    }
+  }
+  if (container === "png") {
+    let off = 8
+    while (off + 12 <= bytes.length) {
+      const len = readU32BE(bytes, off)
+      const type = readAscii(bytes, off + 4, 4)
+      const next = off + 12 + len
+      if (next <= off || next > bytes.length) break
+      if (type === "IEND") return null
+      off = next
+    }
+    return {
+      ok: false,
+      code: "corrupt-input",
+      message: "PNG file is truncated (missing IEND chunk).",
+      offerOriginal: false,
+    }
+  }
+  if (container === "webp") {
+    if (bytes.length < 12) {
+      return { ok: false, code: "corrupt-input", message: "WebP file is truncated.", offerOriginal: false }
+    }
+    const riffSize = readU32LE(bytes, 4)
+    if (riffSize < 4 || 8 + riffSize > bytes.length) {
+      return { ok: false, code: "corrupt-input", message: "WebP file is truncated.", offerOriginal: false }
+    }
+    return null
+  }
+  if (container === "gif") {
+    if (bytes.length < 14 || !bytes.includes(0x3b)) {
+      return { ok: false, code: "corrupt-input", message: "GIF file is truncated.", offerOriginal: false }
+    }
+    return null
+  }
+  return null
+}
+
 const NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 
 export function randomUploadName(extension: string, randomBytes: Uint8Array): string {

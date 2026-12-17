@@ -9,6 +9,7 @@ export {
   formatMime,
   ORIGINAL_RESOLUTION_POLICY,
   randomUploadName,
+  validateContainerComplete,
   validateDimensions,
   validateInputSize,
   verifyEncodedBytes,

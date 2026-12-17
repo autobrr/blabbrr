@@ -203,7 +203,16 @@ function verifyClient(clientDir, reportFile) {
   const qualityMonotonic =
     q50 && q85 && q95 ? (q70 ? q50 < q70 && q70 < q85 && q85 < q95 : q50 < q85 && q85 < q95) : null
   if (qualityMonotonic === false) {
-    failures.push(`${report.client}: quality sweep not monotonic (${q50}, ${q70}, ${q85}, ${q95})`)
+    failures.push(`${report.client}: screenshot quality sweep not monotonic (${q50}, ${q70}, ${q85}, ${q95})`)
+  }
+  const pq50 = checks.find((x) => x.case === "photo-12mp-q50")?.outputBytes
+  const pq70 = checks.find((x) => x.case === "photo-12mp-q70")?.outputBytes
+  const pq85 = checks.find((x) => x.case === "photo-12mp-webp")?.outputBytes
+  const pq95 = checks.find((x) => x.case === "photo-12mp-q95")?.outputBytes
+  const photoQualityMonotonic =
+    pq50 && pq70 && pq85 && pq95 ? pq50 < pq70 && pq70 < pq85 && pq85 < pq95 : null
+  if (photoQualityMonotonic === false) {
+    failures.push(`${report.client}: photo quality sweep not monotonic (${pq50}, ${pq70}, ${pq85}, ${pq95})`)
   }
 
   return {
@@ -214,6 +223,7 @@ function verifyClient(clientDir, reportFile) {
     imageCrateLosslessProbe: report.image_crate_lossless_probe ?? null,
     batchCancel: report.batchCancel ?? null,
     qualitySweepBytes: { q50, q70, q85, q95, monotonic: qualityMonotonic },
+    photoQualitySweepBytes: { q50: pq50, q70: pq70, q85: pq85, q95: pq95, monotonic: photoQualityMonotonic },
     passedCount: checks.filter((x) => x.passed).length,
     totalCount: checks.length,
     failures,

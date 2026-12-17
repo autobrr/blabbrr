@@ -7,6 +7,7 @@ import {
   formatExtension,
   formatMime,
   randomUploadName,
+  validateContainerComplete,
   validateDimensions,
   validateInputSize,
   verifyEncodedBytes,
@@ -159,6 +160,9 @@ async function prepareOne(job) {
     }
   }
 
+  fail = validateContainerComplete(bytes, sniff.container)
+  if (fail) return { ...fail, elapsedMs: performance.now() - start }
+
   const hdr = detectHdrMarkers(bytes)
   if (hdr.hasCicpHdr) {
     return {
@@ -194,6 +198,7 @@ async function prepareOne(job) {
     }
   }
 
+  let canvas = null
   try {
     fail = checkCancelled()
     if (fail) return { ...fail, elapsedMs: performance.now() - start }
@@ -206,7 +211,7 @@ async function prepareOne(job) {
         ? { width: bitmap.width, height: bitmap.height }
         : fitWithinEdge(bitmap.width, bitmap.height, policy.maxEdge)
 
-    const canvas = new OffscreenCanvas(target.width, target.height)
+    canvas = new OffscreenCanvas(target.width, target.height)
     const ctx = canvas.getContext("2d", { colorSpace: "srgb", willReadFrequently: forceWasm || simulateSilentPngFallback })
     if (!ctx) {
       return {
@@ -301,6 +306,10 @@ async function prepareOne(job) {
     }
   } finally {
     if (bitmap) bitmap.close()
+    if (canvas) {
+      canvas.width = 0
+      canvas.height = 0
+    }
   }
 }
 

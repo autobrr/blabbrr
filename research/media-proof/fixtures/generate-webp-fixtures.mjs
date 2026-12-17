@@ -66,7 +66,7 @@ function pngChunk(type, data) {
   return Buffer.concat([u32be(data.length), body, u32be(crc32(body))])
 }
 
-function buildDisplayP3Icc(descText = "SYNTH_ICC_DESC_DISPLAY_P3_SECRET") {
+function buildRgbIcc(descText, rXYZ, gXYZ, bXYZ) {
   const descAscii = Buffer.from(descText + "\0", "ascii")
   const descTag = Buffer.concat([
     Buffer.from("desc", "ascii"),
@@ -75,7 +75,7 @@ function buildDisplayP3Icc(descText = "SYNTH_ICC_DESC_DISPLAY_P3_SECRET") {
     descAscii,
     Buffer.alloc(11),
   ])
-  const cprtAscii = Buffer.from("Synthetic Display P3 test profile\0", "ascii")
+  const cprtAscii = Buffer.from("Synthetic RGB test profile\0", "ascii")
   const cprtTag = Buffer.concat([Buffer.from("text", "ascii"), Buffer.alloc(4), cprtAscii])
   const xyzTag = (x, y, z) =>
     Buffer.concat([Buffer.from("XYZ ", "ascii"), Buffer.alloc(4), s15Fixed16(x), s15Fixed16(y), s15Fixed16(z)])
@@ -94,9 +94,9 @@ function buildDisplayP3Icc(descText = "SYNTH_ICC_DESC_DISPLAY_P3_SECRET") {
     ["desc", descTag],
     ["cprt", cprtTag],
     ["wtpt", xyzTag(0.964202, 1.0, 0.824905)],
-    ["rXYZ", xyzTag(0.515121, 0.241196, -0.001053)],
-    ["gXYZ", xyzTag(0.291977, 0.692245, 0.041885)],
-    ["bXYZ", xyzTag(0.157104, 0.066559, 0.784073)],
+    ["rXYZ", xyzTag(...rXYZ)],
+    ["gXYZ", xyzTag(...gXYZ)],
+    ["bXYZ", xyzTag(...bXYZ)],
     ["rTRC", trcBuf],
     ["gTRC", trcBuf],
     ["bTRC", trcBuf],
@@ -141,6 +141,24 @@ function buildDisplayP3Icc(descText = "SYNTH_ICC_DESC_DISPLAY_P3_SECRET") {
   s15Fixed16(0.824905).copy(header, 76)
 
   return Buffer.concat([header, u32be(tags.length), ...records, ...dataParts])
+}
+
+function buildDisplayP3Icc(descText = "SYNTH_ICC_DESC_DISPLAY_P3_SECRET") {
+  return buildRgbIcc(
+    descText,
+    [0.515121, 0.241196, -0.001053],
+    [0.291977, 0.692245, 0.041885],
+    [0.157104, 0.066559, 0.784073],
+  )
+}
+
+function buildSrgbIcc() {
+  return buildRgbIcc(
+    "sRGB IEC61966-2.1",
+    [0.436066, 0.222488, 0.013916],
+    [0.385147, 0.716873, 0.097076],
+    [0.143066, 0.060608, 0.714096],
+  )
 }
 
 function buildExifPayload({ orientation = 1, thumbnail = null } = {}) {
@@ -446,7 +464,9 @@ function generateAll(outDir = DEFAULT_OUT_DIR) {
     join(outDir, "p3-wide.png"),
     seedPngMetadata(readFileSync(p3BasePng), { icc: p3Icc }),
   )
-  magick([join(outDir, "p3-wide.png"), "-colorspace", "sRGB", "-strip", "PNG24:" + join(outDir, "p3-reference-srgb.png")])
+  const srgbIccPath = join(tmpDir, "srgb.icc")
+  writeFileSync(srgbIccPath, buildSrgbIcc())
+  magick([join(outDir, "p3-wide.png"), "-profile", srgbIccPath, "-strip", "PNG24:" + join(outDir, "p3-reference-srgb.png")])
 
   const alphaRaw = join(tmpDir, "alpha-raw.png")
   magick([
@@ -460,21 +480,37 @@ function generateAll(outDir = DEFAULT_OUT_DIR) {
   ])
   writeFileSync(join(outDir, "alpha-edges.png"), seedPngMetadata(readFileSync(alphaRaw)))
 
+  const fontList = execFileSync("magick", ["-list", "font"], { encoding: "utf8" })
+  const availableFonts = Array.from(fontList.matchAll(/Font:\s+(\S+)/g), (m) => m[1])
+  const sansFont =
+    availableFonts.find((f) => /^(DejaVu-Sans|Adwaita-Sans|Liberation-Sans|Noto-Sans)$/i.test(f)) ??
+    availableFonts[0] ??
+    "DejaVu-Sans"
+  const monoFont =
+    availableFonts.find((f) => /^(DejaVu-Sans-Mono|Adwaita-Mono|Liberation-Mono|JetBrains-Mono)$/i.test(f)) ??
+    sansFont
+
   const textRaw = join(tmpDir, "screenshot-raw.png")
   magick([
     "-size", "2560x1440", "xc:#11161c",
     "-fill", "#1b222c", "-draw", "rectangle 0,0 420,1440",
     "-fill", "#2a3442", "-draw", "line 420,0 420,1440",
     "-fill", "#2a3442", "-draw", "line 420,96 2560,96",
+    "-font", sansFont,
     "-fill", "#e6edf3", "-pointsize", "28", "-annotate", "+460+60", "#blabbrr-dev — Screenshot Clarity & Lossy WebP Proof (2560x1440)",
     "-fill", "#7ee787", "-pointsize", "20", "-annotate", "+460+160", "11:42 <alice> Check crisp 1px edges, small 14px/16px text, and color contrast at q=85.",
+    "-font", monoFont,
     "-fill", "#e6edf3", "-pointsize", "16", "-annotate", "+460+210", "11:43 <bob> 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz []{}()<>/\\|=+-*?!",
     "-fill", "#79c0ff", "-pointsize", "14", "-annotate", "+460+255", "11:44 <carol> https://files.example.org/pub/uploads/a2b3c4d5e6f7g2h3/kq7m2p4v9x3n5r8t.webp",
     "-fill", "#f0f6fc", "-draw", "rectangle 460,320 2480,760",
+    "-font", sansFont,
     "-fill", "#1f2328", "-pointsize", "22", "-annotate", "+490+375", "Light Surface Block — High-Contrast Dark Text on White",
     "-fill", "#24292f", "-pointsize", "16", "-annotate", "+490+425", "The quick brown fox jumps over the lazy dog. 14px & 16px body copy must remain legible.",
     "-fill", "#cf222e", "-pointsize", "14", "-annotate", "+490+465", "ERROR 413: Payload Too Large — verify red-on-white chroma subsampling does not smear.",
     "-fill", "#0969da", "-pointsize", "14", "-annotate", "+490+505", "INFO 200: Direct upload prepared (WebP q85, longest edge 2048px, sRGB, metadata stripped).",
+    "-font", monoFont,
+    "-fill", "#1f2328", "-pointsize", "12", "-annotate", "+490+555", "12px mono: const policy = { mode: 'optimized', format: 'webp', quality: 85, maxEdge: 2048 };",
+    "-fill", "#8b949e", "-pointsize", "15", "-annotate", "+30+140", "#general\n#blabbrr-dev\n#uploads\n#release",
     "-strip",
     "PNG24:" + textRaw,
   ])
@@ -491,6 +527,7 @@ function generateAll(outDir = DEFAULT_OUT_DIR) {
       "-resize", `${w}x${h}!`,
       "-attenuate", "0.18", "+noise", "Gaussian",
       "-fill", "rgba(255,255,255,0.85)", "-draw", `rectangle ${Math.round(w * 0.1)},${Math.round(h * 0.1)} ${Math.round(w * 0.3)},${Math.round(h * 0.22)}`,
+      "-font", sansFont,
       "-fill", "#111111", "-pointsize", String(Math.round(h * 0.04)), "-annotate", `+${Math.round(w * 0.12)}+${Math.round(h * 0.18)}`, `${w}x${h}`,
       "-strip",
       "-quality", "88",
