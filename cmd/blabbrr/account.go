@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +23,15 @@ func createUserCommand(load func() settings) *cobra.Command {
 		Use:   "create-user",
 		Short: "Create the account that signs in to the web client, without starting the server",
 		RunE: func(command *cobra.Command, _ []string) error {
-			return withAccounts(command.Context(), load(), func(ctx context.Context, accounts *auth.Accounts) error {
+			config := load()
+			enabled, _, err := config.OIDC.loginFlags()
+			if err != nil {
+				return err
+			}
+			if enabled {
+				return errors.New("create-user cannot run while OpenID Connect is enabled. Start the server to create the account without a password")
+			}
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts) error {
 				prompt := newPrompt(command)
 				name, err := prompt.line(username, "Username: ")
 				if err != nil {
@@ -56,19 +65,27 @@ func changePasswordCommand(load func() settings) *cobra.Command {
 		Short: "Set a new password for the account and sign out every device",
 		RunE: func(command *cobra.Command, _ []string) error {
 			return withAccounts(command.Context(), load(), func(ctx context.Context, accounts *auth.Accounts) error {
-				prompt := newPrompt(command)
-				name, err := prompt.line(username, "Username: ")
+				holder, err := accounts.Holder(ctx)
+				if errors.Is(err, auth.ErrNoAccount) {
+					return errors.New("there is no account yet. Start blabbrr to set it up")
+				}
 				if err != nil {
 					return err
 				}
+				prompt := newPrompt(command)
+				name := username
+				if name == "" && password == "" && holder.HasPassword {
+					name, err = prompt.line("", fmt.Sprintf("Username [%s]: ", holder.Username))
+					if err != nil {
+						return err
+					}
+				}
+				name = cmp.Or(name, holder.Username)
 				secret, err := prompt.secret(password, "New password: ")
 				if err != nil {
 					return err
 				}
 				if err := accounts.ResetPassword(ctx, name, secret); err != nil {
-					if errors.Is(err, auth.ErrNoAccount) {
-						return errors.New("there is no account yet; create one with create-user, or open the web client")
-					}
 					return err
 				}
 				command.Printf("Changed the password of %q. Every device has to sign in again.\n", strings.TrimSpace(name))
@@ -76,7 +93,7 @@ func changePasswordCommand(load func() settings) *cobra.Command {
 			})
 		},
 	}
-	command.Flags().StringVar(&username, "username", "", "username of the account (asked for when left out)")
+	command.Flags().StringVar(&username, "username", "", "optional check that the account matches this username")
 	command.Flags().StringVar(&password, "new-password", "", "the new password (asked for when left out)")
 	return command
 }

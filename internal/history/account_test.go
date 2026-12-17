@@ -27,6 +27,9 @@ func TestThereIsOneAccountAndItsPasswordIsReplacedOnlyFromTheStampItWasReadWith(
 	if _, found, err := store.Account(ctx); err != nil || found {
 		t.Fatalf("a new database has an account: found=%v err=%v", found, err)
 	}
+	if created, err := store.CreateAccount(ctx, domain.Account{Username: "silt", Stamp: "missing-hash"}); err == nil || created {
+		t.Fatal("account creation accepted a missing password hash")
+	}
 	first := domain.Account{Username: "silt", PasswordHash: "hash-1", Stamp: "stamp-1"}
 	if created, err := store.CreateAccount(ctx, first); err != nil || !created {
 		t.Fatalf("creating the first account gave %v %v", created, err)

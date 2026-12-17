@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
 
+	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
@@ -73,6 +75,43 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 		t.Fatal("unexpected output after revocation")
 	}
 	valid(second, false)
+
+	grant := cli("grant", "local", "#a")
+	id := domain.SignInIdentity{Issuer: "https://login.example.test", Subject: "Ada"}
+	policy, err := auth.NewOIDCPolicy(id.Issuer, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := auth.New(store, auth.Options{OIDC: policy, DisableBuiltInLogin: true})
+	if err := accounts.ApplyPolicy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	valid(grant, true)
+	pass, err := accounts.SignInOIDC(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"phone", "laptop"} {
+		if err := accounts.StartOIDCSession(ctx, token, pass, id, []byte("device"), accounts.SessionDeadline()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runBlabbrr(t, "", "change-password", "--data-dir", data, "--new-password", "new local password"); err != nil {
+		t.Fatal(err)
+	}
+	valid(grant, false)
+	for _, token := range []string{"phone", "laptop"} {
+		if _, err := accounts.Resume(ctx, token, pass); !errors.Is(err, auth.ErrRefused) {
+			t.Fatalf("%s after CLI reset: %v", token, err)
+		}
+	}
+	credentials := auth.Credentials{Username: "ivy", Password: "new local password"}
+	if _, _, err := accounts.SignIn(ctx, credentials); !errors.Is(err, auth.ErrRefused) {
+		t.Fatalf("CLI reset bypassed the password ban: %v", err)
+	}
+	if _, _, err := auth.New(store, auth.Options{}).SignIn(ctx, credentials); err != nil {
+		t.Fatalf("password after lifting the ban: %v", err)
+	}
 }
 
 func TestAutobrrListenerRejectsIncompleteSettings(t *testing.T) {

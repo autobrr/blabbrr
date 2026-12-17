@@ -67,7 +67,7 @@ else
     elif [[ -n ${BLABBRR__PARITY_HISTORY:-} ]]; then
         cp "$BLABBRR__PARITY_HISTORY"/blabbrr.{db,key} "$data/"
     fi
-    printf '%s\n' "$password" | ./blabbrr create-user --data-dir "$data" --username demo
+    printf '%s\n' "$password" | ./blabbrr create-user --oidc-enabled=false --data-dir "$data" --username demo
 fi
 "${demo[@]}" --data-dir "$data" --listen "$address" --base-url "$base" --secure-cookies=false \
     --sim-listen "127.0.0.1:$sim_port" --seed "$seed" &

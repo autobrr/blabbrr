@@ -23,7 +23,7 @@ type oidcSettings struct {
 }
 
 func oidcFlags(flags *pflag.FlagSet) {
-	flags.Bool("oidc-enabled", false, "offer OpenID Connect sign-in to the existing account")
+	flags.Bool("oidc-enabled", false, "enable OpenID Connect sign-in, creating the account without a password if none exists")
 	flags.String("oidc-issuer", "", "OpenID Connect issuer URL")
 	flags.String("oidc-client-id", "", "registered client ID")
 	flags.String("oidc-client-secret", "", "registered client secret")
@@ -52,9 +52,9 @@ func loadOIDC(config *viper.Viper) oidcSettings {
 	}
 }
 
-func (s oidcSettings) configure(base api.Base, public api.Public, log zerolog.Logger) (*oidc.Provider, auth.Options, error) {
-	var options auth.Options
+func (s oidcSettings) loginFlags() (bool, auth.Options, error) {
 	var enabled bool
+	var options auth.Options
 	for _, flag := range []struct {
 		name, value string
 		dest        *bool
@@ -68,9 +68,17 @@ func (s oidcSettings) configure(base api.Base, public api.Public, log zerolog.Lo
 		}
 		value, err := strconv.ParseBool(flag.value)
 		if err != nil {
-			return nil, options, fmt.Errorf("%s must be true or false", flag.name)
+			return false, options, fmt.Errorf("%s must be true or false", flag.name)
 		}
 		*flag.dest = value
+	}
+	return enabled, options, nil
+}
+
+func (s oidcSettings) configure(base api.Base, public api.Public, log zerolog.Logger) (*oidc.Provider, auth.Options, error) {
+	enabled, options, err := s.loginFlags()
+	if err != nil {
+		return nil, options, err
 	}
 	if s.subject != "" && s.email != "" {
 		return nil, options, errors.New("set only one of oidc-allowed-email and oidc-allowed-subject")

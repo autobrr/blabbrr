@@ -4896,6 +4896,30 @@ fn window_focus_during_sign_in() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies a passwordless account after provider removal"]
+fn passwordless_account() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    let hint = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("gate-hint"))
+        .and_then(|e| e.text);
+    assert_eq!(hint.as_deref(), web["hint"].as_str());
+    for key in [
+        "username",
+        "password",
+        "again",
+        "login",
+        "retry-provider",
+        "gate-oidc",
+    ] {
+        assert!(rt.find(key).is_none(), "unexpected {key}");
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies an OpenID Connect session and a discovery outage"]
 fn provider_account() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();

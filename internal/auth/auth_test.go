@@ -454,3 +454,51 @@ func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
 		t.Fatal("restoring an issuer restored an ended sign-in")
 	}
 }
+
+func TestOIDCStartupCreatesOneAccountWithoutAPassword(t *testing.T) {
+	local, store, _ := openAccounts(t)
+	ctx := t.Context()
+	id := domain.SignInIdentity{Issuer: "https://login.example.test", Subject: "Ada"}
+	policy, err := NewOIDCPolicy(id.Issuer, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(a *Accounts, want SignInMode) {
+		t.Helper()
+		if err := a.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if mode, err := a.SignInMode(ctx); err != nil || mode != want {
+			t.Fatalf("got mode %q, %v, want %q", mode, err, want)
+		}
+	}
+	start(local, Setup)
+	oidc := New(store, Options{OIDC: policy})
+	start(oidc, OIDCOnly)
+	if ready, err := oidc.Ready(ctx); err != nil || !ready {
+		t.Fatalf("no account before the first visit: %v", err)
+	}
+	pass, err := oidc.SignInOIDC(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oidc.StartOIDCSession(ctx, "device", pass, id, []byte("device"), oidc.SessionDeadline()); err != nil {
+		t.Fatal(err)
+	}
+	start(oidc, OIDCOnly)
+	session, err := oidc.Resume(ctx, "device", pass)
+	if err != nil || session.HasPassword || session.Username != "blabbrr" {
+		t.Fatalf("passwordless session after restart: %v, %v", session, err)
+	}
+	start(local, NoLogin)
+	if _, _, err := local.Create(ctx, owner); !errors.Is(err, ErrSetUp) {
+		t.Fatalf("setup after provider removal: %v", err)
+	}
+	if _, _, err := local.SignIn(ctx, owner); !errors.Is(err, ErrRefused) {
+		t.Fatalf("password login after provider removal: %v", err)
+	}
+	start(oidc, OIDCOnly)
+	if _, err := oidc.Resume(ctx, "device", pass); !errors.Is(err, ErrRefused) {
+		t.Fatalf("provider removal did not end session: %v", err)
+	}
+}
