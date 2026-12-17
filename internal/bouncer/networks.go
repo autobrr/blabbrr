@@ -211,13 +211,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 	if edit.Address == "" || edit.Nick == "" || strings.ContainsAny(edit.Nick, " ,*?!@") {
 		return domain.NetworkStatus{}, fmt.Errorf("%w: a network needs a server and a nick without spaces", ErrInvalid)
 	}
-	if edit.Name = strings.TrimSpace(edit.Name); edit.Name != "" {
-		name, ok := domain.CleanNetworkName(edit.Name)
-		if !ok {
-			return domain.NetworkStatus{}, fmt.Errorf("%w: keep the network's name on one line, within 64 characters", ErrInvalid)
-		}
-		edit.Name = name
-	}
+	edit.Name = strings.TrimSpace(edit.Name)
 	if edit.Website = strings.TrimSpace(edit.Website); edit.Website != "" {
 		site, ok := publicweb.Site(edit.Website)
 		if !ok {
@@ -238,6 +232,9 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		config := b.configOf(running)
 		before := config
 		if edit.Name != "" && edit.Name != config.Name {
+			if _, ok := domain.CleanNetworkName(edit.Name); !ok {
+				return domain.NetworkStatus{}, fmt.Errorf("%w: keep the network's name on one line, within 64 characters", ErrInvalid)
+			}
 			if !strings.EqualFold(edit.Name, config.Name) && b.runs(edit.Name) {
 				return domain.NetworkStatus{}, fmt.Errorf("%w: another network is named %q", ErrInvalid, edit.Name)
 			}

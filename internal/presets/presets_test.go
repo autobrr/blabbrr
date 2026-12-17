@@ -213,7 +213,7 @@ func TestAnotherNetworkIsPlannedFromAServerAndANick(t *testing.T) {
 	if err != nil || named.Name != "Friends" {
 		t.Errorf("a setup named Friends planned %q (%v), want the typed name without the padding", named.Name, err)
 	}
-	for _, name := range []string{"two\nlines", strings.Repeat("n", 65)} {
+	for _, name := range []string{"two\nlines", "two\u2028lines", "two\u2029paragraphs", strings.Repeat("n", 65)} {
 		if _, err := custom.Plan(Setup{Name: name, Values: map[string]string{FieldNick: "reader"}}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("a setup named %q gave %v, want a refusal", name, err)
 		}

@@ -620,7 +620,7 @@ func TestRenamingANetworkKeepsItConnectedAndRefusesATakenName(t *testing.T) {
 	if status, err := started.bouncer.EditNetwork(ctx, settings.ID, edit); err != nil || status.Name != "friends" {
 		t.Errorf("a change of capitals answered %+v (%v), want it saved", status, err)
 	}
-	for _, name := range []string{"second", "two\nlines", strings.Repeat("n", 65)} {
+	for _, name := range []string{"second", "two\nlines", "two\u2028lines", "two\u2029paragraphs", strings.Repeat("n", 65)} {
 		edit.Name = name
 		if _, err := started.bouncer.EditNetwork(ctx, settings.ID, edit); !errors.Is(err, ErrInvalid) {
 			t.Errorf("the name %q gave %v, want a refusal", name, err)
@@ -628,6 +628,14 @@ func TestRenamingANetworkKeepsItConnectedAndRefusesATakenName(t *testing.T) {
 	}
 	if saved, err := started.bouncer.NetworkSettings(ctx, settings.ID); err != nil || saved.Name != "friends" {
 		t.Errorf("the settings read %q (%v), want the last accepted name", saved.Name, err)
+	}
+	long := strings.Repeat("a", 40) + "." + strings.Repeat("b", 40) + ".test"
+	lengthy, err := started.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: long, Address: long + ":6697", Nick: "reader", Disabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, err := started.bouncer.EditNetwork(ctx, lengthy.ID, NetworkEdit{Name: long, Address: long + ":6697", Nick: "other"}); err != nil || status.Name != long {
+		t.Errorf("an edit that keeps a long server name answered %+v (%v), want the nick saved under the same name", status, err)
 	}
 	if kept, err := started.bouncer.NetworkSettings(ctx, other.ID); err != nil || kept.Name != "Second" {
 		t.Errorf("the other network reads %q (%v), want it untouched", kept.Name, err)
