@@ -1229,7 +1229,6 @@ pub(super) struct SidebarBadges {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NetworkBadges {
-    folded_badge: Option<Badge>,
     server_badge: Option<Badge>,
 }
 
@@ -1255,7 +1254,6 @@ pub struct NetworkSection {
     pub id: u64,
     pub server: Option<u64>,
     pub server_badge: Option<Badge>,
-    pub folded_badge: Option<Badge>,
     pub detail: Option<String>,
     pub dot: NetworkDot,
     pub tooltip: Option<String>,
@@ -1264,6 +1262,7 @@ pub struct NetworkSection {
     pub unread: Vec<u64>,
     pub holds_active: bool,
     pub rooms: Vec<usize>,
+    pub folded_rooms: Vec<usize>,
 }
 
 impl Sidebar {
@@ -1274,7 +1273,6 @@ impl Sidebar {
         self.networks_badge = badges.networks_badge;
         for section in self.following.iter_mut().chain(&mut self.quiet) {
             if let Some(change) = badges.sections.remove(&section.id) {
-                section.folded_badge = change.folded_badge;
                 section.server_badge = change.server_badge;
             }
         }
