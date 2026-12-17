@@ -196,3 +196,94 @@ it.each(["web", "Rune"])("protects key saves and grants on the current chat conn
     expect(calls.splice(0)).toEqual(["/api/upload-destinations", "/api/upload-destinations/p/grant", "https://put.test/api/v1/upload"])
   }
 })
+
+it("only gives Zipline the approved token and accepts one public file under its read base", async () => {
+  const version = { id: "team", configuration: "first", credential: "one" }
+  const uploadBase = "https://put.test/zip/"
+  const readBase = "https://get.test/files/"
+  const destination = { version, service: "zipline", name: "Team", uploadBase, readBase, allowed: true, credential: "saved" as const }
+  const file = { name: "photo.webp", size: 3, cleaned: "image/webp" as const, file: new Blob(["png"]) }
+  const grant = { version, service: "zipline", uploadBase, readBase, token: "secret-marker" }
+  let answer: unknown = grant
+  let filename = "abc.webp"
+  let url = readBase + filename
+  let status = 200
+  let current = true
+  let transfers = 0
+  let requests = 0
+  let site = "http://chat.test/"
+  const api = createApi({ site: () => site, fetch: async (target, init) => {
+    requests++
+    if (target === "/api/upload-destinations/team/grant") {
+      expect(JSON.parse(init?.body as string)).toEqual({ version, size: 3, mediaType: "image/webp" })
+      return Response.json(answer)
+    }
+    transfers++
+    expect(target).toBe(uploadBase + "api/upload")
+    expect(init).toMatchObject({ method: "POST", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })
+    expect(init?.headers).toEqual({ Authorization: grant.token })
+    expect(await ((init?.body as FormData).get("file") as Blob).text()).toBe("png")
+    return Response.json({ files: [{ name: filename, url }], error: grant.token }, { status })
+  } })
+  const send = () => api.upload(file, undefined, undefined, { destination, current: () => current })
+  await expect(api.saveDestination({ ...destination, apiKey: grant.token })).rejects.toThrow("HTTPS")
+  await expect(send()).rejects.toThrow("HTTPS")
+  expect(requests).toBe(0)
+  site = "https://chat.test/"
+  expect(await send()).toEqual({ name: file.name, size: 3, url })
+  current = false
+  await expect(send()).rejects.toThrow()
+  current = true
+  for (answer of [{ ...grant, version: { ...version, credential: "two" } }, { ...grant, version: { ...version, configuration: "two" } },
+    { ...grant, uploadBase: readBase }, { ...grant, readBase: uploadBase }, { ...grant, service: "chibisafe", apiKey: "wrong" }]) {
+    await expect(send()).rejects.toThrow()
+  }
+  expect(transfers).toBe(1)
+  answer = grant
+  for (url of ["http://get.test/files/abc.webp", "https://put.test/zip/api/upload", "https://user@get.test/files/abc.webp", "https://get.test/files2/abc.webp",
+    "https://get.test/files/%2e%2e/abc.webp", readBase + "abc.webp?token=secret-marker", readBase + "abc.webp#x", readBase + "abc.webp\n", readBase + "other.webp"]) {
+    await expect(send()).rejects.toMatchObject({ failure: "malformed" })
+  }
+  for (filename of ["2026-12-17_22:14:44.txt", "A cute cat.txt", "猫.png"]) {
+    url = "https://GET.test/files/" + encodeURIComponent(filename)
+    expect((await send()).url).toBe(url)
+  }
+  for (filename of ["secret-marker.txt", "../photo.jpg", "a%2fb", "a\\b", "a\nb", ".", ".."]) {
+    url = readBase + encodeURIComponent(filename)
+    await expect(send()).rejects.toMatchObject({ failure: "malformed" })
+  }
+  destination.readBase = grant.readBase = "https://get.test/"
+  filename = "abc.webp"
+  for (url of ["https://get.test/api/abc.webp", "https://get.test/dashboard/abc.webp", "https://get.test/other/abc.webp"]) {
+    await expect(send()).rejects.toMatchObject({ failure: "malformed" })
+  }
+  url = "https://get.test/u/abc"
+  expect((await send()).url).toBe(url)
+  status = 401
+  await expect(send()).rejects.toThrow("Zipline token")
+  status = 400
+  await expect(send()).rejects.toThrow("file type")
+  status = 413
+  await expect(send()).rejects.toThrow("size limit")
+})
+
+it.each([
+  ["abc.txt", "abc.txt"],
+  ["Bob's photo.txt", "u/Bob's%20photo.txt"],
+  ["#1 + new! 🐈.txt", "%231%20%2B%20new!%20%F0%9F%90%88.txt"],
+])("accepts Zipline’s signed-out link for %s on the approved origin", async (name, path) => {
+  const endpoint = {
+    version: { id: "p", configuration: "first", credential: "one" },
+    service: "zipline", uploadBase: "https://put.test/", readBase: "https://get.test:443/",
+  }
+  const grant = { ...endpoint, token: "synthetic-token" }
+  const destination = { ...endpoint, name: "Team", allowed: true, credential: "saved" as const }
+  const url = "https://get.test/" + path
+  const api = createApi({ site: () => "https://chat.test/", fetch: target => {
+    if (target === "/api/upload-destinations/p/grant") return Promise.resolve(Response.json(grant))
+    expect(target).toBe("https://put.test/api/upload")
+    return Promise.resolve(Response.json({ files: [{ name, url }] }))
+  } })
+  const file = { name, size: 3, file: new Blob(["abc"]) }
+  expect(await api.upload(file, undefined, undefined, { destination, current: () => true })).toEqual({ name, size: 3, url })
+})

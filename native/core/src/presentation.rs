@@ -1667,10 +1667,9 @@ impl Chat {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DestinationPanel {
-    pub initial: Value,
+    pub forms: Vec<DestinationForm>,
+    pub service_label: String,
     pub new_title: String,
-    pub edit_title: String,
-    pub placeholder: String,
     pub title: String,
     pub add: Option<String>,
     pub hint: String,
@@ -1679,9 +1678,18 @@ pub struct DestinationPanel {
     pub confirm: String,
     pub cancel: String,
     pub save: String,
+    pub rows: Vec<DestinationRow>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationForm {
+    pub edit_title: String,
+    pub id: String,
+    pub label: String,
+    pub initial: Value,
+    pub placeholder: String,
     pub clear: String,
     pub fields: Vec<DestinationField>,
-    pub rows: Vec<DestinationRow>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1693,7 +1701,7 @@ pub struct DestinationField {
 }
 #[derive(Deserialize)]
 pub struct DestinationRow {
-    pub ready: bool,
+    pub editable: bool,
     pub draft: Value,
     pub status: String,
 }

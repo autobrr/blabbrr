@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -74,6 +76,8 @@ func execute() int {
 	return 0
 }
 
+var uploadServices = strings.Join(slices.Sorted(maps.Keys(history.SupportedUploads())), ", ")
+
 func rootCommand() *cobra.Command {
 	config := viper.New()
 	bind := func(flags *pflag.FlagSet) {
@@ -95,7 +99,7 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().String("uploads-url", "", "HTTPS base for public files on a separate hostname. Requires --public-url, breaks old links and restricts chat to its configured host. Does not enable hosting")
 	root.PersistentFlags().Bool("uploads-enabled", false, "accept uploads and serve public file links. Off by default even after upgrades. Enable before restart to keep old links working")
 	root.PersistentFlags().Bool("external-uploads-enabled", false, "allow devices to upload directly to external services")
-	root.PersistentFlags().String("external-upload-providers", "", "comma-separated services to allow (chibisafe). Omit to include all supported services, including future additions")
+	root.PersistentFlags().String("external-upload-providers", "", "comma-separated services to allow ("+uploadServices+"). Omit to include all supported services, including future additions")
 	root.PersistentFlags().Int("upload-limit", 25, "largest file in MB when hosting is enabled. Zero disables built-in uploads and local public links")
 	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited")
 	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit")
@@ -168,7 +172,7 @@ func uploadLimit(megabytes string) (int64, error) {
 }
 
 func (c settings) externalPolicy() (history.UploadPolicy, error) {
-	supported := history.UploadPolicy{"chibisafe": {}}
+	supported := history.SupportedUploads()
 	allowed := supported
 	if c.ExternalUploadProviders != nil {
 		allowed = make(history.UploadPolicy)
@@ -176,7 +180,7 @@ func (c settings) externalPolicy() (history.UploadPolicy, error) {
 			id = strings.TrimSpace(id)
 			rule, ok := supported[id]
 			if !ok {
-				return nil, errors.New("--external-upload-providers must list supported services separated by commas (chibisafe)")
+				return nil, errors.New("--external-upload-providers must list supported services separated by commas (" + uploadServices + ")")
 			}
 			allowed[id] = rule
 		}

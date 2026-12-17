@@ -1,31 +1,11 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
 import { once } from "node:events"
 import { readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:https"
-import { join } from "node:path"
 
 import { run } from "../../native/fixtures.mjs"
 import { baseUrl, openPage, openSettings, writeHeaders } from "./browser.mjs"
-
-const dir = process.env.BLABBRR__DEMO_DIR
-const file = name => join(dir, name)
-const openssl = (...args) => execFileSync("openssl", args, { cwd: dir, stdio: "pipe" })
-writeFileSync(file("tls.cnf"), `[req]
-distinguished_name=names
-[names]
-[authority]
-basicConstraints=critical,CA:TRUE
-keyUsage=critical,keyCertSign,cRLSign
-[host]
-basicConstraints=critical,CA:FALSE
-subjectAltName=IP:127.0.0.1
-extendedKeyUsage=serverAuth
-`)
-const request = ["req", "-config", "tls.cnf", "-new", "-nodes", "-newkey", "rsa:2048"]
-openssl(...request, "-x509", "-extensions", "authority", "-days", "1", "-subj", "/CN=Fixture", "-keyout", "ca.key", "-out", "ca.pem")
-openssl(...request, "-subj", "/CN=127.0.0.1", "-keyout", "host.key", "-out", "host.csr")
-openssl("x509", "-req", "-in", "host.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "host.pem", "-days", "1", "-extfile", "tls.cnf", "-extensions", "host")
+import { file, tls } from "./upload-host.mjs"
 
 const marker = "synthetic-photos-key"
 const received = []
@@ -36,7 +16,7 @@ function within(promise) {
     setTimeout(() => reject(Error("The transfer did not change state")), 6000).unref()
   })])
 }
-const provider = createServer({ key: readFileSync(file("host.key")), cert: readFileSync(file("host.pem")) }, async (req, res) => {
+const provider = createServer(tls, async (req, res) => {
   assert.equal(req.url, "/api/v1/upload")
   res.setHeader("Access-Control-Allow-Origin", new URL(baseUrl).origin)
   res.setHeader("Access-Control-Allow-Methods", "POST")

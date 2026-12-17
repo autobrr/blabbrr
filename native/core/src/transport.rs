@@ -15,7 +15,15 @@ use std::{
     time::Duration,
 };
 #[derive(serde::Deserialize)]
+enum UploadHeader {
+    #[serde(rename = "X-API-Key")]
+    ApiKey,
+    Authorization,
+}
+
+#[derive(serde::Deserialize)]
 pub(crate) struct ProviderUpload {
+    header: UploadHeader,
     key: String,
     name: String,
 }
@@ -505,7 +513,11 @@ impl Connection {
     ) {
         let media_type = media_type.unwrap_or_else(|| "application/octet-stream".into());
         let (request, multipart) = if let Some(provider) = provider {
-            let request = self.uploader.post(path).header("X-API-Key", provider.key);
+            let header = match provider.header {
+                UploadHeader::ApiKey => "X-API-Key",
+                UploadHeader::Authorization => "Authorization",
+            };
+            let request = self.uploader.post(path).header(header, provider.key);
             (request, Some((provider.name, media_type)))
         } else {
             let url = Url::parse(&self.url(path)).expect("validated API path");

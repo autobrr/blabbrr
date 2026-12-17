@@ -1,12 +1,13 @@
 import { sameVersion, validAddress, type Destination, type DestinationList } from "@/protocol"
 
+import { uploadService } from "../uploads"
 import type { SessionState } from "./session"
 
 type Hosting = SessionState["localHosting"]
 export type Route = { local: Hosting; external?: undefined } | { external: Destination; local?: undefined }
 
 export function usable(list: DestinationList, d: Destination) {
-  return d.allowed && d.credential === "saved" && d.service === "chibisafe" && list.services.includes(d.service) &&
+  return d.allowed && d.credential === "saved" && !!uploadService(d.service) && list.services.includes(d.service) &&
     validAddress(d.uploadBase) && validAddress(d.readBase)
 }
 
@@ -20,7 +21,7 @@ export function routes({ localHosting, destinations }: Pick<SessionState, "local
 export function available(route: Route, { localHosting, destinations }: SessionState) {
   const d = route.external
   if (d) return destinations.destinations.some(next =>
-    sameVersion(next.version, d.version) && next.uploadBase === d.uploadBase && next.readBase === d.readBase && usable(destinations, next))
+    sameVersion(next.version, d.version) && next.service === d.service && next.uploadBase === d.uploadBase && next.readBase === d.readBase && usable(destinations, next))
   const saved = route.local
   if (localHosting.status === "checking") return true
   if (!localHosting.limit || saved.status !== localHosting.status) return false
@@ -31,5 +32,5 @@ export function available(route: Route, { localHosting, destinations }: SessionS
 export function uploadAccess(state: Pick<SessionState, "localHosting" | "destinations">): "ready" | "setup" | "off" {
   if (state.localHosting.status === "checking") return "off"
   if (routes(state).length) return "ready"
-  return state.destinations.services.includes("chibisafe") ? "setup" : "off"
+  return state.destinations.services.some(uploadService) ? "setup" : "off"
 }

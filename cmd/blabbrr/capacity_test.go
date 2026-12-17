@@ -107,7 +107,7 @@ func TestDedicatedFileHostnameRequiresSeparatePublicAddresses(t *testing.T) {
 }
 
 func TestExternalUploadAllowlistIsValidatedBeforeStartup(t *testing.T) {
-	for _, input := range []string{"", " ", ",chibisafe", "chibisafe,", "chibisafe,,chibisafe", "zipline", "https://example.test"} {
+	for _, input := range []string{"", " ", ",chibisafe", "chibisafe,", "chibisafe,,chibisafe", "unknown", "https://example.test"} {
 		for _, cmd := range []string{"serve", "demo"} {
 			t.Setenv("BLABBRR__EXTERNAL_UPLOAD_PROVIDERS", input)
 			root := rootCommand()
@@ -140,5 +140,23 @@ func TestExternalUploadPolicyIsIndependentOfLocalHosting(t *testing.T) {
 	root.SetArgs([]string{"serve", "--external-upload-providers=", "--listen=invalid", "--data-dir", t.TempDir()})
 	if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "external-upload-providers") {
 		t.Fatalf("explicitly empty flag: %v", err)
+	}
+}
+
+func TestZiplineCanBeAllowedSeparatelyOrWithChibisafe(t *testing.T) {
+	for _, tc := range []struct {
+		list  *string
+		chibi bool
+	}{
+		{nil, true},
+		{new("zipline"), false},
+		{new("zipline, chibisafe"), true},
+	} {
+		policy, err := (settings{ExternalUploadsEnabled: true, ExternalUploadProviders: tc.list}).externalPolicy()
+		_, zipline := policy["zipline"]
+		_, chibi := policy["chibisafe"]
+		if err != nil || !zipline || chibi != tc.chibi {
+			t.Fatalf("external policy: %v, %v", policy, err)
+		}
 	}
 }

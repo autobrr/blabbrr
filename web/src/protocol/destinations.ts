@@ -2,7 +2,15 @@ import { z } from "zod"
 
 const version = z.object({ id: z.string().regex(/^[\w-]+$/), configuration: z.string().min(1), credential: z.string().min(1) })
 const endpoint = z.object({ version, uploadBase: z.string(), readBase: z.string() })
-export const uploadGrant = endpoint.extend({ apiKey: z.string().min(1) })
+export const uploadGrant = z.union([
+  endpoint.extend({ service: z.literal("chibisafe").default("chibisafe"), apiKey: z.string().min(1) }),
+  endpoint.extend({ service: z.literal("zipline"), token: z.string().regex(/^[!-~]+$/) }),
+])
+export type UploadGrant = z.infer<typeof uploadGrant>
+export const chibisafeResult = z.object({ filename: z.string().regex(/^[a-z0-9_-][a-z0-9_.-]*$/i) })
+const filename = z.string().min(1).regex(/^[^/\\\p{Cc}\p{Cs}]+$/u).refine(name => !/%[0-9a-f]{2}/i.test(name))
+export const ziplineResult = z.object({ files: z.tuple([z.object({ name: filename, url: z.string() })]) })
+
 export const destination = endpoint.extend({
   name: z.string(), service: z.string(), allowed: z.boolean(), credential: z.enum(["none", "saved", "unreadable"]),
 })

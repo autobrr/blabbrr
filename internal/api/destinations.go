@@ -81,6 +81,9 @@ func (s *Server) saveDestination(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	endpoint := history.UploadEndpoint{Service: in.Service, UploadBase: uploadBase(in.UploadBase), ReadBase: uploadBase(in.ReadBase)}
+	if strings.TrimSpace(in.ReadBase) == "" {
+		endpoint.ReadBase = endpoint.DefaultReadBase()
+	}
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
 		if name == "" || len([]rune(name)) > 80 || strings.ContainsFunc(name, unicode.IsControl) {
@@ -108,7 +111,7 @@ func (s *Server) saveDestination(w http.ResponseWriter, r *http.Request) {
 			destinationError(w, history.ErrUploadRefused)
 			return
 		}
-		saved, err = s.destinations.Edit(ctx, session, in.Version, history.UploadEdit{Name: in.Name, Endpoint: &endpoint, APIKey: in.Key})
+		saved, err = s.destinations.Edit(ctx, session, in.Version, history.UploadEdit{KeepService: true, Name: in.Name, Endpoint: &endpoint, APIKey: in.Key})
 	}
 	if err != nil {
 		destinationError(w, err)
@@ -156,6 +159,8 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 		Version    history.UploadVersion `json:"version"`
 		UploadBase string                `json:"uploadBase"`
 		ReadBase   string                `json:"readBase"`
-		Key        string                `json:"apiKey"`
-	}{in.Version, grant.Endpoint.UploadBase, grant.Endpoint.ReadBase, grant.APIKey})
+		Service    string                `json:"service"`
+		Key        string                `json:"apiKey,omitempty"`
+		Token      string                `json:"token,omitempty"`
+	}{in.Version, grant.Endpoint.UploadBase, grant.Endpoint.ReadBase, grant.Endpoint.Service, grant.APIKey, grant.Token})
 }
