@@ -79,6 +79,7 @@ export function createUploads(
       const prompt = "prompt" in current.phase ? current.phase.prompt : undefined
       uploads.set(room, { name: current.file.name, prompt, index: queue.done + 1, total: queue.done + queue.items.length })
     } else if (failure) {
+      queue.done = 0
       uploads.set(room, failure)
     } else {
       rooms.delete(room)
@@ -147,7 +148,7 @@ export function createUploads(
     const item = queue.items.shift()
     if (!item) return
     finish(item)
-    queue.done = queue.items.length ? queue.done + 1 : 0
+    queue.done++
     publish(room, queue)
     const next = queue.items[0]
     if (next) void run(room, queue, next)

@@ -2508,6 +2508,27 @@ describe("uploads", () => {
     expect(built.uploads).toHaveLength(1)
   })
 
+  it("starts a single retry at one of one when a destination change stops the rest of the batch", async () => {
+    const built = await started([], { uploads: collection(photos) })
+    const batch = built.session.attach(1, [file("one"), file("two"), file("three")], () => undefined)
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await built.flush()
+    built.uploads[0]!.reject(new ApiError("malformed", "reply lost"))
+    await built.flush()
+    expect(progress(built)).toMatchObject({ name: "two", index: 2, total: 3 })
+    built.emit({ type: "destinations", list: collection() })
+    await batch
+    const failure = progress(built)
+    if (!failure || !("attempt" in failure)) throw Error("No retry")
+    const retry = built.session.attach(1, [file("one")], () => undefined, failure.attempt)
+    built.session.answerUpload(1, prompt(built).id, 0)
+    await built.flush()
+    expect(progress(built)).toMatchObject({ name: "one", index: 1, total: 1 })
+    built.uploads[2]!.resolve(link("one"))
+    await retry
+    expect(progress(built)).toBeUndefined()
+  })
+
   it("does not silently retry an unconfirmed external upload on another host", async () => {
     const built = await started([], { uploads: collection(photos) })
     const done = built.session.attach(1, [file("one")], () => undefined)
