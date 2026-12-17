@@ -69,7 +69,7 @@ Follow the [Authelia OpenID Connect clients documentation](https://www.authelia.
    ```
 
 3. Restart Authelia to apply the client configuration. Set `BLABBRR__OIDC_ISSUER` to the exact `issuer` value in `https://auth.example.com/.well-known/openid-configuration`, usually your portal root URL without a trailing slash such as `https://auth.example.com`.
-4. Export existing user identifiers into a private writable directory with `authelia storage user identifiers export --config /config/configuration.yml --file /private/ids.yml`. Read the `identifier` for service `openid` matching your username with a blank `sector_id` (this example sets no sector identifier), use it as `BLABBRR__OIDC_ALLOWED_SUBJECT`, and remove `/private/ids.yml`.
+4. Export existing user identifiers into a private writable directory with `authelia storage user identifiers export --config /config/configuration.yml --file /private/ids.yml`. If Authelia reports `no data to export`, it creates no file and you can proceed to step 5. On a successful export, read the `identifier` for service `openid` matching your username with a blank `sector_id` (this example sets no sector identifier), use it as `BLABBRR__OIDC_ALLOWED_SUBJECT`, and remove `/private/ids.yml`.
 5. If no matching `openid` entry exists for that user, replace `owner` with the username and assign a fresh UUID v4 with `authelia storage user identifiers add owner --config /config/configuration.yml --identifier 'replace-with-fresh-uuid-v4'`. Set `BLABBRR__OIDC_ALLOWED_SUBJECT` to that UUID.
 
 ## Configure blabbrr
@@ -164,7 +164,7 @@ Running `change-password` ends all sessions and revokes all autobrr grants. Your
      ./blabbrr change-password --data-dir /var/lib/blabbrr
      ```
 
-   - **Docker Compose.** Stop the service with `docker compose stop blabbrr`, then run `docker compose run --rm blabbrr change-password`.
+   - **Docker Compose.** Stop the service with `docker compose stop blabbrr`, then run `docker compose run --rm blabbrr change-password`. If the service sets `--data-dir` or `--encryption-key-file` in its `serve` command, append those flags with the same values after `change-password` because Compose replaces the service command.
    - **Kubernetes.** Scale the Deployment or StatefulSet down to zero replicas. Run one interactive pod using the same image, `change-password` arguments and the same data volume, encryption key mount and environment settings, then remove that pod before scaling back up.
 2. Set `BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN=false` because setting a password leaves `BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN=true` in place. If removing OIDC, also set `BLABBRR__OIDC_ENABLED=false` and `BLABBRR__OIDC_AUTO_REDIRECT=false`, and unset any removed secret file variable.
 3. Restart blabbrr and confirm `GET /chat/api/auth/check-setup` returns `mode` `"password"` or `"both"`.
