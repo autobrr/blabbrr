@@ -35,6 +35,7 @@ export type Control = Input
 
 export const back = "Back to the tracker list"
 const announce = "announce_invite"
+const nameKey = "setup-name"
 const plain = (name: string) => "field-" + name
 const token = (name: string) => "token-" + name
 const whole = (name: string) => "whole-" + name
@@ -84,7 +85,9 @@ export function request(draft: Draft) {
     values[name] = filled.command.trim()
     Object.assign(secrets, filled.secrets)
   }
+  const typed = preset.address === "" ? fields[nameKey]?.trim() : ""
   return {
+    ...(typed ? { name: typed } : {}),
     preset: preset.id, values, secrets, joinAnnounce, tls,
     address: fields.address ?? "",
     channels: (fields["setup-channels"] ?? "").split(/[\s,]+/).filter(Boolean),
@@ -108,7 +111,11 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
     input("address", "Server", true, false, "irc.example.net:6697"),
     { kind: "check", key: "tls", label: "Encrypt the connection (TLS)" },
   ]
-  const main: Control[] = unlisted ? [...server] : []
+  const named: Control = {
+    ...input(nameKey, "Name", false),
+    hint: "What blabbrr calls this network. Leave it empty to use the server's address.",
+  }
+  const main: Control[] = unlisted ? [...server, named] : []
   const more: Control[] = []
   const rooms = input("setup-channels", "Channels", false, false, "#channel, #another")
   if (!unlisted) {

@@ -1383,7 +1383,7 @@ describe("session", () => {
     const built = await started([])
     await built.session.setConnected(1, false)
     expect(built.session.getState().networks[0]?.phase).toBe("stopped")
-    await built.session.editNetwork(1, { address: "irc.example.invalid:6697", tls: true, nick: "renamed", account: "", inviteCommands: [], website: "" })
+    await built.session.editNetwork(1, { name: "Local", address: "irc.example.invalid:6697", tls: true, nick: "renamed", account: "", inviteCommands: [], website: "" })
     expect(built.session.getState().networks[0]?.nick).toBe("renamed")
   })
 

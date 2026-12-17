@@ -1326,6 +1326,7 @@ pub struct NetworkInvite {
 #[derive(serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkDraft {
+    pub name: String,
     pub address: String,
     pub tls: bool,
     pub nick: String,

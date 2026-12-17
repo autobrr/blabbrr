@@ -98,9 +98,10 @@ await simnet.locator(".network-head[data-phase='ready']").waitFor({ timeout: 15_
 check(true, "connecting again from the composer brings the network back")
 
 const address = saved.body.address
-const added = await api(page, "POST", "/api/networks", { preset: "custom", values: { nick: "spare" }, channels: ["#spare"], joinAnnounce: false, address, tls: false })
+const added = await api(page, "POST", "/api/networks", { preset: "custom", name: "Spare", values: { nick: "spare" }, channels: ["#spare"], joinAnnounce: false, address, tls: false })
 check(added.status === 201, "a spare network is added to edit and remove, so the demo network keeps its settings", String(added.status))
-const spareName = added.body.name
+let spareName = added.body.name
+check(spareName === "Spare", "a network that is not in the list takes the name it was given", spareName)
 const spare = page.locator(".network", { has: page.locator(".network-name", { hasText: spareName }) }).last()
 await spare.waitFor()
 
@@ -111,6 +112,7 @@ const editor = page.locator("[data-panel='edit-network']")
 await editor.locator("form").waitFor()
 check((await editor.getByLabel("Server", { exact: true }).inputValue()) === address, "the editor shows the server address", address)
 check((await editor.getByLabel("Nick", { exact: true }).inputValue()) === "spare", "the editor shows the nick")
+check((await editor.getByLabel("Name", { exact: true }).inputValue()) === spareName, "the editor shows the network's name")
 const passwords = await Promise.all(["Account password", "Server password"].map((label) => editor.getByLabel(label, { exact: true }).inputValue()))
 check(
   passwords.every((value) => value === ""),
@@ -156,8 +158,10 @@ await editor.locator("form").waitFor()
 const site = editor.getByLabel("Website", { exact: true })
 check((await site.getAttribute("placeholder")) === "tracker.example", "a network on a local server has no website to guess", await site.getAttribute("placeholder"))
 await site.fill("https://example.org/forum")
+spareName = "Spare room"
+await editor.getByLabel("Name", { exact: true }).fill(spareName)
 const saveLabel = await editor.locator("button[type='submit']").textContent()
-check(saveLabel === "Save", "a new website alone saves without a reconnect", saveLabel)
+check(saveLabel === "Save", "a new name and website save without a reconnect", saveLabel)
 await editor.getByRole("button", { name: "Save", exact: true }).click()
 await editor.waitFor({ state: "detached", timeout: 10_000 })
 const withSite = await api(page, "GET", `/api/networks/${added.body.id}`)
@@ -167,6 +171,8 @@ check(
   "the website is kept as example.org and the network stays connected",
   JSON.stringify({ website: withSite.body?.website, stillReady }),
 )
+const shownName = await spare.locator(".network-name").textContent()
+check(withSite.body?.name === spareName && shownName === spareName, "the sidebar shows the new name", JSON.stringify({ saved: withSite.body?.name, shownName }))
 
 const reopen = async () => {
   await spare.locator(".network-head").hover()
