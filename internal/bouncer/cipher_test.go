@@ -144,6 +144,8 @@ func TestAnEncryptedTopicThatWaitedBehindANewKeyIsKeptReadable(t *testing.T) {
 		changed, ok := event.(domain.BufferChanged)
 		return ok && changed.Buffer.ID == lounge.ID && changed.Buffer.Topic.Text == "the plan"
 	})
+	started.server.Part("reader", "#lounge", "")
+	started.waitFor(t, "own part of #lounge", ownLine(domain.KindPart, lounge.ID))
 	generation, err := perform(ctx, started.bouncer, func(context.Context) (uint64, error) {
 		running, err := started.bouncer.running(lounge.Network)
 		if err != nil {
@@ -467,6 +469,13 @@ func TestATopicEditWaitsUntilTheTopicOfAKeyedChannelIsKnown(t *testing.T) {
 	topic := moderation.Action{Kind: moderation.Topic, Text: "would this be sealed"}
 	if _, err := started.bouncer.moderate(ctx, network, "#elsewhere", topic); err == nil || !strings.Contains(err.Error(), "You are not in #elsewhere") {
 		t.Fatalf("a topic for a keyed channel the user is not in gave %v, want word that the user is not in it", err)
+	}
+	started.server.WithholdNames("#hush")
+	started.command(t, started.status, "/setkey #hush cbc:"+roomSecret)
+	started.command(t, started.lounge, "/join #hush")
+	started.waitFor(t, "own join of #hush", ownLine(domain.KindJoin, started.bufferNamed(t, "#hush").ID))
+	if _, err := started.bouncer.moderate(ctx, network, "#hush", topic); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "has not read the topic of #hush yet") {
+		t.Fatalf("a topic for a joined keyed channel whose topic has not arrived gave %v, want a refusal that says why", err)
 	}
 	started.command(t, started.lounge, "/setkey cbc:"+roomSecret)
 	if moderated, err := started.bouncer.moderate(ctx, network, "#lounge", topic); err != nil || !moderated.Confirmed {

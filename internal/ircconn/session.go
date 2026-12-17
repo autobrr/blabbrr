@@ -558,6 +558,7 @@ func (s *Session) onDisconnected() {
 		close(s.topics.fallback)
 	}
 	s.topics = topics{}
+	clear(s.ciphers.sent)
 	s.dropExchangesLocked()
 	s.generation++
 	s.authenticated = false
@@ -681,7 +682,6 @@ func (s *Session) Join(channel Channel) {
 }
 
 func (s *Session) Part(name, reason string) {
-	s.forgetTopic(name)
 	s.mu.Lock()
 	s.channels = slices.DeleteFunc(s.channels, named(name))
 	registered := s.registered
@@ -689,11 +689,13 @@ func (s *Session) Part(name, reason string) {
 	if !registered {
 		return
 	}
-	if reason == "" {
-		_ = s.conn.Part(name)
-		return
+	params := []string{name}
+	if reason != "" {
+		params = append(params, reason)
 	}
-	_ = s.conn.Send("PART", name, reason)
+	if s.conn.Send("PART", params...) == nil {
+		s.forgetTopic(name)
+	}
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {
@@ -970,6 +972,9 @@ func (s *Session) onTopic(message ircmsg.Message) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindTopic, message.Params[1])
+	s.mu.Lock()
+	delete(s.ciphers.sent, domain.Fold(message.Params[0]))
+	s.mu.Unlock()
 	line.Text, line.Style = Styled(s.topicText(message.Params[0], line.Text))
 	line.Target = message.Params[0]
 	s.sink.Line(line)

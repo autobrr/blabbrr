@@ -5,6 +5,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/fish"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
 func (s networkSink) Topic(target string, topic domain.Topic) {
@@ -25,8 +26,8 @@ func (b *Bouncer) reread(running *network, target string, topic domain.Topic) do
 	if session == nil {
 		return topic
 	}
-	if opened, readable := session.OpenTopic(target); readable {
-		return opened
+	if opened, readable := session.Unsealed(target, topic.Text); readable {
+		topic.Text, topic.Style = ircconn.Styled(opened)
 	}
 	return topic
 }

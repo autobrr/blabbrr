@@ -20,6 +20,7 @@ const (
 type topics struct {
 	known         map[string]domain.Topic
 	awaiting      map[string]bool
+	stale         map[string]bool
 	server        string
 	motd          motdText
 	requests      []motdRequest
@@ -35,6 +36,7 @@ func (s *Session) setTopic(channel string, topic domain.Topic) {
 	}
 	s.topics.known[domain.Fold(channel)] = topic
 	delete(s.topics.awaiting, domain.Fold(channel))
+	delete(s.topics.stale, domain.Fold(channel))
 	s.mu.Unlock()
 	s.sink.Topic(channel, topic)
 }
@@ -51,8 +53,12 @@ func (s *Session) awaitTopic(channel string) {
 func (s *Session) forgetTopic(channel string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.topics.known, domain.Fold(channel))
+	if s.topics.stale == nil {
+		s.topics.stale = make(map[string]bool)
+	}
+	s.topics.stale[domain.Fold(channel)] = true
 	delete(s.topics.awaiting, domain.Fold(channel))
+	delete(s.ciphers.sent, domain.Fold(channel))
 }
 
 func (s *Session) onTopicReply(message ircmsg.Message) {

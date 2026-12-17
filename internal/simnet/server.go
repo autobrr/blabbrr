@@ -104,6 +104,7 @@ type channel struct {
 	topicAt     time.Time
 	inviteOnly  bool
 	topicLocked bool
+	withheld    bool
 	otherFlags  string
 	key         string
 	limit       int
@@ -286,6 +287,24 @@ func (s *Server) Part(nick, channelName, reason string) {
 	s.broadcastLocked(ch, nil, nick, "PART", ch.name, reason)
 	delete(ch.members, domain.Fold(nick))
 	delete(ch.roles, domain.Fold(nick))
+}
+
+func (s *Server) Kick(by, channelName, nick, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channelLocked(channelName)
+	if _, present := ch.members[domain.Fold(nick)]; !present {
+		return
+	}
+	s.broadcastLocked(ch, nil, by, "KICK", ch.name, nick, reason)
+	delete(ch.members, domain.Fold(nick))
+	delete(ch.roles, domain.Fold(nick))
+}
+
+func (s *Server) WithholdNames(channelName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channelLocked(channelName).withheld = true
 }
 
 func (s *Server) Quit(nick, reason string) {
@@ -862,6 +881,9 @@ func (s *Server) joinLocked(c *client, name, key string) {
 	ch.members[folded] = c.nick
 	s.joinedLocked(ch, c.nick)
 	s.grantAccessLocked(ch, c.nick)
+	if ch.withheld {
+		return
+	}
 	if ch.topic != "" {
 		s.topicReplyLocked(c, ch)
 	}

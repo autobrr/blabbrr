@@ -9,6 +9,7 @@ import (
 
 	"github.com/ergochat/irc-go/ircmsg"
 
+	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -30,12 +31,18 @@ func (s *Session) ModerateAfter(ctx context.Context, channel string, action mode
 	if err != nil {
 		return err
 	}
-	var allowed func() bool
+	var (
+		allowed func() bool
+		sent    func()
+	)
 	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" {
-		allowed = s.topicAllowed(channel, action.Text, seen)
+		allowed = s.topicAllowed(channel, seen)
+		if seen.Encrypts {
+			sent = func() { s.ciphers.sent[domain.Fold(channel)] = true }
+		}
 	}
 	for _, step := range steps {
-		if err := s.perform(ctx, step, allowed); err != nil {
+		if err := s.perform(ctx, step, allowed, sent); err != nil {
 			return err
 		}
 	}
@@ -124,7 +131,7 @@ func (s *Session) seat(channel, nick string) moderation.Seat {
 	return moderation.Seat{Channel: channel, Joined: seat.Joined, Me: seat.Me, Them: them}
 }
 
-func (s *Session) perform(ctx context.Context, step moderation.Step, allowed func() bool) error {
+func (s *Session) perform(ctx context.Context, step moderation.Step, allowed func() bool, sent func()) error {
 	pending := &waiter{step: step, answer: make(chan error, 1)}
 	s.mu.Lock()
 	s.waiters = append(s.waiters, pending)
@@ -139,6 +146,9 @@ func (s *Session) perform(ctx context.Context, step moderation.Step, allowed fun
 		return ErrTopicChanged
 	}
 	err := s.conn.Send(step.Command, step.Params...)
+	if err == nil && sent != nil {
+		sent()
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)

@@ -55,28 +55,3 @@ func TestATopicIsUnknownOnlyInAChannelTheUserIsIn(t *testing.T) {
 		t.Fatalf("a channel the user is not in gave %+v, %v, want its key and nothing more", seen, err)
 	}
 }
-
-func TestAnEncryptedTopicOnItsWayOutCountsAsEncryptedBeforeItsEcho(t *testing.T) {
-	cipher, err := cipherOf(channelKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := cipher.Seal("the new plan")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &Session{}
-	s.ciphers.keys = map[string]held{"#chat": {key: channelKey, cipher: cipher}}
-	s.ciphers.topics = map[string]string{}
-	s.topics.known = map[string]domain.Topic{"#chat": {Text: "readable"}}
-	plain := TopicState{Key: channelKey}
-	if !s.topicAllowed("#chat", "in the clear", plain)() {
-		t.Fatal("a plain topic over a plain one was refused")
-	}
-	if !s.topicAllowed("#chat", sealed, TopicState{Key: channelKey, Encrypts: true})() {
-		t.Fatal("an encrypted topic under the current key was refused")
-	}
-	if s.topicAllowed("#chat", "in the clear", plain)() {
-		t.Fatal("a plain topic decided on before the encrypted one went out still passed before its echo")
-	}
-}
