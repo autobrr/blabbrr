@@ -138,15 +138,22 @@ export function createUploads(
     if (next) void run(room, queue, next)
   }
 
+  function preparationFailed(room: BufferId, queue: Queue, item: Item) {
+    if (queue.items[0] !== item) return
+    queue.failures.push({ attempt: ++attempt, name: item.file.name, failure: "prepare" })
+    advance(room, queue)
+  }
+
   async function prepareImage(room: BufferId, queue: Queue, item: Item, source: Attachment) {
     item.phase = { kind: "preparing" }
     const job = imageJob(source, item.mode, item.optimized)
     if (job && image) {
+      let reason: Extract<UploadPrompt, { kind: "format" }>["reason"] | undefined
       try {
         let output = await convert(item, source, job)
-        const reason = typeof output === "string" ? output : null
         let alternative: OptimizedImage["imageFormat"] | undefined
-        if (reason && job.format !== "probe") {
+        if (typeof output === "string" && job.format !== "probe") {
+          reason = output
           for (const format of alternatives(job.format, reason)) {
             if (queue.items[0] !== item) return
             output = await convert(item, source, { format, edge: job.edge, quality: item.optimized.imageQuality })
@@ -181,6 +188,10 @@ export function createUploads(
         }
         item.phase = { kind: "ready", output: cleaned, warnOriginal: false }
       } catch {
+        if (reason === "transparent") {
+          preparationFailed(room, queue, item)
+          return
+        }
         if (queue.items[0] !== item) return
         item.phase = { kind: "ready", output: source, warnOriginal: true, failed: true }
       } finally {
@@ -200,10 +211,7 @@ export function createUploads(
       try {
         output = await prepare(item.file, abort => { item.abort = abort })
       } catch {
-        if (queue.items[0] === item) {
-          queue.failures.push({ attempt: ++attempt, name: item.file.name, failure: "prepare" })
-          advance(room, queue)
-        }
+        preparationFailed(room, queue, item)
         return
       }
       if (queue.items[0] !== item) {

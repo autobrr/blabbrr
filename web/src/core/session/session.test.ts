@@ -2459,6 +2459,28 @@ describe("uploads", () => {
     expect(built.settings).toEqual([])
   })
 
+  it.each(["unavailable", "rejected", "empty"])("stops a transparent image selected for JPEG when the PNG fallback is %s", async failure => {
+    let released = 0
+    const image = { ...file("private.png"), header: [137, 80, 78, 71, 13, 10, 26, 10], release: () => { released++ } }
+    const formats: string[] = []
+    const built = await connectedImages((_, job) => {
+      formats.push(job.format)
+      if (job.format === "jpeg") return Promise.resolve("transparent")
+      if (failure === "rejected") return Promise.reject(Error("PNG failed"))
+      return Promise.resolve(failure === "empty" ? file("empty", 0) : "unavailable")
+    })
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 1, imageFormat: "jpeg" } })
+    const batch = built.session.attach(1, [image], () => undefined)
+    await built.flush()
+    expect(formats).toEqual(["jpeg", "png"])
+    expect(progress(built)).toMatchObject({ name: image.name, failure: "prepare" })
+    await batch
+    expect(built.uploads).toHaveLength(0)
+    expect(released).toBe(1)
+    built.session.cancelUpload(1)
+    expect(progress(built)).toBeUndefined()
+  })
+
   it("offers a working full-size encoder when both PNG and WebP are unavailable", async () => {
     const built = await connectedImages((_, job) => {
       if (job.format !== "jpeg") return Promise.resolve("unavailable")
