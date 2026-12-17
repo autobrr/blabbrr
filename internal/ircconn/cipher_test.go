@@ -699,14 +699,25 @@ func TestATopicEditWaitsForTheTopicAgainAfterLeavingTheChannel(t *testing.T) {
 	if err != nil || seen.Sealed {
 		t.Fatalf("the topic state reads %+v, %v", seen, err)
 	}
-	session.Part("#chat", "")
+	server.Part("silt", "#chat", "")
 	sink.waitFor(t, "own part of #chat", func(lines []ircconn.Line, _ []ircconn.Status) bool {
 		return slices.ContainsFunc(lines, func(line ircconn.Line) bool {
 			return line.Kind == domain.KindPart && line.Self && line.Target == "#chat"
 		})
 	})
-	if _, err := session.TopicSealed("#chat"); !errors.Is(err, ircconn.ErrTopicUnknown) {
-		t.Fatalf("after leaving #chat the topic state gave %v, want it unknown", err)
+	_, heard := sink.lastTopic("#chat")
+	if err := session.Quote(t.Context(), "NAMES #chat"); err != nil {
+		t.Fatal(err)
+	}
+	sink.settled(t, session)
+	if topic, now := sink.lastTopic("#chat"); now != heard {
+		t.Fatalf("the names of #chat after leaving it changed its topic to %+v", topic)
+	}
+	if left, err := session.TopicSealed("#chat"); err != nil || left.Sealed {
+		t.Fatalf("after leaving #chat the topic state gave %+v, %v, want nothing to decide on", left, err)
+	}
+	if err := session.ModerateAfter(t.Context(), "#chat", moderation.Action{Kind: moderation.Topic, Text: "while away"}, seen); err == nil || !strings.Contains(err.Error(), "You are not in #chat") {
+		t.Fatalf("a topic for a channel the user left gave %v, want word that the user is not in it", err)
 	}
 	server.SetTopic("zeph", "#chat", sealed(t, vaultKey, "secret while away"))
 	session.Join(ircconn.Channel{Name: "#chat"})
@@ -738,7 +749,7 @@ func TestATopicEditKnowsWhetherTheTopicOnTheNetworkIsSealed(t *testing.T) {
 	}{
 		{"#Vault", true, nil},
 		{"#open", false, nil},
-		{"#elsewhere", false, ircconn.ErrTopicUnknown},
+		{"#elsewhere", false, nil},
 		{"#quiet", false, nil},
 		{"#nokey", false, nil},
 	} {

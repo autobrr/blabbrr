@@ -129,6 +129,40 @@ func TestAMessageWrittenUnderAKeyIsNotSentInTheClearOnceTheKeyIsGone(t *testing.
 	}
 }
 
+func TestAnEncryptedTopicThatWaitedBehindANewKeyIsKeptReadable(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	lounge := started.bufferNamed(t, "#lounge")
+	sealed := sealedWith(t, roomKey, "the plan")
+	started.server.SetTopic("zeph", "#lounge", sealed)
+	started.waitFor(t, "the sealed topic, unread", func(event domain.Event) bool {
+		changed, ok := event.(domain.BufferChanged)
+		return ok && changed.Buffer.ID == lounge.ID && changed.Buffer.Topic.Text == sealed
+	})
+	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+	started.waitFor(t, "the topic read with the new key", func(event domain.Event) bool {
+		changed, ok := event.(domain.BufferChanged)
+		return ok && changed.Buffer.ID == lounge.ID && changed.Buffer.Topic.Text == "the plan"
+	})
+	generation, err := perform(ctx, started.bouncer, func(context.Context) (uint64, error) {
+		running, err := started.bouncer.running(lounge.Network)
+		if err != nil {
+			return 0, err
+		}
+		return running.generation, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	networkSink{bouncer: started.bouncer, ctx: ctx, id: lounge.Network, generation: generation}.Topic("#lounge", domain.Topic{Text: sealed, By: "zeph"})
+	if _, err := perform(ctx, started.bouncer, func(context.Context) (struct{}, error) { return struct{}{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if topic := started.bufferNamed(t, "#lounge").Topic.Text; topic != "the plan" {
+		t.Fatalf("a topic update that waited behind the new key left %q, want it read with the key", topic)
+	}
+}
+
 func TestAnEncryptedTopicEditKeepsTheKeyItWasDecidedOn(t *testing.T) {
 	started := startChat(t)
 	lounge := started.bufferNamed(t, "#lounge")
@@ -431,8 +465,8 @@ func TestATopicEditWaitsUntilTheTopicOfAKeyedChannelIsKnown(t *testing.T) {
 	network := started.bufferNamed(t, "#lounge").Network
 	started.command(t, started.status, "/setkey #elsewhere cbc:"+roomSecret)
 	topic := moderation.Action{Kind: moderation.Topic, Text: "would this be sealed"}
-	if _, err := started.bouncer.moderate(ctx, network, "#elsewhere", topic); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "has not read the topic of #elsewhere yet") {
-		t.Fatalf("a topic for a keyed channel whose topic is unknown gave %v, want a refusal that says why", err)
+	if _, err := started.bouncer.moderate(ctx, network, "#elsewhere", topic); err == nil || !strings.Contains(err.Error(), "You are not in #elsewhere") {
+		t.Fatalf("a topic for a keyed channel the user is not in gave %v, want word that the user is not in it", err)
 	}
 	started.command(t, started.lounge, "/setkey cbc:"+roomSecret)
 	if moderated, err := started.bouncer.moderate(ctx, network, "#lounge", topic); err != nil || !moderated.Confirmed {

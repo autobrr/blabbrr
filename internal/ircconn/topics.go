@@ -48,6 +48,13 @@ func (s *Session) awaitTopic(channel string) {
 	s.topics.awaiting[domain.Fold(channel)] = true
 }
 
+func (s *Session) forgetTopic(channel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.topics.known, domain.Fold(channel))
+	delete(s.topics.awaiting, domain.Fold(channel))
+}
+
 func (s *Session) onTopicReply(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return

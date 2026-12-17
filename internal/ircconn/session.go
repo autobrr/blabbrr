@@ -681,6 +681,7 @@ func (s *Session) Join(channel Channel) {
 }
 
 func (s *Session) Part(name, reason string) {
+	s.forgetTopic(name)
 	s.mu.Lock()
 	s.channels = slices.DeleteFunc(s.channels, named(name))
 	registered := s.registered
@@ -812,8 +813,7 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
 	}
-	room := s.keyedBy(message, line)
-	kept, there := s.holders(room, line.Target)
+	room, kept, there := s.holders(message, line)
 	if !line.speech(opener(room, kept, there)) {
 		return Line{}, false
 	}
@@ -843,11 +843,10 @@ func (s *Session) onNotice(message ircmsg.Message) {
 			return
 		}
 	}
-	room := s.keyedBy(message, line)
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
 	}
-	kept, there := s.holders(room, line.Target)
+	room, kept, there := s.holders(message, line)
 	line.Text, line.Style = Styled(line.open(opener(room, kept, there), line.Text))
 	s.place(&line, room, kept, there)
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
@@ -898,7 +897,7 @@ func (s *Session) onPart(message ircmsg.Message) {
 	line.Left = s.config.Live && line.Self
 	line.Target = message.Params[0]
 	if line.Self {
-		s.awaitTopic(line.Target)
+		s.forgetTopic(line.Target)
 	}
 	changed := s.track(message)
 	s.sink.Line(line)
@@ -918,7 +917,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 	line.Left = s.isSelf(victim)
 	line.Target = message.Params[0]
 	if line.Left {
-		s.awaitTopic(line.Target)
+		s.forgetTopic(line.Target)
 	}
 	changed := s.track(message)
 	s.sink.Line(line)

@@ -501,6 +501,10 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 				s.joinLocked(c, name, key)
 			}
 		}
+	case "NAMES":
+		if c.registered && len(params) > 0 {
+			s.namesLocked(c, s.channelLocked(params[0]))
+		}
 	case "PART":
 		if c.registered && len(params) > 0 {
 			ch := s.channelLocked(params[0])
@@ -861,6 +865,10 @@ func (s *Server) joinLocked(c *client, name, key string) {
 	if ch.topic != "" {
 		s.topicReplyLocked(c, ch)
 	}
+	s.namesLocked(c, ch)
+}
+
+func (s *Server) namesLocked(c *client, ch *channel) {
 	names := make([]string, 0, len(ch.members))
 	for folded, member := range ch.members {
 		prefix := ch.roles[folded]

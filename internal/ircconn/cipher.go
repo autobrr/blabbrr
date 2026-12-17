@@ -134,7 +134,7 @@ type TopicState struct {
 }
 
 func (s *Session) TopicSealed(channel string) (TopicState, error) {
-	folded := domain.Fold(channel)
+	folded, joined := domain.Fold(channel), s.roster.Seat(channel, "", "").Joined
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept := s.ciphers.keys[folded]
@@ -142,7 +142,7 @@ func (s *Session) TopicSealed(channel string) (TopicState, error) {
 	switch {
 	case !s.registered:
 		return seen, ErrOffline
-	case !kept.keyed():
+	case !kept.keyed() || !joined:
 		return seen, nil
 	case !s.topicKnownLocked(folded):
 		return seen, ErrTopicUnknown
@@ -156,14 +156,17 @@ func (s *Session) topicKnownLocked(folded string) bool {
 	return known && !s.topics.awaiting[folded]
 }
 
-func (s *Session) topicAllowed(channel string, seen TopicState) func() bool {
+func (s *Session) topicAllowed(channel, text string, seen TopicState) func() bool {
 	folded := domain.Fold(channel)
 	return func() bool {
 		kept := s.ciphers.keys[folded]
 		switch {
 		case kept.key != seen.Key:
 			return false
-		case seen.Encrypts || !kept.keyed():
+		case seen.Encrypts:
+			s.ciphers.topics[folded] = text
+			return true
+		case !kept.keyed():
 			return true
 		}
 		_, sealed := s.ciphers.topics[folded]
@@ -307,15 +310,22 @@ func severalRefusal(target, keyed string) RefusedError {
 	return RefusedError{Target: target, Reason: "A Blowfish key is set for " + keyed + ". A message to several targets at once cannot be encrypted from here."}
 }
 
-func (s *Session) holders(room, target string) (held, held) {
+func (s *Session) holders(message ircmsg.Message, line Line) (string, held, held) {
 	marks := statusPrefixes(s.conn.ISupport())
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	kept := s.ciphers.keys[domain.Fold(s.unprefixedLocked(room, marks))]
-	if domain.Fold(target) == domain.Fold(room) {
-		return kept, kept
+	room := line.Nick
+	switch bare := s.unprefixedLocked(message.Params[0], marks); {
+	case domain.IsChannelName(bare):
+		room = bare
+	case line.Self:
+		room = message.Params[0]
 	}
-	return kept, s.ciphers.keys[domain.Fold(target)]
+	kept := s.ciphers.keys[domain.Fold(s.unprefixedLocked(room, marks))]
+	if domain.Fold(line.Target) == domain.Fold(room) {
+		return room, kept, kept
+	}
+	return room, kept, s.ciphers.keys[domain.Fold(line.Target)]
 }
 
 func opener(room string, kept, there held) held {
@@ -323,16 +333,6 @@ func opener(room string, kept, there held) held {
 		return there
 	}
 	return kept
-}
-
-func (s *Session) keyedBy(message ircmsg.Message, line Line) string {
-	if room := s.unprefixed(message.Params[0]); domain.IsChannelName(room) {
-		return room
-	}
-	if line.Self {
-		return message.Params[0]
-	}
-	return line.Nick
 }
 
 func (s *Session) sealedFor(target, text string) (string, []domain.CipherKey, error) {
