@@ -862,6 +862,10 @@ async function measureSettings(width) {
     await panel.locator(".network-card").waitFor({ timeout: 5000 })
   }
   await index("networks")
+  await section("uploads")
+  const uploads = await read()
+  assert.equal(uploads.controls.length, 4)
+  await index("uploads")
   await section("account")
   const account = await read()
   const inputs = panel.locator(".account-form input[type=password]")
@@ -890,7 +894,7 @@ async function measureSettings(width) {
   await index("account")
   await page.keyboard.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { width, index: initial.controls.length ? null : initial, chat, display, notifications, networks, account, examples }
+  return { width, index: initial.controls.length ? null : initial, chat, display, notifications, networks, uploads, account, examples }
 }
 
 async function measureAppearance(width) {

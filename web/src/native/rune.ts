@@ -387,6 +387,11 @@ export function input(raw: string) {
           onCancel(stop)
           outstanding.set(id, ({ payload }) => {
             clearTimeout(deadline)
+            if (payload === "transparent" || payload === "unavailable") {
+              release()
+              resolve(payload)
+              return
+            }
             if (typeof payload !== "number") {
               stop()
               return

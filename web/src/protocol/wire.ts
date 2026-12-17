@@ -152,6 +152,10 @@ export const networkClicks = ["messages", "fold"] as const
 
 export const defaultPreferences = {
   revision: 0,
+  imageMode: "optimized",
+  imageFormat: "webp",
+  imageQuality: 85,
+  imageEdge: 2048,
   statusMessages: "grouped",
   networkClick: "messages",
   networkIcons: true,
@@ -163,6 +167,10 @@ export const defaultPreferences = {
 export const preferences = z.object({
   doNotDisturbUntil: z.number().int().min(-1).optional().catch(undefined),
   revision: z.number().int().nonnegative().catch(0),
+  imageMode: z.enum(["optimized", "resolution"]).catch(defaultPreferences.imageMode),
+  imageFormat: z.enum(["webp", "jpeg", "png"]).catch(defaultPreferences.imageFormat),
+  imageQuality: z.literal([70, 85, 95]).catch(defaultPreferences.imageQuality),
+  imageEdge: z.literal([1024, 2048, 4096]).catch(defaultPreferences.imageEdge),
   statusMessages: z.enum(statusModes).catch(defaultPreferences.statusMessages),
   networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),
   networkIcons: z.boolean().catch(defaultPreferences.networkIcons),
@@ -405,13 +413,15 @@ export type PresetField = z.infer<typeof presetField>
 export type PresetCatalog = z.infer<typeof presetCatalog>
 export type Account = z.infer<typeof account>
 export type Uploaded = z.infer<typeof uploaded>
-export type ImageMode = "optimized" | "resolution" | "original"
+export type ImageMode = Preferences["imageMode"] | "original"
+export type OptimizedImage = Pick<Preferences, "imageFormat" | "imageQuality" | "imageEdge">
 export type UploadPrompt =
-  | { readonly id: number; readonly kind: "image"; readonly name: string }
+  | { readonly id: number; readonly kind: "image"; readonly name: string; readonly optimized: OptimizedImage }
+  | { readonly id: number; readonly kind: "format"; readonly name: string; readonly reason: "transparent" | "unavailable"; readonly requested: OptimizedImage["imageFormat"]; readonly alternative: OptimizedImage["imageFormat"] }
   | { readonly id: number; readonly kind: "destination"; readonly chatServer: string; readonly publicBase: string | null }
   | { readonly id: number; readonly kind: "original"; readonly name: string; readonly failed?: boolean }
 export type UploadProgress = { readonly attempt: number; readonly failure: "prepare" | "unconfirmed"; readonly name: string } | { readonly name: string; readonly index: number; readonly total: number; readonly prompt?: UploadPrompt }
-export type Attachment = { readonly name: string; readonly size: number; readonly file: unknown; readonly type?: string; readonly cleaned?: "image/webp" | "image/png"; readonly header?: readonly number[]; readonly release?: () => void }
+export type Attachment = { readonly name: string; readonly size: number; readonly file: unknown; readonly type?: string; readonly cleaned?: `image/${Preferences["imageFormat"]}`; readonly header?: readonly number[]; readonly release?: () => void }
 export type SetupState = z.infer<typeof setupState>
 export const quoteModes = ["auto", "always", "never"] as const
 export type QuoteMode = (typeof quoteModes)[number]

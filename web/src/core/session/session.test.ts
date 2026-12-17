@@ -1468,30 +1468,22 @@ describe("session", () => {
   })
 
   it("shows a settings change at once, sends one at a time, and ends on what the server saved", async () => {
-    const built = await started([], { preferences: { revision: 3, statusMessages: "each", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] } })
-    expect(built.session.getState().preferences).toEqual({
-      revision: 3,
-      statusMessages: "each",
-      networkClick: "messages",
-      networkIcons: true,
-      gatherMuted: true,
-      linkPreviews: false,
-      neverPreview: [],
-    })
+    const built = await started([], { preferences: { ...defaultPreferences, revision: 3, statusMessages: "each" } })
+    expect(built.session.getState().preferences).toEqual({ ...defaultPreferences, revision: 3, statusMessages: "each" })
 
     built.session.changePreferences({ statusMessages: "hidden" })
     built.session.changePreferences({ statusMessages: "grouped" })
     expect(built.session.getState().preferences.statusMessages).toBe("grouped")
     expect(built.settings.map((sent) => sent.change)).toEqual([{ statusMessages: "hidden" }])
 
-    built.settings[0]?.resolve({ revision: 4, statusMessages: "hidden", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] })
+    built.settings[0]?.resolve({ ...defaultPreferences, revision: 4, statusMessages: "hidden" })
     await built.flush()
     expect(built.settings.map((sent) => sent.change)).toEqual([{ statusMessages: "hidden" }, { statusMessages: "grouped" }])
-    built.emit({ type: "preferences", preferences: { revision: 5, statusMessages: "grouped", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] } })
-    built.settings[1]?.resolve({ revision: 5, statusMessages: "grouped", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] })
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 5, statusMessages: "grouped" } })
+    built.settings[1]?.resolve({ ...defaultPreferences, revision: 5, statusMessages: "grouped" })
     await built.flush()
     expect(built.session.getState()).toMatchObject({
-      preferences: { revision: 5, statusMessages: "grouped", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] },
+      preferences: { ...defaultPreferences, revision: 5, statusMessages: "grouped" },
       preferencesProblem: null,
     })
   })
@@ -1650,16 +1642,8 @@ describe("session", () => {
     await built.flush()
     expect(built.session.getState().preferencesProblem).toBe("statusMessages must be grouped, each or hidden")
 
-    built.emit({ type: "preferences", preferences: { revision: 9, statusMessages: "hidden", networkClick: "messages", networkIcons: true, gatherMuted: true, linkPreviews: false, neverPreview: [] } })
-    expect(built.session.getState().preferences).toEqual({
-      revision: 9,
-      statusMessages: "hidden",
-      networkClick: "messages",
-      networkIcons: true,
-      gatherMuted: true,
-      linkPreviews: false,
-      neverPreview: [],
-    })
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 9, statusMessages: "hidden" } })
+    expect(built.session.getState().preferences).toEqual({ ...defaultPreferences, revision: 9, statusMessages: "hidden" })
   })
 })
 
@@ -2515,6 +2499,107 @@ describe("uploads", () => {
     expect(built.uploads[0]!.file).toBe(jpeg)
     built.uploads[0]!.resolve(link(jpeg.name))
     await done
+  })
+
+  it("requires a file-specific answer for transparency and unavailable encoders", async () => {
+    let failure: "transparent" | "unavailable" = "transparent"
+    const built = await connectedImages((_, job) => Promise.resolve(job.format === "jpeg" ? failure : file(job.format, 5)))
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 1, imageFormat: "jpeg" } })
+    const done = built.session.attach(1, [jpeg, jpeg, jpeg, jpeg], () => undefined)
+    await built.flush()
+    const first = prompt(built)
+    expect(first).toMatchObject({ kind: "format", reason: "transparent", alternative: "png" })
+    built.session.answerUpload(1, first.id, "original")
+    expect(prompt(built)).toEqual(first)
+    built.session.answerUpload(1, first.id, false)
+    await built.flush()
+    built.session.answerUpload(1, first.id, true)
+    expect(built.uploads).toHaveLength(0)
+    built.session.answerUpload(1, prompt(built).id, true)
+    await built.flush()
+    expect(built.uploads[0]?.file.cleaned).toBe("image/png")
+    failure = "unavailable"
+    built.uploads[0]!.resolve(link("a.png"))
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "format", reason: "unavailable", alternative: "png" })
+    built.session.answerUpload(1, prompt(built).id, "original")
+    expect(prompt(built).kind).toBe("original")
+    built.session.answerUpload(1, prompt(built).id, false)
+    await built.flush()
+    built.session.answerUpload(1, prompt(built).id, false)
+    await done
+    expect(built.uploads).toHaveLength(1)
+    expect(built.settings).toEqual([])
+  })
+
+  it.each(["unavailable", "rejected", "empty"])("stops a transparent image selected for JPEG when the PNG fallback is %s", async failure => {
+    let released = 0
+    const image = { ...file("private.png"), header: [137, 80, 78, 71, 13, 10, 26, 10], release: () => { released++ } }
+    const formats: string[] = []
+    const built = await connectedImages((_, job) => {
+      formats.push(job.format)
+      if (job.format === "jpeg") return Promise.resolve("transparent")
+      if (failure === "rejected") return Promise.reject(Error("PNG failed"))
+      return Promise.resolve(failure === "empty" ? file("empty", 0) : "unavailable")
+    })
+    built.emit({ type: "preferences", preferences: { ...defaultPreferences, revision: 1, imageFormat: "jpeg" } })
+    const batch = built.session.attach(1, [image], () => undefined)
+    await built.flush()
+    expect(formats).toEqual(["jpeg", "png"])
+    expect(progress(built)).toMatchObject({ name: image.name, failure: "prepare" })
+    await batch
+    expect(built.uploads).toHaveLength(0)
+    expect(released).toBe(1)
+    built.session.cancelUpload(1)
+    expect(progress(built)).toBeUndefined()
+  })
+
+  it("offers a working full-size encoder when both PNG and WebP are unavailable", async () => {
+    const built = await connectedImages((_, job) => {
+      if (job.format !== "jpeg") return Promise.resolve("unavailable")
+      expect(job).toEqual({ format: "jpeg", edge: 0, quality: 85 })
+      return Promise.resolve(file("jpeg", 7))
+    })
+    built.session.imageMode("resolution")
+    const ready = Promise.withResolvers<true>()
+    const unsubscribe = built.session.subscribe(() => {
+      const current = progress(built)
+      if (current && "prompt" in current && current.prompt) ready.resolve(true)
+    })
+    const done = built.session.attach(1, [jpeg], () => undefined)
+    await ready.promise
+    unsubscribe()
+    const choice = prompt(built)
+    expect(choice).toMatchObject({ kind: "format", requested: "png", alternative: "jpeg" })
+    expect(built.uploads).toHaveLength(0)
+    built.session.answerUpload(1, choice.id, true)
+    expect(built.uploads[0]?.file.cleaned).toBe("image/jpeg")
+    built.uploads[0]!.resolve(link("a.jpeg"))
+    await done
+  })
+
+  it("uses synced choices at batch start and leaves them alone after an override", async () => {
+    const jobs: unknown[] = []
+    const built = await connectedImages((_, job) => {
+      jobs.push(job)
+      return Promise.resolve(file(job.format, 3))
+    })
+    const preferences = { ...defaultPreferences, revision: 1, imageFormat: "jpeg", imageQuality: 70, imageEdge: 1024 } as const
+    built.emit({ type: "preferences", preferences })
+    const batch = built.session.attach(1, [jpeg, jpeg], () => undefined)
+    built.emit({ type: "preferences", preferences: { ...preferences, revision: 2, imageMode: "resolution" } })
+    built.session.imageMode("optimized")
+    void built.session.attach(1, [jpeg], () => undefined)
+    void built.session.attach(1, [jpeg], () => undefined)
+    for (const [i, format] of ["jpeg", "jpeg", "jpeg", "png"].entries()) {
+      await built.flush()
+      expect(jobs[i]).toEqual(format === "png" ? { format, quality: 100, edge: 0 } : { format, quality: 70, edge: 1024 })
+      const upload = built.uploads[i]!
+      expect(upload.file.cleaned).toBe("image/" + format)
+      upload.resolve(link(upload.file.name))
+    }
+    await batch
+    expect(built.settings).toEqual([])
   })
 
   it("uses the next image mode once for a whole drop, then returns to optimized", async () => {

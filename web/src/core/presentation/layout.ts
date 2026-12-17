@@ -113,6 +113,7 @@ export const sections = [
   { id: "interface", title: "Interface" },
   { id: "notifications", title: "Notifications" },
   { id: "networks", title: "Networks" },
+  { id: "uploads", title: "Uploads" },
   { id: "storage", title: "Storage" },
   { id: "account", title: "Account" },
 ] as const

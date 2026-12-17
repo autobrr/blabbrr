@@ -1,20 +1,21 @@
-import type { Attachment, ImageMode } from "@/protocol"
+import type { Attachment, ImageMode, OptimizedImage } from "@/protocol"
 
 export const limits = { profile: 4 << 20, bytes: 50 * 1024 * 1024, dimension: 16384, pixels: 50_000_000 }
-export const preferredImage = "optimized"
 
-const outputs = {
-  optimized: { format: "webp", quality: 85, edge: 2048 },
-  resolution: { format: "png", quality: 100, edge: 0 },
-  choose: { format: "probe", quality: 0, edge: 0 },
-} as const
+export type ImageJob = { format: OptimizedImage["imageFormat"] | "probe"; quality: number; edge: number }
+export type PrepareImage = (source: Attachment, job: ImageJob, onCancel: (stop: () => void) => void) => Promise<Pick<Attachment, "file" | "size" | "release"> | "transparent" | "unavailable">
 
-export type ImageJob = (typeof outputs)[keyof typeof outputs]
-export type PrepareImage = (source: Attachment, job: ImageJob, onCancel: (stop: () => void) => void) => Promise<Pick<Attachment, "file" | "size" | "release">>
+export function alternatives(requested: ImageJob["format"], reason: "transparent" | "unavailable") {
+  const formats = ["png", "webp", "jpeg"] as const
+  return formats.filter(format => format !== requested && (reason !== "transparent" || format === "png"))
+}
 
-export function imageJob(file: Attachment, mode: ImageMode | "choose") {
+export function imageJob(file: Attachment, mode: ImageMode | "choose", settings: OptimizedImage): ImageJob | null {
   if (mode === "original" || !file.size || file.size > limits.bytes) return null
   const head = String.fromCharCode(...(file.header ?? []))
-  return head.startsWith("\xff\xd8\xff") || head.startsWith("\x89PNG\r\n\x1a\n") || (head.startsWith("RIFF") && head.startsWith("WEBP", 8))
-    ? outputs[mode] : null
+  const supported = head.startsWith("\xff\xd8\xff") || head.startsWith("\x89PNG\r\n\x1a\n") || (head.startsWith("RIFF") && head.startsWith("WEBP", 8))
+  if (!supported) return null
+  if (mode === "choose") return { format: "probe", quality: 0, edge: 0 }
+  if (mode === "resolution") return { format: "png", quality: 100, edge: 0 }
+  return { format: settings.imageFormat, quality: settings.imageQuality, edge: settings.imageEdge }
 }

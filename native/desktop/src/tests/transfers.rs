@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+#[ignore = "web/e2e/activity.mjs saves image settings before Rune starts"]
+fn synced_images() {
+    let saved: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("text-84").is_some() && rt.find("attach").is_some()
+    });
+    assert_eq!(rt.state.chat.preferences, saved);
+    rt.state.chat.upload_store(|_, _, _| true).unwrap();
+    rt.drop_files(
+        vec!["web/src/core/media/display-p3.test.png".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_for(&mut rt, |s| s.draft.text.ends_with(".jpeg "));
+    let draft = rt.state.draft.text.clone();
+    rt.set_viewport((390., 800.), 1.);
+    rt.frame(0.016);
+    for action in ["upload-cancel", "upload-confirm"] {
+        rt.drop_files(
+            vec!["web/public/icon-192.png".into()],
+            Some(rt.find("composer").unwrap()),
+        );
+        wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+        assert_eq!(rt.state.draft.text, draft);
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.action, "Use PNG");
+        assert!(prompt.choices.is_empty());
+        assert_focused(&rt, "upload-cancel");
+        click(&mut rt, action);
+        wait_until(&mut rt, |rt| rt.state.chat.upload.is_none());
+    }
+    wait_for(&mut rt, |s| s.draft.text.ends_with(".png "));
+    let image = image::RgbImage::from_pixel(2048, 512, image::Rgb([70, 80, 90]));
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    replace_input(&mut rt, "composer", "Resized photo ");
+    assert_focused(&rt, "composer");
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    assert!(
+        rt.complete_paste(
+            requests[0].id,
+            Some(
+                rune::ClipboardContent::default()
+                    .with_image(rune::ClipboardImage::from_png(encoded.into_inner()).unwrap()),
+            ),
+        )
+    );
+    wait_for(&mut rt, |s| s.draft.text.ends_with(".jpeg "));
+    assert_eq!(rt.state.chat.preferences, saved);
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs drops text and files and switches rooms during a paste"]
 fn composer_transfers() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();

@@ -20,6 +20,7 @@ import {
   Server,
   Settings,
   SlidersHorizontal,
+  Upload,
   Users,
 } from "lucide-react"
 
@@ -30,6 +31,6 @@ export const paletteIcons = {
   channel: Hash, query: MessageCircle, server: Server,
   quiet: Moon, unread: Mail, bookmarks: Bookmark, shortcuts: Keyboard,
   search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
-  appearance: PaletteIcon, settings: Settings, notifications: Bell, storage: HardDrive, status: MessagesSquare,
+  appearance: PaletteIcon, settings: Settings, notifications: Bell, uploads: Upload, storage: HardDrive, status: MessagesSquare,
   size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, channels: PanelLeft, people: Users,
 } satisfies Record<Buffer["kind"] | Action["key"], typeof Hash>

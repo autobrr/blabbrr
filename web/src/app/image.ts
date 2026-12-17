@@ -13,9 +13,10 @@ export const prepareImage: PrepareImage = (source, job, onCancel) => new Promise
   const deadline = setTimeout(fail, 60_000)
   onCancel(fail)
   worker.onerror = worker.onmessageerror = fail
-  worker.onmessage = ({ data }: MessageEvent<Blob | boolean | null>) => {
+  worker.onmessage = ({ data }: MessageEvent<Blob | boolean | "transparent" | "unavailable" | null>) => {
     stop()
     if (data === true && job.format === "probe") resolve(source)
+    else if (data === "transparent" || data === "unavailable") resolve(data)
     else if (data instanceof Blob) resolve({ file: data, size: data.size })
     else fail()
   }

@@ -1,8 +1,10 @@
 import type { Preferences, PreferencesChange } from "@/protocol"
 
+import { imageFormats } from "./upload.ts"
+
 type Setting = Exclude<keyof PreferencesChange, "neverPreview" | "doNotDisturbUntil">
 type Control<K extends Setting> = {
-  section: "chat" | "interface"
+  section: "chat" | "interface" | "uploads"
   title: string
   hint: string
   choices: Record<`${Preferences[K]}`, string>
@@ -34,6 +36,26 @@ const definitions = {
     hint: "blabbrr gets each network’s icon from its website about once a month. With names only, blabbrr never visits those websites. This applies on all your devices.",
     choices: { true: "Website icons", false: "Names only" },
   },
+  imageMode: {
+    section: "uploads", title: "Default image mode",
+    hint: "This mode applies to pastes and drops on all devices. Original resolution saves a full-size lossless PNG.",
+    choices: { optimized: "Optimized", resolution: "Original resolution" },
+  },
+  imageFormat: {
+    section: "uploads", title: "Optimized format",
+    hint: "WebP and JPEG produce smaller files. PNG is lossless and keeps transparency.",
+    choices: imageFormats,
+  },
+  imageQuality: {
+    section: "uploads", title: "Quality",
+    hint: "Higher numbers keep more detail in larger WebP and JPEG files.",
+    choices: { 70: "70", 85: "85", 95: "95" },
+  },
+  imageEdge: {
+    section: "uploads", title: "Longest edge",
+    hint: "Maximum width or height for optimized images. Smaller images keep their original size.",
+    choices: { 1024: "1024 px", 2048: "2048 px", 4096: "4096 px" },
+  },
 } satisfies { [K in Setting]: Control<K> }
 
 function isSetting(key: string): key is Setting {
@@ -43,7 +65,7 @@ function isSetting(key: string): key is Setting {
 const controls = Object.keys(definitions).filter(isSetting).map((key) => {
   const { section, title, hint, choices } = definitions[key]
   const options = Object.entries(choices).map(([id, label]) => {
-    const value = id === "true" ? true : id === "false" ? false : id
+    const value = /^\d+$/.test(id) ? Number(id) : id === "true" ? true : id === "false" ? false : id
     const change: PreferencesChange = { [key]: value }
     return { id, label, change }
   })
@@ -51,5 +73,5 @@ const controls = Object.keys(definitions).filter(isSetting).map((key) => {
 })
 
 export function controlsFor(prefs: Preferences) {
-  return controls.map((control) => ({ ...control, selected: String(prefs[control.key]) }))
+  return controls.filter(control => control.key !== "imageQuality" || prefs.imageFormat !== "png").map((control) => ({ ...control, selected: String(prefs[control.key]) }))
 }

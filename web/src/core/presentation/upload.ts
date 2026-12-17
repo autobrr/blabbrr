@@ -1,4 +1,4 @@
-import type { ImageMode, UploadProgress } from "@/protocol"
+import type { ImageMode, OptimizedImage, UploadProgress } from "@/protocol"
 
 export const attachment = {
   label: "Attach a file",
@@ -13,22 +13,41 @@ const modes = [
   { mode: "original", label: "Original file" },
 ] as const
 
+export const imageFormats = { webp: "WebP", jpeg: "JPEG", png: "PNG" }
+
+export function optimizedLabel({ imageFormat, imageQuality, imageEdge }: OptimizedImage) {
+  const quality = imageFormat === "png" ? "" : ` quality ${imageQuality}`
+  return `${imageFormats[imageFormat]}${quality}, up to ${imageEdge} px`
+}
+
 export function nextImage(mode: ImageMode) {
   return { note: `Next paste or drop here uses ${modes.find(choice => choice.mode === mode)?.label} for images.`, cancel: "Cancel" }
 }
 
 export function uploadDialog(progress: UploadProgress | null, menu = false) {
   if (menu) return {
-    id: 0, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
+    id: 0, original: null, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
     warning: "Choose files from your device or pick a mode for images in your next paste or drop in this chat.",
   }
   if (!progress || !("prompt" in progress) || !progress.prompt) return null
   const prompt = progress.prompt
-  const actions = { id: prompt.id, cancel: "Cancel", choices: [] }
+  const actions = { id: prompt.id, original: null, cancel: "Cancel", choices: [] }
   if (prompt.kind === "image") return {
     ...actions, title: "Upload this image?", action: "", choices: modes,
-    warning: "Optimized (WebP, up to 2048 px) and Original resolution (PNG) remove metadata and convert HDR to SDR. Original file keeps all metadata.",
+    warning: `Optimized uses ${optimizedLabel(prompt.optimized)}. Original resolution uses lossless PNG. Both remove metadata and use the SDR image for HDR photos. Original file keeps metadata.`,
     details: [{ label: "File", value: prompt.name }],
+  }
+  if (prompt.kind === "format") {
+    const transparent = prompt.reason === "transparent"
+    const alternative = imageFormats[prompt.alternative]
+    const copy = prompt.alternative === "png" ? "PNG" : "lossy " + alternative
+    return {
+      ...actions, title: transparent ? "Save transparent image as PNG?" : "Use another image format?",
+      action: "Use " + alternative, original: transparent ? null : "Original file",
+      warning: transparent ? "JPEG cannot keep transparent areas. A cleaned PNG keeps them."
+        : `This device couldn’t save a ${imageFormats[prompt.requested]} image. You can use a cleaned ${copy} copy. Original file opens a warning before you upload.`,
+      details: [{ label: "File", value: prompt.name }],
+    }
   }
   if (prompt.kind === "original") {
     return {

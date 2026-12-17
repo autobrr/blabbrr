@@ -1561,6 +1561,54 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
 }
 
 #[test]
+fn unavailable_encoder_offers_a_cleaned_copy_and_still_warns_for_the_original() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/"}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox","localHosting":{"status":"enabled","limit":1024,"readBase":"chat"}}));
+    chat.frame("snapshot", snapshot(6));
+    chat.attach(
+        3,
+        vec![Attachment::Bytes {
+            name: "photo.jpg".into(),
+            bytes: vec![255, 216, 255],
+        }],
+        None,
+    );
+    for response in [json!("unavailable"), json!(100)] {
+        let id = chat
+            .effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                Effect::Image { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        chat.response(id, response);
+    }
+    let prompt = chat.upload.as_ref().unwrap();
+    assert_eq!(prompt.action, "Use PNG");
+    assert_eq!(prompt.original.as_deref(), Some("Original file"));
+    chat.image_mode(prompt.id, Some("original"));
+    let approval = chat.upload.as_ref().unwrap();
+    assert_eq!(approval.action, "Allow uploads");
+    chat.answer_upload(approval.id, true);
+    let warning = chat.upload.as_ref().unwrap();
+    assert_eq!(warning.action, "Original file");
+    chat.answer_upload(warning.id, false);
+    assert!(
+        !chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { file: Some(_), .. }))
+    );
+}
+
+#[test]
 fn cancelled_upload_releases_its_handle_once_and_ignores_a_late_link() {
     let mut chat = Chat {
         model: Some(Model::new().unwrap()),

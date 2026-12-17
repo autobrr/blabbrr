@@ -64,6 +64,7 @@ function entries(channel: boolean, docking: Docking | null) {
     entry("Themes", "appearance", "Change the theme", "appearance theme colours light dark"),
     settings(null, "settings", "Settings", "settings preferences options", panelKeys.settings),
     settings("notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
+    settings("uploads", "uploads", "Change upload settings", "uploads images photos files format quality resolution destinations"),
     settings("storage", "storage", "Manage message history", "storage retention history limits cleanup announce channels disk usage"),
     settings("chat", "status", "Show or hide joins and leaves", "joins leaves quits status messages hide"),
     settings("interface", "size", "Change the text size", "text size font bigger smaller larger zoom"),

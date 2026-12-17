@@ -1321,7 +1321,7 @@ func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
 	server := httptest.NewServer(started.handler)
 	t.Cleanup(server.Close)
 	watching := openStream(t, server, "")
-	if snapshot := watching.next(t, "snapshot"); !strings.Contains(snapshot.data, `"preferences":{"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}`) {
+	if snapshot := watching.next(t, "snapshot"); !strings.Contains(snapshot.data, `"preferences":{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}`) {
 		t.Fatalf("the snapshot carries the preferences, got %s", snapshot.data)
 	}
 	call := func(method, body string) (int, string) {
@@ -1330,10 +1330,10 @@ func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
 		started.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), method, "/api/preferences", strings.NewReader(body)))
 		return response.Code, strings.TrimSpace(response.Body.String())
 	}
-	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != `{"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}` {
+	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != `{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}` {
 		t.Fatalf("reading answered %d %s, want the defaults", status, body)
 	}
-	const hidden = `{"revision":1,"statusMessages":"hidden","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}`
+	const hidden = `{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":1,"statusMessages":"hidden","networkClick":"messages","networkIcons":true,"gatherMuted":true,"linkPreviews":false,"neverPreview":[]}`
 	if status, body := call(http.MethodPatch, `{"statusMessages":"hidden"}`); status != http.StatusOK || body != hidden {
 		t.Fatalf("changing answered %d %s, want %s", status, body, hidden)
 	}

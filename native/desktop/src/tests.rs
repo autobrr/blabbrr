@@ -2132,6 +2132,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
             ("Interface", "display"),
             ("Notifications", "notifications"),
             ("Networks", "networks"),
+            ("Uploads", "uploads"),
             ("Account", "account"),
         ] {
             let key = format!("section-{title}");

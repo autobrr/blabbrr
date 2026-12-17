@@ -1,7 +1,26 @@
-import { checkProfile, cleanPng, inspect, isLossyWebp, limits, type ImageJob } from "@/core/media"
+import { checkProfile, cleanJpeg, cleanPng, cleanWebp, inspect, limits, type ImageJob } from "@/core/media"
+
+function transparent(bitmap: ImageBitmap) {
+  const strip = new OffscreenCanvas(bitmap.width, Math.min(128, bitmap.height))
+  try {
+    const ctx = strip.getContext("2d", { willReadFrequently: true })
+    if (!ctx) throw Error("Canvas unavailable")
+    ctx.globalCompositeOperation = "copy"
+    for (let y = 0; y < bitmap.height; y += strip.height) {
+      const height = Math.min(strip.height, bitmap.height - y)
+      ctx.drawImage(bitmap, 0, y, bitmap.width, height, 0, 0, bitmap.width, height)
+      const pixels = ctx.getImageData(0, 0, bitmap.width, height).data
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) return true
+    }
+    return false
+  } finally {
+    strip.width = strip.height = 0
+  }
+}
 
 async function render(file: Blob, job: ImageJob) {
-  const size = inspect(new Uint8Array(await file.arrayBuffer()), job.edge)
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const size = inspect(bytes, job.edge)
   if (size.profile) {
     const stream = file.slice(...size.profile).stream().pipeThrough(new DecompressionStream("deflate"))
     const reader = stream.getReader()
@@ -21,6 +40,7 @@ async function render(file: Blob, job: ImageJob) {
   try {
     const rotated = bitmap.width !== size.width
     if (bitmap.width !== (rotated ? size.height : size.width) || bitmap.height !== (rotated ? size.width : size.height)) throw Error("Invalid dimensions")
+    if (job.format === "jpeg" && bytes[0] !== 0xff && transparent(bitmap)) return "transparent"
     const width = canvas.width = rotated ? size.y : size.x
     const height = canvas.height = rotated ? size.x : size.y
     const ctx = canvas.getContext("2d", { colorSpace: "srgb" })
@@ -33,15 +53,24 @@ async function render(file: Blob, job: ImageJob) {
     ctx.drawImage(bitmap, 0, 0, width, height)
     bitmap.close()
     const type = "image/" + job.format
-    const encoded = await canvas.convertToBlob({ type, quality: job.quality / 100 })
-    const buffer = await encoded.arrayBuffer()
+    const encoder: { convertToBlob?: OffscreenCanvas["convertToBlob"] } = canvas
+    const encoded = await encoder.convertToBlob?.({ type, quality: job.quality / 100 }).catch(() => null)
+    const buffer = await encoded?.arrayBuffer()
     if (context.isContextLost?.()) throw Error("Canvas lost")
-    if (job.format === "png") return new Blob([cleanPng(buffer, width, height)], { type })
-    if (isLossyWebp(buffer, width, height)) return encoded.slice(0, encoded.size, type)
-    const { encode } = await import("./webp")
-    const fallback = await encode(ctx.getImageData(0, 0, width, height), job.quality)
-    if (!isLossyWebp(fallback, width, height) || context.isContextLost?.()) throw Error("Invalid WebP")
-    return new Blob([fallback], { type })
+    try {
+      if (job.format === "jpeg") return buffer ? new Blob([cleanJpeg(buffer, width, height)], { type }) : "unavailable"
+      if (job.format === "png") return buffer ? new Blob([cleanPng(buffer, width, height)], { type }) : "unavailable"
+      const webp = buffer && cleanWebp(buffer, width, height)
+      if (webp) return new Blob([webp], { type })
+      const { encode } = await import("./webp")
+      const fallback = await encode(ctx.getImageData(0, 0, width, height), job.quality)
+      if (context.isContextLost?.()) throw Error("Canvas lost")
+      const cleaned = cleanWebp(fallback, width, height)
+      return cleaned ? new Blob([cleaned], { type }) : "unavailable"
+    } catch {
+      if (context.isContextLost?.()) throw Error("Canvas lost")
+      return "unavailable"
+    }
   } finally {
     bitmap.close()
     canvas.width = canvas.height = 0

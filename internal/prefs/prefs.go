@@ -11,6 +11,11 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
+var imageModes = []domain.ImageMode{domain.ImageOptimized, domain.ImageResolution}
+var imageFormats = []domain.ImageFormat{domain.ImageWebP, domain.ImageJPEG, domain.ImagePNG}
+var imageQualities = []int{70, 85, 95}
+var imageEdges = []int{1024, 2048, 4096}
+
 var statusModes = []domain.StatusMode{domain.StatusGrouped, domain.StatusEach, domain.StatusHidden}
 
 var networkClicks = []domain.NetworkClick{domain.NetworkClickMessages, domain.NetworkClickFold}
@@ -18,12 +23,20 @@ var networkClicks = []domain.NetworkClick{domain.NetworkClickMessages, domain.Ne
 const maxHiddenSites = 500
 
 func Default() domain.Preferences {
-	return domain.Preferences{StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true}
+	return domain.Preferences{
+		ImageMode: domain.ImageOptimized, ImageFormat: domain.ImageWebP, ImageQuality: 85, ImageEdge: 2048,
+		StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true,
+	}
 }
 
 func Decode(document []byte) domain.Preferences {
 	decoded := Default()
 	var loose struct {
+		ImageMode    domain.ImageMode   `json:"imageMode"`
+		ImageFormat  domain.ImageFormat `json:"imageFormat"`
+		ImageQuality int                `json:"imageQuality"`
+		ImageEdge    int                `json:"imageEdge"`
+
 		DoNotDisturbUntil domain.UnixMilli `json:"doNotDisturbUntil"`
 		Revision          int64            `json:"revision"`
 		StatusMessages    string           `json:"statusMessages"`
@@ -35,6 +48,18 @@ func Decode(document []byte) domain.Preferences {
 	}
 	if len(document) == 0 || json.Unmarshal(document, &loose) != nil {
 		return decoded
+	}
+	if slices.Contains(imageModes, loose.ImageMode) {
+		decoded.ImageMode = loose.ImageMode
+	}
+	if slices.Contains(imageFormats, loose.ImageFormat) {
+		decoded.ImageFormat = loose.ImageFormat
+	}
+	if slices.Contains(imageQualities, loose.ImageQuality) {
+		decoded.ImageQuality = loose.ImageQuality
+	}
+	if slices.Contains(imageEdges, loose.ImageEdge) {
+		decoded.ImageEdge = loose.ImageEdge
 	}
 	decoded.Revision = max(loose.Revision, 0)
 	if validPause(loose.DoNotDisturbUntil) {
@@ -69,6 +94,30 @@ func validPause(until domain.UnixMilli) bool {
 
 func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.Preferences, error) {
 	next := current
+	if value := change.ImageMode; value != nil {
+		if !slices.Contains(imageModes, *value) {
+			return current, errors.New("choose Optimized or Original resolution")
+		}
+		next.ImageMode = *value
+	}
+	if value := change.ImageFormat; value != nil {
+		if !slices.Contains(imageFormats, *value) {
+			return current, errors.New("choose WebP, JPEG or PNG")
+		}
+		next.ImageFormat = *value
+	}
+	if value := change.ImageQuality; value != nil {
+		if !slices.Contains(imageQualities, *value) {
+			return current, errors.New("choose image quality 70, 85 or 95")
+		}
+		next.ImageQuality = *value
+	}
+	if value := change.ImageEdge; value != nil {
+		if !slices.Contains(imageEdges, *value) {
+			return current, errors.New("choose a longest edge of 1024, 2048 or 4096 px")
+		}
+		next.ImageEdge = *value
+	}
 	if change.DoNotDisturbUntil != nil {
 		if !validPause(*change.DoNotDisturbUntil) {
 			return current, errors.New("choose a valid time to resume alerts")

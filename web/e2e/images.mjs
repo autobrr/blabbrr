@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { openPage } from "./browser.mjs"
+import { openPage, openSettings, savePreference } from "./browser.mjs"
 
 const { browser, page, context } = await openPage({ width: 390, height: 800 }, { hasTouch: true })
 try {
@@ -22,20 +22,34 @@ try {
     return canvas.toDataURL().split(",")[1]
   })
   const png = Buffer.from(photo, "base64")
-  const paste = async () => field.evaluate((node, source) => {
+  const paste = async (input = photo) => field.evaluate((node, { source, padding }) => {
     const data = new DataTransfer()
-    data.items.add(new File([Uint8Array.fromBase64(source), "SYNTH_GPS", new Uint8Array(1 << 20)], "location.png", { type: "image/png" }))
+    data.items.add(new File([Uint8Array.fromBase64(source), "SYNTH_GPS", new Uint8Array(padding)], "location.png", { type: "image/png" }))
     node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }))
-  }, photo)
+  }, { source: input, padding: input === photo ? 1 << 20 : 0 })
   const check = async (format, width) => {
     await page.waitForFunction(ext => document.querySelector(".composer textarea").value.endsWith("." + ext + " "), format)
     const link = (await field.inputValue()).trim().split(" ").at(-1)
-    assert.match(link, /\/uploads\/[a-z2-7]{16}\/[a-f0-9-]{36}\.(webp|png)$/)
+    assert.match(link, /\/uploads\/[a-z2-7]{16}\/[a-f0-9-]{36}\.(webp|png|jpeg)$/)
     const response = await context.request.get(link)
     assert.equal(response.headers()["content-type"], "image/" + format)
     const bytes = await response.body()
     assert(!bytes.includes("SYNTH_GPS"))
-    if (format === "webp") assert(bytes.includes("VP8 "))
+    if (format === "webp") {
+      assert.equal(bytes.readUInt32LE(4) + 8, bytes.length)
+      const chunks = []
+      for (let at = 12; at < bytes.length;) {
+        const size = bytes.readUInt32LE(at + 4)
+        chunks.push(bytes.toString("ascii", at, at + 4))
+        at += 8 + size + (size & 1)
+      }
+      assert.deepEqual(chunks, ["VP8X", "ALPH", "VP8 "])
+      assert.equal(bytes[20], 0x10, "only the alpha flag is set")
+    } else if (format === "png") {
+      for (let at = 8; at < bytes.length; at += 12 + bytes.readUInt32BE(at)) {
+        assert(["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].includes(bytes.toString("ascii", at + 4, at + 8)))
+      }
+    }
     const pixels = await page.evaluate(async url => {
       const image = await createImageBitmap(await (await fetch(url)).blob())
       const canvas = new OffscreenCanvas(image.width, image.height)
@@ -43,7 +57,7 @@ try {
       ctx.drawImage(image, 0, 0)
       return [image.width, image.height, ctx.getImageData(10, 10, 1, 1).data[0] > 240, ctx.getImageData(image.width - 10, 10, 1, 1).data[3]]
     }, link)
-    assert.deepEqual(pixels, [width, width / 4, true, 0])
+    assert.deepEqual(pixels, [width, width / 4, true, format === "jpeg" ? 255 : 0])
     assert.equal(transfers.at(-1).headers()["content-type"], "image/" + format)
     return link
   }
@@ -63,18 +77,94 @@ try {
     await button("Cancel").tap()
   }
   assert.equal(transfers.length, 2)
+  let opaque
+  const other = await openPage()
+  try {
+    const panel = await openSettings(other.page, "uploads")
+    const choose = (key, value, name) => savePreference(other.page, key, value, () => panel.getByRole("radio", { name, exact: true }).click())
+    await choose("imageFormat", "png", "PNG")
+    assert.equal(await panel.getByRole("heading", { name: "Quality" }).count(), 0)
+    await choose("imageEdge", 1024, "1024 px")
+    await choose("imageMode", "resolution", "Original resolution")
+    await page.reload()
+    await field.fill("restarted")
+    await paste()
+    await check("png", 3072)
+    await choose("imageMode", "optimized", "Optimized")
+    await page.reload()
+    await field.fill("smaller")
+    await paste()
+    await check("png", 1024)
+    await choose("imageFormat", "jpeg", "JPEG")
+    opaque = await page.evaluate(() => {
+      const canvas = document.createElement("canvas")
+      canvas.width = 4608
+      canvas.height = 1152
+      const ctx = canvas.getContext("2d")
+      ctx.fillStyle = "red"
+      ctx.fillRect(0, 0, 4608, 1152)
+      for (let i = 128; i < 4480; i += 31) {
+        ctx.fillStyle = "rgb(" + i % 255 + ", 100, 10)"
+        ctx.fillRect(i, 0, 19, 1152)
+      }
+      return canvas.toDataURL().split(",")[1]
+    })
+    await choose("imageEdge", 4096, "4096 px")
+    const sizes = []
+    for (const quality of [70, 95]) {
+      await choose("imageQuality", quality, String(quality))
+      await page.reload()
+      await field.fill("quality " + quality)
+      await paste(opaque)
+      const url = await check("jpeg", 4096)
+      const bytes = await (await context.request.get(url)).body()
+      assert.equal(bytes.readUInt16BE(), 0xffd8)
+      assert(!bytes.includes("Exif") && !bytes.includes("xmpmeta"))
+      for (let at = 2; bytes[at + 1] !== 0xda; at += 2 + bytes.readUInt16BE(at + 2)) {
+        assert.equal(bytes[at], 0xff)
+        const marker = bytes[at + 1]
+        assert.notEqual(marker, 0xfe)
+        if (marker >= 0xe0 && marker <= 0xef) {
+          assert.equal(marker, 0xe0)
+          assert.equal(bytes.toString("ascii", at + 4, at + 9), "JFIF\0")
+        }
+      }
+      sizes.push(bytes.length)
+    }
+    assert(sizes[1] > sizes[0])
+    await paste()
+    await button("Use PNG").tap()
+    await check("png", 3072)
+    assert.equal(transfers.length, 7)
+  } finally {
+    await other.browser.close()
+  }
   await context.route("**/image.worker-*.js", async route => {
     const response = await route.fetch()
     const substitute = "OffscreenCanvasRenderingContext2D.prototype.isContextLost = undefined; const encode = OffscreenCanvas.prototype.convertToBlob; OffscreenCanvas.prototype.convertToBlob = function () { return encode.call(this, { type: 'image/png' }) };"
     await route.fulfill({ response, body: substitute + await response.text() })
   })
+  await paste(opaque)
+  await button("Use PNG").waitFor()
+  await button("Original file").tap()
+  await page.getByText("Upload original file?").waitFor()
+  await button("Cancel").tap()
+  assert.equal(transfers.length, 7)
+  await paste(opaque)
+  await button("Use PNG").tap()
+  await page.waitForFunction(() => document.querySelector(".composer textarea").value.match(/\.png /g)?.length === 2)
+  assert.equal(transfers.length, 8)
+  const settings = await openSettings(page, "uploads")
+  await savePreference(page, "imageFormat", "webp", () => settings.getByRole("radio", { name: "WebP" }).tap())
+  await savePreference(page, "imageEdge", 2048, () => settings.getByRole("radio", { name: "2048 px" }).tap())
+  await page.reload()
   const wasm = page.waitForResponse(response => response.url().endsWith(".wasm") && response.ok())
   await field.fill("still writing")
   await paste()
   await wasm
   assert.notEqual(await check("webp", 2048), first)
   assert((await field.inputValue()).startsWith("still writing "))
-  assert.equal(transfers.length, 3)
+  assert.equal(transfers.length, 9)
   console.log("images check passed")
 } finally {
   await browser.close()
