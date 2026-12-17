@@ -129,12 +129,13 @@ export function scanSyntheticMarkers(buf, extraMarkers = []) {
 export function decodeWithMagick(filePath) {
   const ident = execFileSync(
     "magick",
-    ["identify", "-format", "%m|%w|%h|%[channels]|%[colorspace]|%[profiles]", filePath],
-    { encoding: "utf8" },
+    ["identify", "-format", "%m|%w|%h|%[channels]|%[colorspace]", filePath],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
   ).trim()
-  const [format, w, h, channels, colorspace, profiles] = ident.split("|")
+  const [format, w, h, channels, colorspace] = ident.split("|")
   const raw = execFileSync("magick", [filePath, "-depth", "8", "RGBA:-"], {
     maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
   })
   return {
     format,
@@ -142,7 +143,6 @@ export function decodeWithMagick(filePath) {
     height: Number(h),
     channels,
     colorspace,
-    profiles: profiles ? profiles.split(",").filter(Boolean) : [],
     rgba: raw,
   }
 }

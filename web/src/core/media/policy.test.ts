@@ -8,6 +8,7 @@ import {
   detectHdrMarkers,
   fitWithinEdge,
   randomUploadName,
+  validateContainerComplete,
   validateDimensions,
   validateInputSize,
   verifyEncodedBytes,
@@ -152,5 +153,19 @@ describe("core/media policy", () => {
   it("generates neutral random upload filenames", () => {
     const name = randomUploadName(".WebP", new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]))
     expect(name).toMatch(/^[a-z2-7]{16}\.webp$/)
+  })
+
+  it("rejects truncated JPEG and PNG containers before decode", () => {
+    const truncatedJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 8, 0xff, 0xd9, 0, 0, 0xff, 0xda, 0, 4, 1, 2])
+    expect(validateContainerComplete(truncatedJpeg, "jpeg")?.code).toBe("corrupt-input")
+
+    const completeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 4, 1, 2, 0xff, 0xd9])
+    expect(validateContainerComplete(completeJpeg, "jpeg")).toBeNull()
+
+    const truncatedPng = pngBytes([["IHDR", new Array<number>(13).fill(0)], ["IDAT", [1, 2, 3]]])
+    expect(validateContainerComplete(truncatedPng, "png")?.code).toBe("corrupt-input")
+
+    const completePng = pngBytes([["IHDR", new Array<number>(13).fill(0)], ["IDAT", [1, 2, 3]], ["IEND", []]])
+    expect(validateContainerComplete(completePng, "png")).toBeNull()
   })
 })

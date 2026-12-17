@@ -124,6 +124,9 @@ function buildCases() {
     cases.push({ fixture: "screenshot-text.png", case: `screenshot-q${q}`, policy: { ...optPolicy, quality: q } })
   }
   cases.push({ fixture: "screenshot-text.png", case: "screenshot-png", policy: origPngPolicy })
+  for (const q of [50, 70, 95]) {
+    cases.push({ fixture: "photo-12mp.jpg", case: `photo-12mp-q${q}`, policy: { ...optPolicy, quality: q } })
+  }
   for (const [f, label] of [
     ["photo-12mp.jpg", "photo-12mp"],
     ["photo-24mp.jpg", "photo-24mp"],
@@ -184,6 +187,7 @@ async function runEngine(baseUrl, engineName, engine, launchOpts, { forceWasm = 
 
   const results = []
   for (const c of cases) {
+    const t0 = Date.now()
     const res = await page.evaluate(
       (args) => window.runProofCase(args),
       {
@@ -193,6 +197,9 @@ async function runEngine(baseUrl, engineName, engine, launchOpts, { forceWasm = 
         simulateSilentPngFallback: Boolean(c.simulateSilentPngFallback),
       },
     )
+    if (Date.now() - t0 > 1500) {
+      console.log(`  [${label}] ${c.case}: ok=${res.ok} code=${res.code ?? "-"} out=${res.outputBytes ?? "-"} ${res.elapsedMs}ms`)
+    }
     let outputFile = null
     if (res.ok && res.bytesBase64) {
       const buf = Buffer.from(res.bytesBase64, "base64")
