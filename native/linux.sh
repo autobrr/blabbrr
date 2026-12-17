@@ -8,7 +8,7 @@ native=$(dirname "$0")
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 entry="$data/applications/org.autobrr.blabbrr.desktop"
 # Desktop Entry quoting: wrap the path and escape the characters it reserves.
-exec_path=$(sed -e 's/[\\"`$]/\\&/g' <<< "$binary")
+exec_path=$(sed -e 's/[\\"`$]/\\&/g' -e 's/%/%%/g' <<< "$binary")
 exec_path=${exec_path//\\/\\\\}
 mkdir -p "$data/applications"
 while IFS= read -r line; do
