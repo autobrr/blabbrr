@@ -62,7 +62,9 @@ impl Window {
             if panel.view == SettingsView::Split {
                 content = content.child(title(&panel.heading, rem).pt(rem).px(rem));
             }
-            if !self.form.error.is_empty() {
+            if !self.form.error.is_empty()
+                && matches!(self.form.destination, DestinationEditor::Closed)
+            {
                 content = content.child(hint(&self.form.error).padding(rem));
             }
             content = content.child(self.section_body(section, &panel));
@@ -176,7 +178,11 @@ impl Window {
             Section::Uploads => {
                 body = self.preference_controls(body, section, panel);
                 if let Some(destinations) = &panel.destinations {
-                    body = body.child(self.destination_settings(destinations));
+                    body =
+                        body.child(self.destination_settings(
+                            destinations,
+                            panel.view == SettingsView::Section,
+                        ));
                 }
             }
             Section::Chat => {

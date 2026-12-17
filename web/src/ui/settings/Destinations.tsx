@@ -15,7 +15,7 @@ export function Destinations() {
   const [action, setAction] = useState<Action | null>(null)
   if (!panel) return null
   return (
-    <section className="setting" aria-label={panel.title}>
+    <section className={action ? "setting pb-0" : "setting"} aria-label={panel.title}>
       <h3>{action && "edit" in action ? action.edit.saved ? panel.editTitle : panel.newTitle : panel.title}</h3>
       {action ? <Editor action={action} panel={panel} close={() => setAction(null)} /> : <>
         <p className="settings-hint">{panel.hint}</p>
@@ -65,19 +65,17 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
         {panel.fields.map(field => {
           const { id, label } = field
           const props = {
-            id: "destination-" + id, className: "font-normal", value: draft[id],
+            id: "destination-" + id, value: draft[id],
             disabled: busy || (id === "apiKey" && draft.clear),
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, [id]: event.target.value }),
           }
           return (
             <div className="form-field" key={id}>
-              {id === "uploadBase" && <small className="mb-2 text-[0.8125rem]">{panel.editor}</small>}
               <Label htmlFor={props.id}>{label}</Label>
               {id === "apiKey"
                 ? <SecretInput {...props} revealable={false} placeholder={!draft.clear && draft.saved?.credential === "saved" ? panel.placeholder : ""} />
                 : <TextInput {...props} required />}
-              {"hint" in field && <small className="text-[0.8125rem]">{field.hint}</small>}
-              {id === "apiKey" && <small className="text-[0.8125rem]">{panel.access}</small>}
+              {"hint" in field && <small>{"editHint" in field && draft.saved ? field.editHint : field.hint}</small>}
             </div>
           )
         })}
@@ -86,11 +84,13 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
           {panel.clear}
         </Label>}
       </>}
-      {work.kind === "refused" && <p className="form-error" role="alert" data-shown="">{work.reason}</p>}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={busy}>{draft ? panel.save : panel.remove}</Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={close}>{panel.cancel}</Button>
-      </div>
+      <footer className="sheet-foot mt-1 px-0 pb-3">
+        {work.kind === "refused" && <p className="form-error" role="alert" data-shown="">{work.reason}</p>}
+        <div className="sheet-actions">
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>{panel.cancel}</Button>
+          <Button type="submit" disabled={busy}>{draft ? panel.save : panel.remove}</Button>
+        </div>
+      </footer>
     </form>
   )
 }

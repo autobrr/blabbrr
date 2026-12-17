@@ -1674,8 +1674,6 @@ pub struct DestinationPanel {
     pub title: String,
     pub add: Option<String>,
     pub hint: String,
-    pub editor: String,
-    pub access: String,
     pub edit: String,
     pub remove: String,
     pub confirm: String,
@@ -1686,7 +1684,9 @@ pub struct DestinationPanel {
     pub rows: Vec<DestinationRow>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DestinationField {
+    pub edit_hint: Option<String>,
     pub hint: Option<String>,
     pub id: String,
     pub label: String,

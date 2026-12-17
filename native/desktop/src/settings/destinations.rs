@@ -48,7 +48,11 @@ impl Window {
         tx.scroll_into_view("destination-save");
     }
 
-    pub(super) fn destination_settings(&self, p: &blabbrr_core::DestinationPanel) -> El {
+    pub(super) fn destination_settings(
+        &self,
+        p: &blabbrr_core::DestinationPanel,
+        small: bool,
+    ) -> El {
         let rem = self.rem();
         let mut section = titled(
             "destination-list",
@@ -176,44 +180,37 @@ impl Window {
             Editor::Edit(saved) => {
                 for field in &p.fields {
                     let key = format!("destination-{}", field.id);
-                    if field.id == "uploadBase" {
-                        fields = fields.child(
-                            body_text(&p.editor, 0.8125 * rem, 400., dim())
-                                .w_full()
-                                .wrap(),
-                        );
-                    }
-                    let mut input = self.form_input(&key, &field.label, false);
+                    let mut input = self.form_input(&key, &field.label, small);
                     if field.id == "apiKey" {
                         input = input.secure();
                         if saved["credential"] == "saved" && !self.form.on("destination-clear") {
                             input = input.placeholder(&p.placeholder, dim());
                         }
                     }
-                    fields = fields.child(
-                        stack()
-                            .gap(0.25 * rem)
-                            .child(
-                                label(&field.label, 0.875 * rem, 500., foreground())
-                                    .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem)),
-                            )
-                            .child(
-                                input
-                                    .disabled(
-                                        busy || field.id == "apiKey"
-                                            && self.form.on("destination-clear"),
-                                    )
-                                    .on_submit(Self::submit_destination),
-                            ),
-                    );
-                    let hint = match field.id.as_str() {
-                        "apiKey" => Some(&p.access),
-                        _ => field.hint.as_ref(),
+                    let mut group = stack()
+                        .gap(0.25 * rem)
+                        .child(
+                            label(&field.label, 0.875 * rem, 500., foreground())
+                                .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem)),
+                        )
+                        .child(
+                            input
+                                .disabled(
+                                    busy || field.id == "apiKey"
+                                        && self.form.on("destination-clear"),
+                                )
+                                .on_submit(Self::submit_destination),
+                        );
+                    let hint = if saved.is_null() {
+                        field.hint.as_ref()
+                    } else {
+                        field.edit_hint.as_ref().or(field.hint.as_ref())
                     };
                     if let Some(hint) = hint {
-                        fields = fields
-                            .child(body_text(hint, 0.8125 * rem, 400., dim()).w_full().wrap());
+                        group =
+                            group.child(body_text(hint, 0.7 * rem, 400., dim()).w_full().wrap());
                     }
+                    fields = fields.child(group);
                 }
                 if !saved.is_null() && saved["credential"] != "none" {
                     fields = fields.child(
@@ -232,22 +229,29 @@ impl Window {
                 &p.save
             }
         };
+        let mut footer = stack()
+            .pt(0.75 * rem + 1.)
+            .pb(0.75 * rem)
+            .gap(0.6 * rem)
+            .border_sides(TOP_DIVIDER, edge());
         if !self.form.error.is_empty() {
-            fields = fields.child(feedback("destination-error", &self.form.error, rem));
+            footer = footer.child(feedback("destination-error", &self.form.error, rem));
         }
-        fields = fields.child(
-            group()
-                .child(
-                    settings_button("destination-save", submit, true, rem)
-                        .disabled(busy)
-                        .on_press(Self::submit_destination),
-                )
-                .child(
-                    settings_button("destination-cancel", &p.cancel, false, rem)
-                        .disabled(busy)
-                        .on_press(|s: &mut Window| s.close_destination()),
-                ),
-        );
-        section.child(fields)
+        let button = |key, name, primary| {
+            let item = settings_button(key, name, primary, rem).disabled(busy);
+            if small { item.w(0.).grow(1.) } else { item }
+        };
+        let actions = group()
+            .gap(0.5 * rem)
+            .justify_end()
+            .child(
+                button("destination-cancel", &p.cancel, false)
+                    .on_press(|s: &mut Window| s.close_destination()),
+            )
+            .child(button("destination-save", submit, true).on_press(Self::submit_destination));
+        section
+            .pb(0.)
+            .child(fields.pb(0.25 * rem))
+            .child(footer.child(actions))
     }
 }

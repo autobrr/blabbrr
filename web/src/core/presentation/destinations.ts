@@ -38,14 +38,12 @@ export function destinationPanel(list: DestinationList) {
     initial: destinationDraft(),
     add: add ? "Add a destination" : null,
     hint: list.destinations.length ? "Chibisafe sets file size limits and expiry. Links open files directly." : "No upload destinations yet. Add one to share files from this device.",
-    editor: "Enter the two Chibisafe v7 base addresses. Changing either address clears the key and requires new approval.",
-    access: "blabbrr encrypts the key. The server operator and signed-in devices can access it.",
     edit: "Edit", remove: "Remove", confirm: "Remove destination?", cancel: "Cancel", save: "Save", clear: "Clear saved key",
     fields: [
       { id: "name", label: "Name" },
-      { id: "uploadBase", label: "Upload URL", hint: "Leave off /api/v1/upload." },
-      { id: "readBase", label: "Public file URL" },
-      { id: "apiKey", label: "Upload-only API key" },
+      { id: "uploadBase", label: "Upload URL", hint: "Enter the Chibisafe v7 base address. Leave off /api/v1/upload." },
+      { id: "readBase", label: "Public file URL", hint: "Use the base address for public file links.", editHint: "Changing either URL clears the key and resets approval." },
+      { id: "apiKey", label: "Upload-only API key", hint: "blabbrr encrypts the key. The server operator and signed-in devices can access it." },
     ] as const,
     rows: list.destinations.map(saved => ({
       draft: destinationDraft(saved), ready: saved.allowed && saved.credential === "saved",
