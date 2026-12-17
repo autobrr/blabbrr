@@ -521,9 +521,10 @@ impl Window {
             .key("backdrop")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.));
         let (offset, panel) = match self.screen {
-            Screen::Channels if sides.channels == Placement::Pane => {
-                (pane, chrome::sidebar(self, !strip).key("channels-panel").w(pane))
-            }
+            Screen::Channels if sides.channels == Placement::Pane => (
+                pane,
+                chrome::sidebar(self, !strip).key("channels-panel").w(pane),
+            ),
             Screen::Members { room, placement }
                 if self.chat.active == Some(room) && sides.people == placement =>
             {
