@@ -239,12 +239,13 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		Follow    bool              `json:"follow"`
 		ReplyTo   domain.MessageID  `json:"replyTo"`
 		Quote     bouncer.QuoteMode `json:"quote"`
+		Sealed    bool              `json:"sealed"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	sent, err := s.chat.Send(r.Context(), bouncer.SendRequest{
-		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote,
+		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote, Sealed: body.Sealed,
 	})
 	partial := errors.Is(err, bouncer.ErrPartialSend)
 	if err != nil && !partial {
@@ -783,6 +784,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
+	case errors.Is(err, bouncer.ErrKeyRemoved):
+		status = http.StatusPreconditionFailed
 	case errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):

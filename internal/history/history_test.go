@@ -1033,12 +1033,16 @@ func TestATopicIsKeptWithItsLookAndOnlyAChangeCounts(t *testing.T) {
 	if _, changed, err := opened.store.SetTopic(ctx, opened.lounge, topic); err != nil || changed {
 		t.Fatalf("setting the same topic again reported a change (%v, %v)", changed, err)
 	}
+	topic.Sealed = true
+	if sealed, changed, err := opened.store.SetTopic(ctx, opened.lounge, topic); err != nil || !changed || !sealed.Topic.Sealed {
+		t.Fatalf("the same words read from an encrypted topic came back as %+v (changed %v, %v)", sealed.Topic, changed, err)
+	}
 	listed, err := opened.reader.Buffers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range listed {
-		if entry.ID == opened.lounge && entry.Topic.Text != "Be kind" {
+		if entry.ID == opened.lounge && (entry.Topic.Text != "Be kind" || !entry.Topic.Sealed) {
 			t.Fatalf("the buffer list shows the topic as %+v", entry.Topic)
 		}
 		if entry.ID == opened.help && entry.Topic.Text != "" {
@@ -1046,7 +1050,7 @@ func TestATopicIsKeptWithItsLookAndOnlyAChangeCounts(t *testing.T) {
 		}
 	}
 	cleared, changed, err := opened.store.SetTopic(ctx, opened.lounge, domain.Topic{})
-	if err != nil || !changed || cleared.Topic.Text != "" || cleared.Topic.Style != nil || cleared.Topic.By != "" {
+	if err != nil || !changed || cleared.Topic.Text != "" || cleared.Topic.Style != nil || cleared.Topic.By != "" || cleared.Topic.Sealed {
 		t.Fatalf("clearing the topic gave %+v (changed %v, %v)", cleared.Topic, changed, err)
 	}
 	if _, _, err := opened.store.SetTopic(ctx, 999, topic); !errors.Is(err, ErrNotFound) {

@@ -131,5 +131,6 @@ export const panels = {
   operator: { width: 28, height: null, drawer: true },
   setup: { width: 34, height: null, drawer: true },
   channel: { width: 44, height: null, drawer: true },
+  blowfish: { width: 28, height: null, drawer: true },
   "edit-network": { width: 44, height: null, drawer: true },
 } as const

@@ -5,7 +5,7 @@ import type { QuoteMode } from "@/protocol"
 export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
   search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
-  openConversation: (room: number, command: string) => Promise<void>
+  runCommand: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
   editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
 }
@@ -29,7 +29,7 @@ type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof DialogApi, Internal | BrowserPush>
 
 export const calls = {
-  openConversation: ["OpenConversation", "u64", "String"],
+  runCommand: ["RunCommand", "u64", "String"],
   me: ["CheckSession"],
   signOut: ["Logout"],
   changePassword: ["Password", "String", "String"],

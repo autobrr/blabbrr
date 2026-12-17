@@ -217,6 +217,9 @@ impl Window {
         if let Screen::Modes(room) = self.screen {
             self.sync_modes(room, tx);
         }
+        if matches!(self.screen, Screen::Blowfish(_)) && self.blowfish_title().is_none() {
+            self.show(Screen::None, tx);
+        }
         self.reconcile_menu();
         if let Some(cmd) = change.completed {
             if previous == Some(cmd.room) && self.draft.text == cmd.text {

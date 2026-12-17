@@ -150,3 +150,11 @@ it("keeps grouped activity through roster updates and rebuilds a group when any 
   expect(edit?.at(-1)).toEqual({ keep: { start: 3, count: 1 } })
   expect(apply(edit, updated)).toEqual(apply(createTranscript()(next, "grouped", names, "me")))
 })
+
+it("tells Rune which lines arrived unencrypted or could not be opened", () => {
+  const line = (id: number, secrecy?: Message["secrecy"]): Message => ({ id, buffer: 1, ts: 0, nick: "zeph", kind: "message", text: "hello", self: false, highlight: false, secrecy })
+  const timeline = { ...createTimeline(null, null), chunks: [{ key: "m1", messages: [line(1), line(2, "plain"), line(3, "sealed")] }] }
+  const { rows } = apply(createTranscript()(timeline, "each", undefined, "fox"))
+  expect(rows.map((row) => row.secrecy?.label)).toEqual([undefined, "not encrypted", "not decrypted"])
+  expect(rows[1]?.secrecy?.hint).toContain("Blowfish key")
+})

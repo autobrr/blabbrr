@@ -22,6 +22,7 @@ type Props = {
   readonly onAppearance: () => void
   readonly onSettings: (section: SettingsSection | null) => void
   readonly onChannelSettings: (() => void) | null
+  readonly onBlowfish: (() => void) | null
   readonly docking: (Docking & { toggle: (side: "channels" | "people") => void }) | null
 }
 
@@ -33,14 +34,14 @@ export function Palette({ open, onClose, ...actions }: Props) {
   )
 }
 
-function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
+function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onBlowfish, onClose, docking }: Omit<Props, "open">) {
   const session = useSession()
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
   const active = useSessionState((state) => state.active)
   const [query, setQuery] = useState("")
 
-  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking)
+  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, onBlowfish !== null, docking)
   const choices = groups.map((group) => group.items).flat()
   const [selected, setSelected] = useState("")
   const current = choices.find((choice) => choice.key === selected) ?? choices[0]
@@ -69,6 +70,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
     Shortcuts: onShortcuts,
     Quiet: onQuiet,
     Modes: () => onChannelSettings?.(),
+    Blowfish: () => onBlowfish?.(),
     Add: onAddNetwork,
     Themes: onAppearance,
     Channels: () => { docking?.toggle("channels"); onClose() },

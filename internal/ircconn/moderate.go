@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ergochat/irc-go/ircmsg"
@@ -17,6 +18,11 @@ type waiter struct {
 }
 
 func (s *Session) Moderate(ctx context.Context, channel string, action moderation.Action) error {
+	seen, _ := s.TopicSealed(channel)
+	return s.ModerateAfter(ctx, channel, action, seen)
+}
+
+func (s *Session) ModerateAfter(ctx context.Context, channel string, action moderation.Action, seen TopicState) error {
 	if !s.online() {
 		return ErrOffline
 	}
@@ -24,8 +30,18 @@ func (s *Session) Moderate(ctx context.Context, channel string, action moderatio
 	if err != nil {
 		return err
 	}
+	var (
+		allowed func() bool
+		sent    func(moderation.Step) func()
+	)
+	if action.Kind == moderation.Topic {
+		if strings.TrimSpace(action.Text) != "" {
+			allowed = s.topicAllowed(channel, seen)
+		}
+		sent = s.topicSent(channel, seen.Encrypts)
+	}
 	for _, step := range steps {
-		if err := s.perform(ctx, step); err != nil {
+		if err := s.perform(ctx, step, allowed, sent); err != nil {
 			return err
 		}
 	}
@@ -114,7 +130,7 @@ func (s *Session) seat(channel, nick string) moderation.Seat {
 	return moderation.Seat{Channel: channel, Joined: seat.Joined, Me: seat.Me, Them: them}
 }
 
-func (s *Session) perform(ctx context.Context, step moderation.Step) error {
+func (s *Session) perform(ctx context.Context, step moderation.Step, allowed func() bool, sent func(moderation.Step) func()) error {
 	pending := &waiter{step: step, answer: make(chan error, 1)}
 	s.mu.Lock()
 	s.waiters = append(s.waiters, pending)
@@ -123,13 +139,29 @@ func (s *Session) perform(ctx context.Context, step moderation.Step) error {
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
 	}
-	if err := s.conn.Send(step.Command, step.Params...); err != nil {
+	s.mu.Lock()
+	if allowed != nil && !allowed() {
+		s.mu.Unlock()
+		return ErrTopicChanged
+	}
+	var forget func()
+	err := s.conn.Send(step.Command, step.Params...)
+	if err == nil && sent != nil {
+		forget = sent(step)
+	}
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrOffline, err)
 	}
 	timer := time.NewTimer(s.timing.AnswerWait)
 	defer timer.Stop()
 	select {
 	case err := <-pending.answer:
+		if err != nil && forget != nil {
+			s.mu.Lock()
+			forget()
+			s.mu.Unlock()
+		}
 		return err
 	case <-timer.C:
 		return step.Unanswered()

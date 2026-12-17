@@ -1,4 +1,4 @@
-import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomBadge, sidebarFor, waiting, type NetworkSection } from "@/core/presentation"
+import { behind, blowfishMark, canLoadPreviews, mentionCount, networkLocation, placeName, roomBadge, sidebarFor, waiting, type NetworkSection } from "@/core/presentation"
 import type { Buffer, NetworkId } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
@@ -32,6 +32,7 @@ function channel(state: State, room: Buffer) {
   return {
     id, network, name, kind, newest, historyVersion: room.historyVersion, readUpTo, unread, mentions, pinned, muted, closed, previews,
     badge: roomBadge(room), behind: behind(room), waiting: waiting(room), previewsShown: canLoadPreviews(state, room),
+    keyMark: room.cipher === undefined ? undefined : blowfishMark(room.cipher),
   }
 }
 
@@ -66,7 +67,7 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
       regroup ||= before.kind !== room.kind || before.network !== room.network ||
         before.closed !== room.closed || before.pinned !== room.pinned ||
         behind(before) !== behind(room) || before.muted !== room.muted ||
-        (room.id === active && (before.name !== room.name || before.topic !== room.topic))
+        (room.id === active && (before.name !== room.name || before.topic !== room.topic || before.cipher !== room.cipher))
       if ((waiting(before) || waiting(room)) &&
           (before.unread !== room.unread || before.mentions !== room.mentions)) {
         changed.add(room.network)

@@ -7,9 +7,9 @@ mod dates;
 pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
-    AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
-    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DeviceState,
-    DirectControl, DirectDraft, DirectPanel, Edit, GateField, GatePanel, GateProblem,
+    AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, BlowfishForm, ChannelPanel,
+    Choice, CommandItem, ComposerBody, ComposerPanel, Control, ConversationForm, Destination,
+    DeviceState, DirectControl, DirectDraft, DirectPanel, Edit, GateField, GatePanel, GateProblem,
     MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
     MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
     MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm,
@@ -97,6 +97,7 @@ pub struct Channel {
     pub behind: bool,
     pub badge: Option<Badge>,
     pub waiting: bool,
+    pub key_mark: Option<String>,
 }
 #[derive(Deserialize, Debug)]
 pub struct Topic {
@@ -420,6 +421,7 @@ pub struct Row {
     pub mark: Option<RoleMark>,
     pub actions: Option<MessageActions>,
     pub relay: Option<RelayAction>,
+    pub secrecy: Option<SecrecyTag>,
     pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
     pub links: Vec<TextLink>,
@@ -447,6 +449,12 @@ impl Row {
     pub fn urls(&self) -> impl Iterator<Item = &str> {
         self.links.iter().filter_map(TextLink::url)
     }
+}
+
+#[derive(Deserialize)]
+pub struct SecrecyTag {
+    pub label: String,
+    pub hint: String,
 }
 
 #[derive(Deserialize)]

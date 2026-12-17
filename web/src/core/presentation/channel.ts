@@ -8,7 +8,7 @@ export function topicText(draft: string) {
   return draft.replace(/[\r\n]+/g, " ")
 }
 
-export function topicEditor(current: string, draft: string, topicLock: boolean, may: readonly ModerationKind[]) {
+export function topicEditor(current: string, draft: string, topicLock: boolean, may: readonly ModerationKind[], sealed = false) {
   const locked = topicLock && !may.includes("topicLock")
   const input = topicText(draft)
   const text = input.trim()
@@ -18,6 +18,6 @@ export function topicEditor(current: string, draft: string, topicLock: boolean, 
     hint: locked ? "The topic is locked. Only channel operators can change it." : "",
     placeholder: locked ? "No topic." : "What the channel is about.",
     action: text === "" && current !== "" ? "Clear the topic" : "Save the topic",
-    request: locked || text === current.trim() ? null : { kind: "topic" as const, text },
+    request: locked || text === current.trim() ? null : { kind: "topic" as const, text, sealed },
   }
 }

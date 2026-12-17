@@ -1,6 +1,9 @@
 import {
+  blowfishUnsupported,
+  blowfishWaiting,
   defaultPreferences,
   isConversational,
+  keyCommand,
   operatorCommand,
   operatorHint,
   operatorName,
@@ -89,6 +92,7 @@ export type SessionState = {
   readonly link: Link
   readonly offline: boolean
   readonly synced: boolean
+  readonly blowfish: boolean
   readonly networks: readonly NetworkStatus[]
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
@@ -226,6 +230,7 @@ const initial: SessionState = {
   link: "idle",
   offline: false,
   synced: false,
+  blowfish: false,
   networks: [],
   buffers: [],
   active: null,
@@ -295,6 +300,9 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  const heldSends = new Map<string, { buffer: BufferId; attempt: number }>()
+  let keysKept: boolean | null = null
+  const keysRefusal = () => new Error(keysKept === null ? blowfishWaiting : blowfishUnsupported)
   const uploadQueues = new Map<BufferId, { total: number; done: number; tail: Promise<void> }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
@@ -494,6 +502,7 @@ export function createSession(options: SessionOptions): Session {
     stream = null
     for (const resend of resends.values()) resend.cancel()
     resends.clear()
+    heldSends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
   }
@@ -874,11 +883,19 @@ export function createSession(options: SessionOptions): Session {
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
+          blowfish: event.snapshot.blowfish ?? false,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        keysKept = event.snapshot.blowfish ?? false
+        for (const [tag, held] of [...heldSends]) {
+          heldSends.delete(tag)
+          resends.get(tag)?.cancel()
+          resends.delete(tag)
+          transmit(held.buffer, tag, held.attempt)
+        }
         refreshQuiet()
         restoreBookmarks(event.snapshot.bookmarks)
         if (!event.resumed) {
@@ -971,6 +988,7 @@ export function createSession(options: SessionOptions): Session {
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     updateLink(status)
+    if (status !== "live") keysKept = null
     if (status === "live" && was !== "live") {
       if (was === "reconnecting") resume()
       for (const buffer of state.timelines.keys()) {
@@ -1003,8 +1021,19 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     dispatch(buffer, { type: "resend", tag })
+    if (pending.sealed && keysKept !== true) {
+      if (keysKept === false || attempt >= sendAttempts) {
+        dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: keysKept === false ? blowfishUnsupported : blowfishWaiting })
+        return
+      }
+      dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: blowfishWaiting })
+      heldSends.set(tag, { buffer, attempt })
+      retryLater(buffer, tag, attempt)
+      return
+    }
     const refused = requestFailure()
-    api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote }).then(
+    const sealed = pending.sealed ? { sealed: true as const } : {}
+    api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote, ...sealed }).then(
       (result) => {
         if (sender !== accountRevision) return
         if (result.partial) patch({ notice: "Only the first lines of that message were sent." })
@@ -1027,18 +1056,24 @@ export function createSession(options: SessionOptions): Session {
         const retryable = error instanceof ApiError && error.retryable
         const reason = error instanceof Error ? error.message : "The message could not be sent."
         if (!retryable || attempt >= sendAttempts) {
-          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
+          const unsealed = error instanceof ApiError && error.status === 412 ? { unsealed: true as const } : {}
+          dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason, ...unsealed })
           return
         }
         dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
-        const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
-        const cancel = later(() => {
-          resends.delete(tag)
-          transmit(buffer, tag, attempt + 1)
-        }, delay)
-        resends.set(tag, { buffer, attempt: attempt + 1, cancel })
+        retryLater(buffer, tag, attempt)
       },
     )
+  }
+
+  const retryLater = (buffer: BufferId, tag: string, attempt: number) => {
+    const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
+    const cancel = later(() => {
+      resends.delete(tag)
+      heldSends.delete(tag)
+      transmit(buffer, tag, attempt + 1)
+    }, delay)
+    resends.set(tag, { buffer, attempt: attempt + 1, cancel })
   }
 
   const enter = (buffer: BufferId) => {
@@ -1092,10 +1127,11 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const command = async (buffer: BufferId, text: string, follow?: true) => {
-    const line = text.trimStart()
+    const line = text.replace(/^[\p{White_Space}\uFEFF]+/u, "")
     if (line === "") {
       return
     }
+    if (keysKept !== true && keyCommand(line)) throw keysRefusal()
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)
@@ -1370,6 +1406,7 @@ export function createSession(options: SessionOptions): Session {
         status: "sending",
         quote: draft.quote,
         reply: draft.replyTo,
+        ...(bufferOf(buffer)?.cipher === undefined ? {} : { sealed: true as const }),
       }
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)
@@ -1379,7 +1416,8 @@ export function createSession(options: SessionOptions): Session {
     cancelOperator: () => patch({ operatorPrompt: null }),
     attach,
     resend(buffer, tag) {
-      if (failedSend(buffer, tag)) transmit(buffer, tag, 1)
+      if (!failedSend(buffer, tag)) return
+      transmit(buffer, tag, 1)
     },
     discard(buffer, tag) {
       if (!failedSend(buffer, tag)) return false
@@ -1546,6 +1584,7 @@ export function createSession(options: SessionOptions): Session {
       await api.setRelay(buffer, nick, relay)
     },
     async moderate(buffer, action) {
+      if (action.sealed && keysKept !== true) throw keysRefusal()
       const connection = stream
       const refused = requestFailure()
       try {

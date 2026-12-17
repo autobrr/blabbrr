@@ -1,4 +1,5 @@
 import type { Buffer, NetworkStatus } from "@/protocol"
+import { blowfishLabel } from "./blowfish.ts"
 import { quietTitle } from "./quiet.ts"
 import type { SettingsSection } from "./settings"
 
@@ -26,7 +27,7 @@ export const shortcuts = [
 export const jumpTitle = "Jump to a channel or an action"
 export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
-export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "Shortcuts", "Quiet", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
+export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "Shortcuts", "Quiet", "Modes", "Blowfish", "Add", "Themes", "Settings", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
 export type Docking = { channels: boolean; people: boolean | null }
 type Command = Exclude<Destination, "Room" | "Settings">
@@ -49,7 +50,7 @@ function toggle<K extends "channels" | "people">(target: "Channels" | "People", 
   return entry(target, key, title, title.toLowerCase() + " " + terms)
 }
 
-function entries(channel: boolean, docking: Docking | null) {
+function entries(channel: boolean, keyable: boolean, docking: Docking | null) {
   return [
     entry("Search", "search", "Search history", "search history", panelKeys.search),
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
@@ -58,6 +59,7 @@ function entries(channel: boolean, docking: Docking | null) {
     entry("Quiet", "quiet", quietTitle, "do not disturb dnd pause resume alerts notifications"),
     entry("Shortcuts", "shortcuts", shortcutsTitle, "keyboard shortcuts keys help", panelKeys.shortcuts),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
+    keyable ? entry("Blowfish", "blowfish", blowfishLabel, "blowfish key fish encryption encrypt setkey keyx") : null,
     entry("Add", "add", "Add a network", "add a network tracker"),
     entry("Themes", "appearance", "Change the theme", "appearance theme colours light dark"),
     settings(null, "settings", "Settings", "settings preferences options", panelKeys.settings),
@@ -73,9 +75,9 @@ function entries(channel: boolean, docking: Docking | null) {
   ].filter((item) => item !== null)
 }
 
-export function actions(score: Score, query: string, channel: boolean, docking: Docking | null): Action[] {
+export function actions(score: Score, query: string, channel: boolean, keyable: boolean, docking: Docking | null): Action[] {
   const wanted = query.trim()
-  const items = entries(channel, docking)
+  const items = entries(channel, keyable, docking)
   const ranked: Action[] = rank(items, wanted, (item) => score(item.terms, wanted)).map(item => item.action)
   if (wanted) ranked.push({ target: "SearchFor", key: "history", title: 'Search history for "' + wanted + '"' })
   return ranked

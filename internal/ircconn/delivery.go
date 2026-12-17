@@ -195,11 +195,19 @@ func (s *Session) dropAwaitedLocked() []*awaited {
 	return dropped
 }
 
-func (s *Session) transmit(ctx context.Context, command, target, payload string, tags map[string]string, patience time.Duration) (receipt, error) {
+func (s *Session) transmit(ctx context.Context, command, target, payload string, tags map[string]string, patience time.Duration, allowed func() bool) (receipt, error) {
 	echoed := s.negotiated(echoCap)
 	labeled := s.negotiated(labelCap) && s.negotiated(batchCap)
+	submit := func(send func() error) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !allowed() {
+			return ErrKeyChanged
+		}
+		return send()
+	}
 	if !echoed && !labeled {
-		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
+		return receipt{}, submit(func() error { return s.conn.SendWithTags(tags, command, target, payload) })
 	}
 	entry := &awaited{command: command, target: target, payload: payload, waiting: true, result: make(chan receipt, 1)}
 	if !labeled {
@@ -209,12 +217,12 @@ func (s *Session) transmit(ctx context.Context, command, target, payload string,
 	if echoed && s.isSelf(target) {
 		delivered = s.expect(&awaited{command: command, target: target, payload: payload})
 	}
-	var err error
-	if labeled {
-		err = s.conn.SendWithLabel(func(answer *ircevent.Batch) { s.onLabeled(entry, answer) }, tags, command, target, payload)
-	} else {
-		err = s.conn.SendWithTags(tags, command, target, payload)
-	}
+	err := submit(func() error {
+		if labeled {
+			return s.conn.SendWithLabel(func(answer *ircevent.Batch) { s.onLabeled(entry, answer) }, tags, command, target, payload)
+		}
+		return s.conn.SendWithTags(tags, command, target, payload)
+	})
 	if err != nil {
 		s.unexpect(entry, delivered)
 		return receipt{}, err
@@ -296,13 +304,23 @@ func refuses(message ircmsg.Message) bool {
 }
 
 func (s *Session) whisper(target, text string) error {
+	marks := statusPrefixes(s.conn.ISupport())
+	text, keys, err := s.sealedFor(target, text)
+	if err != nil {
+		return err
+	}
 	var entries []*awaited
 	if s.negotiated(echoCap) {
 		for each := range strings.SplitSeq(target, ",") {
 			entries = append(entries, s.expect(&awaited{command: "PRIVMSG", target: each, payload: text, hidden: true, private: true}))
 		}
 	}
-	err := s.conn.Privmsg(target, text)
+	s.mu.Lock()
+	err = ErrKeyChanged
+	if s.sameKeysLocked(target, marks, keys) {
+		err = s.conn.Privmsg(target, text)
+	}
+	s.mu.Unlock()
 	if err != nil {
 		s.unexpect(entries...)
 	}

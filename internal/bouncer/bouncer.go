@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,7 @@ var (
 	ErrStopped     = errors.New("bouncer: stopped")
 	ErrPartialSend = errors.New("bouncer: only part of the message was sent")
 	ErrRefused     = errors.New("bouncer: the server refused the message")
+	ErrKeyRemoved  = fmt.Errorf("%w", ErrRefused)
 )
 
 const (
@@ -55,6 +57,7 @@ type SendRequest struct {
 	ClientTag string
 	ReplyTo   domain.MessageID
 	Quote     QuoteMode
+	Sealed    bool
 }
 
 type ReplyPlan struct {
@@ -68,6 +71,7 @@ type Snapshot struct {
 	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
+	Blowfish    bool                   `json:"blowfish"`
 }
 
 type Options struct {
@@ -120,6 +124,7 @@ type network struct {
 	position    int
 	status      domain.NetworkStatus
 	buffers     map[string]domain.BufferID
+	keys        map[string]domain.CipherKey
 	site        string
 	awaySlot    chan struct{}
 	away        string
@@ -248,7 +253,7 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences()}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), Blowfish: true}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -376,6 +381,7 @@ func newNetwork(saved domain.Network) *network {
 		config:   saved.Config,
 		position: saved.Position,
 		buffers:  make(map[string]domain.BufferID),
+		keys:     make(map[string]domain.CipherKey),
 		awaySlot: make(chan struct{}, 1),
 		status:   domain.NetworkStatus{ID: saved.ID, Name: saved.Config.Name, Phase: domain.PhaseConnecting, Nick: saved.Config.Nick, Muted: saved.Muted},
 	}
@@ -383,6 +389,11 @@ func newNetwork(saved domain.Network) *network {
 
 func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
 	running := newNetwork(saved)
+	keys, err := b.store.CipherKeys(ctx, saved.ID)
+	if err != nil {
+		return err
+	}
+	running.keys = keys
 	var created []domain.Event
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
@@ -423,7 +434,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	b.mu.Lock()
 	running.generation++
 	generation := running.generation
-	config, away := running.config, running.away
+	config, away, keys := running.config, running.away, maps.Clone(running.keys)
 	b.mu.Unlock()
 	for _, field := range []domain.SecretField{domain.SecretAccountPassword, domain.SecretServerPassword} {
 		if !config.Secrets.Readable(field) {
@@ -432,7 +443,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 		}
 	}
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
-	connection := b.connection(config, channels, away, func(support ircconn.Support) {
+	connection := b.connection(config, channels, away, keys, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
 	connection.BeginOnce, connection.OnceSent = sink.beginOnce, sink.onceSent
@@ -443,7 +454,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	b.settle(running, domain.PhaseConnecting, "")
 }
 
-func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Channel, away string, onSupport func(ircconn.Support)) ircconn.Config {
+func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Channel, away string, keys map[string]domain.CipherKey, onSupport func(ircconn.Support)) ircconn.Config {
 	invites, problems := config.InviteLines(false)
 	once, onceProblems := config.InviteBatch(true)
 	problems = append(problems, onceProblems...)
@@ -465,6 +476,7 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 		Problems:        problems,
 		Channels:        channels,
 		Ignored:         config.Ignored,
+		Keys:            keys,
 		Away:            away,
 		Timing:          b.options.Timing,
 	}

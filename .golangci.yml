@@ -97,12 +97,25 @@ linters:
             - github.com/s0up4200/blabbrr/internal/guard
             - github.com/s0up4200/blabbrr/internal/roster
             - github.com/s0up4200/blabbrr/internal/moderation
+            - github.com/s0up4200/blabbrr/internal/fish
             - github.com/ergochat/irc-go
             - golang.org/x/time/rate
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "ircconn keeps one IRC connection alive and reports lines to its Sink; the bouncer stores them" }
             - { pkg: github.com/s0up4200/blabbrr/internal/hub, desc: "ircconn reports to its Sink; the bouncer publishes" }
             - { pkg: github.com/s0up4200/blabbrr/internal/presets, desc: "a preset becomes a domain.NetworkConfig in presets.Preset.Plan; ircconn takes only the finished config" }
+        fish-imports-only-the-standard-library-and-blowfish:
+          list-mode: strict
+          files: ["**/internal/fish/**"]
+          allow:
+            - $gostd
+            - golang.org/x/crypto/blowfish
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "fish is text in, text out, so the cipher and the key exchange run in a test with no connection; ircconn decides which line is sealed with which key" }
+        blowfish-stays-behind-fish:
+          files: [$all, "!**/internal/fish/**"]
+          deny:
+            - { pkg: golang.org/x/crypto/blowfish, desc: "only fish touches the Blowfish cipher, in the one format other IRC clients read; seal and open with a fish.Cipher" }
         roster-imports-only-domain-and-guard:
           list-mode: strict
           files: ["**/internal/roster/**", "!$test"]

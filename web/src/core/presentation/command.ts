@@ -73,6 +73,7 @@ const commands: readonly Command[] = [
   ["/part", "[#channel] [reason]", "Leave a channel."],
   ["/invite", "nick [#channel]", "Invite someone to a channel."],
   ["/topic", "new topic", "Change this channel’s topic.", "channel"],
+  ["/topic+", "new topic, encrypted", "Set an encrypted topic. Needs a saved Blowfish key.", "channel"],
   ["/mode", "[#channel] modes", "Change modes. Flags vary by server."],
   ["/kick", "nick [reason]", "Remove someone from this channel.", "channel"],
   ["/ban", "nick or mask", "Set a channel ban.", "channel"],
@@ -84,6 +85,9 @@ const commands: readonly Command[] = [
   ["/devoice", "nick", "Remove someone’s voice in this channel.", "channel"],
   ["/op", "nick", "Grant channel operator status.", "channel"],
   ["/deop", "nick", "Remove channel operator status.", "channel"],
+  ["/setkey", "[nick or #channel] [cbc:]key", "Save a Blowfish key for a conversation."],
+  ["/delkey", "[nick or #channel]", "Remove a Blowfish key."],
+  ["/keyx", "[nick]", "Exchange a Blowfish key in a private chat."],
   ["/quote", "raw IRC line", "Send one IRC line to the server."],
   ["/raw", "raw IRC line", "Send one IRC line to the server."],
   ["/leave", "[#channel] [reason]", "Leave a channel."],
@@ -111,10 +115,12 @@ const commands: readonly Command[] = [
   operator("/unzline", "IP", "Remove an IP ban."),
 ]
 
-export function commandSuggestions(prefix: string, room: string) {
+const keyCommands = ["/topic+", "/setkey", "/delkey", "/keyx"]
+
+export function commandSuggestions(prefix: string, room: string, blowfish = true) {
   const match = prefix.toLowerCase()
   const choices = commands.filter(([name, , , scope]) =>
-    name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")))
+    name.startsWith(match) && (!scope || scope === room || (scope === "conversation" && room !== "server")) && (blowfish || !keyCommands.includes(name)))
   return room === "query" ? choices.map((entry) => entry[0] === "/whois" ? ["/whois", "[nick]", entry[2]] as const : entry) : choices
 }
 
@@ -123,11 +129,11 @@ export function recallable(text: string, room: string) {
   if (!line || /[\r\n]/.test(text)) return false
   if (room === "query" && /^(?:identify|register|ghost|recover|release|regain|login|auth|set\s+password)\s/i.test(line)) return false
   if (!line.startsWith("/") || line.startsWith("//")) return true
-  return /^\/(?:me|part|leave|invite|topic|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close|nick|whois|away|back|ignore|unignore|list)(?:\s|$)/i.test(line)
+  return /^\/(?:me|part|leave|invite|topic\+?|kick|k|ban|unban|kickban|kb|quiet|unquiet|voice|devoice|op|deop|close|nick|whois|away|back|ignore|unignore|list)(?:\s|$)/i.test(line)
     || /^\/(?:join|j|query)\s+\S+$/i.test(line)
 }
 
 export function isCommand(text: string): boolean {
-  const line = text.trimStart()
+  const line = text.replace(/^[\p{White_Space}\uFEFF]+/u, "")
   return line.startsWith("/") && !line.startsWith("//") && !/^\/me(\s|$)/i.test(line)
 }

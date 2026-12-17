@@ -126,11 +126,12 @@ export function mentionPanel(
   speakers: readonly string[],
   self: string,
   loading: boolean,
+  blowfish = true,
 ) {
   if (!query) return null
   if (query.command) {
     const { stem, start } = query
-    const options = commandSuggestions(stem, room.kind).map(([nick, activity, hint]) => ({
+    const options = commandSuggestions(stem, room.kind, blowfish).map(([nick, activity, hint]) => ({
       nick, activity, hint, mark: null,
       highlight: { before: "", text: nick.slice(0, stem.length), after: nick.slice(stem.length) },
     }))
@@ -194,10 +195,10 @@ export function createMentionPicker() {
     stem: string
     panel: ReturnType<typeof mentionPanel>
   } | undefined
-  return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean) => {
+  return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean, blowfish = true) => {
     const mention = mentionAt(draft.text, draft.caret)
     if (!mention || mention.start === draft.dismissed) return null
-    if (mention.command) return mentionPanel(room, mention, undefined, [], self, false)
+    if (mention.command) return mentionPanel(room, mention, undefined, [], self, false, blowfish)
     const { start, stem } = mention
     const chunks = timeline?.chunks
     if (last && last.chunks === chunks && last.members === members && last.self === self && last.loading === loading &&
@@ -205,7 +206,7 @@ export function createMentionPicker() {
       return last.panel
     }
     const speakers = last && last.chunks === chunks ? last.speakers : recentSpeakers(timeline).map((m) => m.nick)
-    const panel = mentionPanel(room, mention, members, speakers, self, loading)
+    const panel = mentionPanel(room, mention, members, speakers, self, loading, blowfish)
     last = { chunks, speakers, members, room, self, loading, start, stem, panel }
     return panel
   }

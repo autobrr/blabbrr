@@ -101,7 +101,10 @@ impl Window {
                 LinkSource::Message(m.id),
                 &item.pieces,
                 &item.links,
-                action.then_some((&m.nick, item.mark.as_ref())),
+                Lead {
+                    author: action.then_some((&m.nick, item.mark.as_ref())),
+                    tag: item.secrecy.as_ref(),
+                },
                 TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
                 ink,
             )
@@ -284,15 +287,24 @@ fn readable(color: Color, background: bool) -> Color {
     Color::from_oklab([l.clamp(low, high), a * scale, b * scale, alpha])
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) struct Lead<'a> {
+    pub author: Option<(&'a str, Option<&'a RoleMark>)>,
+    pub tag: Option<&'a blabbrr_core::SecrecyTag>,
+}
+
 #[derive(Default)]
 pub(super) struct Inline {
     pub body: String,
     pub spans: Vec<rune::Span>,
     pub links: Vec<Anchor>,
     pub strikes: Vec<(usize, usize, Option<Color>)>,
+    pub tag: std::ops::Range<usize>,
+    pub lead: usize,
 }
 
 pub(super) fn inline(
+    tag: Option<&str>,
     pieces: &[blabbrr_core::Piece],
     links: &[TextLink],
     author: Option<(&str, Option<&RoleMark>)>,
@@ -300,11 +312,26 @@ pub(super) fn inline(
     ink: Color,
 ) -> Inline {
     let mut line = Inline::default();
+    if let Some(tag) = tag {
+        line.body.push('\u{a0}');
+        line.tag = line.body.len()..line.body.len() + tag.len();
+        line.body.push_str(tag);
+        let mut span = rune::Span::new(line.tag.start, line.tag.end)
+            .weight(500.)
+            .color(dim());
+        span.size = Some(layout::MSGTAG * size);
+        span.bg = Some(muted());
+        span.bg_pad = 4.;
+        line.spans.push(span);
+        line.body.push_str("  ");
+        line.lead = line.body.len();
+    }
     if let Some((name, mark)) = author {
         if let Some(mark) = mark {
+            let start = line.body.len();
             line.body.push_str(&mark.symbol);
             line.spans.push(
-                rune::Span::new(0, line.body.len())
+                rune::Span::new(start, line.body.len())
                     .weight(650.)
                     .color(role_ink(mark)),
             );
@@ -452,19 +479,27 @@ impl Window {
         source: LinkSource,
         pieces: &[blabbrr_core::Piece],
         links: &[TextLink],
-        author: Option<(&str, Option<&RoleMark>)>,
+        lead: Lead<'_>,
         font: TextStyle,
         ink: Color,
     ) -> El {
-        let line = inline(pieces, links, author, font.size, ink);
+        let Lead { author, tag } = lead;
+        let label = tag.map(|tag| tag.label.as_str());
+        let line = inline(label, pieces, links, author, font.size, ink);
         let mut text = text(line.body)
             .font(font)
             .color(ink)
             .w_full()
             .wrap_anywhere()
             .selectable_text(true);
+        if let Some(tag) = tag {
+            text = text
+                .text_help(line.tag.clone(), &tag.hint)
+                .uncopied(0..line.lead)
+                .a11y_replace(0..line.lead, format!("{} ", tag.label));
+        }
         if let Some((_, Some(mark))) = author {
-            text = text.text_help(0..mark.symbol.len(), &mark.title);
+            text = text.text_help(line.lead..line.lead + mark.symbol.len(), &mark.title);
         }
         text = text.spans(line.spans).strikes(line.strikes);
         if line.links.is_empty() {

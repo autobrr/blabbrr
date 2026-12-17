@@ -82,6 +82,7 @@ impl Window {
     fn submit_network(&mut self, tx: &mut Tx) {
         match self.screen {
             Screen::Conversation { .. } => self.submit_conversation(),
+            Screen::Blowfish(_) => self.submit_blowfish(),
             Screen::Setup => self.create(tx),
             Screen::Soju => self.submit_soju(tx),
             _ => self.save_network(tx),
@@ -208,6 +209,9 @@ impl Window {
         if self.screen == Screen::Setup {
             let field = key.to_owned();
             input = input.on_input_change(move |s: &mut Window, _| s.update_setup(&field));
+        }
+        if matches!(self.screen, Screen::Blowfish(_)) {
+            input = input.on_input_change(|s: &mut Window, _| s.form.error.clear());
         }
         if !secret {
             return input;

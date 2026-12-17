@@ -78,6 +78,28 @@ type Message struct {
 	Style      []Span      `json:"style,omitempty"`
 	Role       Role        `json:"role,omitempty"`
 	Via        string      `json:"via,omitempty"`
+	Secrecy    Secrecy     `json:"secrecy,omitempty"`
+}
+
+type Secrecy string
+
+const (
+	SecrecyPlain  Secrecy = "plain"
+	SecrecySealed Secrecy = "sealed"
+)
+
+type CipherMode string
+
+const (
+	CipherECB CipherMode = "ecb"
+	CipherCBC CipherMode = "cbc"
+)
+
+type CipherKey struct {
+	Secret     string
+	Mode       CipherMode
+	Exchanged  bool
+	Unreadable bool
 }
 
 func (m Message) Relayed(speaker string, cut int) Message {
@@ -158,13 +180,15 @@ type Buffer struct {
 	Mentions       int           `json:"mentions"`
 	Topic          Topic         `json:"topic,omitzero"`
 	Previews       PreviewChoice `json:"previews,omitzero"`
+	Cipher         CipherMode    `json:"cipher,omitempty"`
 }
 
 type Topic struct {
-	Text  string    `json:"text"`
-	Style []Span    `json:"style,omitempty"`
-	By    string    `json:"by,omitempty"`
-	At    UnixMilli `json:"at,omitzero"`
+	Text   string    `json:"text"`
+	Style  []Span    `json:"style,omitempty"`
+	By     string    `json:"by,omitempty"`
+	At     UnixMilli `json:"at,omitzero"`
+	Sealed bool      `json:"sealed,omitzero"`
 }
 
 type NetworkPhase string

@@ -1,4 +1,4 @@
-import { startOfDay, buildRows, messageActions, relayAction, messageBody, sameMessageLayout, type MessageLayout, type Activity } from "@/core/presentation"
+import { startOfDay, buildRows, messageActions, relayAction, messageBody, sameMessageLayout, secrecyTag, type MessageLayout, type Activity } from "@/core/presentation"
 import { nickIndex, roleMark, trackNicks, transcriptNames, type RoleMark } from "@/core/roster"
 import { rowBlocks, type RowBlock, type Timeline } from "@/core/timeline"
 import type { Buffer, Message, Member, StatusMode } from "@/protocol"
@@ -12,6 +12,7 @@ type NativeRow = Partial<ReturnType<typeof messageBody>> & {
   mark?: RoleMark | null
   actions?: ReturnType<typeof messageActions>
   relay?: ReturnType<typeof relayAction>
+  secrecy?: ReturnType<typeof secrecyTag>
   activity?: Activity
 }
 
@@ -144,6 +145,7 @@ function projectBlock(segments: Segment[], block: Block, context: Context, cache
         mark: row.lead ? roleMark(m.role) : null,
         actions: messageActions(m, row.showReply),
         relay: relayAction(m),
+        secrecy: secrecyTag(m),
         ...messageBody(m, row.showReply, find),
       })
     }

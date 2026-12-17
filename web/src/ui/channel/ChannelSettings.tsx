@@ -57,6 +57,7 @@ function Body({ id }: { readonly id: BufferId }) {
   const session = useSession()
   const lookups = useLookups()
   const topic = useSessionState((state) => state.buffers.find((entry) => entry.id === id)?.topic?.text ?? "")
+  const sealed = useSessionState((state) => state.buffers.find((entry) => entry.id === id)?.topic?.sealed === true)
   const editor = useMemo(() => openEditor(id, session, lookups), [id, lookups, session])
   const { data, error, changes } = useSyncExternalStore(editor.subscribe, editor.get)
   const outside = useSessionState((state) => channelSettings.lastOutsideChange(state.timelines.get(id)))
@@ -84,7 +85,7 @@ function Body({ id }: { readonly id: BufferId }) {
   const modes = settings && channelSettings.modes(settings, may)
   return (
     <div className="sheet-body channel-settings">
-      <TopicField current={topic} topicLock={settings?.topicLock ?? false} may={may} change={changes.get("topic")} act={act} />
+      <TopicField current={topic} sealed={sealed} topicLock={settings?.topicLock ?? false} may={may} change={changes.get("topic")} act={act} />
       {!data && error === undefined && (
         <div className="skeleton" role="status" aria-label="Asking the server how the channel is set">
           <span />
@@ -106,12 +107,22 @@ function Body({ id }: { readonly id: BufferId }) {
   )
 }
 
-function useDraft(current: string): readonly [string, (text: string) => void] {
+function useSealedTopics(current: string, sealed: boolean) {
+  const [seen, setSeen] = useState<readonly string[]>(() => channelSettings.sealedTopics([], { text: current, sealed }))
+  const more = channelSettings.sealedTopics(seen, { text: current, sealed })
+  if (more !== seen) {
+    setSeen(more)
+  }
+  return more
+}
+
+function useDraft(current: string): readonly [string, (text: string) => void, string] {
   const [draft, setDraft] = useState({ text: current, base: current })
-  if (channelSettings.followDraft(draft.base, draft.text, current)) {
+  const follow = channelSettings.followDraft(draft.base, draft.text, current)
+  if (follow) {
     setDraft({ text: current, base: current })
   }
-  return [draft.text, (text: string) => setDraft((was) => ({ ...was, text }))]
+  return [follow ? current : draft.text, (text: string) => setDraft((was) => ({ ...was, text })), follow ? current : draft.base]
 }
 
 function Failure({ change }: { readonly change: Change | undefined }) {
@@ -127,10 +138,11 @@ const stateOf = (change: Change | undefined) => ({
   "data-landed": change?.state === "landed" ? "" : undefined,
 })
 
-function TopicField({ current, topicLock, may, change, act }: { readonly current: string; readonly topicLock: boolean; readonly may: readonly ModerationKind[]; readonly change: Change | undefined; readonly act: Act }) {
+function TopicField({ current, sealed, topicLock, may, change, act }: { readonly current: string; readonly sealed: boolean; readonly topicLock: boolean; readonly may: readonly ModerationKind[]; readonly change: Change | undefined; readonly act: Act }) {
   const headingId = useId()
-  const [draft, setDraft] = useDraft(current)
-  const { locked, hint, placeholder, action, request } = topicEditor(current, draft, topicLock, may)
+  const [draft, setDraft, base] = useDraft(current)
+  const seen = useSealedTopics(current, sealed)
+  const { locked, hint, placeholder, action, request } = topicEditor(current, draft, topicLock, may, seen.includes(base))
   const sending = change?.state === "sending"
   const save = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault()

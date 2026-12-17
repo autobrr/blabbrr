@@ -49,7 +49,7 @@ export function replyExplanation(value: string | undefined) {
 }
 
 export function composerPanel(
-  buffer: Pick<Buffer, "kind" | "name" | "closed">,
+  buffer: Pick<Buffer, "kind" | "name" | "closed" | "cipher">,
   network: Pick<NetworkStatus, "name" | "phase"> | null,
   text: string,
   running: boolean,
@@ -70,7 +70,7 @@ export function composerPanel(
   const operator = operatorCommand(text)
   const command = server || isCommand(text) || operator !== null
   const delivery = command ? "Commands won’t be retried." : "What you send now goes out when it is back."
-  const message = `Message ${buffer.name}`
+  const message = `Message ${buffer.name}${buffer.cipher === undefined ? "" : " with Blowfish"}`
   return {
     kind: "write",
     server,

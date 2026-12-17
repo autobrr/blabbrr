@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -81,7 +83,29 @@ func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channe
 	if err != nil {
 		return Moderated{}, err
 	}
-	err = b.offline(session.Moderate(ctx, channel, action))
+	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" {
+		switch seen, err := session.TopicSealed(channel); {
+		case errors.Is(err, ircconn.ErrTopicUnknown):
+			return Moderated{}, fmt.Errorf("%w: blabbrr has not read the topic of %s yet and cannot tell whether a new one has to be encrypted. Try again in a moment, or encrypt it with /topic+", ErrRefused, channel)
+		case err != nil:
+			return Moderated{}, b.offline(err)
+		case seen.Sealed, action.Sealed != nil && *action.Sealed && seen.Key != (domain.CipherKey{}):
+			return b.sealTopic(ctx, network, channel, action.Text, &seen)
+		case action.Sealed == nil && seen.Known:
+			return Moderated{}, fmt.Errorf("%w: this version of the app cannot say whether a topic edited in the channel settings has to stay encrypted, and %s has a Blowfish key. Update the app, or set the topic with /topic", ErrRefused, channel)
+		default:
+			return b.enact(ctx, session, network, channel, action, &seen)
+		}
+	}
+	return b.enact(ctx, session, network, channel, action, nil)
+}
+
+func (b *Bouncer) enact(ctx context.Context, session *ircconn.Session, network domain.NetworkID, channel string, action moderation.Action, seen *ircconn.TopicState) (Moderated, error) {
+	moderate := func() error { return session.Moderate(ctx, channel, action) }
+	if seen != nil {
+		moderate = func() error { return session.ModerateAfter(ctx, channel, action, *seen) }
+	}
+	err := b.offline(moderate())
 	if errors.Is(err, moderation.ErrNoAnswer) {
 		return Moderated{Note: moderation.Sentence(err)}, nil
 	}

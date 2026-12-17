@@ -41,7 +41,7 @@ impl Window {
                 conversation::LinkSource::Topic,
                 &topic.pieces,
                 &topic.links,
-                None,
+                conversation::Lead::default(),
                 if topic.motd { font.mono() } else { font },
                 foreground(),
             )

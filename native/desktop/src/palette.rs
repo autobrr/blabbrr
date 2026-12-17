@@ -74,6 +74,11 @@ impl Window {
                     self.show(Screen::Modes(id), tx)
                 }
             }
+            Blowfish => {
+                if let Some(id) = self.chat.active {
+                    self.show(Screen::Blowfish(id), tx)
+                }
+            }
             Themes => self.show(Screen::Themes, tx),
             Add => self.show(Screen::Add, tx),
             Settings => {

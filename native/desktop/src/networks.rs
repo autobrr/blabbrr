@@ -1,4 +1,5 @@
 use super::*;
+mod blowfish;
 mod drag;
 pub(super) use drag::NetworkDrag;
 mod direct;
@@ -543,6 +544,7 @@ impl Window {
             c.muted,
             c.pinned,
             &c.badge,
+            &c.key_mark,
             grouped,
             network,
         );
@@ -601,6 +603,14 @@ impl Window {
             );
             if !selected {
                 button = button.hover(hover());
+            }
+            if let Some(mark) = &c.key_mark {
+                button = button.child(
+                    rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Blowfish), 13.)
+                        .key(format!("room-{id}-key"))
+                        .label(mark)
+                        .color(sidebar_colors().dim),
+                );
             }
             if !grouped && c.pinned {
                 button = button.child(

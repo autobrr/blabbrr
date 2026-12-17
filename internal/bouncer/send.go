@@ -112,9 +112,29 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandIgnore, commandUnignore:
 		note, err := b.ignore(ctx, buffer.Network, parsed.target, parsed.kind == commandIgnore)
 		return Sent{Note: note}, err
+	case commandSetKey:
+		note, err := b.setKey(ctx, buffer, parsed.target, parsed.cipher)
+		return Sent{Note: note}, err
+	case commandDropKey:
+		note, err := b.dropKey(ctx, buffer, parsed.target)
+		return Sent{Note: note}, err
+	case commandExchangeKey:
+		note, err := b.exchangeKey(ctx, buffer, parsed.target)
+		return Sent{Note: note}, err
+	case commandSealedTopic:
+		moderated, err := b.sealTopic(ctx, buffer.Network, parsed.target, parsed.text, nil)
+		return Sent{Note: moderated.Note}, err
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
+	if request.Sealed {
+		if _, err := b.sessionOf(buffer.Network); err != nil {
+			return Sent{}, err
+		}
+		if options.Key = b.keyOf(buffer.Network, buffer.Name); options.Key == nil {
+			return Sent{}, fmt.Errorf("%w: the Blowfish key of %s was removed after this message was written. Try again to send it unencrypted", ErrKeyRemoved, buffer.Name)
+		}
+	}
 	text := parsed.text
 	if request.ReplyTo != 0 {
 		target, err := b.reader.Message(ctx, request.ReplyTo)
@@ -155,10 +175,16 @@ func (b *Bouncer) offline(err error) error {
 		return fmt.Errorf("%w: %s", ErrRefused, refused.Reason)
 	}
 	switch {
+	case errors.Is(err, ircconn.ErrKeyChanged):
+		return fmt.Errorf("%w: the Blowfish key of this conversation just changed. Send it again", ErrRefused)
+	case errors.Is(err, ircconn.ErrTopicChanged):
+		return fmt.Errorf("%w: the Blowfish key or the encrypted topic of this channel just changed. Set the topic again", ErrRefused)
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
 	case errors.Is(err, ircconn.ErrEmpty):
 		return fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
+	case errors.Is(err, ircconn.ErrTooLong):
+		return fmt.Errorf("%w: the message is too long to send at once. Send it in shorter parts", ErrInvalid)
 	}
 	return err
 }
@@ -167,6 +193,9 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	session, err := b.sessionOf(id)
 	if err != nil {
 		return nil, err
+	}
+	if options.Key == nil {
+		options.Key = b.keyOf(id, target)
 	}
 	var (
 		stored   []domain.Message

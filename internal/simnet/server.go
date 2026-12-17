@@ -57,6 +57,9 @@ type Options struct {
 	NickLength   int
 	ListLimit    int
 	AwayLimit    int
+	StatusMsg    string
+	QuietTopics  bool
+	TopicCut     int
 }
 
 type Upstream struct {
@@ -94,6 +97,7 @@ type Server struct {
 	heard    func(Heard)
 	holding  bool
 	held     []func()
+	topics   *[]func()
 }
 
 type channel struct {
@@ -103,6 +107,7 @@ type channel struct {
 	topicAt     time.Time
 	inviteOnly  bool
 	topicLocked bool
+	withheld    bool
 	otherFlags  string
 	key         string
 	limit       int
@@ -287,6 +292,24 @@ func (s *Server) Part(nick, channelName, reason string) {
 	delete(ch.roles, domain.Fold(nick))
 }
 
+func (s *Server) Kick(by, channelName, nick, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channelLocked(channelName)
+	if _, present := ch.members[domain.Fold(nick)]; !present {
+		return
+	}
+	s.broadcastLocked(ch, nil, by, "KICK", ch.name, nick, reason)
+	delete(ch.members, domain.Fold(nick))
+	delete(ch.roles, domain.Fold(nick))
+}
+
+func (s *Server) WithholdNames(channelName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channelLocked(channelName).withheld = true
+}
+
 func (s *Server) Quit(nick, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -324,6 +347,25 @@ func (s *Server) Notice(nick, target, text string) {
 	s.deliver(nick, "NOTICE", target, text, nil)
 }
 
+func (s *Server) ReplayNotices(nick, target string, texts ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recipient := s.clientLocked(target)
+	if recipient == nil {
+		return
+	}
+	batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+	s.taggedLocked(recipient, nil, "BATCH", "+"+batch, "chathistory", nick)
+	for _, text := range texts {
+		message := s.stampLocked(nil).message(recipient, nick, "NOTICE", target, text)
+		message.SetTag("batch", batch)
+		if line, err := message.Line(); err == nil {
+			s.rawLocked(recipient, strings.TrimRight(line, "\r\n"))
+		}
+	}
+	s.taggedLocked(recipient, nil, "BATCH", "-"+batch)
+}
+
 func (s *Server) Away(nick, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -346,12 +388,34 @@ func (s *Server) ReleaseAnswers() {
 	s.held = nil
 }
 
+func (s *Server) HoldTopics() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topics == nil {
+		s.topics = &[]func(){}
+	}
+}
+
+func (s *Server) ReleaseTopics(count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topics == nil {
+		return
+	}
+	count = min(count, len(*s.topics))
+	changes := (*s.topics)[:count]
+	*s.topics = (*s.topics)[count:]
+	for _, change := range changes {
+		change()
+	}
+}
+
 func (s *Server) deliver(nick, command, target, text string, tags map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stamp := s.stampLocked(tags)
-	if domain.IsChannelName(target) {
-		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
+	if room := strings.TrimLeft(target, s.options.StatusMsg); domain.IsChannelName(room) {
+		if ch := s.channelLocked(room); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
 		}
 		return
@@ -481,6 +545,10 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 				s.joinLocked(c, name, key)
 			}
 		}
+	case "NAMES":
+		if c.registered && len(params) > 0 {
+			s.namesLocked(c, s.channelLocked(params[0]))
+		}
 	case "PART":
 		if c.registered && len(params) > 0 {
 			ch := s.channelLocked(params[0])
@@ -557,7 +625,12 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 		s.answerLocked(c, "", ircmsg.MakeMessage(nil, serverName, code, c.nick, text))
 	case "TOPIC":
-		if c.registered && len(params) > 0 {
+		switch {
+		case !c.registered || len(params) == 0:
+		case s.topics != nil && len(params) > 1:
+			kept := slices.Clone(params)
+			*s.topics = append(*s.topics, func() { s.topicLocked(c, kept) })
+		default:
 			s.topicLocked(c, params)
 		}
 	case "MODE":
@@ -752,7 +825,15 @@ func (s *Server) registerLocked(c *client) {
 	}
 	c.registered = true
 	s.numericLocked(c, "001", "Welcome to Simnet "+c.nick)
-	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	supported := []string{c.nick, "CASEMAPPING=" + cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=(" + roleModes + ")" + roleSymbols, "CHANMODES=" + listModes + ",k,l," + flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX"}
+	if s.options.StatusMsg != "" {
+		supported = append(supported, "STATUSMSG="+s.options.StatusMsg)
+	}
+	supported = append(supported[:1], slices.DeleteFunc(supported[1:], func(token string) bool {
+		name, _, _ := strings.Cut(token, "=")
+		return slices.Contains(s.options.Lacks, name)
+	})...)
+	s.sendLocked(c, "", "005", append(supported, "are supported by this server")...)
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
@@ -794,7 +875,14 @@ func (s *Server) topicLocked(c *client, params []string) {
 			s.numericLocked(c, "482", ch.name, "You're not channel operator")
 			return
 		}
-		s.setTopicLocked(ch, c.nick, params[1])
+		topic := params[1]
+		if s.options.TopicCut > 0 && len(topic) > s.options.TopicCut {
+			topic = topic[:s.options.TopicCut]
+		}
+		if s.options.QuietTopics && topic == ch.topic {
+			return
+		}
+		s.setTopicLocked(ch, c.nick, topic)
 		return
 	}
 	s.topicReplyLocked(c, ch)
@@ -836,9 +924,16 @@ func (s *Server) joinLocked(c *client, name, key string) {
 	ch.members[folded] = c.nick
 	s.joinedLocked(ch, c.nick)
 	s.grantAccessLocked(ch, c.nick)
+	if ch.withheld {
+		return
+	}
 	if ch.topic != "" {
 		s.topicReplyLocked(c, ch)
 	}
+	s.namesLocked(c, ch)
+}
+
+func (s *Server) namesLocked(c *client, ch *channel) {
 	names := make([]string, 0, len(ch.members))
 	for folded, member := range ch.members {
 		prefix := ch.roles[folded]

@@ -187,6 +187,13 @@ func sealedValues(ctx context.Context, db queryer) ([]sealedValue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the push devices: %w", err)
 	}
+	ciphers, err := storedCiphers(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for _, each := range ciphers {
+		values = append(values, sealedValue{owner: each.owner + ": the Blowfish key of " + each.folded, scope: cipherScope(each.network, each.folded), value: each.secret})
+	}
 	return append(values, devices...), nil
 }
 
@@ -433,6 +440,22 @@ func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) er
 			return fmt.Errorf("encrypt a push subscription: %w", err)
 		}
 	}
+	ciphers, err := storedCiphers(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, each := range ciphers {
+		if _, sealed := encryption.SealedKeyID(each.secret); sealed || each.secret == "" {
+			continue
+		}
+		value, err := keys.Seal(cipherScope(each.network, each.folded), each.secret)
+		if err != nil {
+			return fmt.Errorf("encrypt a Blowfish key: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE cipher_keys SET secret = ? WHERE network_id = ? AND folded = ?`, value, each.network, each.folded); err != nil {
+			return fmt.Errorf("encrypt a Blowfish key: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO migrations(script) VALUES(?)", pendingCredentialCheckpoint); err != nil {
 		return fmt.Errorf("record the pending journal cleanup: %w", err)
 	}
@@ -449,12 +472,23 @@ func sealPlaintext(ctx context.Context, db *sql.DB, keys *encryption.Keyring) er
 }
 
 func plaintextLeft(ctx context.Context, db queryer) (bool, error) {
-	var pending bool
-	err := db.QueryRowContext(ctx, `SELECT
+	ciphers, err := hasCiphers(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	query := `SELECT
  EXISTS(SELECT 1 FROM networks WHERE json_type(config, '$.secrets') IS NOT NULL)
  OR EXISTS(SELECT 1 FROM push_keys WHERE private != '' AND private NOT LIKE ?)
  OR EXISTS(SELECT 1 FROM push_devices WHERE auth != '' AND auth NOT LIKE ?)
- OR EXISTS(SELECT 1 FROM migrations WHERE script=?)`, encryption.Prefix+"%", encryption.Prefix+"%", pendingCredentialCheckpoint).Scan(&pending)
+ OR EXISTS(SELECT 1 FROM migrations WHERE script=?)`
+	args := []any{encryption.Prefix + "%", encryption.Prefix + "%", pendingCredentialCheckpoint}
+	if ciphers {
+		query += `
+ OR EXISTS(SELECT 1 FROM cipher_keys WHERE secret != '' AND secret NOT LIKE ?)`
+		args = append(args, encryption.Prefix+"%")
+	}
+	var pending bool
+	err = db.QueryRowContext(ctx, query, args...).Scan(&pending)
 	if err != nil {
 		return false, fmt.Errorf("look for credentials saved by an earlier version: %w", err)
 	}
@@ -600,6 +634,9 @@ func inspectKeys(ctx context.Context, db queryer, ring *encryption.Keyring) (Key
 	uses := map[string]int{}
 	for _, each := range values {
 		if each.value == "" {
+			if each.scope.Table == cipherTable {
+				report.Unreadable = append(report.Unreadable, each.owner)
+			}
 			continue
 		}
 		if id, ok := encryption.SealedKeyID(each.value); ok {
@@ -699,6 +736,22 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE push_devices SET auth = ? WHERE endpoint = ?`, next, device.Endpoint); err != nil {
 			return 0, fmt.Errorf("encrypt a push subscription again: %w", err)
+		}
+	}
+	ciphers, err := storedCiphers(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	for _, each := range ciphers {
+		next, err := fresh(cipherScope(each.network, each.folded), each.secret)
+		if err != nil {
+			return 0, fmt.Errorf("re-encrypt a Blowfish key: %w", err)
+		}
+		if next == each.secret {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE cipher_keys SET secret = ? WHERE network_id = ? AND folded = ?`, next, each.network, each.folded); err != nil {
+			return 0, fmt.Errorf("encrypt a Blowfish key again: %w", err)
 		}
 	}
 	return changed, nil

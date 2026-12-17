@@ -12,6 +12,7 @@ export function openChannel(room: BufferId, session: Session, api: Api, notice: 
   const now = Date.now()
   const editor = channelSettings.editor(() => api.channelSettings(room), (action) => session.submitForm(session.moderate(room, action)), notice)
   editor.start(session.onResume)
+  let seen: readonly string[] = []
   return {
     room, editor,
     panel(drafts: ChannelDrafts) {
@@ -27,13 +28,18 @@ export function openChannel(room: BufferId, session: Session, api: Api, notice: 
         const sync = !input || channelSettings.followDraft(input.base, input.text, current)
         return { current, sync, text: sync ? current : input.text }
       }
+      const baseOf = (kind: keyof ChannelDrafts, current: string) => {
+        const input = drafts[kind]
+        return !input || channelSettings.followDraft(input.base, input.text, current) ? current : input.base
+      }
       const settings = data && channelSettings.shown(data.settings, changes)
       const may = data?.may ?? []
+      seen = channelSettings.sealedTopics(seen, channel.topic)
       const topic = draft("topic", channel.topic?.text ?? "")
       const modes = settings && channelSettings.modes(settings, may)
       return {
         title: channelTitle(channel.name), error,
-        topic: { ...topic, ...topicEditor(topic.current, topic.text, settings?.topicLock ?? false, may), ...status("topic") },
+        topic: { ...topic, ...topicEditor(topic.current, topic.text, settings?.topicLock ?? false, may, seen.includes(baseOf("topic", topic.current))), ...status("topic") },
         modes: modes && {
           ...modes,
           toggles: modes.toggles.map((item) => ({ ...item, ...status(item.kind) })),

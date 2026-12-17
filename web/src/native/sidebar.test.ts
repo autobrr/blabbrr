@@ -51,6 +51,10 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
     (s: State) => edit(s, 25, { unread: 12, mentions: 7 }),
     (s: State) => edit(s, 1, { name: "#active", topic: { text: "More news" } }),
     (s: State) => ({ ...s, active: 2 }),
+    (s: State) => edit(s, 2, { cipher: "cbc" }),
+    (s: State) => edit(s, 2, { cipher: "ecb" }),
+    (s: State) => edit(s, 30, { cipher: "cbc" }),
+    (s: State) => edit(s, 2, { cipher: undefined }),
     (s: State) => edit(s, 2, { unread: 0, readUpTo: 1 }),
     (s: State) => ({ ...s, pendingPreviews: new Map([[3, "off" as const]]) }),
     (s: State) => ({ ...s, savedPreferences: { ...s.savedPreferences, linkPreviews: !s.savedPreferences.linkPreviews } }),
@@ -76,6 +80,21 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
     expect(projection).toEqual(roomChanges(next))
     state = next
   }
+})
+
+it("marks a room that has a Blowfish key and tells the open room's header about it", () => {
+  const state = initial()
+  const elsewhere = roomChanges(edit(state, 51, { cipher: "cbc" }), state)
+  expect(elsewhere).toMatchObject({ edits: [{ index: 50, channel: { keyMark: "Blowfish key saved, CBC mode" } }] })
+  expect(elsewhere.sidebar).toBeUndefined()
+  const here = roomChanges(edit(state, 1, { cipher: "ecb" }), state)
+  expect(here).toMatchObject({ edits: [{ index: 0, channel: { keyMark: "Blowfish key saved, ECB mode" } }] })
+  expect(here.sidebar).toBeDefined()
+  const keyed = edit(state, 1, { cipher: "ecb" })
+  const cleared = roomChanges(edit(keyed, 1, { cipher: undefined }), keyed)
+  if ("channels" in cleared) throw new Error("Removing a key sent the whole room list again")
+  expect(cleared.edits?.[0]?.channel.keyMark).toBeUndefined()
+  expect(cleared.sidebar).toBeDefined()
 })
 
 it("hides confirmed operator status while the live connection is unavailable", () => {

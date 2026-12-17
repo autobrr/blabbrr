@@ -5,6 +5,11 @@ import {
   themeModes,
   type Choice,
   paletteGroups,
+  blowfishForm,
+  blowfishTitle,
+  takesBlowfish,
+  type BlowfishStep,
+  type CipherMode,
   paneWheel,
   type Pane,
   previewMenuLabel,
@@ -264,7 +269,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...session,
       signOut: api.signOut,
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
-      openConversation: (room, command) => session.submitForm(session.command(room, command)),
+      runCommand: (room, command) => session.submitForm(session.command(room, command)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
@@ -525,7 +530,7 @@ export function drain() {
   const result = JSON.stringify({
     composer: !last || command !== last.command || active !== last.state.active || networks !== last.state.networks ||
       room?.name !== last.room?.name || room?.kind !== last.room?.kind || room?.network !== last.room?.network ||
-      room?.closed !== last.room?.closed || state.uploadLimit !== last.state.uploadLimit ||
+      room?.closed !== last.room?.closed || room?.cipher !== last.room?.cipher || state.uploadLimit !== last.state.uploadLimit ||
       state.uploads !== last.state.uploads || state.auth !== last.state.auth || state.username !== last.state.username,
     roster: rosterChanged ? {
       state: roster.state,
@@ -592,6 +597,7 @@ type QueryInput =
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
   | { kind: "roomMenu"; id: number }
+  | { kind: "blowfish"; id: number; key: string; mode: CipherMode | null; busy: BlowfishStep | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
@@ -709,7 +715,7 @@ function answer(request: QueryInput) {
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
-  const { active, timelines, buffers, networks, preferences, roster } = session.getState()
+  const { active, timelines, buffers, networks, preferences, roster, blowfish } = session.getState()
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
@@ -739,7 +745,12 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
     const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, roomMoves(room, peers, peers.indexOf(room)))
+    return roomMenu(room, network, { linkPreviews: preferences.linkPreviews, blowfish }, roomMoves(room, peers, peers.indexOf(room)))
+  }
+  if (request.kind === "blowfish") {
+    const room = buffers.find((entry) => entry.id === request.id && takesBlowfish(entry, blowfish))
+    if (!room) return null
+    return { title: blowfishTitle(room.name), ...blowfishForm(room, request.key, request.mode, request.busy) }
   }
   if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)
@@ -756,7 +767,7 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, room !== undefined && takesBlowfish(room, blowfish), request.docking)
   }
   if (!room) return null
   if (request.kind === "draftReply") {
@@ -797,7 +808,7 @@ function answer(request: QueryInput) {
   }
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
   mentionPicker ??= createMentionPicker()
-  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading")
+  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading", session.getState().blowfish)
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected, note: mentionNote(panel, selected) }

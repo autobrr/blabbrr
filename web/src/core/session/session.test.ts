@@ -749,6 +749,135 @@ describe("session", () => {
     expect(built.session.getState().timelines.get(1)?.pending).toHaveLength(0)
   })
 
+  it("keeps a message written under a Blowfish key from being retried in the clear", async () => {
+    const built = await started([], { blowfish: true, buffers: [buffer(1, { cipher: "cbc" }), buffer(2)] })
+    built.session.send(1, { text: "under the key", quote: "auto" })
+    expect(built.sends[0]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+    built.sends[0]?.reject(new ApiError("offline", "offline"))
+    await built.flush()
+    built.emit({ type: "buffer", buffer: buffer(1) })
+    await built.flush()
+    built.runTimers()
+    expect(built.sends[1]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+    built.sends[1]?.reject(new ApiError("rejected", "the channel is moderated", 409))
+    await built.flush()
+    built.session.resend(1, "tag-1")
+    expect(built.sends[2]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+    built.sends[2]?.reject(new ApiError("rejected", "the key was removed", 412))
+    await built.flush()
+    built.session.resend(1, "tag-1")
+    expect(built.sends[3]?.body.clientTag).toBe("tag-1")
+    expect(built.sends[3]?.body.sealed).toBeUndefined()
+    built.session.send(2, { text: "never under a key", quote: "auto" })
+    expect(built.sends[4]?.body.sealed).toBeUndefined()
+  })
+
+  it("keeps the Blowfish requirement when a message is tried again after it failed for another reason", async () => {
+    const built = await started([], { blowfish: true, buffers: [buffer(1, { cipher: "cbc" })] })
+    built.session.send(1, { text: "under the key", quote: "auto" })
+    for (let attempt = 0; attempt < 6; attempt++) {
+      built.sends[attempt]?.reject(new ApiError("timeout", "The server took too long to answer."))
+      await built.flush()
+      built.runTimers()
+    }
+    expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "failed" })
+    built.emit({ type: "buffer", buffer: buffer(1) })
+    await built.flush()
+    built.session.resend(1, "tag-1")
+    expect(built.sends[6]?.body).toMatchObject({ clientTag: "tag-1", sealed: true })
+  })
+
+  it("keeps the Blowfish requirement of a message handed to the next session", async () => {
+    const first = await started([], { blowfish: true, buffers: [buffer(1, { cipher: "cbc" })] })
+    first.session.send(1, { text: "under the key", quote: "auto" })
+    first.sends[0]?.reject(new ApiError("offline", "offline"))
+    await first.flush()
+    const handed = first.session.interruptedSends()
+    const next = rig([])
+    next.session.start()
+    next.session.restoreSends(handed)
+    await next.flush()
+    next.link("live")
+    next.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences, blowfish: true } })
+    await next.flush()
+    next.session.open(1)
+    await next.flush()
+    next.session.resend(1, "tag-1")
+    expect(next.sends.at(-1)?.body).toMatchObject({ clientTag: "tag-1", text: "under the key", sealed: true })
+    const older = rig([])
+    older.session.start()
+    older.session.restoreSends(handed)
+    await older.flush()
+    older.link("live")
+    older.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    await older.flush()
+    older.session.open(1)
+    await older.flush()
+    older.session.resend(1, "tag-1")
+    await older.flush()
+    expect(older.sends).toHaveLength(0)
+    const refused = older.session.getState().timelines.get(1)?.pending[0]
+    expect(refused?.status).toBe("failed")
+    expect(refused?.error).toContain("does not keep Blowfish keys")
+  })
+
+  it("holds a message written under a key until the server it reconnects to says whether it keeps keys", async () => {
+    for (const keeps of [true, false]) {
+      const built = await started([], { blowfish: true, buffers: [buffer(1, { cipher: "cbc" })] })
+      built.session.send(1, { text: "under the key", quote: "auto" })
+      built.sends[0]?.reject(new ApiError("offline", "offline"))
+      await built.flush()
+      built.link("reconnecting")
+      await expect(built.session.command(1, "/setkey secret")).rejects.toThrow("Try again once it is back")
+      await expect(built.session.moderate(1, { kind: "topic", text: "the plan", sealed: true })).rejects.toThrow("Try again once it is back")
+      built.link("live")
+      await built.flush()
+      expect(built.sends).toHaveLength(1)
+      const kept = keeps ? { blowfish: true } : {}
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1, keeps ? { cipher: "cbc" } : {})], head: 0, preferences: defaultPreferences, ...kept } })
+      await built.flush()
+      if (keeps) {
+        expect(built.sends[1]?.body).toMatchObject({ clientTag: "tag-1", text: "under the key", sealed: true })
+      } else {
+        expect(built.sends).toHaveLength(1)
+        const refused = built.session.getState().timelines.get(1)?.pending[0]
+        expect(refused?.status).toBe("failed")
+        expect(refused?.error).toContain("does not keep Blowfish keys")
+      }
+    }
+  })
+
+  it("lets a message held for a reconnect fail like any other and be discarded", async () => {
+    const built = await started([], { blowfish: true, buffers: [buffer(1, { cipher: "cbc" })] })
+    built.session.send(1, { text: "under the key", quote: "auto" })
+    built.sends[0]?.reject(new ApiError("offline", "offline"))
+    await built.flush()
+    built.link("reconnecting")
+    built.runTimers()
+    await built.flush()
+    const held = built.session.getState().timelines.get(1)?.pending[0]
+    expect(held?.status).toBe("waiting")
+    expect(held?.error).toContain("Try again once it is back")
+    for (let attempt = 0; attempt < 6; attempt++) {
+      built.runTimers()
+      await built.flush()
+    }
+    expect(built.sends).toHaveLength(1)
+    expect(built.session.getState().timelines.get(1)?.pending[0]?.status).toBe("failed")
+    expect(built.session.discard(1, "tag-1")).toBe(true)
+  })
+
+  it("treats a command behind an invisible leading character as a command", async () => {
+    const older = await started([])
+    await expect(older.session.command(1, "\u0085/setkey cbc:secret")).rejects.toThrow("does not keep Blowfish keys")
+    expect(older.sends).toHaveLength(0)
+    const current = await started([], { blowfish: true })
+    const saving = current.session.command(1, "\u0085/setkey cbc:secret")
+    expect(current.sends[0]?.body.text).toBe("/setkey cbc:secret")
+    current.sends[0]?.resolve({ messages: [], partial: false })
+    await saving
+  })
+
   it("gives up after a bounded number of attempts", async () => {
     const built = await started([])
     built.session.send(1, { text: "anyone", quote: "never" })
@@ -1246,6 +1375,31 @@ describe("session", () => {
     expect(built.session.getState().timelines.get(5)?.pending ?? []).toEqual([])
     await built.session.command(5, "   ")
     expect(built.sends).toHaveLength(1)
+  })
+
+  it("keeps a Blowfish key away from a server that would pass the command to IRC as a raw line", async () => {
+    const older = await started([])
+    for (const line of ["/setkey #lounge cbc:secret", " /SETKEY secret", "/sekey secret", "/blow secret", "/setinipw secret", "/keyx zeph", "/delkey", "/topic+ the plan"]) {
+      await expect(older.session.command(1, line)).rejects.toThrow("does not keep Blowfish keys")
+    }
+    expect(older.sends).toHaveLength(0)
+    const current = await started([], { blowfish: true })
+    const saving = current.session.command(1, "/setkey #lounge cbc:secret")
+    expect(current.sends[0]?.body).toEqual({ text: "/setkey #lounge cbc:secret", clientTag: "tag-1" })
+    current.sends[0]?.resolve({ messages: [], partial: false })
+    await saving
+    expect(current.session.getState().blowfish).toBe(true)
+  })
+
+  it("keeps a topic edit that started encrypted away from a server that would set it as plain text", async () => {
+    const asked: unknown[] = []
+    const older = await started([], {}, { moderate: (_buffer, action) => { asked.push(action); return Promise.resolve({ confirmed: true }) } })
+    await expect(older.session.moderate(1, { kind: "topic", text: "the plan, and more", sealed: true })).rejects.toThrow("does not keep Blowfish keys")
+    await older.session.moderate(1, { kind: "topic", text: "open" })
+    expect(asked).toEqual([{ kind: "topic", text: "open" }])
+    const current = await started([], { blowfish: true }, { moderate: (_buffer, action) => { asked.push(action); return Promise.resolve({ confirmed: true }) } })
+    await current.session.moderate(1, { kind: "topic", text: "the plan, and more", sealed: true })
+    expect(asked.at(-1)).toEqual({ kind: "topic", text: "the plan, and more", sealed: true })
   })
 
   it("sends a command once with its original arguments and never queues it for reconnect", async () => {

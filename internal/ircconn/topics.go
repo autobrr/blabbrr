@@ -20,6 +20,7 @@ const (
 type topics struct {
 	known         map[string]domain.Topic
 	awaiting      map[string]bool
+	stale         map[string]bool
 	server        string
 	motd          motdText
 	requests      []motdRequest
@@ -35,6 +36,7 @@ func (s *Session) setTopic(channel string, topic domain.Topic) {
 	}
 	s.topics.known[domain.Fold(channel)] = topic
 	delete(s.topics.awaiting, domain.Fold(channel))
+	delete(s.topics.stale, domain.Fold(channel))
 	s.mu.Unlock()
 	s.sink.Topic(channel, topic)
 }
@@ -48,12 +50,24 @@ func (s *Session) awaitTopic(channel string) {
 	s.topics.awaiting[domain.Fold(channel)] = true
 }
 
+func (s *Session) forgetTopic(channel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topics.stale == nil {
+		s.topics.stale = make(map[string]bool)
+	}
+	s.topics.stale[domain.Fold(channel)] = true
+	delete(s.topics.awaiting, domain.Fold(channel))
+	delete(s.ciphers.sent, domain.Fold(channel))
+}
+
 func (s *Session) onTopicReply(message ircmsg.Message) {
 	if len(message.Params) < 3 {
 		return
 	}
-	text, style := Styled(message.Params[2])
-	s.setTopic(message.Params[1], domain.Topic{Text: text, Style: style})
+	opened, sealed := s.topicText(message.Params[1], message.Params[2])
+	text, style := Styled(opened)
+	s.setTopic(message.Params[1], domain.Topic{Text: text, Style: style, Sealed: sealed})
 }
 
 func (s *Session) onTopicTime(message ircmsg.Message) {
@@ -78,7 +92,12 @@ func (s *Session) onNoTopic(message ircmsg.Message) {
 	if len(message.Params) < 2 {
 		return
 	}
-	s.setTopic(message.Params[1], domain.Topic{})
+	s.noTopic(message.Params[1])
+}
+
+func (s *Session) noTopic(channel string) {
+	s.topicText(channel, "")
+	s.setTopic(channel, domain.Topic{})
 }
 
 func (s *Session) onNamesEnd(message ircmsg.Message) {
@@ -90,7 +109,7 @@ func (s *Session) onNamesEnd(message ircmsg.Message) {
 	awaiting := s.topics.awaiting[domain.Fold(channel)]
 	s.mu.Unlock()
 	if awaiting {
-		s.setTopic(channel, domain.Topic{})
+		s.noTopic(channel)
 	}
 }
 

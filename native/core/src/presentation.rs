@@ -1034,6 +1034,40 @@ pub struct ConversationForm {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlowfishForm {
+    pub title: String,
+    pub busy: bool,
+    pub status: String,
+    pub label: String,
+    pub placeholder: String,
+    pub mode_label: String,
+    pub modes: Vec<BlowfishMode>,
+    pub mode: String,
+    pub mode_hint: String,
+    pub limits: String,
+    pub error: Option<String>,
+    pub save: BlowfishAction,
+    pub remove: Option<BlowfishAction>,
+    pub exchange: Option<BlowfishAction>,
+}
+
+#[derive(Deserialize)]
+pub struct BlowfishMode {
+    pub value: String,
+    pub label: String,
+    pub typed: String,
+}
+
+#[derive(Deserialize)]
+pub struct BlowfishAction {
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub command: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct NickAction {
     pub command: NickCommand,
     pub label: String,
@@ -1108,6 +1142,11 @@ impl Chat {
         saving: bool,
     ) -> Option<ConversationForm> {
         self.query(json!({"kind":"conversation","id":id,"privateChat":private_chat,"name":name,"key":key,"saving":saving}))
+    }
+    pub fn blowfish(&self, id: u64, key: &str, mode: &str, busy: &str) -> Option<BlowfishForm> {
+        let mode = (!mode.is_empty()).then_some(mode);
+        let busy = (!busy.is_empty()).then_some(busy);
+        self.query(json!({"kind":"blowfish","id":id,"key":key,"mode":mode,"busy":busy}))
     }
     pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
         self.query(json!({"kind":"nickActions","nick":nick}))
