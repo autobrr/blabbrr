@@ -17,6 +17,6 @@ export function sameVersion(a: UploadVersion, b: UploadVersion) {
 }
 
 export function validAddress(base: string) {
-  return /^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]+)?\/(?:[\w.~-]+\/)*$/i.test(base) &&
+  return /^https:\/\/(?:[a-z0-9.-]+|\[(?:[a-f0-9:]+|::ffff:\d+(?:\.\d+){3})\])(?::[0-9]+)?\/(?:[\w.~-]+\/)*$/i.test(base) &&
     !/\/\.{1,2}\//.test(base) && URL.canParse(base)
 }

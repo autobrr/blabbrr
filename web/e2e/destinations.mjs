@@ -82,7 +82,7 @@ async function chromium() {
   try {
     await page.locator(".room").filter({ hasText: "#lounge" }).first().click()
     await button("Set up uploads").click()
-    for (const [name, address, key] of [["Photos", base, marker], ["Other", base + "other/", "second-key"]]) {
+    for (const [name, address, key] of [["Photos", base, marker], ["Other", "https://[::ffff:192.0.2.1]/other/", "second-key"]]) {
       await add.click()
       for (const [label, value] of [["Name", name], ["Upload URL", address], ["Public file URL", address], ["Upload-only API key", key]]) await field(label).fill(value)
       await button("Save").click()

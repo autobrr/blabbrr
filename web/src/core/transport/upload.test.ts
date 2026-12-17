@@ -115,9 +115,9 @@ it("checks the bytes to send and the size the server accepted", async () => {
   expect(requests).toBe(1)
 })
 
-it("grants one prepared upload and shares only Chibisafe's stored filename, including duplicates", async () => {
+it.each(["https://put.test/", "https://[::ffff:192.0.2.1]/"])("grants one prepared upload to %s and shares only Chibisafe's stored filename, including duplicates", async uploadBase => {
   const version = { id: "photos", configuration: "endpoint", credential: "first" }
-  const destination = { version, service: "chibisafe", name: "Photos", uploadBase: "https://put.test/", readBase: "https://get.test/files/", allowed: true, credential: "saved" as const }
+  const destination = { version, service: "chibisafe", name: "Photos", uploadBase, readBase: "https://get.test/files/", allowed: true, credential: "saved" as const }
   const file = { name: "photo.png", size: 3, type: "image/png", file: new Blob(["png"]) }
   let filename = "random.png"
   let status = 201
@@ -128,7 +128,7 @@ it("grants one prepared upload and shares only Chibisafe's stored filename, incl
       return Response.json({ ...destination, apiKey: "marker" })
     }
     transfers++
-    expect(url).toBe("https://put.test/api/v1/upload")
+    expect(url).toBe(uploadBase + "api/v1/upload")
     expect(init).toMatchObject({ credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })
     expect(init?.headers).toEqual({ "X-API-Key": "marker" })
     expect(await ((init?.body as FormData).get("file") as Blob).text()).toBe("png")
