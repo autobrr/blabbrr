@@ -1,3 +1,5 @@
+import largeMdat from "./large-mdat.test.heic?inline"
+import wideIloc from "./wide-iloc.test.heic?inline"
 import grid from "./grid.test.heic?inline"
 import mirror from "./mirror.test.heic?inline"
 import gainmap from "./gainmap.test.heic?inline"
@@ -47,4 +49,48 @@ it("accepts HDR color on a discarded auxiliary image but refuses it on the prima
   expect(inspect(bytes, 0)).toMatchObject({ width: 1024, height: 768 })
   bytes.writeUInt16BE(2, bytes.indexOf("pitm") + 8)
   expect(() => inspect(bytes, 0)).toThrow()
+})
+
+it("reads Apple-style large media boxes and 64-bit item locations", () => {
+  for (const name of [largeMdat, wideIloc]) {
+    const bytes = fixture(name)
+    expect(inspect(bytes, 128)).toMatchObject({ width: 256, height: 64, x: 128, y: 32 })
+    bytes.writeUInt32BE(0, bytes.indexOf("ipma") - 4)
+    expect(inspect(bytes, 0)).toMatchObject({ width: 256, height: 64 })
+  }
+})
+
+it("recognizes extended file type boxes without treating the size as a brand", () => {
+  const bytes = fixture(largeMdat)
+  const header = Buffer.concat([bytes.subarray(0, 8), Buffer.alloc(8), bytes.subarray(8)])
+  header.writeUInt32BE(1, 0)
+  header.writeBigUInt64BE(BigInt(bytes.readUInt32BE() + 8), 8)
+  const base = header.indexOf("iloc") + 16
+  header.writeUInt32BE(header.readUInt32BE(base) + 8, base)
+  const file = { name: "file", file: null, size: header.length, header: [...header] }
+  expect(originalMedia(file)).toBe(true)
+  expect(imageJob(file, "resolution", settings)?.format).toBe("png")
+  expect(inspect(header, 0)).toMatchObject({ width: 256, height: 64 })
+})
+
+it("rejects incomplete, undersized and overrunning large boxes and item locations", () => {
+  const bytes = fixture(wideIloc)
+  const mdat = bytes.indexOf("mdat") - 4
+  expect(() => inspect(bytes.subarray(0, mdat + 15), 0)).toThrow()
+  const size = BigInt(bytes.length - mdat)
+  for (const length of [0n, 15n, size + 1n, 2n ** 32n + size, 2n ** 53n + size]) {
+    const copy = Buffer.from(bytes)
+    copy.writeBigUInt64BE(length, mdat + 8)
+    expect(() => inspect(copy, 0)).toThrow()
+  }
+  const nested = Buffer.from(bytes)
+  const handler = nested.indexOf("hdlr") - 4
+  nested.writeUInt32BE(1, handler)
+  nested.writeBigUInt64BE(BigInt(mdat - handler + 1), handler + 8)
+  expect(() => inspect(nested, 0)).toThrow()
+  for (const field of [16, 26, 34]) {
+    const copy = Buffer.from(bytes)
+    copy.writeUInt32BE(1, copy.indexOf("iloc") + field)
+    expect(() => inspect(copy, 0)).toThrow()
+  }
 })

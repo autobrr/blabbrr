@@ -1,6 +1,6 @@
 import { filetypeinfo } from "magic-bytes.js"
 
-import { heifBrand } from "./policy"
+import { heifBrand } from "./bmff"
 import type { Attachment } from "@/protocol"
 
 const mediaExtensions = new Set([

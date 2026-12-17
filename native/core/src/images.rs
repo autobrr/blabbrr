@@ -233,16 +233,45 @@ mod tests {
     use super::*;
     use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
 
+    fn render_heic(input: &[u8], format: Format) -> Option<Prepared> {
+        prepare(
+            input,
+            Job {
+                format,
+                quality: 85,
+                edge: 0,
+            },
+            || false,
+        )
+    }
+
+    #[test]
+    fn accepts_large_heic_boxes_and_rejects_truncation_and_overruns() {
+        let original = include_bytes!("../../../web/src/core/media/bt709.test.heic");
+        let large = include_bytes!("../../../web/src/core/media/large-mdat.test.heic");
+        let wide = include_bytes!("../../../web/src/core/media/wide-iloc.test.heic");
+        let Some(Prepared::Clean(expected)) = render_heic(original, Format::Png) else {
+            panic!("expected a cleaned PNG")
+        };
+        for bytes in [large.as_slice(), wide.as_slice()] {
+            let Some(Prepared::Clean(png)) = render_heic(bytes, Format::Png) else {
+                panic!("expected a cleaned PNG for the extended header")
+            };
+            assert_eq!(png, expected);
+            let mdat = bytes.windows(4).position(|v| v == b"mdat").unwrap() - 4;
+            assert!(render_heic(&bytes[..mdat + 15], Format::Probe).is_none());
+            let mut overrun = bytes.to_vec();
+            let size = (bytes.len() - mdat + 1) as u64;
+            overrun[mdat + 8..mdat + 16].copy_from_slice(&size.to_be_bytes());
+            assert!(render_heic(&overrun, Format::Probe).is_none());
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn converts_bt709_heic_grays_to_srgb_without_an_icc_profile() {
         let ramp = include_bytes!("../../../web/src/core/media/bt709.test.heic");
-        let job = Job {
-            format: Format::Png,
-            quality: 100,
-            edge: 0,
-        };
-        let Some(Prepared::Clean(bytes)) = prepare(ramp, job, || false) else {
+        let Some(Prepared::Clean(bytes)) = render_heic(ramp, Format::Png) else {
             panic!("expected a cleaned PNG")
         };
         let image = image::load_from_memory(&bytes).unwrap().into_rgb8();
@@ -258,17 +287,6 @@ mod tests {
 
     #[test]
     fn prepares_all_eight_heic_orientations_and_preserves_alpha() {
-        let render = |bytes: &[u8], format| {
-            prepare(
-                bytes,
-                Job {
-                    format,
-                    edge: 0,
-                    quality: 85,
-                },
-                || false,
-            )
-        };
         let mut still = *include_bytes!("../../../web/src/core/media/mirror.test.heic");
         let property = |name: &[u8]| still.windows(4).position(|v| v == name).unwrap();
         let rotation = property(b"irot") + 4;
@@ -279,7 +297,7 @@ mod tests {
             still[rotation] = turns as u8;
             for flipped in [false, true] {
                 still[mirror_association] = if flipped { mirror } else { 0 };
-                let Prepared::Clean(bytes) = render(&still, Format::Png).unwrap() else {
+                let Prepared::Clean(bytes) = render_heic(&still, Format::Png).unwrap() else {
                     panic!()
                 };
                 let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
@@ -304,11 +322,11 @@ mod tests {
         }
         let alpha = include_bytes!("../../../web/src/core/media/alpha.test.heic");
         assert!(matches!(
-            render(alpha, Format::Jpeg),
+            render_heic(alpha, Format::Jpeg),
             Some(Prepared::Transparent)
         ));
         let pq = include_bytes!("../../../web/src/core/media/pq.test.heic");
-        assert!(render(pq, Format::Probe).is_none());
+        assert!(render_heic(pq, Format::Probe).is_none());
     }
 
     #[test]

@@ -210,6 +210,32 @@ try {
   assert.notEqual(await check("webp", 2048), first)
   assert((await field.inputValue()).startsWith("still writing "))
   assert.equal(transfers.length, 13)
+  const large = heic("large-mdat")
+  const size = large.buffer.indexOf("mdat") + 4
+  const overrun = Buffer.from(large.buffer)
+  overrun.writeBigUInt64BE(overrun.readBigUInt64BE(size) + 1n, size)
+  await field.fill("extended")
+  await picker.setInputFiles([
+    { ...large, name: "short.heic", buffer: large.buffer.subarray(0, size + 7) },
+    { ...large, name: "overrun.heic", buffer: overrun },
+    large, heic("wide-iloc"),
+  ])
+  for (const name of ["short.heic", "overrun.heic"]) {
+    await page.getByRole("alertdialog").getByText(name).waitFor()
+    assert.equal(await button("Optimized").count(), 0)
+    await button("Cancel").tap()
+  }
+  assert.equal(transfers.length, 13)
+  await page.getByRole("alertdialog").getByText(large.name).waitFor()
+  assert.equal(await button("Original resolution").count(), 1)
+  await button("Original resolution").tap()
+  await button("Optimized").tap()
+  await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".webp "))
+  const [text, full, scaled] = (await field.inputValue()).trim().split(" ")
+  assert.equal(text, "extended")
+  assert.match(full, /\.png$/)
+  assert.match(scaled, /\.webp$/)
+  assert.equal(transfers.length, 15)
   console.log("images check passed")
 } finally {
   await browser.close()

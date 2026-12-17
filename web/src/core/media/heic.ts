@@ -1,4 +1,5 @@
-import { heifBrand, limits } from "./policy"
+import { boxHeader, heifBrand } from "./bmff"
+import { limits } from "./policy"
 import { checkProfile, dimensions, requireImage, tag } from "./validation"
 
 type Box = { kind: string; data: DataView }
@@ -11,10 +12,12 @@ function slice(view: DataView, start: number, length = view.byteLength - start) 
 function boxes(view: DataView, at = 0) {
   const result: Box[] = []
   while (at < view.byteLength) {
-    const size = view.getUint32(at) || view.byteLength - at
-    requireImage(size >= 8 && result.length < 2048)
-    result.push({ kind: tag(view, at + 4), data: slice(view, at + 8, size - 8) })
-    at += size
+    const box = boxHeader(view, at)
+    requireImage(!!box && result.length < 2048)
+    const kind = tag(view, at + 4)
+    const header = box.header + (kind === "uuid" ? 16 : 0)
+    result.push({ kind, data: slice(view, at + header, box.size - header) })
+    at += box.size
   }
   return result
 }
