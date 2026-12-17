@@ -267,6 +267,10 @@ pub struct PendingReply {
     rename_all_fields = "camelCase"
 )]
 enum Effect {
+    Inspect {
+        id: u64,
+        handle: String,
+    },
     Http {
         id: u64,
         method: String,
@@ -309,11 +313,28 @@ pub struct OperatorPanel {
     pub error: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct UploadDialog {
+    pub id: u64,
+    pub title: String,
+    pub warning: String,
+    pub details: Vec<UploadDetail>,
+    pub cancel: String,
+    pub action: String,
+}
+
+#[derive(Deserialize)]
+pub struct UploadDetail {
+    pub label: String,
+    pub value: String,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
     pub operator: Option<OperatorPanel>,
+    pub upload: Option<UploadDialog>,
     pub username: Option<String>,
     pub link: Link,
     pub synced: bool,
@@ -881,6 +902,23 @@ impl Chat {
             self.attending = Some(attending);
         }
     }
+    pub fn upload_store(
+        &self,
+        approval: impl Fn(String, String, bool) -> bool + 'static,
+    ) -> Result<(), String> {
+        let model = self.model.as_ref().ok_or("Missing upload client")?;
+        model.0.with(|ctx| {
+            let store = Function::new(ctx.clone(), approval).map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("uploadApproval", store)
+                .map_err(|e| e.to_string())
+        })
+    }
+    pub fn answer_upload(&mut self, id: u64, accept: bool) {
+        if let Some(room) = self.active {
+            self.apply(json!({"op":"answerUpload", "room":room, "id":id, "accept":accept}));
+        }
+    }
     pub fn cancel_upload(&mut self, room: u64) {
         self.apply(json!({"op":"cancelUpload", "room":room}));
     }
@@ -890,19 +928,27 @@ impl Chat {
             .map(|file| {
                 self.uploads += 1;
                 let handle = format!("upload:{}", self.uploads);
-                let (name, size) = match &file {
+                let (name, size, header) = match &file {
                     Attachment::Path(path) => (
                         path.file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default(),
-                        std::fs::metadata(path).map_or(0, |meta| meta.len()),
+                        std::fs::metadata(path)
+                            .ok()
+                            .filter(|meta| meta.is_file())
+                            .map_or(0, |meta| meta.len()),
+                        None,
                     ),
-                    Attachment::Bytes { name, bytes } => (name.clone(), bytes.len() as u64),
+                    Attachment::Bytes { name, bytes } => (
+                        name.clone(),
+                        bytes.len() as u64,
+                        Some(bytes[..bytes.len().min(512)].to_vec()),
+                    ),
                 };
                 if let Some(connection) = &mut self.connection {
                     connection.hold(handle.clone(), file);
                 }
-                json!({"path":handle,"name":name,"size":size})
+                json!({"path":handle,"name":name,"size":size,"header":header})
             })
             .collect();
         self.apply(json!({"op":"attach","room":room,"files":files,"retry":retry}));

@@ -148,6 +148,10 @@ export type SessionOptions = {
     | "changePreferences"
     | "upload"
   >
+  readonly uploadDevice: {
+    readonly site: string
+    readonly approval: (key: string, version: string, save: boolean) => boolean
+  }
   readonly prepareUpload?: (file: Attachment, onCancel: (abort: Cancel) => void) => Promise<Attachment>
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
@@ -192,6 +196,7 @@ export type Session = {
   readonly signInOperator: (name: string, password: string) => Promise<void>
   readonly cancelOperator: () => void
   readonly command: (buffer: BufferId, text: string) => Promise<void>
+  readonly answerUpload: (room: BufferId, id: number, accept: boolean) => void
   readonly cancelUpload: (room: BufferId) => void
   readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
@@ -1218,7 +1223,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const transfers = createUploads(api, () => state, patch, requestFailure, options.prepareUpload)
+  const transfers = createUploads(api, () => state, patch, requestFailure, options.uploadDevice, options.prepareUpload)
 
   return {
     subscribe(listener) {
@@ -1386,6 +1391,7 @@ export function createSession(options: SessionOptions): Session {
       for (const file of files) file.release?.()
       return Promise.resolve()
     },
+    answerUpload: transfers.answer,
     cancelUpload: transfers.cancel,
     resend(buffer, tag) {
       if (failedSend(buffer, tag)) transmit(buffer, tag, 1)

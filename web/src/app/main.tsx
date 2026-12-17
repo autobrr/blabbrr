@@ -31,11 +31,27 @@ theme.start()
 followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
-const api = createApi({ root: site, site: () => new URL(".", document.baseURI).href })
+const chat = location.origin + site + "/"
+const api = createApi({ root: site, site: () => chat })
 const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
-const session = createSession({ api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered })
+const session = createSession({
+  api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered,
+  async prepareUpload(attachment) {
+    const file = attachment.file
+    if (!(file instanceof Blob)) throw Error("Missing file")
+    const header = new Uint8Array(await file.slice(0, 512).arrayBuffer())
+    return { ...attachment, type: file.type, header: [...header] }
+  },
+  uploadDevice: {
+    site: chat,
+    approval(key, version, save) {
+      if (save) localStorage.setItem(key, version)
+      return localStorage.getItem(key) === version
+    },
+  },
+})
 const signIn = await browserSignIn(session)
 if (signIn) followNotifications(session, asked)
 const alerts = createAlerts({ api, port: browserPushPort() })

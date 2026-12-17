@@ -144,9 +144,17 @@ The last request checks the wrong Host. Expect 404 for both paths in dedicated m
 
 ## Before attaching a file
 
-Attaching, pasting or dropping a file uploads it immediately. Anyone with the link can open it before you press Send. Send posts the link to IRC. Clearing the draft leaves the file public. Removing a file cannot recall cached or saved copies.
+The web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. For built-in hosting the public read address identifies the configuration. blabbrr asks again when a client learns that address changed or when local storage is unavailable.
 
-This release uploads originals. Check the filename and remove sensitive metadata before attaching. Stripping EXIF alone can leave document properties, video location tracks and identifying details in the image itself.
+If you change the public file address, pause uploads until clients refresh. Otherwise the server can publish a file at the new address before an open client knows it changed.
+
+The web client stores approvals in the browser’s local storage under keys starting with `blabbrr.upload.`. Rune stores hashes of the destination key and configuration revision in the `upload-approvals` directory beside `desktop.json`.
+
+After approval, attaching, pasting or dropping an ordinary file uploads it immediately. Anyone with the link can open it before you press Send. Send posts the link to IRC. Clearing the draft leaves the file public. Removing a file cannot recall cached or saved copies.
+
+For each file a client recognizes as an image or video, choose **Original file** to upload it with its metadata or **Cancel** to skip it. The clients check the filename, the first 512 bytes and the file type if available. They can miss renamed or unusual files and upload them without that prompt.
+
+Wait until Rune finishes uploading before you edit the file. Rune reads from the open file as it uploads, so later edits can become part of the upload. Neither client strips metadata, and the server may replace spaces and special characters in the filename. Check the filename and remove sensitive metadata before attaching. Stripping EXIF alone can leave document properties, video location tracks and identifying details in the image itself.
 
 ## Planning bucket CORS
 

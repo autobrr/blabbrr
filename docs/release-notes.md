@@ -10,7 +10,7 @@
 
 - **Off by default.** When uploads stay off, blabbrr rejects new uploads and returns `404` for existing `/uploads/` links. blabbrr has no read-only mode for older links.
 - **Files and caches.** Existing files stay on disk in `uploads/`. blabbrr still counts them in storage totals and budgets, and `storage backup` still copies them. Browsers, proxies and devices that already opened a link can keep cached copies.
-- **Update Rune first.** Update Rune before re-enabling uploads. Older Rune clients send original files without the new prompts. This release still uploads originals immediately, so check the file and its metadata before attaching it.
+- **Update both clients first.** Update the web client and Rune on every device before re-enabling uploads. Older clients still send files without the new confirmation prompts.
 - **Opt back in.** Set `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true` and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT` (default `25` MB). Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` overrides the opt-in in both `serve` and `demo`.
 - **Restore existing links.** Keep the same file hostname, prefix, server address, `--base-url` and `--public-url` (including any subpath such as `https://example.com/blabbrr/`) to restore existing upload links when you enable uploads.
 
@@ -23,5 +23,7 @@ Set [`--uploads-url`](uploads.md) or `BLABBRR__UPLOADS_URL` to share files witho
 Switching hosts breaks old file links. Update proxy rules, monitors and saved Rune addresses before restarting. Only the configured chat hostname and port will reach chat, even when file hosting is off.
 
 ### File uploads in chat
+
+Each device now asks you to approve the upload destination. Clients ask again when they learn the public file address changed. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The clients ask you to confirm files they recognize as images or videos. They can miss renamed or unusual formats. Neither client strips metadata.
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.

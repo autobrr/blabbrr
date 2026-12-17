@@ -30,6 +30,23 @@ fn config() -> Option<PathBuf> {
         .map(|p| p.join("blabbrr/desktop.json"))
 }
 
+pub(super) fn upload_approval(
+    dir: &std::path::Path,
+    key: String,
+    version: String,
+    save: bool,
+) -> bool {
+    use ring::digest::{SHA256, digest};
+    let path = dir.join(hex::encode(digest(&SHA256, key.as_bytes())));
+    let value = digest(&SHA256, version.as_bytes());
+    if save {
+        return fs::create_dir_all(dir)
+            .and_then(|_| fs::write(path, value))
+            .is_ok();
+    }
+    fs::read(path).is_ok_and(|stored| stored == value.as_ref())
+}
+
 impl Window {
     pub(super) fn submitting(&self) -> bool {
         matches!(self.sign_in, SignIn::Submitting)
@@ -151,6 +168,17 @@ impl Window {
             })
         }) {
             Ok(chat) => {
+                if !self.demo
+                    && !cfg!(test)
+                    && let Some(config) = config()
+                {
+                    let dir = config.with_file_name("upload-approvals");
+                    if let Err(error) = chat.upload_store(move |key, version, save| {
+                        upload_approval(&dir, key, version, save)
+                    }) {
+                        eprintln!("Couldn’t load upload approvals: {error}");
+                    }
+                }
                 self.chat = chat;
                 self.form.set("server", server);
                 self.form.error.clear();

@@ -412,11 +412,13 @@ SQLite may need extra space while it builds the indexes. It reuses freed pages f
 
 Existing files in `data/uploads` stay on disk when uploads are off. blabbrr still counts them in storage totals and budgets, and `storage backup` still includes them. Browsers, proxies and devices that already opened a link can keep cached copies.
 
-Update Rune on every desktop before re-enabling uploads. Older Rune versions send original files without the new prompts. This release still uploads originals immediately, so check the file and its metadata before attaching it.
+Update the web client and Rune on every device before re-enabling uploads. Older clients send original files without the confirmation prompts. blabbrr does not clean files yet, so check filenames and metadata before uploading.
 
 Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true`, and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT`. The per-file limit defaults to `25` MB. Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` keeps uploads off and overrides `--uploads-enabled` and `BLABBRR__UPLOADS_ENABLED=true` in both `serve` and `demo`. Starting the server with uploads on at the same file address and path restores existing links.
 
 In a channel or private chat, attach a file with the paperclip button next to the message box, paste a file or image, or drop files on the chat. This works in the web client and desktop app.
+
+On the first upload from each device, blabbrr asks you to approve the chat server and public file address. The approval stays on that device, and blabbrr asks again when the client learns the public file address changed. If local storage is unavailable, blabbrr asks each time. For each file the client recognizes as an image or video, choose **Original file** to upload it with its metadata or **Cancel** to skip it. Clients can miss renamed or unusual formats and upload them without that prompt.
 
 blabbrr adds the link at the cursor in your draft. If you switch chats, the link goes at the end of the draft in the original chat.
 

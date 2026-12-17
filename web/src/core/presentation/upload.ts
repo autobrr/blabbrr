@@ -7,12 +7,35 @@ export const attachment = {
 
 export type { UploadProgress }
 
+export function uploadDialog(progress: UploadProgress | null) {
+  if (!progress || !("prompt" in progress) || !progress.prompt) return null
+  const prompt = progress.prompt
+  const actions = { id: prompt.id, cancel: "Cancel" }
+  if (prompt.kind === "original") {
+    return {
+      ...actions, title: "Upload original file?", action: "Original file",
+      warning: "The original can reveal your location, filename and device data. blabbrr doesn’t remove metadata.",
+      details: [{ label: "File", value: prompt.name }],
+    }
+  }
+  const legacy = prompt.publicBase === null ? "blabbrr cannot verify the public file address on this older server. " : ""
+  return {
+    ...actions, title: "Upload to this server?", action: "Allow uploads",
+    warning: legacy + "The server operator and anyone with a direct link can open the file before Send posts the link to IRC. Files have no automatic expiry.",
+    details: prompt.chatServer === prompt.publicBase ? [{ label: "Chat and files", value: prompt.chatServer }] : [
+      { label: "Chat server", value: prompt.chatServer },
+      { label: "Public file URL", value: prompt.publicBase === null ? "Unverified" : prompt.publicBase + "uploads/" },
+    ],
+  }
+}
+
 export function uploadNote(progress: UploadProgress, compact = false): string {
   if ("failure" in progress) {
     if (progress.failure === "prepare") return `Couldn’t prepare ${progress.name}. Choose the file again.`
     const warning = `${progress.name} may be public.`
     return compact ? warning : `Couldn’t confirm the upload of ${progress.name}. It may be public.`
   }
+  if (progress.prompt) return "Waiting for approval"
   return progress.total === 1
     ? `Uploading ${progress.name}…`
     : `Uploading ${progress.name} (${progress.index} of ${progress.total})…`

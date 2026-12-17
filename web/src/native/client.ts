@@ -21,5 +21,5 @@ export function createClient(platform: ClientPlatform): Client {
     onShow: platform.onShow,
     onNetworkChange: platform.onNetworkChange,
   }
-  return { api, session: createSession({ api, openStream: (handlers) => openStream(handlers, stream) }) }
+  return { api, session: createSession({ api, uploadDevice: { site: platform.root + "/", approval: () => false }, openStream: (handlers) => openStream(handlers, stream) }) }
 }

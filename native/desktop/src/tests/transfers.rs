@@ -81,6 +81,50 @@ fn composer_uploads() {
         json!({"attach": boxes["attach"], "composer": boxes["field"], "send": boxes["send"]});
     compare_boxes(&rt, &elements, &boxes, 1280.);
 
+    let approvals = env::temp_dir().join(format!("blabbrr-approvals-{}", std::process::id()));
+    std::fs::create_dir(&approvals).unwrap();
+    let dir = approvals.clone();
+    rt.state
+        .chat
+        .upload_store(move |key, version, save| account::upload_approval(&dir, key, version, save))
+        .unwrap();
+    let approve = |rt: &mut Runtime<Window>, expected: &Value| {
+        wait_until(rt, |rt| rt.find("upload-dialog").is_some());
+        rt.frame(0.016);
+        assert_focused(rt, "upload-cancel");
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.title, expected["title"]);
+        assert_eq!(prompt.warning, expected["warning"]);
+        assert_eq!(prompt.action, expected["label"]);
+        assert_eq!(
+            json!(prompt.details.iter().map(|d| &d.value).collect::<Vec<_>>()),
+            expected["values"]
+        );
+        for case in expected["layouts"].as_array().unwrap() {
+            let width = case["width"].as_f64().unwrap() as f32;
+            rt.set_viewport((width, 800.), 1.);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            compare_boxes(rt, &rt.elements(), &case["boxes"], width);
+        }
+        rt.key(Key::Tab.into());
+        rt.frame(0.016);
+        assert_focused(rt, "upload-confirm");
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        assert_focused(rt, "composer");
+    };
+    rt.drop_files(
+        vec!["web/e2e/calendar.json".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-dialog").is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.chat.upload.is_none());
+    assert_eq!(rt.state.draft.text, "");
+
     replace_input(&mut rt, "composer", "look at this");
     for _ in 0.." at this".len() {
         rt.key(Key::Left.into());
@@ -99,6 +143,7 @@ fn composer_uploads() {
     assert!(rt.file_dialog_multiple());
     rt.resolve_file_dialog_files(Some(vec!["web/e2e/picker-keys.json".into()]))
         .unwrap();
+    approve(&mut rt, &web["destination"]);
     wait_for(&mut rt, |s| s.draft.text == web["picked"]);
     let picked = web["picked"].as_str().unwrap();
     assert_eq!(rt.state.draft.focus, picked.len() - " at this".len());
@@ -106,9 +151,14 @@ fn composer_uploads() {
     assert_focused(&rt, "composer");
 
     rt.drop_files(
-        vec!["web/e2e/panel-cases.json".into()],
+        vec![
+            "web/public/icon-192.png".into(),
+            "web/e2e/panel-cases.json".into(),
+        ],
         Some(rt.find("text-84").unwrap()),
     );
+    wait_until(&mut rt, |rt| rt.find("upload-cancel").is_some());
+    click(&mut rt, "upload-cancel");
     wait_for(&mut rt, |s| s.draft.text == web["dropped"]);
 
     rt.update(|s, _| {
@@ -128,6 +178,21 @@ fn composer_uploads() {
             ),
         )
     );
+    approve(&mut rt, &web["original"]);
+    wait_for(&mut rt, |s| s.draft.text.ends_with("/image.png "));
+    let clip = approvals.join("clip.mov");
+    std::fs::write(&clip, b"original video").unwrap();
+    rt.drop_files(
+        vec![clip.clone(), clip.clone()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-cancel").is_some());
+    click(&mut rt, "upload-cancel");
+    wait_until(&mut rt, |rt| rt.find("upload-cancel").is_some());
+    assert_focused(&rt, "upload-cancel");
+    std::fs::rename(&clip, approvals.join("moved.mov")).unwrap();
+    std::fs::write(&clip, b"replaced video").unwrap();
+    click(&mut rt, "upload-confirm");
     wait_for(&mut rt, |s| s.draft.text == web["pasted"]);
 
     let notice = |rt: &mut Runtime<Window>, expected: &Value| {
@@ -247,7 +312,9 @@ fn composer_uploads() {
         Some(rt.find("composer").unwrap()),
     );
     wait_until(&mut rt, |rt| rt.find("upload-stop").is_some());
-    advance_fixture();
+    let received = std::thread::spawn(advance_fixture);
+    wait_until(&mut rt, |_| received.is_finished());
+    received.join().unwrap();
     layouts(&mut rt, &web["pending"]);
     disconnected(&mut rt);
     layouts(&mut rt, &web["stoppedPending"]);
@@ -270,7 +337,9 @@ fn composer_uploads() {
     wait_for(&mut rt, |s| s.chat.active == Some(4));
     assert_eq!(note(&rt), None);
     replace_input(&mut rt, "composer", "spruce draft");
-    advance_fixture();
+    let released = std::thread::spawn(advance_fixture);
+    wait_until(&mut rt, |_| released.is_finished());
+    released.join().unwrap();
     wait_for(&mut rt, |s| {
         s.drafts
             .get(&3)
@@ -282,6 +351,52 @@ fn composer_uploads() {
     assert_eq!(note(&rt), None);
     click(&mut rt, "room-4");
     assert_eq!(rt.state.draft.text, "spruce draft");
+    advance_fixture();
+    rt.update(|s, _| {
+        s.chat.apply(json!({"op":"network"}));
+    });
+    wait_until(&mut rt, |rt| {
+        rt.state.chat.link == Link::Live && rt.find("attach").is_some()
+    });
+    rt.drop_files(
+        vec!["web/e2e/calendar.json".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-dialog").is_some());
+    let prompt = rt.state.chat.upload.as_ref().unwrap();
+    assert_eq!(
+        json!(prompt.details.iter().map(|d| &d.value).collect::<Vec<_>>()),
+        web["changed"]
+    );
+    click(&mut rt, "upload-cancel");
+    assert_eq!(rt.state.draft.text, "spruce draft");
+    rt.state
+        .chat
+        .upload_store(move |key, version, save| account::upload_approval(&clip, key, version, save))
+        .unwrap();
+    let image = || blabbrr_core::Attachment::Bytes {
+        name: "renamed.bin".into(),
+        bytes: std::fs::read("web/public/icon-192.png").unwrap(),
+    };
+    rt.update(|s, _| s.chat.attach(4, vec![image(), image()], None));
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().action,
+        "Allow uploads"
+    );
+    click(&mut rt, "upload-confirm");
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().action,
+        "Original file"
+    );
+    click(&mut rt, "upload-cancel");
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().action,
+        "Allow uploads"
+    );
+    click(&mut rt, "upload-cancel");
+    assert_eq!(rt.state.draft.text, "spruce draft");
+    std::fs::remove_dir_all(approvals).unwrap();
 }
 
 #[test]

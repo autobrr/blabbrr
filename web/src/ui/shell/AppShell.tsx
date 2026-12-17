@@ -1,7 +1,7 @@
 import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable } from "@/core/presentation"
+import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -13,7 +13,7 @@ import { MembersList, MembersPanel, useMembers, useModeration } from "../members
 import { ConversationDialog, NetworkEditor, OperatorDialog, RemoveNetwork } from "../networks"
 import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
-import { Button, toast, Toaster } from "../primitives"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, Button, dialogFocus, toast, Toaster } from "../primitives"
 import { SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
@@ -146,7 +146,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   }, [session])
   const operator = useSessionState((state) => state.operatorPrompt)
   const live = useSessionState((state) => state.link === "live")
-  const chatting = panel === null && operator === null
+  const upload = panel === null && !operator ? uploadDialog(uploading) : null
+  const confirming = upload !== null
+  const chatting = panel === null && operator === null && !confirming
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -159,7 +161,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toUpperCase()
       if (event.shiftKey && key !== panelKeys.shortcuts) return
-      if (operator || switchingDirect.current) {
+      if (operator || confirming || switchingDirect.current) {
         if (Object.values(panelKeys).some((shortcut) => shortcut === key)) event.preventDefault()
         return
       }
@@ -179,7 +181,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [chatting, moveUnread, openSearch, operator, searching])
+  }, [chatting, confirming, moveUnread, openSearch, operator, searching])
 
   useEffect(() => {
     if (notice === null) {
@@ -468,6 +470,24 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         <ConversationDialog network={subjectStatus} privateChat={panel.privateChat} onClose={close} />
       )}
       {operator && <OperatorDialog prompt={operator} />}
+      {upload && buffer && (
+        <AlertDialog key={`upload-${upload.id}`} open onOpenChange={open => !open && session.answerUpload(buffer.id, upload.id, false)}>
+          <AlertDialogContent data-panel="upload" {...dialogFocus(() => touch ? null : drafts.input.current)}>
+            <AlertDialogTitle>{upload.title}</AlertDialogTitle>
+            <AlertDialogDescription>{upload.warning}</AlertDialogDescription>
+            {upload.details.map(({ label, value }) => (
+              <div key={label} className="flex gap-3 text-sm">
+                <p className="shrink-0 font-medium">{label}</p>
+                <p className="min-w-0 flex-1 text-muted-foreground" dir="ltr">{value}</p>
+              </div>
+            ))}
+            <AlertDialogFooter>
+              <AlertDialogCancel>{upload.cancel}</AlertDialogCancel>
+              <Button type="button" onClick={() => session.answerUpload(buffer.id, upload.id, true)}>{upload.action}</Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
       <NetworkEditor open={panel?.kind === "edit" && subjectStatus !== null} network={subject} name={subjectStatus?.name ?? ""} onClose={close} />
       <RemoveNetwork open={panel?.kind === "remove" && subjectStatus !== null} network={subjectStatus} onClose={close} />
       <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />

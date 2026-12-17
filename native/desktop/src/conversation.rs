@@ -179,7 +179,10 @@ impl Window {
         true
     }
     pub(super) fn panel_shortcut(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.chat.auth != Auth::Open || self.overlay.is_some() {
+        if self.chat.auth != Auth::Open
+            || self.overlay.is_some()
+            || self.chat.upload.is_some() && self.screen == Screen::None
+        {
             return false;
         }
         if self.chat.full_window
@@ -224,7 +227,7 @@ impl Window {
     }
 
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.overlay.is_some() {
+        if self.overlay.is_some() || self.chat.upload.is_some() && self.screen == Screen::None {
             return false;
         }
         match ev.key {

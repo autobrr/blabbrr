@@ -742,7 +742,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .h_full()
         .fill(bg())
         .on_key_preview(Window::key);
-    if !drawer && sides.channels == Placement::Pane && s.overlay.is_none() {
+    if !drawer
+        && s.chat.upload.is_none()
+        && sides.channels == Placement::Pane
+        && s.overlay.is_none()
+    {
         root = root.on_wheel(Window::wheel_pane);
     }
     if channels {
@@ -788,6 +792,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(panel);
     } else if drawer {
         root = root.child(s.dialog(width, cx.window_size().1, sides))
+    }
+    if !drawer
+        && s.overlay.is_none()
+        && let Some(prompt) = &s.chat.upload
+    {
+        root = root.child(s.upload_dialog(prompt, [width, cx.window_size().1]));
     }
     if let Some(region) = s.notices.view(width, s.rem()) {
         root = root.child(region);
