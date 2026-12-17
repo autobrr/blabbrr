@@ -178,6 +178,7 @@ export type Session = {
   readonly signOut: () => Promise<void>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   readonly open: (buffer: BufferId) => void
+  readonly travel: (back: boolean) => boolean
   readonly followChannel: (source: BufferId, channel: string) => void
   readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
@@ -251,6 +252,8 @@ const initial: SessionState = {
   notification: null,
 }
 
+const trailLimit = 50
+
 const kindOrder = { server: 0, channel: 1, query: 2 } as const
 
 function inSidebarOrder(left: Buffer, right: Buffer): number {
@@ -316,6 +319,9 @@ export function createSession(options: SessionOptions): Session {
   let owed: Cancel | null = null
   let navigation = 0
   let opening: BufferId | null = null
+  let trail: BufferId[] = []
+  let trailAt = -1
+  let travelling = false
   let book: Book = emptyBook
 
   const tell = () => {
@@ -524,6 +530,8 @@ export function createSession(options: SessionOptions): Session {
     floor = null
     countedUpTo = 0
     opening = null
+    trail = []
+    trailAt = -1
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
@@ -1105,6 +1113,10 @@ export function createSession(options: SessionOptions): Session {
       heldUnread = null
       patch({ active: buffer })
     }
+    if (!travelling && trail[trailAt] !== buffer) {
+      trail = [...trail.slice(Math.max(0, trailAt + 2 - trailLimit), trailAt + 1), buffer]
+      trailAt = trail.length - 1
+    }
     const cached = state.timelines.has(buffer)
     ensure(buffer)
     if (entering && cached) {
@@ -1198,6 +1210,23 @@ export function createSession(options: SessionOptions): Session {
     cancelNotificationJump()
     enter(buffer)
     considerRead(buffer)
+  }
+
+  const travel = (back: boolean) => {
+    const step = back ? -1 : 1
+    for (let at = trailAt + step; at >= 0 && at < trail.length; at += step) {
+      const room = trail[at]
+      if (room === undefined || room === state.active || bufferOf(room)?.closed !== false) continue
+      trailAt = at
+      travelling = true
+      try {
+        open(room)
+      } finally {
+        travelling = false
+      }
+      return true
+    }
+    return false
   }
 
   const jump = (buffer: BufferId, id: MessageId, unread = false) => {
@@ -1301,6 +1330,7 @@ export function createSession(options: SessionOptions): Session {
       }
       open(buffer)
     },
+    travel,
     followChannel(source, channel) {
       if (!bufferOf(source) || !/^#[^\s,:\p{Cc}]+$/u.test(channel)) return
       const connection = stream

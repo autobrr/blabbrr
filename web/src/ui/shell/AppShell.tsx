@@ -8,7 +8,7 @@ import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
-import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, applePlatform, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { ConversationDialog, NetworkEditor, OperatorDialog, RemoveNetwork } from "../networks"
 import { Palette, QuietDialog, Shortcuts } from "../palette"
@@ -150,9 +150,33 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const confirming = upload !== null
   const chatting = panel === null && operator === null && !confirming
 
+  const travel = useCallback((back: boolean) => {
+    if (session.travel(back)) showPane.current?.("chat")
+  }, [session])
+
+  useEffect(() => {
+    const onButton = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return
+      event.preventDefault()
+      if (chatting && event.type === "mousedown") travel(event.button === 3)
+    }
+    window.addEventListener("mousedown", onButton)
+    window.addEventListener("mouseup", onButton)
+    return () => {
+      window.removeEventListener("mousedown", onButton)
+      window.removeEventListener("mouseup", onButton)
+    }
+  }, [chatting, travel])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return
+      const [back, forward] = applePlatform ? ["[", "]"] : ["ArrowLeft", "ArrowRight"]
+      if (!event.defaultPrevented && (applePlatform ? event.metaKey && !event.altKey : event.altKey && !event.metaKey) && !event.ctrlKey && !event.shiftKey && (event.key === back || event.key === forward)) {
+        event.preventDefault()
+        if (chatting) travel(event.key === back)
+        return
+      }
       if (chatting && !event.defaultPrevented && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         event.preventDefault()
         moveUnread(event.key === "ArrowUp")
@@ -181,7 +205,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [chatting, confirming, moveUnread, openSearch, operator, searching])
+  }, [chatting, confirming, moveUnread, openSearch, operator, searching, travel])
 
   useEffect(() => {
     if (notice === null) {

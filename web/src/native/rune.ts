@@ -248,6 +248,7 @@ type Input =
   | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
   | { op: "open" | "warm"; room: number }
+  | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
   | { op: "jump"; room: number; id: number; unread?: boolean }
   | { op: "notification"; room: number; id: number }
@@ -475,6 +476,7 @@ export function input(raw: string) {
       return
     case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
+    case "travel": { session.travel(event.back); return; }
     case "followChannel": { session.followChannel(event.room, event.channel); return; }
     case "jump": { session.jump(event.room, event.id, event.unread); return; }
     case "notification": { session.queueNotification(event.room, event.id); return; }
