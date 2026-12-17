@@ -127,7 +127,7 @@ export const panels = {
   search: { width: 44, height: 42, drawer: false },
   settings: { width: 60, height: 44, drawer: false },
   quiet: { width: 26, height: 24, drawer: false },
-  shortcuts: { width: 32, height: 36, drawer: false },
+  shortcuts: { width: 32, height: 40, drawer: false },
   conversation: { width: 28, height: null, drawer: true },
   operator: { width: 28, height: null, drawer: true },
   setup: { width: 34, height: null, drawer: true },

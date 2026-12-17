@@ -202,6 +202,14 @@ impl Window {
             self.move_unread(ev.key == Key::Up, tx);
             return true;
         }
+        let history = if cfg!(target_os = "macos") {
+            (Key::Command('['), Key::Command(']'), ev.mods.cmd && !ev.mods.alt)
+        } else {
+            (Key::Left, Key::Right, ev.mods.alt && !ev.mods.cmd && !ev.mods.logo)
+        };
+        if history.2 && !ev.mods.shift && (ev.key == history.0 || ev.key == history.1) {
+            return self.travel(ev.key == history.0, tx);
+        }
         let Key::Command(key) = ev.key else {
             return false;
         };

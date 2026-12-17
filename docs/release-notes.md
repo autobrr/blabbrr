@@ -49,3 +49,7 @@ Quitting stays the default. Closing still quits when you are signed out or when 
 ### Messages sent through soju
 
 On networks without IRC message tags, blabbrr now confirms your message as soon as soju echoes it and saves it once. Earlier duplicates stay in your history.
+
+### Desktop window size
+
+Rune now reopens at the size it had when you last used it, and maximized if you left it maximized. It saves the size when the window loses focus, hides or quits. If the saved size no longer fits on any display, Rune shrinks the window to fit. Full screen is not saved. The size is local to each computer and stays in `desktop.json` with the other desktop settings.

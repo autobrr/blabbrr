@@ -345,6 +345,49 @@ fn everyday_chat() {
     wait_for(rt, |s| s.chat.active == Some(to));
     click(rt, &format!("room-{query}"));
     wait_for(rt, |s| s.chat.active == Some(query));
+    let side = |rt: &mut Runtime<Window>, button| {
+        rt.button_down(640., 400., button);
+        rt.button_up(640., 400., button);
+        rt.frame(0.016);
+    };
+    let history = |back: bool| {
+        if cfg!(target_os = "macos") {
+            Key::Command(if back { '[' } else { ']' }).into()
+        } else {
+            KeyEvent {
+                key: if back { Key::Left } else { Key::Right },
+                mods: rune::Mods {
+                    alt: true,
+                    ..Default::default()
+                },
+            }
+        }
+    };
+    side(rt, PointerButton::Back);
+    wait_for(rt, |s| s.chat.active == Some(to));
+    side(rt, PointerButton::Forward);
+    wait_for(rt, |s| s.chat.active == Some(query));
+    rt.key(history(true));
+    wait_for(rt, |s| s.chat.active == Some(to));
+    rt.key(history(false));
+    wait_for(rt, |s| s.chat.active == Some(query));
+    replace_input(rt, "composer", "kept while going back");
+    side(rt, PointerButton::Back);
+    wait_for(rt, |s| s.chat.active == Some(to));
+    assert_eq!(rt.state.draft.text, "");
+    side(rt, PointerButton::Forward);
+    wait_for(rt, |s| s.chat.active == Some(query));
+    assert_eq!(rt.state.draft.text, "kept while going back");
+    replace_input(rt, "composer", "");
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    side(rt, PointerButton::Back);
+    rt.key(history(true));
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Jump);
+    assert_eq!(rt.state.chat.active, Some(query));
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     operator_sign_in(rt, &web, network, room);
 }
 

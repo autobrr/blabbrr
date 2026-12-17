@@ -23,6 +23,15 @@ impl SessionStore for Keyring {
     }
 }
 
+/// The desktop's saved settings, or an empty object when there are none.
+pub(super) fn saved_settings() -> Value {
+    config()
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(Value::is_object)
+        .unwrap_or(json!({}))
+}
+
 fn config() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -64,6 +73,8 @@ impl Window {
             .is_err()
         {
             self.chat.problem = "Couldn’t save settings".into()
+        } else {
+            self.frame.wrote(&self.settings);
         }
     }
     pub fn initialize(handle: rune::AppHandle<Self>) -> Self {
@@ -84,11 +95,7 @@ impl Window {
             s.check_server();
         } else if !cfg!(test) {
             s.device = Some(Box::new(alerts::System));
-            s.settings = config()
-                .and_then(|p| fs::read(p).ok())
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .filter(Value::is_object)
-                .unwrap_or(json!({}));
+            s.settings = saved_settings();
             s.form.set("server", string(&s.settings["server"]));
             s.form.set("username", string(&s.settings["username"]));
             if !s.form.get("server").is_empty() {
@@ -120,6 +127,7 @@ impl Window {
             handle: self.handle.take(),
             device: self.device.take(),
             tray: std::mem::take(&mut self.tray),
+            frame: std::mem::take(&mut self.frame),
             #[cfg(test)]
             test_store: self.test_store.take(),
             session: self.session + 1,
