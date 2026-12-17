@@ -1,6 +1,13 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/image_io.c");
+        cc::Build::new().file("src/image_io.c").compile("image_io");
+        for name in ["CoreFoundation", "CoreGraphics", "ImageIO"] {
+            println!("cargo:rustc-link-lib=framework={name}");
+        }
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo::metadata=bindings={}", out.display());
     for input in [

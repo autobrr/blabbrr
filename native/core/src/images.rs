@@ -25,6 +25,7 @@ pub(crate) struct Job {
 }
 
 struct Plan {
+    heic: bool,
     end: usize,
     raw: (u32, u32),
     output: (u32, u32),
@@ -39,6 +40,7 @@ fn inspect(bytes: &[u8], edge: u32) -> rquickjs::Result<Plan> {
         let inspect: Function = media.get("inspect")?;
         let plan: Object = inspect.call((TypedArray::<u8>::new_copy(ctx, bytes)?, edge))?;
         Ok(Plan {
+            heic: plan.get("heic")?,
             end: plan.get("end")?,
             raw: (plan.get("width")?, plan.get("height")?),
             output: (plan.get("x")?, plan.get("y")?),
@@ -58,53 +60,34 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
     if matches!(job.format, Format::Probe) {
         return Some(Prepared::Original);
     }
-    let mut reader = ImageReader::new(Cursor::new(&bytes[..plan.end]))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(256 << 20);
-    limits.max_image_width = Some(plan.raw.0);
-    limits.max_image_height = Some(plan.raw.1);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
-    if decoder.dimensions() != plan.raw || decoder.total_bytes() > 256 << 20 || stopped() {
+    if stopped() {
         return None;
     }
-    let orientation = decoder.orientation().ok()?;
-    let profile = decoder.icc_profile().ok()?;
-    let decoded = DynamicImage::from_decoder(decoder).ok()?;
-    let alpha = decoded.color().has_alpha();
-    let mut pixels = decoded.into_rgba8();
+    let (mut pixels, orientation, alpha) = if plan.heic {
+        let (width, height) = if cfg!(target_os = "macos") && !matches!(job.format, Format::Jpeg) {
+            plan.output
+        } else {
+            plan.raw
+        };
+        #[cfg(not(target_os = "macos"))]
+        let rgba = blabbrr_heic::decode(bytes, width, height)?;
+        #[cfg(target_os = "macos")]
+        let rgba = decode_heic_system(bytes, width, height)?;
+        (
+            RgbaImage::from_raw(width, height, rgba)?,
+            image::metadata::Orientation::NoTransforms,
+            true,
+        )
+    } else {
+        decode(bytes, &plan, &stopped)?
+    };
     if stopped() {
         return None;
     }
     if alpha && matches!(job.format, Format::Jpeg) && pixels.pixels().any(|p| p[3] != 255) {
         return Some(Prepared::Transparent);
     }
-    if let Some(icc) = profile {
-        let source = ColorProfile::new_from_slice(&icc).ok()?;
-        if source.color_space != DataColorSpace::Rgb
-            || source
-                .cicp
-                .is_some_and(|c| matches!(c.transfer_characteristics as u8, 16 | 18))
-        {
-            return None;
-        }
-        let transform = source
-            .create_transform_8bit(
-                Layout::Rgba,
-                &ColorProfile::new_srgb(),
-                Layout::Rgba,
-                TransformOptions::default(),
-            )
-            .ok()?;
-        let mut row = vec![0; pixels.width() as usize * 4];
-        for line in pixels.as_mut().chunks_exact_mut(row.len()) {
-            transform.transform(line, &mut row).ok()?;
-            line.copy_from_slice(&row);
-        }
-    }
-    if plan.raw != plan.output {
+    if pixels.dimensions() != plan.output {
         pixels =
             image::imageops::resize(&pixels, plan.output.0, plan.output.1, FilterType::Triangle);
     }
@@ -140,6 +123,88 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
     Some(bytes.map_or(Prepared::Unavailable, Prepared::Clean))
 }
 
+fn decode(
+    bytes: &[u8],
+    plan: &Plan,
+    stopped: impl Fn() -> bool,
+) -> Option<(RgbaImage, image::metadata::Orientation, bool)> {
+    let mut reader = ImageReader::new(Cursor::new(&bytes[..plan.end]))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(256 << 20);
+    limits.max_image_width = Some(plan.raw.0);
+    limits.max_image_height = Some(plan.raw.1);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    if decoder.dimensions() != plan.raw || decoder.total_bytes() > 256 << 20 || stopped() {
+        return None;
+    }
+    let orientation = decoder.orientation().ok()?;
+    let profile = decoder.icc_profile().ok()?;
+    let decoded = DynamicImage::from_decoder(decoder).ok()?;
+    let alpha = decoded.color().has_alpha();
+    let mut pixels = decoded.into_rgba8();
+    if let Some(icc) = profile {
+        let source = ColorProfile::new_from_slice(&icc).ok()?;
+        if source.color_space != DataColorSpace::Rgb
+            || source
+                .cicp
+                .is_some_and(|c| matches!(c.transfer_characteristics as u8, 16 | 18))
+        {
+            return None;
+        }
+        let transform = source
+            .create_transform_8bit(
+                Layout::Rgba,
+                &ColorProfile::new_srgb(),
+                Layout::Rgba,
+                TransformOptions::default(),
+            )
+            .ok()?;
+        let mut row = vec![0; pixels.width() as usize * 4];
+        for line in pixels.as_mut().chunks_exact_mut(row.len()) {
+            transform.transform(line, &mut row).ok()?;
+            line.copy_from_slice(&row);
+        }
+    }
+    Some((pixels, orientation, alpha))
+}
+
+#[cfg(target_os = "macos")]
+fn decode_heic_system(bytes: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    unsafe extern "C" {
+        fn blabbrr_decode_heic(
+            bytes: *const u8,
+            length: usize,
+            width: u32,
+            height: u32,
+            rgba: *mut u8,
+        ) -> bool;
+    }
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+    if !unsafe {
+        blabbrr_decode_heic(
+            bytes.as_ptr(),
+            bytes.len(),
+            width,
+            height,
+            pixels.as_mut_ptr(),
+        )
+    } {
+        return None;
+    }
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for value in &mut pixel[..3] {
+                *value = ((u16::from(*value) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    Some(pixels)
+}
+
 fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
     let width = i32::try_from(image.width()).ok()?;
     let height = i32::try_from(image.height()).ok()?;
@@ -167,6 +232,60 @@ fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
+    #[test]
+    fn prepares_all_eight_heic_orientations_and_preserves_alpha() {
+        let render = |bytes: &[u8], format| {
+            prepare(
+                bytes,
+                Job {
+                    format,
+                    edge: 0,
+                    quality: 85,
+                },
+                || false,
+            )
+        };
+        let mut still = *include_bytes!("../../../web/src/core/media/mirror.test.heic");
+        let property = |name: &[u8]| still.windows(4).position(|v| v == name).unwrap();
+        let rotation = property(b"irot") + 4;
+        let mirror_association = property(b"ipma") + 20;
+        let mirror = still[mirror_association];
+        let corners = [[230, 34, 34], [23, 200, 48], [240, 209, 33], [32, 72, 232]];
+        for turns in 0..4 {
+            still[rotation] = turns as u8;
+            for flipped in [false, true] {
+                still[mirror_association] = if flipped { mirror } else { 0 };
+                let Prepared::Clean(bytes) = render(&still, Format::Png).unwrap() else {
+                    panic!()
+                };
+                let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
+                let (w, h) = if turns % 2 == 0 {
+                    (512, 384)
+                } else {
+                    (384, 512)
+                };
+                assert_eq!(image.dimensions(), (w, h));
+                let mut top = [corners[turns], corners[(turns + 1) % 4]];
+                if flipped {
+                    top.reverse();
+                }
+                for (x, expected) in [10, w - 10].into_iter().zip(top) {
+                    let rgb = &image.get_pixel(x, 10).0[..3];
+                    assert!(
+                        rgb.iter().zip(expected).all(|(a, b)| a.abs_diff(b) < 7),
+                        "{turns} {flipped} {rgb:?}"
+                    );
+                }
+            }
+        }
+        let alpha = include_bytes!("../../../web/src/core/media/alpha.test.heic");
+        assert!(matches!(
+            render(alpha, Format::Jpeg),
+            Some(Prepared::Transparent)
+        ));
+        let pq = include_bytes!("../../../web/src/core/media/pq.test.heic");
+        assert!(render(pq, Format::Probe).is_none());
+    }
 
     #[test]
     fn jpeg_checks_alpha_before_scaling_and_uses_the_chosen_quality() {

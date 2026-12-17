@@ -3712,6 +3712,8 @@ async function imageSettings(url) {
       await dialog.waitFor({ state: "hidden" })
     }
     await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".png "))
+    await paste("../src/core/media/mirror.test.heic")
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".jpeg "))
     return preferenceSession.prefs
   } finally {
     await browser.close()
@@ -3727,7 +3729,13 @@ async function syncedImages() {
   preferenceSession = undefined
   uploadLimit = 0
   const results = cleaned.splice(0)
-  assert.deepEqual(results.map(image => image.format), ["jpeg", "png", "jpeg", "png", "jpeg"])
+  assert.deepEqual(results.map(image => image.format), ["jpeg", "png", "jpeg", "jpeg", "png", "jpeg", "jpeg"])
+  for (const { bytes } of [results.pop(), ...results.splice(2, 1)]) {
+    const frame = bytes.indexOf(Buffer.from([0xff, 0xc0]))
+    assert(frame > 0)
+    assert.equal(bytes.readUInt16BE(frame + 5), 512)
+    assert.equal(bytes.readUInt16BE(frame + 7), 384)
+  }
   const { bytes } = results.pop()
   const frame = bytes.indexOf(Buffer.from([0xff, 0xc0]))
   assert(frame > 0)

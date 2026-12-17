@@ -1,25 +1,6 @@
 import { limits } from "./policy"
-
-function requireImage(valid: boolean): asserts valid {
-  if (!valid) throw Error("Unsafe image")
-}
-
-function tag(view: DataView, at: number) {
-  return String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
-}
-
-export function checkProfile(profile: Uint8Array) {
-  const view = new DataView(profile.buffer, profile.byteOffset, profile.length)
-  requireImage(profile.length <= limits.profile && tag(view, 36) === "acsp")
-  const count = view.getUint32(128)
-  requireImage(132 + count * 12 <= profile.length)
-  for (let i = 0; i < count; i++) {
-    const entry = 132 + i * 12
-    if (tag(view, entry) !== "cicp") continue
-    const transfer = view.getUint8(view.getUint32(entry + 4) + 9)
-    requireImage(transfer !== 16 && transfer !== 18)
-  }
-}
+import { heic } from "./heic"
+import { checkProfile, dimensions, requireImage, tag } from "./validation"
 
 type Range = [start: number, end: number]
 
@@ -173,13 +154,14 @@ function webp(view: DataView, remove?: Range[]) {
 export function inspect(bytes: Uint8Array, edge: number) {
   requireImage(bytes.length <= limits.bytes)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+  const isHeic = tag(view, 4) === "ftyp" && view.getUint16(0) !== 0xffd8
   const info: { width: number; height: number; end: number; profile?: [number, number] } = view.getUint16(0) === 0xffd8 ? jpeg(bytes, view)
-    : tag(view, 0) === "\x89PNG" ? png(view) : webp(view)
+    : tag(view, 0) === "\x89PNG" ? png(view) : isHeic ? heic(view) : webp(view)
   const { width, height, end, profile } = info
   const longest = Math.max(width, height)
-  requireImage(width > 0 && height > 0 && longest <= limits.dimension && width * height <= limits.pixels)
+  dimensions(width, height)
   const scale = edge && longest > edge ? edge / longest : 1
-  return { width, height, end, profile, x: Math.max(1, Math.round(width * scale)), y: Math.max(1, Math.round(height * scale)) }
+  return { width, height, end, profile, heic: isHeic, x: Math.max(1, Math.round(width * scale)), y: Math.max(1, Math.round(height * scale)) }
 }
 
 export function cleanJpeg(buffer: ArrayBuffer, width: number, height: number) {

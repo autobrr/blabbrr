@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 
 import { openPage, openSettings, savePreference } from "./browser.mjs"
@@ -5,6 +6,10 @@ import { openPage, openSettings, savePreference } from "./browser.mjs"
 const { browser, page, context } = await openPage({ width: 390, height: 800 }, { hasTouch: true })
 try {
   const transfers = []
+  let heicLoads = 0
+  context.on("request", request => {
+    if (/\/heic-[^/]+\.wasm$/.test(request.url())) heicLoads++
+  })
   const button = name => page.getByRole("button", { name, exact: true })
   const field = page.locator(".composer textarea")
   const picker = page.locator(".composer input[type=file]").first()
@@ -77,6 +82,40 @@ try {
     await button("Cancel").tap()
   }
   assert.equal(transfers.length, 2)
+  assert.equal(heicLoads, 0)
+  const fixture = name => readFileSync(new URL("../src/core/media/" + name + ".test.heic", import.meta.url))
+  const heic = name => ({ name: name + ".heic", mimeType: "image/heic", buffer: fixture(name) })
+  await field.fill("album")
+  await picker.setInputFiles([heic("pq"), heic("mirror"), heic("gainmap")])
+  await page.getByRole("alertdialog").getByText("pq.heic").waitFor()
+  assert.equal(await button("Optimized").count(), 0)
+  await button("Cancel").tap()
+  await button("Original resolution").tap()
+  await button("Optimized").tap()
+  await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".webp "))
+  const [draft, mirror, gainmap] = (await field.inputValue()).trim().split(" ")
+  assert.equal(draft, "album")
+  assert.match(mirror, /\/[a-f0-9-]{36}\.png$/)
+  assert.match(gainmap, /\/[a-f0-9-]{36}\.webp$/)
+  assert.equal(transfers.length, 4)
+  assert(heicLoads > 0)
+  for (const [url, x, y, width, height, red, green] of [[mirror, 10, 10, 384, 512, 230, 34], [gainmap, 400, 100, 1024, 768, 241, 9]]) {
+    const [w, h, r, g] = await page.evaluate(async ([url, x, y]) => {
+      const image = await createImageBitmap(await (await fetch(url)).blob())
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d")
+      ctx.drawImage(image, 0, 0)
+      return [image.width, image.height, ...ctx.getImageData(x, y, 1, 1).data]
+    }, [url, x, y])
+    assert.deepEqual([w, h], [width, height])
+    assert(Math.abs(r - red) < 7 && Math.abs(g - green) < 7, [r, g].join(","))
+  }
+  await picker.setInputFiles(heic("mirror"))
+  await button("Original file").tap()
+  await page.getByText("Upload original file?").waitFor()
+  assert.equal(transfers.length, 4)
+  await button("Original file").tap()
+  await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith("/mirror.heic "))
+  assert.deepEqual(await (await context.request.get((await field.inputValue()).trim().split(" ").at(-1))).body(), fixture("mirror"))
   let opaque
   const other = await openPage()
   try {
@@ -135,7 +174,7 @@ try {
     await paste()
     await button("Use PNG").tap()
     await check("png", 3072)
-    assert.equal(transfers.length, 7)
+    assert.equal(transfers.length, 10)
   } finally {
     await other.browser.close()
   }
@@ -149,11 +188,11 @@ try {
   await button("Original file").tap()
   await page.getByText("Upload original file?").waitFor()
   await button("Cancel").tap()
-  assert.equal(transfers.length, 7)
+  assert.equal(transfers.length, 10)
   await paste(opaque)
   await button("Use PNG").tap()
   await page.waitForFunction(() => document.querySelector(".composer textarea").value.match(/\.png /g)?.length === 2)
-  assert.equal(transfers.length, 8)
+  assert.equal(transfers.length, 11)
   const settings = await openSettings(page, "uploads")
   await savePreference(page, "imageFormat", "webp", () => settings.getByRole("radio", { name: "WebP" }).tap())
   await savePreference(page, "imageEdge", 2048, () => settings.getByRole("radio", { name: "2048 px" }).tap())
@@ -164,7 +203,7 @@ try {
   await wasm
   assert.notEqual(await check("webp", 2048), first)
   assert((await field.inputValue()).startsWith("still writing "))
-  assert.equal(transfers.length, 9)
+  assert.equal(transfers.length, 12)
   console.log("images check passed")
 } finally {
   await browser.close()

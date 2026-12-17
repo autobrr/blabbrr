@@ -35,10 +35,11 @@ async function render(file: Blob, job: ImageJob) {
     checkProfile(profile.subarray(0, offset))
   }
   if (job.format === "probe") return true
-  const bitmap = await createImageBitmap(file.slice(0, size.end), { imageOrientation: "from-image", colorSpaceConversion: "default" })
+  const bitmap = size.heic ? await (await import("./heic")).decodeHeic(file, bytes, size)
+    : await createImageBitmap(file.slice(0, size.end), { imageOrientation: "from-image", colorSpaceConversion: "default" })
   const canvas = new OffscreenCanvas(0, 0)
   try {
-    const rotated = bitmap.width !== size.width
+    const rotated = !size.heic && bitmap.width !== size.width
     if (bitmap.width !== (rotated ? size.height : size.width) || bitmap.height !== (rotated ? size.width : size.height)) throw Error("Invalid dimensions")
     if (job.format === "jpeg" && bytes[0] !== 0xff && transparent(bitmap)) return "transparent"
     const width = canvas.width = rotated ? size.y : size.x

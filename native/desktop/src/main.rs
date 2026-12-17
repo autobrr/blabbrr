@@ -889,6 +889,11 @@ fn app() -> App<Window> {
 const APP_ID: &str = "org.autobrr.blabbrr";
 
 fn main() {
+    #[cfg(not(target_os = "macos"))]
+    if env::args_os().nth(1).as_deref() == Some("--heic-licenses".as_ref()) {
+        print!("{}", include_str!("../../../web/public/heic-licenses.txt"));
+        return;
+    }
     if env::args_os().nth(1).as_deref() == Some("--webp-licenses".as_ref()) {
         print!("{}", include_str!("../../../web/public/webp-licenses.txt"));
         return;
