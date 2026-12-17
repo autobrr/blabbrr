@@ -56,6 +56,34 @@ struct CaseReport {
     peak_rss_kib: u64,
 }
 
+#[cfg(target_os = "macos")]
+fn peak_rss_kib() -> u64 {
+    #[repr(C)]
+    struct Timeval {
+        tv_sec: i64,
+        tv_usec: i32,
+        _pad: i32,
+    }
+    #[repr(C)]
+    struct Rusage {
+        ru_utime: Timeval,
+        ru_stime: Timeval,
+        ru_maxrss: i64,
+        _rest: [i64; 13],
+    }
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+    }
+    unsafe {
+        let mut usage = std::mem::zeroed::<Rusage>();
+        if getrusage(0, &mut usage) == 0 && usage.ru_maxrss > 0 {
+            return (usage.ru_maxrss as u64) / 1024;
+        }
+    }
+    0
+}
+
+#[cfg(not(target_os = "macos"))]
 fn peak_rss_kib() -> u64 {
     if let Ok(text) = fs::read_to_string("/proc/self/status") {
         for line in text.lines() {

@@ -125,22 +125,30 @@ pub fn audit_png_metadata(path: &Path, forbidden_strings: &[&str]) -> Result<Png
     let mut chunks = Vec::new();
     let mut disallowed = Vec::new();
     let allowed = ["IHDR", "PLTE", "IDAT", "IEND", "tRNS"];
+    let mut non_idat = Vec::new();
     while pos + 12 <= bytes.len() {
         let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
         let kind = String::from_utf8_lossy(&bytes[pos + 4..pos + 8]).to_string();
         if !allowed.contains(&kind.as_str()) {
             disallowed.push(kind.clone());
         }
-        chunks.push(kind);
-        pos = pos
+        let end = pos
             .checked_add(12)
             .and_then(|p| p.checked_add(len))
             .ok_or_else(|| "overflow reading PNG chunks".to_string())?;
+        if kind != "IDAT" && end <= bytes.len() {
+            non_idat.extend_from_slice(&bytes[pos..end]);
+        }
+        chunks.push(kind);
+        pos = end;
+    }
+    if pos < bytes.len() {
+        non_idat.extend_from_slice(&bytes[pos..]);
     }
 
     let mut leaked = Vec::new();
     for needle in forbidden_strings {
-        if bytes
+        if non_idat
             .windows(needle.len())
             .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
         {
@@ -157,6 +165,34 @@ pub fn audit_png_metadata(path: &Path, forbidden_strings: &[&str]) -> Result<Png
     })
 }
 
+#[cfg(target_os = "macos")]
+pub fn read_vm_hwm_kib() -> Option<u64> {
+    #[repr(C)]
+    struct Timeval {
+        tv_sec: i64,
+        tv_usec: i32,
+        _pad: i32,
+    }
+    #[repr(C)]
+    struct Rusage {
+        ru_utime: Timeval,
+        ru_stime: Timeval,
+        ru_maxrss: i64,
+        _rest: [i64; 13],
+    }
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+    }
+    unsafe {
+        let mut usage = std::mem::zeroed::<Rusage>();
+        if getrusage(0, &mut usage) == 0 && usage.ru_maxrss > 0 {
+            return Some((usage.ru_maxrss as u64) / 1024);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn read_vm_hwm_kib() -> Option<u64> {
     let text = fs::read_to_string("/proc/self/status").ok()?;
     for line in text.lines() {
@@ -168,6 +204,12 @@ pub fn read_vm_hwm_kib() -> Option<u64> {
     None
 }
 
+#[cfg(target_os = "macos")]
+pub fn read_vm_rss_kib() -> Option<u64> {
+    read_vm_hwm_kib()
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn read_vm_rss_kib() -> Option<u64> {
     let text = fs::read_to_string("/proc/self/status").ok()?;
     for line in text.lines() {
