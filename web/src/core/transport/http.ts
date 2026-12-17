@@ -70,6 +70,8 @@ import {
   type Uploaded,
 } from "@/protocol"
 
+import { uploadService, type ProviderUpload } from "../uploads"
+
 const defaultTimeoutMs = 15_000
 const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
@@ -221,7 +223,7 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { provider?: { name: string; key: string }; onCancel?: (abort: () => void) => void; size?: number; mediaType?: string; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { provider?: ProviderUpload; onCancel?: (abort: () => void) => void; size?: number; mediaType?: string; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
@@ -261,7 +263,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
         const form = new FormData()
         form.append("file", options.file as Blob, options.provider.name)
         response = await request(path, {
-          method, signal, body: form, headers: { "X-API-Key": options.provider.key },
+          method, signal, body: form, headers: { [options.provider.header]: options.provider.key },
           credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
         })
       } else response = await request(`${root}${path}`, {
@@ -435,28 +437,27 @@ export function createApi(options: ApiOptions = {}): Api {
       if (external) {
         const { version, service, uploadBase, readBase } = external.destination
         const mediaType = cleaned || type || "application/octet-stream"
-        if (service !== "chibisafe" || !validAddress(uploadBase) || !validAddress(readBase)) throw new ApiError("rejected", "check the destination in Settings")
-        checkTransport("uploading to Chibisafe")
+        const host = uploadService(service)
+        if (!host || !validAddress(uploadBase) || !validAddress(readBase)) throw new ApiError("rejected", "check the destination in Settings")
+        checkTransport(`uploading to ${host.label}`)
         const grant = await request("POST", `/api/upload-destinations/${version.id}/grant`, uploadGrant, {
           sensitive: true, onCancel, body: { version, size, mediaType },
         })
-        if (!sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current()) {
+        const transfer = host.request(grant, name)
+        if (!transfer || !sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current()) {
           throw new ApiError("rejected", "upload settings changed. Choose the file again")
         }
-        const { status, payload } = await exchange("POST", uploadBase + "api/v1/upload", {
-          provider: { name, key: grant.apiKey }, file, size, mediaType, onCancel,
+        const { status, payload } = await exchange("POST", transfer.url, {
+          provider: transfer.provider, file, size, mediaType, onCancel,
         }, timeoutMs).catch(() => {
           throw new ApiError("malformed", "The service didn’t confirm the upload.")
         })
-        if (status === 401 || status === 403) throw new ApiError("rejected", "check the upload key in Settings")
-        if (status === 413) throw new ApiError("rejected", "the file exceeds the service’s size limit")
-        if (status === 400 || status === 415) throw new ApiError("rejected", "the service refused the file")
-        const filename = payload && typeof payload === "object" && "filename" in payload ? payload.filename : null
-        if ((status !== 200 && status !== 201) || typeof filename !== "string" ||
-            !/^[a-z0-9_-][a-z0-9_.-]*$/i.test(filename) || filename.includes(grant.apiKey)) {
-          throw new ApiError("malformed", "The service didn’t confirm the upload.")
-        }
-        return { url: readBase + filename, size, name }
+        if (status === 401 || status === 403) throw new ApiError("rejected", host.authError)
+        if (status === 413) throw new ApiError("rejected", host.sizeError)
+        if (status === 400 || status === 415) throw new ApiError("rejected", host.fileError)
+        const url = transfer.link(status, payload)
+        if (!url) throw new ApiError("malformed", "The service didn’t confirm the upload.")
+        return { url, size, name }
       }
       const readBase = hosting?.readBase
       const query = new URLSearchParams({ name, readBase: readBase ?? "unverified", configuration: hosting?.configuration ?? "unverified" })

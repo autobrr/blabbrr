@@ -82,3 +82,43 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 		}
 	}
 }
+
+func TestZiplineGrantUsesApprovedOriginAndPreparedSize(t *testing.T) {
+	r := startRig(t, Config{})
+	parts := newParts(t, r.store, r.chat, nil)
+	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.Accounts, history.UploadPolicy{"chibisafe": {}, "zipline": {MaxBytes: 12}})
+	h := signedIn{New(parts, Config{}), r.handler.(signedIn).cookie}
+	const collection = "/api/upload-destinations"
+	request := func(method, path, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, collection+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("destination %s returned %d, want %d without caching", path, w.Code, want)
+		}
+		if (path == "" || want != 200) && strings.Contains(w.Body.String(), "marker") {
+			t.Fatal("token in ordinary response")
+		}
+		return w.Body.String()
+	}
+	const add = `{"service":"zipline","name":"Travel","uploadBase":"https://put.test/zip","apiKey":"test-marker"}`
+	request("POST", "", strings.Replace(add, "zipline", "chibisafe", 1), 400)
+	request("POST", "", strings.Replace(add, `"apiKey"`, `"readBase":"http://get.test","apiKey"`, 1), 400)
+	var d destination
+	if err := json.Unmarshal([]byte(request("POST", "", add, 200)), &d); err != nil || d.ReadBase != "https://put.test/" || d.Credential != "saved" {
+		t.Fatal("missing default read address or credential")
+	}
+	v, _ := json.Marshal(d.Version)
+	request("PUT", "/"+d.Version.ID, `{"version":`+string(v)+`,"name":"Other","service":"chibisafe","uploadBase":"https://put.test/zip/","readBase":"https://put.test/"}`, 409)
+	path := "/" + d.Version.ID + "/grant"
+	body := `{"version":` + string(v) + `,"size":12,"mediaType":"text/plain"}`
+	request("POST", path, strings.Replace(body, "12,", "13,", 1), 409)
+	for _, size := range []string{"11,", "12,"} {
+		var grant map[string]any
+		if err := json.Unmarshal([]byte(request("POST", path, strings.Replace(body, "12,", size, 1), 200)), &grant); err != nil || grant["service"] != "zipline" || grant["token"] != "test-marker" || grant["apiKey"] != nil || grant["uploadBase"] != d.UploadBase || grant["readBase"] != d.ReadBase {
+			t.Fatal("wrong Zipline grant")
+		}
+	}
+}

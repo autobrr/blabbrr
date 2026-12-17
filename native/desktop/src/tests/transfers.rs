@@ -587,36 +587,7 @@ fn external_uploads() {
     edit_click(&mut rt, "destination-edit-0");
     assert_eq!(rt.state.form.get("destination-apiKey"), "");
     assert_eq!(rt.state.form.get("destination-uploadBase"), base);
-    {
-        let cases: Value =
-            serde_json::from_slice(&std::fs::read(dir.join("destinations.json")).unwrap()).unwrap();
-        assert_eq!(cases.as_array().unwrap().len(), 4);
-        for case in cases.as_array().unwrap() {
-            let width = case["width"].as_f64().unwrap() as f32;
-            assert_eq!(case["fields"].as_object().unwrap().len(), 4);
-            rt.set_viewport((width, 840.), 1.);
-            rt.frame(0.016);
-            rt.settle_all();
-            rt.frame(0.016);
-            let elements = rt.elements();
-            for (key, expected) in case["fields"].as_object().unwrap() {
-                let [x, _, w, h] = elements
-                    .iter()
-                    .find(|e| !e.exiting && e.key.as_ref() == Some(key))
-                    .unwrap()
-                    .rect;
-                let browser: [f32; 3] = serde_json::from_value(expected.clone()).unwrap();
-                let native = [x, w, h];
-                assert!(
-                    native
-                        .iter()
-                        .zip(browser)
-                        .all(|(a, b)| (a - b).abs() <= 1.1),
-                    "{width}px {key} x, width, height: {native:?} vs {browser:?}"
-                );
-            }
-        }
-    }
+    compare_destination_fields(&mut rt, dir.join("destinations.json"), 4);
     replace_input(&mut rt, "destination-name", "Travel photos");
     edit_click(&mut rt, "destination-save");
     settled(&mut rt);
@@ -666,6 +637,123 @@ fn external_uploads() {
         } else {
             click(&mut rt, "upload-confirm");
             wait_for(&mut rt, |s| s.draft.text.starts_with(&base));
+            std::fs::write(dir.join("rune-link"), rt.state.draft.text.trim()).unwrap();
+        }
+    }
+}
+
+fn compare_destination_fields(rt: &mut Runtime<Window>, path: std::path::PathBuf, count: usize) {
+    let cases: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(cases.as_array().unwrap().len(), 4);
+    for case in cases.as_array().unwrap() {
+        let width = case["width"].as_f64().unwrap() as f32;
+        assert_eq!(case["fields"].as_object().unwrap().len(), count);
+        rt.set_viewport((width, 840.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        for (key, expected) in case["fields"].as_object().unwrap() {
+            let [x, _, w, h] = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_ref() == Some(key))
+                .unwrap()
+                .rect;
+            let browser: [f32; 3] = serde_json::from_value(expected.clone()).unwrap();
+            let native = [x, w, h];
+            assert!(
+                native
+                    .iter()
+                    .zip(browser)
+                    .all(|(a, b)| (a - b).abs() <= 1.1),
+                "{width}px {key} x, width, height: {native:?} vs {browser:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "web/e2e/zipline.mjs provides two destinations and a local HTTPS host"]
+fn zipline_uploads() {
+    let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
+    let read = |name| std::fs::read_to_string(dir.join(name)).unwrap();
+    let base = read("provider");
+    let public = read("public");
+    let mut rt = focused_window((1280., 840.));
+    wait_until(&mut rt, |rt| rt.find("attach").is_some());
+    rt.state
+        .chat
+        .trust_upload_fixture(read("ca.pem").as_bytes());
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    wait_until(&mut rt, |rt| rt.find("destination-edit-0").is_some());
+    edit_click(&mut rt, "destination-edit-0");
+    assert_eq!(rt.state.form.get("destination-apiKey"), "");
+    assert_eq!(rt.state.form.get("destination-readBase"), public);
+    let (_, token) = rt.find("destination-apiKey").unwrap();
+    let (_, clear) = rt.find("mark-destination-clear").unwrap();
+    assert!(
+        (26.0..=38.0).contains(&(token - clear)),
+        "token and clear centres: {token}, {clear}"
+    );
+    edit_click(&mut rt, "destination-clear");
+    assert!(rt.state.form.on("destination-clear"));
+    edit_click(&mut rt, "destination-cancel");
+    edit_click(&mut rt, "destination-add");
+    replace_input(&mut rt, "destination-apiKey", "other-key");
+    rt.update(|_, tx| {
+        tx.scroll_into_view("destination-services");
+        tx.focus("destination-service-chibisafe", true)
+    });
+    rt.frame(0.016);
+    rt.key(Key::Right.into());
+    rt.frame(0.016);
+    assert_focused(&rt, "destination-service-zipline");
+    rt.key(Key::Text(" ".into()).into());
+    rt.frame(0.016);
+    assert_focused(&rt, "destination-service-zipline");
+    compare_radios(
+        &rt.elements(),
+        "destination-services",
+        &json!("Upload service"),
+        &json!("Zipline"),
+    );
+    assert_eq!(rt.state.form.get("destination-apiKey"), "");
+    compare_destination_fields(&mut rt, dir.join("zipline.json"), 6);
+    let (centre, _) = rt.find("destination-service-zipline").unwrap();
+    let [left, _, width, _] = rt
+        .elements()
+        .iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Zipline"))
+        .unwrap()
+        .rect;
+    assert!((left + width / 2. - centre).abs() <= 1.);
+    replace_input(&mut rt, "destination-name", "Local");
+    replace_input(&mut rt, "destination-uploadBase", &base);
+    replace_input(&mut rt, "destination-apiKey", &read("fixture-token"));
+    edit_click(&mut rt, "destination-save");
+    settled(&mut rt);
+    wait_until(&mut rt, |rt| rt.find("destination-edit-2").is_some());
+    click(&mut rt, "close");
+    rt.settle_all();
+    rt.frame(0.016);
+    let path = dir.join("rune.txt");
+    std::fs::write(&path, "rune").unwrap();
+    for (index, address) in [(2, &base), (0, &public)] {
+        rt.drop_files(vec![path.clone()], Some(rt.find("composer").unwrap()));
+        wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+        click(&mut rt, &format!("upload-route-{index}"));
+        wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.details[1].value, base);
+        assert_eq!(&prompt.details[2].value, address);
+        if index == 2 {
+            click(&mut rt, "upload-cancel");
+            assert!(rt.state.draft.text.is_empty());
+        } else {
+            click(&mut rt, "upload-confirm");
+            wait_for(&mut rt, |s| s.draft.text.starts_with(&public));
             std::fs::write(dir.join("rune-link"), rt.state.draft.text.trim()).unwrap();
         }
     }

@@ -278,7 +278,7 @@ export function createUploads(
     } else if (changed || (!item.phase.confirmed && !approved(route, false))) {
       const base = current.status === "enabled" ? current.readBase : null
       item.phase.prompt = route.external
-        ? { id: ++attempt, kind: "external", browser: device.browser !== false, name: route.external.name, uploadBase: route.external.uploadBase, readBase: route.external.readBase }
+        ? { id: ++attempt, kind: "external", service: route.external.service, browser: device.browser !== false, name: route.external.name, uploadBase: route.external.uploadBase, readBase: route.external.readBase }
         : { id: ++attempt, kind: "destination", chatServer: device.site, publicBase: base === "chat" ? device.site : base }
       publish(room, queue)
       return
