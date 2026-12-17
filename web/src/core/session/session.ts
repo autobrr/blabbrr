@@ -260,6 +260,9 @@ export function createSession(options: SessionOptions): Session {
   let state = initial
   let stream: Stream | null = null
   let leaving: Promise<void> | undefined
+  let credentialVersion = 0
+  let renewal: { request: Promise<Account>; recheck: boolean } | undefined
+  let accountProbe: Promise<Account> | undefined
   let floor: MessageId | null = null
   let countedUpTo: MessageId = 0
   let openedNotifications = 0
@@ -324,15 +327,21 @@ export function createSession(options: SessionOptions): Session {
   let orderSave: OrderSave | null = null
   let confirmedOrder: readonly NetworkId[] = []
 
-  const refused = (error: unknown) => {
-    if (error instanceof ApiError && error.failure === "unauthorized") {
-      lock("expired")
-      return true
+  const requestFailure = () => {
+    const version = credentialVersion
+    return (error: unknown) => {
+      if (version !== credentialVersion || !(error instanceof ApiError)) return false
+      if (error.failure === "unauthorized") {
+        if (renewal) {
+          renewal.recheck = true
+          return false
+        }
+        lock("expired")
+        return true
+      }
+      if ((error.failure === "offline" || error.failure === "timeout") && state.link === "live") stream?.probe()
+      return false
     }
-    if (error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout") && state.link === "live") {
-      stream?.probe()
-    }
-    return false
   }
 
   const confirmOrder = (saved: readonly NetworkId[]) => {
@@ -341,6 +350,7 @@ export function createSession(options: SessionOptions): Session {
 
   const saveOrder = async (save: OrderSave) => {
     while (orderSave === save) {
+      const refused = requestFailure()
       const sent = save.requested
       try {
         const saved = await api.orderNetworks(sent)
@@ -396,6 +406,7 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     const connection = stream
+    const refused = requestFailure()
     api.changePreferences(change).then(
       (saved) => {
         if (connection === stream) settle(answered(book, { saved }))
@@ -450,6 +461,9 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const disconnect = () => {
+    credentialVersion++
+    renewal = undefined
+    accountProbe = undefined
     quietTimer?.()
     quietTimer = null
     orderSave = null
@@ -543,6 +557,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const load = (buffer: BufferId, fetch: Fetch) => {
+    const refused = requestFailure()
     const request = api.page(buffer, fetch.cursor, limits.page).then(
       (page) => {
         const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
@@ -634,6 +649,7 @@ export function createSession(options: SessionOptions): Session {
       }
       flight.inflight = true
       const version = bufferOf(buffer)?.readVersion ?? 0
+      const refused = requestFailure()
       api.markRead(buffer, upTo, version).then(
         (saved) => {
           if (reads.get(buffer) === flight && (saved.readVersion ?? 0) > version) {
@@ -894,6 +910,19 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const checkSession = async () => {
+    if (renewal || accountProbe) return
+    const probe = api.me()
+    accountProbe = probe
+    try {
+      await probe
+    } catch (error) {
+      if (accountProbe === probe && error instanceof ApiError && error.failure === "unauthorized") lock("expired")
+    } finally {
+      if (accountProbe === probe) accountProbe = undefined
+    }
+  }
+
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     updateLink(status)
@@ -908,23 +937,13 @@ export function createSession(options: SessionOptions): Session {
         transmit(resend.buffer, tag, resend.attempt)
       }
     }
-    if (status === "reconnecting" && was === "live") {
-      const connection = stream
-      api.me().then(
-        () => undefined,
-        (error: unknown) => {
-          if (connection === stream && error instanceof ApiError && error.failure === "unauthorized") {
-            lock("expired")
-          }
-        },
-      )
-    }
+    if (status === "reconnecting") void checkSession()
   }
 
   const connect = ({ username, uploadLimit }: Account) => {
     if (state.username !== null && state.username !== username) clearAccount()
     patch({ auth: "open", username, uploadLimit, active: state.synced ? state.active : null })
-    stream ??= options.openStream({ onEvent, onStatus })
+    stream ??= options.openStream({ onEvent, onStatus, pendingRenewal: () => renewal?.request })
   }
 
   const failedSend = (buffer: BufferId, tag: string) =>
@@ -938,6 +957,7 @@ export function createSession(options: SessionOptions): Session {
       return
     }
     dispatch(buffer, { type: "resend", tag })
+    const refused = requestFailure()
     api.send(buffer, { text: pending.text, clientTag: tag, replyTo: pending.reply?.to, quote: pending.quote }).then(
       (result) => {
         if (sender !== accountRevision) return
@@ -1005,6 +1025,7 @@ export function createSession(options: SessionOptions): Session {
       patch({ operatorPrompt: { ...prompt, error: invalid } })
       return
     }
+    const refused = requestFailure()
     const alreadyOperator = state.networks.some((entry) => entry.id === prompt.network && entry.operator)
     const pending = { ...prompt, name, busy: true, error: null, awaitingGrant: false }
     patch({ operatorPrompt: pending })
@@ -1047,6 +1068,7 @@ export function createSession(options: SessionOptions): Session {
     const hasMessage = /^\/(?:msg|query|notice) \p{White_Space}*\P{White_Space}+ /iu.test(line)
     if (text.includes("\0") || (/[\r\n]/.test(text) && !hasMessage)) throw new Error("Send one command at a time on a single line.")
     const connection = stream
+    const refused = requestFailure()
     const request = ++navigation
     opening = null
     let result
@@ -1131,13 +1153,15 @@ export function createSession(options: SessionOptions): Session {
           const rest = queue.total - queue.done
           return `Sign in again to upload ${file.name}${rest > 0 ? ` and ${rest} more` : ""}.`
         }
+        const refused = requestFailure()
         try {
           const saved = await api.upload(file)
           if (mine()) attached(saved.url)
           else if (owner === accountRevision) patch({ notice: expired() })
         } catch (error) {
           if (owner !== accountRevision) return
-          patch({ notice: refused(error) ? expired() : uploadProblem(file.name, error) })
+          const alreadyExpired = state.auth === "locked" && error instanceof ApiError && error.failure === "unauthorized"
+          patch({ notice: alreadyExpired || refused(error) ? expired() : uploadProblem(file.name, error) })
         }
       })
     }
@@ -1196,7 +1220,21 @@ export function createSession(options: SessionOptions): Session {
       return leaving
     },
     async changePassword(currentPassword, newPassword) {
-      await api.changePassword(currentPassword, newPassword)
+      const pending = { request: api.changePassword(currentPassword, newPassword), recheck: false }
+      renewal = pending
+      accountProbe = undefined
+      try {
+        await pending.request
+        if (renewal === pending) credentialVersion++
+      } catch (error) {
+        if (renewal === pending && error instanceof ApiError && error.failure === "unauthorized") lock("expired")
+        throw error
+      } finally {
+        if (renewal === pending) {
+          renewal = undefined
+          if (pending.recheck || state.link === "reconnecting") void checkSession()
+        }
+      }
     },
     open(buffer) {
       const room = bufferOf(buffer)
@@ -1322,12 +1360,14 @@ export function createSession(options: SessionOptions): Session {
       order.splice(to, 0, room)
       if (sameOrder(order, group)) return
       const connection = stream
+      const refused = requestFailure()
       api.orderBuffers(room, order, pinned).catch((error: unknown) => {
         if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
       })
     },
     bookmark(message, saved) {
       const connection = stream
+      const refused = requestFailure()
       api.bookmark(message, saved).then(
         () => {
           if (stream === connection) patch({ notice: saved ? "Message bookmarked." : "Bookmark removed." })
@@ -1339,6 +1379,7 @@ export function createSession(options: SessionOptions): Session {
     },
     markUnread(buffer, from) {
       const connection = stream
+      const refused = requestFailure()
       api.markUnread(buffer, from).then(
         (read) => {
           if (stream === connection && (read.readVersion ?? 0) > (bufferOf(buffer)?.readVersion ?? 0)) applyRead(read)
@@ -1363,6 +1404,7 @@ export function createSession(options: SessionOptions): Session {
         return
       }
       const connection = stream
+      const refused = requestFailure()
       api.muteFor(buffer, minutes).catch((error: unknown) => {
         if (connection === stream && !refused(error)) patch({ notice: "Could not mute that conversation." })
       })
@@ -1379,6 +1421,7 @@ export function createSession(options: SessionOptions): Session {
         buffers: state.buffers.map((buffer) => (touched(buffer) ? { ...buffer, muted } : buffer)),
       })
       const name = network?.name ?? bufferOf("buffer" in target ? target.buffer : -1)?.name ?? "That"
+      const refused = requestFailure()
       const request = "buffer" in target ? api.muteBuffer(target.buffer, muted) : api.muteNetwork(target.network, muted)
       request.then(
         () => {
@@ -1411,6 +1454,7 @@ export function createSession(options: SessionOptions): Session {
       const save = async (requested: PreviewChoice, saved: PreviewChoice) => {
         const result = { requested, saved, confirmed: false }
         previewSaves.set(buffer, result)
+        const refused = requestFailure()
         const failure = await api.choosePreviews(buffer, requested).then(() => null, (error: unknown) => ({ error }))
         if (previewSaves.get(buffer) !== result) return
         if (failure && refused(failure.error)) return
@@ -1455,6 +1499,7 @@ export function createSession(options: SessionOptions): Session {
     },
     async moderate(buffer, action) {
       const connection = stream
+      const refused = requestFailure()
       try {
         const result = await api.moderate(buffer, action)
         if (connection === stream) roster.invalidate(buffer, result.confirmed && action.nick ? "now" : "scheduled")

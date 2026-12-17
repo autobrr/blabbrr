@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -53,6 +55,7 @@ var fastTiming = ircconn.Timing{
 }
 
 type rig struct {
+	store    *history.Store
 	notifier *push.Notifier
 	handler  http.Handler
 	raw      http.Handler
@@ -152,7 +155,7 @@ func startRigOn(t *testing.T, config Config, network simnet.Options, log zerolog
 	parts := newParts(t, store, chat, site)
 	parts.Log = log
 	raw := New(parts, config)
-	return rig{notifier: parts.Notifier, handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
+	return rig{store: store, notifier: parts.Notifier, handler: signedIn{next: raw, cookie: setUp(t, raw, config.Base.Path())}, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
 }
 
 func (r rig) joinLounge(t *testing.T) {
@@ -342,6 +345,10 @@ func TestTheSessionCookieIsLockedDownAndKeptOnlyWhenAsked(t *testing.T) {
 		return nil
 	}
 	cookie := cookieOf(visitor.call(http.MethodPost, "api/auth/setup", owner))
+	accounts := auth.New(store, auth.Options{})
+	if _, err := accounts.CheckSession(t.Context(), auth.SessionID(cookie.Value)); err != nil {
+		t.Fatalf("no session when the server issued the setup cookie: %v", err)
+	}
 	if cookie.Path != "/irc/blabbrr/" || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge <= 0 {
 		t.Fatalf("the cookie after setting up is %+v, want path /irc/blabbrr/, HttpOnly, Secure, SameSite=Lax and kept", cookie)
 	}
@@ -350,7 +357,11 @@ func TestTheSessionCookieIsLockedDownAndKeptOnlyWhenAsked(t *testing.T) {
 		if signedIn.status != http.StatusOK {
 			t.Fatalf("signing in answered %d %s", signedIn.status, signedIn.body)
 		}
-		if cookie := cookieOf(signedIn); (cookie.MaxAge > 0) != kept || cookie.Value == "" {
+		cookie := cookieOf(signedIn)
+		if _, err := accounts.CheckSession(t.Context(), auth.SessionID(cookie.Value)); err != nil {
+			t.Fatalf("no session when the server issued the login cookie: %v", err)
+		}
+		if (cookie.MaxAge > 0) != kept || cookie.Value == "" {
 			t.Errorf("rememberMe %s gave the cookie %+v, want kept=%v", remember, cookie, kept)
 		}
 	}
@@ -360,6 +371,9 @@ func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *tes
 	database := filepath.Join(t.TempDir(), "api.db")
 	var server *httptest.Server
 	var store *history.Store
+	var accounts *auth.Accounts
+	now := time.Now().UTC().Truncate(time.Second)
+	var advance atomic.Int64
 	start := func() {
 		t.Helper()
 		var err error
@@ -368,7 +382,10 @@ func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *tes
 			t.Fatal(err)
 		}
 		chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
-		handler := New(newParts(t, store, chat, fstest.MapFS{}), Config{})
+		parts := newParts(t, store, chat, fstest.MapFS{})
+		accounts = auth.New(store, auth.Options{Now: func() time.Time { return now.Add(time.Duration(advance.Load())) }})
+		parts.Accounts = accounts
+		handler := New(parts, Config{})
 		if server == nil {
 			server = httptest.NewServer(handler)
 		} else {
@@ -386,9 +403,31 @@ func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *tes
 	phone, laptop := newBrowser(t, server, "/"), newBrowser(t, server, "/")
 	const search = "api/search?q=hello"
 	phone.expect("creating the account on the phone", http.MethodPost, "api/auth/setup", owner, http.StatusCreated)
-	laptop.expect("signing in on the laptop", http.MethodPost, "api/auth/login", owner, http.StatusOK)
+	login := func() string {
+		t.Helper()
+		signedIn := laptop.call(http.MethodPost, "api/auth/login", owner)
+		if signedIn.status != http.StatusOK || len(signedIn.cookies) != 1 {
+			t.Fatalf("laptop sign-in answered %d with %d cookies", signedIn.status, len(signedIn.cookies))
+		}
+		return signedIn.cookies[0].Value
+	}
+	signedOut := login()
+	laptop.expect("signing out on the laptop", http.MethodPost, "api/auth/logout", "", http.StatusNoContent)
+	revoked := login()
+	if err := accounts.RevokeSession(t.Context(), auth.SessionID(revoked)); err != nil {
+		t.Fatal(err)
+	}
+	expired := login()
+	advance.Store(int64(30 * 24 * time.Hour))
+	laptop.expect("the laptop at expiry", http.MethodGet, search, "", http.StatusUnauthorized)
+	advance.Store(0)
+	login()
 	stop()
 	start()
+	for reason, token := range map[string]string{"signed out": signedOut, "revoked": revoked, "expired": expired} {
+		visitor := newBrowser(t, server, "/")
+		visitor.expect(reason+" before restart", http.MethodGet, search, "", http.StatusUnauthorized, "Cookie", SessionCookie+"="+token)
+	}
 	phone.expect("the phone after a restart", http.MethodGet, search, "", http.StatusOK)
 	laptop.expect("the laptop after a restart", http.MethodGet, search, "", http.StatusOK)
 	phone.expect("a change with the wrong current password", http.MethodPut, "api/auth/password", `{"currentPassword":"wrong horse","newPassword":"another password"}`, http.StatusForbidden)
@@ -401,6 +440,13 @@ func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *tes
 	start()
 	phone.expect("the phone after another restart", http.MethodGet, search, "", http.StatusOK)
 	laptop.expect("the new password on the laptop", http.MethodPost, "api/auth/login", `{"username":"silt","password":"another password"}`, http.StatusOK)
+	if err := accounts.ResetPassword(t.Context(), "silt", "reset password"); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	start()
+	phone.expect("phone after password reset and restart", http.MethodGet, search, "", http.StatusUnauthorized)
+	laptop.expect("laptop after password reset and restart", http.MethodGet, search, "", http.StatusUnauthorized)
 }
 
 func TestAnOpenStreamEndsSoonAfterThePasswordChanges(t *testing.T) {
@@ -590,12 +636,17 @@ type stream struct {
 
 func openStream(t *testing.T, server *httptest.Server, query string) stream {
 	t.Helper()
+	return streamWith(t, server.Client(), server.URL+"/api/events"+query)
+}
+
+func streamWith(t *testing.T, client *http.Client, url string) stream {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/events"+query, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := server.Client().Do(request) //nolint:bodyclose // the stream stays open after this function; its close func closes the body
+	response, err := client.Do(request) //nolint:bodyclose // the stream stays open after this function; its close func closes the body
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,6 +654,7 @@ func openStream(t *testing.T, server *httptest.Server, query string) stream {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
+		defer close(opened.events)
 		lines := bufio.NewScanner(response.Body)
 		lines.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		var event streamEvent
@@ -642,7 +694,10 @@ func (s stream) next(t *testing.T, kind string) streamEvent {
 	defer deadline.Stop()
 	for {
 		select {
-		case event := <-s.events:
+		case event, ok := <-s.events:
+			if !ok {
+				t.Fatalf("stream ended before %q", kind)
+			}
 			if event.kind == kind {
 				return event
 			}
@@ -668,6 +723,77 @@ func (s stream) lineIDs(t *testing.T, until string) []domain.MessageID {
 		if message.Text == until {
 			return ids
 		}
+	}
+}
+
+func TestEndingASessionStopsLiveChatOnOneDevice(t *testing.T) {
+	for _, end := range []string{"sign out", "revoke", "expire"} {
+		t.Run(end, func(t *testing.T) {
+			ctx := t.Context()
+			started := startRig(t, Config{})
+			started.joinLounge(t)
+			grant, err := bouncer.IssueAutobrrGrant(ctx, started.store, "simnet", []string{"#lounge"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkGrant := func(want bool) {
+				t.Helper()
+				if active, err := started.store.AutobrrActive(ctx, sha256.Sum256([]byte(grant))); active != want || err != nil {
+					t.Fatalf("autobrr grant active=%v, err=%v, want %v", active, err, want)
+				}
+			}
+
+			start := time.Now().UTC().Truncate(time.Second)
+			var clock atomic.Int64
+			parts := newParts(t, started.store, started.chat, fstest.MapFS{})
+			parts.Accounts = auth.New(started.store, auth.Options{Now: func() time.Time { return start.Add(time.Duration(clock.Load())) }})
+			server := httptest.NewServer(New(parts, Config{}))
+			t.Cleanup(server.Close)
+			phone, laptop := newBrowser(t, server, "/"), newBrowser(t, server, "/")
+			open := func(device browser) (stream, string) {
+				t.Helper()
+				login := device.call(http.MethodPost, "api/auth/login", owner)
+				if login.status != http.StatusOK || len(login.cookies) != 1 {
+					t.Fatalf("sign-in answered %d with %d cookies", login.status, len(login.cookies))
+				}
+				events := streamWith(t, &http.Client{Jar: device.client.Jar}, server.URL+"/api/events?notifications=1")
+				events.next(t, "snapshot")
+				return events, login.cookies[0].Value
+			}
+			first, token := open(phone)
+			clock.Store(int64(24 * time.Hour))
+			second, _ := open(laptop)
+			clock.Store(int64(30*24*time.Hour - time.Millisecond))
+			started.irc.Say("zeph", "#lounge", "both devices")
+			first.lineIDs(t, "both devices")
+			second.lineIDs(t, "both devices")
+
+			switch end {
+			case "sign out":
+				phone.expect("sign out", http.MethodPost, "api/auth/logout", "", http.StatusNoContent)
+			case "revoke":
+				if err := parts.Accounts.RevokeSession(ctx, auth.SessionID(token)); err != nil {
+					t.Fatal(err)
+				}
+			case "expire":
+				clock.Store(int64(30 * 24 * time.Hour))
+			}
+			started.irc.Say("zeph", "#lounge", "only the laptop")
+			second.lineIDs(t, "only the laptop")
+			select {
+			case event, ok := <-first.events:
+				if ok {
+					t.Fatalf("phone received %q after its session ended", event.kind)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("phone stream stayed open after its session ended")
+			}
+			phone.expect("reconnect", http.MethodGet, "api/events", "", http.StatusUnauthorized)
+			laptop.expect("laptop still signed in", http.MethodGet, "api/auth/me", "", http.StatusOK)
+			checkGrant(true)
+			laptop.expect("change password", http.MethodPut, "api/auth/password", `{"currentPassword":"correct horse","newPassword":"another password"}`, http.StatusOK)
+			checkGrant(false)
+		})
 	}
 }
 

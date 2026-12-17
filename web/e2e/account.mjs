@@ -102,11 +102,27 @@ const refused = account.locator(".form-error[data-shown]")
 await refused.waitFor()
 check((await refused.textContent())?.includes("current password is wrong") === true, "a wrong current password is refused, and this device stays signed in", await refused.textContent())
 await account.getByLabel("Current password").fill(owner.password)
+let changing = true
+const premature = []
+page.on("request", (request) => {
+  const path = new URL(request.url()).pathname
+  if (changing && (path.endsWith("/api/auth/me") || path.endsWith("/api/events"))) premature.push(path)
+})
+await page.route("**/api/auth/password", async (route) => {
+  const response = await route.fetch()
+  await Promise.all([
+    page.locator(".banner").filter({ hasText: "Reconnecting" }).waitFor({ state: "attached", timeout: 10_000 }),
+    second.page.waitForSelector("form.gate-card", { timeout: 10_000 }),
+  ])
+  changing = false
+  await route.fulfill({ response })
+}, { times: 1 })
+const resumed = page.waitForResponse("**/api/events?after=*", { timeout: 20_000 })
 await account.getByRole("button", { name: "Change password" }).click()
 await page.getByText("Password changed. Every other device is signed out.").waitFor()
 check((await account.getByLabel("Current password").inputValue()) === "", "a changed password clears the form and says what happened")
 
-await second.page.waitForSelector("form.gate-card", { timeout: 30_000 })
+check((await resumed).ok() && !changing && premature.length === 0, "chat resumes on the changing device after the password response", premature.join(", "))
 check((await second.page.locator(".gate-title").textContent()) === "Sign in", "the other device is sent back to the sign-in form")
 
 const signInAgain = async (client) => {
@@ -122,6 +138,12 @@ check((await target.allTextContents())[0] === original && (await quote.isVisible
 await account.getByRole("button", { name: "Sign out" }).click()
 await page.waitForSelector("form.gate-card")
 check((await page.locator(".gate-title").textContent()) === "Sign in", "signing out shows the sign-in form")
+await draft.fill("Still here after sign-out")
+await draft.press("Enter")
+await second.page.locator(".row[data-row]").filter({ hasText: "Still here after sign-out" }).first().waitFor()
+await second.page.reload()
+await second.page.locator(".row[data-row]").filter({ hasText: "Still here after sign-out" }).first().waitFor()
+check(true, "the phone can send and reload chat after the other device signs out")
 await signInAgain(page)
 check((await page.locator(".composer textarea").inputValue()) === "", "signing out explicitly clears the draft")
 await page.getByRole("button", { name: "Settings", exact: true }).click()
