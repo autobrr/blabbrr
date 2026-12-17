@@ -122,7 +122,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		note, err := b.exchangeKey(ctx, buffer, parsed.target)
 		return Sent{Note: note}, err
 	case commandSealedTopic:
-		moderated, err := b.sealTopic(ctx, buffer.Network, parsed.target, parsed.text)
+		moderated, err := b.sealTopic(ctx, buffer.Network, parsed.target, parsed.text, nil)
 		return Sent{Note: moderated.Note}, err
 	case commandSay, commandAction:
 	}

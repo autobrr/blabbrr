@@ -813,19 +813,20 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 		line.Target = line.Nick
 	}
 	room := s.keyedBy(message, line)
-	if !line.speech(s.heldFor(room)) {
+	kept, there := s.holders(room, line.Target)
+	if !line.speech(opener(room, kept, there)) {
 		return Line{}, false
 	}
-	s.place(&line, room)
+	s.place(&line, room, kept, there)
 	return line, true
 }
 
-func (s *Session) place(line *Line, room string) {
-	if domain.IsChannelName(room) && s.heldFor(room).keyed() {
+func (s *Session) place(line *Line, room string, kept, there held) {
+	if domain.IsChannelName(room) && kept.keyed() {
 		switch {
 		case line.Secrecy != domain.SecrecyPlain:
 			line.Target = room
-		case domain.Fold(line.Target) != domain.Fold(room) && !s.heldAs(line.Target).keyed():
+		case !there.keyed():
 			line.Secrecy = ""
 		}
 	}
@@ -843,11 +844,12 @@ func (s *Session) onNotice(message ircmsg.Message) {
 		}
 	}
 	room := s.keyedBy(message, line)
-	line.Text, line.Style = Styled(line.open(s.heldFor(room), line.Text))
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
 	}
-	s.place(&line, room)
+	kept, there := s.holders(room, line.Target)
+	line.Text, line.Style = Styled(line.open(opener(room, kept, there), line.Text))
+	s.place(&line, room, kept, there)
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
 		s.markAuthenticated()
 	}
@@ -895,6 +897,9 @@ func (s *Session) onPart(message ircmsg.Message) {
 	line := s.lineFrom(message, domain.KindPart, reason)
 	line.Left = s.config.Live && line.Self
 	line.Target = message.Params[0]
+	if line.Self {
+		s.awaitTopic(line.Target)
+	}
 	changed := s.track(message)
 	s.sink.Line(line)
 	s.membersChanged(changed)
@@ -912,6 +917,9 @@ func (s *Session) onKick(message ircmsg.Message) {
 	line := s.lineFrom(message, domain.KindKick, text)
 	line.Left = s.isSelf(victim)
 	line.Target = message.Params[0]
+	if line.Left {
+		s.awaitTopic(line.Target)
+	}
 	changed := s.track(message)
 	s.sink.Line(line)
 	s.membersChanged(changed)

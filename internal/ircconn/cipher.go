@@ -128,8 +128,9 @@ func (s *Session) topicText(channel, text string) string {
 }
 
 type TopicState struct {
-	Key    domain.CipherKey
-	Sealed bool
+	Key      domain.CipherKey
+	Sealed   bool
+	Encrypts bool
 }
 
 func (s *Session) TopicSealed(channel string) (TopicState, error) {
@@ -155,14 +156,14 @@ func (s *Session) topicKnownLocked(folded string) bool {
 	return known && !s.topics.awaiting[folded]
 }
 
-func (s *Session) topicAllowed(channel, text string, seen TopicState) func() bool {
-	folded, sealing := domain.Fold(channel), fish.Sealed(text)
+func (s *Session) topicAllowed(channel string, seen TopicState) func() bool {
+	folded := domain.Fold(channel)
 	return func() bool {
 		kept := s.ciphers.keys[folded]
 		switch {
 		case kept.key != seen.Key:
 			return false
-		case sealing || !kept.keyed():
+		case seen.Encrypts || !kept.keyed():
 			return true
 		}
 		_, sealed := s.ciphers.topics[folded]
@@ -246,7 +247,11 @@ func (s *Session) keyedAnyLocked(target, marks string) bool {
 }
 
 func andPieces(target string) []string {
-	return append([]string{target}, strings.Split(target, ",")...)
+	pieces := strings.Split(target, ",")
+	if len(pieces) == 1 {
+		return pieces
+	}
+	return append([]string{target}, pieces...)
 }
 
 func (s *Session) TopicLen() int {
@@ -261,25 +266,22 @@ func (s *Session) heldFor(target string) held {
 	return s.ciphers.keys[folded]
 }
 
-func (s *Session) heldAs(target string) held {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ciphers.keys[domain.Fold(target)]
-}
-
 func (s *Session) cipherFor(target string) *fish.Cipher {
 	return s.heldFor(target).cipher
 }
 
 func (s *Session) sendCipher(target string, given *domain.CipherKey) (*fish.Cipher, domain.CipherKey, error) {
 	if strings.Contains(target, ",") {
+		if given != nil {
+			return nil, domain.CipherKey{}, severalRefusal(target, target)
+		}
 		for _, each := range andPieces(target) {
 			bare := s.unprefixed(each)
 			switch kept := s.heldFor(each); {
 			case kept.key.Unreadable:
 				return nil, domain.CipherKey{}, unreadable(bare)
 			case kept.keyed():
-				return nil, domain.CipherKey{}, RefusedError{Target: target, Reason: "A Blowfish key is set for " + bare + ". A message to several targets at once cannot be encrypted from here."}
+				return nil, domain.CipherKey{}, severalRefusal(target, bare)
 			}
 		}
 		return nil, domain.CipherKey{}, nil
@@ -301,6 +303,28 @@ func (s *Session) sendCipher(target string, given *domain.CipherKey) (*fish.Ciph
 	return nil, kept.key, ErrKeyChanged
 }
 
+func severalRefusal(target, keyed string) RefusedError {
+	return RefusedError{Target: target, Reason: "A Blowfish key is set for " + keyed + ". A message to several targets at once cannot be encrypted from here."}
+}
+
+func (s *Session) holders(room, target string) (held, held) {
+	marks := statusPrefixes(s.conn.ISupport())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.ciphers.keys[domain.Fold(s.unprefixedLocked(room, marks))]
+	if domain.Fold(target) == domain.Fold(room) {
+		return kept, kept
+	}
+	return kept, s.ciphers.keys[domain.Fold(target)]
+}
+
+func opener(room string, kept, there held) held {
+	if domain.IsChannelName(room) && !kept.keyed() {
+		return there
+	}
+	return kept
+}
+
 func (s *Session) keyedBy(message ircmsg.Message, line Line) string {
 	if room := s.unprefixed(message.Params[0]); domain.IsChannelName(room) {
 		return room
@@ -313,7 +337,7 @@ func (s *Session) keyedBy(message ircmsg.Message, line Line) string {
 
 func (s *Session) sealedFor(target, text string) (string, []domain.CipherKey, error) {
 	var keys []domain.CipherKey
-	for each := range strings.SplitSeq(target, ",") {
+	for _, each := range andPieces(target) {
 		kept := s.heldFor(each)
 		keys = append(keys, kept.key)
 		if kept.key.Unreadable {
@@ -323,7 +347,10 @@ func (s *Session) sealedFor(target, text string) (string, []domain.CipherKey, er
 		if cipher == nil {
 			continue
 		}
-		if each != target {
+		switch {
+		case strings.Contains(target, ","):
+			return "", nil, severalRefusal(target, s.unprefixed(each))
+		case each != target:
 			return "", nil, keyedRefusal(each)
 		}
 		if cipher.Fits(s.conn.MaxMessageLength(target)) < len(text) {
@@ -340,7 +367,7 @@ func (s *Session) sealedFor(target, text string) (string, []domain.CipherKey, er
 
 func (s *Session) sameKeysLocked(target, marks string, keys []domain.CipherKey) bool {
 	index := 0
-	for each := range strings.SplitSeq(target, ",") {
+	for _, each := range andPieces(target) {
 		if index >= len(keys) || s.ciphers.keys[domain.Fold(s.unprefixedLocked(each, marks))].key != keys[index] {
 			return false
 		}

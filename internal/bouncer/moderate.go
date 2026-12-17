@@ -90,7 +90,7 @@ func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channe
 		case err != nil:
 			return Moderated{}, b.offline(err)
 		case seen.Sealed:
-			return b.sealTopic(ctx, network, channel, action.Text)
+			return b.sealTopic(ctx, network, channel, action.Text, &seen)
 		default:
 			return b.enact(ctx, session, network, channel, action, &seen)
 		}

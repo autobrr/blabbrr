@@ -175,7 +175,7 @@ func (b *Bouncer) exchangeKey(ctx context.Context, from domain.Buffer, nick stri
 	return "Asked " + nick + " for a Blowfish key exchange. The answer shows in the private chat.", nil
 }
 
-func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, text string) (Moderated, error) {
+func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, text string, decided *ircconn.TopicState) (Moderated, error) {
 	text = strings.TrimSpace(text)
 	if b.keyOf(id, channel) == nil {
 		return Moderated{}, fmt.Errorf("%w: save a Blowfish key for %s first", ErrInvalid, channel)
@@ -188,6 +188,10 @@ func (b *Bouncer) sealTopic(ctx context.Context, id domain.NetworkID, channel, t
 	if err != nil && !errors.Is(err, ircconn.ErrTopicUnknown) {
 		return Moderated{}, b.offline(err)
 	}
+	if decided != nil {
+		seen = *decided
+	}
+	seen.Encrypts = true
 	key := seen.Key
 	switch {
 	case key.Unreadable:

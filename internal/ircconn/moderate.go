@@ -32,7 +32,7 @@ func (s *Session) ModerateAfter(ctx context.Context, channel string, action mode
 	}
 	var allowed func() bool
 	if action.Kind == moderation.Topic && strings.TrimSpace(action.Text) != "" {
-		allowed = s.topicAllowed(channel, action.Text, seen)
+		allowed = s.topicAllowed(channel, seen)
 	}
 	for _, step := range steps {
 		if err := s.perform(ctx, step, allowed); err != nil {

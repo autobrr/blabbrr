@@ -129,6 +129,16 @@ func TestAMessageWrittenUnderAKeyIsNotSentInTheClearOnceTheKeyIsGone(t *testing.
 	}
 }
 
+func TestAnEncryptedTopicEditKeepsTheKeyItWasDecidedOn(t *testing.T) {
+	started := startChat(t)
+	lounge := started.bufferNamed(t, "#lounge")
+	started.command(t, lounge.ID, "/setkey cbc:"+roomSecret)
+	replaced := ircconn.TopicState{Key: domain.CipherKey{Secret: "the key before it was replaced", Mode: domain.CipherCBC}, Sealed: true}
+	if _, err := started.bouncer.sealTopic(t.Context(), lounge.Network, "#lounge", "new words", &replaced); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "just changed") {
+		t.Fatalf("an encrypted topic decided on under a key that was replaced since gave %v, want it refused", err)
+	}
+}
+
 func TestTheComposerUnderstandsTheBlowfishCommandsOfOtherClients(t *testing.T) {
 	channel := domain.Buffer{Name: "#lounge", Kind: domain.BufferChannel}
 	server := domain.Buffer{Name: domain.ServerBufferName, Kind: domain.BufferServer}
