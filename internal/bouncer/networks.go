@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
 )
@@ -420,11 +421,10 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		if session, err := b.sessionOf(id); err == nil {
 			session.Part(name, reason)
 		}
-		bufferID, known := running.buffers[domain.Fold(name)]
-		if !known {
+		buffer, err := b.store.CloseChannel(ctx, id, name)
+		if errors.Is(err, history.ErrNotFound) {
 			return struct{}{}, nil
 		}
-		buffer, err := b.store.SetBufferClosed(ctx, bufferID, true)
 		if err != nil {
 			return struct{}{}, err
 		}

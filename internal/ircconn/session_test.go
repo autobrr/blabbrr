@@ -372,6 +372,10 @@ func TestSessionSendsARawLineAsTyped(t *testing.T) {
 	sink.waitFor(t, "join from the raw line", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindJoin && line.Self && line.Target == "#raw"
 	}))
+	session.Part("#raw", "")
+	sink.waitFor(t, "leaving a channel outside the autojoin list", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindPart && line.Self && line.Target == "#raw"
+	}))
 	for _, bad := range []string{"", "   ", "PRIVMSG #raw :one\r\nQUIT", "PING \x00", "PING :" + strings.Repeat("ø", 252) + "!"} {
 		if err := session.Quote(t.Context(), bad); err == nil {
 			t.Errorf("the raw line %q was sent, want a refusal", bad)

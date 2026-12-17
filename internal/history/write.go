@@ -216,6 +216,19 @@ func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buff
 	return loadBuffer(ctx, s.writer, id)
 }
 
+func (s *Store) CloseChannel(ctx context.Context, network domain.NetworkID, name string) (domain.Buffer, error) {
+	var id domain.BufferID
+	err := s.writer.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
+		WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network, domain.Fold(name)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Buffer{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("close channel %q: %w", name, err)
+	}
+	return loadBuffer(ctx, s.writer, id)
+}
+
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {
 	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ? WHERE id = ?`, closed, id); err != nil {
 		return domain.Buffer{}, fmt.Errorf("mark buffer %d closed=%v: %w", id, closed, err)

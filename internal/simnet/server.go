@@ -488,6 +488,8 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 				s.broadcastLocked(ch, nil, c.nick, "PART", ch.name)
 				delete(ch.members, domain.Fold(c.nick))
 				delete(ch.roles, domain.Fold(c.nick))
+			} else {
+				s.numericLocked(c, "442", ch.name, "You are not in that channel.")
 			}
 		}
 	case "PRIVMSG", "NOTICE":
